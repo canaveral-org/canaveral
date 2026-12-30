@@ -2,6 +2,7 @@
 //! runs there, a few facts, and the changes an operator can make to it. What
 //! is technical stays closed until it is asked for.
 
+use crate::kit::{ButtonKind, ButtonState};
 use std::{collections::HashMap, rc::Rc};
 
 use canaveral_sdk::{
@@ -878,7 +879,8 @@ impl NodeScreen {
     fn actions(&self, node: &Node, cx: &Context<Self>) -> Vec<AnyElement> {
         let button = |id, label, on_click: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let on_click = cx.listener(move |this, _, window, cx| on_click(this, window, cx));
-            kit::action(id, label, None, true, on_click).into_any_element()
+            kit::button_of(id, label, ButtonKind::Usual, ButtonState::Ready, on_click)
+                .into_any_element()
         };
         let mut actions = vec![button("edit", words::EDIT, Self::edit)];
         if node.cluster.placement.draining {
@@ -897,11 +899,11 @@ impl NodeScreen {
     fn technical(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
         let button =
             |id, label, enabled, on_click: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-                kit::action(
+                kit::button_of(
                     id,
                     label,
-                    None,
-                    enabled,
+                    ButtonKind::Usual,
+                    ButtonState::available(enabled, "Machine details are unavailable."),
                     cx.listener(move |this, _, window, cx| on_click(this, window, cx)),
                 )
                 .into_any_element()
@@ -1000,10 +1002,14 @@ impl Render for NodeScreen {
             .flex_col()
             .gap_2()
             .when(away, |this| this.child(quiet(map::REMOVE_AWAY, cx)))
-            .child(kit::quiet_action(
+            .child(kit::button_of(
                 "remove",
                 words::REMOVE,
-                reads.node.read(cx).state().loaded().is_some(),
+                ButtonKind::Quiet,
+                ButtonState::available(
+                    reads.node.read(cx).state().loaded().is_some(),
+                    "Machine details are unavailable.",
+                ),
                 cx.listener(|this, _, window, cx| this.remove(false, window, cx)),
             ));
         div()

@@ -25,6 +25,9 @@ use gpui_kit::{
 async fn undecorated(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
     let fixture = Fixture::signed_in();
     fixture.answer_every_read(20);
+    fixture.api.reply_by("getVm", |_| {
+        canaveral_sdk::testing::FakeResponse::new(200, common::builder())
+    });
     let (window, shell) = open(cx, fixture.connection()).await;
     let tiling = Tiling::default();
     cx.simulate_window_decorations_change(window, Decorations::Client { tiling });

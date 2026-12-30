@@ -1,27 +1,26 @@
 //! Navigation within a panel. Only the current tab is in the Tab order.
 
+use super::measure;
 use gpui_kit::{
-    base::A11yDisabledExt as _, div, prelude::FluentBuilder as _, px, AnyElement, App, FocusHandle,
+    base::A11yDisabledExt as _, div, prelude::FluentBuilder as _, AnyElement, App, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
     RenderOnce, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
 };
 use std::rc::Rc;
 
-use super::{colors, look::hsla, palette, points};
+use super::{colors, look::hsla, palette};
 
 pub fn tabs<const N: usize>(
     name: &'static str,
     labels: [&'static str; N],
     selected: usize,
     handles: &[FocusHandle; N],
-    compact: bool,
+    space: super::TabSpace,
     activate: impl Fn(usize, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
-    let colors = colors(cx);
     let edge = hsla(palette(cx).edge);
-    let hover = hsla(palette(cx).hover);
     let handles = handles.clone();
     let activate = Rc::new(activate);
     let tabs = labels.into_iter().enumerate().map(|(index, label)| {
@@ -30,32 +29,11 @@ pub fn tabs<const N: usize>(
             .clone()
             .tab_index(0)
             .tab_stop(index == selected);
-        let current = index == selected;
-        div()
-            .id(label)
-            .test_support()
-            .role(Role::Tab)
-            .aria_label(label)
-            .aria_selected(current)
-            .track_focus(&focus)
-            .flex_none()
-            .cursor_pointer()
-            .pr(points(4.))
-            .py(if compact { px(3.) } else { px(5.) })
-            .border_b_2()
-            .border_color(if current {
-                colors.ink
-            } else {
-                gpui_kit::transparent_black()
-            })
-            .text_color(if current { colors.ink } else { colors.quiet })
-            .focus_visible(|style| style.bg(hover).border_color(colors.strong))
-            .hover(|style| style.bg(hover))
+        super::tab::tab(label, index == selected, &focus, space, cx)
             .on_click(move |_, window, cx| {
                 window.focus(&focus, cx);
                 activate(index, window, cx);
             })
-            .child(label)
             .a11y_disabled(false)
     });
     let row = div()
@@ -67,8 +45,15 @@ pub fn tabs<const N: usize>(
         .flex()
         .flex_none()
         .flex_wrap()
-        .gap_x(points(7.))
-        .px(points(24.))
+        .gap_x(match space {
+            super::TabSpace::Standard => measure::XL,
+            super::TabSpace::Compact => measure::DENSE_INSET,
+        })
+        .gap_y(match space {
+            super::TabSpace::Standard => measure::XS,
+            super::TabSpace::Compact => measure::NONE,
+        })
+        .px(super::measure::XL)
         .border_b_1()
         .border_color(edge)
         .children(tabs);
@@ -121,9 +106,9 @@ pub fn index<const N: usize>(
         let move_to = move_to.clone();
         let surface = div()
             .flex_none()
-            .rounded(px(5.))
-            .px(points(8.))
-            .py(points(5.))
+            .rounded(measure::CONTROL_CORNER)
+            .px(measure::SM)
+            .py(measure::INDEX_INSET)
             .when(index == selected, |item| {
                 item.bg(hsla(palette.selected))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -178,7 +163,7 @@ impl RenderOnce for SideIndex {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .gap(px(2.))
+            .gap(measure::DOUBLE_EDGE)
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .children(self.items);
@@ -192,7 +177,7 @@ pub fn symbol(symbol: super::Symbol, cx: &App) -> impl IntoElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .size(points(24.))
+        .size(measure::XL)
         .text_color(colors(cx).ink)
-        .child(symbol.icon().size(points(16.)))
+        .child(symbol.icon().size(measure::LG))
 }

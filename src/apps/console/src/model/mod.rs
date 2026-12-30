@@ -40,6 +40,8 @@ pub mod settings;
 #[path = "../compute/model/simulator_keys.rs"]
 pub mod simulator_keys;
 pub mod specs;
+#[path = "../storage/model/state.rs"]
+pub(crate) mod storage_state;
 pub mod text;
 pub mod themes;
 pub mod usage;

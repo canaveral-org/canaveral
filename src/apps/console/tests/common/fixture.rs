@@ -572,13 +572,26 @@ impl Fixture {
     }
 
     /// Nothing is in the projects of [`projects`], as their cards read it once.
+    /// The health overview has nothing else to look through unless a test
+    /// provides an organisation list.
     pub fn answer_empty_projects(&self) {
+        self.answer_no_health_organisations();
+        self.answer_empty_project_extras();
         let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
         for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
             for _ in 0..2 {
                 self.api
                     .reply(list, FakeResponse::new(200, nothing.clone()));
             }
+        }
+    }
+
+    /// Projects with no databases or secrets in their preview.
+    pub fn answer_empty_project_extras(&self) {
+        for operation in ["listDatabases", "listSecrets"] {
+            self.api.reply_by(operation, |_| {
+                FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+            });
         }
     }
 
@@ -595,6 +608,38 @@ impl Fixture {
         for _ in 0..3 {
             self.answer_empty_projects();
         }
+    }
+
+    /// The extra overview read on Projects when a test scripts the project
+    /// list itself through the queued replies.
+    pub fn answer_quiet_health(&self) {
+        self.answer_empty_project_extras();
+        self.answer_no_health_organisations();
+        self.api.reply_by("listProjects", |request| {
+            let body = if request.path.contains(LAB) {
+                projects()
+            } else {
+                json!({ "items": [], "nextCursor": null })
+            };
+            FakeResponse::new(200, body)
+        });
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
+            self.api.reply_by(list, |_| {
+                FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+            });
+        }
+        self.api.reply_by("listNodes", |_| {
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+        });
+        self.api.reply_by("listNodeMetrics", |_| {
+            FakeResponse::new(200, json!({ "nodes": [] }))
+        });
+    }
+
+    fn answer_no_health_organisations(&self) {
+        self.api.reply_by("listOrganisations", |_| {
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+        });
     }
 
     /// What the screen of Example Website reads, once each.

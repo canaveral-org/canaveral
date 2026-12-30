@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     api::{self, live, Live, Mutations, Session, WithSpec},
-    kit::{self, AppTile},
+    kit::{self, AppTile, ButtonKind, ButtonState},
     model::{
         apps::{self, Target},
         errors::{self, Wording},
@@ -399,24 +399,20 @@ impl Render for ServiceTile {
         let problem = editor.and_then(TileEditor::problem).cloned();
         let problem = problem.or_else(|| self.sending.problem().cloned());
         let report = app.and_then(|app| Some((app, words::reported(app, shown?.clock)?)));
-        let enabled = self.change_unavailable.is_none();
-        let name = |label, app: Option<&ShownApp>| {
-            let named = app.map(|app| words::on(label, &app.name));
-            match self.change_unavailable {
-                Some(why) => Some(format!("{}. {why}", named.as_deref().unwrap_or(label))),
-                None => named,
-            }
-        };
+        let state = self
+            .change_unavailable
+            .map_or(ButtonState::Ready, ButtonState::Off);
+        let name = |label, app: Option<&ShownApp>| app.map(|app| words::on(label, &app.name));
         let edit_label = if app.is_some() {
             words::CHANGE
         } else {
             words::SHOW
         };
-        let edit = kit::action(
+        let edit = kit::button_of(
             "show-app",
             edit_label,
-            name(edit_label, app),
-            enabled,
+            ButtonKind::Usual,
+            state,
             cx.listener(move |this, _, window, cx| {
                 if this.change_unavailable.is_none()
                     && this.session.read(cx).state().me().is_some()
@@ -428,35 +424,38 @@ impl Render for ServiceTile {
                     cx.notify();
                 }
             }),
-        );
+        )
+        .named(name(edit_label, app));
         let hide = app.map(|app| {
-            kit::action(
+            kit::button_of(
                 "hide-app",
                 words::HIDE,
-                name(words::HIDE, Some(app)),
-                enabled,
+                ButtonKind::Usual,
+                state,
                 cx.listener(move |this, _, window, cx| {
                     if this.change_unavailable.is_none() {
                         this.hiding = Some(open_hiding(place, window, cx).downgrade());
                     }
                 }),
             )
+            .named(name(words::HIDE, Some(app)))
         });
         let mut buttons = vec![edit.into_any_element()];
         buttons.extend(hide.map(IntoElement::into_any_element));
         let report = report.map(|(app, report)| {
-            let clear = kit::action(
+            let clear = kit::button_of(
                 "clear-report",
                 words::CLEAR,
-                name(words::CLEAR, Some(app)),
-                enabled,
+                ButtonKind::Usual,
+                state,
                 cx.listener(move |this, _, _, cx| {
                     if this.change_unavailable.is_none() {
                         this.sending.send(|cx| api::clear_app_report(place, cx), cx);
                         cx.notify();
                     }
                 }),
-            );
+            )
+            .named(name(words::CLEAR, Some(app)));
             div()
                 .flex()
                 .flex_col()

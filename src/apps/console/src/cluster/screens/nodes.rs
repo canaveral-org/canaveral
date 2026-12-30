@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Membership, Session},
-    kit::{self, ListRow},
+    kit::{self, ButtonKind, ButtonState, Symbol},
     model::{
         errors,
         forms::{self, BudgetForm},
@@ -467,11 +467,11 @@ impl NodesScreen {
                         words::defaults(defaults),
                         cx,
                     ))
-                    .child(kit::action(
+                    .child(kit::button_of(
                         "change-defaults",
                         words::CHANGE_DEFAULTS,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, window, cx| this.change_defaults(window, cx)),
                     ))
                     .into_any_element()
@@ -516,30 +516,29 @@ impl NodesScreen {
                     .into_iter()
                     .map(|token| {
                         let (id, revoked) = (token.id, token.clone());
-                        let actions = if token.state == JoinTokenState::Available {
-                            vec![kit::action(
-                                ElementId::Name(format!("revoke-{id}").into()),
-                                cluster::REVOKE,
-                                Some(cluster::revoke(token)),
-                                true,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.revoke(&revoked, window, cx)
+                        let screen = cx.weak_entity();
+                        let revoke =
+                            (token.state == JoinTokenState::Available).then(|| kit::RowAction {
+                                id: ElementId::Name(format!("revoke-{id}").into()),
+                                label: cluster::REVOKE,
+                                name: cluster::revoke(token),
+                                unavailable: None,
+                                invoke: Rc::new(move |window, cx| {
+                                    let _ = screen
+                                        .update(cx, |this, cx| this.revoke(&revoked, window, cx));
                                 }),
-                            )
-                            .into_any_element()]
-                        } else {
-                            Vec::new()
-                        };
-                        ListRow {
-                            main: cluster::token_name(token),
-                            beside: cluster::token_detail(token, &names),
-                            name: cluster::token_row_name(token, &names),
-                            current: false,
-                            actions,
-                        }
+                            });
+                        kit::Item::new(
+                            ElementId::Name(format!("token-{id}").into()),
+                            Symbol::Key,
+                            cluster::token_name(token),
+                            cluster::token_detail(token, &names),
+                        )
+                        .named(cluster::token_row_name(token, &names))
+                        .actions(revoke.into_iter().collect())
                     })
                     .collect();
-                kit::rows("tokens", cluster::TOKENS, rows, cx).into_any_element()
+                kit::items("tokens", cluster::TOKENS, rows, cx).into_any_element()
             },
             cx,
         );
@@ -548,11 +547,11 @@ impl NodesScreen {
             .flex_col()
             .gap_4()
             .child(addresses)
-            .child(kit::action(
+            .child(kit::button_of(
                 "new-token",
                 cluster::NEW_TOKEN,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 cx.listener(|this, _, window, cx| this.new_token(window, cx)),
             ))
             .child(list)
@@ -572,11 +571,11 @@ impl NodesScreen {
             move |_, _, cx| control.update(cx, |live, cx| live.reload(cx)),
             |report| {
                 let step = |id: &'static str, label: &'static str, step: Membership| {
-                    kit::action(
+                    kit::button_of(
                         id,
                         label,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(move |this, _, window, cx| {
                             this.membership(step.clone(), window, cx)
                         }),
@@ -618,29 +617,19 @@ impl NodesScreen {
                 let awaiting: Vec<_> = report
                     .awaiting_confirmation
                     .iter()
-                    .map(|item| {
+                    .enumerate()
+                    .map(|(index, item)| {
                         let (node, detail) = cluster::awaiting(item, &names);
-                        ListRow {
-                            name: format!("{node}, {detail}"),
-                            main: node,
-                            beside: detail,
-                            current: false,
-                            actions: Vec::new(),
-                        }
+                        kit::Item::new(index, Symbol::Cluster, node, detail)
                     })
                     .collect();
                 let progress: Vec<_> = report
                     .progress
                     .iter()
-                    .map(|item| {
+                    .enumerate()
+                    .map(|(index, item)| {
                         let (node, detail) = cluster::progress(item, report.current.leader, &names);
-                        ListRow {
-                            name: format!("{node}, {detail}"),
-                            main: node,
-                            beside: detail,
-                            current: false,
-                            actions: Vec::new(),
-                        }
+                        kit::Item::new(index, Symbol::Cluster, node, detail)
                     })
                     .collect();
                 div()
@@ -667,10 +656,10 @@ impl NodesScreen {
                         kit::paragraphs("awaiting", vec![cluster::NONE_AWAITING.into()], cx)
                             .into_any_element()
                     } else {
-                        kit::rows("awaiting", cluster::AWAITING, awaiting, cx).into_any_element()
+                        kit::items("awaiting", cluster::AWAITING, awaiting, cx).into_any_element()
                     })
                     .when(!progress.is_empty(), |this| {
-                        this.child(kit::rows("progress", cluster::PROGRESS, progress, cx))
+                        this.child(kit::items("progress", cluster::PROGRESS, progress, cx))
                     })
                     .into_any_element()
             },
@@ -691,11 +680,11 @@ impl NodesScreen {
             .flex()
             .flex_col()
             .gap_8()
-            .child(kit::action(
+            .child(kit::button_of(
                 "explain-placement",
                 cluster::EXPLAIN_PLACEMENT,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 move |_, window, cx| navigate(Route::Placement, window, cx),
             ))
             .child(kit::section(
@@ -747,11 +736,11 @@ impl Render for NodesScreen {
             .flex_col()
             .gap_8()
             .child(reads.map.clone())
-            .child(kit::action(
+            .child(kit::button_of(
                 "cluster-settings",
                 label,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 cx.listener(|this, _, _, cx| {
                     this.settings = !this.settings;
                     cx.notify();

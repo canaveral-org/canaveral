@@ -580,14 +580,15 @@ impl ChangeDialog {
         &self,
         id: &'static str,
         label: &'static str,
-        enabled: bool,
+        state: kit::ButtonState<'_>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        if self.destructive {
-            kit::danger_action(id, label, enabled, on_click).into_any_element()
+        let kind = if self.destructive {
+            kit::ButtonKind::Danger
         } else {
-            kit::main_action(id, label, enabled, on_click).into_any_element()
-        }
+            kit::ButtonKind::Main
+        };
+        kit::button_of(id, label, kind, state, on_click).into_any_element()
     }
 
     /// The fields of the part that draws itself.
@@ -819,12 +820,15 @@ impl ChangeDialog {
     }
 
     fn footer(&self, dialog: &Entity<Self>, cx: &App) -> AnyElement {
+        use kit::ButtonState::{self, Busy, Off, Ready};
+
         let sending = self.stage == Stage::Sending;
         let blocked = self.blocked(cx);
+        let allow_change = ButtonState::available(!blocked, "Access changed. Reopen this form.");
         let dialog = dialog.downgrade();
         let primary = if matches!(self.stage, Stage::Uncertain(_)) {
             let retry = dialog.clone();
-            self.main_action("retry", text::TRY_AGAIN, !blocked, move |_, _, cx| {
+            self.main_action("retry", text::TRY_AGAIN, allow_change, move |_, _, cx| {
                 let _ = retry.update(cx, |this, cx| this.retry(cx));
             })
         } else {
@@ -833,17 +837,26 @@ impl ChangeDialog {
             } else {
                 self.submit
             };
-            let ready = matches!(self.stage, Stage::Editing(_)) && !blocked;
+            let state = match self.stage {
+                Stage::Sending => Busy,
+                Stage::Editing(_) => allow_change,
+                Stage::Stale => Off("Reopen this form to get the latest details."),
+                _ => Off("This change has already been sent."),
+            };
             let submit = dialog.clone();
-            self.main_action("submit", label, ready, move |_, window, cx| {
+            self.main_action("submit", label, state, move |_, window, cx| {
                 let _ = submit.update(cx, |this, cx| this.submit(window, cx));
             })
         };
-        let cancel = kit::focus_action(
+        let cancel = kit::button_of(
             "cancel",
             text::CANCEL,
-            self.can_close(),
-            &self.cancel,
+            kit::ButtonKind::Usual,
+            if self.can_close() {
+                Ready
+            } else {
+                Off("Wait for the change to finish.")
+            },
             move |_, window, cx| {
                 if dialog
                     .upgrade()
@@ -853,6 +866,7 @@ impl ChangeDialog {
                 }
             },
         )
+        .focus(&self.cancel)
         .into_any_element();
         div()
             .flex()

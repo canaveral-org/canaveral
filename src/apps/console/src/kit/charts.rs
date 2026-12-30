@@ -3,16 +3,74 @@
 //! reader reads. What is not known is drawn as unknown, never as zero.
 
 use gpui_kit::{
-    div, point, px, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString,
+    div, point, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 use super::look::{hsla, kind_color, palette, Symbol};
+use super::{measure, Gap};
 use crate::model::{
     look::{percent, Kind, Tone},
     text,
 };
+
+/// Keeps the space for the plots when there is no measurement to show.
+pub(crate) fn waiting_for_chart(count: usize, details: AnyElement) -> Div {
+    div()
+        .relative()
+        .child(
+            super::line("chart-space", Gap::Group)
+                .children((0..count).map(|_| chart_cell("chart-space-cell"))),
+        )
+        .child(div().absolute().top_0().left_0().right_0().child(details))
+}
+
+fn chart_cell(id: &'static str) -> gpui_kit::Stateful<Div> {
+    super::column(id, Gap::Small)
+        .flex_1()
+        .flex_basis(measure::CHART_WIDTH)
+        .h(measure::CHART_HEIGHT)
+}
+
+/// A chart and its scale. Every chart reserves the same room above the plot,
+/// so longer names leave the plots aligned.
+pub fn chart(
+    id: &'static str,
+    title: String,
+    value: String,
+    plot: impl IntoElement,
+    scale: (impl IntoElement, impl IntoElement),
+    cx: &App,
+) -> impl IntoElement {
+    chart_cell(id)
+        .child(
+            super::column("chart-caption", Gap::None)
+                .child(
+                    super::quiet(title, cx)
+                        .h(measure::CHART_LABEL)
+                        .line_height(measure::CHART_LABEL_LINE)
+                        .line_clamp(measure::CHART_LABEL_LINES),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(measure::BODY)
+                        .h(measure::CHART_VALUE_LINE)
+                        .line_height(measure::CHART_VALUE_LINE)
+                        .child(value),
+                ),
+        )
+        .child(plot)
+        .child(
+            super::line("chart-scale", Gap::Small)
+                .h(measure::CHART_SCALE_LINE)
+                .justify_between()
+                .child(scale.0)
+                .child(scale.1),
+        )
+}
 
 /// How full something is, as a bar under its name and its value in words,
 /// such as "3.8 of 10 GB". A share that is not known has only a dashed outline.
@@ -32,14 +90,14 @@ pub fn meter(
         .aria_value(value.clone())
         .flex()
         .flex_col()
-        .gap_2()
+        .gap(measure::SM)
         .w_full()
-        .text_xs()
+        .text_size(measure::DETAIL)
         .child(
             div()
                 .flex()
                 .justify_between()
-                .gap_2()
+                .gap(measure::SM)
                 .child(
                     div()
                         .flex_none()
@@ -71,8 +129,8 @@ pub fn ring(
         .flex_none()
         .flex_col()
         .items_center()
-        .gap_2()
-        .text_xs()
+        .gap(measure::SM)
+        .text_size(measure::DETAIL)
         .child(super::ring::ring(share, 54., color, cx))
         .child(div().text_color(hsla(palette(cx).quiet)).child(name))
 }
@@ -94,7 +152,7 @@ pub fn sparkline(
         .role(Role::Image)
         .aria_label(name)
         .w_full()
-        .h_8()
+        .h(measure::BAR_BUTTON)
         .child(
             gpui_kit::canvas(
                 |_, _, _| (),
@@ -111,8 +169,9 @@ pub fn sparkline(
 }
 
 fn nothing_yet(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let y = bounds.bottom() - px(1.);
-    let mut path = PathBuilder::stroke(px(1.)).dash_array(&[px(3.), px(4.)]);
+    let y = bounds.bottom() - measure::EDGE;
+    let mut path =
+        PathBuilder::stroke(measure::EDGE).dash_array(&[measure::DASH, measure::DASH_SPACE]);
     path.move_to(point(bounds.left(), y));
     path.line_to(point(bounds.right(), y));
     if let Ok(path) = path.build() {
@@ -122,10 +181,13 @@ fn nothing_yet(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
 
 fn line(bounds: Bounds<Pixels>, points: &[Option<f32>], color: Hsla, window: &mut Window) {
     // Room for half the line, so its top and bottom are not cut off.
-    let (top, height) = (bounds.top() + px(1.), bounds.size.height - px(2.));
+    let (top, height) = (
+        bounds.top() + measure::EDGE,
+        bounds.size.height - measure::DOUBLE_EDGE,
+    );
     let step = bounds.size.width / (points.len() - 1) as f32;
     let mut area = PathBuilder::fill();
-    let mut path = PathBuilder::stroke(px(1.5));
+    let mut path = PathBuilder::stroke(measure::STROKE);
     for run in runs(points) {
         let places: Vec<Point<Pixels>> = run
             .map(|(at, value)| {
@@ -148,7 +210,7 @@ fn line(bounds: Bounds<Pixels>, points: &[Option<f32>], color: Hsla, window: &mu
         }
     }
     if let Ok(area) = area.build() {
-        window.paint_path(area, color.opacity(0.14));
+        window.paint_path(area, color.opacity(measure::CHART_FILL));
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
@@ -182,7 +244,7 @@ pub fn copies(
     let color = kind_color(kind, cx);
     let quiet = hsla(palette(cx).control_edge);
     let squares = copies.iter().map(move |tone| {
-        let square = div().size_2().rounded(px(2.));
+        let square = div().size(measure::SM).rounded(measure::DOUBLE_EDGE);
         match tone {
             Tone::Active => square.bg(color),
             _ => square.border_1().border_color(quiet),
@@ -195,18 +257,16 @@ pub fn copies(
         .flex()
         .flex_none()
         .flex_wrap()
-        .gap_1()
+        .gap(measure::XS)
         .children(squares)
 }
 
-/// How many there are of a kind, by its picture. What it is in says the same
-/// in words.
-pub fn count(kind: Kind, count: usize, cx: &App) -> impl IntoElement {
-    counted(Symbol::Kind(kind), count.to_string(), cx)
-}
-
 /// The same in `words`, for something that its picture alone does not tell.
-pub fn counted(symbol: Symbol, words: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+pub(crate) fn counted(
+    symbol: Symbol,
+    words: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
     let quiet = hsla(palette(cx).quiet);
     let color = match symbol {
         Symbol::Kind(kind) => kind_color(kind, cx),
@@ -216,10 +276,10 @@ pub fn counted(symbol: Symbol, words: impl Into<SharedString>, cx: &App) -> impl
         .flex()
         .flex_none()
         .items_center()
-        .gap_1()
-        .text_xs()
+        .gap(measure::XS)
+        .text_size(measure::DETAIL)
         .text_color(quiet)
-        .child(symbol.icon().size_3p5().text_color(color))
+        .child(symbol.icon().size(measure::COUNT_ICON).text_color(color))
         .child(words.into())
 }
 
@@ -247,7 +307,7 @@ impl From<(String, String)> for End {
 
 /// A line from the thing on a card to what it is joined to. When that is
 /// nothing the line and its end are dashed, and `nothing` says so.
-pub fn joined(
+pub(crate) fn joined(
     kind: Kind,
     to: Option<impl Into<End>>,
     nothing: &'static str,
@@ -262,9 +322,9 @@ pub fn joined(
             // It leaves the middle of the symbol above.
             let from = point(bounds.left() + by(16.), bounds.top() - by(12.));
             let end = point(bounds.right(), bounds.center().y);
-            let mut path = PathBuilder::stroke(px(1.5));
+            let mut path = PathBuilder::stroke(measure::STROKE);
             if !is_joined {
-                path = path.dash_array(&[px(3.), px(3.)]);
+                path = path.dash_array(&[measure::DASH, measure::DASH]);
             }
             path.move_to(from);
             path.line_to(point(from.x, end.y - by(8.)));
@@ -276,18 +336,18 @@ pub fn joined(
         },
     )
     .flex_none()
-    .w(super::points(36.))
-    .h_8();
+    .w(measure::HISTORY_MARK_WIDTH)
+    .h(measure::BAR_BUTTON);
     let end = div()
         .flex()
         .items_center()
-        .gap_2()
+        .gap(measure::SM)
         .min_w_0()
-        .min_h_8()
-        .py_1()
-        .px_3()
-        .rounded(px(8.))
-        .text_sm();
+        .min_h(measure::BAR_BUTTON)
+        .py(measure::XS)
+        .px(measure::MD)
+        .rounded(measure::CARD_CORNER)
+        .text_size(measure::BODY);
     div()
         .flex()
         .items_start()
@@ -300,7 +360,7 @@ pub fn joined(
                     Symbol::Kind(kind)
                         .icon()
                         .flex_none()
-                        .size_4()
+                        .size(measure::LG)
                         .text_color(kind_color(kind, cx)),
                 )
                 .child(div().min_w_0().child(name))

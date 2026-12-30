@@ -1099,6 +1099,8 @@ fn outline_at(project: &Project, places: Vec<CanvasPlace>) -> Outline {
         vms: project.vms.clone(),
         volumes: project.volumes.clone(),
         routes: project.routes.clone(),
+        secrets: project.secrets.clone(),
+        ..Default::default()
     })
 }
 

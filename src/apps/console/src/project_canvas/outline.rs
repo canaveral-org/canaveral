@@ -26,6 +26,8 @@ pub struct Outline {
     pub running: usize,
     pub volumes: usize,
     pub addresses: usize,
+    pub databases: usize,
+    pub secrets: usize,
     /// What the first service does that is not healthy.
     pub other: Option<String>,
     /// What the first virtual machine does that does not run.
@@ -41,10 +43,10 @@ impl Outline {
             services: &things.services,
             vms: &things.vms,
             volumes: &things.volumes,
-            databases: &[],
+            databases: &things.databases,
             databases_unknown: false,
             routes: &things.routes,
-            secrets: &[],
+            secrets: &things.secrets,
             hostnames: None,
             nodes: &[],
         });
@@ -80,8 +82,14 @@ impl Outline {
                     outline.addresses += 1;
                     Kind::Address
                 }
-                // The project card's lists do not include these.
-                Thing::Database(_) | Thing::Secret(_) => continue,
+                Thing::Database(_) => {
+                    outline.databases += 1;
+                    Kind::Database
+                }
+                Thing::Secret(_) => {
+                    outline.secrets += 1;
+                    Kind::Secret
+                }
             };
             if let Some(state) = &block.state {
                 if matches!(tone, Tone::Warning | Tone::Danger) {
@@ -168,6 +176,11 @@ impl Outline {
         (services > 0 && healthy == services).then(|| unchecked.into())
     }
 
+    /// The short count at the foot of a project's picture.
+    pub fn healthy_count(&self) -> Option<String> {
+        (self.services > 0).then(|| format!("{} of {} healthy", self.healthy, self.services))
+    }
+
     /// How many there are of each kind that it has, in words.
     pub fn counts(&self) -> Vec<(Kind, usize, String)> {
         [
@@ -175,6 +188,8 @@ impl Outline {
             (Kind::Vm, self.vms, "virtual machine", "virtual machines"),
             (Kind::Volume, self.volumes, "volume", "volumes"),
             (Kind::Address, self.addresses, "address", "addresses"),
+            (Kind::Database, self.databases, "database", "databases"),
+            (Kind::Secret, self.secrets, "secret", "secrets"),
         ]
         .into_iter()
         .filter(|(_, count, ..)| *count > 0)

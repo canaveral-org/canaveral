@@ -1,0 +1,152 @@
+kit/app_tile.rs::open_button	App
+kit/app_tile.rs::star	App
+kit/app_tile.rs::with	App
+kit/bars.rs::account_button	- The Console window shows the account control and its connection to the menu.
+kit/bars.rs::bar_edge	- The seam of the Console frame has no independent content.
+kit/bars.rs::chart_inset	- The Project Charts window exercises this frame inset.
+kit/bars.rs::cluster_button	- The Console window shows the current cluster and its connection state.
+kit/bars.rs::find_button	- The Console frame shows the Find launcher in both widths.
+kit/bars.rs::frame	- The Console window itself is the sample for the application frame.
+kit/bars.rs::frame_icon	- Decorative glyph used by frame buttons.
+kit/bars.rs::heading	- The Console window shows the actual heading with its main action and route tools.
+kit/bars.rs::history_button	- Back and forward depend on the Console route history.
+kit/bars.rs::initials	- The same initials are drawn by the person sample.
+kit/bars.rs::log_inset	- The project log shows this inset around its independently scrolling output.
+kit/bars.rs::project_button	- The project frame supplies the current project and picker.
+kit/bars.rs::rail_icon	- Decorative glyph used by the narrow Console rail.
+kit/bars.rs::rail_tip	- Requires the focus and position of a real control in the Console rail.
+kit/bars.rs::reveal_control	- Adds a focus reveal wrapper to an existing frame control.
+kit/bars.rs::rocket_button	- The narrow project frame shows the return to Projects.
+kit/bars.rs::screen_heading	- The Console window exercises the heading with its navigation and actions.
+kit/bars.rs::screen_inset	- The Console window exercises this inset between frame and screen.
+kit/bars.rs::side_bar	- The Console frame draws the real destinations at both widths.
+kit/bars.rs::tabs	Tabs	kit::tabs
+kit/bars.rs::top_bar	- The Console frame draws the real session controls and navigation.
+kit/button.rs::action	- Legacy action goes when the screen moves to Button.
+kit/button.rs::action_sized	- Legacy action goes when the service panel moves to Button.
+kit/button.rs::button	- Legacy action goes when the screen moves to Button.
+kit/button.rs::button_of	Button
+kit/button.rs::icon_button	Icon
+kit/button.rs::icon_button_sized	- Legacy sizing adapter goes when the remaining callers move to Icon.
+kit/button.rs::main_action	- Legacy form action goes when the forms move to Button.
+kit/button.rs::pagination	- The last page of Projects shows this control with disabled reasons.
+kit/button.rs::pressable	- The Card and Rows samples use this interaction surface with their content.
+kit/button.rs::views	View switch
+kit/caption.rs::caption	State
+kit/card.rs::outline	- The canvas and the miniature use this drawing for a place without a block.
+kit/card.rs::padded	- The Card sample uses this surface and its padding.
+kit/card.rs::surface	- The Card sample uses this surface as its ground and edge.
+kit/cards.rs::card	Card
+kit/cards.rs::card_head	Name and detail
+kit/cards.rs::card_text	- Legacy card description goes when remaining callers use Name and detail.
+kit/cards.rs::card_title	Name and detail
+kit/cards.rs::cards	Grid
+kit/cards.rs::columns	- Legacy grid goes when headings and forms move to Grid.
+kit/cards.rs::details	- Legacy description list goes when the settings screens move to Details table.
+kit/cards.rs::disclosure	- The Technical details sample uses this disclosure.
+kit/cards.rs::empty	Empty, loading, nothing found and failed
+kit/cards.rs::facts	- Legacy fact list goes when Compute moves to Details table.
+kit/cards.rs::large_cards	- The Projects scene draws the project previews with this Grid variant.
+kit/cards.rs::named_technical	- Technical details shows the same disclosure with its usual name.
+kit/cards.rs::overview	- Node and organisation show this legacy card heading before moving to shared details.
+kit/cards.rs::person	- Person draws this portrait with a name beside it.
+kit/cards.rs::person_head	Person
+kit/cards.rs::project_picture	Card
+kit/cards.rs::quiet	Note
+kit/cards.rs::quiet_line	Note
+kit/cards.rs::quiet_name	- Legacy truncated label goes when the remaining callers move to Name and detail.
+kit/cards.rs::side_panel	Side panel
+kit/cards.rs::side_panel_of	- Legacy side panel goes when the service and canvas panels move to Side panel.
+kit/cards.rs::small_cards	- Legacy grid adapter goes when Compute moves to Grid.
+kit/cards.rs::spoken	- Adds a screen-reader label around visual content already shown by the samples.
+kit/cards.rs::technical	Section
+kit/cards.rs::technical_in	- The Technical details sample draws this disclosure and keeps its open state.
+kit/cards.rs::uneven_cards	- Legacy grid adapter goes when the panel moves to Grid.
+kit/cards.rs::wide_cards	Grid
+kit/charts.rs::chart	Chart
+kit/charts.rs::copies	Chart
+kit/charts.rs::counted	- Projects and Cluster show this icon with the live count it describes.
+kit/charts.rs::joined	- Adds screen-reader wording to the same chart series drawn by Chart.
+kit/charts.rs::meter	Meter	kit::meter
+kit/charts.rs::ring	Ring	kit::ring
+kit/charts.rs::sparkline	Chart
+kit/charts.rs::waiting_for_chart	- The unread Project Charts row reserves space and has only loading words.
+kit/choice.rs::check	- The Choice sample uses this square for an independent choice.
+kit/choice.rs::choice	Choice
+kit/choice.rs::choice_check	Choice
+kit/clipboard.rs::copy_button	Text to copy
+kit/description.rs::head	Find
+kit/dialog.rs::open_dialog	Dialog
+kit/dialog.rs::open_dialog_with_footer	- The same dialog surface is drawn by Dialog and its sticky footer by the join dialog.
+kit/field.rs::render	Field	self.field.render
+kit/field.rs::render_in	- The Field sample uses this when the label is supplied by the surrounding form.
+kit/field.rs::render_with_error	Field
+kit/find.rs::group	- The live Find panel shows groups of matching places and actions.
+kit/find.rs::panel	- Find or do shows this panel when opened in the Console window.
+kit/find.rs::result	- Search results in the live Find panel exercise its selectable rows.
+kit/gauge.rs::gauge	Ring
+kit/layout.rs::bar	Bar
+kit/layout.rs::column	Column
+kit/layout.rs::line	Line
+kit/layout.rs::page	Page
+kit/layout.rs::split	Split
+kit/list_row.rs::items	Rows
+kit/list_row.rs::leading_items	- The Rows sample covers these columns and Projects shows them when something needs attention.
+kit/log_view.rs::above	- The Project Logs scene shows notices above the output in a roomy window.
+kit/log_view.rs::follow	Log
+kit/log_view.rs::frame	Log
+kit/log_view.rs::lines	Log
+kit/log_view.rs::notice	Log
+kit/log_view.rs::notices	- The Service Logs scene uses this stack when its notices can stay above the output.
+kit/log_view.rs::render	Log	output().render
+kit/log_view.rs::row	- The Project Logs scene shows scrollable notices with the output in a short window.
+kit/log_view.rs::toolbar	Log
+kit/look.rs::status	State
+kit/look.rs::symbol_tile	Icon
+kit/machine.rs::machine	Machine
+kit/machine.rs::rollup	Machine
+kit/machine.rs::summary	Machine
+kit/mark.rs::mark	State
+kit/mark.rs::mark_in	- The State sample draws this mark inside a labelled state.
+kit/menu.rs::checklist	Menu
+kit/menu.rs::more	Menu
+kit/menu.rs::pick	Menu
+kit/menu.rs::pick_compact	- Legacy menu adapter goes when compact controls move to Choice.
+kit/menu.rs::pick_field	- Legacy menu adapter goes when forms move to Choice.
+kit/menu.rs::render	- The Console's open menus exercise the positioned and scrollable menu surface.
+kit/message.rs::badge	Badge
+kit/message.rs::health_heading	State
+kit/message.rs::live	Empty, loading, nothing found and failed
+kit/message.rs::note	Note
+kit/message.rs::nothing_found	Empty, loading, nothing found and failed
+kit/message.rs::paragraphs	Note
+kit/message.rs::signed_out	Empty, loading, nothing found and failed
+kit/meter.rs::gauge_bar	Meter
+kit/meter.rs::meter	Meter	kit::meter::meter
+kit/panel_navigation.rs::index	Split
+kit/panel_navigation.rs::symbol	Icon
+kit/panel_navigation.rs::tabs	Tabs	kit::panel_navigation::tabs
+kit/ring.rs::ring	Ring	kit::ring::ring
+kit/said.rs::announced	- Only a screen reader announces the last global message.
+kit/said.rs::announcement	- Only a screen reader announces text updates.
+kit/said.rs::problem	Note
+kit/scroll.rs::focus_frame	- The Log sample uses this wrapper around the focused list.
+kit/scroll.rs::indexed_sections	- Settings and Project Settings show the index of real sections.
+kit/scroll.rs::scrollbar	- The Log sample uses this scrollbar on its output.
+kit/scroll.rs::scrolling	Catalogue layout
+kit/scroll.rs::scrolling_page	- The project canvas shows its service panel beneath a bar that can scroll away.
+kit/search.rs::render	Find	self.search.render
+kit/section.rs::beside	- Legacy split adapter goes when the Canvas moves to Split.
+kit/section.rs::fields	Details table
+kit/section.rs::group	Section
+kit/section.rs::row	- Legacy form actions go when the remaining dialogs move to the shared footer.
+kit/section.rs::rows	- Legacy list goes when the Canvas moves to Rows.
+kit/section.rs::section	Section
+kit/section.rs::section_with	- Legacy card section goes when the panel moves to Card.
+kit/section.rs::table	Details table
+kit/section.rs::title	Heading
+kit/section.rs::wide_section	Section
+kit/tile.rs::square	- The Icon sample uses this square inside an app tile.
+kit/tile.rs::tile	Icon
+kit/timeline.rs::limit_mark	- The Service Charts screen shows this dashed limit beside its label.
+kit/timeline.rs::timeline	Chart

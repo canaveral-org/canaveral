@@ -89,7 +89,8 @@ async fn a_real_project_opens_and_follows_changes_until_it_is_deleted(cx: &mut T
     click(cx, window, "submit");
     let renamed = project();
     assert_eq!(renamed.name, "Renamed in Console");
-    assert_eq!(common::screen_title(cx, window), renamed.name);
+    assert_eq!(common::screen_title(cx, window), "Settings");
+    shows(cx, window, &format!("{}, project menu", renamed.name));
 
     visit(cx, window, &shell, Route::Projects);
     installation
@@ -106,6 +107,7 @@ async fn a_real_project_opens_and_follows_changes_until_it_is_deleted(cx: &mut T
     shows(cx, window, &format!("Open project {}", project().name));
 
     visit(cx, window, &shell, Route::Project(organisation, id));
+    click(cx, window, "settings-section-4");
     click(cx, window, "delete-project");
     click(cx, window, "submit");
     assert_eq!(route(cx, &shell), Route::Projects);

@@ -18,7 +18,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, MutationId, Session},
-    kit::{self, Symbol},
+    kit::{self, ButtonKind, ButtonState, Symbol},
     model::{
         errors::{self, Wording},
         format,
@@ -361,11 +361,11 @@ impl OrganisationScreen {
                 // Only an operator issues the first owner's setup, and only while
                 // the organisation has none.
                 let setup = (operator && pending).then(|| {
-                    kit::action(
+                    kit::button_of(
                         "first-owner-setup",
                         words::FIRST_OWNER_SETUP,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, window, cx| this.first_owner_setup(window, cx)),
                     )
                     .into_any_element()
@@ -459,40 +459,33 @@ impl OrganisationScreen {
                                 Self::new_setup,
                             ));
                         }
-                        let mut parts = vec![kit::person_head(
-                            member.display_name.as_deref(),
+                        let waiting =
+                            words::pending(member).then(|| (Tone::Busy, words::waiting(member)));
+                        let mut description = kit::Description::person(
                             words::name(member),
                             words::role(&member.role),
-                            cx,
-                        )
-                        .into_any_element()];
-                        if words::pending(member) {
-                            let waiting = words::waiting(member);
-                            parts.push(
-                                kit::status("waiting", Tone::Busy, waiting, cx)
-                                    .wraps()
-                                    .into_any_element(),
-                            );
+                        );
+                        if waiting.is_some() {
+                            description.identity = kit::Identity::Symbol(Symbol::Invitation);
                         }
-                        parts.push(kit::row("actions", actions).into_any_element());
-                        kit::card(
+                        kit::Item::described(
                             ElementId::Name(format!("member-{}", member.id).into()),
-                            words::row_name(member),
-                            None,
-                            parts,
+                            description,
                         )
-                        .into_any_element()
+                        .named(words::row_name(member))
+                        .state(waiting)
+                        .actions(actions)
                     })
                     .collect();
-                kit::uneven_cards("members", words::LIST, cards).into_any_element()
+                kit::items("members", words::LIST, cards, cx).into_any_element()
             },
             cx,
         );
-        let add = kit::action(
+        let add = kit::button_of(
             "add-member",
             words::ADD,
-            None,
-            true,
+            ButtonKind::Usual,
+            ButtonState::Ready,
             cx.listener(|this, _, window, cx| this.add_member(window, cx)),
         );
         kit::section_with("members-section", words::SECTION, add, list, cx).into_any_element()
@@ -515,7 +508,7 @@ impl OrganisationScreen {
                     .iter()
                     .map(|record| self.invitation(record, known, cx));
                 let cards = cards.collect();
-                kit::uneven_cards("audit", words::AUDIT_LIST, cards).into_any_element()
+                kit::items("audit", words::AUDIT_LIST, cards, cx).into_any_element()
             },
             cx,
         );
@@ -529,7 +522,7 @@ impl OrganisationScreen {
         record: &SetupAudit,
         known: Option<&[OrganisationMember]>,
         cx: &Context<Self>,
-    ) -> gpui_kit::AnyElement {
+    ) -> kit::Item {
         let setup = record.id;
         let open = self.record.as_ref().filter(|(open, ..)| *open == setup);
         let tone = if record.redeemed_at.is_some() {
@@ -537,18 +530,7 @@ impl OrganisationScreen {
         } else {
             Tone::Idle
         };
-        let mut parts = vec![
-            kit::card_head(
-                Symbol::Invitation,
-                words::audit_for(record, known),
-                words::issued(record),
-                cx,
-            )
-            .into_any_element(),
-            kit::status("used", tone, words::used(record, format::now()), cx)
-                .wraps()
-                .into_any_element(),
-        ];
+        let mut parts = Vec::new();
         if let Some((_, live, _)) = open {
             let reload = live.clone();
             let details = kit::live(
@@ -583,23 +565,26 @@ impl OrganisationScreen {
         } else {
             text::DETAILS
         };
-        parts.push(
-            kit::action(
-                ElementId::Name(format!("audit-details-{setup}").into()),
-                label,
-                Some(words::audit_details_name(record, known, open.is_some())),
-                true,
-                cx.listener(move |this, _, _, cx| this.show_record(setup, cx)),
-            )
-            .into_any_element(),
-        );
-        kit::card(
+        let screen = cx.weak_entity();
+        let action = kit::RowAction {
+            id: ElementId::Name(format!("audit-details-{setup}").into()),
+            label,
+            name: words::audit_details_name(record, known, open.is_some()),
+            unavailable: None,
+            invoke: Rc::new(move |_, cx| {
+                let _ = screen.update(cx, |this, cx| this.show_record(setup, cx));
+            }),
+        };
+        kit::Item::new(
             ElementId::Name(format!("audit-{setup}").into()),
-            words::audit_row(record, known),
-            None,
-            parts,
+            Symbol::Invitation,
+            words::audit_for(record, known),
+            words::issued(record),
         )
-        .into_any_element()
+        .named(words::audit_row(record, known))
+        .state(Some((tone, words::used(record, format::now()))))
+        .actions(vec![action])
+        .below(parts)
     }
 }
 
@@ -635,19 +620,18 @@ fn member_action(
     name: String,
     member: &OrganisationMember,
     open: MemberDialog,
-) -> gpui_kit::AnyElement {
+) -> kit::RowAction {
     let screen = screen.clone();
     let member = member.clone();
-    kit::action(
-        ElementId::Name(format!("{id}-{}", member.id).into()),
+    kit::RowAction {
+        id: ElementId::Name(format!("{id}-{}", member.id).into()),
         label,
-        Some(name),
-        true,
-        move |_, window, cx| {
+        name,
+        unavailable: None,
+        invoke: Rc::new(move |window, cx| {
             let _ = screen.update(cx, |screen, cx| open(screen, &member, window, cx));
-        },
-    )
-    .into_any_element()
+        }),
+    }
 }
 
 impl Render for OrganisationScreen {

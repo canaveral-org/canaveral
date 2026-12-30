@@ -88,9 +88,17 @@ pub(crate) fn init(cx: &mut App) {
         keys.push(("alt-left".into(), GoBack.boxed_clone(), Some(CONTEXT)));
         keys.push(("alt-right".into(), GoForward.boxed_clone(), Some(CONTEXT)));
     }
-    for (digit, area) in (1..=9).zip(AREAS) {
+    let shortcuts = [
+        Route::Projects,
+        Route::Projects,
+        Route::Nodes,
+        Route::Databases,
+        Route::Dashboard,
+        Route::Account,
+    ];
+    for (digit, route) in (1..).zip(shortcuts) {
         let key = format!("secondary-{digit}");
-        keys.push((key, GoTo(area.main()).boxed_clone(), Some(CONTEXT)));
+        keys.push((key, GoTo(route).boxed_clone(), Some(CONTEXT)));
     }
     let bindings: Vec<_> = keys
         .into_iter()
@@ -164,7 +172,7 @@ pub struct Shell {
     cluster: FocusHandle,
     person_menu: FocusHandle,
     project_menu: FocusHandle,
-    project_places: [FocusHandle; 2],
+    project_places: [FocusHandle; 4],
     find_button: FocusHandle,
     frame_menu: Option<Entity<kit::menu::FrameMenu>>,
     frame_menu_from: Option<FocusHandle>,
@@ -466,6 +474,7 @@ impl Shell {
     }
 
     pub fn go_to(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        let route = route.canonical();
         if !self.audience.may_visit(route) {
             return;
         }
@@ -587,8 +596,12 @@ impl Shell {
         let places = if let Some((organisation, project)) = route.project_scope() {
             let canvas = Route::ProjectCanvas(organisation, project);
             let settings = Route::Project(organisation, project);
+            let charts = Route::ProjectCharts(organisation, project);
+            let logs = Route::ProjectLogs(organisation, project);
             [
                 (canvas, Symbol::Canvas, text::frame::CANVAS),
+                (charts, Symbol::Charts, text::frame::CHARTS),
+                (logs, Symbol::Logs, text::frame::LOGS),
                 (settings, Symbol::Settings, settings.title()),
             ]
             .into_iter()
@@ -602,14 +615,16 @@ impl Shell {
             AREAS
                 .iter()
                 .zip(&self.places)
-                .filter(|(area, _)| area.main() != Route::Account)
+                .filter(|(area, _)| {
+                    self.audience != Audience::Members || area.main() == Route::Dashboard
+                })
                 .filter_map(|(area, focus)| {
                     let entrance = self.place_route(area)?;
                     Some(self.place(
                         area.title,
                         Some(symbol(area)),
                         entrance,
-                        area == route.area(),
+                        area == route.area() && !route.is_personal(),
                         focus,
                         cx,
                     ))
@@ -668,14 +683,12 @@ impl Shell {
     /// The name of the place or of the one thing on screen.
     fn title(&self, cx: &App) -> String {
         let route = self.route();
-        self.screens.name(route, cx).unwrap_or_else(|| {
-            let area = route.area();
-            if area.routes.contains(&route) {
-                area.title.into()
-            } else {
-                route.title().into()
-            }
-        })
+        if matches!(route, Route::Project(..)) {
+            return route.title().into();
+        }
+        self.screens
+            .name(route, cx)
+            .unwrap_or_else(|| route.title().into())
     }
 
     fn connection_mark(&self, cx: &App) -> (Tone, &'static str) {
@@ -696,14 +709,11 @@ impl Shell {
 
     fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = bars::narrow_bar(window, cx);
-        let in_project = self.route().project_scope().is_some();
         let may_choose_projects = self.audience.may_visit(Route::Projects);
         let destination = if !may_choose_projects {
             Route::Dashboard
-        } else if in_project {
-            Route::Projects
         } else {
-            Route::Home
+            Route::Projects
         };
         let name = if destination == Route::Projects {
             text::frame::ALL_PROJECTS
@@ -767,7 +777,8 @@ impl Shell {
         // The screen is made first: the bar above it shows its name.
         let content = self.content(route, window, cx);
         let service_logs = self.screens.showing_service_logs(route, cx);
-        let low = kit::is_low(window, cx);
+        let low = kit::is_low(window, cx)
+            && !matches!(route, Route::Project(..) | Route::ProjectLogs(..));
         let in_project = route.project_scope().is_some();
         // A canvas reaches the edges and moves by itself. The form keeps its
         // buttons in sight below what moves. The map and the panel beside it
@@ -775,13 +786,21 @@ impl Shell {
         let scrolls = !service_logs
             && !matches!(
                 route,
-                Route::ProjectCanvas(..) | Route::NewService(..) | Route::Nodes | Route::Node(_)
+                Route::ProjectCanvas(..)
+                    | Route::Project(..)
+                    | Route::ProjectLogs(..)
+                    | Route::NewService(..)
+                    | Route::Nodes
+                    | Route::Node(_)
             );
         let is_canvas = matches!(route, Route::ProjectCanvas(..));
-        let compact_heading = low && service_logs;
+        let compact_heading = (low && matches!(route, Route::Service(..)))
+            || (matches!(route, Route::ProjectLogs(..)) && kit::is_low(window, cx));
         let heading = (!is_canvas).then(|| {
             bars::screen_heading(
-                self.title(cx),
+                route
+                    .project_view_title()
+                    .map_or_else(|| self.title(cx), str::to_owned),
                 self.screens.place(route, cx),
                 if service_logs {
                     (None, None)
@@ -811,11 +830,18 @@ impl Shell {
             .flex()
             .flex_col();
         let place = SharedString::from(format!("{route:?}"));
+        let inset = |content| {
+            if matches!(route, Route::ProjectCharts(..)) {
+                bars::chart_inset(content)
+            } else {
+                bars::screen_inset(content, in_project)
+            }
+        };
         let screen = if low && !service_logs {
             // No bar stays in its place. A screen that scrolls by itself keeps
             // most of the window, which the keyboard brings into view.
             let around = around.child(match route {
-                _ if scrolls => bars::screen_inset(content, in_project),
+                _ if scrolls => inset(content),
                 Route::NewService(..) => div().child(content),
                 _ => div().h(kit::height(window, cx) * 0.75).child(content),
             });
@@ -828,10 +854,7 @@ impl Shell {
         } else {
             let around = around.flex_1().min_h_0().map(|this| {
                 if scrolls {
-                    this.child(kit::scrolling(
-                        place,
-                        bars::screen_inset(content, in_project),
-                    ))
+                    this.child(kit::scrolling(place, inset(content)))
                 } else {
                     this.child(content)
                 }
@@ -877,13 +900,16 @@ impl Render for Shell {
         let narrow = self.route().project_scope().is_some() || bars::narrow_bar(window, cx);
         let small_height = kit::is_low(window, cx);
         let compact_logs = small_height && self.screens.showing_service_logs(self.route(), cx);
-        let low = small_height && !compact_logs;
+        // Project settings has its own scrolling sections and index.
+        let low = small_height
+            && !compact_logs
+            && !matches!(self.route(), Route::Project(..) | Route::ProjectLogs(..));
         let body = div()
             .flex()
             .flex_1()
             .min_h_0()
             .when(low, |body| body.flex_none().min_h(kit::height(window, cx)))
-            .pr(kit::points(bars::INSET))
+            .pr(bars::INSET)
             .child(self.navigation(narrow, window, cx))
             .child(bars::frame(screen, !compact_logs, cx));
         let surround = div()
@@ -940,11 +966,12 @@ impl Render for Shell {
 
 fn symbol(area: &Area) -> Symbol {
     match area.main() {
-        Route::Home => Symbol::Home,
         Route::Nodes => Symbol::Cluster,
         Route::Databases => Symbol::Storage,
         Route::Dashboard => Symbol::Apps,
-        Route::Account => Symbol::Account,
+        Route::Placement => Symbol::Charts,
+        Route::Organisations => Symbol::People,
+        Route::Settings => Symbol::Settings,
         _ => Symbol::Projects,
     }
 }

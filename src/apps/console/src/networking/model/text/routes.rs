@@ -186,6 +186,10 @@ pub fn address(route: &RouteResource) -> (String, String) {
     }
 }
 
+pub fn destination(service: &str, port: &str) -> String {
+    format!("to {service}, {port}")
+}
+
 /// Where a route leads and at which port, for its card, or which of the two is
 /// gone. `services` are those of the project, once they are read.
 pub fn leads_to(

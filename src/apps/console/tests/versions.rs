@@ -38,11 +38,10 @@ async fn a_screen_that_an_older_installation_lacks_says_so(cx: &mut TestAppConte
     // The Connection screen names it, and the other screens are as they were.
     visit(cx, window, &shell, Route::Connection);
     let said = spoken(cx, window);
-    let named = format!(
-        "These screens do not work with it: {}.",
-        Route::Nodes.title()
+    assert!(
+        said.contains("These screens do not work with it: Cluster."),
+        "{said}"
     );
-    assert!(said.contains(&named), "{said}");
     // The map read the organisations before, and the account reads them again.
     fixture.api.reply(
         "listOrganisations",

@@ -43,15 +43,17 @@ async fn the_tokens_are_listed_with_what_the_schema_has(cx: &mut TestAppContext)
         "A join string sends a machine to 192.0.2.10:7443.",
         "Rack two, Available · vm · expires 16 December 2025",
         &format!("{}, the default roles · used by Node Two", cluster::UNNAMED),
-        "Revoke join token Rack two",
+        "Actions for Rack two",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    // A used token cannot be revoked.
+    // A used token has no actions. The available token offers Revoke in its menu.
     assert!(
-        !tree.contains(&format!("Revoke join token {}", cluster::UNNAMED)),
+        !tree.contains(&format!("Actions for {}", cluster::UNNAMED)),
         "{tree}"
     );
+    click_far(cx, window, format!("actions-token-{RACK_TOKEN}"));
+    assert!(spoken(cx, window).contains("Revoke join token Rack two"));
 }
 
 #[gpui_kit::test]
@@ -237,7 +239,8 @@ async fn a_new_token_says_why_no_machine_can_join(cx: &mut TestAppContext) {
 async fn an_operator_revokes_a_token(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = on_nodes(cx, &fixture).await;
-    click_far(cx, window, format!("revoke-{RACK_TOKEN}"));
+    click_far(cx, window, format!("actions-token-{RACK_TOKEN}"));
+    click(cx, window, format!("revoke-{RACK_TOKEN}"));
     assert!(spoken(cx, window).contains(cluster::REVOKE_INTRO));
     fixture
         .api

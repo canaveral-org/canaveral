@@ -17,15 +17,17 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, MainAction, Symbol},
+    kit::{self, ButtonKind, ButtonState, MainAction, Symbol},
     model::{
         databases::{self, ServiceName},
         errors,
         live::LiveState,
         look::{Kind, Tone},
+        route::Route,
         text::{databases as words, volumes as volume_words},
         volumes::{volume_rows, VolumeRow},
     },
+    screens::Navigate,
 };
 
 use super::{
@@ -51,6 +53,7 @@ pub struct DatabasesScreen {
     chosen: Option<Chosen>,
     canvas: Option<((Id, Id), MayChange)>,
     target: Option<api::Place>,
+    navigate: Option<Navigate>,
     dialog: Option<WeakEntity<ChangeDialog>>,
     refresh_focus: FocusHandle,
     _observing: [Subscription; 2],
@@ -65,8 +68,8 @@ fn reload_databases(organisation: Id, project: Id) -> Reload {
 }
 
 impl DatabasesScreen {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::with_project(None, cx)
+    pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
+        Self::with_project(None, Some(navigate), cx)
     }
 
     pub(crate) fn beside_canvas(
@@ -74,10 +77,14 @@ impl DatabasesScreen {
         may_change: MayChange,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.new(|cx| Self::with_project(Some((key, may_change)), cx))
+        cx.new(|cx| Self::with_project(Some((key, may_change)), None, cx))
     }
 
-    fn with_project(canvas: Option<((Id, Id), MayChange)>, cx: &mut Context<Self>) -> Self {
+    fn with_project(
+        canvas: Option<((Id, Id), MayChange)>,
+        navigate: Option<Navigate>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let session = Session::global(cx);
         let choice = ProjectChoice::shared(cx);
         let mut this = Self {
@@ -90,6 +97,7 @@ impl DatabasesScreen {
             chosen: None,
             canvas,
             target: None,
+            navigate,
             dialog: None,
             refresh_focus: cx.focus_handle(),
         };
@@ -574,16 +582,28 @@ impl DatabasesScreen {
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |databases| {
-                let cards: Vec<_> = databases
-                    .iter()
-                    .filter(|database| target.is_none_or(|id| database.id == id))
-                    .map(|database| card(database, names.as_deref(), true, can_connect, &this, cx))
-                    .collect();
-                if cards.is_empty() && target.is_some() {
+                if let Some(target) = target {
+                    if let Some(database) = databases.iter().find(|database| database.id == target)
+                    {
+                        return card(database, names.as_deref(), true, can_connect, &this, cx);
+                    }
                     return kit::paragraphs("database-gone", vec![words::DATABASE_GONE.into()], cx)
                         .into_any_element();
                 }
-                kit::cards("databases", words::LIST, cards).into_any_element()
+                let cards: Vec<_> = databases
+                    .iter()
+                    .map(|database| {
+                        let row = database_row(database, names.as_deref(), can_connect, &this);
+                        if let Some(navigate) = self.navigate.clone() {
+                            let (organisation, project) = chosen.key;
+                            let route = Route::Database(organisation, project, database.id);
+                            row.open(Rc::new(move |window, cx| navigate(route, window, cx)))
+                        } else {
+                            row
+                        }
+                    })
+                    .collect();
+                kit::items("databases", words::LIST, cards, cx).into_any_element()
             },
             cx,
         );
@@ -617,9 +637,9 @@ impl DatabasesScreen {
                 let nodes = nodes.map(Vec::as_slice).unwrap_or_default();
                 let cards = volume_rows(volumes, services.as_deref(), nodes)
                     .iter()
-                    .map(|row| volume_card(row, cx))
+                    .map(volume_card)
                     .collect();
-                kit::cards("volumes", volume_words::LIST, cards).into_any_element()
+                kit::items("volumes", volume_words::LIST, cards, cx).into_any_element()
             },
             cx,
         );
@@ -636,39 +656,20 @@ impl DatabasesScreen {
 
 /// A volume by its folder, joined to the services that use it, with how it does
 /// and where it is.
-fn volume_card(row: &VolumeRow, cx: &App) -> AnyElement {
-    let id = |part: &str| ElementId::Name(format!("{part}-{}", row.id).into());
-    let node = row.node.as_deref();
-    kit::card(
-        id("volume"),
-        volume_words::row_name(row),
-        None,
-        vec![
-            kit::card_head(
-                Symbol::Kind(Kind::Volume),
-                row.name.clone(),
-                row.size.clone(),
-                cx,
-            )
-            .into_any_element(),
-            kit::joined(
-                Kind::Service,
-                volume_words::users(row),
-                volume_words::nobody(row),
-                cx,
-            )
-            .into_any_element(),
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(kit::status(id("state"), row.tone, row.state.clone(), cx))
-                .children(node.map(|node| kit::quiet(volume_words::on(node), cx)))
-                .into_any_element(),
-        ],
+fn volume_card(row: &VolumeRow) -> kit::Item {
+    let detail = std::iter::once(row.size.clone())
+        .chain(row.node.as_deref().map(volume_words::on))
+        .chain([volume_words::users(row).unwrap_or_else(|| volume_words::nobody(row).into())])
+        .collect::<Vec<_>>()
+        .join(" · ");
+    kit::Item::new(
+        ElementId::Name(format!("volume-{}", row.id).into()),
+        Symbol::Kind(Kind::Volume),
+        row.name.clone(),
+        detail,
     )
-    .into_any_element()
+    .named(volume_words::row_name(row))
+    .state(Some((row.tone, row.state.clone())))
 }
 
 /// The services, once they have been read: none is a read that found none.
@@ -680,28 +681,57 @@ fn loaded_services(state: &LiveState<Vec<ServiceName>>) -> Option<Vec<ServiceNam
     }
 }
 
-/// A button on the card of `database`: its id, its words, whether it can be
-/// used and what it opens.
+/// The same commands run from the row and its open details.
 fn action(
     id: &str,
     label: &'static str,
     database: &DatabaseResource,
-    enabled: bool,
+    unavailable: Option<&'static str>,
     this: &WeakEntity<DatabasesScreen>,
     open: fn(&mut DatabasesScreen, Id, &mut Window, &mut Context<DatabasesScreen>),
-) -> AnyElement {
+) -> kit::RowAction {
     let this = this.clone();
     let database_id = database.id;
-    kit::action(
-        ElementId::Name(format!("{id}-{database_id}").into()),
+    kit::RowAction {
+        id: ElementId::Name(format!("{id}-{database_id}").into()),
         label,
-        Some(words::action_name(label, database)),
-        enabled,
-        move |_, window, cx| {
+        name: words::action_name(label, database),
+        unavailable,
+        invoke: Rc::new(move |window, cx| {
             let _ = this.update(cx, |this, cx| open(this, database_id, window, cx));
-        },
+        }),
+    }
+}
+
+fn database_row(
+    database: &DatabaseResource,
+    services: Option<&[ServiceName]>,
+    can_connect: bool,
+    this: &WeakEntity<DatabasesScreen>,
+) -> kit::Item {
+    let (usage, nearly_full) = match words::disk(database) {
+        Some(words::Disk::NearlyFull(used)) => (Some(used), true),
+        Some(words::Disk::Roomy(used)) => (Some(used), false),
+        None => (None, false),
+    };
+    let state = words::row_state(database, nearly_full);
+    let detail = [
+        words::version(database),
+        words::connection(database, services),
+    ]
+    .into_iter()
+    .chain(usage)
+    .collect::<Vec<_>>()
+    .join(" · ");
+    kit::Item::new(
+        ElementId::Name(format!("database-{}", database.id).into()),
+        Symbol::Kind(Kind::Database),
+        database.spec.name.clone(),
+        detail,
     )
-    .into_any_element()
+    .named(words::row_name(database, services))
+    .state(state)
+    .actions(database_actions(database, true, can_connect, this))
 }
 
 /// One database, what its server does, and the service it is meant for, joined
@@ -717,52 +747,21 @@ fn card(
     cx: &App,
 ) -> AnyElement {
     let id = database.id;
-    let mut actions = Vec::new();
-    if !databases::deleting(database) {
-        let connected = database.service_id.is_some();
-        let connect = if connected {
-            words::CHANGE_SERVICE
-        } else {
-            words::CONNECT
-        };
-        actions.push(action(
-            "connect",
-            connect,
-            database,
-            may_change && can_connect,
-            this,
-            DatabasesScreen::connect,
-        ));
-        if connected {
-            actions.push(action(
-                "disconnect",
-                words::DISCONNECT,
-                database,
-                may_change,
-                this,
-                DatabasesScreen::disconnect,
-            ));
-        }
-        if let Some(start) = databases::can_run(database) {
-            let label = if start { words::START } else { words::STOP };
-            actions.push(action(
-                "run",
-                label,
-                database,
-                may_change,
-                this,
-                DatabasesScreen::run,
-            ));
-        }
-        actions.push(action(
-            "delete",
-            words::DELETE,
-            database,
-            may_change,
-            this,
-            DatabasesScreen::delete,
-        ));
-    }
+    let actions = database_actions(database, may_change, can_connect, this)
+        .into_iter()
+        .map(|action| {
+            kit::button_of(
+                action.id,
+                action.label,
+                ButtonKind::Usual,
+                action
+                    .unavailable
+                    .map_or(ButtonState::Ready, ButtonState::Off),
+                move |_, window, cx| (action.invoke)(window, cx),
+            )
+            .named(action.name)
+            .into_any_element()
+        });
     let service = words::service(database, services);
     let nothing = service.as_ref().err().copied().unwrap_or_default();
     let state = words::server(database).map(|(tone, words)| {
@@ -828,4 +827,60 @@ impl Render for DatabasesScreen {
             .children(list)
             .into_any_element()
     }
+}
+
+fn database_actions(
+    database: &DatabaseResource,
+    may_change: bool,
+    can_connect: bool,
+    this: &WeakEntity<DatabasesScreen>,
+) -> Vec<kit::RowAction> {
+    let mut actions = Vec::new();
+    let denied = (!may_change).then_some(words::WRITE_REFUSED);
+    if !databases::deleting(database) {
+        let connected = database.service_id.is_some();
+        let connect = if connected {
+            words::CHANGE_SERVICE
+        } else {
+            words::CONNECT
+        };
+        actions.push(action(
+            "connect",
+            connect,
+            database,
+            denied.or((!can_connect).then_some(words::SERVICE_REQUIRED)),
+            this,
+            DatabasesScreen::connect,
+        ));
+        if connected {
+            actions.push(action(
+                "disconnect",
+                words::DISCONNECT,
+                database,
+                denied,
+                this,
+                DatabasesScreen::disconnect,
+            ));
+        }
+        if let Some(start) = databases::can_run(database) {
+            let label = if start { words::START } else { words::STOP };
+            actions.push(action(
+                "run",
+                label,
+                database,
+                denied,
+                this,
+                DatabasesScreen::run,
+            ));
+        }
+        actions.push(action(
+            "delete",
+            words::DELETE,
+            database,
+            denied,
+            this,
+            DatabasesScreen::delete,
+        ));
+    }
+    actions
 }

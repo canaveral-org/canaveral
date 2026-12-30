@@ -10,6 +10,8 @@ mod fixture;
 #[allow(dead_code)]
 mod shop;
 
+#[path = "parts.rs"]
+mod parts;
 #[path = "pieces.rs"]
 mod pieces;
 
@@ -74,6 +76,13 @@ pub enum FakeApp {
 }
 
 /// One thing that a person does on the screen before it is drawn.
+#[cfg_attr(
+    test,
+    allow(
+        dead_code,
+        reason = "The separate snapshot test uses additional actions."
+    )
+)]
 #[derive(Clone, Debug)]
 pub enum Step {
     Press(String),
@@ -83,7 +92,6 @@ pub enum Step {
     Focus(String),
     #[cfg(test)]
     DamagedAppearance,
-    #[cfg(test)]
     Theme(canaveral_console::model::themes::BuiltIn),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
@@ -220,6 +228,8 @@ pub fn detail(name: &str) -> Option<Route> {
             ("organisation", &[id]) => Some(Route::Organisation(id)),
             ("node", &[id]) => Some(Route::Node(id)),
             ("project", &[organisation, id]) => Some(Route::Project(organisation, id)),
+            ("project-charts", &[organisation, id]) => Some(Route::ProjectCharts(organisation, id)),
+            ("project-logs", &[organisation, id]) => Some(Route::ProjectLogs(organisation, id)),
             ("canvas", &[organisation, id]) => Some(Route::ProjectCanvas(organisation, id)),
             ("service", &[organisation, project, id]) => {
                 Some(Route::Service(organisation, project, id))
@@ -241,6 +251,9 @@ pub fn detail(name: &str) -> Option<Route> {
         "organisation" => Some(Route::Organisation(lab)),
         "canvas" => Some(Route::ProjectCanvas(lab, project)),
         "project" => Some(Route::Project(lab, project)),
+        "project-charts" => Some(Route::ProjectCharts(lab, project)),
+        "project-logs" => Some(Route::ProjectLogs(lab, project)),
+        "home" => Some(Route::Projects),
         "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
         "new-service" => Some(Route::NewService(lab, project)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
@@ -260,6 +273,16 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
     let fixture = Fixture::signed_out();
     let (mut cx, window, _) = open(fixture.connection(), snapshot, pieces::Pieces::build)?;
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    cx.capture_screenshot(window)
+}
+
+pub fn render_parts(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let fixture = Fixture::signed_out();
+    let (mut cx, window, _) = open(fixture.connection(), snapshot, parts::Parts::build)?;
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    for action in &snapshot.steps {
+        step(&mut cx, window, action)?;
+    }
     cx.capture_screenshot(window)
 }
 
@@ -384,7 +407,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
             fixture.answer_cluster(count);
             fixture.answer_settings("listNodeSettings", None);
-            if snapshot.route == Route::Home {
+            if matches!(snapshot.route, Route::Projects | Route::ClusterSummary) {
                 // Its project cards read what is in the projects once more.
                 fixture.answer_cluster(count);
                 for _ in 0..2 {
@@ -395,6 +418,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.api.reply("getHostname", claim);
                 let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
                 fixture.api.reply("getProjectCanvas", places);
+                fixture
+                    .api
+                    .reply_by("getVm", |_| FakeResponse::new(200, fixture::builder()));
             }
         }
         FakeSession::SignedIn if snapshot.projects.is_some() => {
@@ -444,6 +470,17 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
             if snapshot.route == Route::Projects {
                 fixture.answer_empty_projects();
+            }
+            if matches!(
+                snapshot.route,
+                Route::ProjectCharts(..) | Route::ProjectLogs(..)
+            ) {
+                fixture.api.reply_by("getServiceMetrics", |_| {
+                    FakeResponse::new(200, fixture::healthy_use())
+                });
+                fixture.api.reply_by("getServiceLogs", |_| {
+                    FakeResponse::new(200, fixture::sample_logs())
+                });
             }
             // The workloads of Example Website, for whichever screen is drawn. Two
             // screens read the services, each with other made-up ones.
@@ -769,7 +806,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             cx.run_until_parked();
             let shown = cx.update_window(window, |_, window, _| {
                 let mut elements = window.elements().into_iter();
-                elements.any(|one| one.label() == Some("Home") && one.disabled() == Some(false))
+                elements.any(|one| one.label() == Some("Projects") && one.disabled() == Some(false))
             })?;
             if shown {
                 break;
@@ -838,6 +875,7 @@ const VMS: [(&str, &str); 3] = [
 ];
 
 fn answer_projects(fixture: &Fixture, count: usize) {
+    use serde_json::{json, Value};
     const NAMES: [&str; 8] = [
         "Website",
         "Docs",
@@ -848,44 +886,120 @@ fn answer_projects(fixture: &Fixture, count: usize) {
         "Archive",
         "Playground",
     ];
-    const BLOCKS: [usize; 8] = [12, 3, 40, 0, 2, 7, 1, 5];
+    const BLOCKS: [usize; 8] = [12, 3, 8, 0, 2, 7, 1, 5];
     fixture.answer_operator();
-    let projects: Vec<_> = (0..count)
-        .map(|index| {
-            let mut project = fixture::project();
-            project["id"] = format!("9b000000-0000-4000-8000-{:012}", index + 1).into();
-            project["name"] = format!("Example {}", NAMES[index % NAMES.len()]).into();
-            project
-        })
-        .collect();
-    let projects = serde_json::json!({ "items": projects, "nextCursor": null });
-    let reply = |operation, answer| fixture.api.reply(operation, answer);
-    reply("listProjects", FakeResponse::new(200, projects));
-    for index in 0..count.min(12) {
-        if index == 6 {
-            reply("listRoutes", FakeResponse::problem(403, "forbidden"));
+    fixture.api.reply_by("listOrganisations", |_| {
+        FakeResponse::new(200, fixture::organisations())
+    });
+    fixture
+        .api
+        .reply_by("listNodes", |_| FakeResponse::new(200, fixture::nodes()));
+    fixture.answer_metrics(Vec::new());
+    let mut shops = std::collections::BTreeMap::new();
+    let projects: Vec<_> =
+        (0..count)
+            .map(|index| {
+                let id = format!("9b000000-0000-4000-8000-{:012}", index + 1);
+                let mut project = fixture::project();
+                project["id"] = json!(id);
+                project["project"]["projectId"] = json!(id);
+                project["name"] = format!("Example {}", NAMES[index % NAMES.len()]).into();
+                if index != 6 {
+                    let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
+                    if index % 4 == 1 {
+                        shop.vm("builder", "ready", None);
+                    }
+                    for thing in shop
+                        .services
+                        .iter_mut()
+                        .chain(&mut shop.volumes)
+                        .chain(&mut shop.vms)
+                        .chain(&mut shop.routes)
+                    {
+                        thing["project"]["projectId"] = json!(id);
+                    }
+                    if index % 2 == 0 {
+                        shop.places = shop.services.iter().enumerate().map(|(row, service)| json!({
+                    "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
+                })).collect();
+                    }
+                    shops.insert(id, shop);
+                }
+                project
+            })
+            .collect();
+    let page =
+        |items: &[Value]| FakeResponse::new(200, json!({ "items": items, "nextCursor": null }));
+    fixture.api.reply_by("listProjects", move |request| {
+        page(if request.path.contains(fixture::LAB) {
+            &projects
         } else {
-            let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
-            if index % 4 == 1 {
-                shop.vm("builder", "ready", None);
+            &[]
+        })
+    });
+    let shops = Arc::new(shops);
+    type Resources = fn(&shop::Shop) -> &[Value];
+    let lists: [(_, Resources); 4] = [
+        ("listRoutes", |shop| &shop.routes),
+        ("listServices", |shop| &shop.services),
+        ("listVms", |shop| &shop.vms),
+        ("listVolumes", |shop| &shop.volumes),
+    ];
+    for (operation, items) in lists {
+        let shops = shops.clone();
+        fixture.api.reply_by(operation, move |request| {
+            let shop = request.path.split('/').find_map(|part| shops.get(part));
+            match shop {
+                Some(shop) => page(items(shop)),
+                None => FakeResponse::problem(403, "forbidden"),
             }
-            if shop.services.is_empty() {
-                // There is nothing to place, so nobody asks for the places.
-                shop.answer_lists(fixture);
-                continue;
-            }
-            // Somebody put the services of every other project under each other.
-            if index % 2 == 0 {
-                let below = |(row, service): (usize, &serde_json::Value)| {
-                    serde_json::json!({
-                        "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
-                    })
-                };
-                shop.places = shop.services.iter().enumerate().map(below).collect();
-            }
-            shop.answer(fixture);
-        }
+        });
     }
+    for (operation, resources) in [
+        ("listDatabases", fixture::databases()),
+        ("listSecrets", fixture::secrets(1)),
+    ] {
+        fixture.api.reply_by(operation, move |request| {
+            if request.path.contains(fixture::PROJECT) {
+                FakeResponse::new(200, resources.clone())
+            } else {
+                page(&[])
+            }
+        });
+    }
+    let all = shops.clone();
+    fixture.api.reply_by("getProjectCanvas", move |request| {
+        let shop = request.path.split('/').find_map(|part| all.get(part));
+        FakeResponse::new(200, json!({ "places": shop.map(|shop| &shop.places) }))
+    });
+    let all = shops.clone();
+    fixture.api.reply_by("getService", move |request| {
+        let mut parts = request.path.split('/');
+        let shop = parts.find_map(|part| all.get(part));
+        let service = parts.next_back();
+        let service = shop.and_then(|shop| {
+            shop.services
+                .iter()
+                .find(|item| item["id"].as_str() == service)
+        });
+        service.map_or_else(
+            || FakeResponse::problem(404, "not_found"),
+            |item| FakeResponse::new(200, item.clone()),
+        )
+    });
+    fixture.api.reply_by("getVm", move |request| {
+        let mut parts = request.path.split('/');
+        let shop = parts.find_map(|part| shops.get(part));
+        let vm = parts.next_back();
+        let vm = shop.and_then(|shop| shop.vms.iter().find(|item| item["id"].as_str() == vm));
+        vm.map_or_else(
+            || FakeResponse::problem(404, "not_found"),
+            |item| FakeResponse::new(200, item.clone()),
+        )
+    });
+    fixture
+        .api
+        .reply_by("getHostname", |_| FakeResponse::problem(404, "not_found"));
 }
 
 /// The root of the window: the shell, or a panel alone.
@@ -960,9 +1074,9 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         #[cfg(test)]
         #[cfg(test)]
         Step::DamagedAppearance => {}
-        #[cfg(test)]
         Step::Theme(theme) => {
             let theme = *theme;
+            kit::theme::kept_in(None, cx);
             kit::theme::change(cx, move |themes| {
                 themes.select(canaveral_console::model::themes::Choice::BuiltIn(theme));
                 kit::theme::Said::Heard(String::new())

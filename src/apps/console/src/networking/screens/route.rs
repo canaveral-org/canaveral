@@ -8,13 +8,13 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{HostnameState, HostnameStatus, Id, IngressStatus, RouteResource};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Subscription, WeakEntity,
+    Window,
 };
 
 use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
-    kit,
+    kit::{self, ButtonKind, ButtonState, Gap},
     model::{
         route::Route,
         specs,
@@ -389,35 +389,36 @@ impl RouteScreen {
         kit::row(
             "route-changes",
             vec![
-                kit::action(
+                kit::button_of(
                     "edit",
                     shared::EDIT,
-                    Some(shared::edit_name(name)),
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.edit(window, cx)),
                 )
+                .named(shared::edit_name(name))
                 .into_any_element(),
-                kit::action(
+                kit::button_of(
                     "edit-json",
                     shared::EDIT_JSON,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.edit_as_json(window, cx)),
                 )
                 .into_any_element(),
-                kit::action(
+                kit::button_of(
                     "manage",
                     shared::MANAGE,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.manage(window, cx)),
                 )
                 .into_any_element(),
-                kit::action(
+                kit::button_of(
                     "delete",
                     shared::DELETE,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.delete(window, cx)),
                 )
                 .into_any_element(),
@@ -436,11 +437,11 @@ impl RouteScreen {
         let mut buttons = Vec::new();
         match &status {
             None if answered => buttons.push(
-                kit::action(
+                kit::button_of(
                     "claim",
                     words::CLAIM,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.claim(window, cx)),
                 )
                 .into_any_element(),
@@ -452,21 +453,21 @@ impl RouteScreen {
                 );
                 if open {
                     buttons.push(
-                        kit::action(
+                        kit::button_of(
                             "verify",
                             words::VERIFY,
-                            None,
-                            true,
+                            ButtonKind::Usual,
+                            ButtonState::Ready,
                             cx.listener(|this, _, window, cx| this.verify(window, cx)),
                         )
                         .into_any_element(),
                     );
                     buttons.push(
-                        kit::action(
+                        kit::button_of(
                             "withdraw-hostname",
                             words::WITHDRAW_HOSTNAME,
-                            None,
-                            true,
+                            ButtonKind::Usual,
+                            ButtonState::Ready,
                             cx.listener(|this, _, window, cx| this.withdraw_hostname(window, cx)),
                         )
                         .into_any_element(),
@@ -486,16 +487,14 @@ impl RouteScreen {
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |status| {
                 let Some(status) = status else {
-                    return div().into_any_element();
+                    return kit::column("no-hostname-details", Gap::None).into_any_element();
                 };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .when(status.state == HostnameState::Pending, |this| {
-                        this.child(kit::note("proof", words::proof(status), cx))
-                    })
-                    .child(kit::fields("hostname-fields", words::hostname(status), cx))
+                kit::column("hostname-details", Gap::Related)
+                    .children(
+                        (status.state == HostnameState::Pending)
+                            .then(|| kit::note("proof", words::proof(status), cx)),
+                    )
+                    .child(kit::table("hostname-fields", words::hostname(status), cx))
                     .into_any_element()
             },
             cx,
@@ -503,13 +502,8 @@ impl RouteScreen {
         kit::section(
             "hostname",
             words::HOSTNAME_SECTION,
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .when(!buttons.is_empty(), |this| {
-                    this.child(kit::row("hostname-actions", buttons))
-                })
+            kit::column("hostname-content", Gap::Related)
+                .children((!buttons.is_empty()).then(|| kit::row("hostname-actions", buttons)))
                 .child(content),
             cx,
         )
@@ -525,19 +519,19 @@ impl RouteScreen {
         let mut buttons = Vec::new();
         if let Some(status) = &status {
             buttons.push(match status.claim_generation {
-                None => kit::action(
+                None => kit::button_of(
                     "publish",
                     words::PUBLISH,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.publish(window, cx)),
                 )
                 .into_any_element(),
-                Some(_) => kit::action(
+                Some(_) => kit::button_of(
                     "withdraw-publication",
                     words::WITHDRAW_PUBLICATION,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.withdraw_publication(window, cx)),
                 )
                 .into_any_element(),
@@ -553,20 +547,15 @@ impl RouteScreen {
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |status| {
-                kit::fields("publication-fields", words::publication(status), cx).into_any_element()
+                kit::table("publication-fields", words::publication(status), cx).into_any_element()
             },
             cx,
         );
         kit::section(
             "publication",
             words::PUBLICATION_SECTION,
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .when(!buttons.is_empty(), |this| {
-                    this.child(kit::row("publication-actions", buttons))
-                })
+            kit::column("publication-content", Gap::Related)
+                .children((!buttons.is_empty()).then(|| kit::row("publication-actions", buttons)))
                 .child(content),
             cx,
         )
@@ -604,7 +593,7 @@ impl Render for RouteScreen {
             },
             move |_, _, cx| route.update(cx, |live, cx| live.reload(cx)),
             |read| {
-                kit::fields(
+                kit::table(
                     "route-fields",
                     words::details(&read.resource, &services),
                     cx,
@@ -613,17 +602,11 @@ impl Render for RouteScreen {
             },
             cx,
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("route-page")
             .child(kit::section(
                 "details",
                 words::DETAILS_SECTION,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
+                kit::column("route-details", Gap::Related)
                     .children(actions)
                     .child(details),
                 cx,

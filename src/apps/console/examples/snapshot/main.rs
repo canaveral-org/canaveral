@@ -8,13 +8,16 @@ use canaveral_console::model::{
     palette::{Appearance, Contrast},
     route::Route,
 };
-use render::{render, render_pieces, FakeApp, FakeService, FakeSession, Snapshot, Step};
+use render::{
+    render, render_parts, render_pieces, FakeApp, FakeService, FakeSession, Snapshot, Step,
+};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
   --route <name>         The screen, such as cluster or virtual-machines, or
-                         pieces for every shared piece on one sheet, or
+                         parts for the shared-kit catalogue, pieces for the
+                         original sample sheet, or
                          placement, organisation, canvas, project, service,
                          new-service, vm, request, simulator or route for one
                          of the fake
@@ -22,6 +25,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
+  --theme <name>         neutral-light, neutral-dark, clay, harbour or moss
   --private-app <state>  Show one dashboard app, closed, connecting, open or failed
   --contrast <name>      usual or more [usual]
   --session <name>       signed-out, signed-in, member, project-admin,
@@ -69,6 +73,7 @@ fn main() -> ExitCode {
 fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let mut file = None;
     let mut pieces = false;
+    let mut parts = false;
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
@@ -113,6 +118,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         let unknown = || format!("{argument} does not accept {value}.");
         match argument.as_str() {
             "--route" if value == "pieces" => pieces = true,
+            "--route" if value == "parts" => parts = true,
             "--route" => {
                 snapshot.route = Route::all()
                     .find(|route| route.title().to_lowercase().replace(' ', "-") == value)
@@ -125,6 +131,15 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     "dark" => Appearance::Dark,
                     _ => return Err(unknown().into()),
                 }
+            }
+            "--theme" => {
+                use canaveral_console::model::themes::BuiltIn;
+                let theme = BuiltIn::ALL
+                    .into_iter()
+                    .find(|theme| theme.key() == value)
+                    .ok_or_else(unknown)?;
+                snapshot.appearance = theme.theme().appearance();
+                snapshot.steps.push(Step::Theme(theme));
             }
             "--contrast" => {
                 snapshot.contrast = match value.as_str() {
@@ -214,7 +229,9 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
     }
     let file = file.ok_or("Name the file to write.")?;
-    let image = if pieces {
+    let image = if parts {
+        render_parts(&snapshot)?
+    } else if pieces {
         render_pieces(&snapshot)?
     } else {
         render(&snapshot)?

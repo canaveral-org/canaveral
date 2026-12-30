@@ -307,6 +307,41 @@ fn main() {
     waiting_pictures();
     service_pictures();
     reviewed_service_pictures();
+    parts_picture();
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn parts_picture() {
+    use canaveral_console::model::{
+        palette::{Appearance, Contrast},
+        route::Route,
+    };
+    use render::{render_parts, FakeService, FakeSession, Snapshot};
+    let image = render_parts(&Snapshot {
+        route: Route::Projects,
+        appearance: Appearance::Light,
+        contrast: Contrast::Usual,
+        session: FakeSession::SignedOut,
+        service: FakeService::Mixed,
+        panel: false,
+        logs: false,
+        offline_logs: false,
+        text_size: 100,
+        size: (1320, 3600),
+        scale: 1.,
+        machines: None,
+        projects: None,
+        steps: Vec::new(),
+        blocks: 0,
+        reported: false,
+        vms: 0,
+        lone: false,
+        canvas_databases: false,
+    })
+    .unwrap();
+    let tones: std::collections::HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
+    assert!(tones.len() > 25, "The catalogue did not draw its examples");
+    println!("snapshot: drew the shared parts catalogue");
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

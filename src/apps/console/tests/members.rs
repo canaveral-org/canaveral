@@ -104,9 +104,6 @@ async fn an_owner_sees_the_members_and_the_audit(cx: &mut TestAppContext) {
         "Grace Example, Member",
         "Member not set up yet, Member",
         "Invited 15 December 2025",
-        "Change the role of Grace Example",
-        "Remove Grace Example",
-        "New setup credential for Member not set up yet",
         "Setup credential for Grace Example, Issued 15 December 2025",
         "Used 15 December 2025",
         "Setup credential for Member not set up yet, Issued 15 December 2025",
@@ -115,6 +112,16 @@ async fn an_owner_sees_the_members_and_the_audit(cx: &mut TestAppContext) {
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    common::open_row_menu(cx, window, &format!("member-{GRACE}"));
+    let menu = spoken(cx, window);
+    for expected in ["Change the role of Grace Example", "Remove Grace Example"] {
+        assert!(menu.contains(expected), "lacks {expected}: {menu}");
+    }
+    assert!(!menu.contains("New setup credential for Grace Example"));
+    common::press(cx, window, &["escape"]);
+    common::open_row_menu(cx, window, &format!("member-{PENDING}"));
+    let menu = spoken(cx, window);
+    assert!(menu.contains("New setup credential for Member not set up yet"));
     // A member who has set up their account needs no new credential.
     assert!(!tree.contains("New setup credential for Grace Example"));
     // Only an operator issues the first owner's setup.
@@ -226,7 +233,12 @@ async fn a_role_changed_meanwhile_is_read_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, shell) = on_lab(cx, &fixture).await;
-    click(cx, window, format!("change-role-{GRACE}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("member-{GRACE}"),
+        &format!("change-role-{GRACE}"),
+    );
     click(cx, window, "organisation-role-owner");
     fixture.api.reply(
         "editOrganisationMember",
@@ -251,7 +263,12 @@ async fn the_last_owner_cannot_be_removed(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, shell) = on_lab(cx, &fixture).await;
-    click(cx, window, format!("remove-{ADA_IN_LAB}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("member-{ADA_IN_LAB}"),
+        &format!("remove-{ADA_IN_LAB}"),
+    );
     let tree = spoken(cx, window);
     assert!(tree.contains(words::REMOVE_INTRO), "{tree}");
     fixture.api.reply(
@@ -269,7 +286,12 @@ async fn the_last_owner_cannot_be_removed(cx: &mut TestAppContext) {
     // Another member is removed, and the members are read again.
     press(cx, window, &["escape"]);
     assert!(!dialog_open(cx, window));
-    click(cx, window, format!("remove-{GRACE}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("member-{GRACE}"),
+        &format!("remove-{GRACE}"),
+    );
     fixture.api.reply(
         "deleteOrganisationMember",
         FakeResponse::new(204, Value::Null),
@@ -288,7 +310,12 @@ async fn a_setup_credential_dialog_names_its_pending_member(cx: &mut TestAppCont
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, shell) = on_lab(cx, &fixture).await;
-    click(cx, window, format!("new-setup-{PENDING}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("member-{PENDING}"),
+        &format!("new-setup-{PENDING}"),
+    );
     assert!(spoken(cx, window).contains(words::NEW_SETUP_INTRO));
     let organisation = screen(cx, &shell, LAB);
     cx.update(|cx| {
@@ -406,7 +433,12 @@ async fn an_invitation_of_a_former_member_says_whose_it_was(cx: &mut TestAppCont
         fixture.api.reply(operation, FakeResponse::new(200, body));
     }
     let (window, _) = on_lab(cx, &fixture).await;
-    click(cx, window, format!("audit-details-{GRACE_SETUP}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("audit-{GRACE_SETUP}"),
+        &format!("audit-details-{GRACE_SETUP}"),
+    );
     let tree = spoken(cx, window);
     let expected = format!("For: A former member ({gone})");
     assert!(tree.contains(&expected), "lacks {expected}: {tree}");
@@ -421,7 +453,12 @@ async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
     fixture
         .api
         .reply("getSetupAudit", FakeResponse::new(200, record));
-    click(cx, window, format!("audit-details-{GRACE_SETUP}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("audit-{GRACE_SETUP}"),
+        &format!("audit-details-{GRACE_SETUP}"),
+    );
     settle(cx);
     assert!(request(&fixture, "getSetupAudit")
         .path
@@ -434,12 +471,20 @@ async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
         "Expires: 16 December 2025, 00:00 UTC",
         "Outcome: Used by Grace Example on 15 December 2025",
         GRACE_SETUP,
-        "Hide the details of the setup credential for Grace Example",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    common::open_row_menu(cx, window, &format!("audit-{GRACE_SETUP}"));
+    let menu = spoken(cx, window);
+    assert!(menu.contains("Hide the details of the setup credential for Grace Example"));
+    common::press(cx, window, &["escape"]);
     // The same button closes them again.
-    click(cx, window, format!("audit-details-{GRACE_SETUP}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("audit-{GRACE_SETUP}"),
+        &format!("audit-details-{GRACE_SETUP}"),
+    );
     let tree = spoken(cx, window);
     assert!(!tree.contains("Issued by: Ada Example"), "{tree}");
     assert_eq!(count(&fixture, "getSetupAudit"), 1);

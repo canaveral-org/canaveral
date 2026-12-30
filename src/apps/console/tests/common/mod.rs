@@ -126,6 +126,19 @@ pub fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpu
     settle(cx);
 }
 
+pub fn row_action(cx: &mut TestAppContext, window: AnyWindowHandle, row: &str, action: &str) {
+    open_row_menu(cx, window, row);
+    click(
+        cx,
+        window,
+        gpui_kit::ElementId::Name(action.to_owned().into()),
+    );
+}
+
+pub fn open_row_menu(cx: &mut TestAppContext, window: AnyWindowHandle, row: &str) {
+    click(cx, window, format!("actions-{row}"));
+}
+
 /// Empties a field, then types `text` into it.
 pub fn retype(cx: &mut TestAppContext, window: AnyWindowHandle, field: &Field, text: &str) {
     cx.update_window(window, |_, window, cx| field.clear(window, cx))
@@ -347,6 +360,113 @@ pub fn click_far_in_panel(
 /// Scrolls the screen to its end.
 pub fn scroll_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
     scroll_at(cx, window, -100_000., over_the_screen);
+}
+
+/// Finds the first complete line and its offset within the visible list.
+pub fn first_visible_log_line(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    list: &'static str,
+) -> (String, gpui_kit::Pixels) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let viewport = window.find(list).bounds();
+        let elements = window.elements();
+        let row = elements
+            .iter()
+            .filter(|item| {
+                item.role() == Some(Role::ListItem)
+                    && item.visible()
+                    && item.bounds().top() >= viewport.top()
+                    && item.bounds().bottom() <= viewport.bottom()
+            })
+            .min_by_key(|item| item.bounds().top())
+            .expect("one complete log line is visible");
+        (
+            row.label().unwrap().to_string(),
+            row.bounds().top() - viewport.top(),
+        )
+    })
+    .unwrap()
+}
+
+/// A wrapped notice stays inside the same column as the output.
+pub fn assert_log_notice_fits(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    list: &'static str,
+    prefix: &str,
+) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let viewport = window.find(list).bounds();
+        let notice = window
+            .elements()
+            .into_iter()
+            .find(|item| {
+                item.role() == Some(Role::ListItem)
+                    && item.label().is_some_and(|label| label.starts_with(prefix))
+            })
+            .expect("the test notice was drawn");
+        let bounds = notice.bounds();
+        assert!(
+            bounds.left() >= viewport.left() && bounds.right() <= viewport.right(),
+            "{bounds:?} inside {viewport:?}"
+        );
+        assert!(
+            bounds.size.height >= gpui_kit::px(58.),
+            "the notice wraps onto a second line: {bounds:?}"
+        );
+        let rule_id = gpui_kit::ElementId::from("log-notice-rule");
+        let rule = window
+            .elements()
+            .into_iter()
+            .find(|item| {
+                item.path().starts_with(notice.path()) && item.path().last() == Some(&rule_id)
+            })
+            .expect("the divider ends the same notice");
+        assert!(
+            (viewport.right() - rule.bounds().right()) <= gpui_kit::px(36.),
+            "the rule reaches the far edge of the log: {:?} inside {viewport:?}",
+            rule.bounds()
+        );
+    })
+    .unwrap();
+}
+
+/// Reads earlier lines with phased trackpad gestures that begin over the log list.
+pub fn swipe_back_in_logs(cx: &mut TestAppContext, window: AnyWindowHandle, list: &'static str) {
+    use gpui_kit::{point, px, Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase};
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let viewport = window
+            .find(list)
+            .bounds()
+            .intersect(&Bounds::new(point(px(0.), px(0.)), window.viewport_size()));
+        assert!(
+            viewport.size.height > px(24.),
+            "Log viewport is too small: {viewport:?}"
+        );
+        for _ in 0..12 {
+            for (delta, touch_phase) in [
+                (0., TouchPhase::Started),
+                (40., TouchPhase::Moved),
+                (40., TouchPhase::Moved),
+                (0., TouchPhase::Ended),
+            ] {
+                let event = ScrollEvent {
+                    position: viewport.center(),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    touch_phase,
+                    ..Default::default()
+                };
+                window.dispatch_event(event.to_platform_input(), cx);
+                window.render_frame(cx);
+            }
+        }
+    })
+    .unwrap();
 }
 
 /// Scrolls the panel beside the canvas to its end.

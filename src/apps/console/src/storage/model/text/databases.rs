@@ -15,8 +15,11 @@ pub const DATABASE_GONE: &str = "This database is no longer listed in the projec
 pub const EMPTY: &str = "Nothing is stored here yet";
 pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
 pub const REFRESH_NAME: &str = "Read the databases, volumes and services again";
+pub const WRITE_REFUSED: &str = "Only project admins can change this database.";
+pub const SERVICE_REQUIRED: &str = "A service must be available before you can connect it.";
 
 /// What to do about a disk that is nearly full.
+pub const DISK_NEARLY_FULL: &str = "Nearly full";
 pub const NEARLY_FULL: &str = "The disk is nearly full. Remove data you do not need: a database with a full disk stops accepting changes.";
 
 pub const SERVICES_LOADING: &str = "Loading the project's services…";
@@ -140,6 +143,27 @@ pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
         None => phase,
     };
     Some((tone, words))
+}
+
+pub(crate) fn row_state(database: &DatabaseResource, nearly_full: bool) -> Option<(Tone, String)> {
+    use crate::model::storage_state::{worst, Severity};
+
+    let server = server(database).map(|(tone, words)| {
+        let severity = match database.status.as_ref().map(|status| &status.phase) {
+            Some(DatabaseStatusPhase::NotReady) => Severity::Unavailable,
+            Some(
+                DatabaseStatusPhase::Stopping
+                | DatabaseStatusPhase::Stopped
+                | DatabaseStatusPhase::Deleting,
+            ) => Severity::GoingAway,
+            Some(DatabaseStatusPhase::Starting) => Severity::Changing,
+            _ => Severity::Other,
+        };
+        (severity, tone, words)
+    });
+    let capacity =
+        nearly_full.then(|| (Severity::NearlyFull, Tone::Warning, DISK_NEARLY_FULL.into()));
+    worst(server.into_iter().chain(capacity))
 }
 
 pub const NOT_CONNECTED: &str = "Not connected";

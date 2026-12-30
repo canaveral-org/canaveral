@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Live, Session},
-    kit::{self, Field, ListRow, Pick},
+    kit::{self, ButtonKind, ButtonState, Field, Pick, Symbol},
     model::{
         errors::Wording,
         forms::{self, Bucket, PlacementQuery},
@@ -366,16 +366,11 @@ impl Render for PlacementScreen {
                     let rows: Vec<_> = explanation
                         .nodes
                         .iter()
-                        .map(|item| {
+                        .enumerate()
+                        .map(|(index, item)| {
                             let node = names.of(item.node.node_id);
                             let decision = cluster::decision(&item.decision);
-                            ListRow {
-                                name: format!("{node}, {decision}"),
-                                main: node,
-                                beside: decision,
-                                current: false,
-                                actions: Vec::new(),
-                            }
+                            kit::Item::new(index, Symbol::Cluster, node, decision)
                         })
                         .collect();
                     div()
@@ -391,7 +386,7 @@ impl Render for PlacementScreen {
                             kit::paragraphs("decisions", vec![cluster::NO_NODES.into()], cx)
                                 .into_any_element()
                         } else {
-                            kit::rows("decisions", cluster::DECISIONS, rows, cx).into_any_element()
+                            kit::items("decisions", cluster::DECISIONS, rows, cx).into_any_element()
                         })
                         .into_any_element()
                 },
@@ -427,11 +422,11 @@ impl Render for PlacementScreen {
             .when_some(self.problem.clone(), |this, wording| {
                 this.child(kit::problem("problem", &wording, cx))
             })
-            .child(kit::action(
+            .child(kit::button_of(
                 "explain",
                 cluster::EXPLAIN,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 cx.listener(|this, _, window, cx| this.explain(window, cx)),
             ))
             .children(answer)

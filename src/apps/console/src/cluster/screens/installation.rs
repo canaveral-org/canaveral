@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit,
+    kit::{self, ButtonKind, ButtonState},
     model::{format, text},
 };
 
@@ -167,11 +167,11 @@ impl Render for InstallationScreen {
                         ],
                         cx,
                     ))
-                    .child(kit::action(
+                    .child(kit::button_of(
                         "rename",
                         text::installation::RENAME,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, window, cx| this.rename(window, cx)),
                     ))
                     .into_any_element()

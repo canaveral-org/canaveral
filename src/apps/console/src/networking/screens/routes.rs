@@ -386,10 +386,9 @@ impl RoutesScreen {
                         words::leads_to(route, known),
                         reach.state(route, known),
                         Rc::new(move |window, cx| navigate(to, window, cx)),
-                        cx,
                     )
                 });
-                kit::cards("routes", words::LIST, cards.collect()).into_any_element()
+                kit::items("routes", words::LIST, cards.collect(), cx).into_any_element()
             },
             cx,
         );
@@ -404,44 +403,28 @@ fn card(
     leads: Result<(String, String), &'static str>,
     state: Option<(Tone, String)>,
     open: OnSelect,
-    cx: &App,
-) -> AnyElement {
-    let id = |part: &str| ElementId::Name(format!("{part}-{}", route.id).into());
+) -> kit::Item {
     let (address, detail) = words::address(route);
-    let mut name = vec![words::open(route), words::listener(route)];
-    name.push(match &leads {
-        Ok((to, port)) => format!("to {to}, {port}"),
-        Err(nothing) => (*nothing).to_owned(),
-    });
-    name.extend(state.iter().map(|(_, state)| state.clone()));
+    let leads = match leads {
+        Ok((to, port)) => words::destination(&to, &port),
+        Err(nothing) => nothing.to_owned(),
+    };
     let audience = words::audience(&route.spec.workload.config.audience);
-    name.push(audience.clone());
-    let nothing = leads.as_ref().err().copied().unwrap_or_default();
-    kit::card(
-        id("open"),
-        name.join(", "),
-        Some(open),
-        vec![
-            kit::card_head(Symbol::Kind(look::Kind::Address), address, detail, cx)
-                .into_any_element(),
-            kit::joined(look::Kind::Service, leads.ok(), nothing, cx).into_any_element(),
-            // This line is there before its words are, so nothing moves. What has
-            // no room beside the state goes below it.
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_between()
-                .gap_x_3()
-                .gap_y_1()
-                .min_h_5()
-                .children(
-                    state.map(|(tone, state)| kit::status(id("state"), tone, state, cx).wraps()),
-                )
-                .child(kit::quiet(audience, cx))
-                .into_any_element(),
-        ],
+    let name = std::iter::once(words::open(route))
+        .chain([words::listener(route), leads.clone()])
+        .chain(state.as_ref().map(|(_, state)| state.clone()))
+        .chain([audience.clone()])
+        .collect::<Vec<_>>()
+        .join(", ");
+    kit::Item::new(
+        ElementId::Name(format!("open-{}", route.id).into()),
+        Symbol::Kind(look::Kind::Address),
+        address,
+        [detail, leads, audience].join(" · "),
     )
-    .into_any_element()
+    .named(name)
+    .state(state)
+    .open(open)
 }
 
 /// The text fields of the form of a route, in order.

@@ -1,48 +1,34 @@
-//! A canvas in small, for a card that opens it. It is only a picture: the
-//! card says in words what matters of it.
+//! A canvas in small, for a card that opens it. The card supplies its words.
 
 use gpui_kit::{
-    div, fill, point, px, size, App, Bounds, Hsla, IntoElement, ParentElement as _, PathBuilder,
-    Pixels, SharedString, Styled as _, TextAlign, Window,
+    div, fill, point, size, App, Bounds, IntoElement, ParentElement as _, PathBuilder, Pixels,
+    Styled as _, TransformationMatrix, Window,
 };
 
 use super::{
     cards::outline,
     look::{hsla, kind_color, palette, symbol_tile, Symbol},
-    mark, paint,
+    mark, measure, paint,
 };
 use crate::model::look::{Miniature, Tone};
 
-/// Around the drawing.
-const EDGE: f32 = 16.;
-/// A few blocks do not grow beyond these shares of their size on the canvas.
-const WIDEST: f32 = 0.5;
-const TALLEST: f32 = 0.36;
-/// Between a block and the next one at its right.
-const APART: f32 = 12.;
-/// The size of a name. A block too small for it goes without.
-const LETTERS: f32 = 10.;
-
 /// What a card has a picture of.
 pub enum Picture {
-    /// It is not known yet, or could not be read.
     Unknown,
-    /// This person may not see what is in it.
     Locked,
     Of(Miniature),
 }
 
-/// A picture in the space of a card. While it is not known the space stays
-/// empty, so nothing moves once it is, and a project with nothing in it shows
-/// where its blocks will be.
-pub fn miniature(picture: Picture, cx: &App) -> impl IntoElement {
+/// While a project is read the picture keeps its room. An empty project shows
+/// where its first block will go.
+pub(super) fn miniature(picture: Picture, cx: &App) -> impl IntoElement {
     let frame = div()
         .flex()
         .items_center()
         .justify_center()
         .w_full()
-        .h(super::points(160.))
-        .rounded(px(6.))
+        .h(measure::PREVIEW_HEIGHT)
+        .rounded(measure::CONTROL_CORNER)
         .overflow_hidden()
         .bg(hsla(palette(cx).canvas));
     match picture {
@@ -52,99 +38,92 @@ pub fn miniature(picture: Picture, cx: &App) -> impl IntoElement {
         Picture::Of(map) => frame.child(
             gpui_kit::canvas(
                 |_, _, _| (),
-                move |bounds, (), window, cx| paint(&map, bounds, window, cx),
+                move |bounds, (), window, cx| draw(&map, bounds, window, cx),
             )
             .size_full(),
         ),
     }
 }
 
-fn paint(map: &Miniature, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+fn draw(map: &Miniature, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let extent = |start: fn(&_) -> f32, end: fn(&_) -> f32| {
-        let least = map.blocks.iter().map(start).fold(f32::MAX, f32::min);
-        let most = map.blocks.iter().map(end).fold(f32::MIN, f32::max);
-        (least, most - least)
+        let start = map.blocks.iter().map(start).fold(f32::MAX, f32::min);
+        let end = map.blocks.iter().map(end).fold(f32::MIN, f32::max);
+        (start, end - start)
     };
     let (left, width) = extent(|block| block.x, |block| block.x + block.width);
     let (top, height) = extent(|block| block.y, |block| block.y + block.height);
-    let room = |side: Pixels| f32::from(side) - 2. * EDGE;
-    // Wide and high are not in proportion to the canvas: a name needs width.
-    let across = ((room(bounds.size.width) + APART) / width).min(WIDEST);
-    let down = (room(bounds.size.height) / height).min(TALLEST);
-    let middle = bounds.center();
-    let places: Vec<Bounds<Pixels>> = map
+    let rem = window.rem_size();
+    let inset = measure::SM.to_pixels(rem);
+    let scale = |available: Pixels, length: f32| (available - inset - inset).max(inset) / length;
+    let across = scale(bounds.size.width, width);
+    let down = scale(bounds.size.height, height);
+    let shortest = map
         .blocks
         .iter()
-        .map(|block| Bounds {
-            origin: middle
+        .map(|block| down * block.height)
+        .fold(bounds.size.height, Pixels::min);
+    let tile = measure::PREVIEW_TILE.to_pixels(rem).min(shortest);
+    let icon = measure::ICON
+        .to_pixels(rem)
+        .min(tile - measure::PREVIEW_GAP.to_pixels(rem));
+    let origin = bounds.origin + point(inset, inset);
+    let places: Vec<_> = map
+        .blocks
+        .iter()
+        .map(|block| {
+            let centre = origin
                 + point(
-                    px((block.x - left - width / 2.) * across + APART / 2.),
-                    px((block.y - top - height / 2.) * down),
-                ),
-            size: size(
-                px((block.width * across - APART).max(6.)),
-                px(block.height * down),
-            ),
+                    across * (block.x - left + block.width / 2.),
+                    down * (block.y - top + block.height / 2.),
+                );
+            Bounds::centered_at(centre, size(tile, tile))
         })
         .collect();
-
-    let edge = hsla(palette(cx).control_edge);
-    let mut lines = PathBuilder::stroke(px(1.));
-    for (from, to) in &map.lines {
-        let (from, to) = (places[*from].right_center(), places[*to].left_center());
+    let edge = hsla(palette(cx).edge);
+    let mut lines = PathBuilder::stroke(measure::EDGE);
+    for &(from, to) in &map.lines {
+        let (from, to) = (places[from].right_center(), places[to].left_center());
         let half = (from.x + to.x) / 2.;
         lines.move_to(from);
         lines.cubic_bezier_to(to, point(half, from.y), point(half, to.y));
     }
     if let Ok(lines) = lines.build() {
-        window.paint_path(lines, edge);
+        window.paint_path(lines, hsla(palette(cx).control_edge));
     }
 
     for (block, place) in map.blocks.iter().zip(places) {
-        let color = kind_color(block.kind, cx);
-        let radius = px((8. * down).max(2.));
-        window.paint_quad(fill(place, hsla(palette(cx).tile)).corner_radii(radius));
-        let mut side = place;
-        side.size.width = px((10. * down).clamp(2., 3.));
-        window.paint_quad(fill(side, color).corner_radii(px(1.5)));
-        // Only what someone has to look at has a mark. Of the others the card
-        // says in words what is known.
-        let marked = matches!(block.tone, Tone::Warning | Tone::Danger);
-        if marked {
-            let at = point(place.right() - px(1.), place.top() + px(1.));
-            // The ground around it keeps it apart from the block.
-            paint::circle(at, 7., hsla(palette(cx).canvas), window);
-            mark::draw(block.tone, at, 4., mark::color(block.tone, cx), window);
+        window.paint_quad(fill(place, edge).corner_radii(measure::CONTROL_CORNER));
+        let inside = place.inset(measure::EDGE);
+        window.paint_quad(
+            fill(inside, hsla(palette(cx).raised)).corner_radii(measure::CONTROL_CORNER),
+        );
+        if icon > measure::EDGE {
+            let at = Bounds::centered_at(place.center(), size(icon, icon));
+            let _ = window.paint_svg(
+                at,
+                Symbol::Kind(block.kind).picture().path(),
+                None,
+                TransformationMatrix::unit(),
+                kind_color(block.kind, cx),
+                cx,
+            );
         }
-        name(&block.name, place, window, cx);
+        if matches!(block.tone, Tone::Warning | Tone::Danger) {
+            let at = point(place.right(), place.top());
+            paint::circle(
+                at,
+                measure::PREVIEW_MARK_SURROUND,
+                hsla(palette(cx).canvas),
+                window,
+            );
+            mark::draw(
+                block.tone,
+                at,
+                measure::PREVIEW_MARK,
+                mark::color(block.tone, cx),
+                window,
+            );
+        }
     }
-}
-
-/// The name in its block, when there is room for a few letters of it.
-fn name(text: &str, place: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    let room = f32::from(place.size.width) - 8. - 4.;
-    if f32::from(place.size.height) < LETTERS + 1. {
-        return;
-    }
-    let color: Hsla = hsla(palette(cx).ink);
-    let mut style = window.text_style();
-    style.color = color;
-    let line = |text: String| {
-        let run = style.to_run(text.len());
-        let text = SharedString::from(text);
-        let system = window.text_system();
-        system.shape_line(text, px(LETTERS), &[run], None)
-    };
-    let whole = line(text.replace(['\n', '\r'], " "));
-    let shown = if f32::from(whole.width) <= room {
-        whole
-    } else if room < 36. {
-        return;
-    } else {
-        let end = whole.index_for_x(px(room - 8.)).unwrap_or(0);
-        line(format!("{}…", text[..end].trim_end()))
-    };
-    let height = px(LETTERS * 1.4);
-    let start = point(place.left() + px(8.), place.center().y - height / 2.);
-    let _ = shown.paint(start, height, TextAlign::Left, None, window, cx);
 }

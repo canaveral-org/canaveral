@@ -1,17 +1,19 @@
 //! Menus: one at a place of its own, such as beside the pointer, and one that
 //! shows what is chosen in a bar.
 
-use std::rc::Rc;
+use super::measure;
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
     anchored,
+    base::{ElementExt as _, FocusTrapElement as _, PopoverState, Popup, Selectable as _},
     component::{
         button::{Button, ButtonVariants as _},
         label::Label,
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
         ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     },
-    deferred, div, px, Anchor, App, AppContext as _, Context, DismissEvent, ElementId, Entity,
+    deferred, div, Anchor, App, AppContext as _, Context, DismissEvent, ElementId, Entity,
     FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, Window,
@@ -27,9 +29,6 @@ pub(super) fn init(cx: &mut App) {
         gpui_kit::KeyBinding::new("shift-tab", Previous, Some("FrameMenu")),
     ]);
 }
-
-/// The track lies over the row, alongside its contents.
-pub(super) const ROW_SCROLLBAR_WIDTH: Pixels = px(16.);
 
 /// An entry of a [`Menu`].
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -66,13 +65,12 @@ impl Menu {
         cx: &mut Context<V>,
     ) -> Self {
         let on_choose = Rc::new(on_choose);
-        let scale = super::text_size::scale(cx);
         let view = cx.weak_entity();
-        let menu = PopupMenu::build(window, cx, |menu, _, _| {
+        let menu = PopupMenu::build(window, cx, |menu, window, _| {
             let mut menu = menu
                 .accessibility_label(name)
-                .min_w(px(180. * scale))
-                .max_w(px(320. * scale));
+                .min_w(measure::MENU_MIN.to_pixels(window.rem_size()))
+                .max_w(measure::MENU.to_pixels(window.rem_size()));
             let mut index = 0;
             for section in sections {
                 if index > 0 && !section.is_empty() {
@@ -109,10 +107,10 @@ impl Menu {
         self.focus.contains_focused(window, cx)
     }
 
-    pub fn render(&self) -> impl IntoElement {
+    pub(crate) fn render(&self) -> impl IntoElement {
         let menu = anchored()
             .position(self.at)
-            .snap_to_window_with_margin(px(8.))
+            .snap_to_window_with_margin(measure::WINDOW_MARGIN)
             .child(self.menu.clone());
         deferred(menu).with_priority(1)
     }
@@ -129,9 +127,14 @@ fn item(entry: MenuEntry) -> PopupMenuItem {
         div()
             .flex()
             .flex_col()
-            .py_1()
+            .py(measure::XS)
             .child(label.clone())
-            .child(div().text_xs().whitespace_normal().child(reason.clone()))
+            .child(
+                div()
+                    .text_size(measure::DETAIL)
+                    .whitespace_normal()
+                    .child(reason.clone()),
+            )
     })
     .accessibility_label(name)
     .disabled(true)
@@ -317,12 +320,12 @@ impl FrameMenu {
             .flex_none()
             .flex_col()
             .justify_center()
-            .min_h(super::points(32.))
-            .pl(super::points(8.))
-            .pr(ROW_SCROLLBAR_WIDTH)
-            .py(super::points(4.))
-            .rounded(px(5.))
-            .text_size(super::points(13.))
+            .min_h(measure::BAR_BUTTON)
+            .pl(measure::SM)
+            .pr(measure::ROW_SCROLLBAR_WIDTH)
+            .py(measure::XS)
+            .rounded(measure::CONTROL_CORNER)
+            .text_size(measure::DETAIL)
             .text_color(if row.status.is_some() || !row.unavailable {
                 ink
             } else {
@@ -332,14 +335,14 @@ impl FrameMenu {
                 div()
                     .id(("frame-menu-row-text", index))
                     .test_support()
-                    .mr(super::points(8.))
+                    .mr(measure::SM)
                     .child(div().truncate().child(row.title.clone()))
                     .children(row.status.map(|state| {
                         div()
                             .id("profile-state")
                             .test_support()
                             .truncate()
-                            .text_size(super::points(11.))
+                            .text_size(measure::HINT)
                             .text_color(quiet)
                             .child(state)
                     })),
@@ -361,8 +364,8 @@ impl FrameMenu {
                 div()
                     .id(("frame-menu-divider", index))
                     .test_support()
-                    .h(px(1.))
-                    .my(super::points(4.))
+                    .h(measure::EDGE)
+                    .my(measure::XS)
                     .bg(super::look::hsla(palette.edge))
             }))
             .child(item)
@@ -396,7 +399,7 @@ impl gpui_kit::Render for FrameMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::prelude::FluentBuilder as _;
         let viewport = window.viewport_size();
-        let gap = super::points(4.).to_pixels(window.rem_size());
+        let gap = measure::XS.to_pixels(window.rem_size());
         let y = if self.above {
             self.button.top() - gap
         } else {
@@ -406,15 +409,16 @@ impl gpui_kit::Render for FrameMenu {
         let list_end = self.pinned.unwrap_or(self.rows.len());
         let footer = if let Some(index) = self.pinned {
             let divider = if self.breaks.contains(&index) {
-                2. * gap + px(1.)
+                2. * gap + measure::EDGE
             } else {
-                px(0.)
+                measure::ORIGIN
             };
-            super::points(32.).to_pixels(window.rem_size()) + divider
+            measure::BAR_BUTTON.to_pixels(window.rem_size()) + divider
         } else {
-            px(0.)
+            measure::ORIGIN
         };
-        let list_height = (available - footer - 2. * gap - px(2.)).max(px(0.));
+        let list_height =
+            (available - footer - 2. * gap - measure::DOUBLE_EDGE).max(measure::ORIGIN);
         let surface = div()
             .id("popup-menu")
             .test_support()
@@ -443,12 +447,12 @@ impl gpui_kit::Render for FrameMenu {
             .flex()
             .flex_col()
             .min_h_0()
-            .w(super::points(248.)
+            .w(measure::SHORT_MENU
                 .to_pixels(window.rem_size())
                 .min(viewport.width - self.button.left() - gap))
             .max_h(available)
             .p(gap)
-            .rounded(px(8.))
+            .rounded(measure::CARD_CORNER)
             .shadow_md()
             .border_1()
             .border_color(super::look::hsla(super::palette(cx).edge))
@@ -506,6 +510,61 @@ pub fn more(
         })
 }
 
+#[derive(Clone)]
+pub struct RowAction {
+    pub id: ElementId,
+    pub label: &'static str,
+    pub name: String,
+    pub unavailable: Option<&'static str>,
+    pub invoke: OnSelect,
+}
+
+pub(super) fn row_actions(
+    id: ElementId,
+    title: String,
+    entries: Vec<RowAction>,
+) -> impl IntoElement {
+    Button::new(id)
+        .ghost()
+        .icon(IconName::Ellipsis)
+        .accessibility_label(title.clone())
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
+            entries.iter().cloned().fold(
+                menu.accessibility_label(title.clone())
+                    .max_w(
+                        measure::MENU_MAX_PIXELS
+                            .min(window.viewport_size().width - measure::OUTER_INSET),
+                    )
+                    .scrollable(true),
+                |menu, entry| {
+                    let name = entry.unavailable.map_or(entry.name.clone(), |reason| {
+                        format!("{}. {reason}", entry.name)
+                    });
+                    let invoke = entry.invoke;
+                    menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .id(entry.id.clone())
+                                .test_support()
+                                .flex()
+                                .flex_col()
+                                .child(entry.label)
+                                .children(entry.unavailable.map(|reason| {
+                                    div()
+                                        .text_size(measure::DETAIL)
+                                        .whitespace_normal()
+                                        .child(reason)
+                                }))
+                        })
+                        .accessibility_label(name)
+                        .disabled(entry.unavailable.is_some())
+                        .on_click(move |_, window, cx| invoke(window, cx)),
+                    )
+                },
+            )
+        })
+}
+
 /// One thing to choose in a [`pick`].
 pub struct Pick {
     pub label: String,
@@ -532,7 +591,7 @@ pub fn pick(
     )
 }
 
-pub fn pick_compact(
+pub(crate) fn pick_compact(
     id: &'static str,
     name: &'static str,
     options: Vec<Pick>,
@@ -550,7 +609,7 @@ pub fn pick_compact(
 }
 
 /// A [`pick`] of a form, with its name above it like a [`super::Field`].
-pub fn pick_field(
+pub(crate) fn pick_field(
     id: &'static str,
     name: &'static str,
     options: Vec<Pick>,
@@ -563,11 +622,11 @@ pub fn pick_field(
         .id(SharedString::from(format!("{id}-field")))
         .flex()
         .flex_col()
-        .gap_1()
+        .gap(measure::XS)
         .child(
             Label::new(name)
                 .id("label")
-                .text_sm()
+                .text_size(measure::BODY)
                 .text_color(cx.theme().muted_foreground),
         )
         .child(pick_with(button, id, name, options, selected, on_change))
@@ -621,9 +680,9 @@ fn pick_with(
                             div()
                                 .flex()
                                 .flex_col()
-                                .py_1()
+                                .py(measure::XS)
                                 .child(label.clone())
-                                .child(div().text_xs().child(why))
+                                .child(div().text_size(measure::DETAIL).child(why))
                         }
                     })
                     .accessibility_label(format!("{label}. {why}"))
@@ -640,6 +699,146 @@ fn pick_with(
         // Not a flex box: the library puts a box around the button that would
         // stay as wide as the whole name in one.
         .min_w_0()
-        .max_w_64()
+        .max_w(measure::NARROW_CONTENT)
         .child(menu)
+}
+
+/// A scrollable menu of checkboxes. Toggling a choice keeps the menu open.
+pub fn checklist(
+    title: String,
+    name: String,
+    heading: &'static str,
+    search: Option<gpui_kit::AnyElement>,
+    choices: Vec<gpui_kit::AnyElement>,
+    compact: bool,
+) -> impl IntoElement {
+    Checklist {
+        title,
+        name,
+        heading,
+        search,
+        choices,
+        compact,
+    }
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct Checklist {
+    title: String,
+    name: String,
+    heading: &'static str,
+    search: Option<gpui_kit::AnyElement>,
+    choices: Vec<gpui_kit::AnyElement>,
+    compact: bool,
+}
+
+impl gpui_kit::RenderOnce for Checklist {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state =
+            window.use_keyed_state("checklist-popup", cx, |_, cx| PopoverState::new(false, cx));
+        let open = state.read(cx).is_open();
+        let toggle = state.clone();
+        let trigger = Button::new("log-service-choices")
+            .label(self.title)
+            .accessibility_label(self.name)
+            .outline()
+            .open(open)
+            .on_click(move |_, window, cx| {
+                toggle.update(cx, |state, cx| state.toggle_open(window, cx));
+                window.refresh();
+            });
+        let trigger = if self.compact {
+            trigger.small()
+        } else {
+            trigger
+        };
+        let trigger_bounds = Rc::new(Cell::new(gpui_kit::Bounds::default()));
+        let anchor = trigger_bounds.clone();
+        let popup = Popup::new("checklist", trigger)
+            .offset(measure::DASH_SPACE)
+            .on_position(move |_, bounds| anchor.set(bounds));
+        if !open {
+            return popup;
+        }
+        let focus = state.read(cx).focus_handle(cx);
+        let cancel = state.clone();
+        let maximum = super::height(window, cx) * measure::CHECKLIST_HEIGHT_SHARE;
+        let width = measure::CHECKLIST_WIDTH
+            .to_pixels(window.rem_size())
+            .min(window.viewport_size().width - measure::OUTER_INSET);
+        let scroll = window
+            .use_keyed_state("checklist-scroll", cx, |_, _| gpui_kit::ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let rows = self.choices.into_iter().enumerate().map(|(index, choice)| {
+            let focus = window
+                .use_keyed_state(("checklist-row", index), cx, |_, cx| {
+                    cx.focus_handle().tab_stop(false)
+                })
+                .read(cx)
+                .clone();
+            let scroll = scroll.clone();
+            div()
+                .id(("checklist-row", index))
+                .relative()
+                .flex_none()
+                .track_focus(&focus)
+                .child(choice)
+                .on_prepaint(move |bounds, window, cx| {
+                    let viewport = scroll.bounds();
+                    if focus.contains_focused(window, cx)
+                        && window.last_input_was_keyboard()
+                        && (bounds.top() < viewport.top() || bounds.bottom() > viewport.bottom())
+                    {
+                        window.defer(cx, move |window, _| {
+                            scroll.scroll_to_item(index);
+                            window.refresh();
+                        });
+                    }
+                })
+        });
+        let list = div()
+            .id("checklist-options")
+            .test_support()
+            .role(Role::List)
+            .gap(measure::XS)
+            .children(rows);
+        popup.content(
+            div()
+                .id("checklist-contents")
+                .test_support()
+                .role(Role::Dialog)
+                .aria_label(self.heading)
+                .occlude()
+                .tab_group()
+                .track_focus(&focus)
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cancel.update(cx, |state, cx| state.dismiss(window, cx));
+                        cx.stop_propagation();
+                        window.refresh();
+                    }
+                })
+                .on_mouse_down_out(move |event, window, cx| {
+                    // The button handles its own click. Closing on its mouse-down
+                    // would leave its mouse-up to open the chooser again.
+                    if !trigger_bounds.get().contains(&event.position) {
+                        state.update(cx, |state, cx| state.dismiss(window, cx));
+                        window.refresh();
+                    }
+                })
+                .w(width)
+                .flex()
+                .flex_col()
+                .gap(measure::SM)
+                .p(measure::SM)
+                .rounded(measure::CONTROL_CORNER)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover)
+                .children(self.search)
+                .child(scroll_rows(list, maximum, &scroll))
+                .focus_trap("checklist-contents", &focus),
+        )
+    }
 }

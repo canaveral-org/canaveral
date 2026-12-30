@@ -1,16 +1,63 @@
 //! Small drawings of machines, so that one is known at a glance.
 
+use super::measure;
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, fill, point, px, quad, size, App, BorderStyle, Bounds,
-    Hsla, IntoElement, Pixels, Styled as _, Window,
+    canvas, component::ActiveTheme as _, div, fill, point, prelude::FluentBuilder as _, px, quad,
+    size, App, BorderStyle, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
+    Styled as _, Window,
 };
 
 use super::hue;
-use crate::model::map::Shape;
+use crate::model::{look::Tone, map::Shape};
 
 /// The size that the drawings are made in, in points.
-const WIDTH: f32 = 54.;
-const HEIGHT: f32 = 38.;
+const WIDTH: f32 = measure::MACHINE_DRAWING;
+const HEIGHT: f32 = measure::MACHINE_DRAWING_HEIGHT;
+
+pub fn summary(
+    id: impl Into<ElementId>,
+    shape: Shape,
+    description: super::Description,
+    away: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let lamp = match description.state.as_ref().map(|(tone, _)| *tone) {
+        Some(tone) if tone != Tone::Idle => super::mark::color(tone, cx),
+        _ => super::colors(cx).strong,
+    };
+    let state = description
+        .state
+        .map(|(tone, words)| super::status("state", tone, words, cx));
+    super::line(id, super::Gap::Related)
+        .child(
+            div()
+                .flex_none()
+                .when(away, |icon| icon.opacity(super::system::faded(0.5, cx)))
+                .child(machine(shape, WIDTH, lamp)),
+        )
+        .child(
+            super::column("machine-words", super::Gap::None)
+                .child(super::card_title(description.name))
+                .children(state),
+        )
+}
+
+pub fn rollup(rings: impl IntoElement, machines: Vec<gpui_kit::AnyElement>) -> impl IntoElement {
+    super::line("machine-rollup", super::Gap::Sections)
+        .items_start()
+        .child(rings)
+        .child(
+            div()
+                .flex_grow(1.)
+                .flex_basis(measure::MACHINE_GRID)
+                .min_w_0()
+                .child(super::columns(
+                    machines,
+                    measure::MACHINE_MIN,
+                    measure::MACHINE_MAX,
+                )),
+        )
+}
 
 /// A drawing of a machine, `width` points wide. Its lamp is lit in `lamp`.
 pub fn machine(shape: Shape, width: f32, lamp: Hsla) -> impl IntoElement {
@@ -55,18 +102,18 @@ impl Ink {
         let green = hue::hue(1, cx);
         let line = |usual| super::system::contrast(cx).line(usual);
         Self {
-            case: theme.foreground.opacity(0.07),
+            case: theme.foreground.opacity(measure::MACHINE_CASE),
             edge: theme.foreground.opacity(line(0.38)),
-            detail: theme.foreground.opacity(0.32),
+            detail: theme.foreground.opacity(measure::MACHINE_DETAIL),
             dark: if theme.is_dark() {
                 theme.background
             } else {
-                theme.foreground.opacity(0.8)
+                theme.foreground.opacity(measure::MACHINE_PORT)
             },
-            board: green.opacity(0.22),
+            board: green.opacity(measure::MACHINE_BOARD),
             board_edge: green.opacity(line(0.7)),
             pins: hue::hue(6, cx),
-            metal: theme.foreground.opacity(0.5),
+            metal: theme.foreground.opacity(measure::MACHINE_METAL),
             lamp,
         }
     }
@@ -101,7 +148,7 @@ impl Pen<'_> {
             bounds,
             radius,
             inside,
-            px(1.),
+            measure::EDGE,
             edge,
             BorderStyle::Solid,
         ));
