@@ -759,7 +759,7 @@ pub(super) fn cluster_vm_ready(reader: &impl Reader, node: &Node, at: Timestamp)
         incarnation: node.cluster.incarnation,
     };
     Ok(cluster_vm_host(node)
-        && node.inventory.platform == HostPlatform::Linux
+        && node.provides(Ability::Assignments)
         && crate::persistence::mesh_fences(reader)?
             .allows(actor, &node.cluster.identity.mesh_public_key)
         && crate::cluster_records::host_contact::vm_host_recent(
@@ -784,7 +784,7 @@ pub(super) fn cluster_vm_offer(
         offer: None,
         next_after,
     };
-    if node.inventory.platform != HostPlatform::Linux || !cluster_vm_host(&node) {
+    if !node.provides(Ability::Assignments) || !cluster_vm_host(&node) {
         return Ok(empty(None));
     }
     let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;

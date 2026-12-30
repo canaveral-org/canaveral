@@ -5,9 +5,7 @@
 use crate::registry::{ImageProcessRefusal, PulledImage};
 use crate::spec::{is_launcher, is_model, is_secrets};
 use crate::{ContainerSpec, Limits, Port, Profile, Protocol, ReplicaSpec, VolumeMount};
-use canaveral_domain::{
-    service_volume_destination_valid, ServiceContainer, ServiceEngine, ServiceSpec,
-};
+use canaveral_domain::{service_volume_destination_valid, ServiceContainer, ServiceSpec};
 use std::{borrow::Cow, collections::BTreeMap};
 use uuid::Uuid;
 
@@ -137,7 +135,7 @@ pub fn replica_spec_with_inputs(
             .ok_or(LaunchRefusal::ImageMissing(member.image.key()))?;
         // An engine has its own command, volume and health check, so what the
         // image declares for them does not apply.
-        let process = match service.engine {
+        let process = match &service.engine {
             Some(_) => image.process_without_defaults().map(Cow::Owned),
             None => image.checked_process().map(Cow::Borrowed),
         };
@@ -210,10 +208,10 @@ pub fn replica_spec_with_inputs(
                 .collect(),
             temporary_folders: temporary_folders.to_vec(),
             secrets: Vec::new(),
-            profile: match service.engine {
-                Some(ServiceEngine::Postgresql) => Profile::Postgresql,
-                None => Profile::Standard,
-            },
+            profile: service
+                .engine
+                .clone()
+                .map_or(Profile::Standard, Profile::Plugin),
         });
     }
     if !mounted.is_empty() || !secrets.is_empty() || !models.is_empty() {

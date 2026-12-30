@@ -7,7 +7,7 @@ import {
   consolePackage, consoleViolations, contractProbeViolations, coreDependencyViolations, daemonAssetViolations, startupPolicyViolations,
   daemonCommandViolations, declaredModules, formatRegistry, kinds, moduleMapViolations, moduleReport,
   networkPeerViolations, parseModuleEntry, persistenceAccessViolations, recordAccessViolations, recordFamilyNames,
-  recordFamilyViolations, registryViolations, rustPaths,
+  pluginNameViolations, pluginWords, recordFamilyViolations, registryViolations, rustPaths,
   sdkViolations, vmDriverViolations, parseComponent, ownerGraph, ownerGraphViolations, ownerDocDrift, documentedOwnerGraph, cyclesOf,
   ownerOrderViolations, parseOwnerRank,
   moduleRuleFindings, moduleRuleViolations, completeViolations, conversionReport, checkRepository, cargoMetadata, owners,
@@ -405,6 +405,69 @@ test('the registry rejects an edge its kind does not allow and keeps contracts l
     'src/core/api (contract) depends on src/core/domain (library)',
     'src/core/cluster/store (persistence) depends on tools/build/api-gen (tool)',
     'src/sdk/rust (sdk) depends on src/core/api (contract)',
+  ]);
+});
+
+test('plugins depend on the shared words only, and only the build list depends on them', () => {
+  const registry = {
+    components: {
+      'src/apps/daemon': 'daemon', 'src/core/domain': 'library', 'src/core/plugins': 'plugin-words',
+      'src/plugins': 'plugin-list', 'src/plugins/one': 'plugin', 'src/plugins/two': 'plugin',
+    },
+    kinds: JSON.parse(readFileSync(new URL('./boundaries.json', import.meta.url), 'utf8')).kinds,
+  };
+  const good = {
+    'src/apps/daemon': ['src/core/domain', 'src/core/plugins', 'src/plugins'],
+    'src/core/domain': ['src/core/plugins'],
+    'src/core/plugins': [],
+    'src/plugins': ['src/core/plugins', 'src/plugins/one', 'src/plugins/two'],
+    'src/plugins/one': ['src/core/plugins'],
+    'src/plugins/two': ['src/core/plugins'],
+  };
+  assert.deepEqual(registryViolations(registryMetadata(good), null, registry), []);
+  const crossing = {
+    ...good,
+    'src/apps/daemon': ['src/plugins/one'],
+    'src/core/domain': ['src/plugins'],
+    'src/plugins/one': ['src/plugins/two'],
+    'src/plugins/two': ['src/core/domain'],
+  };
+  assert.deepEqual(registryViolations(registryMetadata(crossing), null, registry), [
+    'src/apps/daemon (daemon) depends on src/plugins/one (plugin)',
+    'src/core/domain (library) depends on src/plugins (plugin-list)',
+    'src/plugins/one (plugin) depends on src/plugins/two (plugin)',
+    'src/plugins/two (plugin) depends on src/core/domain (library)',
+    'components form a cycle: src/core/domain -> src/plugins -> src/plugins/one -> src/plugins/two -> src/core/domain',
+    'components form a cycle: src/core/domain -> src/plugins -> src/plugins/two -> src/core/domain',
+  ]);
+});
+
+test('a plugin is named only in its crate, the build list and the exceptions', () => {
+  const metadata = registryMetadata({ 'src/plugins/one': [], 'src/core/domain': [] });
+  metadata.packages[0].metadata = { canaveral: { component: 'plugin', words: ['one_db'] } };
+  const components = { 'src/plugins/one': 'plugin', 'src/core/domain': 'library' };
+  const words = pluginWords(metadata, { components });
+  assert.deepEqual([...words], [['src/plugins/one', ['one_db']]]);
+  const sources = [
+    ['src/plugins/one/src/lib.rs', 'name: "one_db"'],
+    ['src/plugins/src/lib.rs', 'canaveral_plugin_one_db::PLUGIN'],
+    ['src/plugins/two/src/lib.rs', 'like one_db'],
+    ['src/core/api/src/generated/types.rs', 'one_db'],
+    ['src/core/domain/src/lib.rs', 'enum Engine { One_Db }\nmatch "one_db"\nother'],
+  ];
+  const check = pluginNameExceptions => pluginNameViolations(words, sources.toSpliced(2, 2), { pluginNameExceptions });
+  assert.deepEqual(pluginNameViolations(words, sources.slice(0, 4), {}), [
+    'src/core/api/src/generated/types.rs names a plugin on 1 lines, where 0 are allowed',
+    'src/plugins/two/src/lib.rs names a plugin on 1 lines, where 0 are allowed',
+  ]);
+  const path = 'src/core/domain/src/lib.rs';
+  assert.deepEqual(check({}), [`${path} names a plugin on 2 lines, where 0 are allowed`]);
+  assert.deepEqual(check({ [path]: 2 }), []);
+  assert.deepEqual(check({ [path]: 3 }), [`${path} names a plugin on 2 lines: lower its exception from 3`]);
+  assert.deepEqual(check({ [path]: 2, 'src/gone.rs': 1 }), ['src/gone.rs has a plugin name exception but no source']);
+  assert.deepEqual(pluginNameViolations(new Map([['src/core/one', []]]), [], {}), [
+    'src/core/one is a plugin outside src/plugins/',
+    'src/core/one names no lowercase words of three or more characters for its plugin',
   ]);
 });
 
@@ -951,6 +1014,7 @@ const orderEdges = {
   'canaveral-container': ['canaveral-domain'],
   'canaveral-capability': [],
   'canaveral-agent-protocol': ['canaveral-capability'],
+  'canaveral-plugin': [],
 };
 const orderMetadata = (change = {}) => {
   const edges = { ...orderEdges, ...change };

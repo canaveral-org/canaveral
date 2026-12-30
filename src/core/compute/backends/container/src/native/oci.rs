@@ -1,5 +1,5 @@
 use crate::attached_volumes::{self, DirectoryMount};
-use crate::{spec::is_launcher, AttachedNetwork, ContainerSpec, Error, Profile};
+use crate::{spec::is_launcher, AttachedNetwork, ContainerSpec, Error};
 use serde_json::json;
 
 #[cfg(target_os = "linux")]
@@ -42,10 +42,14 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
     ("vfork", 0x4111), // CLONE_VFORK | CLONE_VM | SIGCHLD
 ];
 
-// What PostgreSQL calls on top of the common list, from a trace of the pinned
-// image: it writes out its own data files early. Without it, it logs a warning
-// and leaves that to the kernel.
-const POSTGRESQL_CALL: &str = "sync_file_range";
+// What a plugin may ask for on top of the common list. Early writes of a
+// server's own files harm nobody else.
+const GIVEN: [&str; 1] = ["sync_file_range"];
+
+/// Whether a container may get this system call because its plugin asks.
+pub fn may_give(call: &str) -> bool {
+    GIVEN.contains(&call)
+}
 
 // SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
 const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
@@ -93,6 +97,7 @@ pub(super) fn spec(
     owner: &str,
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
+    system_calls: &[&str],
     rendering: Rendering,
 ) -> Result<Vec<u8>, Error> {
     render(
@@ -101,6 +106,7 @@ pub(super) fn spec(
         owner,
         network,
         directories,
+        system_calls,
         std::env::consts::ARCH,
         rendering,
     )
@@ -144,20 +150,26 @@ fn matches_spec(
             owner,
             network,
             directories,
+            &[],
             architecture,
             Rendering::CURRENT,
         )?)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render(
     member: &ContainerSpec,
     cgroup: &str,
     owner: &str,
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
+    system_calls: &[&str],
     arch: &str,
     rendering: Rendering,
 ) -> Result<Vec<u8>, Error> {
+    if !system_calls.iter().all(|call| may_give(call)) {
+        return Err(Error::EngineRejected);
+    }
     if !attached_volumes::matches(member, directories) {
         return Err(Error::PrivateDirectory);
     }
@@ -452,20 +464,20 @@ fn render(
         // gain no privilege, and no writable mount runs programs.
         rules.push(json!({"names":[
             "chmod", "fchmod", "fchmodat", "fchmodat2", "flock",
-            // What else the official PostgreSQL and other programs need to
+            // What else the official database images and other programs need to
             // start. Shared memory stays in the container's own IPC namespace
             // and counts towards its memory limit.
             "fchdir", "sched_getparam", "sched_getscheduler", "setitimer",
             "signalfd4", "shmat", "shmctl", "shmdt", "shmget",
-            // PostgreSQL empties the file of a dropped table by its path.
+            // A database empties the file of a dropped table by its path.
             "truncate",
         ],"action":"SCMP_ACT_ALLOW"}));
         // PR_SET_PDEATHSIG: a child asks to be told when its parent ends.
         rules.push(json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
             "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}));
     }
-    if member.profile == Profile::Postgresql {
-        rules.push(json!({"names":[POSTGRESQL_CALL],"action":"SCMP_ACT_ALLOW"}));
+    if !system_calls.is_empty() {
+        rules.push(json!({"names":system_calls,"action":"SCMP_ACT_ALLOW"}));
     }
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
@@ -539,6 +551,7 @@ mod tests {
                 "execution-fixture",
                 None,
                 &[],
+                &[],
                 Rendering::CURRENT,
             )
             .unwrap(),
@@ -575,6 +588,7 @@ mod tests {
             owner,
             None,
             &directories,
+            &[],
             Rendering::CURRENT,
         )
         .unwrap();
@@ -623,6 +637,7 @@ mod tests {
                 owner,
                 Some(&network),
                 &directories,
+                &[],
                 Rendering::CURRENT,
             )
             .unwrap(),
@@ -675,6 +690,7 @@ mod tests {
             owner,
             None,
             &directories,
+            &[],
             Rendering::CURRENT
         )
         .is_err());
@@ -686,6 +702,7 @@ mod tests {
             owner,
             None,
             &directories,
+            &[],
             Rendering::CURRENT
         )
         .is_err());
@@ -707,7 +724,16 @@ mod tests {
                     source: "/run/pilot/media",
                 },
             ];
-            assert!(spec(&invalid, cgroup, owner, None, &bindings, Rendering::CURRENT).is_err());
+            assert!(spec(
+                &invalid,
+                cgroup,
+                owner,
+                None,
+                &bindings,
+                &[],
+                Rendering::CURRENT
+            )
+            .is_err());
         }
     }
 
@@ -746,7 +772,7 @@ mod tests {
     #[test]
     fn only_a_new_container_gets_low_ports_and_a_writable_run() {
         let render = |rendering| -> Value {
-            let document = spec(&member(), "/group", "owner", None, &[], rendering);
+            let document = spec(&member(), "/group", "owner", None, &[], &[], rendering);
             serde_json::from_slice(&document.unwrap()).unwrap()
         };
         let mut current = render(Rendering::LowPorts);
@@ -840,6 +866,7 @@ mod tests {
             "execution-fixture",
             None,
             &[],
+            &[],
             arch,
             rendering,
         )
@@ -867,6 +894,7 @@ mod tests {
             cgroup,
             owner,
             Some(&network),
+            &[],
             &[],
             Rendering::CURRENT,
         )
@@ -909,6 +937,7 @@ mod tests {
             cgroup,
             owner,
             None,
+            &[],
             &[],
             "x86_64",
             Rendering::CURRENT,
@@ -990,41 +1019,34 @@ mod tests {
     }
 
     #[test]
-    fn only_a_postgresql_container_gets_its_extra_calls() {
-        let ordinary = member();
-        let mut engine = member();
-        engine.profile = Profile::Postgresql;
+    fn a_plugin_gets_only_the_extra_calls_that_may_be_given() {
+        let member = member();
         for arch in ["x86_64", "aarch64"] {
-            let of = |member: &ContainerSpec| -> Value {
+            let of = |calls: &[&str]| -> Result<Value, Error> {
                 let bytes = render(
-                    member,
+                    &member,
                     "/group",
                     "owner",
                     None,
                     &[],
+                    calls,
                     arch,
                     Rendering::CURRENT,
-                )
-                .unwrap();
-                serde_json::from_slice(&bytes).unwrap()
+                )?;
+                Ok(serde_json::from_slice(&bytes).unwrap())
             };
-            let plain = of(&ordinary);
-            let mut extended = of(&engine);
+            assert!(of(&["sync_file_range", "mount"]).is_err());
+            let plain = of(&[]).unwrap();
+            let mut extended = of(&GIVEN).unwrap();
             let rules = extended["linux"]["seccomp"]["syscalls"]
                 .as_array_mut()
                 .unwrap();
             let added = rules.pop().unwrap();
-            assert_eq!(
-                added,
-                json!({"names":[POSTGRESQL_CALL],"action":"SCMP_ACT_ALLOW"})
-            );
+            assert_eq!(added, json!({"names":GIVEN,"action":"SCMP_ACT_ALLOW"}));
             // Nothing else about the sandbox differs.
             assert_eq!(extended, plain);
             for rule in plain["linux"]["seccomp"]["syscalls"].as_array().unwrap() {
-                assert!(!rule["names"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!(POSTGRESQL_CALL)));
+                assert!(!rule["names"].as_array().unwrap().contains(&json!(GIVEN[0])));
             }
         }
     }

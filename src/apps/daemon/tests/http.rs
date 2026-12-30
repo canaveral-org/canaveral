@@ -2847,7 +2847,7 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                             object: database_object(f.project, id(number)),
                             spec: DatabaseSpec {
                                 name: format!("database-{number}"),
-                                engine: DatabaseEngine::Sqlite,
+                                engine: PluginName::new("sqlite").unwrap(),
                                 server: None,
                             },
                             launch: None,
@@ -8652,6 +8652,8 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
+    let plugins = invoke(vec!["plugins".into()]).await;
+    assert_eq!(plugins["items"][0]["group"], "database");
 
     // A PostgreSQL database gets a server on a node that can hold it.
     let host = seed_database_host(&f).await.node_id.to_string();
@@ -8731,7 +8733,11 @@ async fn seed_database_host(f: &Fixture) -> NodeActor {
                     total_bytes: 64 << 30,
                     available_bytes: 64 << 30,
                 }),
-                features: SERVICE_FEATURES.map(String::from).into(),
+                features: SERVICE_FEATURES
+                    .into_iter()
+                    .chain(["postgresql"])
+                    .map(String::from)
+                    .collect(),
                 ..local.inventory
             },
             mesh_public_key: "database-fixture-key".into(),
@@ -8786,6 +8792,49 @@ async fn seed_database_host(f: &Fixture) -> NodeActor {
     )
     .await;
     host
+}
+
+#[tokio::test]
+async fn plugins_are_listed_and_only_a_listed_engine_makes_a_database() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let reply = server
+        .send(Method::GET, "/plugins", owner, None, None)
+        .await;
+    reply.assert_status(200);
+    let list = reply.json();
+    let listed: Vec<_> = list["items"].as_array().unwrap().iter().collect();
+    let built: Vec<_> = canaveral_plugins::registry().iter().collect();
+    assert_eq!(listed.len(), built.len());
+    for (index, (item, plugin)) in listed.iter().zip(built).enumerate() {
+        assert_eq!(item["name"], plugin.name);
+        assert_eq!(item["title"], plugin.title);
+        let served = item["capacity"].is_object();
+        assert_eq!(served, plugin.server.is_some());
+        // Without a machine, only one that needs a server is refused.
+        let path = format!(
+            "{}/databases/{}",
+            f.project_path(),
+            id(6090 + index as u128)
+        );
+        let body = json!({"name": format!("db-{index}"), "engine": plugin.name});
+        let made = server
+            .send(Method::PUT, &path, owner, Some(body), None)
+            .await;
+        if served {
+            made.code(ErrorCode::NoEligibleNode);
+        } else {
+            made.assert_status(201);
+        }
+    }
+    let path = format!("{}/databases/{}", f.project_path(), id(6099));
+    let unknown = json!({"name": "other", "engine": "not_plugged_in"});
+    server
+        .send(Method::PUT, &path, owner, Some(unknown), None)
+        .await
+        .code(ErrorCode::InvalidRequest);
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -8860,15 +8909,24 @@ async fn database_http_creates_starts_stops_and_deletes_a_server() {
     stopped.assert_status(200);
     assert_eq!(stopped.json()["runtime"]["state"], "stopped");
     assert_eq!(read().await["status"]["phase"], "stopping");
-    let started = set(true, Some(2)).await;
+    let start = || {
+        let body = json!({"running": true});
+        server.send_id(Method::PUT, &running, owner, Some(body), Some(2), id(6071))
+    };
+    let started = start().await;
     started.assert_status(200);
-    assert_eq!(started.json()["runtime"], created["runtime"]);
+    let started = started.json();
+    assert_eq!(started["runtime"], created["runtime"]);
     let deleting = server
         .send(Method::DELETE, &path, owner, None, Some(3))
         .await;
     deleting.assert_status(200);
     assert_eq!(deleting.json()["runtime"]["state"], "deleting");
     assert_eq!(read().await["status"]["phase"], "deleting");
+    // The same start again is a receipt, whatever became of the database.
+    let again = start().await;
+    again.assert_status(200);
+    assert_eq!(again.json(), started);
     server.stop().await;
 }
 

@@ -1,5 +1,5 @@
 use crate::{
-    Bucket, EphemeralCapacity, ErrorCode, HostPlatform, HostRole, Node, NodeTenancy, Object,
+    Ability, Bucket, EphemeralCapacity, ErrorCode, HostRole, Node, NodeTenancy, Object,
     PlacementRequest, ProjectScope, Resources, ServiceSpec, Timestamp, Version, VmSpec,
     WorkloadKind,
 };
@@ -571,7 +571,7 @@ impl PermanentSpec {
                 canaveral_domain_compute::vm_workload_kind(&vm.boot),
             ),
             PermanentConfig::Service(service) => {
-                if node.inventory.platform == HostPlatform::Macos
+                if !node.provides(Ability::Containers)
                     || node.cluster.tenancy == NodeTenancy::Shared
                 {
                     // Provisional node-ledger overhead. Tenant quota uses declared resources.

@@ -1,3 +1,4 @@
+use canaveral_domain::PluginName;
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_os = "linux", test))]
 use sha2::{Digest, Sha256};
@@ -310,14 +311,35 @@ pub struct SecretReference {
 
 /// What a container may do beyond an ordinary application. The recorded
 /// form of an ordinary container does not change.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum Profile {
     #[default]
     Standard,
-    /// PostgreSQL's own process model: System V shared memory to guard its
-    /// data directory, timers, and file modes and flushes on its volume.
-    Postgresql,
+    /// What this plugin asks for, as far as the runtime may give it. Recorded
+    /// as the plugin's name.
+    Plugin(PluginName),
+}
+
+const STANDARD: &str = "standard";
+
+impl Serialize for Profile {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.serialize_str(match self {
+            Self::Standard => STANDARD,
+            Self::Plugin(name) => name.as_str(),
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Profile {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        let name = PluginName::deserialize(input)?;
+        Ok(if name.as_str() == STANDARD {
+            Self::Standard
+        } else {
+            Self::Plugin(name)
+        })
+    }
 }
 
 impl Profile {

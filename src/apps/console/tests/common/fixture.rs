@@ -57,6 +57,7 @@ impl Fixture {
         api.reply_by("watchResources", |_| {
             FakeResponse::problem(404, "not_found")
         });
+        api.reply_by("listPlugins", |_| FakeResponse::new(200, plugins()));
         Self {
             api,
             store: profiles.session(&ProfileName::default_profile()),
@@ -1080,6 +1081,21 @@ pub fn served_orders(state: &str, phase: &str, service: Option<&str>) -> Value {
     });
     database["status"] = json!({ "phase": phase });
     database
+}
+
+/// What can be plugged in, as `listPlugins` answers.
+pub fn plugins() -> Value {
+    let room = |cpu: u64, memory: u64, disk: u64| json!({ "cpuMillicores": cpu, "memoryBytes": memory << 20, "sizeBytes": disk << 20 });
+    json!({ "items": [
+        { "name": "postgresql", "title": "PostgreSQL", "group": "database", "version": "18.7",
+          "summary": "A database server that several applications can share.",
+          "longestName": 60, "actions": ["stop"], "cannot": [],
+          "capacity": { "least": room(100, 256, 512), "usual": room(500, 512, 10_240) },
+          "endpoints": [{ "name": "postgresql", "speaks": "postgresql", "port": 5432 }] },
+        { "name": "sqlite", "title": "SQLite", "group": "database",
+          "summary": "A small database in one file, for a single application.",
+          "longestName": 63, "actions": [], "cannot": [], "endpoints": [] },
+    ] })
 }
 
 /// The databases of Example Website, as `listDatabases` answers.

@@ -2,6 +2,7 @@
 //! service, and the same host work that runs any service runs it.
 
 use super::*;
+use crate::testing::engines::{features, launch, served, serverless};
 
 const GIB: u64 = 1 << 30;
 
@@ -17,7 +18,7 @@ fn capable(tx: &mut MemoryTransaction, actor: NodeActor, disk: u64) {
     let mut node = fixture_node(tx, actor);
     node.cluster.roles.host.insert(HostRole::Volume);
     node.inventory = inventory([8, 8 * GIB, disk, 0], AT);
-    node.inventory.features = SERVICE_FEATURES.map(String::from).into();
+    node.inventory.features = features().into_iter().map(String::from).collect();
     node.cluster.budgets = NodeBudgets {
         permanent: amounts([4_000, 4 * GIB, 0, 0]),
         volume_bytes: disk / 2,
@@ -26,15 +27,15 @@ fn capable(tx: &mut MemoryTransaction, actor: NodeActor, disk: u64) {
     put_node(tx, node);
 }
 
-fn postgresql(object: Object, name: &str, server: DatabaseServer) -> Mutation {
+fn with_server(object: Object, name: &str, server: DatabaseServer) -> Mutation {
     Mutation::CreateDatabase {
         object,
         spec: DatabaseSpec {
             name: name.into(),
-            engine: DatabaseEngine::Postgresql,
+            engine: crate::testing::engines::served(),
             server: Some(server),
         },
-        launch: Some(Box::new(postgresql_launch())),
+        launch: Some(Box::new(launch())),
     }
 }
 
@@ -92,7 +93,7 @@ impl Served {
     fn running() -> Self {
         let mut f = Self::hosts();
         let database = f.database;
-        database_reply(f.send(None, postgresql(database, "orders", small())));
+        database_reply(f.send(None, with_server(database, "orders", small())));
         f
     }
 
@@ -139,7 +140,7 @@ impl Served {
         let start = running.then(|| {
             Box::new(DatabaseStart {
                 server: small(),
-                launch: postgresql_launch(),
+                launch: launch(),
             })
         });
         let object = self.database;
@@ -297,7 +298,7 @@ impl Served {
         assert_eq!(offered.work, work);
         // The image was pinned with the database, so no catalogue is asked.
         assert_eq!(
-            offered.images[&postgresql_launch().image.key()].platform,
+            offered.images[&launch().image.key()].platform,
             RegistryPlatform::Arm64
         );
         self.report(work, 1, RemoteResult::Accepted);
@@ -394,7 +395,7 @@ fn database_prefers_a_host_with_an_executor_place() {
         attest(&mut fixture.tx, HOST);
         attest(&mut fixture.tx, SECOND);
         let database = fixture.database;
-        database_reply(fixture.send(None, postgresql(database, "orders", small())));
+        database_reply(fixture.send(None, with_server(database, "orders", small())));
         assert_eq!(fixture.host(), expected);
     }
 }
@@ -403,7 +404,7 @@ fn database_prefers_a_host_with_an_executor_place() {
 fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
     let mut f = Served::hosts();
     let object = f.database;
-    let created = database_reply(f.send(None, postgresql(object, "orders", small())));
+    let created = database_reply(f.send(None, with_server(object, "orders", small())));
     let runtime = created.runtime.clone().unwrap();
     // `SECOND` already holds a volume, so the emptier node gets this one.
     assert_eq!(runtime.node_id, HOST.node_id);
@@ -429,7 +430,7 @@ fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
     let PermanentConfig::Service(spec) = &service.spec.workload else {
         panic!("not a service");
     };
-    assert_eq!(spec.engine, Some(ServiceEngine::Postgresql));
+    assert_eq!(spec.engine, Some(served()));
     // The recipe sizes itself by the settings of this database.
     let command = spec.containers[0].command.as_ref().unwrap();
     assert!(command.ends_with(&[(512_u64 << 20).to_string(), GIB.to_string()]));
@@ -471,12 +472,12 @@ fn a_database_goes_only_to_a_host_that_can_run_one() {
         report_features(&mut f.tx, host, &earlier);
     }
     assert_eq!(
-        f.send(None, postgresql(object, "orders", small())),
+        f.send(None, with_server(object, "orders", small())),
         Applied::Rejected(ErrorCode::NoEligibleNode)
     );
     // `SECOND` holds a volume, so it is chosen only for what it can run.
-    report_features(&mut f.tx, SECOND, &SERVICE_FEATURES);
-    let created = database_reply(f.send(None, postgresql(object, "orders", small())));
+    report_features(&mut f.tx, SECOND, &features());
+    let created = database_reply(f.send(None, with_server(object, "orders", small())));
     assert_eq!(created.runtime.unwrap().node_id, SECOND.node_id);
 }
 
@@ -503,21 +504,21 @@ fn a_database_that_fits_nowhere_leaves_nothing_behind() {
     ];
     for server in unfit {
         assert_eq!(
-            f.send(None, postgresql(object, "orders", server)),
+            f.send(None, with_server(object, "orders", server)),
             Applied::Rejected(ErrorCode::NoEligibleNode),
             "{server:?}"
         );
     }
     // A pin of another image is no pin of this one.
-    let mut other = postgresql_launch();
+    let mut other = launch();
     for pin in &mut other.images {
         pin.name.repository = "library/other".into();
     }
-    let mut foreign = postgresql_launch();
+    let mut foreign = launch();
     foreign
         .images
         .retain(|image| image.platform == RegistryPlatform::Amd64);
-    let Mutation::CreateDatabase { spec, .. } = postgresql(object, "orders", small()) else {
+    let Mutation::CreateDatabase { spec, .. } = with_server(object, "orders", small()) else {
         unreachable!()
     };
     for launch in [foreign, other] {
@@ -542,13 +543,13 @@ fn a_database_that_fits_nowhere_leaves_nothing_behind() {
         },
     ] {
         assert_eq!(
-            f.send(None, postgresql(object, "orders", bad)),
+            f.send(None, with_server(object, "orders", bad)),
             Applied::Rejected(ErrorCode::InvalidRequest)
         );
     }
     // Its service would be called `<name>-db`, which must stay a label.
     assert_eq!(
-        f.send(None, postgresql(object, &"a".repeat(61), small())),
+        f.send(None, with_server(object, &"a".repeat(61), small())),
         Applied::Rejected(ErrorCode::InvalidRequest)
     );
     assert_eq!(
@@ -560,7 +561,7 @@ fn a_database_that_fits_nowhere_leaves_nothing_behind() {
         node_id: Some(SECOND.node_id),
         ..small()
     };
-    database_reply(f.send(None, postgresql(object, "orders", chosen)));
+    database_reply(f.send(None, with_server(object, "orders", chosen)));
     assert_eq!(f.host(), SECOND);
 }
 
@@ -600,7 +601,7 @@ fn a_start_during_a_stop_waits_for_the_old_server_and_takes_the_newer_recipe() {
     f.allocate();
     let work = f.launch();
     database_reply(f.set_running(false));
-    let mut launch = postgresql_launch();
+    let mut launch = crate::testing::engines::launch();
     launch.engine_version = "18.8".into();
     let digest = format!("sha256:{}", "8".repeat(64));
     let ServiceImage::Registry(image) = &mut launch.image else {
@@ -683,7 +684,7 @@ fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
     assert_eq!(database_reply(f.delete()).version, version);
     let again = database_object(f.project, id(1_601));
     assert_eq!(
-        f.send(None, postgresql(again, "orders", small())),
+        f.send(None, with_server(again, "orders", small())),
         Applied::Rejected(ErrorCode::AlreadyExists)
     );
     assert_eq!(f.storage(VolumeOperation::Delete), Applied::Empty);
@@ -693,7 +694,7 @@ fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
             Err(ErrorCode::NotFound)
         );
     }
-    database_reply(f.send(None, postgresql(again, "orders", small())));
+    database_reply(f.send(None, with_server(again, "orders", small())));
 }
 
 /// The data leaves in a step that nobody asks for again, so a copy of it must
@@ -863,7 +864,7 @@ fn a_deletion_ends_without_the_node_once_its_copy_is_given_up() {
         }
         // The name is free again.
         let again = database_object(f.project, id(1_601));
-        database_reply(f.send(None, postgresql(again, "orders", small())));
+        database_reply(f.send(None, with_server(again, "orders", small())));
     }
 }
 
@@ -1058,7 +1059,7 @@ fn a_database_that_was_only_declared_gets_its_server_on_the_first_start() {
         },
         launch: None,
     };
-    database_reply(f.send(None, declared(object, DatabaseEngine::Postgresql)));
+    database_reply(f.send(None, declared(object, served())));
     assert_eq!(f.phase(), DatabasePhase::Declared);
     assert_eq!(database_reply(f.set_running(false)).version, 1);
     let started = database_reply(f.set_running(true));
@@ -1070,7 +1071,7 @@ fn a_database_that_was_only_declared_gets_its_server_on_the_first_start() {
     // SQLite has no server, and its record leaves at once.
     f.database = database_object(f.project, id(1_602));
     let sqlite = f.database;
-    let mut sized = declared(sqlite, DatabaseEngine::Sqlite);
+    let mut sized = declared(sqlite, serverless());
     if let Mutation::CreateDatabase { spec, .. } = &mut sized {
         spec.server = Some(small());
     }
@@ -1078,7 +1079,7 @@ fn a_database_that_was_only_declared_gets_its_server_on_the_first_start() {
         f.send(None, sized),
         Applied::Rejected(ErrorCode::InvalidRequest)
     );
-    database_reply(f.send(None, declared(sqlite, DatabaseEngine::Sqlite)));
+    database_reply(f.send(None, declared(sqlite, serverless())));
     assert_eq!(
         f.set_running(true),
         Applied::Rejected(ErrorCode::InvalidRequest)

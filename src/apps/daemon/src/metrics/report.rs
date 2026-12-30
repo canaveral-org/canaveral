@@ -2,7 +2,7 @@
 
 use super::{Hub, Ring, Sample, EVERY, IDLE, WINDOW};
 use crate::{container_output::Slot, ApiResult};
-use canaveral_domain::{ErrorCode, HostPlatform, Node, NodeActor};
+use canaveral_domain::{Ability, ErrorCode, Node, NodeActor};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -217,7 +217,7 @@ impl Report {
 
 /// Why a machine has no numbers, from what control knows about it.
 fn absent(hub: &Hub, node: &Node, measures: bool, now: u64) -> Reason {
-    if node.inventory.platform != HostPlatform::Linux {
+    if !node.provides(Ability::Readings) {
         Reason::UnsupportedPlatform
     } else if hub.has_wrong_clock(NodeActor {
         node_id: node.id,

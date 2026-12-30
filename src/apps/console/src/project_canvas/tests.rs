@@ -178,6 +178,7 @@ impl Project {
             volumes: &self.volumes,
             databases: &[],
             databases_unknown: false,
+            plugins: &[],
             routes: &self.routes,
             secrets: &self.secrets,
             nodes: &self.nodes,

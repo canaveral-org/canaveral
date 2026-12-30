@@ -143,6 +143,48 @@ coverage:
           - boundaries::a stale ownerCrates entry fails
           - boundaries::an adapter depending on the coordinator fails unless excepted, and the exception only shrinks
   - capabilities:
+      - feature:placement-needs-and-abilities
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_cluster::needs::tests::every_machine_takes_exactly_what_it_took_before
+          - canaveral_domain_cluster::needs::tests::every_request_makes_sense_exactly_when_it_did_before
+          - canaveral_domain_cluster::needs::tests::a_mac_leaves_to_linux_what_only_linux_can_do
+          - canaveral_domain_cluster::needs::tests::only_macos_guests_are_counted
+  - capabilities:
+      - api:listPlugins
+      - cli:plugins
+      - feature:plugins
+    checks:
+      - job: core/foundation
+        tests:
+          - http::openapi_conformance
+          - http::tenant_matrix
+          - http::plugins_are_listed_and_only_a_listed_engine_makes_a_database
+          - http::database_cli_connects_and_disconnects_the_project_service
+          - canaverald::api::cluster::plugins::tests::a_plugin_that_was_never_named_here_is_listed_in_full
+          - canaverald::api::storage::tests::a_served_plugin_has_the_recipe_that_clusters_recorded
+          - canaverald::api::storage::tests::a_repeated_start_finds_the_recipe_it_carried
+          - canaverald::api::storage::tests::a_server_whose_needs_cannot_be_placed_makes_no_database
+          - canaverald-bin::node_enrolment::executor::tests::no_plugin_has_the_name_of_another_feature
+          - canaveral-bin::cli::database::tests::what_is_left_out_is_the_usual_amount_of_the_engine
+      - job: core/foundation-store
+        tests:
+          - canaveral_plugin::name::tests::a_name_of_an_unknown_plugin_is_kept_unchanged
+          - canaveral_plugin::name::tests::a_name_is_also_a_valid_feature_of_a_node
+          - canaveral_plugin::registry::tests::a_need_finds_its_provider_and_neither_plugin_knows_the_other
+          - canaveral_plugin::registry::tests::two_plugins_with_one_name_are_refused
+          - canaveral_plugin::registry::tests::a_plugin_that_is_not_built_in_is_not_found
+          - canaveral_plugin::registry::tests::a_name_that_stored_data_already_uses_is_refused
+          - canaveral_plugin::testing::tests::the_test_plugins_keep_every_promise
+          - canaveral_plugin::testing::tests::a_broken_promise_is_named
+          - canaveral_plugins::tests::every_plugin_keeps_its_promises
+          - canaveral_plugin_postgresql::ready::tests::a_server_is_ready_only_when_it_takes_connections
+      - job: validate
+        tests:
+          - boundaries::plugins depend on the shared words only, and only the build list depends on them
+          - boundaries::a plugin is named only in its crate, the build list and the exceptions
+  - capabilities:
       - feature:owner-crate-suites
     checks:
       - job: core/foundation-store
@@ -155,7 +197,7 @@ coverage:
           - canaveral_domain_storage::tests::engine_identity_is_scoped_to_the_project
           - canaveral_domain_storage::tests::consumer_identity_changes_with_the_execution_permit
         localCommands:
-          - cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-store --all-features --locked
+          - cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-plugin -p canaveral-plugins -p canaveral-plugin-postgresql -p canaveral-plugin-sqlite -p canaveral-store --all-features --locked
       - job: core/foundation
         localCommands:
           - cargo test -p canaverald -p canaveral-domain-access -p canaveral-cli --locked
@@ -15873,7 +15915,7 @@ coverage:
           - canaveral_container::runtime::tests::reviewed_parser_guards_refuse_hash_parent_and_env_injection
           - canaveral_container::oci::tests::oci_golden
           - canaveral_container::oci::tests::oci_limits_and_syscalls_are_deny_by_default
-          - canaveral_container::oci::tests::only_a_postgresql_container_gets_its_extra_calls
+          - canaveral_container::oci::tests::a_plugin_gets_only_the_extra_calls_that_may_be_given
   - capabilities:
       - feature:containerd-aggregate-cgroup-budget
       - feature:containerd-owned-image-disk-budget
@@ -19175,7 +19217,6 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::executor::probes::tests::a_probe_is_reported_only_after_started_and_only_from_this_boot
-          - canaverald-bin::node_enrolment::executor::probes::tests::a_database_is_ready_only_when_it_takes_connections
   - capabilities:
       - feature:host-executor-endpoint-reply-recipient
     checks:
@@ -21791,7 +21832,7 @@ coverage:
     checks:
       - job: core/container
         tests:
-          - canaveral_container::oci::tests::only_a_postgresql_container_gets_its_extra_calls
+          - canaveral_container::oci::tests::a_plugin_gets_only_the_extra_calls_that_may_be_given
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data

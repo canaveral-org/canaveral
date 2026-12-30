@@ -849,7 +849,7 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
             version: 1,
             spec: crate::DatabaseSpec {
                 name: "orders".into(),
-                engine: crate::DatabaseEngine::Postgresql,
+                engine: crate::testing::engines::served(),
                 server: None,
             },
             service_id: Some(first.id),
@@ -1225,7 +1225,7 @@ fn the_scheduler_keeps_default_app_database_and_vm_reservations() {
             version: 1,
             spec: crate::DatabaseSpec {
                 name: "orders".into(),
-                engine: crate::DatabaseEngine::Postgresql,
+                engine: crate::testing::engines::served(),
                 server: None,
             },
             service_id: Some(db_service.id),

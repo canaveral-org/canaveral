@@ -34,8 +34,12 @@
     "src/core/foundation": "library foundation",
     "src/core/networking/domain": "library network",
     "src/core/networking/workloads": "library network",
+    "src/core/plugins": "plugin-words",
     "src/core/storage/domain": "library storage",
     "src/core/storage/volumes": "library storage",
+    "src/plugins": "plugin-list",
+    "src/plugins/postgresql": "plugin",
+    "src/plugins/sqlite": "plugin",
     "src/sdk/rust": "sdk",
     "tools/build/api-gen": "tool",
     "tools/build/sdk-codegen": "tool"
@@ -50,9 +54,12 @@
   "kinds": {
     "client": ["library", "sdk"],
     "contract": ["contract"],
-    "daemon": ["contract", "library", "persistence"],
-    "library": ["contract", "library", "persistence"],
-    "persistence": ["contract", "library"],
+    "daemon": ["contract", "library", "persistence", "plugin-list", "plugin-words"],
+    "library": ["contract", "library", "persistence", "plugin-words"],
+    "persistence": ["contract", "library", "plugin-words"],
+    "plugin": ["plugin-words"],
+    "plugin-list": ["plugin", "plugin-words"],
+    "plugin-words": [],
     "sdk": ["library"],
     "test": ["contract", "tool"],
     "tool": ["contract", "library"]
@@ -195,7 +202,9 @@
     "canaveral-container": "container 4"
   },
   "ownerAllowances": {
-    "access": ["canaveral-agent-protocol", "canaveral-capability"]
+    "access": ["canaveral-agent-protocol", "canaveral-capability"],
+    "container": ["canaveral-plugin"],
+    "storage": ["canaveral-plugin"]
   },
   "ownerCrates": {
     "canaveral-domain-access": "access 6",
@@ -225,6 +234,24 @@
   "persistenceAccessExceptions": {
     "src/apps/daemon/src/control_membership.rs": "CVRL-92 S5-S8",
     "src/apps/daemon/src/control_renewal.rs": "CVRL-95"
+  },
+  "pluginNameExceptions": {
+    "src/apps/console/examples/snapshot/canvas_reference.rs": 1,
+    "src/apps/console/examples/snapshot/parts.rs": 2,
+    "src/apps/console/src/project_canvas/service_edits.rs": 3,
+    "src/apps/console/src/project_canvas/tests.rs": 1,
+    "src/apps/console/tests/common/fixture.rs": 8,
+    "src/apps/console/tests/databases.rs": 15,
+    "src/apps/console/tests/databases/installed.rs": 1,
+    "src/apps/console/tests/project_canvas/databases.rs": 3,
+    "src/apps/console/tests/project_canvas/permissions.rs": 1,
+    "src/apps/daemon/src/node_enrolment/host_executor_native.rs": 10,
+    "src/apps/daemon/tests/http.rs": 11,
+    "src/apps/daemon/tests/http/apps.rs": 1,
+    "src/core/api/tests/contract.rs": 4,
+    "src/core/cluster/store/src/recovery/deployed_copy_tests.rs": 2,
+    "src/core/cluster/store/src/tests/old_readers.rs": 1,
+    "src/core/compute/stack/tests/stack_file.rs": 1
   },
   "recordAccess": {
     "canaveral-domain::apply::network": "CVRL-92",

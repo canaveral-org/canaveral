@@ -1,0 +1,19 @@
+[package]
+name = "canaveral-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The words a plugin and the Canaveral core share"
+
+[features]
+# The promises every plugin is held to, and two small plugins that keep them.
+testing = []
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

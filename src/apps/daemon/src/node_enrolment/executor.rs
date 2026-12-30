@@ -60,6 +60,13 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
+/// The server that this executor runs for a plugin. Work for a plugin that it
+/// does not have never reaches it: the plugin's name is a required feature.
+#[cfg(any(target_os = "linux", test))]
+fn server(plugin: &PluginName) -> Option<&'static canaveral_plugin::Server> {
+    canaveral_plugins::registry().get(plugin.as_str())?.server
+}
+
 /// Every feature this executor carries out: virtual machines where it can run
 /// them, whether the machine has a checked way to the internet now, whether it
 /// can move volumes, and what the executor runs itself.
@@ -75,6 +82,12 @@ fn features(internet: bool, machines: bool, moves: bool) -> BTreeSet<String> {
         .chain(internet.then_some(INTERNET_READY_FEATURE))
         .chain(machines.then_some(LINUX_VM_FEATURE))
         .chain(moves.then_some(VOLUME_MOVE_FEATURE))
+        .chain(
+            canaveral_plugins::registry()
+                .iter()
+                .filter(|plugin| plugin.server.is_some())
+                .map(|plugin| plugin.name),
+        )
         .map(String::from)
         .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
         .collect()
@@ -1287,6 +1300,25 @@ pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::placement::Executor;
     use crate::node_enrolment::private_scratch;
+
+    /// A plugin with the name of another feature would make one mean both.
+    #[test]
+    fn no_plugin_has_the_name_of_another_feature() {
+        let others = [
+            VOLUME_SNAPSHOT_FEATURE,
+            VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+            INTERNET_READY_FEATURE,
+            LINUX_VM_FEATURE,
+            VOLUME_MOVE_FEATURE,
+            canaverald::CONTROL_CHANGE_FEATURE,
+        ];
+        // What the programs report about themselves starts with their role.
+        let programs = [NodeSoftware::DAEMON, NodeSoftware::EXECUTOR, "installer"];
+        for plugin in canaveral_plugins::registry().iter() {
+            assert!(!SERVICE_FEATURES.contains(&plugin.name) && !others.contains(&plugin.name));
+            assert!(!programs.iter().any(|role| plugin.name.starts_with(role)));
+        }
+    }
 
     #[test]
     fn only_a_kernel_that_traces_disks_can_follow_a_volume() {

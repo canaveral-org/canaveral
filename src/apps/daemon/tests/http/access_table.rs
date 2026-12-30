@@ -192,6 +192,7 @@ listProjectMembers                401   401   401   404   404   404   404   403 
 listProjectRoleChanges            401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 listProjectSettingChanges         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 listProjectSettings               401   401   401   404   404   404   404   ok    ok    ok    404   404   ok    404   404   404   404   404
+listPlugins                       401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 listProjects                      401   401   401   404   404   404   ok    ok    ok    ok    403   404   404   404   404   404   404   404
 listRoutes                        401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 listSecrets                       401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   ok    404

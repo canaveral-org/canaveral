@@ -10,7 +10,7 @@ use std::{
 };
 
 use canaveral_sdk::types::{
-    CanvasPlace, DatabaseResource, Id, Node, Project, ProjectMember, ProjectRole, ShownApps,
+    CanvasPlace, DatabaseResource, Id, Node, Plugin, Project, ProjectMember, ProjectRole, ShownApps,
 };
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
@@ -81,6 +81,8 @@ pub struct ProjectCanvas {
     things: Entity<Live<ProjectThings>>,
     databases: Option<(Entity<Live<Vec<DatabaseResource>>>, Subscription)>,
     known_databases: Option<Vec<DatabaseResource>>,
+    /// What can be plugged in, for the names on the blocks.
+    plugins: Option<(Entity<Live<Vec<Plugin>>>, Subscription)>,
     database_details: Option<(Entity<screens::databases::DatabasesScreen>, Subscription)>,
     close_dialogs: bool,
     /// What the project shows to its members, which tells what they report.
@@ -176,6 +178,7 @@ impl ProjectCanvas {
             things,
             databases: None,
             known_databases: None,
+            plugins: None,
             database_details: None,
             close_dialogs: false,
             apps,
@@ -625,6 +628,9 @@ impl ProjectCanvas {
                 let databases = live::databases(organisation, project, cx);
                 let observe = cx.observe(&databases, |this, _, cx| this.read_databases(cx));
                 self.databases = Some((databases, observe));
+                let plugins = live::plugins(cx);
+                let observe = cx.observe(&plugins, |this, _, cx| this.draw(cx));
+                self.plugins = Some((plugins, observe));
                 self.read_databases(cx);
             } else if admin == Some(false) {
                 self.databases = None;
@@ -895,6 +901,10 @@ impl ProjectCanvas {
             volumes: &things.volumes,
             databases: self.databases().unwrap_or_default(),
             databases_unknown: !self.databases_current(cx),
+            plugins: self
+                .plugins
+                .as_ref()
+                .map_or(&[], |(plugins, _)| live::known_plugins(plugins.read(cx))),
             routes: &things.routes,
             secrets: &things.secrets,
             hostnames: Some(&things.hostnames),

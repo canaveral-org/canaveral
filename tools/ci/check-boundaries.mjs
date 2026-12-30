@@ -31,8 +31,8 @@ const sdkLibraries = new Set(['canaveral-stack']);
 // Development dependencies are not part of a build: the CLI's tests may link
 // these as well, and only through a development dependency of its own. The
 // domain reads its routes from the contract crate, so a test that links the
-// domain links `canaveral-api` behind it.
-const clientTestDependencies = new Set(['canaveral-domain', 'canaveral-api']);
+// domain links `canaveral-api` behind it, and the words of the plugins.
+const clientTestDependencies = new Set(['canaveral-domain', 'canaveral-api', 'canaveral-plugin']);
 // The domain re-exports the owner crates lifted out of it. A client may reach
 // one only behind the domain, never through a declaration of its own.
 const domain = 'canaveral-domain';
@@ -293,7 +293,7 @@ export function daemonAssetViolations(pkg, sourceFiles) {
 
 // The component registry, tools/ci/boundaries.json, names the kind of every
 // manifest directory. A kind lists the kinds its components may depend on.
-export const kinds = ['client', 'contract', 'daemon', 'library', 'persistence', 'sdk', 'test', 'tool'];
+export const kinds = ['client', 'contract', 'daemon', 'library', 'persistence', 'plugin', 'plugin-list', 'plugin-words', 'sdk', 'test', 'tool'];
 
 /** The registry as it is written: sorted, one entry per line. */
 export function formatRegistry(registry) {
@@ -378,6 +378,56 @@ export function registryViolations(metadata, consoleMetadata, registry) {
   return violations;
 }
 
+const PLUGINS = 'src/plugins/';
+
+/**
+ * The words that stand for a plugin, from its own manifest:
+ * `words = ["…"]` under `[package.metadata.canaveral]`.
+ */
+export function pluginWords(metadata, registry) {
+  const words = new Map();
+  for (const pkg of metadata.packages.filter(pkg => metadata.workspace_members.includes(pkg.id))) {
+    const directory = directoryOf(metadata.workspace_root, pkg.manifest_path);
+    const kind = registry.components?.[directory];
+    if (kind && kindOf(kind) === 'plugin') words.set(directory, pkg.metadata?.canaveral?.words ?? []);
+  }
+  return words;
+}
+
+/**
+ * Only a plugin's own crate and the build list know that it exists. Every
+ * other source file, also of another plugin, that contains one of its words is a violation, unless
+ * `pluginNameExceptions` holds the file with exactly that number of lines. A
+ * line that goes away must leave the exception too, so the list only shrinks.
+ */
+export function pluginNameViolations(words, sources, registry) {
+  const violations = [];
+  for (const [directory, list] of words) {
+    if (!directory.startsWith(PLUGINS)) violations.push(`${directory} is a plugin outside ${PLUGINS}`);
+    if (!list.length || !list.every(word => word.length >= 3 && word === word.toLowerCase())) {
+      violations.push(`${directory} names no lowercase words of three or more characters for its plugin`);
+    }
+  }
+  const all = [...words].flatMap(([directory, list]) => list.map(word => [directory + '/', word]));
+  const allowed = registry.pluginNameExceptions ?? {};
+  const seen = new Set();
+  for (const [path, source] of sources) {
+    if (path.startsWith(PLUGINS + 'src/') || path === PLUGINS + 'Cargo.toml') continue;
+    const lines = source.split('\n').filter(line => {
+      const lower = line.toLowerCase();
+      return all.some(([own, word]) => !path.startsWith(own) && lower.includes(word));
+    }).length;
+    if (path in allowed) seen.add(path);
+    const limit = allowed[path] ?? 0;
+    if (lines > limit) violations.push(`${path} names a plugin on ${lines} lines, where ${limit} are allowed`);
+    if (lines < limit) violations.push(`${path} names a plugin on ${lines} lines: lower its exception from ${limit}`);
+  }
+  for (const path of Object.keys(allowed)) {
+    if (!seen.has(path)) violations.push(`${path} has a plugin name exception but no source`);
+  }
+  return violations.sort();
+}
+
 const contractProbe = 'canaveral-contract-probe';
 
 /**
@@ -435,7 +485,7 @@ export function cyclesOf(nodes, edges) {
 }
 
 // Kinds outside the owner graph: their kind alone governs them.
-const unownedKinds = new Set(['client', 'contract', 'sdk', 'test', 'tool']);
+const unownedKinds = new Set(['client', 'contract', 'sdk', 'test', 'tool', 'plugin', 'plugin-list', 'plugin-words']);
 
 /**
  * The owner order of decision 8 at crate level. `registry.owners` lists, for
@@ -1468,6 +1518,8 @@ function repositoryFiles(root, overlay) {
     read: path => (overlay.has(path) ? overlay.get(path) : readFileSync(join(root, path), 'utf8')),
     // Every Rust source below a directory, skipping build output and hidden directories.
     rust: directory => list(directory, name => name.endsWith('.rs'), name => name === 'target' || name.startsWith('.')),
+    // The same, with the fragments of the API contract.
+    contracts: directory => list(directory, name => /\.(?:rs|yaml)$/.test(name), name => name === 'target' || name.startsWith('.')),
     // Every Rust, HTML, JavaScript and CSS source below a directory.
     assets: directory => list(directory, name => /\.(?:rs|html?|js|css)$/.test(name)),
   };
@@ -1541,6 +1593,8 @@ export function checkRepository({ root = ROOT, metadata, consoleMetadata, overla
   core.push(
     ...registryViolations(metadata, consoleMetadata !== undefined ? consoleMetadata
       : hasConsole ? consolePackage(join(root, consoleManifest), files.read(consoleManifest)) : null, registry),
+    ...pluginNameViolations(pluginWords(metadata, registry),
+      files.contracts('src').filter(path => path !== 'src/core/api/openapi.yaml').map(read), registry),
     ...owners.violations,
     ...ownerOrderViolations(metadata, registry),
     ...contractProbeViolations(metadata, files.exists('src/core/api/openapi.yaml') ? files.read('src/core/api/openapi.yaml') : ''),

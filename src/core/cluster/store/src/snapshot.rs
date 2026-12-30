@@ -3406,7 +3406,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
 
     let spec = DatabaseSpec {
         name: "watchlist".into(),
-        engine: DatabaseEngine::Sqlite,
+        engine: testing::engines::serverless(),
         server: None,
     };
     let create_database = command(
@@ -3557,7 +3557,7 @@ async fn a_snapshot_installs_after_a_database_was_deleted() {
         object,
         spec: DatabaseSpec {
             name: "orders".into(),
-            engine: DatabaseEngine::Postgresql,
+            engine: testing::engines::served(),
             server: None,
         },
         launch: None,

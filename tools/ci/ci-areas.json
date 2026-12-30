@@ -230,6 +230,10 @@
         "canaveral-domain-identity",
         "canaveral-domain-network",
         "canaveral-domain-storage",
+        "canaveral-plugin",
+        "canaveral-plugins",
+        "canaveral-plugin-postgresql",
+        "canaveral-plugin-sqlite",
         "canaveral-store",
         "canaveral-cli",
         "canaverald"

@@ -2228,6 +2228,16 @@ pub(crate) const EXPLAIN_PLACEMENT: Route = Route {
     body: false,
 };
 
+/// `listPlugins`: `GET /plugins`
+pub(crate) const LIST_PLUGINS: Route = Route {
+    operation_id: "listPlugins",
+    method: "GET",
+    path: "/plugins",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `getPriorityLevels`: `GET /priority-levels`
 pub(crate) const GET_PRIORITY_LEVELS: Route = Route {
     operation_id: "getPriorityLevels",
@@ -2502,6 +2512,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SETUP_AUDIT,
     ISSUE_SETUP_CREDENTIAL,
     EXPLAIN_PLACEMENT,
+    LIST_PLUGINS,
     GET_PRIORITY_LEVELS,
     SET_PRIORITY_LEVELS,
     LIST_GRANT_CANDIDATES,

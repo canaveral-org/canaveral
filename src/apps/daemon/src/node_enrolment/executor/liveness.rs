@@ -20,17 +20,14 @@ impl EndRequest {
         signal: 15,
         limit_ns: 10_000_000_000,
     };
-    /// SIGINT is PostgreSQL's fast shutdown: end the sessions, then write
-    /// everything. SIGTERM would wait for the sessions instead.
-    const POSTGRESQL: Self = Self {
-        signal: 2,
-        limit_ns: 60_000_000_000,
-    };
 
     pub(super) fn of(workload: &PermanentConfig) -> Self {
         match workload {
-            PermanentConfig::Service(service) => match service.engine {
-                Some(ServiceEngine::Postgresql) => Self::POSTGRESQL,
+            PermanentConfig::Service(service) => match service.engine.as_ref().and_then(server) {
+                Some(server) => Self {
+                    signal: server.stop.signal,
+                    limit_ns: server.stop.seconds * 1_000_000_000,
+                },
                 None => Self::PROGRAM,
             },
             _ => Self::PROGRAM,
@@ -223,10 +220,18 @@ mod tests {
         let PermanentConfig::Service(service) = &mut dispatch.spec.workload else {
             panic!("not a service");
         };
-        service.engine = Some(ServiceEngine::Postgresql);
-        let postgresql = EndRequest::of(&dispatch.spec.workload);
+        let engine = canaveral_plugins::registry()
+            .iter()
+            .find(|plugin| {
+                plugin
+                    .server
+                    .is_some_and(|server| server.stop.seconds == 60)
+            })
+            .unwrap();
+        service.engine = Some(PluginName::new(engine.name).unwrap());
+        let server = EndRequest::of(&dispatch.spec.workload);
         // SIGTERM and SIGINT.
-        assert_eq!((program.signal, postgresql.signal), (15, 2));
+        assert_eq!((program.signal, server.signal), (15, 2));
         let may_end_cleanly = |began, now, due| super::may_end_cleanly(program, began, now, due);
         let began = Instant(100 * SEC);
         let long = Instant(190 * SEC);
@@ -234,7 +239,7 @@ mod tests {
         assert!(may_end_cleanly(began, Instant(110 * SEC - 1), long));
         assert!(!may_end_cleanly(began, Instant(110 * SEC), long));
         // A database gets a minute to write its last pages.
-        let database = |now, due| super::may_end_cleanly(postgresql, began, now, due);
+        let database = |now, due| super::may_end_cleanly(server, began, now, due);
         assert!(database(Instant(160 * SEC - 1), long));
         assert!(!database(Instant(160 * SEC), long));
         assert!(!database(Instant(103 * SEC), Instant(103 * SEC)));
