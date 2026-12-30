@@ -22,7 +22,8 @@ pub fn frame(compact: bool) -> Div {
         .flex_1()
         .min_h_0()
         .min_w_0()
-        .gap(if compact { measure::XS } else { measure::SM })
+        .gap(measure::SM)
+        .when(compact, |frame| frame.gap(measure::LOG_FRAME_COMPACT_GAP))
         .text_size(measure::DETAIL)
         .line_height(if compact {
             measure::BODY
@@ -43,6 +44,9 @@ pub fn toolbar(
         .items_center()
         .flex_wrap()
         .gap(space)
+        .when(compact, |toolbar| {
+            toolbar.gap_y(measure::LOG_TOOLBAR_COMPACT_GAP)
+        })
         .child(
             div()
                 .flex()
@@ -53,6 +57,9 @@ pub fn toolbar(
                 .min_w_0()
                 .items_center()
                 .gap(space)
+                .when(compact, |controls| {
+                    controls.gap_y(measure::LOG_TOOLBAR_COMPACT_GAP)
+                })
                 .child(
                     div()
                         .flex_1()

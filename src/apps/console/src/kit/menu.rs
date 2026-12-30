@@ -30,8 +30,6 @@ pub(super) fn init(cx: &mut App) {
     ]);
 }
 
-/// The track lies over the row, alongside its contents.
-
 /// An entry of a [`Menu`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MenuEntry {

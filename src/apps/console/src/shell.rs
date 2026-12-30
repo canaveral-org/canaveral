@@ -713,8 +713,6 @@ impl Shell {
         let may_choose_projects = self.audience.may_visit(Route::Projects);
         let destination = if !may_choose_projects {
             Route::Dashboard
-        } else if in_project {
-            Route::Projects
         } else {
             Route::Projects
         };

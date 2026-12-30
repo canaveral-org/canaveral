@@ -90,6 +90,7 @@ pub(super) const DASH: Pixels = px(3.);
 pub(super) const DASH_SPACE: Pixels = px(4.);
 pub(super) const WINDOW_MARGIN: Pixels = px(8.);
 pub(super) const OUTER_INSET: Pixels = px(16.);
+/// The track lies over the row, alongside its contents.
 pub(super) const ROW_SCROLLBAR_WIDTH: Pixels = px(16.);
 pub(super) const EDGE_INSET: Rems = scaled(1.);
 pub(super) const XXS: Rems = scaled(2.);
@@ -126,6 +127,8 @@ pub(super) const LOG_BODY_MIN: Rems = scaled(170.);
 pub(super) const LOG_MESSAGE_INSET: Rems = scaled(14.);
 pub(super) const LOG_SEARCH: Rems = scaled(280.);
 pub(super) const LOG_KEY_STEP: Pixels = px(36.);
+pub(super) const LOG_FRAME_COMPACT_GAP: Pixels = px(2.);
+pub(super) const LOG_TOOLBAR_COMPACT_GAP: Pixels = px(4.);
 pub(super) const LOG_LINE: Rems = scaled(17.);
 pub(super) const LOG_SERVICE: Rems = scaled(80.);
 pub(super) const HEALTH_MARK: f32 = 14.;
