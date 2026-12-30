@@ -1667,6 +1667,7 @@ impl DnsServer {
                         rotation.answer(
                             handle.attachment(),
                             &name.label,
+                            query,
                             lookup(&view, *network, name, clock),
                         )
                     }) {
@@ -1717,7 +1718,8 @@ impl DnsServer {
                     now,
                     self.upstream.available(),
                     |view, network, name, clock| {
-                        rotation.answer(client, &name.label, lookup(view, network, name, clock))
+                        let found = lookup(view, network, name, clock);
+                        rotation.answer(client, &name.label, query, found)
                     },
                 ) {
                     DnsServe::Reply(reply, deadline) => {

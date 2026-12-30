@@ -18925,6 +18925,7 @@ coverage:
       - job: core/project-network
         tests:
           - canaveral_network::resolver::rotation::rotates_groups_independently_per_querier_and_name
+          - canaveral_network::resolver::tests::a_client_that_asks_for_both_address_families_reaches_every_replica
           - canaveral_network::resolver::tests::large_service_answers_use_tcp_for_all_32_addresses
   - capabilities:
       - feature:project-dns-remote-addresses-stay-in-the-routed-project
