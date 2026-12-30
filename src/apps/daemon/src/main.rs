@@ -46,6 +46,8 @@ use std::process::ExitCode;
 #[cfg(unix)]
 #[allow(clippy::print_stdout, reason = "The probe prints and exits")]
 fn main() -> ExitCode {
+    // A wrong list of plugins stops every program here, not halfway its work.
+    canaveral_plugins::registry();
     #[cfg(target_os = "linux")]
     {
         let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();

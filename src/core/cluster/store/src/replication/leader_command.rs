@@ -51,6 +51,8 @@ pub struct LeaderCommandReceipt {
 pub(crate) struct LeaderCommand {
     pub(crate) authority: LeaderCommandAuthority,
     pub(crate) command: Command,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) executor_slots: bool,
 }
 
 impl LeaderCommand {
@@ -151,7 +153,8 @@ pub(crate) fn confirmed(
         && pending.position.index < id.index
         && pending.valid(marker, id, &membership)
         && pending.request.authority == request.authority
-        && pending.request.command == request.command)
+        && pending.request.command == request.command
+        && pending.request.executor_slots == request.executor_slots)
 }
 
 pub(crate) fn rejected() -> Outcome {
@@ -346,7 +349,11 @@ impl Replication {
                 return Ok(receipt);
             }
         }
-        let request = Box::new(LeaderCommand { authority, command });
+        let request = Box::new(LeaderCommand {
+            authority,
+            command,
+            executor_slots: true,
+        });
         let result = self
             .submit_leader_command(
                 &request,

@@ -812,6 +812,7 @@ fn attached_origins() -> (MemoryTransaction, IngressHost, ports::FakeEndpoints) 
         },
         control: false,
         active: true,
+        excluded: false,
     };
     let other_route = Object {
         id: SECOND,
@@ -1037,7 +1038,7 @@ fn a_fenced_connector_leaves_the_survivor_serving_until_its_lease_ends() {
         .unwrap();
     write(&mut tx, serving);
     let mut fence = Plan::new(Applied::Empty);
-    crate::apply::network::fence_node(&mut fence, &tx, failed).unwrap();
+    crate::apply::network::fence_node(&mut fence, &tx, failed, CommandRules::CURRENT).unwrap();
     write(&mut tx, fence);
     assert!(matches!(
         tx.get(&RecordKey::TunnelPlatform(failed)).unwrap(),

@@ -395,6 +395,7 @@ fn contract_lint() {
                             | "manageRoute"
                             | "rollBackService"
                             | "verifyHostname"
+                            | "moveHostnameAddress"
                             | "setNodePlacement"
                             | "setDatabaseRunning"
                             | "startVolumeMove"
@@ -664,6 +665,9 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                     .is_some_and(|s| {
                         !s.is_empty() && s.bytes().all(|ch| ch.is_ascii_lowercase() || ch == b'_')
                     }),
+                "^[a-z0-9_]{1,64}$" => value
+                    .as_str()
+                    .is_some_and(|name| canaveral_plugin::PluginName::new(name).is_ok()),
                 "^[a-z0-9_.]{1,64}$" => value
                     .as_str()
                     .is_some_and(canaveral_domain::settings::is_key),

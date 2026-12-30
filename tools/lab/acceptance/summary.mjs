@@ -16,17 +16,36 @@ export function completeResults(records, groups = allGroups) {
   return [...preflight, ...checks];
 }
 
+function ranPriorityFallback(records) {
+  return records.some(record =>
+    record.lane === 'K' && record.preflight === 'runner microVM fallback' && record.status === 'pass');
+}
+
+export function failedChecks(records, groups) {
+  const priorityFallback = ranPriorityFallback(records);
+  return completeResults(records, groups).filter(record => record.status !== 'pass' && !(
+    priorityFallback && record.group === 'K' && record.status === 'not run' &&
+    record.reason === 'nested KVM unavailable in the installed host'
+  ));
+}
+
 export function summarize(records, groups) {
   const complete = completeResults(records, groups);
   const preflight = complete.filter(record => !record.group);
   const checks = complete.filter(record => record.group);
+  const priorityChecks = checks.filter(record => record.group === 'K');
+  const prioritySkipped = priorityChecks.filter(record => record.status === 'not run').length;
   const left = groups ? allGroups.filter(group => !groups.includes(group)) : [];
   const safe = (value) => String(value ?? '').replaceAll(/[|\r\n]/g, ' ');
   return [
     '## Installed Linux acceptance', '',
     ...(left.length ? [`Not selected, so nothing is known of: ${left.join(', ')}.`, ''] : []),
-    '| Preflight | Status | Exit |', '| --- | --- | --- |',
-    ...preflight.map(record => `| ${safe(record.lane ? `${record.lane} · ` : '')}${safe(record.preflight ?? record.milestone ?? record.step ?? `group ${record.groupError}`)} | ${safe(record.status ?? 'fail')} | ${safe(record.exit ?? (record.line ? `line ${record.line}` : ''))} |`), '',
+    ...(prioritySkipped > 0 && ranPriorityFallback(preflight) ? [
+      `**Group K ran ${priorityChecks.length - prioritySkipped} of ${priorityChecks.length} installed checks.**`,
+      'Nested KVM was unavailable in the installed host. The runner fallback passed on the GitHub runner.', '',
+    ] : []),
+    '| Preflight | Status | Observation |', '| --- | --- | --- |',
+    ...preflight.map(record => `| ${safe(record.lane ? `${record.lane} · ` : '')}${safe(record.preflight ?? record.milestone ?? record.step ?? `group ${record.groupError}`)} | ${safe(record.status ?? 'fail')} | ${safe(record.measurement ?? record.exit ?? (record.line ? `line ${record.line}` : ''))} |`), '',
     '| Group | Check | Status | Observation |', '| --- | --- | --- | --- |',
     ...checks.map(record => `| ${safe(record.group)} | ${safe(record.check)} | ${safe(record.status)} | ${safe(record.measurement || record.reason || (record.exit ? `exit=${record.exit}` : ''))} |`), '',
   ].join('\n');
@@ -53,5 +72,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (result !== 'success') records.unshift({preflight: `${name} job`, status: 'fail', exit: result});
   }
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summarize(records, groups));
-  if (completeResults(records, groups).some(record => record.status !== 'pass')) process.exitCode = 1;
+  if (failedChecks(records, groups).length) process.exitCode = 1;
 }

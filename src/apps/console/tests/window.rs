@@ -968,6 +968,7 @@ async fn find_for_a_member_offers_their_apps_without_technical_reads(cx: &mut Te
                 "listOrganisations",
                 "listProjects",
                 "listShownApps",
+                "watchResources",
             ]
             .contains(&operation.as_str())
         }),
@@ -1641,7 +1642,7 @@ async fn find_uses_the_best_result_and_keeps_an_arrow_choice_when_more_arrives(
 }
 
 #[gpui_kit::test]
-async fn find_reads_once_for_a_minute_and_reopens_with_cached_results(cx: &mut TestAppContext) {
+async fn find_pauses_cached_reads_when_closed_and_refreshes_when_old(cx: &mut TestAppContext) {
     use std::time::Duration;
     let fixture = Fixture::signed_in();
     fixture.answer_every_read(25);
@@ -1657,7 +1658,7 @@ async fn find_reads_once_for_a_minute_and_reopens_with_cached_results(cx: &mut T
     let first = count();
     assert!(first > 0);
     common::press(cx, window, &["escape"]);
-    cx.executor().advance_clock(Duration::from_secs(30));
+    cx.executor().advance_clock(Duration::from_secs(3));
     settle(cx);
     assert_eq!(count(), first);
     cx.update_window(window, |_, window, cx| {
@@ -1673,8 +1674,9 @@ async fn find_reads_once_for_a_minute_and_reopens_with_cached_results(cx: &mut T
     .unwrap();
     common::press(cx, window, &["escape"]);
     assert_eq!(count(), first);
-    cx.executor().advance_clock(Duration::from_secs(31));
+    cx.executor().advance_clock(Duration::from_secs(20));
     settle(cx);
+    assert_eq!(count(), first);
     common::press(cx, window, &["secondary-k"]);
     assert!(count() > first);
 }
@@ -1735,10 +1737,11 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
 
     // Another person, or this one, makes a service a moment later.
     made.store(true, std::sync::atomic::Ordering::SeqCst);
-    pause(cx, 6_000);
+    pause(cx, 4_000);
     common::press(cx, window, &["secondary-k"]);
     pause(cx, 300);
     assert_eq!(count(), first, "opening it reads nothing twice");
+    pause(cx, 2_000);
     type_find(cx, window, "just-made");
     let tree = common::spoken(cx, window);
     assert!(tree.contains(text::frame::READING), "{tree}");
@@ -1765,6 +1768,79 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
         "{tree}"
     );
     assert!(!tree.contains(text::frame::READING), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn find_keeps_every_result_when_the_same_account_loses_connection(cx: &mut TestAppContext) {
+    use canaveral_console::api::Session;
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.api.disconnect("getMe");
+    fixture.answer_every_read(25);
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    common::press(cx, window, &["secondary-k"]);
+    let results = |cx: &mut TestAppContext| {
+        let mut rows = labels(cx, window, Role::ListBoxOption);
+        rows.sort();
+        rows
+    };
+    let before = results(cx);
+    assert!(before.len() > 25);
+    cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.refresh_me(cx)));
+    settle(cx);
+    assert_eq!(results(cx), before);
+    assert!(common::spoken(cx, window).contains(text::frame::EARLIER_RESULTS));
+}
+
+#[gpui_kit::test]
+async fn find_uses_at_most_eight_watches_for_many_organisations(cx: &mut TestAppContext) {
+    use canaveral_sdk::{testing::FakeResponse, Uuid};
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply_by("getMe", |_| FakeResponse::new(200, common::operator()));
+    let organisations: Vec<_> = (1..=12)
+        .map(|id| {
+            let mut organisation = common::organisations()["items"][0].clone();
+            organisation["id"] = json!(Uuid::from_u128(id));
+            organisation
+        })
+        .collect();
+    fixture.api.reply_by("listOrganisations", move |_| {
+        FakeResponse::new(
+            200,
+            json!({ "items": organisations, "watchCursor": "root" }),
+        )
+    });
+    for operation in ["listProjects", "listNodes"] {
+        fixture.api.reply_by(operation, |_| {
+            FakeResponse::new(200, json!({ "items": [], "watchCursor": "root" }))
+        });
+    }
+    let _streams: Vec<_> = (0..13)
+        .map(|index| {
+            let stream = fixture.api.accept("watchResources");
+            stream.send(json!({ "version": 1, "type": "checkpoint", "cursor": index.to_string() }));
+            stream
+        })
+        .collect();
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    common::press(cx, window, &["secondary-k"]);
+    pause(cx, 1_000);
+    let watches: Vec<_> = fixture
+        .api
+        .requests()
+        .into_iter()
+        .filter(|request| request.operation == "watchResources")
+        .collect();
+    assert_eq!(watches.len(), 8);
+    let scopes: BTreeSet<_> = watches.iter().map(|request| &request.query).collect();
+    assert_eq!(scopes.len(), 8);
+    assert_eq!(times(&fixture, "listProjects"), 12);
 }
 
 /// One list answers late. By then the others can miss something, although they
@@ -1816,6 +1892,144 @@ async fn find_looks_again_after_a_late_answer_and_asks_for_nothing_twice(cx: &mu
     pause(cx, 300);
     assert!(times(&fixture, "listServices") > first, "it looks again");
     assert!(common::spoken(cx, window).contains("just-made, Example Website, Service"));
+}
+
+#[gpui_kit::test]
+async fn find_refreshes_reported_results_and_forgets_refused_ones(cx: &mut TestAppContext) {
+    use canaveral_sdk::testing::FakeResponse;
+    use serde_json::json;
+    use std::{
+        sync::{
+            atomic::{AtomicU8, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.api.reply_by("listOrganisations", |_| {
+        FakeResponse::new(200, common::organisations())
+    });
+    fixture.api.reply_by("listProjects", |_| {
+        FakeResponse::new(200, common::projects())
+    });
+    let change = Arc::new(AtomicU8::new(0));
+    let current = change.clone();
+    fixture.api.reply_by("listServices", move |request| {
+        let items = if request.path.contains(common::LAB) && request.path.contains(common::PROJECT)
+        {
+            match current.load(Ordering::SeqCst) {
+                1 => {
+                    let mut service = common::api_service();
+                    service["spec"]["name"] = json!("reported-service");
+                    vec![service]
+                }
+                2 => return FakeResponse::problem(403, "forbidden"),
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        FakeResponse::new(200, json!({ "items": items, "nextCursor": null }))
+    });
+    for list in [
+        "listRoutes",
+        "listDatabases",
+        "listVolumes",
+        "listVms",
+        "listNodes",
+    ] {
+        fixture.api.reply_by(list, |_| {
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+        });
+    }
+    fixture.api.reply_by("listShownApps", |_| {
+        FakeResponse::new(200, common::no_apps(&[]))
+    });
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    common::visit(cx, window, &shell, Route::Connection);
+
+    let requests = fixture.api.requests().len();
+    let streams: Vec<_> = (0..3)
+        .map(|_| fixture.api.accept("watchResources"))
+        .collect();
+    common::press(cx, window, &["secondary-k"]);
+    type_find(cx, window, "reported-service");
+    let organisation_watch = fixture
+        .api
+        .requests()
+        .into_iter()
+        .skip(requests)
+        .filter(|request| request.operation == "watchResources")
+        .position(|request| {
+            request
+                .query
+                .contains(&("organisationId".into(), common::LAB.into()))
+        });
+    let stream =
+        &streams[organisation_watch.expect("Find follows the organisation that owns its results")];
+    let read_count = || {
+        fixture
+            .api
+            .requests()
+            .iter()
+            .filter(|request| {
+                request.operation == "listServices"
+                    && request.path.contains(common::LAB)
+                    && request.path.contains(common::PROJECT)
+            })
+            .count()
+    };
+    let checked_after = |cx: &mut TestAppContext, before, reason| {
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(5));
+            cx.executor().advance_clock(Duration::from_millis(100));
+            settle(cx);
+            if read_count() > before {
+                return;
+            }
+        }
+        panic!("Find did not read the project services after {reason}");
+    };
+    let before = read_count();
+    stream.send(json!({ "version": 1, "type": "checkpoint", "cursor": "before" }));
+    pause(cx, 300);
+    assert_eq!(
+        read_count(),
+        before,
+        "the saved cursor starts the watch without another read"
+    );
+    assert!(common::spoken(cx, window).contains(&text::frame::no_results("reported-service")));
+
+    let report = |version| {
+        stream.send(json!({
+            "version": 1, "type": "upsert", "cursor": format!("report-{version}"),
+            "resourceVersion": version, "resource": {},
+            "subject": {
+                "kind": "service", "id": common::SERVICE,
+                "organisationId": common::LAB, "projectId": common::PROJECT,
+            },
+        }));
+    };
+    let count = read_count();
+    change.store(1, Ordering::SeqCst);
+    report(1);
+    checked_after(cx, count, "the service report");
+    settle(cx);
+    assert_eq!(read_count(), count + 1);
+    assert!(common::spoken(cx, window).contains("reported-service, Example Website, Service"));
+
+    let count = read_count();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    change.store(2, Ordering::SeqCst);
+    report(2);
+    checked_after(cx, count, "the report after losing access");
+    settle(cx);
+    // A refusal is an answer: nothing is missing, and nothing of it is left.
+    assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+    assert!(labels(cx, window, Role::ListBoxOption).is_empty());
 }
 
 #[gpui_kit::test]
@@ -2478,7 +2692,7 @@ async fn resizing_closes_an_open_frame_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn reopening_find_reuses_a_refused_project_read(cx: &mut TestAppContext) {
+async fn reopening_find_retries_a_refused_project_read(cx: &mut TestAppContext) {
     use canaveral_sdk::testing::FakeResponse;
     use serde_json::json;
     let fixture = Fixture::signed_in();
@@ -2523,8 +2737,28 @@ async fn reopening_find_reuses_a_refused_project_read(cx: &mut TestAppContext) {
     assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
     let first = reads();
     assert!(first >= 2);
-    common::press(cx, window, &["escape", "secondary-k"]);
-    assert_eq!(reads(), first);
+    common::press(cx, window, &["escape"]);
+    let restored = fixture.api.reply_later("listServices");
+    cx.update_window(window, |_, window, cx| {
+        window.press("secondary-k", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if reads() > first {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(reads(), first + 1);
+    assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+    restored.send(FakeResponse::new(
+        200,
+        json!({"items": [], "nextCursor": null}),
+    ));
+    settle(cx);
+    assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
 }
 
 #[gpui_kit::test]

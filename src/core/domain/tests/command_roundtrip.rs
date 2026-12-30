@@ -9,6 +9,20 @@ struct Golden {
     outcomes: Vec<Outcome>,
 }
 
+/// The recipe of a database server as an earlier version committed it. It is
+/// data: this version need not have the plugin that it names.
+fn recorded_launch() -> DatabaseLaunch {
+    let golden: serde_json::Value = serde_json::from_str(include_str!("command_v2.json")).unwrap();
+    let commands = golden["commands"].as_array().unwrap();
+    let launch = commands
+        .iter()
+        .map(|command| &command["command"]["mutation"])
+        .find(|mutation| mutation["kind"] == "create_database" && mutation["launch"].is_object())
+        .map(|mutation| mutation["launch"].clone())
+        .expect("a database with a server is on record");
+    serde_json::from_value(launch).unwrap()
+}
+
 fn samples() -> Golden {
     let id = Uuid::from_u128(1);
     let project = ProjectScope {
@@ -209,6 +223,15 @@ fn samples() -> Golden {
                     addresses: vec![listener_address],
                     ports: vec![80, 443],
                 },
+            },
+        ),
+        (
+            session,
+            Mutation::MoveHostnameAddress {
+                route,
+                source_node_id: remote_node.node_id,
+                target_node_id: controller.node_id,
+                address: listener_address,
             },
         ),
         (
@@ -493,6 +516,46 @@ fn samples() -> Golden {
             object: remote_service,
             next: ServiceMove::KeepHome { replica: 0 },
         }),
+        (
+            session,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::Apply {
+                    intent: id,
+                    services: Vec::new(),
+                    removals: vec!["old".into()],
+                    confirm: true,
+                    preview: false,
+                    resources: Vec::new(),
+                },
+            },
+        ),
+        (
+            session,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::RollBack {
+                    to: Some(0),
+                    remove: true,
+                    preview: false,
+                    confirm: true,
+                },
+            },
+        ),
+        (
+            Actor::Internal,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::Advance {
+                    number: 2,
+                    position: 1,
+                    epoch: 3,
+                },
+            },
+        ),
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::AbandonHomeTrial { replica: 0 },
@@ -547,6 +610,7 @@ fn samples() -> Golden {
                 passed: true,
             },
         }),
+        remote_report(RemoteResult::Downloading { bytes: 42 }),
         remote_report(RemoteResult::Absent),
         (
             Actor::ProjectKey(verifier),
@@ -1157,6 +1221,43 @@ fn samples() -> Golden {
     let ephemeral_mutations = [
         (
             Actor::Node(node),
+            Mutation::SchedulePriorityPreemption {
+                offers: vec![canaveral_domain::EphemeralOffer {
+                    node,
+                    kind: spec.kind,
+                    workload_kind: spec.workload_kind,
+                    access: spec.access.clone(),
+                    largest: spec.resources,
+                    images: [canaveral_domain::EphemeralImage {
+                        project: Some(project),
+                        name: spec.image.clone(),
+                        architecture: spec.architecture.clone(),
+                    }]
+                    .into(),
+                }],
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::SchedulePermanentPreemption {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project,
+                        resource_kind: PermanentKind::Vm,
+                    },
+                    id,
+                },
+                replica: 0,
+                generation: 1,
+                time: canaveral_domain::PlacementTime {
+                    boot: id,
+                    elapsed_nanos: 100,
+                },
+                observed_at: at,
+            },
+        ),
+        (
+            Actor::Node(node),
             Mutation::NoticeEphemeralPreemption {
                 trigger: EphemeralPreemption::Failover {
                     node,
@@ -1353,6 +1454,7 @@ fn samples() -> Golden {
                 project,
                 request_id: id,
                 generation: 7,
+                offers: Vec::new(),
             },
         ),
         (
@@ -1417,6 +1519,7 @@ fn samples() -> Golden {
                         clients: None,
                     }],
                     health_check: Some(HealthCheck {
+                        start_period_seconds: 0,
                         port: "http".into(),
                         interval_seconds: 10,
                         timeout_seconds: 2,
@@ -1799,9 +1902,10 @@ fn samples() -> Golden {
         digest: Fingerprint::of(b"volume"),
     };
     let database = database_object(project, id);
+    let launch = recorded_launch();
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
-        engine: DatabaseEngine::Postgresql,
+        engine: launch.engine.clone(),
         server: None,
     };
     let model_spec = ModelSpec {
@@ -1971,7 +2075,7 @@ fn samples() -> Golden {
                     }),
                     ..database_spec.clone()
                 },
-                launch: Some(Box::new(postgresql_launch())),
+                launch: Some(Box::new(launch.clone())),
             },
         ),
         (
@@ -1980,7 +2084,7 @@ fn samples() -> Golden {
                 object: database,
                 start: Some(Box::new(DatabaseStart {
                     server: DatabaseServer::default(),
-                    launch: postgresql_launch(),
+                    launch: launch.clone(),
                 })),
             },
         ),
@@ -2611,6 +2715,7 @@ fn samples() -> Golden {
                     ended_as: match state { EphemeralState::Released | EphemeralState::Expired | EphemeralState::Preempted => Some(state), EphemeralState::Destroyed => Some(EphemeralState::Released), _ => None },
                     notice_from: None,
                     notice_hold: (state == EphemeralState::PreemptionNotice).then_some(id),
+                    priority_interrupted: state == EphemeralState::PreemptionNotice,
                     kept_until: (state == EphemeralState::Paused).then_some(at),
                     paused_since: None,
                     resumed_until: None,
@@ -2724,8 +2829,9 @@ fn command_roundtrip() {
         .iter()
         .cloned()
     {
-        let action = &command["command"]["mutation"]["action"];
-        if !action.is_null() {
+        let mutation = &command["command"]["mutation"];
+        if mutation["kind"] == "remote_placement" {
+            let action = &mutation["action"];
             assert_eq!(
                 serde_json::from_value::<PredecessorStep>(action.clone()).is_err(),
                 matches!(
@@ -2741,12 +2847,12 @@ fn command_roundtrip() {
                 )
             );
         }
-        let result = &command["command"]["mutation"]["action"]["progress"]["result"];
+        let result = &mutation["action"]["progress"]["result"];
         if !result.is_null() {
-            let absent = result["state"] == "absent";
+            let added = matches!(result["state"].as_str(), Some("absent" | "downloading"));
             assert_eq!(
                 serde_json::from_value::<PredecessorResult>(result.clone()).is_err(),
-                absent
+                added
             );
         }
         let binding = command["command"]["mutation"]["admission"]["binding"].clone();

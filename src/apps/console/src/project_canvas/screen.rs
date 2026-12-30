@@ -10,7 +10,7 @@ use std::{
 };
 
 use canaveral_sdk::types::{
-    CanvasPlace, DatabaseResource, Id, Node, Project, ProjectMember, ProjectRole, ShownApps,
+    CanvasPlace, DatabaseResource, Id, Node, Plugin, Project, ProjectMember, ProjectRole, ShownApps,
 };
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
@@ -81,6 +81,8 @@ pub struct ProjectCanvas {
     things: Entity<Live<ProjectThings>>,
     databases: Option<(Entity<Live<Vec<DatabaseResource>>>, Subscription)>,
     known_databases: Option<Vec<DatabaseResource>>,
+    /// What can be plugged in, for the names on the blocks.
+    plugins: Option<(Entity<Live<Vec<Plugin>>>, Subscription)>,
     database_details: Option<(Entity<screens::databases::DatabasesScreen>, Subscription)>,
     close_dialogs: bool,
     /// What the project shows to its members, which tells what they report.
@@ -176,6 +178,7 @@ impl ProjectCanvas {
             things,
             databases: None,
             known_databases: None,
+            plugins: None,
             database_details: None,
             close_dialogs: false,
             apps,
@@ -408,6 +411,7 @@ impl ProjectCanvas {
 
     /// Someone goes to another screen.
     pub fn leave(&self, cx: &mut App) {
+        self.things.update(cx, |things, _| things.release_reads());
         if let Some((_, panel)) = &self.panel {
             panel.update(cx, |panel, cx| panel.pause_logs(true, cx));
             let tile = panel.read(cx).service().read(cx).tile().clone();
@@ -624,6 +628,9 @@ impl ProjectCanvas {
                 let databases = live::databases(organisation, project, cx);
                 let observe = cx.observe(&databases, |this, _, cx| this.read_databases(cx));
                 self.databases = Some((databases, observe));
+                let plugins = live::plugins(cx);
+                let observe = cx.observe(&plugins, |this, _, cx| this.draw(cx));
+                self.plugins = Some((plugins, observe));
                 self.read_databases(cx);
             } else if admin == Some(false) {
                 self.databases = None;
@@ -652,15 +659,18 @@ impl ProjectCanvas {
 
     fn read(&mut self, cx: &mut Context<Self>) {
         let things = self.things.read(cx);
-        let finished = matches!(
-            things.state(),
-            LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
-        );
+        // A late answer can be shown while the read that was asked for still runs.
+        let asked = things.answers_last_request();
+        let finished = asked
+            && matches!(
+                things.state(),
+                LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
+            );
         match things.state() {
             LiveState::Loaded(things) => {
                 self.known = Some((things.clone(), now()));
                 self.lost = false;
-                self.settle_planned(cx);
+                self.settle_planned(asked, cx);
                 self.resume_save(cx);
             }
             LiveState::Failed(_) if things.refused() => {
@@ -691,9 +701,13 @@ impl ProjectCanvas {
     }
 
     fn read_nodes(&mut self, cx: &mut Context<Self>) {
-        let nodes = self.nodes.as_ref();
-        if let Some(nodes) = nodes.and_then(|(nodes, _)| nodes.read(cx).state().loaded()) {
-            self.known_nodes.clone_from(nodes);
+        if let Some((nodes, _)) = &self.nodes {
+            let nodes = nodes.read(cx);
+            if let Some(current) = nodes.state().loaded() {
+                self.known_nodes.clone_from(current);
+            } else if nodes.refused() || matches!(nodes.state(), LiveState::Empty) {
+                self.known_nodes.clear();
+            }
         }
         self.draw(cx);
     }
@@ -846,10 +860,11 @@ impl ProjectCanvas {
         let mut finished = false;
         if let Some((databases, _)) = &self.databases {
             let databases = databases.read(cx);
-            finished = matches!(
-                databases.state(),
-                LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
-            );
+            finished = databases.answers_last_request()
+                && matches!(
+                    databases.state(),
+                    LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
+                );
             match databases.state() {
                 _ if !databases.for_current_session(cx) => {}
                 LiveState::Loaded(items) => self.known_databases = Some(items.clone()),
@@ -886,6 +901,10 @@ impl ProjectCanvas {
             volumes: &things.volumes,
             databases: self.databases().unwrap_or_default(),
             databases_unknown: !self.databases_current(cx),
+            plugins: self
+                .plugins
+                .as_ref()
+                .map_or(&[], |(plugins, _)| live::known_plugins(plugins.read(cx))),
             routes: &things.routes,
             secrets: &things.secrets,
             hostnames: Some(&things.hostnames),
@@ -908,12 +927,12 @@ impl ProjectCanvas {
 
     /// The project was read. A planned service that it has now is one like the
     /// others, and its place is saved with theirs.
-    fn settle_planned(&mut self, cx: &mut Context<Self>) {
+    fn settle_planned(&mut self, asked: bool, cx: &mut Context<Self>) {
         let Some((things, _)) = &self.known else {
             return;
         };
         let services = things.services.iter().map(|one| one.id);
-        let there = self.adding.read(services, cx);
+        let there = self.adding.read(services, asked, cx);
         if there.is_empty() {
             return;
         }
@@ -1301,7 +1320,7 @@ impl ProjectCanvas {
                 this.unsaved = None;
                 this.pause = None;
                 if this.places.waiting() {
-                    this.saved.update(cx, |saved, cx| saved.reload(cx));
+                    this.saved.update(cx, |saved, cx| saved.try_again(cx));
                 } else {
                     this.save(cx);
                 }
@@ -1357,11 +1376,11 @@ impl ProjectCanvas {
             self.ask_again(cx);
             return;
         }
-        self.things.update(cx, |things, cx| things.reload(cx));
+        self.things.update(cx, |things, cx| things.try_again(cx));
         if self.known.is_none() {
             // Drawn before the places are known, the blocks would jump.
             self.asked = false;
-            self.saved.update(cx, |saved, cx| saved.reload(cx));
+            self.saved.update(cx, |saved, cx| saved.try_again(cx));
         }
         self.ask_again(cx);
     }
@@ -1370,10 +1389,10 @@ impl ProjectCanvas {
     /// since. A refused read is not repeated by itself.
     fn ask_again(&mut self, cx: &mut Context<Self>) {
         if self.admin != Some(true) || self.access_note(cx).is_some() {
-            self.members.update(cx, |members, cx| members.reload(cx));
+            self.members.update(cx, |members, cx| members.try_again(cx));
         }
         if self.project.read(cx).refused() {
-            self.project.update(cx, |project, cx| project.reload(cx));
+            self.project.update(cx, |project, cx| project.try_again(cx));
         }
     }
 
@@ -1900,14 +1919,20 @@ impl ProjectCanvas {
             .into_any_element()
     }
 
+    fn managed_revision(&self, thing: Thing) -> Option<api::Revision> {
+        let (_, true) = self.managed_version(thing)? else {
+            return None;
+        };
+        self.revision_of(thing)
+    }
+
     fn take_over(&self, thing: Thing, window: &mut Window, cx: &mut Context<Self>) {
         use screens::{
             change_dialog,
             permanent::{self, ManagementTarget, Reload, Version},
         };
 
-        let Some((version, true)) = self.managed_version(thing).filter(|_| self.can_change(cx))
-        else {
+        let Some(revision) = self.managed_revision(thing).filter(|_| self.can_change(cx)) else {
             return;
         };
         let (target, id) = match thing {
@@ -1921,8 +1946,9 @@ impl ProjectCanvas {
         let version: Version = Rc::new(move |cx| {
             let canvas = canvas.upgrade().ok_or(errors::REOPEN_CHANGED)?;
             let canvas = canvas.read(cx);
-            (canvas.can_change(cx) && canvas.managed_version(thing) == Some((version, true)))
-                .then_some(version)
+            canvas
+                .managed_revision(thing)
+                .filter(|current| canvas.can_change(cx) && revision.same_settings(current))
                 .ok_or(errors::REOPEN_CHANGED)
         });
         let (organisation, project) = self.place;
@@ -2085,6 +2111,8 @@ impl Render for ProjectCanvas {
             let content = screens::signed_out(&self.session, cx);
             return frame.child(padded(content));
         }
+        self.project.read(cx).displayed();
+        self.members.read(cx).displayed();
         if self.admin != Some(true) {
             return frame.child(
                 div()
@@ -2092,6 +2120,14 @@ impl Render for ProjectCanvas {
                     .track_focus(&self.empty)
                     .child(padded(self.access(cx))),
             );
+        }
+        self.things.read(cx).displayed();
+        self.apps.read(cx).displayed();
+        if let Some((nodes, _)) = &self.nodes {
+            nodes.read(cx).displayed();
+        }
+        if self.shows_canvas(cx) {
+            self.saved.read(cx).displayed();
         }
         let (known, since) = match &self.known {
             Some((things, since)) if self.asked => (things, *since),

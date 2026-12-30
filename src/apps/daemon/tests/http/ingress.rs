@@ -107,6 +107,24 @@ pub(super) async fn seed_hostnames(f: &Fixture, claim: bool) {
     }
 }
 
+pub(super) async fn refresh_platform(f: &Fixture, node: NodeActor, identity_revision: u64) {
+    proposal(
+        &f.s,
+        Actor::Node(node),
+        Mutation::IssueIngressProjection {
+            node,
+            identity_revision,
+            observations: IngressObservations::default(),
+            challenge_ack: None,
+            serves_https: false,
+            connector_ready: None,
+        },
+        None,
+        time(),
+    )
+    .await;
+}
+
 async fn seed_routes(f: &Fixture, withdraw: bool, https: bool) {
     let owner = session_actor(f.auth("project_admin"));
     let View::Resource(Resource::Node(host)) =
@@ -142,21 +160,7 @@ async fn seed_routes(f: &Fixture, withdraw: bool, https: bool) {
         time(),
     )
     .await;
-    proposal(
-        &f.s,
-        Actor::Node(node),
-        Mutation::IssueIngressProjection {
-            node,
-            identity_revision: host.cluster.identity.revision,
-            observations: IngressObservations::default(),
-            challenge_ack: None,
-            serves_https: false,
-            connector_ready: None,
-        },
-        None,
-        time(),
-    )
-    .await;
+    refresh_platform(f, node, host.cluster.identity.revision).await;
     let address = ADDRESS.parse().unwrap();
     for mutation in [
         Mutation::SetIngressAddresses {

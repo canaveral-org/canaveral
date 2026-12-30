@@ -24,3 +24,6 @@ pub use replace_vm::{
     replacement_receipt, StatelessReplacement,
 };
 pub use restore::{supersede_predecessor, Superseded};
+pub(super) use work_queue::{
+    permanent_before_resume, permanent_fits_elsewhere, priority_preemption, Ranks,
+};

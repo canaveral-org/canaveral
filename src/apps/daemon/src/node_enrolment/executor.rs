@@ -5,7 +5,7 @@ use canaveral_supervisor::{BootClock, Instant};
 use canaverald::control_renewal::{roster_from_verified_checkpoint, AuthorityEpoch};
 use std::path::PathBuf;
 
-pub(super) const ACTIVE_EXECUTIONS: usize = 8;
+pub(super) use canaveral_domain::HOST_EXECUTION_SLOTS;
 
 const QUEUE: &str = "CANAVERAL_HOST_EXECUTOR_QUEUE";
 const SOCKET: &str = "CANAVERAL_HOST_EXECUTOR_SOCKET";
@@ -58,6 +58,13 @@ pub(super) struct Intent {
     /// refuses the whole intent, where it would drop a setting it cannot read.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     requires: BTreeSet<String>,
+}
+
+/// The server that this executor runs for a plugin. Work for a plugin that it
+/// does not have never reaches it: the plugin's name is a required feature.
+#[cfg(any(target_os = "linux", test))]
+fn server(plugin: &PluginName) -> Option<&'static canaveral_plugin::Server> {
+    canaveral_plugins::registry().get(plugin.as_str())?.server
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -133,6 +140,12 @@ fn features(offer: Offer) -> BTreeSet<String> {
             VM_RUNTIME_ABSENT,
             VM_RUNTIME_BROKEN,
         ))
+        .chain(
+            canaveral_plugins::registry()
+                .iter()
+                .filter(|plugin| containers && plugin.server.is_some())
+                .map(|plugin| plugin.name),
+        )
         .map(String::from)
         .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
         .collect()
@@ -415,6 +428,16 @@ impl Queue {
 
     fn refuse(&self, intent: &Intent, condition: &str) -> Result<(), Failure> {
         let work = intent.dispatch.work;
+        let reason = match condition {
+            "host_executor_execution_capacity" => RemoteRefusal::ExecutorCapacity,
+            "host_executor_slot_held" => RemoteRefusal::ExecutorSlotHeld,
+            _ => RemoteRefusal::ExecutorRefused,
+        };
+        tracing::warn!(
+            condition,
+            permit = work.permit.id,
+            "host executor refused a launch"
+        );
         save(
             &self.path(work, "receipt"),
             &Receipt {
@@ -422,7 +445,7 @@ impl Queue {
                 generation: intent.generation,
                 boot: Uuid::nil(),
                 valid_through: Instant(0),
-                result: refused(),
+                result: RemoteResult::Refused { reason },
                 condition: Some(condition.to_owned()),
             },
             true,
@@ -695,6 +718,13 @@ impl Queue {
                     "running execution receipt is no longer usable"
                 );
                 RemoteResult::Unknown
+            }
+            RemoteResult::Downloading { .. }
+                if clock.is_some_and(|(boot, now)| {
+                    boot == receipt.boot && now < receipt.valid_through
+                }) =>
+            {
+                receipt.result
             }
             RemoteResult::Refused { .. } | RemoteResult::Exited { .. } | RemoteResult::Absent => {
                 receipt.result
@@ -1342,12 +1372,41 @@ pub(super) mod tests {
     use crate::node_enrolment::placement::Executor;
     use crate::node_enrolment::private_scratch;
 
+    /// A plugin with the name of another feature would make one mean both.
+    #[test]
+    fn no_plugin_has_the_name_of_another_feature() {
+        let others = [
+            VOLUME_SNAPSHOT_FEATURE,
+            VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+            INTERNET_READY_FEATURE,
+            LINUX_VM_FEATURE,
+            VOLUME_MOVE_FEATURE,
+            canaverald::CONTROL_CHANGE_FEATURE,
+            CONTAINER_RUNTIME_ABSENT,
+            CONTAINER_RUNTIME_BROKEN,
+            VM_RUNTIME_ABSENT,
+            VM_RUNTIME_BROKEN,
+        ];
+        // What the programs report about themselves starts with their role.
+        let programs = [NodeSoftware::DAEMON, NodeSoftware::EXECUTOR, "installer"];
+        for plugin in canaveral_plugins::registry().iter() {
+            assert!(!SERVICE_FEATURES.contains(&plugin.name) && !others.contains(&plugin.name));
+            assert!(!programs.iter().any(|role| plugin.name.starts_with(role)));
+        }
+    }
+
     #[test]
     fn runtime_availability_controls_offers_and_local_admission_independently() {
         use Availability::{Absent, Broken, Ready};
         let services: BTreeSet<_> = SERVICE_FEATURES
             .into_iter()
             .chain([INTERNET_READY_FEATURE])
+            .chain(
+                canaveral_plugins::registry()
+                    .iter()
+                    .filter(|plugin| plugin.server.is_some())
+                    .map(|plugin| plugin.name),
+            )
             .collect();
         let volumes = [VOLUME_MOVE_FEATURE, VOLUME_SNAPSHOT_FEATURE];
         for containers in [Absent, Ready, Broken] {
@@ -1685,6 +1744,30 @@ pub(super) mod tests {
         assert_eq!(reopened.known_permits().unwrap(), [permit].into());
         assert!(reopened.queued_intents().unwrap().is_empty());
         assert!(reopened.known_permits().unwrap().is_empty());
+    }
+
+    #[test]
+    fn executor_slot_refusals_keep_their_reason() {
+        let (subject, dispatch) = fixture();
+        let directory = private_scratch();
+        let queue = Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        queue.enqueue(&dispatch).unwrap();
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        for reason in [
+            RemoteRefusal::ExecutorCapacity,
+            RemoteRefusal::ExecutorSlotHeld,
+        ] {
+            let (stored, logged) = crate::node_enrolment::mesh::tests::conditions(|| {
+                queue.refuse(&intent, reason.reason())
+            });
+            stored.unwrap();
+            assert_eq!(logged, [("WARN".to_owned(), reason.reason().to_owned())]);
+            let receipt: Receipt = load(&queue.path(dispatch.work, "receipt"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.result, RemoteResult::Refused { reason });
+            assert_eq!(receipt.condition.as_deref(), Some(reason.reason()));
+        }
     }
 
     #[test]

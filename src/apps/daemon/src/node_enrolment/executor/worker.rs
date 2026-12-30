@@ -254,6 +254,7 @@ impl Settings {
             ctr,
             shim,
             runc,
+            system_calls: |plugin| server(plugin).map_or(&[], |server| server.system_calls),
         })
     }
 
@@ -1415,6 +1416,8 @@ impl Host {
 
     fn run_loop(&self, finished: impl Fn() -> bool) -> Result<(), Failure> {
         let mut ingress = ingress::Supervisor::default();
+        // The internet worker installs the saved list before DNS takes queries.
+        let mut internet = internet::keep(self)?;
         // Stopped when the loop returns, on every path.
         let mut dns = start_dns(
             self.dns.clone(),
@@ -1424,7 +1427,6 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
-        let mut internet = internet::keep(self)?;
         let _clients = Background(self.io.spawn(clients::serve(
             self.identity.clone(),
             self.queue.subject,
@@ -3222,6 +3224,8 @@ impl Host {
         };
         let client = self.registry_client(scope)?;
         let mut pulled = BTreeMap::new();
+        let mut received = 0u64;
+        let mut last_progress: Option<Instant> = None;
         // Translation checks members in order and stops at the first image
         // not yet pulled, so each image is pulled only once every earlier
         // member has been checked.
@@ -3250,10 +3254,38 @@ impl Host {
                     let found = self.local_image(&pin, scope, execution).await?;
                     let ready = match found {
                         Some(ready) => ready,
-                        None => client
-                            .pull(&pin)
-                            .await
-                            .map_err(|_| local("host_executor_registry_pull_refused"))?,
+                        None => {
+                            let mut bytes = 0;
+                            let image = client
+                                .pull_observing(&pin, |layer_bytes| {
+                                    bytes = layer_bytes;
+                                    let sample = self.queue.sample().filter(|(_, now)| {
+                                        last_progress.is_none_or(|last| {
+                                            now.0.saturating_sub(last.0) >= 30_000_000_000
+                                        })
+                                    });
+                                    if let Some((boot, now)) = sample {
+                                        let result = RemoteResult::Downloading {
+                                            bytes: received.saturating_add(layer_bytes),
+                                        };
+                                        if self
+                                            .write_receipt(
+                                                intent,
+                                                boot,
+                                                Instant(now.0.saturating_add(45_000_000_000)),
+                                                result,
+                                            )
+                                            .is_ok()
+                                        {
+                                            last_progress = Some(now);
+                                        }
+                                    }
+                                })
+                                .await
+                                .map_err(|_| local("host_executor_registry_pull_refused"))?;
+                            received = received.saturating_add(bytes);
+                            image
+                        }
                     };
                     pulled.insert(image, ready);
                 }

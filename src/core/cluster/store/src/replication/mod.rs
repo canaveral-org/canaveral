@@ -1534,9 +1534,9 @@ impl Replication {
         let local = self.local;
         let history = self
             .database
-            .run(move |handle| {
+            .read_connection(move |connection| {
                 let membership = crate::database::raft_state::<crate::raft::Membership>(
-                    &handle.connection,
+                    connection,
                     crate::raft::MEMBERSHIP,
                 )?;
                 Ok(membership.is_some_and(|membership| {
@@ -1848,6 +1848,9 @@ impl Replication {
                 if let Some(position) = *self.test_progress.lock().unwrap() {
                     return Ok(Response::Progress(Some(position)));
                 }
+                // Leaf rotation uses this acknowledgement as proof that the
+                // peer has installed the pin. Apply reconciles trust after
+                // COMMIT, before releasing the writer.
                 self.database
                     .run(|handle| crate::raft::last_applied(&handle.connection))
                     .await
@@ -2041,7 +2044,9 @@ impl Replication {
     async fn deferred_vote(&self, candidate: Vote) -> io::Result<Response> {
         let current: Option<Vote> = self
             .database
-            .run(|handle| crate::database::raft_state(&handle.connection, crate::raft::VOTE))
+            .read_connection(|connection| {
+                crate::database::raft_state(connection, crate::raft::VOTE)
+            })
             .await
             .map_err(|_| unavailable())?;
         Ok(match current {

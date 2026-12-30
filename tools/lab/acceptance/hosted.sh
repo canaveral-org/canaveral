@@ -17,7 +17,7 @@ controls=${CVL_CONTROL_NODES:-3}
 hosts=${CVL_HOST_NODES:-3}
 [[ $controls =~ ^[1-3]$ && $hosts =~ ^[0-3]$ ]] || exit 2
 if [[ $group_script == "$here/groups.sh" ]]; then
-  case "$choice" in [A-J]|guests) ;; *) exit 2 ;; esac
+  case "$choice" in [A-M]|guests) ;; *) exit 2 ;; esac
 else
   [[ $choice =~ ^[a-z][a-z-]*$ ]] || exit 2
 fi
@@ -94,6 +94,11 @@ cleanup() {
           -u canaveral-core.service -u canaveral-executor.service -u canaveral-containerd.service \
           </dev/null >"$guest/daemon.log" 2>&1
         node "$here/diagnostics.mjs" "$guest/daemon.log" >&2
+        if [[ $choice == K && $slot == 4 ]]; then
+          timeout 15 "$CVL_SSH" "$subnet.$((slot+10))" sudo -n journalctl --no-pager -n 50 \
+            -u cvl-acceptance-microvm.service </dev/null >"$guest/microvm.log" 2>&1
+          node "$here/diagnostics.mjs" "$guest/microvm.log" >&2
+        fi
       fi
     done
     node "$here/diagnostics.mjs" "$scratch"/{registry,cluster}.log "$scratch"/group-*.log >&2
@@ -189,10 +194,10 @@ export CVL_IMAGE
 CVL_IMAGE=$(bash "$here/registry.sh" "$CVL_REGISTRY")
 for key in ca authority registry; do bash "$CVL_MASK" <"$CVL_REGISTRY/$key.key"; done
 # The first certificate is short, so group F also sees a forced renewal. An
-# order needs every host of the hostname, and group I switches one of them off,
-# so its certificate has to outlast the outage.
+# order needs every host of the hostname. Groups I and M switch a host off,
+# so their first certificate has to outlast the outage.
 leaf_seconds=150
-[[ $choice != I ]] || leaf_seconds=3600
+[[ $choice != [IM] ]] || leaf_seconds=3600
 # The fixture also binds DNS on port 53. Keep its process unprivileged.
 cp -- "$(command -v node)" "$scratch/fixture-node"
 sudo -n setcap cap_net_bind_service=ep "$scratch/fixture-node"
@@ -204,15 +209,26 @@ for attempt in {1..20}; do
   ((attempt < 20)) || exit 1
   sleep 1
 done
+if [[ $choice == L ]]; then
+  export CVL_RELEASE_REGISTRY_ADDR=$registry
+  node "$here/release-registry.mjs" "$CVL_REGISTRY" "$registry" >"$scratch/release-registry.log" 2>&1 &
+  pids+=("$!")
+  for attempt in {1..20}; do
+    if curl --silent --fail --max-time 2 --cacert "$CVL_REGISTRY/ca.pem" \
+      --resolve "registry.example.com:5001:$registry" https://registry.example.com:5001/v2/ >/dev/null; then break; fi
+    ((attempt < 20)) || exit 1
+    sleep 1
+  done
+fi
 fi
 
 phase=guests
 export CVL_HOST_CPUS=1
-case "$choice" in A|G|H) CVL_HOST_CPUS=2 ;; esac
+case "$choice" in A|G|H|L) CVL_HOST_CPUS=2 ;; esac
 cache=unsafe
 # Keep the production guest flush semantics in data, node-loss and upgrade
 # rehearsals. In G, power.sh kills QEMU while the runner stays up.
-case "$choice" in B|G|H|I|J) cache=writeback ;; esac
+case "$choice" in B|G|H|I|J|L|M) cache=writeback ;; esac
 slot=0
 for address in $CVL_NODES; do
   slot=$((slot + 1))
@@ -220,6 +236,7 @@ for address in $CVL_NODES; do
   mkdir "$guest"
   memory=3072
   cpus=$CVL_HOST_CPUS
+  if [[ $choice == K && $slot == 4 ]]; then cpus=3; fi
   if ((slot <= controls)); then memory=1400; cpus=1; fi
   tap=cvlacc$slot
   sudo -n ip tuntap add "$tap" mode tap user "$(id -un)"
@@ -314,5 +331,28 @@ if [[ $cluster_script == "$here/cluster.sh" ]]; then
 fi
 bash "$cluster_script" >"$scratch/cluster.log" 2>&1
 printf '{"preflight":"installed cluster","status":"pass","voters":%d,"containerHosts":%d}\n' "$controls" "$hosts" >&3
+if [[ $choice == K ]]; then
+  phase='nested KVM probe'
+  status=0
+  nested_host=$(sed -n '4p' "$CVL_TEST_TMP/nodes.tsv" | cut -f1)
+  bash "$here/priority-kvm.sh" "$nested_host" "$scratch" >"$scratch/group-K.log" 2>&1 || status=$?
+  case "$status" in
+    0) printf '{"preflight":"nested KVM in installed host","status":"pass"}\n' >&3 ;;
+    77)
+      node "$here/results.mjs" K 'nested KVM unavailable in the installed host' >&3
+      phase='runner microVM fallback'
+      bash "$here/../../ci/microvm-fixture.sh" --priority-only >"$scratch/group-K.log" 2>&1
+      # Only the trial's own bounded evidence goes into the public results.
+      evidence=$(sed -n 's/^.*priority-trial-runner //p' "$scratch/group-K.log" |
+        jq -cse 'select(length == 1) | .[0] |
+          select(.sameLease == true and .filesKept == true and .equalInterruptions == 0) |
+          {noticeSeenAt,noticeDeadline,pauseSeenAt,higherAdmittedAt,resumedAt,bootBefore,bootAfter,sameLease,filesKept,equalInterruptions}')
+      jq -cn --arg measurement "$evidence" \
+        '{preflight:"runner microVM fallback",status:"pass",measurement:$measurement}' | tee -a /dev/fd/3 >&4
+      exit 0 ;;
+    *) exit "$status" ;;
+  esac
+fi
 phase=groups
 bash "$group_script" "$choice" >"$scratch/group-$choice.log" 2>&1
+if [[ $choice == K ]]; then jq -c 'select(.group == "K")' "$report" >&4; fi

@@ -1,6 +1,7 @@
 mod images;
 mod lost;
 mod routes;
+mod stack_releases;
 pub(crate) mod volume_moves;
 
 use crate::{local, local_cli::Failure};
@@ -873,6 +874,7 @@ impl PlacementReconciler {
         });
         if deleting
             || finished
+            || view.withdrawn
             || view
                 .reservation
                 .is_some_and(|slot| slot.generation != generation)
@@ -929,7 +931,9 @@ impl PlacementReconciler {
                         expected_revision,
                     },
                     View::PlacementDecision(PlacementDecision::Blocked { .. }) => {
-                        return Ok(Visit::Done)
+                        return self
+                            .make_room(store, true, signal, (object, replica, generation), first)
+                            .await;
                     }
                     _ => return Err(local("unexpected VM placement decision")),
                 }
@@ -937,6 +941,79 @@ impl PlacementReconciler {
         };
         self.submit_cluster_vm(store, signal, mutation).await?;
         Ok(Visit::Done)
+    }
+
+    async fn make_room(
+        &self,
+        store: &SqliteStore,
+        replicated: bool,
+        signal: Option<&ChangeSignal>,
+        (object, replica, generation): (Object, u16, u64),
+        first: bool,
+    ) -> Result<Visit, Failure> {
+        let time = self.placement_time()?;
+        let View::PriorityPreemption(possible) = self
+            .read(
+                store,
+                QueryKind::PlanPermanentPriorityPreemption {
+                    object,
+                    replica,
+                    generation,
+                    time,
+                    observed_at: crate::node_enrolment::now(),
+                },
+            )
+            .await?
+        else {
+            return Err(local("unexpected priority placement state"));
+        };
+        if !possible {
+            return Ok(Visit::Done);
+        }
+        if !first {
+            return Ok(Visit::HasRoom);
+        }
+        let id = Uuid::new_v4();
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Node(self.controller),
+            at: 0,
+            operation: Some(Operation {
+                id,
+                fingerprint: Fingerprint::of(id.as_bytes()),
+            }),
+            if_match: None,
+            mutation: Mutation::SchedulePermanentPreemption {
+                object,
+                replica,
+                generation,
+                time: self.placement_time()?,
+                observed_at: crate::node_enrolment::now(),
+            },
+        });
+        let outcome = if replicated {
+            store
+                .propose_local_with_index(command)
+                .await
+                .map(|(_, outcome)| outcome)
+        } else {
+            store.propose(command).await
+        };
+        let Outcome::V1(applied) = outcome.map_err(|_| Failure::Network)?;
+        match applied {
+            Applied::EphemeralHold(Some(_)) => {
+                if let Some(signal) = signal {
+                    signal.notify();
+                    signal.notify_placement();
+                }
+                Ok(Visit::Done)
+            }
+            Applied::EphemeralHold(None)
+            | Applied::Rejected(ErrorCode::PermanentPlacementStale | ErrorCode::NotFound) => {
+                Ok(Visit::Done)
+            }
+            Applied::Rejected(code) => Err(Failure::Api(code)),
+            _ => Err(local("unexpected priority placement outcome")),
+        }
     }
 
     async fn release_cluster_vm(
@@ -1097,6 +1174,24 @@ impl PlacementReconciler {
         let mut placement = None;
         let action = loop {
             let action = match plan_visit(&view, placement.as_ref(), replica) {
+                VisitAction::Done
+                    if !withdrawing
+                        && view.reservation.is_none()
+                        && placement.as_ref().is_some_and(|placement| {
+                            placement.images_pinned
+                                && matches!(placement.decision, PlacementDecision::Blocked { .. })
+                        }) =>
+                {
+                    return self
+                        .make_room(
+                            store,
+                            replicated,
+                            signal,
+                            (object, replica, generation),
+                            first,
+                        )
+                        .await;
+                }
                 VisitAction::Done => return Ok(Visit::Done),
                 VisitAction::AwaitReport => {
                     let now = self.placement_time()?;
@@ -1330,6 +1425,19 @@ impl ScanTurns {
 }
 
 pub(crate) async fn run(
+    store: &SqliteStore,
+    controller: NodeActor,
+    replicated: bool,
+    images: ImageResolver,
+    signal: Option<&ChangeSignal>,
+) {
+    tokio::join!(
+        run_placement(store, controller, replicated, images, signal),
+        stack_releases::run(store, replicated, signal),
+    );
+}
+
+async fn run_placement(
     store: &SqliteStore,
     controller: NodeActor,
     replicated: bool,

@@ -301,6 +301,9 @@ impl EphemeralState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EphemeralLease {
+    /// A higher priority level interrupted this lease.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub priority_interrupted: bool,
     pub id: Uuid,
     pub node: NodeActor,
     pub admitted_at: Timestamp,
@@ -417,7 +420,8 @@ pub struct EphemeralImage {
 
 /// What a node says it can start now. A node without KVM makes no offer, so
 /// it is never planned for this work.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EphemeralOffer {
     pub node: NodeActor,
     pub kind: EphemeralKind,
@@ -525,6 +529,12 @@ pub enum EphemeralPreemption {
         request_id: Uuid,
         generation: u64,
     },
+    PermanentPriority {
+        object: canaveral_domain_foundation::Object,
+        replica: u16,
+        generation: u64,
+        request: PlacementRequest,
+    },
     Failover {
         node: NodeActor,
         workload_id: Uuid,
@@ -569,4 +579,8 @@ pub struct EphemeralQueueSummary {
 pub struct EphemeralPlacement {
     pub fits: bool,
     pub reason: Option<ErrorCode>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }

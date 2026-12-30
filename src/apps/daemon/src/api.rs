@@ -186,6 +186,7 @@ impl<S: Store> State<S> {
 enum Endpoint {
     HostnameLimits,
     SharedWebListeners,
+    HostnameAddressMove,
     Hostname,
     HostnameVerification,
     TunnelProvider,
@@ -238,6 +239,7 @@ enum Endpoint {
     SystemImages,
     ServiceVersions,
     ServiceRollback,
+    StackReleases,
     SystemImage,
     ControlSet,
     ControlMembership,
@@ -288,6 +290,7 @@ enum Endpoint {
     NodeIdentity,
     NodePlacement,
     NodeDefaults,
+    Plugins,
     Settings,
     NodeSettings,
     ProjectSettings,
@@ -972,6 +975,7 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::ServiceRollback
             | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
+            | Endpoint::HostnameAddressMove
             | Endpoint::NodePlacement
             | Endpoint::DatabaseRunning
             | Endpoint::PriorityLevels
@@ -1007,6 +1011,12 @@ async fn dispatch<S: Store + 'static>(
             storage::seal(&state, actor, &ids, if_match, id, request).await?;
         sealed_request = Some(fingerprint);
         (actor, mutation)
+    } else if matches!(endpoint, Endpoint::DatabaseRunning) {
+        let actor = credentials.actor;
+        (
+            actor,
+            storage::set_running(&state, actor, &ids, (id, if_match), request).await?,
+        )
     } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
         (
@@ -1021,6 +1031,36 @@ async fn dispatch<S: Store + 'static>(
             input::mutation(endpoint, &expected, ids, node, request).await?,
         )
     };
+    if let Mutation::StackRelease {
+        project,
+        name,
+        action:
+            action @ (canaveral_domain::StackReleaseAction::Apply { preview: true, .. }
+            | canaveral_domain::StackReleaseAction::RollBack { preview: true, .. }),
+    } = &mutation
+    {
+        let view = state
+            .read(
+                actor,
+                QueryKind::StackReleasePreview {
+                    project: *project,
+                    name: name.clone(),
+                    action: Box::new(action.clone()),
+                },
+            )
+            .await?
+            .value;
+        return match view {
+            View::StackReleasePreview(outcome) => match *outcome {
+                Applied::StackRelease(release) => Ok(Json(release).into_response()),
+                Applied::StackReleaseRefused { reason, detail } => {
+                    Ok(crate::ApiError::from(reason).with_detail(detail))
+                }
+                _ => Err(ErrorCode::Internal.into()),
+            },
+            _ => Err(ErrorCode::Internal.into()),
+        };
+    }
     let fingerprint = match sealed_request {
         Some(fingerprint) => fingerprint,
         None => input::fingerprint(&mutation, actor, if_match)?,
@@ -1071,6 +1111,10 @@ async fn dispatch<S: Store + 'static>(
         Err(outcome) => *outcome,
     };
     match outcome {
+        Applied::StackRelease(release) => Ok(Json(release).into_response()),
+        Applied::StackReleaseRefused { reason, detail } => {
+            Ok(crate::ApiError::from(reason).with_detail(detail))
+        }
         Applied::PermanentVersionConflict { version } => {
             let mut response = crate::ApiError::from(ErrorCode::VersionConflict).into_response();
             set_etag(&mut response, version);
@@ -1938,8 +1982,10 @@ mod tests {
                     "getService",
                     "getServiceLogs",
                     "getServiceMetrics",
+                    "installStackRelease",
                     "listServiceVersions",
                     "listServices",
+                    "listStackReleases",
                     "lookupImage",
                     "manageService",
                     "restartService",

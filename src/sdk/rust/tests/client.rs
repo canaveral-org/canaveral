@@ -395,6 +395,35 @@ fn last_cursor(api: &FakeApi) -> Option<String> {
 }
 
 #[tokio::test(start_paused = true)]
+async fn short_watches_back_off_until_one_has_lived_for_thirty_seconds() {
+    let api = FakeApi::new();
+    let mut watch = client(&api).watch_resources(WatchScope::Installation, None);
+    let mut next = async || watch.next().await.unwrap().unwrap();
+    let mut waits = Vec::new();
+
+    for (index, seconds) in [2, 2, 2, 30, 0].into_iter().enumerate() {
+        let socket = api.accept("watchResources");
+        socket.send(checkpoint(&format!("cursor-{index}")));
+        let start = tokio::time::Instant::now();
+        if index == 0 {
+            assert_eq!(next().await, WatchEvent::Relist);
+        }
+        assert_eq!(next().await, WatchEvent::Live);
+        assert!(matches!(next().await, WatchEvent::Message(_)));
+        waits.push(start.elapsed());
+        if seconds != 0 {
+            tokio::time::advance(Duration::from_secs(seconds)).await;
+            drop(socket);
+            assert_eq!(next().await, WatchEvent::Reconnecting);
+        }
+    }
+
+    assert!(waits[2] > waits[1], "{waits:?}");
+    assert!(waits[3] > waits[2], "{waits:?}");
+    assert!(waits[4] < waits[2], "{waits:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_watch_relists_resumes_and_reports_its_state() {
     let api = FakeApi::new();
     let mut watch = client(&api).watch_resources(WatchScope::Installation, None);

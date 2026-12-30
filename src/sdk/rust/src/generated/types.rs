@@ -2852,12 +2852,7 @@ impl Fits for DatabaseDisk {
     }
 }
 
-string_enum! {
-    DatabaseEngine {
-        Postgresql => "postgresql",
-        Sqlite => "sqlite",
-    }
-}
+pub type DatabaseEngine = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatabasePage {
@@ -3754,6 +3749,8 @@ pub struct EphemeralLease {
     pub notice_deadline: Option<Timestamp>,
     #[serde(rename = "pauseProblem", default, skip_serializing_if = "Option::is_none")]
     pub pause_problem: Option<EphemeralLeasePauseProblem>,
+    #[serde(rename = "priorityInterrupted", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interrupted: Option<bool>,
     #[serde(rename = "resumedUntil", default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
     #[serde(rename = "silentSince", default, skip_serializing_if = "Option::is_none")]
@@ -3774,6 +3771,7 @@ impl Fits for EphemeralLease {
             && self.max_deadline.fits()
             && self.notice_deadline.fits()
             && self.pause_problem.fits()
+            && self.priority_interrupted.fits()
             && self.resumed_until.fits()
             && self.silent_since.fits()
             && self.startup_millis.fits()
@@ -4487,6 +4485,25 @@ string_enum! {
         Share => "share",
         Ingress => "ingress",
         Relay => "relay",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostnameAddressMove {
+    #[serde(rename = "address")]
+    pub address: String,
+    #[serde(rename = "sourceNodeId")]
+    pub source_node_id: Id,
+    #[serde(rename = "targetNodeId")]
+    pub target_node_id: Id,
+}
+
+impl Fits for HostnameAddressMove {
+    fn fits(&self) -> bool {
+        true
+            && self.address.fits()
+            && self.source_node_id.fits()
+            && self.target_node_id.fits()
     }
 }
 
@@ -5386,6 +5403,8 @@ impl Fits for LifecycleSnapshotId {
             && self.snapshot.fits()
     }
 }
+
+pub type ListStackReleasesResponse = Vec<StackRelease>;
 
 string_enum! {
     MaintenanceBlockReason {
@@ -7833,6 +7852,8 @@ pub struct PermanentHealthCheck {
     pub path: Option<String>,
     #[serde(rename = "port")]
     pub port: String,
+    #[serde(rename = "startPeriodSeconds", default, skip_serializing_if = "Option::is_none")]
+    pub start_period_seconds: Option<u64>,
     #[serde(rename = "successThreshold", default, skip_serializing_if = "Option::is_none")]
     pub success_threshold: Option<u64>,
     #[serde(rename = "timeoutSeconds")]
@@ -7846,6 +7867,7 @@ impl Fits for PermanentHealthCheck {
             && self.interval_seconds.fits()
             && self.path.fits()
             && self.port.fits()
+            && self.start_period_seconds.fits()
             && self.success_threshold.fits()
             && self.timeout_seconds.fits()
     }
@@ -8168,7 +8190,7 @@ pub struct PermanentServiceConfig {
     #[serde(rename = "containers")]
     pub containers: Vec<PermanentContainer>,
     #[serde(rename = "engine", default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<PermanentServiceConfigEngine>,
+    pub engine: Option<String>,
     #[serde(rename = "internetAccess", default, skip_serializing_if = "Option::is_none")]
     pub internet_access: Option<bool>,
     #[serde(rename = "replicas")]
@@ -8193,12 +8215,6 @@ string_enum! {
     PermanentServiceConfigArchitecture {
         Aarch64 => "aarch64",
         X8664 => "x86_64",
-    }
-}
-
-string_enum! {
-    PermanentServiceConfigEngine {
-        Postgresql => "postgresql",
     }
 }
 
@@ -8401,6 +8417,7 @@ string_enum! {
         CapacityHeld => "capacity_held",
         ArchitectureMismatch => "architecture_mismatch",
         InsufficientBudget => "insufficient_budget",
+        ExecutorCapacity => "executor_capacity",
         ImageSourceNotAllowed => "image_source_not_allowed",
         ImagesUnresolved => "images_unresolved",
         VolumeUnavailable => "volume_unavailable",
@@ -8584,6 +8601,131 @@ string_enum! {
         InsufficientFailoverReserve => "insufficient_failover_reserve",
         AssignmentAlreadyReserved => "assignment_already_reserved",
         ReservationLimitExceeded => "reservation_limit_exceeded",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Plugin {
+    #[serde(rename = "actions")]
+    pub actions: Vec<String>,
+    #[serde(rename = "cannot")]
+    pub cannot: Vec<PluginCannotItem>,
+    #[serde(rename = "capacity", default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<PluginCapacity>,
+    #[serde(rename = "endpoints")]
+    pub endpoints: Vec<PluginEndpointsItem>,
+    #[serde(rename = "group")]
+    pub group: String,
+    #[serde(rename = "longestName")]
+    pub longest_name: u64,
+    #[serde(rename = "name")]
+    pub name: PluginName,
+    #[serde(rename = "summary")]
+    pub summary: String,
+    #[serde(rename = "title")]
+    pub title: String,
+    #[serde(rename = "version", default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl Fits for Plugin {
+    fn fits(&self) -> bool {
+        true
+            && self.actions.fits()
+            && self.cannot.fits()
+            && self.capacity.fits()
+            && self.endpoints.fits()
+            && self.group.fits()
+            && self.longest_name.fits()
+            && self.name.fits()
+            && self.summary.fits()
+            && self.title.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginCannotItem {
+    #[serde(rename = "action")]
+    pub action: String,
+    #[serde(rename = "reason")]
+    pub reason: String,
+}
+
+impl Fits for PluginCannotItem {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.reason.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginCapacity {
+    #[serde(rename = "least")]
+    pub least: PluginRoom,
+    #[serde(rename = "usual")]
+    pub usual: PluginRoom,
+}
+
+impl Fits for PluginCapacity {
+    fn fits(&self) -> bool {
+        true
+            && self.least.fits()
+            && self.usual.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginEndpointsItem {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "port")]
+    pub port: u64,
+    #[serde(rename = "speaks")]
+    pub speaks: String,
+}
+
+impl Fits for PluginEndpointsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.port.fits()
+            && self.speaks.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginList {
+    #[serde(rename = "items")]
+    pub items: Vec<Plugin>,
+}
+
+impl Fits for PluginList {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+pub type PluginName = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginRoom {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: u64,
+}
+
+impl Fits for PluginRoom {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.memory_bytes.fits()
+            && self.size_bytes.fits()
     }
 }
 
@@ -9520,6 +9662,8 @@ impl Fits for RunningProgram {
 pub struct RunningWork {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<Id>,
+    #[serde(rename = "priorityInterruption", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<RunningWorkPriorityInterruption>,
     #[serde(rename = "until", default, skip_serializing_if = "Option::is_none")]
     pub until: Option<RunningWorkUntil>,
     #[serde(rename = "work")]
@@ -9530,8 +9674,19 @@ impl Fits for RunningWork {
     fn fits(&self) -> bool {
         true
             && self.node_id.fits()
+            && self.priority_interruption.fits()
             && self.until.fits()
             && self.work.fits()
+    }
+}
+
+string_enum! {
+    RunningWorkPriorityInterruption {
+        Notice => "notice",
+        Pausing => "pausing",
+        Paused => "paused",
+        Stopping => "stopping",
+        Stopped => "stopped",
     }
 }
 
@@ -10918,6 +11073,344 @@ impl Fits for ShownApps {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackRelease {
+    #[serde(rename = "changedServices")]
+    pub changed_services: Vec<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: Timestamp,
+    #[serde(rename = "createdBy", default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<ServiceChangeActor>,
+    #[serde(rename = "current", default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<bool>,
+    #[serde(rename = "intent", default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Id>,
+    #[serde(rename = "interruptedServices", default, skip_serializing_if = "Option::is_none")]
+    pub interrupted_services: Option<Vec<String>>,
+    #[serde(rename = "keptServices")]
+    pub kept_services: Vec<String>,
+    #[serde(rename = "number")]
+    pub number: StackReleaseNumber,
+    #[serde(rename = "pending", default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<StackReleasePending>,
+    #[serde(rename = "removedServices")]
+    pub removed_services: Vec<String>,
+    #[serde(rename = "restoredFrom", default, skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<StackReleaseNumber>,
+    #[serde(rename = "result")]
+    pub result: StackReleaseResult,
+    #[serde(rename = "rollbackOf", default, skip_serializing_if = "Option::is_none")]
+    pub rollback_of: Option<StackReleaseNumber>,
+    #[serde(rename = "rolledBack", default, skip_serializing_if = "Option::is_none")]
+    pub rolled_back: Option<bool>,
+    #[serde(rename = "roomRisks", default, skip_serializing_if = "Option::is_none")]
+    pub room_risks: Option<Vec<String>>,
+    #[serde(rename = "roomUnknown", default, skip_serializing_if = "Option::is_none")]
+    pub room_unknown: Option<Vec<String>>,
+    #[serde(rename = "services")]
+    pub services: Vec<StackReleaseMember>,
+    #[serde(rename = "stack")]
+    pub stack: String,
+    #[serde(rename = "steps")]
+    pub steps: Vec<StackReleaseStep>,
+}
+
+impl Fits for StackRelease {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_services.fits()
+            && self.created_at.fits()
+            && self.created_by.fits()
+            && self.current.fits()
+            && self.intent.fits()
+            && self.interrupted_services.fits()
+            && self.kept_services.fits()
+            && self.number.fits()
+            && self.pending.fits()
+            && self.removed_services.fits()
+            && self.restored_from.fits()
+            && self.result.fits()
+            && self.rollback_of.fits()
+            && self.rolled_back.fits()
+            && self.room_risks.fits()
+            && self.room_unknown.fits()
+            && self.services.fits()
+            && self.stack.fits()
+            && self.steps.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseApply {
+    #[serde(rename = "confirm", default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    #[serde(rename = "intent")]
+    pub intent: Id,
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "preview", default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    #[serde(rename = "removals")]
+    pub removals: Vec<String>,
+    #[serde(rename = "resources", default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<Vec<StackReleaseResource>>,
+    #[serde(rename = "services")]
+    pub services: Vec<StackReleaseTarget>,
+}
+
+impl Fits for StackReleaseApply {
+    fn fits(&self) -> bool {
+        true
+            && self.confirm.fits()
+            && self.intent.fits()
+            && crate::generated_support::is_const(&self.kind, "\"apply\"")
+            && self.preview.fits()
+            && self.removals.fits()
+            && self.resources.fits()
+            && self.services.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseMember {
+    #[serde(rename = "adopt")]
+    pub adopt: bool,
+    #[serde(rename = "images", default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "revision")]
+    pub revision: Version,
+    #[serde(rename = "service")]
+    pub service: Id,
+}
+
+impl Fits for StackReleaseMember {
+    fn fits(&self) -> bool {
+        true
+            && self.adopt.fits()
+            && self.images.fits()
+            && self.name.fits()
+            && self.revision.fits()
+            && self.service.fits()
+    }
+}
+
+pub type StackReleaseNumber = u64;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleasePending {
+    #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "reason")]
+    pub reason: StackReleasePendingReason,
+}
+
+impl Fits for StackReleasePending {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.reason.fits()
+    }
+}
+
+string_enum! {
+    StackReleasePendingReason {
+        StartingStep => "starting_step",
+        StoppingCopies => "stopping_copies",
+        MovingVolume => "moving_volume",
+        PullingImages => "pulling_images",
+        StartingCopy => "starting_copy",
+        Readiness => "readiness",
+        ExtraCapacity => "extra_capacity",
+        ExecutorCapacity => "executor_capacity",
+        ExecutorSlotHeld => "executor_slot_held",
+        Removal => "removal",
+        Restoring => "restoring",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseRequest {
+    #[serde(rename = "action")]
+    pub action: StackReleaseRequestAction,
+    #[serde(rename = "name")]
+    pub name: String,
+}
+
+impl Fits for StackReleaseRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.name.fits()
+    }
+}
+
+union! {
+    StackReleaseRequestAction {
+        StackReleaseApply(StackReleaseApply),
+        StackReleaseRollback(StackReleaseRollback),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseResource {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "object")]
+    pub object: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(rename = "operations")]
+    pub operations: Vec<std::collections::BTreeMap<String, serde_json::Value>>,
+}
+
+impl Fits for StackReleaseResource {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.object.fits()
+            && self.operations.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseResult {
+    #[serde(rename = "at", default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
+    #[serde(rename = "by", default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ServiceChangeActor>,
+    #[serde(rename = "number", default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<StackReleaseNumber>,
+    #[serde(rename = "position", default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u64>,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "recoveryError", default, skip_serializing_if = "Option::is_none")]
+    pub recovery_error: Option<String>,
+    #[serde(rename = "service", default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    #[serde(rename = "state")]
+    pub state: StackReleaseResultState,
+}
+
+impl Fits for StackReleaseResult {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.by.fits()
+            && self.number.fits()
+            && self.position.fits()
+            && self.reason.fits()
+            && self.recovery_error.fits()
+            && self.service.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    StackReleaseResultState {
+        Installing => "installing",
+        Installed => "installed",
+        Stopped => "stopped",
+        Replaced => "replaced",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseRollback {
+    #[serde(rename = "confirm", default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "preview", default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    #[serde(rename = "remove")]
+    pub remove: bool,
+    #[serde(rename = "to", default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<StackReleaseNumber>,
+}
+
+impl Fits for StackReleaseRollback {
+    fn fits(&self) -> bool {
+        true
+            && self.confirm.fits()
+            && crate::generated_support::is_const(&self.kind, "\"roll_back\"")
+            && self.preview.fits()
+            && self.remove.fits()
+            && self.to.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseStep {
+    #[serde(rename = "action")]
+    pub action: StackReleaseStepAction,
+    #[serde(rename = "at")]
+    pub at: Timestamp,
+    #[serde(rename = "by", default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ServiceChangeActor>,
+    #[serde(rename = "id", default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    #[serde(rename = "kind", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StackReleaseStepKind>,
+    #[serde(rename = "service")]
+    pub service: String,
+}
+
+impl Fits for StackReleaseStep {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.at.fits()
+            && self.by.fits()
+            && self.id.fits()
+            && self.kind.fits()
+            && self.service.fits()
+    }
+}
+
+string_enum! {
+    StackReleaseStepAction {
+        Started => "started",
+        Parking => "parking",
+        WaitingForRoom => "waiting_for_room",
+        Installed => "installed",
+        Removed => "removed",
+        DeletionPending => "deletion_pending",
+        Restoring => "restoring",
+        Restored => "restored",
+        Stopped => "stopped",
+    }
+}
+
+string_enum! {
+    StackReleaseStepKind {
+        Route => "route",
+        Volume => "volume",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseTarget {
+    #[serde(rename = "adopt", default, skip_serializing_if = "Option::is_none")]
+    pub adopt: Option<bool>,
+    #[serde(rename = "overwrite", default, skip_serializing_if = "Option::is_none")]
+    pub overwrite: Option<bool>,
+    #[serde(rename = "service")]
+    pub service: Id,
+    #[serde(rename = "spec")]
+    pub spec: ServiceSpec,
+}
+
+impl Fits for StackReleaseTarget {
+    fn fits(&self) -> bool {
+        true
+            && self.adopt.fits()
+            && self.overwrite.fits()
+            && self.service.fits()
+            && self.spec.fits()
+    }
+}
+
 union! {
     StartVolumeMoveResponse {
         VolumeResource(VolumeResource),
@@ -12169,8 +12662,12 @@ impl Fits for VolumeUsage {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WaitingWork {
+    #[serde(rename = "keptState", default, skip_serializing_if = "Option::is_none")]
+    pub kept_state: Option<WaitingWorkKeptState>,
     #[serde(rename = "position", default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u64>,
+    #[serde(rename = "priorityInterruption", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<WaitingWorkPriorityInterruption>,
     #[serde(rename = "reason")]
     pub reason: WaitingWorkReason,
     #[serde(rename = "room", default, skip_serializing_if = "Option::is_none")]
@@ -12184,11 +12681,31 @@ pub struct WaitingWork {
 impl Fits for WaitingWork {
     fn fits(&self) -> bool {
         true
+            && self.kept_state.fits()
             && self.position.fits()
+            && self.priority_interruption.fits()
             && self.reason.fits()
             && self.room.fits()
             && self.since.fits()
             && self.work.fits()
+    }
+}
+
+string_enum! {
+    WaitingWorkKeptState {
+        Paused => "paused",
+        Resuming => "resuming",
+        Stopped => "stopped",
+    }
+}
+
+string_enum! {
+    WaitingWorkPriorityInterruption {
+        Notice => "notice",
+        Pausing => "pausing",
+        Paused => "paused",
+        Stopping => "stopping",
+        Stopped => "stopped",
     }
 }
 
@@ -12198,6 +12715,7 @@ string_enum! {
         NotReady => "not_ready",
         Limit => "limit",
         Room => "room",
+        InterruptionSearchLimit => "interruption_search_limit",
         TooLarge => "too_large",
         Machine => "machine",
     }
@@ -12959,6 +13477,7 @@ pub fn round_trip(
         "GrantCandidate" => again::<GrantCandidate>(value),
         "GrantCandidatePage" => again::<GrantCandidatePage>(value),
         "HostRoleV1" => again::<HostRoleV1>(value),
+        "HostnameAddressMove" => again::<HostnameAddressMove>(value),
         "HostnameCertificateStatus" => again::<HostnameCertificateStatus>(value),
         "HostnameCertificateStatusFailureReason" => again::<HostnameCertificateStatusFailureReason>(value),
         "HostnameCertificateStatusState" => again::<HostnameCertificateStatusState>(value),
@@ -13012,6 +13531,7 @@ pub fn round_trip(
         "LeavingWork" => again::<LeavingWork>(value),
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
+        "ListStackReleasesResponse" => again::<ListStackReleasesResponse>(value),
         "MaintenanceBlockReason" => again::<MaintenanceBlockReason>(value),
         "MaintenanceBlocker" => again::<MaintenanceBlocker>(value),
         "ManagedTunnelStatus" => again::<ManagedTunnelStatus>(value),
@@ -13168,7 +13688,6 @@ pub fn round_trip(
         "PermanentRouteConfigListenerTcp" => again::<PermanentRouteConfigListenerTcp>(value),
         "PermanentServiceConfig" => again::<PermanentServiceConfig>(value),
         "PermanentServiceConfigArchitecture" => again::<PermanentServiceConfigArchitecture>(value),
-        "PermanentServiceConfigEngine" => again::<PermanentServiceConfigEngine>(value),
         "PermanentServicePort" => again::<PermanentServicePort>(value),
         "PermanentState" => again::<PermanentState>(value),
         "PermanentVmBoot" => again::<PermanentVmBoot>(value),
@@ -13191,6 +13710,13 @@ pub fn round_trip(
         "PlacementNode" => again::<PlacementNode>(value),
         "PlacementProblem" => again::<PlacementProblem>(value),
         "PlacementProblemCode" => again::<PlacementProblemCode>(value),
+        "Plugin" => again::<Plugin>(value),
+        "PluginCannotItem" => again::<PluginCannotItem>(value),
+        "PluginCapacity" => again::<PluginCapacity>(value),
+        "PluginEndpointsItem" => again::<PluginEndpointsItem>(value),
+        "PluginList" => again::<PluginList>(value),
+        "PluginName" => again::<PluginName>(value),
+        "PluginRoom" => again::<PluginRoom>(value),
         "PriorityDefaults" => again::<PriorityDefaults>(value),
         "PriorityLevel" => again::<PriorityLevel>(value),
         "PriorityLevelId" => again::<PriorityLevelId>(value),
@@ -13245,6 +13771,7 @@ pub fn round_trip(
         "RouteWrite" => again::<RouteWrite>(value),
         "RunningProgram" => again::<RunningProgram>(value),
         "RunningWork" => again::<RunningWork>(value),
+        "RunningWorkPriorityInterruption" => again::<RunningWorkPriorityInterruption>(value),
         "RunningWorkUntil" => again::<RunningWorkUntil>(value),
         "SecretName" => again::<SecretName>(value),
         "SecretPage" => again::<SecretPage>(value),
@@ -13326,6 +13853,22 @@ pub fn round_trip(
         "SharedWebListeners" => again::<SharedWebListeners>(value),
         "ShownApp" => again::<ShownApp>(value),
         "ShownApps" => again::<ShownApps>(value),
+        "StackRelease" => again::<StackRelease>(value),
+        "StackReleaseApply" => again::<StackReleaseApply>(value),
+        "StackReleaseMember" => again::<StackReleaseMember>(value),
+        "StackReleaseNumber" => again::<StackReleaseNumber>(value),
+        "StackReleasePending" => again::<StackReleasePending>(value),
+        "StackReleasePendingReason" => again::<StackReleasePendingReason>(value),
+        "StackReleaseRequest" => again::<StackReleaseRequest>(value),
+        "StackReleaseRequestAction" => again::<StackReleaseRequestAction>(value),
+        "StackReleaseResource" => again::<StackReleaseResource>(value),
+        "StackReleaseResult" => again::<StackReleaseResult>(value),
+        "StackReleaseResultState" => again::<StackReleaseResultState>(value),
+        "StackReleaseRollback" => again::<StackReleaseRollback>(value),
+        "StackReleaseStep" => again::<StackReleaseStep>(value),
+        "StackReleaseStepAction" => again::<StackReleaseStepAction>(value),
+        "StackReleaseStepKind" => again::<StackReleaseStepKind>(value),
+        "StackReleaseTarget" => again::<StackReleaseTarget>(value),
         "StartVolumeMoveResponse" => again::<StartVolumeMoveResponse>(value),
         "SystemImage" => again::<SystemImage>(value),
         "SystemImageArchitecture" => again::<SystemImageArchitecture>(value),
@@ -13394,6 +13937,8 @@ pub fn round_trip(
         "VolumeState" => again::<VolumeState>(value),
         "VolumeUsage" => again::<VolumeUsage>(value),
         "WaitingWork" => again::<WaitingWork>(value),
+        "WaitingWorkKeptState" => again::<WaitingWorkKeptState>(value),
+        "WaitingWorkPriorityInterruption" => again::<WaitingWorkPriorityInterruption>(value),
         "WaitingWorkReason" => again::<WaitingWorkReason>(value),
         "WaitingWorkRoom" => again::<WaitingWorkRoom>(value),
         "WaitingWorkRoomMissing" => again::<WaitingWorkRoomMissing>(value),

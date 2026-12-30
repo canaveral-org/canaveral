@@ -35,22 +35,49 @@ impl<'a> Stack<'a> {
     }
 
     async fn call(&self, words: &[&str]) -> (i32, Value) {
-        let mut call = std::process::Command::new(common::client_binary());
+        let (code, value, stderr) = self.call_with_stderr(words).await;
+        if !stderr.is_empty() {
+            eprintln!("{stderr}");
+        }
+        (code, value)
+    }
+
+    async fn call_with_stderr(&self, words: &[&str]) -> (i32, Value, String) {
+        let mut call = tokio::process::Command::new(common::client_binary());
         call.args(["--output", "json", "--api", &self.server.base])
             .arg("--session-file")
             .arg(self.directory.path().join("session"))
             .args(["stack", "--organisation", &self.fixture.org.to_string()])
             .args(["--project", &self.fixture.project.project_id.to_string()])
-            .args(words);
-        tokio::task::spawn_blocking(move || {
-            let output = call.output().unwrap();
-            let printed = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
-                panic!("{}", String::from_utf8_lossy(&output.stderr));
-            });
-            (output.status.code().unwrap(), printed)
+            .args(words)
+            .kill_on_drop(true);
+        let node = volume_matrix_node(self.fixture, self.fixture.node).await;
+        let actor = NodeActor {
+            node_id: node.id,
+            incarnation: node.cluster.incarnation,
+        };
+        let runs = matches!(words.first().copied(), Some("apply" | "rollback"));
+        let output = tokio::time::timeout(Duration::from_secs(30), async {
+            let output = call.output();
+            tokio::pin!(output);
+            loop {
+                tokio::select! {
+                    reply = &mut output => break reply.unwrap(),
+                    () = tokio::time::sleep(Duration::from_millis(25)), if runs => {
+                        self.fixture.s.report_fixture_stack_copies(self.fixture.project, actor);
+                    }
+                }
+            }
         })
         .await
-        .unwrap()
+        .expect("the CLI completed the fixture command");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let printed = if !output.status.success() && output.stdout.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{stderr}"))
+        };
+        (output.status.code().unwrap(), printed, stderr)
     }
 
     async fn list(&self, kind: &str) -> Vec<Value> {
@@ -125,6 +152,66 @@ async fn a_stack_does_not_touch_what_it_does_not_manage() {
     );
 }
 
+#[tokio::test]
+async fn stack_room_preview_uses_read_permissions_and_leaves_no_receipt() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let path = format!("{}/stack-releases", f.project_path());
+    let mut spec = json!(permanent_spec(PermanentKind::Service));
+    spec["workload"]["config"]["stopped"] = json!(true);
+    spec["workload"]["config"]["containers"][0]["image"] = json!({
+        "kind": "registry", "registry": "ghcr.io", "repository": "example/web", "digest": DIGEST,
+    });
+    let op = Uuid::new_v4();
+    let action = |preview| {
+        json!({"name": "preview", "action": {
+            "kind": "apply", "intent": id(979), "preview": preview,
+            "services": [{"service": id(980), "spec": spec}], "removals": [],
+        }})
+    };
+    let services = format!("{}/services", f.project_path());
+    let read_key = Auth::key(
+        &key(
+            &f.s,
+            session_actor(f.auth("project_admin")),
+            f.project,
+            981,
+            vec![KeyAction::ProjectRead],
+        )
+        .await,
+    );
+    for (auth, status) in [
+        (f.auth("member"), 403),
+        (&read_key, 200),
+        (f.auth("project_admin"), 200),
+    ] {
+        server
+            .send(Method::GET, &services, auth, None, None)
+            .await
+            .assert_status(status);
+        server
+            .send_id(Method::POST, &path, auth, Some(action(true)), None, op)
+            .await
+            .assert_status(status);
+    }
+    server
+        .send(Method::POST, &path, &read_key, Some(action(false)), None)
+        .await
+        .assert_status(403);
+    let started = server
+        .send_id(
+            Method::POST,
+            &path,
+            f.auth("project_admin"),
+            Some(action(false)),
+            None,
+            op,
+        )
+        .await;
+    started.assert_status(200);
+    assert_eq!(started.json()["result"]["state"], "installing");
+}
+
 /// The lists of the API do not say that a route is published. Without that,
 /// the service would lose the port before the route is refused.
 #[tokio::test]
@@ -154,6 +241,18 @@ async fn a_change_behind_a_published_route_is_refused_before_anything_changes() 
         let id = route.unwrap()["id"].as_str().unwrap();
         format!("{}/routes/{id}/{what}", f.project_path())
     };
+    // The release waited for ten committed seconds. The ingress fixture
+    // needs a fresh projection, just as a live ingress node renews its own.
+    let host = volume_matrix_node(&f, f.node).await;
+    ingress_cases::refresh_platform(
+        &f,
+        NodeActor {
+            node_id: host.id,
+            incarnation: host.cluster.incarnation,
+        },
+        host.cluster.identity.revision,
+    )
+    .await;
     let claim = json!({"routeGeneration": 1, "nodes": [f.node]});
     for (path, body) in [
         (path("name", "hostname"), claim),
@@ -367,6 +466,36 @@ async fn a_service_gets_a_stored_secret_by_its_name() {
     let path = format!("{}/secrets/{}", f.project_path(), id(982));
     let answer = server.send(Method::DELETE, &path, owner, None, Some(1));
     answer.await.assert_status(204);
+
+    let path = format!("{}/stack-releases", f.project_path());
+    let refused = server
+        .send(
+            Method::POST,
+            &path,
+            owner,
+            Some(json!({"name": "mailer", "action": {"kind": "roll_back", "remove": false}})),
+            None,
+        )
+        .await;
+    refused.code(ErrorCode::SecretUnresolved);
+    assert_eq!(
+        refused.json()["detail"],
+        format!("Service \"worker\" needs secret {}.", id(982))
+    );
+    let (code, rollback, message) = stack
+        .call_with_stderr(&["rollback", "mailer", "--yes"])
+        .await;
+    assert_eq!(code, 5);
+    assert!(rollback.is_null());
+    let problem: Value = serde_json::from_str(message.lines().last().unwrap()).unwrap();
+    assert_eq!(problem["cause"]["code"], "secret_unresolved");
+    let (code, history) = stack.call(&["releases", "mailer"]).await;
+    assert_eq!(code, 0, "{history}");
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    let shown = history.to_string();
+    assert!(!shown.contains("mail-password"));
+    assert!(!shown.contains(&id(982).to_string()));
+    assert_eq!(history[0]["current"], true);
 }
 
 /// From an empty project to a changed app and back, with a change by hand
@@ -394,6 +523,16 @@ async fn a_stack_file_is_applied_changed_and_cleaned_up() {
     assert_eq!(report["done"].as_array().unwrap().len(), 3);
     let (code, plan) = stack.run("plan", &first, &[]).await;
     assert_eq!((code, &plan["state"]), (0, &json!("matches")), "{plan:#}");
+    let (code, _, detail) = stack.call_with_stderr(&["rollback", "shop", "--yes"]).await;
+    assert_eq!(code, 4, "{detail}");
+    let problem: Value = serde_json::from_str(detail.trim()).unwrap();
+    assert_eq!(problem["code"], "stack_stopped");
+    assert_eq!(problem["cause"]["code"], "not_found");
+    let wording = problem["title"].as_str().unwrap();
+    assert!(wording.contains("This app has no earlier working release to go back to."));
+    assert!(wording.contains("`stack releases shop`"));
+    assert!(wording.contains("`stack rollback shop --to NUMBER`"));
+    assert!(!wording.contains("Run the same command again"));
 
     let services = stack.list("services").await;
     assert_eq!(services.len(), 2);
@@ -437,6 +576,8 @@ async fn a_stack_file_is_applied_changed_and_cleaned_up() {
     let (code, plan) = stack.run("apply", &second, &overwrite).await;
     assert_eq!((code, &plan["state"]), (5, &json!("ready")));
     assert_eq!(plan["steps"][0]["stops"], true);
+    assert_eq!(plan["roomUnknown"], json!(["web"]));
+    assert!(plan["roomRisks"].is_null());
     assert_eq!(
         find(&stack.list("services").await, "web")["version"],
         version.map_or(0, |v| v + 1)
@@ -471,10 +612,187 @@ async fn a_stack_file_is_applied_changed_and_cleaned_up() {
     let (code, plan) = stack.run("plan", &second, &[]).await;
     assert_eq!((code, &plan["state"]), (0, &json!("matches")), "{plan:#}");
 
-    // No host is here to confirm the removals, so the names are not free yet.
-    let (code, plan) = stack.run("apply", &first, &[]).await;
-    assert_eq!(code, 5);
-    let blockers = plan["blockers"].as_array().unwrap();
-    assert_eq!(blockers.len(), 2);
-    assert!(blockers.iter().all(|row| row["reason"] == "being_removed"));
+    // The release reports removal only once the fixture host confirms it.
+    assert!(stack.list("routes").await.is_empty());
+    assert!(stack
+        .list("services")
+        .await
+        .iter()
+        .all(|row| row["spec"]["name"] != "worker"));
+    let (code, plan) = stack.run("plan", &first, &[]).await;
+    assert_eq!((code, &plan["state"]), (0, &json!("ready")), "{plan:#}");
+    assert!(plan["beingRemoved"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stack_history_and_rollback_restore_the_pinned_containers_and_keep_saved_data() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let stack = Stack::new(&f, &server);
+    let next_digest = format!("sha256:{}", "ab".repeat(32));
+    let file = |digest: &str, extra: bool| {
+        let mut file = format!(
+            "stack: shop\nservices:\n  web:\n    architecture: aarch64\n    containers:\n      \
+             web: {{ image: \"ghcr.io/example/web@{digest}\", memory: 64MiB, ports: {{ http: 8080 }}, volumes: {{ uploads: /data }} }}\n  \
+             api:\n    architecture: aarch64\n    containers:\n      \
+             api: {{ image: \"ghcr.io/example/api@{digest}\", memory: 64MiB }}\n"
+        );
+        if extra {
+            file.push_str(&format!(
+                "  added:\n    architecture: aarch64\n    containers:\n      \
+                 web: {{ image: \"ghcr.io/example/web@{digest}\", memory: 64MiB }}\n"
+            ));
+        }
+        file.push_str("volumes:\n  uploads: { size: 4KiB }\n");
+        file
+    };
+    let other = format!(
+        "stack: other\nservices:\n  other:\n    architecture: aarch64\n    containers:\n      \
+         other: {{ image: \"ghcr.io/example/other@{DIGEST}\", memory: 64MiB }}\n"
+    );
+
+    let first_file =
+        file(DIGEST, false) + "routes:\n  site: { tcp: 8443, to: web/http, audience: public }\n";
+    let (code, first) = stack.run("apply", &first_file, &[]).await;
+    assert_eq!(code, 0, "{first}");
+    assert_eq!(first["release"]["number"], 1);
+    let names = |release: &Value| {
+        release["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|member| member["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&first["release"]),
+        ["web", "api"],
+        "installation follows the file"
+    );
+    assert_eq!(stack.list("routes").await.len(), 1);
+    let (code, same) = stack.run("apply", &first_file, &[]).await;
+    assert_eq!(code, 0, "{same}");
+    assert!(same["release"].is_null());
+    let (code, other) = stack.run("apply", &other, &[]).await;
+    assert_eq!(code, 0, "{other}");
+    let find = |rows: Vec<Value>, name: &str| {
+        rows.into_iter()
+            .find(|row| row["spec"]["name"] == name)
+            .unwrap()
+    };
+    let other = find(stack.list("services").await, "other");
+    let second_file = file(&next_digest, true);
+    let (code, preview) = stack.run("apply", &second_file, &[]).await;
+    assert_eq!((code, &preview["state"]), (5, &json!("ready")));
+    assert_eq!(stack.list("routes").await.len(), 1);
+    let (code, second) = stack.run("apply", &second_file, &["--yes"]).await;
+    assert_eq!(code, 0, "{second}");
+    assert_eq!(second["release"]["number"], 2);
+    let volume = find(stack.list("volumes").await, "uploads");
+
+    let (code, history) = stack.call(&["releases", "shop"]).await;
+    assert_eq!(code, 0, "{history}");
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_eq!(history[0]["number"], 2);
+    assert_eq!(history[0]["current"], true);
+    assert!(history[1]["current"].is_null());
+    assert_eq!(history[0]["services"][0]["images"]["web"], next_digest);
+    assert_eq!(history[1]["services"][0]["images"]["web"], DIGEST);
+    assert!(history[0]["createdAt"].as_u64().unwrap() > 0);
+    assert!(!history[0]["createdBy"]["displayName"]
+        .as_str()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        history[0]["changedServices"],
+        json!(["web", "api", "added"])
+    );
+    let installed: Vec<_> = history[0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|step| step["action"] == "installed")
+        .map(|step| (step["service"].as_str().unwrap(), &step["by"]))
+        .collect();
+    assert_eq!(
+        installed,
+        [
+            ("web", &history[0]["createdBy"]),
+            ("api", &history[0]["createdBy"]),
+            ("added", &history[0]["createdBy"])
+        ]
+    );
+
+    let (code, rollback, message) = stack.call_with_stderr(&["rollback", "shop", "--yes"]).await;
+    assert_eq!(code, 0, "{rollback}");
+    assert_eq!(rollback["number"], 3);
+    assert_eq!(rollback["restoredFrom"], 1);
+    assert_eq!(rollback["keptServices"], json!(["added"]));
+    let warning = "Saved volume and database data stays as it is.";
+    assert!(message.contains(warning));
+    assert_eq!(rollback["warning"], warning);
+    for name in ["web", "api", "added"] {
+        let row = find(stack.list("services").await, name);
+        let image = &row["spec"]["workload"]["config"]["containers"][0]["image"];
+        assert_eq!(
+            image["digest"],
+            if name == "added" {
+                &next_digest
+            } else {
+                DIGEST
+            }
+        );
+    }
+    assert_eq!(find(stack.list("volumes").await, "uploads"), volume);
+    assert_eq!(find(stack.list("services").await, "other"), other);
+    assert!(stack
+        .list("routes")
+        .await
+        .iter()
+        .all(|route| route["state"] == "deleting"));
+
+    let (code, _, message) = stack
+        .call_with_stderr(&["rollback", "shop", "--to", "1", "--remove"])
+        .await;
+    assert_eq!(code, 5, "{message}");
+    assert_eq!(
+        find(stack.list("services").await, "added")["state"],
+        "desired"
+    );
+
+    let (code, removed) = stack
+        .call(&["rollback", "shop", "--to", "1", "--remove", "--yes"])
+        .await;
+    assert_eq!(code, 0, "{removed}");
+    assert_eq!(removed["removedServices"], json!(["added"]));
+    assert!(stack
+        .list("services")
+        .await
+        .iter()
+        .all(|row| row["spec"]["name"] != "added"));
+    assert!(removed["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|step| { step["service"] == "added" && step["action"] == "removed" }));
+    let (code, watched) = stack.call(&["watch", "shop", "4"]).await;
+    assert_eq!(code, 0, "{watched}");
+    assert_eq!(watched["number"], 4);
+    assert_eq!(watched["result"]["state"], "installed");
+
+    let path = format!("{}/stack-releases?name=shop", f.project_path());
+    server
+        .send(Method::GET, &path, f.auth("member"), None, None)
+        .await
+        .code(ErrorCode::Forbidden);
+    server
+        .send(
+            Method::GET,
+            &path,
+            f.auth("foreign_organisation_owner"),
+            None,
+            None,
+        )
+        .await
+        .code(ErrorCode::NotFound);
 }

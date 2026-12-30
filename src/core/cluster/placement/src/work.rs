@@ -46,6 +46,17 @@ pub struct WorkRef {
     pub resources: Resources,
 }
 
+/// What a higher priority request has asked this work to do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PriorityInterruption {
+    Notice,
+    Pausing,
+    Paused,
+    Stopping,
+    Stopped,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningWork {
@@ -56,6 +67,8 @@ pub struct RunningWork {
     /// When borrowed work ends at the latest, unless it is renewed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<PriorityInterruption>,
 }
 
 /// Why work waits.
@@ -70,11 +83,22 @@ pub enum WaitReason {
     Limit,
     /// The machines that could run it are full.
     Room,
+    /// Finding the smallest safe interruption set exceeded the search budget.
+    InterruptionSearchLimit,
     /// It is larger than any suitable machine, even an empty one.
     TooLarge,
     /// No machine is available that can run it. For a virtual machine that the
     /// cluster cannot run at all, this never changes.
     Machine,
+}
+
+/// Work with a reservation that is no longer running.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeptWork {
+    Paused,
+    Resuming,
+    Stopped,
 }
 
 /// What is missing on the machine that comes closest.
@@ -101,6 +125,10 @@ pub struct WaitingWork {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<Timestamp>,
     pub reason: WaitReason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept_state: Option<KeptWork>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<PriorityInterruption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room: Option<MissingRoom>,
 }

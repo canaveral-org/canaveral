@@ -219,6 +219,7 @@ impl World {
                 project: PROJECT,
                 request_id: id(request),
                 generation: LIVE,
+                offers: Vec::new(),
             },
         )
     }

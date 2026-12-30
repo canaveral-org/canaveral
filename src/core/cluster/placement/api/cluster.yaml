@@ -1325,6 +1325,41 @@ paths:
         "429": {"$ref":"#/components/responses/Problem429"}
         "500": {"$ref":"#/components/responses/Problem500"}
         "503": {"$ref":"#/components/responses/Problem503"}
+  /plugins:
+    get:
+      operationId: listPlugins
+      x-domain-binding: "Static::Plugins"
+      summary: List what can be plugged in
+      description: |-
+        Everything that the answering node can plug in, such as the kinds of databases, with what each needs, offers and cannot do. The list belongs to the build: nodes that run different versions can answer differently while the cluster is updated.
+
+        A client offers what is in this list instead of a list of its own. It ignores a word that it does not know.
+      x-authorization:
+        - action: read_me
+          actors:
+            - operator
+            - organisation_owner
+            - project_admin
+            - member
+            - foreign_organisation_owner
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PluginList'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /installation/settings:
     get:
       operationId: listSettings
@@ -1807,6 +1842,7 @@ components:
           capacity_held,
           architecture_mismatch,
           insufficient_budget,
+          executor_capacity,
           image_source_not_allowed,
           images_unresolved,
           volume_unavailable,
@@ -2620,6 +2656,93 @@ components:
         limits:
           description: Only for a cluster, on a number that projects or machines can change too.
           $ref: '#/components/schemas/SettingLimits'
+    PluginList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          description: Ordered by name.
+          type: array
+          items: {$ref: '#/components/schemas/Plugin'}
+    PluginName:
+      type: string
+      description: How stored data names a plugin, for ever. A name that a client does not know is shown as it is.
+      pattern: ^[a-z0-9_]{1,64}$
+    PluginRoom:
+      type: object
+      additionalProperties: false
+      required: [cpuMillicores, memoryBytes, sizeBytes]
+      properties:
+        cpuMillicores: {type: integer, minimum: 1, maximum: 9007199254740991}
+        memoryBytes: {type: integer, minimum: 1, maximum: 9007199254740991}
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: Disk space for its data.
+    Plugin:
+      type: object
+      additionalProperties: false
+      required: [name, title, summary, group, longestName, endpoints, actions, cannot]
+      properties:
+        name: {$ref: '#/components/schemas/PluginName'}
+        title:
+          type: string
+          minLength: 1
+          description: What people call it.
+        summary:
+          type: string
+          minLength: 1
+          description: One sentence for a person who chooses.
+        group:
+          type: string
+          description: The part of the API that offers it, such as `database`.
+        version:
+          type: string
+          description: The version of the server that Canaveral runs for it. Absent when it has no server.
+        longestName:
+          type: integer
+          minimum: 1
+          maximum: 63
+          description: The most characters that the name of something made with it may have.
+        capacity:
+          type: object
+          description: The room it takes. Absent when it runs nothing of its own.
+          additionalProperties: false
+          required: [least, usual]
+          properties:
+            least: {$ref: '#/components/schemas/PluginRoom'}
+            usual:
+              description: What it gets when a request does not choose.
+              $ref: '#/components/schemas/PluginRoom'
+        endpoints:
+          type: array
+          description: What others can reach on it.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, speaks, port]
+            properties:
+              name: {type: string}
+              speaks:
+                type: string
+                description: What is spoken there. Whoever needs it asks for this word.
+              port: {type: integer, minimum: 1, maximum: 65535}
+        actions:
+          type: array
+          description: What can be asked of it, such as `stop`.
+          items: {type: string}
+        cannot:
+          type: array
+          description: What it cannot do, with the reason for a person.
+          items:
+            type: object
+            additionalProperties: false
+            required: [action, reason]
+            properties:
+              action: {type: string}
+              reason: {type: string}
     SettingKey:
       type: string
       pattern: ^[a-z0-9_.]{1,64}$
@@ -2964,6 +3087,9 @@ components:
         until:
           description: When a borrowed environment ends at the latest, unless it is renewed.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
+        priorityInterruption: &priority_interruption
+          description: What happened to make room for a higher priority request.
+          enum: [notice, pausing, paused, stopping, stopped]
     PriorityLevelId:
       description: Stays the same when a level is renamed or moved.
       type: integer
@@ -2971,7 +3097,7 @@ components:
       maximum: 10000
     PriorityLevelName: {type: string, minLength: 1, maxLength: 64}
     GivesWay:
-      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.
+      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Unload unloads models and pauses sandboxes with their files kept. Pause also allows desktops and browsers to be paused. Everything else has to be stopped.
       enum: [nothing, unload, pause, stop]
     PriorityLevel:
       type: object
@@ -3105,13 +3231,17 @@ components:
       required: [work, reason]
       properties:
         work: {$ref: '#/components/schemas/WorkRef'}
-        position: {type: integer, minimum: 1, maximum: 4294967295, description: 'The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.'}
+        position: {type: integer, minimum: 1, maximum: 4294967295, description: The place in line among borrowed environments that can start again or are waiting to start.}
         since:
           description: When it was requested. For an app or virtual machine, since when it has no room, once that was noticed.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
         reason:
-          description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.'
-          enum: [turn, not_ready, limit, room, too_large, machine]
+          description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. interruption_search_limit: the scheduler could not prove the smallest safe interruption set within its search limit. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.'
+          enum: [turn, not_ready, limit, room, interruption_search_limit, too_large, machine]
+        keptState:
+          description: The state of an environment that still holds a reservation but does not run.
+          enum: [paused, resuming, stopped]
+        priorityInterruption: *priority_interruption
         room:
           description: 'Present with reason room. Absent for a project whose own work could not make enough room.'
           allOf: [{$ref: '#/components/schemas/MissingRoom'}]
@@ -3138,7 +3268,7 @@ components:
           maxItems: 1000
           items: {$ref: '#/components/schemas/RunningWork'}
         waiting:
-          description: Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.
+          description: Apps and virtual machines in their placement order, followed by borrowed environments in their turn order. Parked environments without a turn appear last.
           type: array
           maxItems: 400
           items: {$ref: '#/components/schemas/WaitingWork'}

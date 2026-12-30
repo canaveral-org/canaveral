@@ -1,4 +1,84 @@
 paths:
+  /organisations/{organisationId}/projects/{projectId}/stack-releases:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: listStackReleases
+      x-domain-binding: "QueryKind::StackReleases"
+      summary: List the releases of a stack
+      x-authorization:
+        - action: manage_permanent
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - in: query
+          name: name
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        "200":
+          description: The newest releases first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/StackRelease"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    post:
+      operationId: installStackRelease
+      x-domain-binding: "Mutation::StackRelease"
+      summary: Begin a stack apply or rollback
+      description: Control advances the release. An apply preview checks host capacity using the service list's read permission and creates no operation receipt.
+      x-authorization:
+        - action: manage_permanent
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StackReleaseRequest"}
+      responses:
+        "200":
+          description: Release and installation progress.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StackRelease"}
+        "204":
+          description: The services already match.
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/services:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -677,6 +757,7 @@ components:
           minLength: 1
           maxLength: 256
           pattern: "^/[!\"$-~]*$"
+        startPeriodSeconds: { type: integer, minimum: 0, maximum: 3600, description: Startup grace period for release readiness. }
         intervalSeconds: { type: integer, minimum: 1, maximum: 3600 }
         timeoutSeconds: { type: integer, minimum: 1, maximum: 3600 }
         failureThreshold: { type: integer, minimum: 1, maximum: 20 }
@@ -820,7 +901,8 @@ components:
         engine:
           description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
           readOnly: true
-          enum: [ postgresql ]
+          type: string
+          pattern: ^[a-z0-9_]{1,64}$
         internetAccess:
           type: boolean
           description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
@@ -843,6 +925,155 @@ components:
           properties:
             kind: { const: service }
             config: { $ref: "#/components/schemas/PermanentServiceConfig" }
+    StackReleaseRequest:
+      type: object
+      additionalProperties: false
+      required: [name, action]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        action:
+          oneOf:
+            - $ref: "#/components/schemas/StackReleaseApply"
+            - $ref: "#/components/schemas/StackReleaseRollback"
+    StackReleaseApply:
+      type: object
+      additionalProperties: false
+      required: [kind, intent, services, removals]
+      properties:
+        kind: {const: apply}
+        intent: {$ref: "#/components/schemas/Id"}
+        services:
+          type: array
+          maxItems: 64
+          items: {$ref: "#/components/schemas/StackReleaseTarget"}
+        removals:
+          type: array
+          maxItems: 64
+          items: {type: string}
+        confirm: {type: boolean, description: Allow the planned service interruptions and removals.}
+        preview: {type: boolean, description: Check the release and report possible interruptions or capacity waits.}
+        resources:
+          type: array
+          maxItems: 64
+          items: {$ref: "#/components/schemas/StackReleaseResource"}
+    StackReleaseResource:
+      type: object
+      additionalProperties: false
+      required: [name, object, operations]
+      properties:
+        name: {type: string}
+        object:
+          type: object
+          description: The project-scoped volume or route.
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            type: object
+            description: A route or volume create, management change, edit or deletion.
+    StackReleaseTarget:
+      type: object
+      additionalProperties: false
+      required: [service, spec]
+      properties:
+        service: {$ref: "#/components/schemas/Id"}
+        adopt: {type: boolean}
+        overwrite: {type: boolean}
+        spec: {$ref: "#/components/schemas/ServiceSpec"}
+    StackReleaseNumber:
+      type: integer
+      minimum: 0
+      maximum: 9007199254740991
+    StackReleaseRollback:
+      type: object
+      additionalProperties: false
+      required: [kind, remove]
+      properties:
+        kind: {const: roll_back}
+        to: {$ref: "#/components/schemas/StackReleaseNumber"}
+        remove: {type: boolean}
+        preview: {type: boolean, description: Return the changes that would be needed.}
+        confirm: {type: boolean, description: Allow the planned service interruptions and removals.}
+    StackRelease:
+      type: object
+      required: [stack, number, createdAt, services, changedServices, keptServices, removedServices, result, steps]
+      properties:
+        stack: {type: string}
+        number: {$ref: "#/components/schemas/StackReleaseNumber"}
+        current: {type: boolean, description: This is the latest completed release and its service settings still match the stack.}
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+        createdBy: {$ref: "#/components/schemas/ServiceChangeActor"}
+        restoredFrom: {$ref: "#/components/schemas/StackReleaseNumber"}
+        rolledBack: {type: boolean}
+        rollbackOf: {$ref: "#/components/schemas/StackReleaseNumber"}
+        intent: {$ref: "#/components/schemas/Id"}
+        services:
+          type: array
+          items: {$ref: "#/components/schemas/StackReleaseMember"}
+        changedServices:
+          type: array
+          items: {type: string}
+        keptServices:
+          type: array
+          items: {type: string}
+        removedServices:
+          type: array
+          items: {type: string}
+        interruptedServices:
+          type: array
+          items: {type: string}
+        roomRisks:
+          type: array
+          items: {type: string}
+        roomUnknown:
+          type: array
+          description: Services for which control has no host capacity report.
+          items: {type: string}
+        pending:
+          type: object
+          description: The condition control is waiting on before the release can advance.
+          required: [reason]
+          properties:
+            reason: {type: string, enum: [starting_step, stopping_copies, moving_volume, pulling_images, starting_copy, readiness, extra_capacity, executor_capacity, executor_slot_held, removal, restoring]}
+            name: {type: string}
+        steps:
+          type: array
+          items: {$ref: "#/components/schemas/StackReleaseStep"}
+        result:
+          type: object
+          required: [state]
+          properties:
+            state: {type: string, enum: [installing, installed, stopped, replaced]}
+            position: {type: integer, minimum: 0, maximum: 192}
+            number: {$ref: "#/components/schemas/StackReleaseNumber"}
+            at: {$ref: "#/components/schemas/Timestamp"}
+            by: {$ref: "#/components/schemas/ServiceChangeActor"}
+            service: {type: string}
+            reason: {type: string}
+            recoveryError: {type: string}
+    StackReleaseStep:
+      type: object
+      required: [service, at, action]
+      properties:
+        service: {type: string}
+        at: {$ref: "#/components/schemas/Timestamp"}
+        by: {$ref: "#/components/schemas/ServiceChangeActor"}
+        action: {type: string, enum: [started, parking, waiting_for_room, installed, removed, deletion_pending, restoring, restored, stopped]}
+        kind: {type: string, enum: [route, volume]}
+        id: {$ref: "#/components/schemas/Id"}
+    StackReleaseMember:
+      type: object
+      required: [name, service, revision, adopt]
+      properties:
+        name: {type: string}
+        service: {$ref: "#/components/schemas/Id"}
+        revision: {$ref: "#/components/schemas/Version"}
+        images:
+          type: object
+          description: The pinned image digest by container name, included in release history.
+          additionalProperties: {type: string}
+        adopt: {type: boolean}
     ServiceWrite:
       type: object
       additionalProperties: false

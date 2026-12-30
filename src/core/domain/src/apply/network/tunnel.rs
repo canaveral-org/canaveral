@@ -1229,6 +1229,7 @@ pub(super) fn maintain(tx: &mut impl Transaction, now: Timestamp) -> StorageResu
                 binding.node,
                 publication.generation,
                 now,
+                false,
             ) {
                 Ok(plan) => {
                     for (key, value) in plan.writes {

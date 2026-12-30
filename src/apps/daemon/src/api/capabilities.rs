@@ -332,7 +332,21 @@ async fn invoke<S: Store>(
             .await?;
         return Ok(json!({}));
     }
-    let reply = state.capabilities.invoke(caller, call).await?;
+    let command = call.request.operation == Operation::CommandsRun;
+    let reply = state
+        .capabilities
+        .invoke(caller, call)
+        .await
+        .inspect_err(|error| {
+            if command && *error == ErrorCode::CapabilityLimitExceeded {
+                tracing::info!(source = "dispatch", "command capability limit reached");
+            }
+        })?;
+    if command
+        && reply == canaveral_capability::Reply::Error(canaveral_capability::Error::LimitExceeded)
+    {
+        tracing::info!(source = "target", "command capability limit reached");
+    }
     reply.decode().map_err(|error| contract_error(error).into())
 }
 

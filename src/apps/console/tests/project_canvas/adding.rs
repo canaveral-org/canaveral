@@ -287,7 +287,7 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
         }
         for beside in [false, true] {
             if beside {
-                shop.answer_panel(&fixture, 0);
+                shop.answer_panel(&fixture);
                 choose(cx, window, &screen, web());
             }
             for percent in [100, 150, 200] {
@@ -583,7 +583,7 @@ async fn a_growing_block_does_not_move_the_block_held_below_it(cx: &mut TestAppC
 async fn check_held_block(cx: &mut TestAppContext, mut shop: Shop, change: impl FnOnce(&mut Shop)) {
     let fixture = Fixture::signed_in();
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     cx.update(|cx| cx.set_reduce_motion(true));
     let position = |cx: &mut TestAppContext| {

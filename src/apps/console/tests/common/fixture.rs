@@ -54,6 +54,10 @@ impl Fixture {
         let profiles = ProfileStore::new(folder.path().join("profiles"));
         let api = FakeApi::new();
         api.reply_by("bindClientDevice", |_| FakeResponse::new(204, Value::Null));
+        api.reply_by("watchResources", |_| {
+            FakeResponse::problem(404, "not_found")
+        });
+        api.reply_by("listPlugins", |_| FakeResponse::new(200, plugins()));
         Self {
             api,
             store: profiles.session(&ProfileName::default_profile()),
@@ -1079,6 +1083,21 @@ pub fn served_orders(state: &str, phase: &str, service: Option<&str>) -> Value {
     database
 }
 
+/// What can be plugged in, as `listPlugins` answers.
+pub fn plugins() -> Value {
+    let room = |cpu: u64, memory: u64, disk: u64| json!({ "cpuMillicores": cpu, "memoryBytes": memory << 20, "sizeBytes": disk << 20 });
+    json!({ "items": [
+        { "name": "postgresql", "title": "PostgreSQL", "group": "database", "version": "18.7",
+          "summary": "A database server that several applications can share.",
+          "longestName": 60, "actions": ["stop"], "cannot": [],
+          "capacity": { "least": room(100, 256, 512), "usual": room(500, 512, 10_240) },
+          "endpoints": [{ "name": "postgresql", "speaks": "postgresql", "port": 5432 }] },
+        { "name": "sqlite", "title": "SQLite", "group": "database",
+          "summary": "A small database in one file, for a single application.",
+          "longestName": 63, "actions": [], "cannot": [], "endpoints": [] },
+    ] })
+}
+
 /// The databases of Example Website, as `listDatabases` answers.
 pub fn databases() -> Value {
     json!({ "items": [orders(), cache()], "nextCursor": null, "watchCursor": "d1" })
@@ -1611,6 +1630,14 @@ impl Fixture {
     /// Everything that the map of `count` machines reads, once each: the
     /// machines and what runs on them in the one project there is.
     pub fn answer_cluster(&self, count: usize) {
+        self.answer_cluster_work(count, true);
+    }
+
+    pub fn answer_cluster_summary(&self, count: usize) {
+        self.answer_cluster_work(count, false);
+    }
+
+    fn answer_cluster_work(&self, count: usize, topology: bool) {
         let reply = |operation: &str, body: Value| {
             self.api.reply(operation, FakeResponse::new(200, body));
         };
@@ -1669,7 +1696,10 @@ impl Fixture {
                 ]),
             ));
         }
-        for service in &services {
+        for service in services
+            .iter()
+            .filter(|service| topology || service["id"].as_str() == Some(QUEUE_SERVICE))
+        {
             reply("getService", service.clone());
         }
         for service in &mut services {
@@ -1682,7 +1712,7 @@ impl Fixture {
             // The disk of this one keeps it on its machine.
             vms[0]["spec"]["workload"]["config"]["volumes"] = json!([{ "id": UPLOADS }]);
         }
-        for vm in &vms {
+        for vm in vms.iter().filter(|_| topology) {
             let mut vm = vm.clone();
             if count == 5 {
                 vm["replicaSteps"] = json!([
@@ -2149,8 +2179,9 @@ impl Fixture {
 
     pub fn answer_no_choice(&self) {
         self.answer_empty_history();
+        // A refusal is asked for again each time that its part opens.
         self.api
-            .reply("listShownApps", FakeResponse::problem(403, "forbidden"));
+            .reply_by("listShownApps", |_| FakeResponse::problem(403, "forbidden"));
     }
 
     /// One read of the dashboard by Ben Example.

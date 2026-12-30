@@ -1,6 +1,6 @@
 //! Finds the screens and things that the current session can use.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 use canaveral_sdk::types::{
     DatabaseResource, Id, Node, OrganisationListItem, Project, ShownApps, VmResource,
@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use super::{api, apps, kit, step_text, Audience, Live, LiveState, Route, Shell, State};
 use crate::{
-    api::live::FindReads,
+    api::{displayed, followers::Scope, live::FindReads},
     kit::search::{SearchField, SearchKey},
     model::{
         databases::ServiceName,
@@ -25,8 +25,6 @@ use crate::{
 
 const CACHE_AGE: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(240);
-/// Lists that are older than this can miss what was just made. Before Find says
-/// that there is nothing, it reads them again.
 const FRESH: Duration = Duration::from_secs(5);
 
 pub(super) struct FindCache {
@@ -50,7 +48,14 @@ impl Shell {
             (now.duration_since(cache.started) < CACHE_AGE && !cache.index.read(cx).failed)
                 .then(|| cache.index.clone())
         });
-        let index = cached.unwrap_or_else(|| {
+        let index = if let Some(index) = cached {
+            index.update(cx, |index, cx| {
+                if let Some(directory) = &index.directory {
+                    directory.refresh(true, cx);
+                }
+            });
+            index
+        } else {
             let index = cx.new(|cx| SearchIndex::new(shell.clone(), self.audience, cx));
             let expiration = cx.spawn(async move |shell, cx| {
                 cx.background_executor().timer(CACHE_AGE).await;
@@ -70,7 +75,7 @@ impl Shell {
                 _expiration: expiration,
             });
             index
-        });
+        };
         let find = cx.new(|cx| Find::new(shell, index, window, cx));
         kit::open_dialog(words::FIND, find.into(), true, window, cx);
         cx.notify();
@@ -208,85 +213,46 @@ impl ResultRow {
     }
 }
 
-type Remembered<T> = Rc<RefCell<Option<(u64, Rc<[T]>)>>>;
-
 struct Read<T: 'static> {
     live: Entity<Live<Vec<T>>>,
-    known: Remembered<T>,
     _subscription: Subscription,
 }
 
-impl<T: Clone + Send + 'static> Read<T> {
+impl<T: Send + 'static> Read<T> {
     fn new(live: Entity<Live<Vec<T>>>, cx: &mut Context<SearchIndex>) -> Self {
-        let known = Rc::new(RefCell::new(None));
-        let latest = known.clone();
         let subscription = cx.observe(&live, move |find, live, cx| {
             let live = live.read(cx);
-            Self::remember(live, &mut latest.borrow_mut(), cx);
             find.failed |= matches!(live.state(), LiveState::Failed(_)) && !live.refused();
             find.refresh(cx);
         });
-        Self::remember(live.read(cx), &mut known.borrow_mut(), cx);
         Self {
             live,
-            known,
             _subscription: subscription,
         }
     }
 
-    fn remember(live: &Live<Vec<T>>, known: &mut Option<(u64, Rc<[T]>)>, cx: &App) {
-        let session = api::Session::global(cx);
-        let epoch = session.read(cx).confirmed_sign_in().map(|(_, epoch)| epoch);
-        let items = live
-            .for_current_session(cx)
-            .then(|| live.state().items())
-            .flatten();
-        Self::remember_answer(known, epoch, live.refused(), items);
-    }
-
-    fn remember_answer(
-        known: &mut Option<(u64, Rc<[T]>)>,
-        epoch: Option<u64>,
-        refused: bool,
-        items: Option<&[T]>,
-    ) {
-        if refused || known.as_ref().is_some_and(|(kept, _)| Some(*kept) != epoch) {
-            *known = None;
-        }
-        if let Some((epoch, items)) = epoch.zip(items) {
-            *known = Some((epoch, items.into()));
-        }
-    }
-
-    /// What was read before stays until the answer.
-    fn again(&self, cx: &mut Context<SearchIndex>) {
-        self.live.update(cx, |live, cx| live.reload(cx));
-    }
-
-    fn items(&self, progress: &mut Progress, cx: &App) -> Rc<[T]> {
+    fn items<'a>(&self, progress: &mut Progress, cx: &'a App) -> &'a [T] {
         let live = self.live.read(cx);
-        match live.state() {
-            LiveState::Loading => progress.reading = true,
-            // Something that this person may not see is left out, not missing.
-            LiveState::Failed(_) if !live.refused() => {
-                progress.failed = true;
-                progress.can_retry = true;
-            }
-            _ => {}
-        }
-        let session = api::Session::global(cx);
-        let epoch = session.read(cx).confirmed_sign_in().map(|(_, epoch)| epoch);
-        self.known
-            .borrow()
-            .as_ref()
-            .filter(|(kept, _)| Some(*kept) == epoch && !live.refused())
-            .map_or_else(Rc::default, |(_, items)| items.clone())
+        progress.reading |= live.is_reading();
+        // Something that this person may not see is left out, not missing.
+        let failed = matches!(live.state(), LiveState::Failed(_)) && !live.refused();
+        progress.failed |= failed;
+        progress.can_retry |= failed;
+        progress.stale |= live.stale_without_watch(FRESH, cx);
+        live.last_authorized_read(cx)
+            .map(|read| read.value.as_slice())
+            .unwrap_or_default()
+    }
+
+    fn refresh(&self, reopening: bool, cx: &mut Context<SearchIndex>) {
+        self.live
+            .update(cx, |live, cx| live.refresh_search(FRESH, reopening, cx));
     }
 
     fn retry(&self, cx: &mut App) {
         self.live.update(cx, |live, cx| {
             if matches!(live.state(), LiveState::Failed(_)) && !live.refused() {
-                live.reload(cx);
+                live.try_again(cx);
             }
         });
     }
@@ -297,6 +263,8 @@ struct Progress {
     reading: bool,
     failed: bool,
     can_retry: bool,
+    stale: bool,
+    before: bool,
 }
 
 struct Workloads {
@@ -320,9 +288,12 @@ impl Workloads {
         project: Id,
         cx: &mut Context<SearchIndex>,
     ) -> Self {
+        let scope = Scope::Project(organisation, project);
         Self {
             services: Read::new(
                 reads.list(
+                    Some(scope),
+                    &["service"],
                     move |client, page| client.list_services(organisation, project, page),
                     cx,
                 ),
@@ -330,6 +301,8 @@ impl Workloads {
             ),
             databases: Read::new(
                 reads.list(
+                    Some(scope),
+                    &["database"],
                     move |client, page| client.list_databases(organisation, project, page),
                     cx,
                 ),
@@ -337,6 +310,8 @@ impl Workloads {
             ),
             volumes: Read::new(
                 reads.list(
+                    Some(scope),
+                    &["volume"],
                     move |client, page| client.list_volumes(organisation, project, page),
                     cx,
                 ),
@@ -344,6 +319,8 @@ impl Workloads {
             ),
             vms: Read::new(
                 reads.list(
+                    Some(scope),
+                    &["vm"],
                     move |client, page| client.list_vms(organisation, project, page),
                     cx,
                 ),
@@ -352,11 +329,11 @@ impl Workloads {
         }
     }
 
-    fn again(&self, cx: &mut Context<SearchIndex>) {
-        self.services.again(cx);
-        self.databases.again(cx);
-        self.volumes.again(cx);
-        self.vms.again(cx);
+    fn refresh(&self, reopening: bool, cx: &mut Context<SearchIndex>) {
+        self.services.refresh(reopening, cx);
+        self.databases.refresh(reopening, cx);
+        self.volumes.refresh(reopening, cx);
+        self.vms.refresh(reopening, cx);
     }
 
     fn append(
@@ -422,14 +399,28 @@ impl Directory {
         let reads = FindReads::default();
         Self {
             organisations: Read::new(
-                reads.list(|client, page| client.list_organisations(page), cx),
+                reads.list(
+                    (audience == Audience::Operators).then_some(Scope::Installation),
+                    &["organisation"],
+                    |client, page| client.list_organisations(page),
+                    cx,
+                ),
                 cx,
             ),
             can_manage: audience != Audience::Members,
             projects: BTreeMap::new(),
             workloads: BTreeMap::new(),
-            nodes: (audience == Audience::Operators)
-                .then(|| Read::new(reads.list(|client, page| client.list_nodes(page), cx), cx)),
+            nodes: (audience == Audience::Operators).then(|| {
+                Read::new(
+                    reads.list(
+                        Some(Scope::Installation),
+                        &["node"],
+                        |client, page| client.list_nodes(page),
+                        cx,
+                    ),
+                    cx,
+                )
+            }),
             apps: BTreeMap::new(),
             reads,
         }
@@ -437,10 +428,15 @@ impl Directory {
 
     fn expand(&mut self, cx: &mut Context<SearchIndex>) {
         let mut progress = Progress::default();
-        let organisations = self.organisations.items(&mut progress, cx);
+        let organisations: Vec<_> = self
+            .organisations
+            .items(&mut progress, cx)
+            .iter()
+            .map(|item| item.id)
+            .collect();
         self.projects
-            .retain(|organisation, _| organisations.iter().any(|item| item.id == *organisation));
-        for organisation in organisations.iter().map(|item| item.id) {
+            .retain(|organisation, _| organisations.contains(organisation));
+        for organisation in organisations {
             self.projects
                 .entry(organisation)
                 .or_insert_with(|| Read::new(self.reads.projects(organisation, cx), cx));
@@ -467,16 +463,6 @@ impl Directory {
             self.apps
                 .entry((organisation, project))
                 .or_insert_with(|| Read::new(self.reads.apps(organisation, project, cx), cx));
-        }
-    }
-
-    fn again(&self, cx: &mut Context<SearchIndex>) {
-        self.organisations.again(cx);
-        self.projects.values().for_each(|read| read.again(cx));
-        self.workloads.values().for_each(|read| read.again(cx));
-        self.apps.values().for_each(|read| read.again(cx));
-        if let Some(nodes) = &self.nodes {
-            nodes.again(cx);
         }
     }
 
@@ -534,6 +520,22 @@ impl Directory {
         rows.sort_by(|a, b| (&a.name, &a.detail).cmp(&(&b.name, &b.detail)));
         (rows, progress)
     }
+
+    fn refresh(&self, reopening: bool, cx: &mut Context<SearchIndex>) {
+        self.organisations.refresh(reopening, cx);
+        self.projects
+            .values()
+            .for_each(|read| read.refresh(reopening, cx));
+        self.workloads
+            .values()
+            .for_each(|read| read.refresh(reopening, cx));
+        self.apps
+            .values()
+            .for_each(|read| read.refresh(reopening, cx));
+        if let Some(nodes) = &self.nodes {
+            nodes.refresh(reopening, cx);
+        }
+    }
 }
 
 /// Only API data survives the dialog. Its field, focus and result selection
@@ -544,7 +546,6 @@ pub(super) struct SearchIndex {
     audience: Audience,
     account: Option<(Id, u64)>,
     failed: bool,
-    read_at: std::time::Instant,
     _session: Subscription,
 }
 
@@ -558,7 +559,6 @@ impl SearchIndex {
             audience,
             account: session.read(cx).confirmed_sign_in(),
             failed: false,
-            read_at: cx.background_executor().now(),
             _session: subscription,
         };
         index.read(cx);
@@ -567,7 +567,12 @@ impl SearchIndex {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let session = api::Session::global(cx);
-        let account = session.read(cx).confirmed_sign_in();
+        let session = session.read(cx);
+        let account = session.confirmed_sign_in();
+        if self.account == account && session.is_reconnecting() {
+            cx.notify();
+            return;
+        }
         let audience = self
             .shell
             .upgrade()
@@ -580,25 +585,8 @@ impl SearchIndex {
         self.read(cx);
     }
 
-    fn is_old(&self, cx: &App) -> bool {
-        let now = cx.background_executor().now();
-        self.directory.is_some() && now.duration_since(self.read_at) >= FRESH
-    }
-
-    fn read_again(&mut self, cx: &mut Context<Self>) {
-        self.read_at = cx.background_executor().now();
-        self.failed = false;
-        if let Some(directory) = &self.directory {
-            directory.again(cx);
-        }
-        cx.notify();
-    }
-
     fn read(&mut self, cx: &mut Context<Self>) {
         if self.account.is_some() && api::Session::global(cx).read(cx).epoch().is_some() {
-            if self.directory.is_none() {
-                self.read_at = cx.background_executor().now();
-            }
             let audience = self.audience;
             self.directory
                 .get_or_insert_with(|| Directory::read(audience, cx))
@@ -619,7 +607,7 @@ struct Find {
     said: String,
     active: String,
     pause: Option<Task<()>>,
-    /// Nobody has looked again yet for the words that were typed last.
+    /// The current search can still recheck an empty answer once.
     doubts: bool,
     _index_changed: Subscription,
 }
@@ -691,13 +679,15 @@ impl Find {
                 let (groups, progress) = find.matches(cx);
                 let count = groups.iter().map(|(_, rows)| rows.len()).sum();
                 if count == 0 {
-                    // Each answer comes here again. What is on its way is not
-                    // asked for twice.
                     if progress.reading {
                         return;
                     }
-                    if std::mem::take(&mut find.doubts) && find.index.read(cx).is_old(cx) {
-                        find.index.update(cx, SearchIndex::read_again);
+                    if std::mem::take(&mut find.doubts) && progress.stale {
+                        find.index.update(cx, |index, cx| {
+                            if let Some(directory) = &index.directory {
+                                directory.refresh(false, cx);
+                            }
+                        });
                         return;
                     }
                 }
@@ -719,7 +709,7 @@ impl Find {
         let can_sign_out = {
             let session = api::Session::global(cx);
             let session = session.read(cx);
-            matches!(session.state(), State::SignedIn(_)) && !session.attempt().is_sending()
+            session.confirmed_sign_in().is_some() && !session.attempt().is_sending()
         };
         if can_sign_out {
             actions.push(ResultRow::new(text::SIGN_OUT, "", Target::SignOut));
@@ -781,8 +771,10 @@ impl Find {
         }
         let session = api::Session::global(cx);
         if matches!(session.read(cx).state(), State::ConnectionLost(_)) {
-            progress.failed = true;
+            progress.before = !things.is_empty();
+            progress.failed |= !progress.before;
             progress.reading = false;
+            progress.stale = false;
         }
         let query = Query::new(&self.field.value(cx));
         let rank = |row: &ResultRow| row.rank(&query);
@@ -852,15 +844,21 @@ impl Find {
 
 impl Render for Find {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        displayed::directory(cx.entity_id(), || self.render_directory(window, cx))
+    }
+}
+
+impl Find {
+    fn render_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if std::mem::take(&mut self.first) {
             let find = cx.weak_entity();
             window.on_next_frame(move |window, cx| {
                 let _ = find.update(cx, |find, cx| find.field.focus(window, cx));
             });
         }
-        let (groups, mut progress) = self.matches(cx);
+        let (groups, progress) = self.matches(cx);
         let count: usize = groups.iter().map(|(_, items)| items.len()).sum();
-        progress.reading |= count == 0 && self.doubts && self.index.read(cx).is_old(cx);
+        let reading = progress.reading || (count == 0 && self.doubts && progress.stale);
         let mut rows: Vec<AnyElement> = Vec::new();
         let selected = groups
             .iter()
@@ -903,8 +901,12 @@ impl Render for Find {
             }
         }
         let notices = [
-            progress.reading.then(|| {
+            reading.then(|| {
                 kit::paragraphs("find-reading", vec![words::READING.into()], cx).into_any_element()
+            }),
+            progress.before.then(|| {
+                kit::paragraphs("find-before", vec![words::EARLIER_RESULTS.into()], cx)
+                    .into_any_element()
             }),
             progress.failed.then(|| {
                 let retry = self.index.clone();
@@ -921,7 +923,7 @@ impl Render for Find {
                     }))
                     .into_any_element()
             }),
-            (count == 0 && !progress.reading).then(|| {
+            (count == 0 && !reading).then(|| {
                 let clear = kit::button(
                     "clear-find",
                     words::CLEAR_SEARCH,
@@ -951,6 +953,7 @@ impl Render for Find {
             window,
             cx,
         )
+        .into_any_element()
     }
 }
 
@@ -958,19 +961,6 @@ impl Render for Find {
 mod tests {
     use super::*;
     use crate::model::route::AREAS;
-
-    #[test]
-    fn find_forgets_a_previously_read_list_when_access_is_refused() {
-        let mut known = None;
-        Read::remember_answer(&mut known, Some(1), false, Some(&["a private project"]));
-        Read::remember_answer(&mut known, Some(1), false, None);
-        assert_eq!(
-            known.as_ref().map(|(_, rows)| rows.as_ref()),
-            Some(&["a private project"][..])
-        );
-        Read::remember_answer(&mut known, Some(1), true, None);
-        assert!(known.is_none());
-    }
 
     #[test]
     fn find_matches_each_side_bar_place_and_the_words_on_its_screens() {

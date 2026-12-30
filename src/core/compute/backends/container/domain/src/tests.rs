@@ -23,6 +23,7 @@ fn service() -> ServiceSpec {
                 clients: None,
             }],
             health_check: Some(HealthCheck {
+                start_period_seconds: 0,
                 port: "http".into(),
                 interval_seconds: 1,
                 timeout_seconds: 1,
@@ -285,7 +286,7 @@ fn folders_are_apart_and_outside_what_the_system_provides() {
     for path in [
         "/data",
         "/var/lib/mysql",
-        "/var/lib/postgresql/data",
+        "/var/lib/database/data",
         "/home/node/.n8n",
         "/etc/caddy",
         "/etc/hosts.d",
@@ -498,8 +499,8 @@ fn only_the_new_inputs_need_a_newer_host() {
     assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
 
     let mut database = service();
-    database.engine = Some(ServiceEngine::Postgresql);
-    assert!(database.supported_by(&feature(POSTGRESQL_FEATURE)));
+    database.engine = Some(PluginName::new("test_queue").unwrap());
+    assert!(database.supported_by(&feature("test_queue")));
     assert!(!database.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
     assert_eq!(database.for_earlier_host(), service());
 

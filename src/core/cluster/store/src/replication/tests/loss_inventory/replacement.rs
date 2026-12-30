@@ -545,7 +545,11 @@ async fn committed_joint_loss_closes_authority_with_mixed_local_settings() {
                 intent_id.committed_leader_id().node_id
             )
         );
-        let request = Box::new(LeaderCommand { authority, command });
+        let request = Box::new(LeaderCommand {
+            executor_slots: false,
+            authority,
+            command,
+        });
         let intent = Entry {
             log_id: intent_id,
             payload: Payload::Normal(Prepared::LeaderIntent(request.clone())),

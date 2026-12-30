@@ -592,6 +592,7 @@ dependencies = [
  "canaveral-domain-identity",
  "canaveral-domain-network",
  "canaveral-domain-storage",
+ "canaveral-plugin",
  "curve25519-dalek 5.1.0",
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -662,6 +663,7 @@ version = "0.10.0"
 dependencies = [
  "canaveral-domain-cluster",
  "canaveral-domain-foundation",
+ "canaveral-plugin",
  "serde",
  "serde_json",
  "uuid",
@@ -720,6 +722,7 @@ dependencies = [
  "base64 0.22.1",
  "canaveral-domain-cluster",
  "canaveral-domain-foundation",
+ "canaveral-plugin",
  "serde",
  "serde_json",
  "uuid",
@@ -837,6 +840,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "canaveral-plugin"
+version = "0.10.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "canaveral-plugin-postgresql"
+version = "0.10.0"
+dependencies = [
+ "canaveral-plugin",
+]
+
+[[package]]
+name = "canaveral-plugin-sqlite"
+version = "0.10.0"
+dependencies = [
+ "canaveral-plugin",
+]
+
+[[package]]
+name = "canaveral-plugins"
+version = "0.10.0"
+dependencies = [
+ "canaveral-plugin",
+ "canaveral-plugin-postgresql",
+ "canaveral-plugin-sqlite",
+]
+
+[[package]]
 name = "canaveral-sdk"
 version = "0.10.0"
 dependencies = [
@@ -897,6 +931,7 @@ dependencies = [
  "openraft",
  "rcgen",
  "rusqlite",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
@@ -975,6 +1010,8 @@ dependencies = [
  "canaveral-mobile-control",
  "canaveral-mobile-native",
  "canaveral-network",
+ "canaveral-plugin",
+ "canaveral-plugins",
  "canaveral-store",
  "canaveral-supervisor",
  "canaveral-vm",
@@ -1937,6 +1974,18 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash",
+]
+
+[[package]]
+name = "hashlink"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+dependencies = [
+ "hashbrown 0.17.2",
+]
 
 [[package]]
 name = "heck"
@@ -3515,6 +3564,7 @@ dependencies = [
  "bitflags",
  "fallible-iterator",
  "fallible-streaming-iterator",
+ "hashlink",
  "libsqlite3-sys",
  "smallvec",
 ]

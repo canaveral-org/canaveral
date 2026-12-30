@@ -158,7 +158,7 @@ impl ServicePanel {
                     None,
                     true,
                     cx.listener(|this, _, _, cx| {
-                        this.versions.update(cx, |live, cx| live.reload(cx));
+                        this.versions.update(cx, |live, cx| live.try_again(cx));
                     }),
                 ),
             )),
@@ -291,7 +291,7 @@ impl ServicePanel {
                     ButtonKind::Usual,
                     ButtonState::Ready,
                     cx.listener(|this, _, _, cx| {
-                        this.versions.update(cx, |live, cx| live.reload(cx));
+                        this.versions.update(cx, |live, cx| live.try_again(cx));
                     }),
                 )
             }))

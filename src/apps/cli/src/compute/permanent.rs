@@ -473,6 +473,7 @@ fn why_blocked(reason: &str) -> String {
         VolumeHostMismatch => "its volumes are on another node",
         CapacityHeld => "the capacity it needs is held",
         ArchitectureMismatch => "no node has its architecture",
+        ExecutorCapacity => "all container executor places are in use",
         InsufficientBudget => "no node has enough of its budget free",
         ImageSourceNotAllowed => "its image source is not allowed",
         ImagesUnresolved => "its images are not resolved yet",
@@ -1103,7 +1104,7 @@ mod tests {
         let mut good = stored.clone();
         good["conditions"] = json!([{"type":"placement_blocked","reason":"host_outdated"}]);
         for bad in [
-            FakeResponse::problem(503, "unavailable"),
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
             FakeResponse::new(200, strange),
         ] {
             let both = json!({"items":[stored, stored],"nextCursor":null,"watchCursor":"0"});

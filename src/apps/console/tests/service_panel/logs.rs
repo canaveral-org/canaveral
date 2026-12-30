@@ -400,6 +400,19 @@ async fn logs_resume_after_a_failed_read_with_the_same_cursor(cx: &mut TestAppCo
 #[gpui_kit::test]
 async fn logs_forget_the_lines_on_refusal_and_missing_service(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    // Returning to Deployments can refresh data that aged while Logs was open.
+    fixture
+        .api
+        .reply_by("listNodes", |_| FakeResponse::new(200, common::nodes()));
+    fixture
+        .api
+        .reply_by("listRoutes", |_| FakeResponse::new(200, common::routes()));
+    fixture.api.reply_by("listServiceVersions", |_| {
+        FakeResponse::new(
+            200,
+            json!({ "generation": 3, "wasReady": false, "versions": [] }),
+        )
+    });
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
     for (status, code, message) in [
         (
@@ -456,6 +469,17 @@ async fn logs_forget_the_lines_when_the_account_changes(cx: &mut TestAppContext)
 
     let mut other = common::operator();
     other["account"]["id"] = "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f6".into();
+    fixture.answer_no_choice();
+    fixture.answer_secrets();
+    for (operation, body) in [
+        ("listNodes", common::nodes()),
+        ("listRoutes", common::routes()),
+        ("listVolumes", common::volumes()),
+        ("listServices", common::service_resources()),
+        ("getServiceMetrics", common::no_use()),
+    ] {
+        fixture.api.reply(operation, FakeResponse::new(200, body));
+    }
     fixture.api.reply("getMe", FakeResponse::new(200, other));
     cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.refresh_me(cx)));
     settle(cx);

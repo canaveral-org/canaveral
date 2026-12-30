@@ -68,3 +68,58 @@ impl ResolverSettings {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_damaged_saved_list_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let subject = super::super::tests::fixture().0;
+        let mut settings = ResolverSettings::open(directory.path(), subject).unwrap();
+        let resolvers = vec![Ipv4Addr::new(8, 8, 8, 8)];
+
+        for invalid in [b"[".as_slice(), b"{}"] {
+            private_file::write_durable(&settings.path, invalid, true).unwrap();
+            assert!(ResolverSettings::open(directory.path(), subject).is_err());
+        }
+        let private = Saved {
+            subject,
+            resolvers: vec![Ipv4Addr::LOCALHOST],
+        };
+        save(&settings.path, &private, true).unwrap();
+        assert!(ResolverSettings::open(directory.path(), subject).is_err());
+
+        assert!(settings.refresh(Ok(resolvers.clone())).unwrap());
+        assert_eq!(
+            ResolverSettings::open(directory.path(), subject)
+                .unwrap()
+                .resolvers(),
+            resolvers
+        );
+    }
+
+    #[test]
+    fn a_saved_list_with_the_wrong_file_mode_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let subject = super::super::tests::fixture().0;
+        let mut settings = ResolverSettings::open(directory.path(), subject).unwrap();
+        let resolvers = vec![Ipv4Addr::new(8, 8, 8, 8)];
+        assert!(settings.refresh(Ok(resolvers.clone())).unwrap());
+
+        for mode in [0o640, 0o400] {
+            std::fs::set_permissions(&settings.path, std::fs::Permissions::from_mode(mode))
+                .unwrap();
+            assert!(ResolverSettings::open(directory.path(), subject).is_err());
+        }
+        std::fs::set_permissions(&settings.path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            ResolverSettings::open(directory.path(), subject)
+                .unwrap()
+                .resolvers(),
+            resolvers
+        );
+    }
+}

@@ -54,6 +54,7 @@ fn ingress_projection_pins_named_ready_backends_and_waits_for_share_expiry() {
         },
     ];
     spec.containers[0].health_check = Some(HealthCheck {
+        start_period_seconds: 0,
         port: "sibling".into(),
         interval_seconds: 1,
         timeout_seconds: 1,

@@ -1,5 +1,5 @@
 use super::*;
-use container::placement::host_request;
+use container::placement::{has_executor_slot, host_request};
 use mutation::cluster_view;
 use network::Gate;
 use std::collections::VecDeque;
@@ -303,7 +303,8 @@ fn placement(
     for consumer in &bundle.consumers {
         // A writable copy belongs to replica zero. A workload that cannot
         // run here must not prevent another consumer from using the group.
-        let assignment = permanent_assignment(permanent::resource_object(consumer), 0);
+        let object = permanent::resource_object(consumer);
+        let assignment = permanent_assignment(object, 0);
         let Ok(request) = host_request(
             reader,
             &environment::Holds,
@@ -318,6 +319,9 @@ fn placement(
         else {
             continue;
         };
+        if !has_executor_slot(reader, &ledger, &request, Some(object), assignment)? {
+            continue;
+        }
         let explanation = crate::cluster::explain_node(
             &request,
             PlacementNode {

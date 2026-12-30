@@ -685,7 +685,7 @@ impl NodeScreen {
                 loading: words::LOADING_USAGE,
                 empty: Vec::new(),
             },
-            move |_, _, cx| usage.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| usage.update(cx, |live, cx| live.try_again(cx)),
             |usage| kit::fields("usage-fields", words::usage(usage), cx).into_any_element(),
             cx,
         );
@@ -727,7 +727,7 @@ impl Render for NodeScreen {
                 loading: words::LOADING_NODE,
                 empty: Vec::new(),
             },
-            move |_, _, cx| node.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| node.update(cx, |live, cx| live.try_again(cx)),
             |node| {
                 kit::column("machine-facts", kit::Gap::Sections)
                     .child(kit::setting_rows(

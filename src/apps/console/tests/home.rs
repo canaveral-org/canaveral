@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     home::text as words,
     model::{route::Route, text},
@@ -33,7 +35,7 @@ fn cluster() -> Fixture {
     let fixture = Fixture::signed_in();
     fixture.answer_empty_project_extras();
     for _ in 0..2 {
-        fixture.answer_cluster(5);
+        fixture.answer_cluster_summary(5);
     }
     // Home reads them for itself, and so do the cards.
     for _ in 0..2 {
@@ -164,6 +166,66 @@ async fn home_never_calls_healthy_what_it_could_not_read(cx: &mut TestAppContext
     for claim in ["is healthy", words::NOTHING] {
         assert!(!tree.contains(claim), "{tree}");
     }
+}
+
+/// It may be hours old, and Home says how everything does now.
+#[gpui_kit::test]
+async fn home_does_not_repeat_on_return_that_everything_was_healthy(cx: &mut TestAppContext) {
+    returns_while_one_list_is_slow(cx, "listServices").await;
+}
+
+#[gpui_kit::test]
+async fn home_does_not_call_healthy_on_return_what_an_old_list_of_machines_says(
+    cx: &mut TestAppContext,
+) {
+    returns_while_one_list_is_slow(cx, "listNodes").await;
+}
+
+async fn returns_while_one_list_is_slow(cx: &mut TestAppContext, list: &str) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
+    fixture
+        .api
+        .reply_by("getMe", |_| FakeResponse::new(200, common::operator()));
+    fixture.api.reply_by("listOrganisations", |_| {
+        FakeResponse::new(200, common::organisations())
+    });
+    fixture
+        .api
+        .reply_by("listNodes", |_| FakeResponse::new(200, common::machines(2)));
+    let (window, shell) = at_home(cx, &fixture).await;
+    let healthy = "is healthy";
+    let tree = spoken(cx, window);
+    assert!(tree.contains(healthy), "{tree}");
+
+    visit(cx, window, &shell, Route::Connection);
+    cx.executor().advance_clock(Duration::from_secs(3_600));
+    settle(cx);
+    let slow = fixture.api.reply_later(list);
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(Route::Projects, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for seconds in [0, 5, 10] {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        for _ in 0..50 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let tree = spoken(cx, window);
+        assert!(!tree.contains(healthy), "{tree}");
+        assert!(tree.contains(text::map::WORK_LOADING), "{tree}");
+    }
+    let answer = match list {
+        "listNodes" => common::machines(2),
+        _ => json!({ "items": [], "nextCursor": null }),
+    };
+    slow.send(FakeResponse::new(200, answer));
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains(healthy), "{tree}");
+    assert!(!tree.contains(text::map::WORK_LOADING), "{tree}");
 }
 
 /// The cards say it too, but nobody hears a card that they are not at.

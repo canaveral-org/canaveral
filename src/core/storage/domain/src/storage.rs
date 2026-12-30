@@ -1,20 +1,14 @@
 use crate::{NodeActor, Object, PermanentManager, PermanentWork, ProjectScope, Version};
+use canaveral_plugin::PluginName;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
-
-/// The engine Canaveral is asked to provision for a project.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DatabaseEngine {
-    Postgresql,
-    Sqlite,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatabaseSpec {
     pub name: String,
-    pub engine: DatabaseEngine,
+    /// The plugin that runs it.
+    pub engine: PluginName,
     /// What the database's server may use. Absent on a database that was only
     /// declared: before schema 60, or for an engine without a server.
     #[serde(default, skip_serializing_if = "Option::is_none")]

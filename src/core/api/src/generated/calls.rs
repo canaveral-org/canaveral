@@ -2489,6 +2489,23 @@ impl Validate for HideAppParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InstallStackReleaseParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for InstallStackReleaseParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+pub type InstallStackReleaseRequest = StackReleaseRequest;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InviteOperatorParams {
     pub operator_id: Id,
 }
@@ -3028,6 +3045,17 @@ impl Validate for ListOwnClientHistoryParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListPluginsParams {
+}
+
+impl Validate for ListPluginsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListProjectClientHistoryParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_id: Option<Id>,
@@ -3324,6 +3352,24 @@ impl Validate for ListShownAppsParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListStackReleasesParams {
+    pub name: String,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListStackReleasesParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(128)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListSystemImagesParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -3524,6 +3570,25 @@ impl Validate for ManageVolumeParams {
 }
 
 pub type ManageVolumeRequest = PermanentManagement;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MoveHostnameAddressParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for MoveHostnameAddressParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type MoveHostnameAddressRequest = HostnameAddressMove;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -8366,6 +8431,29 @@ impl ClaimHostnameResponse {
     }
 }
 
+/// The successes of `moveHostnameAddress`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MoveHostnameAddressResponse {
+    /// 204
+    NoContent,
+}
+
+impl MoveHostnameAddressResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
 /// The successes of `verifyHostname`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VerifyHostnameResponse {
@@ -9005,6 +9093,56 @@ impl ChangeProjectSettingResponse {
     /// The JSON body, or `None` for a status without one.
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `listStackReleases`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListStackReleasesResponse {
+    /// 200
+    Ok(Vec<StackRelease>),
+}
+
+impl ListStackReleasesResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `installStackRelease`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InstallStackReleaseResponse {
+    /// 200
+    Ok(StackRelease),
+    /// 204
+    NoContent,
+}
+
+impl InstallStackReleaseResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
             Self::NoContent => Ok(None),
         }
     }
@@ -9831,6 +9969,29 @@ pub enum ExplainPlacementResponse {
 }
 
 impl ExplainPlacementResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `listPlugins`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListPluginsResponse {
+    /// 200
+    Ok(PluginList),
+}
+
+impl ListPluginsResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

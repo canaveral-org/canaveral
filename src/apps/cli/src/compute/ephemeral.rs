@@ -49,14 +49,14 @@ pub(super) enum Environment {
         #[arg(long)]
         generation: u64,
     },
-    /// Stop an environment and keep its files, so that you can resume it.
+    /// Stop an environment and its programs. Keep its files for another start.
     Pause {
         id: Uuid,
         /// The current generation when left out.
         #[arg(long)]
         generation: Option<u64>,
     },
-    /// Start a paused environment again, with its files.
+    /// Boot a paused environment with its files. Start any programs again.
     Resume {
         id: Uuid,
         /// The current generation when left out.
@@ -117,6 +117,9 @@ fn state(request: &Value) -> String {
     }
     if let Some(problem) = lease.get("pauseProblem") {
         problems.push(render::words(problem));
+    }
+    if request["state"] == "paused" && request["spec"]["kind"] == "linux_sandbox" {
+        problems.push("programs stopped, restart them after resume".into());
     }
     if problems.is_empty() {
         state
@@ -279,5 +282,10 @@ mod tests {
         assert_eq!(state(&request), "paused");
         request["lease"]["pauseProblem"] = json!("files_missing");
         assert_eq!(state(&request), "paused (files missing)");
+        let sandbox = json!({"state": "paused", "spec": {"kind": "linux_sandbox"}});
+        assert_eq!(
+            state(&sandbox),
+            "paused (programs stopped, restart them after resume)"
+        );
     }
 }

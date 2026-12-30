@@ -183,9 +183,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             std::slice::from_ref(node_id),
         ),
         // Network describes these through `network::access` above.
-        Tunnel { .. } | ClaimHostname { .. } | VerifyHostname { .. } | WithdrawHostname { .. } => {
-            return Err(StoreError::Corrupt.into())
-        }
+        Tunnel { .. }
+        | MoveHostnameAddress { .. }
+        | ClaimHostname { .. }
+        | VerifyHostname { .. }
+        | WithdrawHostname { .. } => return Err(StoreError::Corrupt.into()),
         AuthorizeHostnameServing { route, .. } => {
             return permanent::internal_path(route, "hostname-serving")
         }
@@ -349,6 +351,28 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         }
         EditPermanent { object, .. } => {
             return permanent::path(object, "PATCH", Action::WritePermanent)
+        }
+        StackRelease {
+            action: crate::StackReleaseAction::Advance { .. },
+            ..
+        } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Installation,
+                method: None,
+                path: String::new(),
+            });
+        }
+        StackRelease { project, .. } => {
+            return Ok(Access {
+                action: Action::ManagePermanent,
+                target: Target::Project(project),
+                method: Some("POST"),
+                path: format!(
+                    "/organisations/{}/projects/{}/stack-releases",
+                    project.organisation_id, project.project_id
+                ),
+            });
         }
         RollBackService { object, .. } => {
             let Collection::Permanent {
@@ -657,6 +681,8 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         | AdmitOfferedEphemeral { .. }
         | ReadyEphemeral { .. }
         | ExpireEphemeral { .. }
+        | SchedulePriorityPreemption { .. }
+        | SchedulePermanentPreemption { .. }
         | NoticeEphemeralPreemption { .. }
         | CancelEphemeralPreemption { .. }
         | FinishEphemeralPreemption { .. }
@@ -868,6 +894,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             &super::endpoint_projection::ComposedEndpoints { reader },
+            rules,
         ),
         Mutation::RemotePlacement {
             controller,
@@ -959,6 +986,9 @@ pub(super) fn prepare_under(
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. } => {
             storage::prepare(reader, identity, command, rules)
+        }
+        Mutation::StackRelease { .. } => {
+            super::stack_releases::prepare(reader, identity, command, proposed_at)
         }
         Mutation::CreatePermanent { .. }
         | Mutation::CreateClusterVm { .. }
@@ -1271,6 +1301,7 @@ fn tenant(
     match removed_project {
         Some(project) => {
             network::forget_project(&mut plan, project, &removed_members);
+            super::stack_releases::forget_project(&mut plan, reader, project)?;
             environment::drop_project(&mut plan, reader, project)?;
             levels::drop_project(&mut plan, reader, project)?;
             settings::forget(&mut plan, reader, SettingsPlace::Project { project })?;

@@ -1558,6 +1558,16 @@ pub(crate) const WITHDRAW_HOSTNAME: Route = Route {
     body: false,
 };
 
+/// `moveHostnameAddress`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move`
+pub(crate) const MOVE_HOSTNAME_ADDRESS: Route = Route {
+    operation_id: "moveHostnameAddress",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `verifyHostname`: `POST /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/verification`
 pub(crate) const VERIFY_HOSTNAME: Route = Route {
     operation_id: "verifyHostname",
@@ -1835,6 +1845,26 @@ pub(crate) const CHANGE_PROJECT_SETTING: Route = Route {
     path: "/organisations/{organisationId}/projects/{projectId}/settings",
     query: &[],
     versioned: true,
+    body: true,
+};
+
+/// `listStackReleases`: `GET /organisations/{organisationId}/projects/{projectId}/stack-releases`
+pub(crate) const LIST_STACK_RELEASES: Route = Route {
+    operation_id: "listStackReleases",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/stack-releases",
+    query: &["name"],
+    versioned: false,
+    body: false,
+};
+
+/// `installStackRelease`: `POST /organisations/{organisationId}/projects/{projectId}/stack-releases`
+pub(crate) const INSTALL_STACK_RELEASE: Route = Route {
+    operation_id: "installStackRelease",
+    method: "POST",
+    path: "/organisations/{organisationId}/projects/{projectId}/stack-releases",
+    query: &[],
+    versioned: false,
     body: true,
 };
 
@@ -2198,6 +2228,16 @@ pub(crate) const EXPLAIN_PLACEMENT: Route = Route {
     body: false,
 };
 
+/// `listPlugins`: `GET /plugins`
+pub(crate) const LIST_PLUGINS: Route = Route {
+    operation_id: "listPlugins",
+    method: "GET",
+    path: "/plugins",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `getPriorityLevels`: `GET /priority-levels`
 pub(crate) const GET_PRIORITY_LEVELS: Route = Route {
     operation_id: "getPriorityLevels",
@@ -2405,6 +2445,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_HOSTNAME,
     CLAIM_HOSTNAME,
     WITHDRAW_HOSTNAME,
+    MOVE_HOSTNAME_ADDRESS,
     VERIFY_HOSTNAME,
     MANAGE_ROUTE,
     GET_INGRESS_PUBLICATION,
@@ -2433,6 +2474,8 @@ pub(crate) const ROUTES: &[Route] = &[
     LIST_PROJECT_SETTING_CHANGES,
     LIST_PROJECT_SETTINGS,
     CHANGE_PROJECT_SETTING,
+    LIST_STACK_RELEASES,
+    INSTALL_STACK_RELEASE,
     LIST_SYSTEM_IMAGES,
     ADD_SYSTEM_IMAGE,
     REMOVE_SYSTEM_IMAGE,
@@ -2469,6 +2512,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SETUP_AUDIT,
     ISSUE_SETUP_CREDENTIAL,
     EXPLAIN_PLACEMENT,
+    LIST_PLUGINS,
     GET_PRIORITY_LEVELS,
     SET_PRIORITY_LEVELS,
     LIST_GRANT_CANDIDATES,

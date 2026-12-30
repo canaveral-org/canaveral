@@ -431,7 +431,7 @@ impl NodesScreen {
                 loading: words::LOADING_DEFAULTS,
                 empty: Vec::new(),
             },
-            move |_, _, cx| defaults.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| defaults.update(cx, |live, cx| live.try_again(cx)),
             |defaults| {
                 let rows = |values: Vec<(&'static str, String)>| {
                     values
@@ -476,7 +476,7 @@ impl NodesScreen {
                 loading: text::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| material.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| material.update(cx, |live, cx| live.try_again(cx)),
             |material| {
                 kit::paragraphs(
                     "join-addresses",
@@ -496,7 +496,7 @@ impl NodesScreen {
                 loading: cluster::LOADING_TOKENS,
                 empty: vec![cluster::TOKENS_EMPTY.into()],
             },
-            move |_, _, cx| tokens.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| tokens.update(cx, |live, cx| live.try_again(cx)),
             |items| {
                 let rows = cluster::tokens_in_order(items)
                     .into_iter()
@@ -551,7 +551,7 @@ impl NodesScreen {
                 loading: cluster::LOADING_CONTROL,
                 empty: Vec::new(),
             },
-            move |_, _, cx| control.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| control.update(cx, |live, cx| live.try_again(cx)),
             |report| {
                 let step = |id: &'static str, label: &'static str, step: Membership| {
                     kit::button_of(

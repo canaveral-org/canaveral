@@ -353,7 +353,7 @@ impl EphemeralScreen {
                     loading: words::PLACEMENT_LOADING,
                     empty: Vec::new(),
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |placement| {
                     kit::paragraphs("placement-text", words::placement(placement), cx)
                         .into_any_element()
@@ -418,7 +418,7 @@ impl Render for EphemeralScreen {
                 loading: words::REQUEST_LOADING,
                 empty: vec![words::REQUEST_MISSING.into()],
             },
-            move |_, _, cx| request.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| request.update(cx, |live, cx| live.try_again(cx)),
             |request| {
                 let rows = words::details(request)
                     .into_iter()

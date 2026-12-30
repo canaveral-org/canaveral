@@ -106,6 +106,7 @@ pub(in crate::apply) struct IngressHost {
     pub(in crate::apply::network) control: bool,
     /// Whether the node is in the active state.
     pub(in crate::apply::network) active: bool,
+    pub(in crate::apply::network) excluded: bool,
 }
 
 impl IngressHost {
@@ -114,13 +115,14 @@ impl IngressHost {
         Self {
             actor: actor(node),
             identity_revision: node.cluster.identity.revision,
-            live: node.inventory.platform == HostPlatform::Linux
+            live: node.provides(Ability::PublicAddresses)
                 && node.cluster.state == NodeState::Active
                 && node.cluster.roles.host.contains(&HostRole::Ingress)
                 && !node.cluster.placement.fenced,
             tenancy: node.cluster.tenancy,
             control: node.cluster.roles.control,
             active: node.cluster.state == NodeState::Active,
+            excluded: node.cluster.state == NodeState::Removed || node.cluster.placement.fenced,
         }
     }
 
@@ -131,6 +133,14 @@ impl IngressHost {
             && self
                 .tenancy
                 .permits(Some(project.organisation_id), WorkloadKind::General)
+    }
+
+    /// Removal and control recovery can both supersede an incarnation.
+    /// Its outstanding grants still have to expire before an address moves.
+    pub(in crate::apply::network) fn excludes(&self, actor: NodeActor) -> bool {
+        self.actor.node_id == actor.node_id
+            && (actor.incarnation < self.actor.incarnation
+                || (self.actor == actor && self.excluded))
     }
 }
 
@@ -185,6 +195,39 @@ pub(in crate::apply::network) fn find_ingress_host(
             _ => None,
         },
     )
+}
+
+pub(in crate::apply::network) fn another_host_uses_address(
+    reader: &impl Reader,
+    moving: [NodeActor; 2],
+    address: std::net::IpAddr,
+    at: Timestamp,
+) -> StorageResult<bool> {
+    const PAGE: usize = 128;
+    let mut after = None;
+    loop {
+        let rows = reader.objects(Collection::Nodes, after, PAGE)?;
+        for (_, row) in &rows {
+            let Record::Resource(Resource::Node(node)) = row else {
+                return Err(StoreError::Corrupt);
+            };
+            let host = IngressHost::from_node(node);
+            let node = host.actor;
+            if !moving.contains(&node)
+                && (ingress::addresses(reader, node)?.contains(&address)
+                    || ingress::tcp_uses_address(reader, node, address, None)?)
+            {
+                return Ok(true);
+            }
+            if super::hostname::web_reserves_address(reader, &host, moving, address, at)? {
+                return Ok(true);
+            }
+        }
+        if rows.len() < PAGE {
+            return Ok(false);
+        }
+        after = rows.last().map(|(entry, _)| entry.id);
+    }
 }
 
 /// Network's endpoint input: what a service declares and which of its

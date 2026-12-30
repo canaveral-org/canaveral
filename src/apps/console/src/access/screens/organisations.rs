@@ -135,7 +135,7 @@ impl Render for OrganisationsScreen {
                 loading: text::LOADING_ORGANISATIONS,
                 empty: vec![words::EMPTY.into()],
             },
-            move |_, _, cx| organisations.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| organisations.update(cx, |live, cx| live.try_again(cx)),
             |items| {
                 let cards = items.iter().map(|item| {
                     let navigate = navigate.clone();

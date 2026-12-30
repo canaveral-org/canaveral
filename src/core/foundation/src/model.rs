@@ -85,6 +85,10 @@ pub enum Collection {
         node_id: Uuid,
     },
     PermanentReconcile,
+    ActiveStackReleases,
+    ProjectStackReleases {
+        project: ProjectScope,
+    },
     HostnameReconcile,
     PermanentRuns {
         node: NodeActor,
@@ -99,6 +103,7 @@ pub enum Collection {
     EphemeralWaiting,
     EphemeralTerminal,
     EphemeralHoldDeadline,
+    EphemeralNoticeDeadline,
     EphemeralRank {
         organisation_id: Option<Uuid>,
     },
@@ -158,6 +163,7 @@ impl Collection {
             | Self::VolumeEngineFloors { .. }
             | Self::VolumeMoves
             | Self::VolumeSnapshotWork { .. }
+            | Self::ActiveStackReleases
             | Self::PermanentReconcile
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
@@ -167,6 +173,7 @@ impl Collection {
             | Self::Models
             | Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
+            | Self::EphemeralNoticeDeadline
             | Self::EphemeralTerminal
             | Self::EphemeralRank { .. }
             | Self::EphemeralShapes { .. }
@@ -190,6 +197,7 @@ impl Collection {
             | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
+            | Self::ProjectStackReleases { project }
             | Self::Ephemeral { project } => Some(project.organisation_id),
         }
     }
@@ -210,6 +218,7 @@ impl Collection {
             | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
+            | Self::ProjectStackReleases { project }
             | Self::Ephemeral { project } => Some(project),
             Self::SettingChanges { project } => project,
             _ => None,
@@ -343,6 +352,11 @@ errors! {
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceVersionNotKept => ("service_version_not_kept", 409, "This version of the service is not kept"),
+    StackHistoryFull => ("stack_history_full", 409, "This project has no room for another stack because every recorded stack is still in use"),
+    VolumeSwapUnsupported => ("volume_swap_unsupported", 409, "Two services cannot swap their volume writers in one release"),
+    ReleaseNoProgress => ("release_no_progress", 409, "The release stopped after ten minutes without progress"),
+    ReleaseNoRoom => ("release_no_room", 409, "The release stopped because no node had room for an extra copy"),
+    ServiceReleaseRequiresStop => ("service_release_requires_stop", 409, "This release needs confirmation before stopping or removing services"),
     ServiceVersionVolumeMissing => ("service_version_volume_missing", 409, "A volume of this version no longer exists"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
     ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
@@ -352,6 +366,7 @@ errors! {
     ClientDeviceSignIn => ("client_device_sign_in", 401, "Sign in again before using this device"),
     ClientDeviceRevoked => ("client_device_revoked", 401, "Sign in again to enrol this device"),
     ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy is running"),
+    ReleaseServiceUnready => ("release_service_unready", 503, "The new service copies did not become ready"),
     ClientHostUnreachable => ("client_host_unreachable", 503, "The machine it runs on did not answer"),
     ClientCopyLost => ("client_copy_lost", 503, "The connection was lost"),
     ClientConnectionRefused => ("client_connection_refused", 502, "The connection was not accepted"),
@@ -433,6 +448,11 @@ errors! {
     HostnameWrappingKeyUnavailable => ("hostname_wrapping_key_unavailable", 503, "Hostname wrapping key is unavailable"),
     SharedWebListenerRequired => ("shared_web_listener_required", 409, "The node needs a shared HTTPS listener reservation"),
     SharedWebListenerInUse => ("shared_web_listener_in_use", 409, "The shared web listener reservation is in use"),
+    HostnameAddressSourceUnconfirmed => ("hostname_address_source_unconfirmed", 409, "Remove the source node before moving its HTTPS address"),
+    HostnameAddressSourceMismatch => ("hostname_address_source_mismatch", 409, "The move needs the hostname and its original reservation for this single address on ports 80 and 443. If the reservation changed, withdraw the hostname, then claim it on the replacement"),
+    HostnameAddressTargetUnavailable => ("hostname_address_target_unavailable", 409, "The replacement must be an active Linux ingress node that accepts this organisation and can reserve ports 80 and 443 for this address"),
+    HostnameAddressTunnel => ("hostname_address_tunnel", 409, "A tunnel hostname has no host address to move"),
+    HostnameAddressInUse => ("hostname_address_in_use", 409, "A third node already holds or uses this address"),
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),
     ModelInUse => ("model_in_use", 409, "A node still uses this model"),
     ModelRemoving => ("model_removing", 409, "This model is being removed"),

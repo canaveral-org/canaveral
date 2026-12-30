@@ -475,8 +475,13 @@ async fn read_server(
                 "application/problem+json"
             };
             async move {
-                replay::respond(&json!({"response":{"status":status,"body":body,
-                    "headers":{"content-type":content_type}}}))
+                let mut headers = json!({"content-type": content_type});
+                if status == 503 {
+                    headers["retry-after"] = json!("60");
+                }
+                replay::respond(
+                    &json!({"response":{"status":status,"body":body,"headers":headers}}),
+                )
             }
         };
         Router::new().route("/api/v1/{*path}", any(handler))

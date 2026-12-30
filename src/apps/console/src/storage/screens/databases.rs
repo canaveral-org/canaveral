@@ -1,6 +1,6 @@
 //! What a project keeps: its managed databases and its volumes, each with the
-//! service that it belongs to. The screen creates a PostgreSQL or SQLite
-//! database, starts, stops and deletes one, and connects one to a service of
+//! service that it belongs to. The screen creates a database on an engine that
+//! the installation offers, starts, stops and deletes one, and connects one to a service of
 //! the same project or disconnects it. Volumes come and go with what the
 //! services ask for.
 //!
@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{DatabaseResource, Id, Node, VolumeResource};
+use canaveral_sdk::types::{DatabaseResource, Id, Node, Plugin, VolumeResource};
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, IntoElement,
     ParentElement as _, Render, Subscription, WeakEntity, Window,
@@ -42,6 +42,7 @@ struct Chosen {
     databases: Entity<Live<Vec<DatabaseResource>>>,
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
     services: Entity<Live<Vec<ServiceName>>>,
+    plugins: Entity<Live<Vec<Plugin>>>,
     /// Only an operator may read these, for the names on the volumes.
     nodes: Option<Entity<Live<Vec<Node>>>>,
     _observing: Vec<Subscription>,
@@ -153,12 +154,14 @@ impl DatabasesScreen {
                 .is_none()
                 .then(|| live::volumes(organisation, project, cx));
             let services = live::services(organisation, project, cx);
+            let plugins = live::plugins(cx);
             let me = self.session.read(cx).state().me();
             let operator = me.is_some_and(|me| me.account.operator);
             let nodes = (operator && volumes.is_some()).then(|| live::nodes(cx));
             let mut observing = vec![
                 cx.observe(&databases, |_, _, cx| cx.notify()),
                 cx.observe(&services, |_, _, cx| cx.notify()),
+                cx.observe(&plugins, |_, _, cx| cx.notify()),
             ];
             observing.extend(
                 volumes
@@ -175,6 +178,7 @@ impl DatabasesScreen {
                 databases,
                 volumes,
                 services,
+                plugins,
                 nodes,
                 _observing: observing,
             }
@@ -193,16 +197,30 @@ impl DatabasesScreen {
             volumes.update(cx, |live, cx| live.reload(cx));
         }
         chosen.services.update(cx, |live, cx| live.reload(cx));
+        chosen.plugins.update(cx, |live, cx| live.reload(cx));
+    }
+
+    /// Asks again what can be plugged in when that is not known.
+    fn look_for_plugins(&self, cx: &mut Context<Self>) {
+        if let Some(chosen) = &self.chosen {
+            chosen.plugins.update(cx, |live, cx| {
+                if live::known_plugins(live).is_empty() && !live.state().is_loading() {
+                    live.reload(cx);
+                }
+            });
+        }
     }
 
     /// "New database", once a project is chosen.
     pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
-        this.read(cx).chosen.as_ref()?;
+        let chosen = this.read(cx).chosen.as_ref()?;
+        // The form offers what the installation lists, so it waits for that.
+        let waiting = chosen.plugins.read(cx).state().is_loading();
         let this = this.clone();
         Some(MainAction {
             id: "new-database",
             label: words::NEW,
-            enabled: true,
+            enabled: !waiting,
             on_click: Rc::new(move |window, cx| {
                 this.update(cx, |this, cx| this.create(window, cx));
             }),
@@ -281,6 +299,7 @@ impl DatabasesScreen {
         let card = card(
             database,
             names.as_deref(),
+            live::known_plugins(chosen.plugins.read(cx)),
             may_change,
             can_connect,
             &this.downgrade(),
@@ -294,9 +313,14 @@ impl DatabasesScreen {
 
     /// Opens the dialog that creates a database.
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((organisation, project)) = self.chosen.as_ref().map(|chosen| chosen.key) else {
+        let Some(chosen) = &self.chosen else {
             return;
         };
+        let (organisation, project) = chosen.key;
+        let plugins = live::known_plugins(chosen.plugins.read(cx)).to_vec();
+        self.look_for_plugins(cx);
+        let options = words::engine_options(&plugins);
+        let note = words::new_note(&plugins);
         let reload = reload_databases(organisation, project);
         let change = Change::new(
             words::NEW,
@@ -304,7 +328,7 @@ impl DatabasesScreen {
             vec![field("database-name", words::DATABASE_NAME, String::new())],
             words::CREATE,
             Box::new(move |values, cx| {
-                let entry = databases::database(&values.text[0], values.choices[0])?;
+                let entry = databases::database(&values.text[0], values.choices[0], &plugins)?;
                 let reload = reload.clone();
                 api::create_database(organisation, project, &entry, move |cx| reload(cx), cx)
             }),
@@ -313,9 +337,10 @@ impl DatabasesScreen {
             choices: vec![ChoiceSpec {
                 id: "database-engine",
                 name: words::ENGINE,
-                options: words::engine_options(),
-                selected: Some(0),
+                selected: (!options.is_empty()).then_some(0),
+                options,
             }],
+            note,
             ..Form::default()
         };
         let dialog = change_dialog::open_form(change, form, None, window, cx);
@@ -415,15 +440,19 @@ impl DatabasesScreen {
     /// Opens the dialog that starts database `id`, or stops it when it was
     /// last asked to run.
     pub fn run(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((organisation, project)) = self.chosen.as_ref().map(|chosen| chosen.key) else {
+        let Some(chosen) = &self.chosen else {
             return;
         };
+        let (organisation, project) = chosen.key;
         let Some((database, _)) = self.read(id, cx) else {
             return;
         };
-        let Some(running) = databases::can_run(&database) else {
+        let plugins = live::known_plugins(chosen.plugins.read(cx));
+        let Some(running) = databases::can_run(&database, plugins) else {
             return;
         };
+        let note = running.then(|| words::start_note(&database, plugins));
+        let note = note.flatten().into_iter().collect();
         let (title, intro, submit) = if running {
             (
                 words::START_TITLE,
@@ -451,7 +480,7 @@ impl DatabasesScreen {
                 )
             }),
         );
-        self.open(&database, change, window, cx);
+        self.open(&database, change, note, window, cx);
     }
 
     /// Opens the dialog that deletes database `id` and its data, once its
@@ -500,11 +529,15 @@ impl DatabasesScreen {
         &mut self,
         database: &DatabaseResource,
         change: Change,
+        note: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dialog =
-            change_dialog::open_versioned(self.guarded(change), Form::default(), window, cx);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        let dialog = change_dialog::open_versioned(self.guarded(change), form, window, cx);
         self.dialog = Some(dialog.downgrade());
         change_dialog::about(&self.dialog, database.spec.name.clone(), cx);
     }
@@ -560,7 +593,7 @@ impl DatabasesScreen {
                 loading: words::SERVICES_LOADING,
                 empty: vec![words::NO_SERVICE.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |_| div().into_any_element(),
             cx,
         )
@@ -581,8 +614,9 @@ impl DatabasesScreen {
         let can_connect = names
             .as_ref()
             .is_some_and(|names| !ServiceName::offered(names).is_empty());
+        let plugins = live::known_plugins(chosen.plugins.read(cx));
         let mut commands =
-            database_actions(database, true, can_connect, &cx.weak_entity()).into_iter();
+            database_actions(database, plugins, true, can_connect, &cx.weak_entity()).into_iter();
         let mut actions = Vec::new();
         if let Some(connect) = commands.next() {
             let button = kit::button_of(
@@ -627,6 +661,7 @@ impl DatabasesScreen {
     fn database_detail(&self, chosen: &Chosen, id: Id, cx: &Context<Self>) -> AnyElement {
         let reload = chosen.databases.clone();
         let names = loaded_services(chosen.services.read(cx).state());
+        let plugins = live::known_plugins(chosen.plugins.read(cx));
         kit::live(
             "database-data",
             chosen.databases.read(cx).state(),
@@ -634,14 +669,14 @@ impl DatabasesScreen {
                 loading: words::LOADING,
                 empty: vec![words::DATABASE_GONE.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |databases| {
                 let Some(database) = databases.iter().find(|database| database.id == id) else {
                     return kit::paragraphs("database-gone", vec![words::DATABASE_GONE.into()], cx)
                         .into_any_element();
                 };
                 let mut rows = vec![
-                    kit::SettingRow::new("engine", "Engine", words::version(database)),
+                    kit::SettingRow::new("engine", "Engine", words::version(database, plugins)),
                     kit::SettingRow::new(
                         "connection",
                         "Connection",
@@ -683,6 +718,7 @@ impl DatabasesScreen {
             .as_ref()
             .is_some_and(|names| !ServiceName::offered(names).is_empty());
         let this = cx.weak_entity();
+        let plugins = live::known_plugins(chosen.plugins.read(cx));
         let reload = chosen.databases.clone();
         let list = kit::live(
             "databases-data",
@@ -691,12 +727,13 @@ impl DatabasesScreen {
                 loading: words::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |databases| {
                 let cards: Vec<_> = databases
                     .iter()
                     .map(|database| {
-                        let row = database_row(database, names.as_deref(), can_connect, &this);
+                        let row =
+                            database_row(database, names.as_deref(), plugins, can_connect, &this);
                         if let Some(navigate) = self.navigate.clone() {
                             let (organisation, project) = chosen.key;
                             let route = Route::Database(organisation, project, database.id);
@@ -732,7 +769,7 @@ impl DatabasesScreen {
                 loading: volume_words::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |volumes| {
                 let nodes = nodes.map(Vec::as_slice).unwrap_or_default();
                 let cards = volume_rows(volumes, services.as_deref(), nodes)
@@ -803,6 +840,7 @@ fn action(
 fn database_row(
     database: &DatabaseResource,
     services: Option<&[ServiceName]>,
+    plugins: &[Plugin],
     can_connect: bool,
     this: &WeakEntity<DatabasesScreen>,
 ) -> kit::Item {
@@ -813,7 +851,7 @@ fn database_row(
     };
     let state = words::row_state(database, nearly_full);
     let detail = [
-        words::version(database),
+        words::version(database, plugins),
         words::connection(database, services),
     ]
     .into_iter()
@@ -826,9 +864,9 @@ fn database_row(
         database.spec.name.clone(),
         detail,
     )
-    .named(words::row_name(database, services))
+    .named(words::row_name(database, services, plugins))
     .state(state)
-    .actions(database_actions(database, true, can_connect, this))
+    .actions(database_actions(database, plugins, true, can_connect, this))
 }
 
 /// One database, what its server does, and the service it is meant for, joined
@@ -838,13 +876,14 @@ fn database_row(
 fn card(
     database: &DatabaseResource,
     services: Option<&[ServiceName]>,
+    plugins: &[Plugin],
     may_change: bool,
     can_connect: bool,
     this: &WeakEntity<DatabasesScreen>,
     cx: &App,
 ) -> AnyElement {
     let id = database.id;
-    let actions = database_actions(database, may_change, can_connect, this)
+    let actions = database_actions(database, plugins, may_change, can_connect, this)
         .into_iter()
         .map(|action| {
             kit::button_of(
@@ -868,7 +907,7 @@ fn card(
     let mut parts = vec![kit::card_head(
         Symbol::Kind(Kind::Database),
         database.spec.name.clone(),
-        words::version(database),
+        words::version(database, plugins),
         cx,
     )
     .into_any_element()];
@@ -895,7 +934,7 @@ fn card(
     ]);
     kit::card(
         ElementId::Name(format!("database-{id}").into()),
-        words::row_name(database, services),
+        words::row_name(database, services, plugins),
         None,
         parts,
     )
@@ -922,6 +961,7 @@ impl Render for DatabasesScreen {
 
 fn database_actions(
     database: &DatabaseResource,
+    plugins: &[Plugin],
     may_change: bool,
     can_connect: bool,
     this: &WeakEntity<DatabasesScreen>,
@@ -953,7 +993,7 @@ fn database_actions(
                 DatabasesScreen::disconnect,
             ));
         }
-        if let Some(start) = databases::can_run(database) {
+        if let Some(start) = databases::can_run(database, plugins) {
             let label = if start { words::START } else { words::STOP };
             actions.push(action(
                 "run",

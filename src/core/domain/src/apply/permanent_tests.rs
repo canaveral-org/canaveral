@@ -3366,6 +3366,7 @@ fn service_limits_and_duplicate_ports_are_pinned() {
             clients: None,
         }];
         service.containers[0].health_check = Some(HealthCheck {
+            start_period_seconds: 0,
             port: "http".into(),
             interval_seconds: 10,
             timeout_seconds: 2,
@@ -5478,6 +5479,7 @@ fn a_full_service_endpoint_page_reads_no_later_replica() {
 #[test]
 fn service_probe_pacing_survives_frozen_clock_and_exhausted_receipts() {
     let (mut tx, _, work) = service_probe_fixture(Some(HealthCheck {
+        start_period_seconds: 0,
         port: "status".into(),
         interval_seconds: 10,
         timeout_seconds: 2,
@@ -5767,6 +5769,7 @@ fn service_heartbeat_extends_expiry_without_changing_edit_version() {
 #[test]
 fn service_freshness_keeps_the_issuer_margin_and_expires_at_the_boundary() {
     let (mut tx, _, work) = observed_service(Some(HealthCheck {
+        start_period_seconds: 0,
         port: "status".into(),
         interval_seconds: 1,
         timeout_seconds: 1,
@@ -5871,6 +5874,7 @@ fn frozen_clock_repeated_run_observations_do_not_write_state() {
 #[test]
 fn frozen_clock_probe_failures_can_withdraw_but_cannot_flap() {
     let (mut tx, _, work) = observed_service(Some(HealthCheck {
+        start_period_seconds: 0,
         port: "status".into(),
         interval_seconds: 10,
         timeout_seconds: 2,
@@ -6145,6 +6149,7 @@ fn drive_report_channel(seed: u64, channel: &ReportChannel) -> (MemoryTransactio
     );
     let (mut tx, _, work) = observed_service_with(
         Some(HealthCheck {
+            start_period_seconds: 0,
             port: "status".into(),
             interval_seconds: channel.interval,
             timeout_seconds: channel.timeout,

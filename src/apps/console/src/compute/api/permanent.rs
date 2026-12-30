@@ -23,8 +23,8 @@ use gpui_kit::App;
 use serde_json::{json, Value};
 
 use super::{
-    changes::{client, reads_again, send, send_reading},
-    MutationId, MutationState,
+    changes::{client, reads_again, send, send_reading, send_versioned, send_versioned_reading},
+    MutationId, MutationState, Revision,
 };
 use crate::model::{
     errors::{self, Wording},
@@ -190,6 +190,7 @@ pub fn create_route(
 /// The spec of a new service with one container, as its form describes it.
 fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     let check = |check: &CheckEntry| PermanentHealthCheck {
+        start_period_seconds: None,
         port: check.port.clone(),
         path: None,
         interval_seconds: check.interval_seconds,
@@ -468,30 +469,41 @@ fn edited_container(read: &Value, index: usize, entry: &ContainerEntry) -> Value
     spec
 }
 
+fn read_version(kind: Kind, (organisation, project, id): Place, client: &CanaveralClient) -> Call {
+    match kind {
+        Kind::Vm => client.get_vm(organisation, project, id).untyped(),
+        Kind::Service => client
+            .get_service(organisation, project, id, Default::default())
+            .untyped(),
+        Kind::Route => client.get_route(organisation, project, id).untyped(),
+    }
+}
+
 /// Sends an edit: `editVm`, `editService` or `editRoute` with the whole spec, on `version`,
 /// as `canaveral permanent edit` sends it.
 fn edit(
     kind: Kind,
     (organisation, project, id): Place,
-    version: u64,
+    version: Revision,
     spec: Value,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let client = client(cx)?;
     let body = json!({ "spec": spec });
-    let call = match kind {
+    let read = read_version(kind, (organisation, project, id), &client);
+    let write = move |version| match kind {
         Kind::Vm => client
-            .edit_vm(organisation, project, id, version, Body::raw(body))
+            .edit_vm(organisation, project, id, version, Body::raw(body.clone()))
             .untyped(),
         Kind::Service => client
-            .edit_service(organisation, project, id, version, Body::raw(body))
+            .edit_service(organisation, project, id, version, Body::raw(body.clone()))
             .untyped(),
         Kind::Route => client
-            .edit_route(organisation, project, id, version, Body::raw(body))
+            .edit_route(organisation, project, id, version, Body::raw(body.clone()))
             .untyped(),
     };
-    Ok(send(call, true, reload, cx))
+    Ok(send_versioned(version, read, write, reload, cx))
 }
 
 /// Edits a virtual machine from its form, on the version that was read. The
@@ -499,7 +511,7 @@ fn edit(
 /// changes nothing is refused before sending.
 pub fn edit_vm(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     entry: &VmEntry,
     reload: impl Fn(&mut App) + 'static,
@@ -515,7 +527,7 @@ pub fn edit_vm(
 /// Edits a route from its form, as [`edit_vm`] does.
 pub fn edit_route(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     entry: &RouteEntry,
     reload: impl Fn(&mut App) + 'static,
@@ -530,7 +542,7 @@ pub fn edit_route(
 
 pub(crate) fn link_canvas_address(
     place: Place,
-    version: u64,
+    version: Revision,
     mut spec: Value,
     to: &PermanentRouteConfigBackendService,
     reload: impl Fn(&mut App) + 'static,
@@ -551,7 +563,7 @@ pub(crate) fn link_canvas_address(
 /// Changes a service on the version that was read, unless `spec` is as `read`.
 fn edit_service(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     spec: Value,
     reload: impl Fn(&mut App) + 'static,
@@ -588,7 +600,7 @@ fn resized(read: &Value, (copies, each): &SizeEntry) -> Value {
 /// Changes how many copies a service has and how much each of them gets.
 pub fn edit_size(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     entry: &SizeEntry,
     reload: impl Fn(&mut App) + 'static,
@@ -627,7 +639,7 @@ fn with_volumes(read: &Value, changes: &[(Id, Option<(String, String)>)]) -> Val
 /// Attaches volumes to a service and detaches them from it, in one edit.
 pub fn change_volumes(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     changes: &[(Id, Option<(String, String)>)],
     reload: impl Fn(&mut App) + 'static,
@@ -640,7 +652,7 @@ pub fn change_volumes(
 /// Applies the settings and volume changes of a service on the same version.
 pub(crate) fn change_canvas_service(
     place: Place,
-    version: u64,
+    version: Revision,
     (read, settings): (&Value, &Value),
     volumes: &[(Id, Option<(String, String)>)],
     reload: impl Fn(&mut App) + 'static,
@@ -654,7 +666,7 @@ pub(crate) fn change_canvas_service(
 /// a start says that the service is not stopped.
 pub fn set_stopped(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     stopped: bool,
     reload: impl Fn(&mut App) + 'static,
@@ -669,7 +681,7 @@ pub fn set_stopped(
 /// keeps what it leaves out, so this says it also when it is off.
 pub fn set_internet(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     internet: bool,
     reload: impl Fn(&mut App) + 'static,
@@ -683,21 +695,27 @@ pub fn set_internet(
 /// Gives a service the exact images and settings of a kept generation.
 pub fn roll_back_service(
     (organisation, project, id): Place,
-    version: u64,
+    version: Revision,
     generation: u64,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
-    let call = client(cx)?.roll_back_service(
-        organisation,
-        project,
-        id,
-        version,
-        canaveral_sdk::types::ServiceRollback {
-            generation,
-            manager: None,
-        },
-    );
+    let client = client(cx)?;
+    let read = read_version(Kind::Service, (organisation, project, id), &client);
+    let write = move |version| {
+        client
+            .roll_back_service(
+                organisation,
+                project,
+                id,
+                version,
+                canaveral_sdk::types::ServiceRollback {
+                    generation,
+                    manager: None,
+                },
+            )
+            .untyped()
+    };
     let again = |state: &MutationState| match state {
         MutationState::Failed(error)
             if matches!(
@@ -712,7 +730,9 @@ pub fn roll_back_service(
         }
         state => reads_again(state, true),
     };
-    Ok(send_reading(call, again, reload, cx))
+    Ok(send_versioned_reading(
+        version, read, write, again, reload, cx,
+    ))
 }
 
 /// Replaces every copy of a service. Its settings stay, so this asks for no
@@ -735,7 +755,7 @@ pub fn restart(
 /// Changes container `index` of a service from its form.
 pub fn edit_container(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     (index, entry): (usize, &ContainerEntry),
     reload: impl Fn(&mut App) + 'static,
@@ -748,7 +768,7 @@ pub fn edit_container(
 /// Gives container `index` of a service the secret `secret`, or takes it away.
 pub fn edit_secrets(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     (index, secret, give): (usize, Id, bool),
     reload: impl Fn(&mut App) + 'static,
@@ -772,7 +792,7 @@ pub fn edit_secrets(
 /// from the service when there is no folder. The volume and its data stay.
 pub fn edit_volumes(
     place: Place,
-    version: u64,
+    version: Revision,
     read: &Value,
     (volume, given): (Id, Option<(usize, String)>),
     reload: impl Fn(&mut App) + 'static,
@@ -817,7 +837,7 @@ fn take_out(read: &Value, spec: &mut Value) {
 pub fn edit_from_json(
     kind: Kind,
     place: Place,
-    version: u64,
+    version: Revision,
     (read, text): (&str, &str),
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
@@ -844,25 +864,26 @@ pub fn spec_text(spec: &Value) -> String {
 pub fn manage(
     kind: Kind,
     (organisation, project, id): Place,
-    version: u64,
+    version: Revision,
     manager: Manager,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let client = client(cx)?;
     let body = management(manager);
-    let call: Call = match kind {
+    let read = read_version(kind, (organisation, project, id), &client);
+    let write = move |version| match kind {
         Kind::Vm => client
-            .manage_vm(organisation, project, id, version, body)
+            .manage_vm(organisation, project, id, version, body.clone())
             .untyped(),
         Kind::Service => client
-            .manage_service(organisation, project, id, version, body)
+            .manage_service(organisation, project, id, version, body.clone())
             .untyped(),
         Kind::Route => client
-            .manage_route(organisation, project, id, version, body)
+            .manage_route(organisation, project, id, version, body.clone())
             .untyped(),
     };
-    Ok(send(call, true, reload, cx))
+    Ok(send_versioned(version, read, write, reload, cx))
 }
 
 pub(in crate::api) fn management(manager: Manager) -> PermanentManagement {
@@ -883,7 +904,7 @@ pub(in crate::api) fn management(manager: Manager) -> PermanentManagement {
 pub fn delete(
     kind: Kind,
     (organisation, project, id): Place,
-    version: u64,
+    version: Revision,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
@@ -897,14 +918,15 @@ pub fn delete(
         Removal {
             place: (organisation, project),
             thing,
-            version,
+            revision: version.clone(),
         },
         cx,
     ) {
         return Err(errors::NOTHING_CHANGED);
     }
     let client: CanaveralClient = client(cx)?;
-    let call = match kind {
+    let read = read_version(kind, (organisation, project, id), &client);
+    let write = move |version| match kind {
         Kind::Vm => client
             .delete_vm(organisation, project, id, version)
             .untyped(),
@@ -915,7 +937,7 @@ pub fn delete(
             .delete_route(organisation, project, id, version)
             .untyped(),
     };
-    Ok(send(call, true, reload, cx))
+    Ok(send_versioned(version, read, write, reload, cx))
 }
 
 #[cfg(test)]

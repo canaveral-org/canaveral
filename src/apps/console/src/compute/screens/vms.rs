@@ -171,7 +171,7 @@ impl VmsScreen {
                     loading: words::LOADING,
                     empty: vec![words::EMPTY.into()],
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |vms| {
                     let cards = vms.iter().map(|vm| {
                         let navigate = navigate.clone();

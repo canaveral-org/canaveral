@@ -550,7 +550,7 @@ async fn canvas_of_shop(
     let shop = Shop::new(3);
     for _ in 0..40 {
         shop.answer(&fixture);
-        shop.answer_panel(&fixture, 0);
+        shop.answer_panel(&fixture);
         fixture.answer_projects();
         fixture.answer_project();
     }

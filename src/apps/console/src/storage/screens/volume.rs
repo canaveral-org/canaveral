@@ -83,7 +83,8 @@ impl Subject {
     }
 
     fn edit(&self, edit: VolumeEdit, cx: &mut App) -> Result<MutationId, Wording> {
-        let (version, reload) = (self.version(cx)?, self.reload.clone());
+        let version = api::Revision::of(self.version(cx)?, serde_json::json!(self.volume), None);
+        let reload = self.reload.clone();
         api::edit_volume(self.place(), version, edit, move |cx| reload(cx), cx)
     }
 }

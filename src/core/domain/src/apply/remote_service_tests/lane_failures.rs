@@ -84,6 +84,7 @@ fn serve(tx: &mut MemoryTransaction, service: Object, probed: bool) {
         clients: None,
     }];
     spec.containers[0].health_check = probed.then(|| HealthCheck {
+        start_period_seconds: 0,
         port: "http".into(),
         interval_seconds: 1,
         timeout_seconds: 1,

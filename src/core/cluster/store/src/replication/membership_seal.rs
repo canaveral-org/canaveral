@@ -305,7 +305,7 @@ impl Replication {
             .ok_or(MembershipError::Unavailable)?;
         let cut = self
             .database
-            .run(move |handle| Cut::current(&handle.connection, local))
+            .read_connection(move |connection| Cut::current(connection, local))
             .await
             .map_err(|_| MembershipError::Unavailable)?
             .filter(|cut| cut.revision == revision)

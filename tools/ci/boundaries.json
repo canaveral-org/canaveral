@@ -34,8 +34,12 @@
     "src/core/foundation": "library foundation",
     "src/core/networking/domain": "library network",
     "src/core/networking/workloads": "library network",
+    "src/core/plugins": "plugin-words",
     "src/core/storage/domain": "library storage",
     "src/core/storage/volumes": "library storage",
+    "src/plugins": "plugin-list",
+    "src/plugins/postgresql": "plugin",
+    "src/plugins/sqlite": "plugin",
     "src/sdk/rust": "sdk",
     "tools/build/api-gen": "tool",
     "tools/build/sdk-codegen": "tool"
@@ -50,9 +54,12 @@
   "kinds": {
     "client": ["library", "sdk"],
     "contract": ["contract"],
-    "daemon": ["contract", "library", "persistence"],
-    "library": ["contract", "library", "persistence"],
-    "persistence": ["contract", "library"],
+    "daemon": ["contract", "library", "persistence", "plugin-list", "plugin-words"],
+    "library": ["contract", "library", "persistence", "plugin-words"],
+    "persistence": ["contract", "library", "plugin-words"],
+    "plugin": ["plugin-words"],
+    "plugin-list": ["plugin", "plugin-words"],
+    "plugin-words": [],
     "sdk": ["library"],
     "test": ["contract", "tool"],
     "tool": ["contract", "library"]
@@ -104,6 +111,7 @@
     "canaveral-domain::apply::project_endpoints": "network converted",
     "canaveral-domain::apply::project_network": "network converted",
     "canaveral-domain::apply::scope": "foundation",
+    "canaveral-domain::apply::stack_releases": "composition",
     "canaveral-domain::apply::storage": "storage converted",
     "canaveral-domain::apps": "access",
     "canaveral-domain::backup_key": "cluster",
@@ -123,6 +131,7 @@
     "canaveral-domain::recovery_key": "cluster",
     "canaveral-domain::remote_service": "composition converted",
     "canaveral-domain::service_history": "container converted",
+    "canaveral-domain::stack_release": "container converted",
     "canaveral-domain::store": "foundation converted",
     "canaveral-domain::testing": "foundation converted",
     "canaveral-domain::wire": "foundation converted",
@@ -141,6 +150,7 @@
     "canaverald-bin::remote_placement::images": "container converted",
     "canaverald-bin::remote_placement::lost": "host converted",
     "canaverald-bin::remote_placement::routes": "network converted",
+    "canaverald-bin::remote_placement::stack_releases": "container converted",
     "canaverald-bin::remote_placement::volume_moves": "storage converted",
     "canaverald-bin::service_secrets": "access converted",
     "canaverald-bin::state_backup": "lifecycle",
@@ -192,7 +202,9 @@
     "canaveral-container": "container 4"
   },
   "ownerAllowances": {
-    "access": ["canaveral-agent-protocol", "canaveral-capability"]
+    "access": ["canaveral-agent-protocol", "canaveral-capability"],
+    "container": ["canaveral-plugin"],
+    "storage": ["canaveral-plugin"]
   },
   "ownerCrates": {
     "canaveral-domain-access": "access 6",
@@ -222,6 +234,24 @@
   "persistenceAccessExceptions": {
     "src/apps/daemon/src/control_membership.rs": "CVRL-92 S5-S8",
     "src/apps/daemon/src/control_renewal.rs": "CVRL-95"
+  },
+  "pluginNameExceptions": {
+    "src/apps/console/examples/snapshot/canvas_reference.rs": 1,
+    "src/apps/console/examples/snapshot/parts.rs": 2,
+    "src/apps/console/src/project_canvas/service_edits.rs": 3,
+    "src/apps/console/src/project_canvas/tests.rs": 1,
+    "src/apps/console/tests/common/fixture.rs": 8,
+    "src/apps/console/tests/databases.rs": 15,
+    "src/apps/console/tests/databases/installed.rs": 1,
+    "src/apps/console/tests/project_canvas/databases.rs": 3,
+    "src/apps/console/tests/project_canvas/permissions.rs": 1,
+    "src/apps/daemon/src/node_enrolment/host_executor_native.rs": 10,
+    "src/apps/daemon/tests/http.rs": 11,
+    "src/apps/daemon/tests/http/apps.rs": 1,
+    "src/core/api/tests/contract.rs": 4,
+    "src/core/cluster/store/src/recovery/deployed_copy_tests.rs": 2,
+    "src/core/cluster/store/src/tests/old_readers.rs": 1,
+    "src/core/compute/stack/tests/stack_file.rs": 1
   },
   "recordAccess": {
     "canaveral-domain::apply::network": "CVRL-92",

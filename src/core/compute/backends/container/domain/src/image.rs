@@ -1,7 +1,7 @@
 //! What a service container runs: its image and its environment variables.
 
 use crate::{
-    HealthCheck, RegistryImageDescriptor, ServiceContainer, ServiceEngine, ServiceSpec,
+    HealthCheck, PluginName, RegistryImageDescriptor, ServiceContainer, ServiceSpec,
     SERVICE_FOLDERS_FEATURE,
 };
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
@@ -24,8 +24,6 @@ pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
 pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 /// A host with this feature passes a service's own environment variables.
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
-/// A host with this feature runs the server of a PostgreSQL database.
-pub const POSTGRESQL_FEATURE: &str = "postgresql";
 /// A host with this feature gives a service internet access when it asks.
 pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
 /// A host reports this only while it has a checked internet connection ready
@@ -48,10 +46,10 @@ pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
 /// The first control node serves its own and never reports it, so that no two
 /// processes serve one volume.
 pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
-/// The features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 10] = [
+/// The features this version's host executor carries out in full. It adds the
+/// name of every plugin whose server it can run.
+pub const SERVICE_FEATURES: [&str; 9] = [
     EXECUTOR_CONTROL_CHANGE_FEATURE,
-    POSTGRESQL_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_FOLDERS_FEATURE,
     SERVICE_HTTP_CHECK_FEATURE,
@@ -357,7 +355,7 @@ impl ServiceSpec {
 
     /// The features a host must have to carry this service out as written.
     /// An earlier host refuses or silently drops what they stand for.
-    pub fn required_features(&self) -> BTreeSet<&'static str> {
+    pub fn required_features(&self) -> BTreeSet<&str> {
         self.containers
             .iter()
             .flat_map(|container| {
@@ -385,9 +383,7 @@ impl ServiceSpec {
                 ]
             })
             .flatten()
-            .chain(self.engine.map(|engine| match engine {
-                ServiceEngine::Postgresql => POSTGRESQL_FEATURE,
-            }))
+            .chain(self.engine.as_ref().map(PluginName::as_str))
             .chain(self.internet_access.then_some(SERVICE_INTERNET_FEATURE))
             .collect()
     }

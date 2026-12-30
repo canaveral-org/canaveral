@@ -11,6 +11,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(feature = "testing")]
+mod stack_fixture;
+
 pub const DEFAULT_PAGE_SIZE: u16 = 50;
 pub const MAX_PAGE_SIZE: u16 = 200;
 pub const PHASE_ZERO_CHANGE_RETENTION: usize = 4096;
@@ -237,6 +240,18 @@ pub enum QueryKind {
     },
     /// The earlier settings that a service can go back to.
     ServiceVersions(Object),
+    ActiveStackReleases {
+        after: Option<Uuid>,
+    },
+    StackReleases {
+        project: ProjectScope,
+        name: String,
+    },
+    StackReleasePreview {
+        project: ProjectScope,
+        name: String,
+        action: Box<crate::StackReleaseAction>,
+    },
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
     List {
@@ -344,6 +359,16 @@ pub enum QueryKind {
     PlanEphemeralAdmission,
     /// The next request to admit among the nodes that made these offers.
     PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// The paused request that can start again under the current offers.
+    PlanOfferedResume(Vec<crate::EphemeralOffer>),
+    PlanPriorityPreemption(Vec<crate::EphemeralOffer>),
+    PlanPermanentPriorityPreemption {
+        object: Object,
+        replica: u16,
+        generation: Version,
+        time: crate::PlacementTime,
+        observed_at: Timestamp,
+    },
     /// What this project can ask for among the nodes that made these offers.
     EphemeralChoices {
         project: crate::ProjectScope,
@@ -533,6 +558,12 @@ pub enum View {
     SharedWebListeners(crate::SharedWebListeners),
     ServiceArchitectures(std::collections::BTreeSet<String>),
     ServiceVersions(Box<crate::ServiceVersions>),
+    StackReleases(Box<Vec<crate::StackRelease>>),
+    StackReleasePreview(Box<crate::Applied>),
+    ActiveStackReleases {
+        items: Vec<crate::StackReleaseCursor>,
+        next_after: Option<Uuid>,
+    },
     ServicePlacement {
         images_pinned: bool,
         registry_allowed: bool,
@@ -633,6 +664,8 @@ pub enum View {
     EphemeralQueue(crate::EphemeralQueueSummary),
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
+    EphemeralResume(Option<EphemeralExpiryTarget>),
+    PriorityPreemption(bool),
     EphemeralExpiry(EphemeralExpiryPage),
     EphemeralChoices(Vec<crate::EphemeralChoice>),
     NodeEphemerals {

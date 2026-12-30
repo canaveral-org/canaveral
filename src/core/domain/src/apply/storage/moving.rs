@@ -201,7 +201,7 @@ fn obstacle(
     };
     let cluster = &target.cluster;
     if cluster.roles.control
-        || target.inventory.platform != HostPlatform::Linux
+        || !target.provides(Ability::Assignments)
         || !cluster.roles.host.contains(&HostRole::Volume)
         || !cluster.roles.host.contains(&HostRole::Container)
         || cluster.tenancy
