@@ -532,7 +532,17 @@ impl ProjectLogs {
                 kit::spoken(
                     "latest-project-log-notice",
                     note.to_owned(),
-                    div().whitespace_normal().child(note.to_owned()),
+                    // The log has the whole notice. In a short window its
+                    // newest one keeps to one line, for the lines above it.
+                    div()
+                        .map(|text| {
+                            if compact {
+                                text.truncate()
+                            } else {
+                                text.whitespace_normal()
+                            }
+                        })
+                        .child(note.to_owned()),
                 )
             }))
             .into_any_element()

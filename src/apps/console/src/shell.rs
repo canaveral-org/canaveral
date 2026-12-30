@@ -821,7 +821,13 @@ impl Shell {
                 },
                 (!compact_heading).then(|| self.tabs(window, cx)).flatten(),
                 in_project,
-                compact_heading,
+                if compact_heading {
+                    bars::HeadingSpace::Line
+                } else if small_height {
+                    bars::HeadingSpace::Low
+                } else {
+                    bars::HeadingSpace::Usual
+                },
                 detail,
             )
         });

@@ -605,18 +605,28 @@ pub fn detail_heading(
         )
 }
 
+/// How much height a page's heading takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeadingSpace {
+    Usual,
+    /// A low window, where the space above the name goes to what is below it.
+    Low,
+    /// One small line, for a page that needs every other line of a low window.
+    Line,
+}
+
 pub(crate) fn screen_heading(
     name: String,
     place: Vec<AnyElement>,
     actions: (Option<AnyElement>, Option<MainAction>),
     tabs: Option<AnyElement>,
     in_project: bool,
-    compact: bool,
+    space: HeadingSpace,
     detail: Option<AnyElement>,
 ) -> impl IntoElement {
     let title = if let Some(detail) = detail {
         detail
-    } else if compact {
+    } else if space == HeadingSpace::Line {
         div()
             .id("screen-title")
             .test_support()
@@ -637,7 +647,11 @@ pub(crate) fn screen_heading(
         .flex_col()
         .gap(measure::SM)
         .px(screen_gutter(in_project))
-        .pt(if compact { measure::XS } else { measure::LG })
+        .pt(match space {
+            HeadingSpace::Usual => measure::LG,
+            HeadingSpace::Low => measure::SM,
+            HeadingSpace::Line => measure::XS,
+        })
         .child(title)
         .children(tabs)
 }
