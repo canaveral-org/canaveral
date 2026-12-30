@@ -1212,23 +1212,25 @@ fn an_in_place_replacement_waits_for_the_other_copies_to_stay_healthy() {
 #[ignore = "extended local rollout matrix"]
 fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    const SEQUENCES: usize = 5_000;
     let failed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for worker in 0..3 {
             let failed = &failed;
             scope.spawn(move || {
-                for seed in (worker..5_000).step_by(3) {
-                    if failed.load(Ordering::Relaxed) >= 8 {
-                        return;
-                    }
-                    if std::panic::catch_unwind(|| shuffled_rollout(seed)).is_err() {
+                for seed in (worker..SEQUENCES).step_by(3) {
+                    if std::panic::catch_unwind(|| shuffled_rollout(seed as u64)).is_err() {
                         failed.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             });
         }
     });
-    assert_eq!(failed.into_inner(), 0, "shuffled sequences failed");
+    assert_eq!(
+        failed.into_inner(),
+        0,
+        "failures across {SEQUENCES} sequences"
+    );
 }
 
 #[derive(Clone, Copy, Debug)]
