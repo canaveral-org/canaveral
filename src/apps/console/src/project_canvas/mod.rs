@@ -13,7 +13,7 @@ mod attach;
 mod changes;
 mod details;
 pub mod layout;
-mod links;
+pub(crate) mod links;
 pub mod map;
 pub mod outline;
 mod places;
@@ -22,6 +22,7 @@ pub mod provider;
 pub(crate) mod removals;
 pub mod screen;
 pub(crate) mod service_edits;
+mod service_links;
 pub(crate) mod text;
 
 #[cfg(test)]

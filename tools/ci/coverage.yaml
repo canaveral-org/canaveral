@@ -21069,6 +21069,7 @@ coverage:
       - job: core/console
         tests:
           - project_canvas::installed::a_secret_can_be_saved_replaced_and_deleted_from_the_canvas
+          - project_canvas::permissions::the_daemon_checks_canvas_operations_for_a_member_and_an_admin
           - project_canvas::installed::the_canvas_follows_volume_records_and_explains_the_missing_machine
           - project_canvas::changing::a_line_can_start_at_the_service_too
           - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
@@ -21115,7 +21116,7 @@ coverage:
           - project_canvas::databases::only_blocks_with_a_project_arrangement_can_be_new
           - project_canvas::databases::a_failed_database_read_keeps_the_blocks_and_protects_volumes
           - project_canvas::databases::databases_stay_on_the_canvas_when_the_connection_is_lost
-          - project_canvas::databases::disconnecting_a_database_keeps_its_details_open
+          - project_canvas::databases::disconnecting_in_storage_applies_at_once_and_keeps_its_details_open
           - project_canvas::returning_to_the_project_keeps_the_selection_while_access_is_checked
           - project_canvas::app_and_service_changes_wait_for_project_access
           - service_panel::the_head_keeps_its_buttons_in_place_and_its_words_whole_at_large_text
@@ -21128,6 +21129,10 @@ coverage:
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
           - project_canvas::a_public_address_waits_for_deploy_with_its_chosen_port
+          - project_canvas::databases::deleting_a_database_waits_for_the_confirmed_disconnection
+          - project_canvas::databases::a_concurrent_database_change_needs_a_choice_before_deletion
+          - project_canvas::service_links::a_service_line_deploys_a_named_address_setting_and_keeps_other_variables
+          - canaveral_console::project_canvas::service_links::tests::only_a_named_project_address_is_kept_as_a_local_link_draft
           - project_canvas::a_selected_volume_says_how_full_it_is_and_grows
           - project_canvas::a_selected_volume_gets_another_name
           - project_canvas::a_volume_is_removed_only_while_nothing_uses_it
@@ -21170,18 +21175,23 @@ coverage:
           - project_canvas::adding::canvas_blocks_controls_and_changes_share_the_window_grid
           - project_canvas::adding::the_canvas_fills_a_short_window_at_the_largest_text_size
           - project_canvas::adding::another_service_does_not_move_a_held_block
+          - project_canvas::adding::a_growing_block_does_not_move_the_block_held_below_it
+          - project_canvas::databases::the_canvas_draws_known_blocks_while_waiting_for_databases
           - project_canvas::overlapping_saved_places_make_room_for_growing_blocks_without_a_write
           - project_canvas::the_keyboard_and_volume_row_choose_parts_of_a_service
           - project_canvas::find_uses_the_project_parts_the_canvas_already_read
           - canaveral_console::canvas::paint::tests::project_blocks_paint_text_and_marks_on_the_same_grid
           - canaveral_console::canvas::paint::tests::a_block_crossing_the_free_area_edge_is_painted_whole
           - canaveral_console::canvas::paint::tests::a_chosen_changed_block_has_an_ink_edge_and_can_show_keyboard_focus
+          - canaveral_console::canvas::paint::tests::the_second_line_of_a_long_block_state_ends_inside_the_card
           - project_canvas::adding::thirty_blocks_fit_around_canvas_controls
           - project_canvas::adding::a_hundred_blocks_fit_around_canvas_controls
+          - project_canvas::adding::sixty_blocks_fit_around_canvas_controls
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas
           - project_canvas::adding::the_coming_block_can_be_moved_before_its_service_is_made
           - project_canvas::adding::the_place_of_a_made_service_is_saved_with_the_others
           - project_canvas::adding::a_planned_service_waits_with_the_other_changes
+          - project_canvas::adding::deploy_waits_for_a_planned_service_before_binding_its_database
           - project_canvas::adding::a_safe_new_service_draft_is_restored_after_leaving_the_project
           - project_canvas::adding::a_planned_service_is_changed_and_taken_back
           - project_canvas::adding::a_lost_answer_never_makes_a_planned_service_twice

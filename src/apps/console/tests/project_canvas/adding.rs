@@ -3,7 +3,7 @@
 
 use std::thread;
 
-use canaveral_console::screens::new_service::NewServiceScreen;
+use canaveral_console::{canvas::DisplayNode, screens::new_service::NewServiceScreen};
 use canaveral_sdk::testing::FakeRequest;
 use gpui_kit::{
     point, px, size, InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -40,7 +40,8 @@ fn name_image(
 }
 
 /// Clicks a control, and does not wait for what is asked of the API.
-fn tap(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+fn tap(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click(id, cx);
@@ -155,6 +156,11 @@ async fn thirty_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn sixty_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
+    canvas_grid(cx, 60).await;
+}
+
+#[gpui_kit::test]
 async fn a_hundred_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
     canvas_grid(cx, 100).await;
 }
@@ -266,7 +272,21 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
 
                     let fitted = view.read(cx);
                     let chosen = fitted.selection().next();
-                    if let Some(block) = fitted.block_bounds(chosen.unwrap_or(BlockId(0))) {
+                    let draft = || {
+                        fitted
+                            .canvas()
+                            .display_nodes(Zoom::Normal)
+                            .find_map(|block| match block {
+                                DisplayNode::Block {
+                                    id,
+                                    view: BlockView::Known(visual),
+                                    ..
+                                } if visual.draft => Some(id),
+                                _ => None,
+                            })
+                    };
+                    let held = chosen.or_else(|| waiting.then(draft).flatten());
+                    if let Some(block) = fitted.block_bounds(held.unwrap_or(BlockId(0))) {
                         assert!(
                             block.left() >= tools.right() - px(0.5),
                             "{context:?}: {block:?}"
@@ -319,6 +339,44 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                 .unwrap();
                 let after = visible_positions(cx, &screen);
                 assert_eq!(&after[..count], &saved, "{context:?}");
+                if count <= 60 {
+                    cx.update_window(window, |_, window, cx| {
+                        let view = screen.read(cx).view().unwrap().clone();
+                        view.update(cx, |view, cx| view.fit(cx));
+                        window.render_frame(cx);
+                        let canvas = window.find("canvas").bounds();
+                        let actions = window.find("canvas-actions").bounds();
+                        let tools = window.find("canvas-tools").bounds();
+                        let changes = window.try_find("canvas-changes").map(|bar| bar.bounds());
+                        let map = window.try_find("overview").map(|map| map.bounds());
+                        let view = view.read(cx);
+                        let blocks = view.canvas().display_nodes(Zoom::Normal);
+                        for item in blocks {
+                            let DisplayNode::Block { id, .. } = item else {
+                                continue;
+                            };
+                            let card = view.block_bounds(id).unwrap();
+                            assert!(
+                                canvas.contains(&card.origin)
+                                    && canvas.contains(&card.bottom_right()),
+                                "{context:?}, {id:?}: {card:?} in {canvas:?}"
+                            );
+                            for control in [Some(actions), Some(tools), changes, map]
+                                .into_iter()
+                                .flatten()
+                            {
+                                assert!(
+                                    card.right() <= control.left()
+                                        || control.right() <= card.left()
+                                        || card.bottom() <= control.top()
+                                        || control.bottom() <= card.top(),
+                                    "{context:?}, {id:?}: {card:?} crosses {control:?}"
+                                );
+                            }
+                        }
+                    })
+                    .unwrap();
+                }
             }
             if count == 5 && waiting && !beside {
                 for (width, second_row) in [(660., false), (580., true)] {
@@ -405,9 +463,26 @@ async fn the_canvas_fills_a_short_window_at_the_largest_text_size(cx: &mut TestA
             .block_bounds(BlockId(0))
             .unwrap();
         let actions = window.find("canvas-actions").bounds();
+        let account = window.find("initials").bounds();
         assert!(
             first.top() >= actions.bottom() || first.right() <= actions.left(),
             "{first:?} {actions:?}"
+        );
+        for id in [
+            "Project canvas",
+            "Project charts",
+            "Project logs",
+            "Project settings",
+        ] {
+            let button = window.find(id).bounds();
+            let icon = window.within(id).find("navigation-icon").bounds();
+            assert_eq!(icon.center(), button.center(), "{id}");
+            assert_eq!(icon.center().x, account.center().x);
+        }
+        let settings = window.find("Project settings").bounds();
+        assert!(
+            settings.bottom() + px(8.) <= account.top(),
+            "{settings:?} {account:?}"
         );
     })
     .unwrap();
@@ -415,8 +490,30 @@ async fn the_canvas_fills_a_short_window_at_the_largest_text_size(cx: &mut TestA
 
 #[gpui_kit::test]
 async fn another_service_does_not_move_a_held_block(cx: &mut TestAppContext) {
-    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    check_held_block(cx, shop, |shop| {
+        shop.service("aaa", 1);
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn a_growing_block_does_not_move_the_block_held_below_it(cx: &mut TestAppContext) {
     let mut shop = Shop::new(3);
+    shop.service("upstairs", 1);
+    shop.places = vec![
+        json!({ "kind": "service", "id": shop.services[0]["id"], "x": 160, "y": 144 }),
+        json!({ "kind": "service", "id": shop.services[1]["id"], "x": 160, "y": 128 }),
+    ];
+    check_held_block(cx, shop, |shop| {
+        let volume = shop.free_volume();
+        shop.attach(1, json!([{ "id": volume, "destination": "/first" }]));
+    })
+    .await;
+}
+
+async fn check_held_block(cx: &mut TestAppContext, mut shop: Shop, change: impl FnOnce(&mut Shop)) {
+    let fixture = Fixture::signed_in();
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     shop.answer_panel(&fixture, 0);
     choose(cx, window, &screen, web());
@@ -431,7 +528,7 @@ async fn another_service_does_not_move_a_held_block(cx: &mut TestAppContext) {
         .unwrap()
     };
     let start = position(cx);
-    let held = start + point(px(48.), px(16.));
+    let held = start + point(px(240.), px(16.));
     cx.update_window(window, |_, window, cx| {
         window.dispatch_event(
             MouseDownEvent {
@@ -457,11 +554,27 @@ async fn another_service_does_not_move_a_held_block(cx: &mut TestAppContext) {
     .unwrap();
     let before = position(cx);
     assert!(f32::from(before.x - start.x) > 16.);
-    shop.service("aaa", 1);
+    change(&mut shop);
     shop.answer(&fixture);
     reload(cx, &screen);
     assert_eq!(position(cx), before);
     assert!(saves(&fixture).is_empty());
+    if let Some(upper) = shop
+        .services
+        .iter()
+        .find(|it| it["spec"]["name"] == "upstairs")
+    {
+        assert_eq!(
+            cx.update(|cx| {
+                let view = screen.read(cx).view().unwrap().read(cx);
+                let id = view.selection().next().unwrap();
+                view.canvas().block_position(id).unwrap().y
+            }),
+            272.,
+            "The volume grew the upstairs block {} by 32 on the grid",
+            upper["id"]
+        );
+    }
     cx.update_window(window, |_, window, cx| {
         window.dispatch_event(
             MouseUpEvent {
@@ -634,6 +747,101 @@ async fn a_planned_service_waits_with_the_other_changes(cx: &mut TestAppContext)
     click(cx, window, "take-back");
     assert!(!spoken(cx, window).contains("not applied yet."));
     assert_eq!(positions(cx, &screen), shown, "only the one that is made");
+}
+
+#[gpui_kit::test]
+async fn deploy_waits_for_a_planned_service_before_binding_its_database(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    shop.routes.clear();
+    let services = FakeResponse::new(200, json!({ "items": shop.services, "nextCursor": null }));
+    fixture
+        .api
+        .reply_by("listServices", move |_| services.clone());
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    plan(cx, &fixture, window, &screen, "ledger");
+    add(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        let id = view
+            .read(cx)
+            .canvas()
+            .display_nodes(Zoom::Normal)
+            .find_map(|block| match block {
+                DisplayNode::Block {
+                    id,
+                    view: BlockView::Known(visual),
+                    ..
+                } if visual.label == "ledger" => Some(id),
+                _ => None,
+            })
+            .expect("ledger is on the canvas");
+        view.update(cx, |view, cx| view.select(Some(id), cx));
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    press(cx, window, &["c"]);
+    let start = spoken(cx, window);
+    assert!(start.contains("Drawing a line from connects to"), "{start}");
+    press(cx, window, &["right"]);
+    for _ in 0..2 {
+        if spoken(cx, window).contains("cache, connected to") {
+            break;
+        }
+        press(cx, window, &["right"]);
+    }
+    let target = spoken(cx, window);
+    assert!(target.contains("cache, connected to"), "{target}");
+    press(cx, window, &["enter"]);
+    assert!(spoken(cx, window).contains("2 changes are not applied yet."));
+
+    let create = fixture.api.reply_later("createService");
+    let bind = fixture.api.reply_later("bindDatabase");
+    apply(cx, window);
+    let request = asked(&fixture, 1).remove(0);
+    let service = request.path.rsplit('/').next().unwrap();
+    assert!(volume_changes(&fixture, "bindDatabase").is_empty());
+
+    // A change staged while this Deploy is waiting still needs its own Deploy.
+    let orders = parsed(common::ORDERS);
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(Thing::Database(orders), cx)));
+    tap(cx, window, format!("disconnect-{orders}"));
+    tap(cx, window, "submit");
+    tap(cx, window, "review");
+    let review = spoken(cx, window);
+    assert!(review.contains("Disconnects from orders."), "{review}");
+    tap(cx, window, "not-yet");
+    assert!(volume_changes(&fixture, "bindDatabase").is_empty());
+
+    let created = shop.take_in(&request);
+    let services = shop.services.clone();
+    fixture.api.reply_by("getService", move |read| {
+        let service = services
+            .iter()
+            .find(|it| read.path.ends_with(it["id"].as_str().unwrap()));
+        service.map_or_else(
+            || FakeResponse::problem(404, "not_found"),
+            |it| FakeResponse::new(200, it.clone()),
+        )
+    });
+    shop.answer_lists(&fixture);
+    fixture.answer_no_choice();
+    create.send(FakeResponse::new(201, created));
+    wait_for_operation(cx, &fixture, "bindDatabase");
+    let requests = volume_changes(&fixture, "bindDatabase");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].path.ends_with(common::CACHE));
+    assert_eq!(requests[0].body["serviceId"], service);
+
+    let cache = &mut shop.databases[1];
+    cache["serviceId"] = json!(service);
+    cache["version"] = json!(cache["version"].as_u64().unwrap() + 1);
+    let bound = cache.clone();
+    shop.answer(&fixture);
+    bind.send(FakeResponse::new(200, bound));
+    settle(cx);
+    assert_eq!(volume_changes(&fixture, "bindDatabase").len(), 1);
+    assert!(spoken(cx, window).contains("1 change is not applied yet."));
 }
 
 #[gpui_kit::test]

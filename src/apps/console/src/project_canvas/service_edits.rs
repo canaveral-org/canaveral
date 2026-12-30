@@ -3,10 +3,13 @@
 use canaveral_sdk::types::Id;
 use serde_json::{json, Value};
 
+use super::service_links::LinkSetting;
+
 #[derive(Clone)]
 pub(crate) struct ServiceEdit {
     pub place: (Id, Id, Id),
-    pub fields: Vec<Field>,
+    fields: Vec<Field>,
+    pub(super) link: Option<LinkSetting>,
 }
 
 #[derive(Clone)]
@@ -20,22 +23,72 @@ impl ServiceEdit {
     pub(crate) fn new(place: (Id, Id, Id), before: &Value, spec: &Value) -> Self {
         let mut fields = Vec::new();
         difference("", Some(before), Some(spec), &mut fields);
-        Self { place, fields }
+        Self {
+            place,
+            fields,
+            link: None,
+        }
+    }
+
+    pub(super) fn link(place: (Id, Id, Id), link: LinkSetting) -> Self {
+        Self {
+            place,
+            fields: Vec::new(),
+            link: Some(link),
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.link.is_none()
+    }
+
+    pub(super) fn changes_workload(&self) -> bool {
+        self.link.is_some()
+            || self
+                .fields
+                .iter()
+                .any(|field| field.path.starts_with("/workload/"))
+    }
+
+    pub(super) fn changes_stopped(&self) -> Option<bool> {
+        self.fields
+            .iter()
+            .find(|field| field.path == "/workload/config/stopped")
+            .map(|field| {
+                field
+                    .value
+                    .as_ref()
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            })
     }
 
     pub(super) fn same(&self, spec: &Value) -> bool {
-        self.fields
-            .iter()
-            .all(|field| field.matches(spec, &field.value))
+        self.link.as_ref().map_or_else(
+            || {
+                self.fields
+                    .iter()
+                    .all(|field| field.matches(spec, &field.value))
+            },
+            |link| link.same(spec),
+        )
     }
 
     pub(super) fn conflicts(&self, spec: &Value) -> bool {
-        self.fields
-            .iter()
-            .any(|field| !field.matches(spec, &field.before) && !field.matches(spec, &field.value))
+        self.link.as_ref().map_or_else(
+            || {
+                self.fields.iter().any(|field| {
+                    !field.matches(spec, &field.before) && !field.matches(spec, &field.value)
+                })
+            },
+            |link| link.conflicts(spec),
+        )
     }
 
     pub(super) fn review_conflict(&self, spec: &Value) -> Option<String> {
+        if let Some(link) = &self.link {
+            return Some(super::text::address_setting_changed(&link.variable));
+        }
         let mut notes = Vec::new();
         for field in &self.fields {
             if field.matches(spec, &field.before) || field.matches(spec, &field.value) {
@@ -67,12 +120,18 @@ impl ServiceEdit {
     }
 
     pub(super) fn keep_mine(&mut self, spec: &Value) {
+        if let Some(link) = &mut self.link {
+            link.keep_mine(spec);
+        }
         for field in &mut self.fields {
             field.before = spec.pointer(&field.path).cloned();
         }
     }
 
     pub(super) fn apply(&self, spec: &mut Value) -> Option<()> {
+        if let Some(link) = &self.link {
+            return link.apply(spec);
+        }
         for field in &self.fields {
             let (parent, name) = field.path.rsplit_once('/')?;
             let parent = spec.pointer_mut(parent)?;
@@ -100,6 +159,17 @@ impl ServiceEdit {
     /// Only typed numbers and switches may stay in the local draft file.
     /// Text fields can hold credentials, including values named as variables.
     pub(super) fn written(&self) -> Option<String> {
+        let (organisation, project, service) = self.place;
+        if let Some(link) = &self.link {
+            let link = link.write()?;
+            return Some(format!(
+                "service-edit {}\n",
+                json!({
+                    "organisation": organisation, "project": project, "service": service,
+                    "link": link,
+                })
+            ));
+        }
         let fields: Vec<_> = self
             .fields
             .iter()
@@ -109,7 +179,6 @@ impl ServiceEdit {
             )
             .collect();
         (!fields.is_empty()).then(|| {
-            let (organisation, project, service) = self.place;
             format!(
                 "service-edit {}\n",
                 json!({
@@ -124,6 +193,9 @@ impl ServiceEdit {
         let value: Value = serde_json::from_str(line.strip_prefix("service-edit ")?).ok()?;
         let id = |key| value.get(key)?.as_str()?.parse().ok();
         let place = (id("organisation")?, id("project")?, id("service")?);
+        if let Some(link) = value.get("link").and_then(LinkSetting::read) {
+            return Some(Self::link(place, link));
+        }
         let fields: Vec<_> = value
             .get("fields")?
             .as_array()?
@@ -140,11 +212,34 @@ impl ServiceEdit {
                 field.safe_to_keep().then_some(field)
             })
             .collect();
-        (!fields.is_empty()).then_some(Self { place, fields })
+        (!fields.is_empty()).then_some(Self {
+            place,
+            fields,
+            link: None,
+        })
     }
 
     /// Later forms decide a field again without editing the other waiting fields.
     pub(super) fn supersede(&self, before: &mut Self) {
+        if self
+            .link
+            .as_ref()
+            .zip(before.link.as_ref())
+            .is_some_and(|(new, old)| new.same_setting(old))
+        {
+            before.link = None;
+        }
+        if self
+            .link
+            .as_ref()
+            .zip(before.link.as_ref())
+            .is_some_and(|(new, old)| {
+                (new.container.as_str(), new.variable.as_str())
+                    == (old.container.as_str(), old.variable.as_str())
+            })
+        {
+            before.link = None;
+        }
         before
             .fields
             .retain(|earlier| !self.fields.iter().any(|later| later.path == earlier.path));

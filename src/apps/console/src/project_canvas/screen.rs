@@ -927,6 +927,10 @@ impl ProjectCanvas {
         }
         let map = self.map(cx);
         let shows = map.clone();
+        let bases_known = self
+            .databases
+            .as_ref()
+            .is_none_or(|(databases, _)| !matches!(databases.read(cx).state(), LiveState::Loading));
 
         if let Some(drawn) = &mut self.drawn {
             drawn.blocks.set_stale_reason(unavailable);
@@ -943,7 +947,9 @@ impl ProjectCanvas {
             let shown = drawn.view.update(cx, |view, cx| {
                 view.update(cx, |canvas| {
                     blocks.show(map, &places, canvas)?;
-                    blocks.keep_layout(canvas);
+                    if bases_known {
+                        blocks.keep_layout(canvas);
+                    }
                     Ok::<_, crate::canvas::Refusal>(())
                 })
             });
@@ -965,7 +971,7 @@ impl ProjectCanvas {
             let view = cx.new(|cx| {
                 let mut view = CanvasView::new(canvas, window, cx);
                 view.report_clicks = true;
-                view.resolve_vertical_overlaps = true;
+                view.reflows_vertical_overlaps = true;
                 view.start_inset(kit::measure::CANVAS_START, kit::measure::CANVAS_START);
                 view
             });
@@ -2028,12 +2034,8 @@ impl Render for ProjectCanvas {
                     .child(padded(self.access(cx))),
             );
         }
-        let initial_databases_pending = self.drawn.is_none()
-            && self.databases.as_ref().is_some_and(|(databases, _)| {
-                matches!(databases.read(cx).state(), LiveState::Loading)
-            });
         let (known, since) = match &self.known {
-            Some((things, since)) if self.asked && !initial_databases_pending => (things, *since),
+            Some((things, since)) if self.asked => (things, *since),
             _ => {
                 let state = match self.things.read(cx).state() {
                     LiveState::Failed(wording) => LiveState::<()>::Failed(wording.clone()),

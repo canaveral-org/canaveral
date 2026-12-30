@@ -291,6 +291,11 @@ pub trait Provider {
         None
     }
 
+    /// Whether this port can join another port on the same block.
+    fn connects_to_itself(&self, _: &Port) -> bool {
+        true
+    }
+
     /// Whether a gesture can start here. Some ports only accept a line drawn
     /// from its owner at the other end.
     fn starts_connection(&self, block: BlockId, port: &Port) -> Option<Result<(), Refusal>> {

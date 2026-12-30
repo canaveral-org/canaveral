@@ -99,6 +99,46 @@ pub(super) fn record(sample: Painted) {
 }
 
 #[gpui_kit::test]
+async fn the_second_line_of_a_long_block_state_ends_inside_the_card(cx: &mut TestAppContext) {
+    let thing = Thing::Service(Id::from_u128(1));
+    let mut block = BlockVisual {
+        label: "web".into(),
+        state: Some(BlockState {
+            text: "Port metrics unavailable".into(),
+            tone: Tone::Danger,
+        }),
+        ..BlockVisual::default()
+    };
+    block.decorate().part_state = Some((
+        "Checkout".into(),
+        "a-long-service-name-for-checkout has no port metrics on the expected port".into(),
+    ));
+    let mut map = ProjectMap::default();
+    map.blocks.insert(thing, block);
+    cx.update(kit::init);
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    blocks.show(map, &BTreeMap::new(), &mut canvas).unwrap();
+    let id = blocks.block(thing).unwrap();
+    let window = cx.add_window(|window, cx| CanvasView::new(canvas, window, cx));
+    let view = window.root(cx).unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        PAINT.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+        window.render_frame(cx);
+        let trace = PAINT.with(|trace| trace.borrow_mut().take().unwrap());
+        let node = view.read(cx).scene.node_for(id).unwrap();
+        let text = node.texts.get().unwrap().state.as_ref().unwrap();
+        let rest = text.rest.as_ref().unwrap();
+        let room = px(WIDTH - BESIDE_ICON - MARGIN);
+        assert!(text.line.width() <= room && rest.width() <= room);
+        assert!(rest.text.ends_with('…'), "{}", rest.text);
+        assert!(trace.iter().any(|sample| {
+            matches!(sample, Painted::Text(text, _, _) if text == rest.text.as_ref())
+        }));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn project_blocks_paint_text_and_marks_on_the_same_grid(cx: &mut TestAppContext) {
     let id = |number| {
         format!("00000000-0000-4000-8000-{number:012}")

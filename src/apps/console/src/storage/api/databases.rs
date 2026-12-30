@@ -51,6 +51,18 @@ pub fn bind_database(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
+    use crate::{
+        project_canvas::links::BindingEdit, screens::change_dialog::collect_canvas_binding,
+    };
+
+    let edit = BindingEdit {
+        place: (organisation, project, database),
+        version,
+        service,
+    };
+    if collect_canvas_binding(edit, cx) {
+        return Err(crate::model::errors::NOTHING_CHANGED);
+    }
     let call = client(cx)?.bind_database(
         organisation,
         project,

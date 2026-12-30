@@ -1015,6 +1015,13 @@ impl Canvas {
         let from = self.port(start)?;
         let to = self.port(end)?;
         matching(from.port, to.port)?;
+        if start.block == end.block
+            && !from
+                .block
+                .call(|| from.provider.connects_to_itself(from.port))?
+        {
+            return Err(Refusal::new("This line needs two different blocks."));
+        }
         self.connection_rule(start, &from, to.port, Action::ConnectFrom, except)?;
         self.connection_rule(end, &to, from.port, Action::ConnectTo, except)?;
         self.vacant(start, end, except)?;

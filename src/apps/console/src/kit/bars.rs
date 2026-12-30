@@ -7,6 +7,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::{
     anchored,
     base::{A11yDisabledExt as _, ObservedElement},
+    canvas,
     component::{
         button::{Button, ButtonVariants as _},
         ActiveTheme as _, Disableable as _, StyledExt as _,
@@ -14,7 +15,7 @@ use gpui_kit::{
     deferred, div, point,
     prelude::FluentBuilder as _,
     px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _, Pixels,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _, PathBuilder, Pixels,
     Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
 };
@@ -725,6 +726,7 @@ pub(crate) fn side_bar(
     let stop = stop(&places, window);
     let walk = walk(&places, Orientation::Vertical);
     let chosen = hsla(palette(cx).selected);
+    let short_project_rail = narrow && cluster.is_none() && super::is_low(window, cx);
     let split = (!narrow && cluster.is_some()).then(|| {
         places
             .iter()
@@ -754,6 +756,9 @@ pub(crate) fn side_bar(
         )
         .aria_selected(place.current)
         .w(size)
+        .when(short_project_rail, |button| {
+            button.h(measure::SHORT_RAIL_TARGET)
+        })
         .text_color(if place.current {
             cx.theme().foreground
         } else {
@@ -781,7 +786,7 @@ pub(crate) fn side_bar(
                 .size(measure::ICON)
                 .flex_none()
                 .child(symbol.icon().size(measure::ICON));
-            if narrow {
+            if narrow && !short_project_rail {
                 rail_center(icon, measure::ICON).into_any_element()
             } else {
                 icon.into_any_element()
@@ -839,8 +844,16 @@ pub(crate) fn side_bar(
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(INSET)
-                    .pt(if narrow { measure::LG } else { measure::SM })
+                    .gap(if short_project_rail {
+                        measure::XS
+                    } else {
+                        INSET
+                    })
+                    .pt(if narrow && !short_project_rail {
+                        measure::LG
+                    } else {
+                        measure::SM
+                    })
                     .pb(INSET)
                     .children(places),
             ),
@@ -870,6 +883,7 @@ pub(crate) fn bar_edge(cx: &App) -> Div {
 /// The surround and the inset work surface use neighbouring palette levels.
 pub(crate) fn frame(content: AnyElement, inset_below: bool, cx: &App) -> impl IntoElement {
     let palette = palette(cx);
+    let surround = hsla(palette.chrome);
     div()
         .id("work-frame")
         .test_support()
@@ -884,6 +898,16 @@ pub(crate) fn frame(content: AnyElement, inset_below: bool, cx: &App) -> impl In
         .when(inset_below, |frame| frame.mb(INSET))
         .child(content)
         .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    frame_corners(bounds, surround, window);
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(
             div()
                 .absolute()
                 .inset_0()
@@ -891,6 +915,45 @@ pub(crate) fn frame(content: AnyElement, inset_below: bool, cx: &App) -> impl In
                 .border_1()
                 .border_color(hsla(palette.edge)),
         )
+}
+
+/// Overflow clips children to a rectangle. Paint the surround back into the
+/// four corners before drawing the rounded border.
+fn frame_corners(bounds: Bounds<Pixels>, surround: Hsla, window: &mut Window) {
+    let (left, top, right, bottom) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
+    let r = measure::FRAME_CORNER
+        .min(bounds.size.width / 2.)
+        .min(bounds.size.height / 2.);
+    if r <= measure::ORIGIN {
+        return;
+    }
+    let mut path = PathBuilder::fill();
+    for (corner, from, to) in [
+        (point(left, top), point(left + r, top), point(left, top + r)),
+        (
+            point(right, top),
+            point(right, top + r),
+            point(right - r, top),
+        ),
+        (
+            point(right, bottom),
+            point(right - r, bottom),
+            point(right, bottom - r),
+        ),
+        (
+            point(left, bottom),
+            point(left, bottom - r),
+            point(left + r, bottom),
+        ),
+    ] {
+        path.move_to(corner);
+        path.line_to(from);
+        path.arc_to(point(r, r), measure::ORIGIN, false, false, to);
+        path.close();
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, surround);
+    }
 }
 
 /// The bar over both the navigation and the work.

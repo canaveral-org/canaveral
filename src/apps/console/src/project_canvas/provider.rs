@@ -29,6 +29,7 @@ use crate::model::look::Kind;
 const TRAFFIC: PortType = PortType("traffic");
 /// Where a service or a virtual machine keeps its data.
 const STORAGE: PortType = PortType("storage");
+const SERVICE_ADDRESS: PortType = PortType("service address");
 
 /// A password or a key that a service reads.
 const SECRETS: PortType = PortType("secret");
@@ -50,6 +51,8 @@ pub const COPY: &str = "copy";
 
 const SENDS: &str = "sends to";
 const RECEIVES: &str = "receives";
+const CALLS: &str = "calls";
+const CALLED_BY: &str = "called by";
 const KEEPS: &str = "keeps data in";
 const HOLDS: &str = "holds data of";
 const READS: &str = "reads";
@@ -65,6 +68,8 @@ static SERVICE_PORTS: &[Port] = &[
     port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
     port(READS, Side::Right, SECRETS, Direction::Output),
     port(USES_DB, Side::Right, DATABASES, Direction::Output),
+    port(CALLS, Side::Bottom, SERVICE_ADDRESS, Direction::Output),
+    port(CALLED_BY, Side::Top, SERVICE_ADDRESS, Direction::Input),
 ];
 static VM_PORTS: &[Port] = &[port(KEEPS, Side::Right, STORAGE, Direction::Output)];
 static VOLUME_PORTS: &[Port] = &[
@@ -151,8 +156,14 @@ impl Provider for Things {
         };
         let map = self.0.map.borrow();
         if map.planned.contains(&thing) {
-            // A planned block is changed in its form and can stand elsewhere.
-            return matches!(action, Action::Look | Action::Open | Action::Move);
+            return matches!(
+                action,
+                Action::Look
+                    | Action::Open
+                    | Action::Move
+                    | Action::ConnectFrom
+                    | Action::ConnectTo
+            );
         }
         match action {
             Action::Change => map.managed.contains_key(&thing),
@@ -230,6 +241,9 @@ impl Provider for Things {
     fn connection(&self, block: BlockId, port: &Port, _: PortType) -> Option<Result<(), Refusal>> {
         let thing = *self.0.things.borrow().get(&block)?;
         let map = self.0.map.borrow();
+        if map.planned.contains(&thing) && port.kind != DATABASES {
+            return Some(Err(Refusal::new(text::CREATE_SERVICES_FIRST)));
+        }
         Some(match port.kind {
             STORAGE => map
                 .joins
@@ -237,7 +251,8 @@ impl Provider for Things {
                 .as_ref()
                 .map(|_| ())
                 .map_err(Refusal::new),
-            DATABASES | TRAFFIC => map
+            SERVICE_ADDRESS if port.direction == Direction::Input => Ok(()),
+            DATABASES | TRAFFIC | SERVICE_ADDRESS => map
                 .fixed
                 .get(&thing)
                 .map_or(Ok(()), |why| Err(Refusal::new(why))),
@@ -247,10 +262,14 @@ impl Provider for Things {
     }
 
     fn starts_connection(&self, block: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
-        if port.kind == TRAFFIC && port.direction == Direction::Input {
+        if matches!(port.kind, TRAFFIC | SERVICE_ADDRESS) && port.direction == Direction::Input {
             return None;
         }
         self.connection(block, port, port.kind)
+    }
+
+    fn connects_to_itself(&self, port: &Port) -> bool {
+        port.kind != SERVICE_ADDRESS
     }
 
     /// The edit of the service makes it, and says what came of it.
@@ -539,6 +558,7 @@ impl ProjectBlocks {
             Thing::Volume(_) => (KEEPS, HOLDS),
             Thing::Database(_) => (USES_DB, USED_BY),
             Thing::Secret(_) => (READS, READ_BY),
+            Thing::Service(_) if matches!(line.from, Thing::Service(_)) => (CALLS, CALLED_BY),
             _ => (SENDS, RECEIVES),
         };
         let end = |thing: &Thing, port: &str| Endpoint {
@@ -550,7 +570,10 @@ impl ProjectBlocks {
 
     /// The line that is drawn here and is not real yet.
     fn waiting(&self, line: Line, canvas: &Canvas) -> Option<ConnectionId> {
-        if matches!(line.to, Thing::Database(_)) || matches!(line.from, Thing::Route(_)) {
+        if matches!(line.to, Thing::Database(_))
+            || matches!(line.from, Thing::Route(_))
+            || matches!((line.from, line.to), (Thing::Service(_), Thing::Service(_)))
+        {
             return self.binding_connection(line, canvas);
         }
         let ends = ends(line)?;
@@ -582,14 +605,42 @@ impl ProjectBlocks {
         matches!((from, to), (Thing::Route(_), Thing::Service(_))).then_some(Line { from, to })
     }
 
+    pub(super) fn service_line(&self, id: ConnectionId, canvas: &Canvas) -> Option<Line> {
+        let (_, connection) = canvas.visible_connections().find(|(line, _)| *line == id)?;
+        let from = self.thing(connection.start.block)?;
+        let to = self.thing(connection.end.block)?;
+        if !matches!((from, to), (Thing::Service(_), Thing::Service(_))) {
+            return None;
+        }
+        match connection.start.port.as_str() {
+            CALLS => Some(Line { from, to }),
+            CALLED_BY => Some(Line { from: to, to: from }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn removed_service_lines(&self, canvas: &Canvas) -> Vec<Line> {
+        self.lines
+            .keys()
+            .copied()
+            .filter(|line| matches!((line.from, line.to), (Thing::Service(_), Thing::Service(_))))
+            .filter(|&line| self.binding_removal(line, canvas).is_some())
+            .collect()
+    }
+
     fn binding_connection(&self, line: Line, canvas: &Canvas) -> Option<ConnectionId> {
         let from = self.block(line.from)?;
         let to = self.block(line.to)?;
         canvas.visible_connections().find_map(|(id, connection)| {
             let pair = (connection.start.block, connection.end.block);
-            (connection.state != ConnectionState::Real
-                && (pair == (from, to) || pair == (to, from)))
-                .then_some(id)
+            let pair_matches = match (line.from, line.to) {
+                (Thing::Service(_), Thing::Service(_)) => {
+                    let output_first = connection.start.port == CALLS;
+                    pair == if output_first { (from, to) } else { (to, from) }
+                }
+                _ => pair == (from, to) || pair == (to, from),
+            };
+            (connection.state != ConnectionState::Real && pair_matches).then_some(id)
         })
     }
 

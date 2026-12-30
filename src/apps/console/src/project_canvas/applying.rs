@@ -48,7 +48,7 @@ pub struct Waiting {
     service_edits: BTreeMap<u64, EditDraft>,
     next_edit: u64,
     pub(super) removals: BTreeMap<Thing, RemovalDraft>,
-    pub(super) deploy_removals: bool,
+    pub(super) deploy_removals: BTreeSet<Thing>,
     /// The edit of each service that was sent.
     sent: BTreeMap<Id, MutationId>,
     /// The version that an edit gave a service, until the project was read
@@ -135,7 +135,7 @@ impl ProjectCanvas {
         if let Some(manager) = map.managed.get(&Thing::Service(service)) {
             return Err(words::refused(&Refusal::new(words::changed_there(manager))));
         }
-        if edit.fields.is_empty() {
+        if edit.is_empty() {
             return Err(errors::SERVICE_NOT_CHANGED);
         }
         self.add_service_edit(edit);
@@ -149,7 +149,7 @@ impl ProjectCanvas {
             if earlier.edit.place == edit.place && !earlier.busy() {
                 edit.supersede(&mut earlier.edit);
             }
-            !earlier.edit.fields.is_empty()
+            !earlier.edit.is_empty()
         });
         let id = self.waiting.next_edit;
         self.waiting.next_edit += 1;
@@ -160,6 +160,105 @@ impl ProjectCanvas {
                 state: EditState::Draft,
             },
         );
+    }
+
+    pub(super) fn reconcile_service_links(
+        &mut self,
+        changed: Vec<ServiceEdit>,
+        cx: &mut Context<Self>,
+    ) {
+        let gone = self.blocks().map(|(blocks, view)| {
+            let canvas = view.read(cx).canvas();
+            self.waiting
+                .service_edits
+                .iter()
+                .filter_map(|(&id, draft)| {
+                    let link = draft.edit.link.as_ref()?;
+                    if !matches!(draft.state, EditState::Draft) {
+                        return None;
+                    }
+                    (!blocks.has_binding(link.line(draft.edit.place.2), link.removes, canvas))
+                        .then_some(id)
+                })
+                .collect::<Vec<_>>()
+        });
+        for id in gone.into_iter().flatten() {
+            self.waiting.service_edits.remove(&id);
+        }
+        for edit in changed {
+            let present = self.waiting.service_edits.values().any(|draft| {
+                draft.edit.place == edit.place
+                    && draft
+                        .edit
+                        .link
+                        .as_ref()
+                        .zip(edit.link.as_ref())
+                        .is_some_and(|(current, next)| {
+                            current.removes == next.removes && current.same_setting(next)
+                        })
+            });
+            if !present {
+                self.add_service_edit(edit);
+            }
+        }
+    }
+
+    fn draw_service_links(&self, map: &Map, cx: &mut Context<Self>) {
+        let Some((blocks, view)) = self.blocks() else {
+            return;
+        };
+        let current = view.read(cx).canvas();
+        let links: Vec<_> = self
+            .waiting
+            .service_edits
+            .values()
+            .filter_map(|draft| {
+                let link = draft.edit.link.as_ref()?;
+                let line = link.line(draft.edit.place.2);
+                (link.removes == map.lines.contains(&line)
+                    && !blocks.has_binding(line, link.removes, current))
+                .then_some((line, link.removes))
+            })
+            .collect();
+        if links.is_empty() {
+            return;
+        }
+        self.on_blocks(cx, |blocks, canvas| {
+            for (line, removes) in links {
+                let _ = blocks.stage_binding(line, removes, canvas);
+            }
+        });
+    }
+
+    fn take_back_settings(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self
+            .waiting
+            .service_edits
+            .get(&id)
+            .is_none_or(EditDraft::busy)
+        {
+            return;
+        }
+        let draft = self
+            .waiting
+            .service_edits
+            .remove(&id)
+            .expect("a waiting edit");
+        if let Some(link) = draft.edit.link {
+            let line = link.line(draft.edit.place.2);
+            let also_waiting = self.waiting.service_edits.values().any(|other| {
+                other.edit.link.as_ref().is_some_and(|other_link| {
+                    other_link.removes == link.removes
+                        && other_link.line(other.edit.place.2) == line
+                })
+            });
+            if !also_waiting {
+                self.on_blocks(cx, |blocks, canvas| {
+                    blocks.withdraw_binding(line, link.removes, canvas)
+                });
+            }
+        }
+        self.draw(cx);
     }
 
     fn follow_service_edits(&mut self) {
@@ -202,7 +301,10 @@ impl ProjectCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.stage_database_line(line, cx) || self.choose_address_port(line, window, cx) {
+        if self.stage_database_line(line, cx)
+            || self.choose_address_port(line, window, cx)
+            || self.choose_service_setting(line, window, cx)
+        {
             return;
         }
         let ends = self.on_blocks(cx, |blocks, canvas| blocks.drafted(line, canvas));
@@ -242,6 +344,7 @@ impl ProjectCanvas {
     /// Someone took a line away, or took a change back on the canvas.
     pub(super) fn redrawn(&mut self, cx: &mut Context<Self>) {
         self.database_lines_changed(cx);
+        self.service_links_changed(cx);
         let drawn = self.on_blocks(cx, |blocks, canvas| {
             (blocks.changed(canvas), blocks.removed(canvas))
         });
@@ -428,10 +531,9 @@ impl ProjectCanvas {
         for database in bindings {
             self.take_back_binding(database, cx);
         }
-        let before = self.waiting.service_edits.len();
-        self.waiting.service_edits.retain(|_, draft| draft.busy());
-        if self.waiting.service_edits.len() != before {
-            self.draw(cx);
+        let settings: Vec<_> = self.waiting.service_edits.keys().copied().collect();
+        for id in settings {
+            self.take_back_settings(id, cx);
         }
         let removals: Vec<_> = self.waiting.removals.keys().copied().collect();
         let addresses: Vec<_> = self.waiting.addresses.keys().copied().collect();
@@ -546,6 +648,7 @@ impl ProjectCanvas {
         self.follow_bindings(cx);
         self.follow_addresses(cx);
         self.follow_service_edits();
+        self.draw_service_links(map, cx);
         self.follow_removals(cx);
         let mut over: Vec<_> = Vec::new();
         let mut applied = false;
@@ -849,14 +952,30 @@ impl ProjectCanvas {
         let (organisation, project) = self.project_place();
         let place = (organisation, project, service);
         let mut edited = spec.clone();
-        for draft in self.waiting.service_edits.values().filter(|draft| {
-            draft.edit.place.2 == service
-                && matches!(draft.state, EditState::Draft | EditState::Failed(_))
-        }) {
-            draft
-                .edit
-                .apply(&mut edited)
-                .ok_or(errors::REOPEN_CHANGED)?;
+        let mut edits: Vec<_> = self
+            .waiting
+            .service_edits
+            .values()
+            .filter(|draft| {
+                draft.edit.place.2 == service
+                    && matches!(draft.state, EditState::Draft | EditState::Failed(_))
+            })
+            .map(|draft| &draft.edit)
+            .collect();
+        // Variable forms can replace an array. Apply each named link setting
+        // after the forms so their other variables survive in the same edit.
+        edits.sort_by_key(|edit| edit.link.is_some());
+        for edit in edits {
+            if let Some(link) = &edit.link {
+                if !link.removes
+                    && self
+                        .service_of(link.to)
+                        .is_none_or(|target| !link.target_is(target))
+                {
+                    return Err(words::refused(&Refusal::new(words::SERVICE_ADDRESS_GONE)));
+                }
+            }
+            edit.apply(&mut edited).ok_or(errors::REOPEN_CHANGED)?;
         }
         api::change_canvas_service(place, version, (&spec, &edited), &changes, reload, cx)
     }
@@ -978,7 +1097,7 @@ impl ProjectCanvas {
                 mutations.let_go(id);
             }
             for draft in waiting.bindings.drafts.into_values() {
-                if let BindingState::Sent(id) = draft.state {
+                if let BindingState::Sent(id, _) = draft.state {
                     mutations.let_go(id);
                 }
             }
@@ -1201,12 +1320,6 @@ impl ProjectCanvas {
                 }
                 row
             }));
-            let stopped = config.is_some_and(|config| config.stopped == Some(true));
-            texts.push(ReviewLine::note(if stopped {
-                words::STAYS_STOPPED.into()
-            } else {
-                words::RESTARTS.into()
-            }));
             if service.is_some_and(|service| self.follows(service)) {
                 texts.push(ReviewLine::note(FOLLOWS.into()));
             }
@@ -1260,13 +1373,20 @@ impl ProjectCanvas {
             }
             plan.entry(service).or_default().push(row);
         }
+        let mut workloads: BTreeMap<_, _> = changes
+            .services()
+            .into_iter()
+            .map(|id| (id, None))
+            .collect();
         for (&id, draft) in &self.waiting.service_edits {
-            let summary = if draft.edit.describes_variables() {
-                words::DRAFT_VARIABLES
+            let summary = if let Some(link) = &draft.edit.link {
+                words::address_setting(&link.variable, &link.host, link.removes)
+            } else if draft.edit.describes_variables() {
+                words::DRAFT_VARIABLES.into()
             } else {
-                words::DRAFT_SETTINGS
+                words::DRAFT_SETTINGS.into()
             };
-            let mut row = ReviewLine::draft(summary.into(), ReviewDraft::Settings(id));
+            let mut row = ReviewLine::draft(summary, ReviewDraft::Settings(id));
             if matches!(draft.state, EditState::Conflict) {
                 row.conflict = self
                     .known_things()
@@ -1284,6 +1404,26 @@ impl ProjectCanvas {
                 row.draft = None;
             }
             plan.entry(draft.edit.place.2).or_default().push(row);
+            if draft.edit.changes_workload() {
+                let stopped = workloads.entry(draft.edit.place.2).or_default();
+                if let Some(wanted) = draft.edit.changes_stopped() {
+                    *stopped = Some(wanted);
+                }
+            }
+        }
+        for (id, wanted) in workloads {
+            let stopped = self
+                .service_of(id)
+                .is_some_and(|service| service.spec.workload.config.stopped == Some(true));
+            let note = match (stopped, wanted.unwrap_or(stopped)) {
+                (true, false) => words::WILL_START,
+                (false, true) => words::WILL_STOP,
+                (true, true) => words::STAYS_STOPPED,
+                (false, false) => words::RESTARTS,
+            };
+            plan.entry(id)
+                .or_default()
+                .push(ReviewLine::note(note.into()));
         }
         let mut other = Vec::new();
         for (&thing, draft) in &self.waiting.removals {
@@ -1323,17 +1463,7 @@ impl ProjectCanvas {
             }
             ReviewDraft::Database(id) => self.take_back_binding(id, cx),
             ReviewDraft::Address(id) => self.take_back_address(id, cx),
-            ReviewDraft::Settings(id) => {
-                if self
-                    .waiting
-                    .service_edits
-                    .get(&id)
-                    .is_some_and(|draft| !draft.busy())
-                {
-                    self.waiting.service_edits.remove(&id);
-                    self.draw(cx);
-                }
-            }
+            ReviewDraft::Settings(id) => self.take_back_settings(id, cx),
             ReviewDraft::Removal(thing) => self.take_back_removal(thing, cx),
             _ => {}
         }

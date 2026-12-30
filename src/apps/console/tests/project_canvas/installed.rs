@@ -94,7 +94,10 @@ async fn a_secret_can_be_saved_replaced_and_deleted_from_the_canvas(cx: &mut Tes
         .unwrap();
     next_poll(cx);
     click(cx, window, "delete");
+    type_at_focus(cx, window, "fixture-secret");
     click(cx, window, "submit");
+    assert_eq!(list().len(), 1);
+    super::deploy(cx, window);
     assert!(list().is_empty());
     assert!(!common::spoken(cx, window).contains("fixture-secret"));
 }

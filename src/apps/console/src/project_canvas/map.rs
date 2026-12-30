@@ -193,6 +193,8 @@ impl Map {
 
     fn service(&mut self, service: &ServiceResource, answers: &Answers) {
         let thing = Thing::Service(service.id);
+        self.lines
+            .extend(super::service_links::saved_lines(service, answers.services));
         let copies = services::copies(service);
         let containers = &service.spec.workload.config.containers;
         let image = containers

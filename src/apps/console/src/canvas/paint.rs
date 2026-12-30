@@ -187,8 +187,8 @@ impl StateLines {
         let (first, rest) = state.split_at(at);
         Self {
             name: None,
-            line: line(first.trim_end(), f32::INFINITY),
-            rest: Some(line(rest.trim_start(), f32::INFINITY)),
+            line: line(first.trim_end(), room),
+            rest: Some(line(rest.trim_start(), room)),
         }
     }
 }
@@ -326,10 +326,19 @@ fn shape(text: &str, size: f32, weight: FontWeight, room: f32, window: &Window) 
         return whole;
     }
     let ellipsis = f32::from(line("…".into()).width);
-    let end = whole
+    let mut end = whole
         .index_for_x(px((room - ellipsis).max(0.)))
         .unwrap_or(0);
-    line(format!("{}…", text[..end].trim_end()))
+    loop {
+        let short = line(format!("{}…", text[..end].trim_end()));
+        if f32::from(short.width) <= room || end == 0 {
+            return short;
+        }
+        end = text[..end]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(at, _)| at);
+    }
 }
 
 /// Draws the view into `bounds`.

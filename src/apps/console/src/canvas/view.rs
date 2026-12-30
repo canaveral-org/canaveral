@@ -102,8 +102,8 @@ pub struct CanvasView {
     /// What the menu of an empty spot has for the application.
     pub(super) commands: Vec<Command>,
     pub(crate) report_clicks: bool,
-    /// With vertical overlap resolution, an upward step can land back where it started.
-    pub(crate) resolve_vertical_overlaps: bool,
+    /// The host reflows blocks vertically to resolve overlaps.
+    pub(crate) reflows_vertical_overlaps: bool,
 
     placed: bool,
     start_inset: Option<Place>,
@@ -250,7 +250,7 @@ impl CanvasView {
             revealing: None,
             commands: Vec::new(),
             report_clicks: false,
-            resolve_vertical_overlaps: false,
+            reflows_vertical_overlaps: false,
 
             placed: false,
             start_inset: None,
@@ -302,9 +302,23 @@ impl CanvasView {
             Some(Item::Block(block)) => Some(block),
             _ => None,
         });
+        let held = match (&self.gesture, self.reflows_vertical_overlaps) {
+            (Gesture::Drag(drag), true) => self.scene.node(drag.block).map(|node| node.area),
+            _ => None,
+        };
         let nodes = self.scene.nodes.iter();
         let before: Vec<_> = nodes.map(|node| (node.id, node.blocks.clone())).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
+        if let (Some(before), Gesture::Drag(drag)) = (held, &mut self.gesture) {
+            if let Some(after) = self.scene.node(drag.block).map(|node| node.area) {
+                let shift = point(after.x - before.x, after.y - before.y);
+                if shift != Place::default() {
+                    drag.start += shift;
+                    drag.by -= shift;
+                    drag.guides.clear();
+                }
+            }
+        }
         if let Some(search) = &mut self.search {
             search.stale = true;
         }
@@ -794,7 +808,7 @@ impl CanvasView {
             .selected_blocks()
             .filter_map(|id| {
                 let from = self.canvas.block_position(id)?;
-                let dy = if keyboard && self.resolve_vertical_overlaps && by.y < 0. {
+                let dy = if keyboard && self.reflows_vertical_overlaps && by.y < 0. {
                     self.step_up(id, by.y)
                 } else {
                     by.y
@@ -1029,9 +1043,13 @@ impl CanvasView {
     pub(super) fn port_at(&self, at: Place) -> Option<Tip> {
         (self.camera.zoom >= paint::NAMELESS)
             .then(|| {
+                let canvas_at = self.camera.to_canvas(at);
                 self.port_near(at, PORT_REACH, |tip| {
                     let dot = self.scene.dot(tip);
-                    dot.starts || dot.connected
+                    (dot.starts || dot.connected)
+                        && self.scene.nodes[tip.node]
+                            .part_at(canvas_at, self.camera.zoom)
+                            .is_none()
                 })
             })
             .flatten()

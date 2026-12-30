@@ -9,6 +9,8 @@ mod common;
 mod databases;
 #[path = "project_canvas/secrets.rs"]
 mod secrets;
+#[path = "project_canvas/service_links.rs"]
+mod service_links;
 
 use std::time::Duration;
 
@@ -85,6 +87,23 @@ async fn open_canvas(
 
 fn admin() -> FakeResponse {
     FakeResponse::new(200, project_members())
+}
+
+/// Waits for a specific request while its response is deliberately held.
+fn wait_for_operation(cx: &mut TestAppContext, fixture: &Fixture, operation: &str) {
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if fixture
+            .api
+            .requests()
+            .iter()
+            .any(|request| request.operation == operation)
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("{operation} was not requested");
 }
 
 fn reload(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) {
@@ -1728,6 +1747,10 @@ async fn an_unknown_project_role_closes_the_canvas(cx: &mut TestAppContext) {
 #[cfg(feature = "daemon-integration")]
 #[path = "project_canvas/installed.rs"]
 mod installed;
+
+#[cfg(feature = "daemon-integration")]
+#[path = "project_canvas/permissions.rs"]
+mod permissions;
 
 #[gpui_kit::test]
 async fn choosing_another_service_keeps_the_tab_and_shows_that_service(cx: &mut TestAppContext) {

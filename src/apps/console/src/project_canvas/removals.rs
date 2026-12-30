@@ -223,6 +223,7 @@ impl ProjectCanvas {
         if let Some(manager) = self.map(cx).managed.get(&removal.thing) {
             return Err(text::refused(&Refusal::new(text::changed_there(manager))));
         }
+        self.waiting.deploy_removals.remove(&removal.thing);
         self.waiting.removals.insert(
             removal.thing,
             Draft {
@@ -243,6 +244,7 @@ impl ProjectCanvas {
             .is_some_and(|draft| !draft.busy())
         {
             self.waiting.removals.remove(&thing);
+            self.waiting.deploy_removals.remove(&thing);
             self.draw(cx);
         }
     }
@@ -274,28 +276,40 @@ impl ProjectCanvas {
             .map(|&thing| (thing, self.removal_version(thing)))
             .collect();
         for (thing, version) in now {
-            if matches!(thing, Thing::Database(_)) && !self.databases_current(cx) {
-                continue;
+            if let Thing::Database(id) = thing {
+                let disconnecting = self
+                    .waiting
+                    .bindings
+                    .drafts
+                    .get(&id)
+                    .is_some_and(|draft| draft.binding.removes() && draft.busy());
+                if disconnecting || !self.databases_current(cx) {
+                    continue;
+                }
             }
             let draft = self.waiting.removals.get_mut(&thing).unwrap();
             if version.is_none() && !matches!(draft.state, State::Sent(_)) {
                 self.waiting.removals.remove(&thing);
+                self.waiting.deploy_removals.remove(&thing);
             } else if version != Some(draft.removal.version) && !draft.busy() {
                 draft.state = State::Conflict;
+                self.waiting.deploy_removals.remove(&thing);
             }
         }
-        if self.waiting.deploy_removals {
+        if !self.waiting.deploy_removals.is_empty() {
             self.send_removals(cx);
         }
     }
 
     pub(super) fn deploy_removals(&mut self, cx: &mut Context<Self>) {
-        for draft in self.waiting.removals.values_mut() {
+        for (&thing, draft) in &mut self.waiting.removals {
             if matches!(draft.state, State::Failed(_)) {
                 draft.state = State::Draft;
             }
+            if matches!(draft.state, State::Draft) {
+                self.waiting.deploy_removals.insert(thing);
+            }
         }
-        self.waiting.deploy_removals = true;
         self.follow_removals(cx);
     }
 
@@ -308,21 +322,22 @@ impl ProjectCanvas {
             .waiting
             .removals
             .values()
-            .filter(|draft| matches!(draft.state, State::Draft))
+            .filter(|draft| {
+                matches!(draft.state, State::Draft)
+                    && self.waiting.deploy_removals.contains(&draft.removal.thing)
+            })
             .map(|draft| draft.removal)
             .collect();
-        self.waiting.deploy_removals = false;
         for removal in pending {
             let thing = removal.thing;
             if matches!(thing, Thing::Database(_) | Thing::Volume(_)) && !self.databases_current(cx)
             {
-                self.waiting.deploy_removals = true;
                 continue;
             }
             if self.removal_waits_for_change(thing, &map) {
-                self.waiting.deploy_removals = true;
                 continue;
             }
+            self.waiting.deploy_removals.remove(&thing);
             let sent = self.send_removal(removal, cx);
             let draft = self.waiting.removals.get_mut(&thing).unwrap();
             draft.state = sent.map_or_else(|why| State::Failed(why.what.to_string()), State::Sent);

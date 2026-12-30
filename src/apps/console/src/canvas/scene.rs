@@ -80,7 +80,7 @@ pub(super) struct Node {
 
 impl Node {
     pub fn part_at(&self, at: Place, zoom: f32) -> Option<BlockId> {
-        if zoom < super::paint::OVERVIEW {
+        if zoom < super::paint::OVERVIEW || !self.area.contains(at) {
             return None;
         }
         let rows = self.visual.footer();

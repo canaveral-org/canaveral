@@ -195,6 +195,29 @@ pub const CHOOSE_ADDRESS_PORT: &str = "Choose where this address sends traffic";
 pub const ADDRESS_WAITS: &str = "The address keeps its current destination until you deploy.";
 pub const SERVICE_HAS_NO_PORT: &str = "This service has no port that the address can use.";
 pub const ADDRESS_CHANGE: &str = "Destination will change.";
+pub const CREATE_SERVICES_FIRST: &str =
+    "Deploy the two services before setting how they find each other.";
+pub const USE_SERVICE_ADDRESS: &str = "Use this service’s address";
+pub const ADDRESS_SETTING_NAME: &str = "Variable name";
+pub const SERVICE_ADDRESS_WAITS: &str =
+    "The service gets this setting when you deploy the changes.";
+pub const SERVICE_ADDRESS_GONE: &str =
+    "The service that this setting names is no longer available at that address.";
+
+pub fn private_address_note(host: &str) -> String {
+    format!("The variable gives the service this address: {host}.")
+}
+
+pub fn address_setting(name: &str, host: &str, removes: bool) -> String {
+    if removes {
+        return format!("Remove {name}, which points to {host}.");
+    }
+    format!("Set {name} to {host}.")
+}
+
+pub fn address_setting_changed(name: &str) -> String {
+    format!("The setting {name} already has another value in the project.")
+}
 
 pub fn address_destination(service: &str, port: &str) -> String {
     format!("{service}, port {port}")
@@ -224,6 +247,8 @@ pub const TAKE_BACK: &str = "Take back";
 pub const OK: &str = "OK";
 pub const RESTARTS: &str = "It restarts, so it is away for a moment.";
 pub const STAYS_STOPPED: &str = "It is stopped and stays stopped.";
+pub const WILL_START: &str = "It starts.";
+pub const WILL_STOP: &str = "It stops.";
 
 pub fn where_in(service: &str) -> String {
     format!("{service} finds the volume in this folder. Nothing changes before you apply it.")

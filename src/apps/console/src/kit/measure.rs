@@ -43,6 +43,7 @@ pub const CANVAS_CHANGE_ICON: f32 = 16.;
 pub const CANVAS_ARROW: f32 = 8.;
 pub const CANVAS_MAP_HEIGHT: f32 = 72.;
 pub const CANVAS_MAP_WIDTH: f32 = 120.;
+pub(super) const SHORT_RAIL_TARGET: Rems = scaled(24.);
 pub const BLOCK: Rems = scaled(CANVAS_BLOCK);
 pub const GRID: Rems = scaled(CANVAS_GRID);
 pub const ROW: Rems = scaled(56.);

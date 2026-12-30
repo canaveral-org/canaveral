@@ -262,6 +262,7 @@ enum Captured {
     Service(ServiceEdit),
     Removal(Removal),
     Address(AddressLink),
+    Binding(crate::project_canvas::links::BindingEdit),
 }
 
 impl Global for CanvasEdit {}
@@ -278,11 +279,18 @@ pub(crate) fn collect_canvas_edit(
 ) -> bool {
     let active = cx.default_global::<CanvasEdit>();
     if active.collecting {
-        active.edit = Some(Captured::Service(ServiceEdit::new(place, before, spec)));
-        true
-    } else {
-        false
+        return collect_canvas_service_edit(ServiceEdit::new(place, before, spec), cx);
     }
+    false
+}
+
+pub(crate) fn collect_canvas_service_edit(edit: ServiceEdit, cx: &mut App) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Service(edit));
+        return true;
+    }
+    false
 }
 
 pub(crate) fn collect_canvas_removal(removal: Removal, cx: &mut App) -> bool {
@@ -303,6 +311,18 @@ pub(crate) fn collect_canvas_address(link: AddressLink, cx: &mut App) -> bool {
     } else {
         false
     }
+}
+
+pub(crate) fn collect_canvas_binding(
+    binding: crate::project_canvas::links::BindingEdit,
+    cx: &mut App,
+) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Binding(binding));
+        return true;
+    }
+    false
 }
 
 pub(crate) fn canvas_owner(window: &Window, canvas: Option<Entity<Canvas>>, cx: &mut App) {
@@ -722,6 +742,7 @@ impl ChangeDialog {
                     Captured::Service(edit) => canvas.stage_service_edit(edit, cx),
                     Captured::Removal(removal) => canvas.stage_removal(removal, cx),
                     Captured::Address(link) => canvas.stage_address_link(link, cx),
+                    Captured::Binding(binding) => canvas.stage_binding_edit(binding, cx),
                 }) {
                     Ok(Ok(())) => {
                         kit::close_dialog(window, cx);
