@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _, Pixels,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
 };
 
@@ -24,7 +24,6 @@ use crate::model::{look::Tone, text::frame};
 use super::{
     arrows,
     look::{hsla, palette, Symbol},
-    points,
     system::is_lined,
     OnSelect,
 };
@@ -85,12 +84,8 @@ fn stop(places: &[Place], window: &Window) -> usize {
         .unwrap_or(0)
 }
 
-pub const BAR: f32 = 48.;
-pub const WIDE_BAR: f32 = 208.;
-const CONTROL: f32 = 32.;
-const ICON: f32 = 16.;
 type FrameControl = ObservedElement<Stateful<Div>>;
-pub const INSET: f32 = 8.;
+pub const INSET: Rems = measure::SM;
 
 pub fn narrow_bar(window: &Window, cx: &App) -> bool {
     super::text_size::in_points(window.viewport_size().width, cx) < super::measure::WIDE_WINDOW
@@ -121,7 +116,7 @@ fn control(
         .flex()
         .items_center()
         .flex_none()
-        .h(points(CONTROL))
+        .h(measure::BAR_BUTTON)
         .rounded(measure::CONTROL_CORNER)
         .cursor_pointer()
         .hover(|style| {
@@ -224,7 +219,7 @@ fn frame_button(
     .on_click(on_click)
 }
 
-pub fn reveal_control(button: FrameControl) -> impl IntoElement {
+pub(crate) fn reveal_control(button: FrameControl) -> impl IntoElement {
     button.a11y_disabled(false)
 }
 
@@ -269,7 +264,7 @@ pub struct ClusterControl<'a> {
     pub expanded: bool,
 }
 
-pub fn cluster_button(
+pub(crate) fn cluster_button(
     ClusterControl {
         title,
         full,
@@ -303,14 +298,14 @@ pub fn cluster_button(
     let button = if narrow {
         button
             .size(measure::BAR_BUTTON)
-            .child(rail_center(mark, 16.))
+            .child(rail_center(mark, measure::ICON))
             .when(!expanded, |button| {
                 rail_tip(button, name.clone(), focus, window, cx)
             })
     } else {
         button
             .w(measure::WIDE_CONTROL)
-            .h(points(BAR - INSET))
+            .h(measure::BAR - INSET)
             .pl(measure::SM)
             .pr(measure::SM)
             .gap(measure::LG)
@@ -342,7 +337,11 @@ pub fn cluster_button(
                             .child(state),
                     ),
             )
-            .child(frame_icon(super::Icon::ChevronDown, 14., cx))
+            .child(frame_icon(
+                super::Icon::ChevronDown,
+                measure::RAIL_CARET,
+                cx,
+            ))
             .when(!expanded, |button| {
                 button.tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
@@ -369,7 +368,7 @@ pub struct AccountControl<'a> {
     pub notice: String,
 }
 
-pub fn account_button(
+pub(crate) fn account_button(
     AccountControl {
         me,
         narrow,
@@ -412,18 +411,25 @@ pub fn account_button(
     let button = if narrow {
         button
             .size(measure::BAR_BUTTON)
-            .child(rail_center(mark, if signed_in { 24. } else { 16. }))
+            .child(rail_center(
+                mark,
+                if signed_in {
+                    measure::XL
+                } else {
+                    measure::ICON
+                },
+            ))
             .when(!expanded, |button| {
                 rail_tip(button, label.clone(), focus, window, cx)
             })
     } else {
-        let leading = if signed_in { 4. } else { 8. };
-        let gap = if signed_in { 12. } else { 16. };
+        let leading = if signed_in { measure::XS } else { measure::SM };
+        let gap = if signed_in { measure::MD } else { measure::LG };
         button
             .w(measure::WIDE_CONTROL)
-            .pl(points(leading))
+            .pl(leading)
             .pr(measure::SM)
-            .gap(points(gap))
+            .gap(gap)
             .child(mark)
             .child(
                 div()
@@ -433,7 +439,7 @@ pub fn account_button(
                     .text_size(measure::DETAIL)
                     .child(name.to_owned()),
             )
-            .child(frame_icon(super::Icon::Ellipsis, 16., cx))
+            .child(frame_icon(super::Icon::Ellipsis, measure::ICON, cx))
             .when(!expanded, |button| {
                 button.tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
@@ -443,7 +449,7 @@ pub fn account_button(
     wrap(button)
 }
 
-pub fn project_button(
+pub(crate) fn project_button(
     name: String,
     is_canvas: bool,
     expanded: bool,
@@ -464,7 +470,7 @@ pub fn project_button(
         .aria_expanded(expanded)
         .flex_shrink(1.)
         .min_w_0()
-        .px(points(INSET))
+        .px(INSET)
         .gap(measure::SM)
         .text_size(measure::BODY)
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -487,11 +493,15 @@ pub fn project_button(
                     div().child(name).into_any_element()
                 }),
         )
-        .child(frame_icon(super::Icon::ChevronDown, 14., cx));
+        .child(frame_icon(
+            super::Icon::ChevronDown,
+            measure::RAIL_CARET,
+            cx,
+        ));
     wrap(button)
 }
 
-pub fn rocket_button(
+pub(crate) fn rocket_button(
     name: &'static str,
     status: Option<(Tone, &'static str)>,
     focus: &FocusHandle,
@@ -509,9 +519,9 @@ pub fn rocket_button(
     let scale = window.scale_factor();
     let size = measure::ICON_LARGE.to_pixels(window.rem_size());
     let width = px((f32::from(size) * scale / 2.).round() * 2. / scale);
-    let inset = (points(CONTROL).to_pixels(window.rem_size()) - width) / 2.;
+    let inset = (measure::BAR_BUTTON.to_pixels(window.rem_size()) - width) / 2.;
     let rocket = frame_button("rocket", name.into(), focus, on_click, cx)
-        .w(points(CONTROL))
+        .w(measure::BAR_BUTTON)
         .child(
             div()
                 .absolute()
@@ -535,26 +545,26 @@ pub fn rocket_button(
     reveal_control(rail_tip(rocket, label.into(), focus, window, cx))
 }
 
-fn screen_gutter(in_project: bool) -> f32 {
+fn screen_gutter(in_project: bool) -> Rems {
     if in_project {
-        16.
+        measure::LG
     } else {
-        24.
+        measure::XL
     }
 }
 
-pub fn screen_inset(content: impl IntoElement, in_project: bool) -> Div {
+pub(crate) fn screen_inset(content: impl IntoElement, in_project: bool) -> Div {
     div()
-        .px(points(screen_gutter(in_project)))
+        .px(screen_gutter(in_project))
         .py(measure::XL)
         .child(content)
 }
 
-pub fn chart_inset(content: impl IntoElement) -> Div {
+pub(crate) fn chart_inset(content: impl IntoElement) -> Div {
     screen_inset(content, true).pt(measure::SM)
 }
 
-pub fn log_inset(content: impl IntoElement) -> Div {
+pub(crate) fn log_inset(content: impl IntoElement) -> Div {
     screen_inset(content, true)
         .pt(measure::SM)
         .pb(measure::SM)
@@ -564,7 +574,7 @@ pub fn log_inset(content: impl IntoElement) -> Div {
         .min_h_0()
 }
 
-pub fn screen_heading(
+pub(crate) fn screen_heading(
     name: String,
     place: Vec<AnyElement>,
     actions: (Option<AnyElement>, Option<MainAction>),
@@ -592,24 +602,24 @@ pub fn screen_heading(
         .flex_none()
         .flex_col()
         .gap(measure::SM)
-        .px(points(screen_gutter(in_project)))
+        .px(screen_gutter(in_project))
         .pt(if compact { measure::XS } else { measure::LG })
         .child(title)
         .children(tabs)
 }
 
 /// Places the visual inside a square control on the same grid at every scale.
-fn rail_center(content: impl IntoElement, size: f32) -> Div {
-    let inset = points((CONTROL - size) / 2.);
+fn rail_center(content: impl IntoElement, size: Rems) -> Div {
+    let inset = measure::centred(measure::BAR_BUTTON, size);
     div()
         .absolute()
         .left(inset)
         .top(inset)
-        .size(points(size))
+        .size(size)
         .child(content)
 }
 
-pub fn history_button(
+pub(crate) fn history_button(
     id: &'static str,
     (icon, label): (super::Icon, &'static str),
     enabled: bool,
@@ -626,14 +636,14 @@ pub fn history_button(
         enabled.then_some(&focus),
         cx,
     )
-    .size(points(CONTROL))
+    .size(measure::BAR_BUTTON)
     .child(rail_center(
         div()
             .id("history-icon")
             .test_support()
-            .size(points(ICON))
-            .child(frame_icon(icon, ICON, cx)),
-        ICON,
+            .size(measure::ICON)
+            .child(frame_icon(icon, measure::ICON, cx)),
+        measure::ICON,
     ));
     if enabled {
         frame_outline(button, edge(false, cx), &focus, window, cx)
@@ -665,7 +675,7 @@ pub fn rail_tip(
     )
 }
 
-pub fn frame_icon(icon: super::Icon, size: f32, cx: &App) -> impl IntoElement {
+pub(crate) fn frame_icon(icon: super::Icon, size: Rems, cx: &App) -> impl IntoElement {
     div()
         .id("frame-icon")
         .test_support()
@@ -676,13 +686,13 @@ pub fn frame_icon(icon: super::Icon, size: f32, cx: &App) -> impl IntoElement {
         .size(measure::LG)
         .child(
             gpui_kit::component::Icon::new(icon)
-                .size(points(size))
+                .size(size)
                 .text_color(cx.theme().muted_foreground),
         )
 }
 
-pub fn rail_icon(id: &'static str, symbol: Symbol, cx: &App) -> impl IntoElement {
-    frame_glyph(id, symbol, points(ICON), cx)
+pub(crate) fn rail_icon(id: &'static str, symbol: Symbol, cx: &App) -> impl IntoElement {
+    frame_glyph(id, symbol, measure::ICON, cx)
 }
 
 fn frame_glyph(
@@ -699,11 +709,11 @@ fn frame_glyph(
         .child(symbol.icon().size(size).text_color(cx.theme().foreground))
 }
 
-pub fn initials(name: &str, cx: &App) -> impl IntoElement {
+pub(crate) fn initials(name: &str, cx: &App) -> impl IntoElement {
     super::portrait::avatar(name, super::measure::XL, cx)
 }
 
-pub fn side_bar(
+pub(crate) fn side_bar(
     name: &'static str,
     places: Vec<Place>,
     cluster: Option<AnyElement>,
@@ -723,11 +733,11 @@ pub fn side_bar(
     });
     let places = places.into_iter().enumerate().map(|(index, place)| {
         let on_select = place.on_select;
-        let size = points(if narrow {
-            CONTROL
+        let size = if narrow {
+            measure::BAR_BUTTON
         } else {
-            WIDE_BAR - 2. * INSET
-        });
+            measure::SIDEBAR - INSET - INSET
+        };
         let name = SharedString::from(place.title);
         let button = control(
             place.title,
@@ -768,11 +778,11 @@ pub fn side_bar(
             let icon = div()
                 .id("navigation-icon")
                 .test_support()
-                .size(points(ICON))
+                .size(measure::ICON)
                 .flex_none()
-                .child(symbol.icon().size(points(ICON)));
+                .child(symbol.icon().size(measure::ICON));
             if narrow {
-                rail_center(icon, ICON).into_any_element()
+                rail_center(icon, measure::ICON).into_any_element()
             } else {
                 icon.into_any_element()
             }
@@ -792,16 +802,20 @@ pub fn side_bar(
             .flex_col()
             .items_center()
             .when(split == Some(index) && index != 0, |row| {
-                row.gap(points(INSET)).child(
+                row.gap(INSET).child(
                     div()
-                        .w(points(WIDE_BAR))
+                        .w(measure::SIDEBAR)
                         .h(measure::EDGE)
                         .bg(hsla(palette(cx).edge)),
                 )
             })
             .child(button.a11y_disabled(false))
     });
-    let width = points(if narrow { BAR } else { WIDE_BAR });
+    let width = if narrow {
+        measure::BAR
+    } else {
+        measure::SIDEBAR
+    };
     div()
         .id("navigation")
         .test_support()
@@ -825,9 +839,9 @@ pub fn side_bar(
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(points(INSET))
+                    .gap(INSET)
                     .pt(if narrow { measure::LG } else { measure::SM })
-                    .pb(points(INSET))
+                    .pb(INSET)
                     .children(places),
             ),
         ))
@@ -835,16 +849,16 @@ pub fn side_bar(
             div()
                 .relative()
                 .flex_none()
-                .pb(points(INSET))
-                .pl(points(INSET))
+                .pb(INSET)
+                .pl(INSET)
                 .when(!narrow, |footer| {
-                    footer.pt(points(INSET)).child(bar_edge(cx).top_0())
+                    footer.pt(INSET).child(bar_edge(cx).top_0())
                 })
                 .child(account),
         )
 }
 
-pub fn bar_edge(cx: &App) -> Div {
+pub(crate) fn bar_edge(cx: &App) -> Div {
     div()
         .absolute()
         .left_0()
@@ -854,7 +868,7 @@ pub fn bar_edge(cx: &App) -> Div {
 }
 
 /// The surround and the inset work surface use neighbouring palette levels.
-pub fn frame(content: AnyElement, inset_below: bool, cx: &App) -> impl IntoElement {
+pub(crate) fn frame(content: AnyElement, inset_below: bool, cx: &App) -> impl IntoElement {
     let palette = palette(cx);
     div()
         .id("work-frame")
@@ -867,7 +881,7 @@ pub fn frame(content: AnyElement, inset_below: bool, cx: &App) -> impl IntoEleme
         .rounded(measure::FRAME_CORNER)
         .overflow_hidden()
         .bg(hsla(palette.canvas))
-        .when(inset_below, |frame| frame.mb(points(INSET)))
+        .when(inset_below, |frame| frame.mb(INSET))
         .child(content)
         .child(
             div()
@@ -880,7 +894,7 @@ pub fn frame(content: AnyElement, inset_below: bool, cx: &App) -> impl IntoEleme
 }
 
 /// The bar over both the navigation and the work.
-pub fn top_bar(
+pub(crate) fn top_bar(
     rocket: AnyElement,
     project: Option<AnyElement>,
     tools: Vec<AnyElement>,
@@ -894,13 +908,13 @@ pub fn top_bar(
         .flex()
         .flex_none()
         .items_center()
-        .h(points(BAR))
-        .pr(points(INSET))
+        .h(measure::BAR)
+        .pr(INSET)
         .child(
             div()
                 .flex()
                 .flex_none()
-                .w(points(BAR))
+                .w(measure::BAR)
                 .justify_center()
                 .child(rocket),
         )
@@ -918,12 +932,12 @@ pub fn top_bar(
                         .test_support()
                         .absolute()
                         .left_0()
-                        .top(points((BAR - 18.) / 2.))
+                        .top(measure::centred(measure::BAR, measure::AXIS_TICK))
                         .w(measure::EDGE)
                         .h(measure::AXIS_TICK)
                         .bg(hsla(palette(cx).edge)),
                 )
-                .child(div().flex().min_w_0().pl(points(INSET)).child(project))
+                .child(div().flex().min_w_0().pl(INSET).child(project))
         }))
         .when(!has_project, |bar| bar.child(div().flex_1().min_w_0()))
         .child(
@@ -931,8 +945,8 @@ pub fn top_bar(
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(points(INSET))
-                .mr(points(INSET))
+                .gap(INSET)
+                .mr(INSET)
                 .children(tools),
         )
         .child(find)
@@ -987,7 +1001,7 @@ impl MainAction {
 }
 
 /// A screen's heading, filters and main action, inside the work surface.
-pub fn heading(
+pub(crate) fn heading(
     title: impl Into<SharedString>,
     place: Vec<AnyElement>,
     (tools, action): (Option<AnyElement>, Option<MainAction>),
@@ -998,7 +1012,7 @@ pub fn heading(
         .flex_wrap()
         .items_center()
         .gap(measure::SM)
-        .min_h(points(CONTROL))
+        .min_h(measure::BAR_BUTTON)
         .child(
             div()
                 .flex_auto()
@@ -1026,8 +1040,11 @@ pub fn find_button(
     let button = frame_outline(button, hsla(palette(cx).edge), focus, window, cx);
     if compact {
         button
-            .w(points(CONTROL))
-            .child(rail_center(frame_icon(super::Icon::Search, ICON, cx), ICON))
+            .w(measure::BAR_BUTTON)
+            .child(rail_center(
+                frame_icon(super::Icon::Search, measure::ICON, cx),
+                measure::ICON,
+            ))
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
             })

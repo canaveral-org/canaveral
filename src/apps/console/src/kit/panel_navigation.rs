@@ -45,7 +45,10 @@ pub fn tabs<const N: usize>(
         .flex()
         .flex_none()
         .flex_wrap()
-        .gap_x(super::measure::XL)
+        .gap_x(match space {
+            super::TabSpace::Standard => measure::XL,
+            super::TabSpace::Compact => measure::DENSE_INSET,
+        })
         .gap_y(match space {
             super::TabSpace::Standard => measure::XS,
             super::TabSpace::Compact => measure::NONE,

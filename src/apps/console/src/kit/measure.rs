@@ -10,6 +10,10 @@ pub(super) const fn scaled(points: f32) -> Rems {
     rems(points / REM)
 }
 
+pub(super) fn centred(space: Rems, size: Rems) -> Rems {
+    rems((space.0 - size.0) / 2.)
+}
+
 pub const NONE: Rems = scaled(0.);
 pub const XS: Rems = scaled(4.);
 pub const SM: Rems = scaled(8.);
@@ -28,6 +32,12 @@ pub const BLOCK: Rems = scaled(208.);
 pub const GRID: Rems = scaled(16.);
 pub const ROW: Rems = scaled(56.);
 pub const MENU: Rems = scaled(320.);
+pub(super) const RAIL_CARET: Rems = scaled(14.);
+pub(super) const NAVIGATION_MARK: Rems = scaled(6.);
+pub(super) const COUNT_ICON: Rems = scaled(14.);
+pub(super) const METER_HEIGHT: Rems = scaled(4.);
+pub(super) const RESERVATION_HEIGHT: Rems = scaled(6.);
+pub(super) const LIMIT_DASHES: [Pixels; 2] = [px(4.), px(3.)];
 
 pub const PAGE_TITLE: Rems = scaled(23.);
 pub const PANEL_TITLE: Rems = scaled(21.);

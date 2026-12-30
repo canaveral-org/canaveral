@@ -1635,7 +1635,11 @@ async fn the_settings_index_reveals_its_heading_on_the_own_screen(cx: &mut TestA
         }
         press(cx, window, &["down"]);
     }
-    assert!(at_remove, "the menu should reach Remove");
+    assert!(
+        at_remove,
+        "the menu should reach Remove: {}",
+        spoken(cx, window)
+    );
     press(cx, window, &["enter"]);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);

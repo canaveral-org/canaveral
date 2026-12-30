@@ -797,7 +797,7 @@ impl Shell {
                     | Route::Node(_)
             );
         let is_canvas = matches!(route, Route::ProjectCanvas(..));
-        let compact_heading = (low && service_logs)
+        let compact_heading = (low && matches!(route, Route::Service(..)))
             || (matches!(route, Route::ProjectLogs(..)) && kit::is_low(window, cx));
         let heading = (!is_canvas).then(|| {
             bars::screen_heading(
@@ -912,7 +912,7 @@ impl Render for Shell {
             .flex_1()
             .min_h_0()
             .when(low, |body| body.flex_none().min_h(kit::height(window, cx)))
-            .pr(kit::points(bars::INSET))
+            .pr(bars::INSET)
             .child(self.navigation(narrow, window, cx))
             .child(bars::frame(screen, !compact_logs, cx));
         let surround = div()
