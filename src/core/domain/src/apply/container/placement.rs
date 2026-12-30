@@ -1311,7 +1311,7 @@ fn due_move(
         }
         None => None,
     };
-    let needs_home_proof = |copy: &crate::remote_service::StandIn| {
+    let needs_home_proof = |copy: &StandIn| {
         service_steps
             && copy.reason == MoveReason::Drain
             && copy.generation != generation(copy.home)
