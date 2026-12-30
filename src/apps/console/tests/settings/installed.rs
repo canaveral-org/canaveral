@@ -1,7 +1,8 @@
 use canaveral_sdk::{types::SettingPatch, ErrorCode};
+use gpui_kit::{test::TestWindowExt as _, AppContext as _};
 use serde_json::json;
 
-use super::{click_far, common, errors, retype, screen, visit, Route, TestAppContext};
+use super::{common, errors, retype, screen, setting_action, visit, Route, TestAppContext};
 use common::daemon::{shows, wait_for_screen, Installation};
 
 #[gpui_kit::test]
@@ -31,7 +32,7 @@ async fn cluster_settings_reject_a_value_then_follow_changes_from_both_clients(
             .unwrap()
     };
 
-    click_far(cx, window, format!("change-{KEY}"));
+    setting_action(cx, window, KEY, "change");
     let settings = screen(cx, &shell);
     let field = cx.update(|cx| settings.read(cx).dialog().unwrap().read(cx).fields()[0].clone());
     retype(cx, window, &field, "366");
@@ -52,8 +53,14 @@ async fn cluster_settings_reject_a_value_then_follow_changes_from_both_clients(
         json!(25)
     );
     let in_use_is = |cx: &mut TestAppContext, expected: &str| {
-        common::walk::Tree::read(cx, window).field("setting-paused_microvm.retention", "In use")
-            == Some(expected)
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let value = format!(", {expected}, ");
+            window
+                .try_find(format!("setting-{KEY}"))
+                .is_some_and(|row| row.label().is_some_and(|label| label.contains(&value)))
+        })
+        .unwrap()
     };
     wait_for_screen(cx, "25 days in use", |cx| in_use_is(cx, "25 days"));
 
