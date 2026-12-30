@@ -90,6 +90,7 @@ pub struct FakeRequest {
     pub operation_id: Option<Uuid>,
     /// The If-Match header.
     pub expected_version: Option<u64>,
+    pub has_client_device: bool,
     /// Null when there is none.
     pub body: Value,
 }
@@ -315,6 +316,16 @@ impl From<&Request> for FakeRequest {
                 .find(|header| header.0 == name)
                 .map(|(_, value)| value.as_str())
         };
+        let mut body: Value = request
+            .body
+            .as_ref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .unwrap_or_default();
+        if request.operation_id == "bindClientDevice" {
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("token");
+            }
+        }
         Self {
             operation: request.operation_id.to_owned(),
             path: request.path.clone(),
@@ -326,11 +337,8 @@ impl From<&Request> for FakeRequest {
             operation_id: header("Operation-Id").and_then(|id| id.parse().ok()),
             expected_version: header("If-Match")
                 .and_then(|version| version.trim_matches('"').parse().ok()),
-            body: request
-                .body
-                .as_ref()
-                .and_then(|body| serde_json::from_slice(body).ok())
-                .unwrap_or_default(),
+            has_client_device: request.client_device.is_some(),
+            body,
         }
     }
 }

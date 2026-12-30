@@ -153,6 +153,13 @@ impl ApiError {
 
 impl fmt::Display for ApiError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.problem.code == ErrorCode::ClientDeviceLimit {
+            return write!(
+                out,
+                "Canaveral API: Remove a device first ({})",
+                self.status
+            );
+        }
         write!(
             out,
             "Canaveral API: {} ({})",
@@ -272,5 +279,20 @@ impl std::error::Error for TransportError {
 impl From<TransportError> for Error {
     fn from(error: TransportError) -> Self {
         Self::Transport(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_device_limit_explains_how_to_continue() {
+        let problem = serde_json::json!({"code": "client_device_limit", "status": 409});
+        let error = ApiError::from_frame(&problem).unwrap();
+        assert_eq!(
+            error.to_string(),
+            "Canaveral API: Remove a device first (409)"
+        );
     }
 }

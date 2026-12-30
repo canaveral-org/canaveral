@@ -355,10 +355,10 @@ fn browse(address: SocketAddr, cx: &App) {
 }
 
 fn port_client(cx: &App) -> Result<CanaveralClient, Wording> {
-    if Session::global(cx).read(cx).ending_sign_in {
-        return Err(errors::NOT_SIGNED_IN);
-    }
-    client(cx)
+    let session = Session::global(cx);
+    let session = session.read(cx);
+    let (account, _) = session.confirmed_sign_in().ok_or(errors::NOT_SIGNED_IN)?;
+    Ok(client(cx)?.with_client_device_account(account))
 }
 
 fn owner(session: &Session) -> Option<Owner> {
