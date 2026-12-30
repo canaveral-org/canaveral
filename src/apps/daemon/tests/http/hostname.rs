@@ -180,6 +180,21 @@ async fn cli_moves_a_hostname_address_only_after_confirmation_and_expiry() {
     )
     .await;
     assert!(removal.status.success());
+    let status_path = format!("{}/routes/{}/hostname", f.project_path(), route.id);
+    server
+        .send(
+            Method::PUT,
+            &format!("{status_path}/address-move"),
+            f.auth("operator"),
+            Some(json!({
+                "sourceNodeId": source.id,
+                "targetNodeId": target.id,
+                "address": public_address,
+            })),
+            None,
+        )
+        .await
+        .code(ErrorCode::PreconditionRequired);
     assert_refused(
         move_address(target.id, claim.generation).await,
         ErrorCode::IngressWithdrawalPending,
@@ -215,7 +230,6 @@ async fn cli_moves_a_hostname_address_only_after_confirmation_and_expiry() {
         reply.assert_status(200);
         assert_eq!(reply.json()["addresses"], addresses);
     }
-    let status_path = format!("{}/routes/{}/hostname", f.project_path(), route.id);
     let status = server
         .send(
             Method::GET,
@@ -407,7 +421,7 @@ async fn hostname_claim_verifies_replays_hides_and_withdraws_via_http() {
             None,
         )
         .await
-        .code(ErrorCode::PreconditionRequired);
+        .code(ErrorCode::HostnameAddressSourceUnconfirmed);
     server
         .send(
             Method::PUT,
