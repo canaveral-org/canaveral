@@ -1085,7 +1085,49 @@ struct Admission {
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
     placement_attestations: std::sync::Mutex<BTreeMap<Uuid, MeshPlacementAdmission>>,
     pins: std::sync::Mutex<PinCursors>,
+    volume_warnings: VolumeWarnings,
     store_unavailable: StoreUnavailable,
+}
+
+type VolumeWarningKey = (NodeActor, Option<Object>, &'static str);
+
+/// Bounded, local diagnostic state. A successful answer clears its reason.
+#[derive(Default)]
+struct VolumeWarnings(
+    std::sync::Mutex<BTreeMap<VolumeWarningKey, canaverald::member_volumes::WorkHold>>,
+);
+
+impl VolumeWarnings {
+    fn answered(
+        &self,
+        host: NodeActor,
+        object: Option<Object>,
+        step: &'static str,
+        reason: Option<canaverald::member_volumes::WorkHold>,
+    ) {
+        let key = (host, object, step);
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(reason) = reason else {
+            last.remove(&key);
+            return;
+        };
+        if last.len() >= canaveral_mesh::MAX_PEERS && !last.contains_key(&key) {
+            last.clear();
+        }
+        if last.insert(key, reason) != Some(reason) {
+            tracing::warn!(
+                condition = "control_volume_work_held",
+                node_id = %host.node_id,
+                volume_id = ?object.map(|object| object.id),
+                step,
+                ?reason,
+                "control held or refused volume work"
+            );
+        }
+    }
 }
 
 /// Control answered a host's report or mesh plan fetch `Unavailable`. The
@@ -1240,6 +1282,7 @@ impl Default for Admission {
             ingress_withdrawals: MemberWindow::new(64).into(),
             placement_attestations: std::sync::Mutex::default(),
             pins: std::sync::Mutex::default(),
+            volume_warnings: VolumeWarnings::default(),
             store_unavailable: StoreUnavailable::default(),
         }
     }
@@ -2697,9 +2740,27 @@ async fn placement_reply(
                             signal.notify_placement();
                         }
                     },
+                    |object, step, reason| {
+                        services.limits.volume_warnings.answered(
+                            subject.actor(),
+                            Some(object),
+                            step,
+                            reason,
+                        );
+                    },
                 )
-                .await
-                .map_err(Failure::Api)?;
+                .await;
+            services.limits.volume_warnings.answered(
+                subject.actor(),
+                None,
+                "exchange",
+                result
+                    .as_ref()
+                    .err()
+                    .copied()
+                    .map(canaverald::member_volumes::WorkHold::Refused),
+            );
+            let result = result.map_err(Failure::Api)?;
             if advances {
                 let mut pins = pins.lock().expect("volume cursor");
                 if let Some(next) = cursor {
