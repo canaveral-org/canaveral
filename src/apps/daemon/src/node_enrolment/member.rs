@@ -2618,28 +2618,31 @@ pub(super) fn poll_clients<'a>(
 > + 'a {
     poll_each_voter(
         state.for_each_voter(),
-        async move |voter: &MemberState| poll_client(voter, subject, key).await,
+        move |voter: std::sync::Arc<MemberState>| async move { poll_client(&voter, subject, key).await },
         tokio::time::sleep,
     )
 }
 
 #[cfg(any(test, target_os = "linux"))]
-fn poll_each_voter<'a, V: 'a, T: 'a, Wait>(
+fn poll_each_voter<'a, V: 'a, T: 'a, Poll, Wait>(
     voters: Vec<V>,
-    poll: impl AsyncFn(&V) -> Result<Option<T>, Failure> + Copy + 'a,
+    // Each poll owns its voter: a borrowed one keeps the stream from being
+    // `Send`, and the host polls in a background task.
+    poll: impl Fn(std::sync::Arc<V>) -> Poll + Copy + 'a,
     wait: impl Fn(Duration) -> Wait + Copy + 'a,
 ) -> impl futures_util::Stream<Item = Result<Option<T>, Failure>> + 'a
 where
+    Poll: std::future::Future<Output = Result<Option<T>, Failure>> + 'a,
     Wait: std::future::Future<Output = ()> + 'a,
 {
     use futures_util::stream::{select_all, unfold};
     let retry = Duration::from_secs(1);
     select_all(voters.into_iter().map(move |voter| {
         Box::pin(unfold(
-            (voter, Duration::ZERO, retry),
+            (std::sync::Arc::new(voter), Duration::ZERO, retry),
             move |(voter, delay, backoff)| async move {
                 wait(delay).await;
-                let response = tokio::time::timeout(DEADLINE, poll(&voter))
+                let response = tokio::time::timeout(DEADLINE, poll(voter.clone()))
                     .await
                     .unwrap_or(Err(Failure::Network));
                 let (delay, backoff) = match &response {
@@ -3474,6 +3477,20 @@ mod tests {
     use super::*;
     use canaverald::control_renewal::SupervisorHeartbeat;
 
+    // Linux hosts poll in a background task, so the stream has to be `Send`.
+    // This lets every other platform refuse a poll that is not.
+    fn _polls_run_in_the_background(
+        state: MemberState,
+        subject: SubjectId,
+        key: std::sync::Arc<KeyPair>,
+    ) -> impl std::future::Future<Output = ()> + Send {
+        use futures_util::StreamExt;
+        async move {
+            let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
+            polls.next().await;
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn relay_poll_drains_offers_before_empty_delay_and_isolates_failed_voters() {
         use futures_util::StreamExt;
@@ -3486,19 +3503,21 @@ mod tests {
             Quiet,
         }
 
-        let attempts = Cell::new(0);
-        let poll = async |voter: &Voter| match voter {
-            Voter::Busy => {
-                let attempt = attempts.get();
-                attempts.set(attempt + 1);
-                if attempt >= 65 {
-                    pending().await
-                } else {
-                    Ok((attempt < 64).then_some(attempt))
+        let attempts = &Cell::new(0);
+        let poll = |voter: std::sync::Arc<Voter>| async move {
+            match *voter {
+                Voter::Busy => {
+                    let attempt = attempts.get();
+                    attempts.set(attempt + 1);
+                    if attempt >= 65 {
+                        pending().await
+                    } else {
+                        Ok((attempt < 64).then_some(attempt))
+                    }
                 }
+                Voter::Failed => Err(Failure::Network),
+                Voter::Quiet => pending().await,
             }
-            Voter::Failed => Err(Failure::Network),
-            Voter::Quiet => pending().await,
         };
         // A zero requested delay needs no virtual timer tick.
         let wait = |delay: Duration| async move {
