@@ -108,6 +108,27 @@ impl Rect {
     }
 }
 
+/// When the layout would put an upward step back where it started, find
+/// the first free grid position above what blocks the way.
+pub(super) fn step_up(from: Rect, by: f32, obstacles: impl Iterator<Item = Rect> + Clone) -> f32 {
+    let over = |area: Rect| {
+        obstacles.clone().filter(move |other| {
+            area.x < other.right()
+                && other.x < area.right()
+                && area.y < other.bottom()
+                && other.y < area.bottom()
+        })
+    };
+    let mut to = from.moved(point(0., by));
+    if !over(to).any(|other| other.y < from.y && (other.bottom() / GRID).ceil() * GRID == from.y) {
+        return by;
+    }
+    while let Some(top) = over(to).map(|other| other.y).min_by(f32::total_cmp) {
+        to.y = ((top - from.height) / GRID).floor() * GRID;
+    }
+    to.y - from.y
+}
+
 /// Which part of the canvas shows, and how large.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Camera {

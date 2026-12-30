@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{
-    geometry::{snap, Camera, End, Guide, Place, Rect, Route, GRID},
+    geometry::{snap, step_up, Camera, End, Guide, Place, Rect, Route},
     map::Map,
     menu::Subject,
     paint,
@@ -826,26 +826,13 @@ impl CanvasView {
         let Some(node) = self.scene.node(Item::Block(id)) else {
             return by;
         };
-        let from = node.area;
-        let over = |area: Rect| {
-            self.scene
-                .nodes
-                .iter()
-                .filter(|other| !self.selection.contains(&other.id))
-                .map(|other| other.area)
-                .filter(move |other| area.x < other.right() && other.x < area.right())
-                .filter(move |other| area.y < other.bottom() && other.y < area.bottom())
-        };
-        let mut to = from.moved(point(0., by));
-        if !over(to)
-            .any(|other| other.y < from.y && (other.bottom() / GRID).ceil() * GRID == from.y)
-        {
-            return by;
-        }
-        while let Some(top) = over(to).map(|other| other.y).min_by(f32::total_cmp) {
-            to.y = ((top - from.height) / GRID).floor() * GRID;
-        }
-        to.y - from.y
+        let obstacles = self
+            .scene
+            .nodes
+            .iter()
+            .filter(|other| !self.selection.contains(&other.id))
+            .map(|other| other.area);
+        step_up(node.area, by, obstacles)
     }
 
     /// Where the keys moved the selection to. The keys can have led to a
