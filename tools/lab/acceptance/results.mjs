@@ -31,10 +31,12 @@ const checks = {
     'HTTPS answers on surviving addresses during a 130-second power cut',
     'the same host rejoins and serves HTTPS with its original copies',
     'five copies run without duplicates after the host returns'],
+  J: ['ordinary renewal is enabled by default on installed control',
+    'ordinary renewal survives an offline follower', 'ordinary renewal survives an offline leader'],
 };
 
 export function unrun(selection, reason) {
-  if (selection !== 'all' && !Object.hasOwn(checks, selection)) throw new Error('choose all or A through I');
+  if (selection !== 'all' && !Object.hasOwn(checks, selection)) throw new Error('choose all or A through J');
   return Object.entries(checks)
     .filter(([group]) => selection === 'all' || group === selection)
     .flatMap(([group, names]) => names.map(check => ({group, check, status: 'not run', reason})));
