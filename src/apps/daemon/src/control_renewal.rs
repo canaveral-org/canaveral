@@ -254,6 +254,7 @@ impl ConsensusGate for ControlRenewalGate {
                 &body.mutation,
                 Mutation::UpdateHostnameOrder { update, .. } if update.requires_local_order_leader()
             )
+            || matches!(&body.mutation, Mutation::Tunnel { command } if command.internal())
     }
 
     fn loss_subject(&self, Command::V2(body): &Command) -> Option<LossSubject> {

@@ -1,6 +1,7 @@
 //! Remote configuration for Cloudflare's named tunnels.
 
 use super::{ConnectorToken, Error, Intent, Provider, Route};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_domain::canonical_hostname;
 use hyper::Method;
 use serde::Deserialize;
@@ -10,7 +11,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod transport;
 
 pub enum KeyKind {
@@ -60,6 +61,27 @@ impl Cloudflare {
             zone,
             key_kind,
         })
+    }
+
+    pub async fn check_scope(&self, name: &str) -> Result<(), Error> {
+        self.check_key().await?;
+        #[derive(Deserialize)]
+        struct Zone {
+            name: String,
+            account: Account,
+        }
+        #[derive(Deserialize)]
+        struct Account {
+            id: String,
+        }
+        let zone: Zone = self
+            .api
+            .expect(Method::GET, &format!("/zones/{}", self.zone), None)
+            .await?;
+        if zone.name != name || zone.account.id != self.account {
+            return Err(Error::InvalidConfiguration);
+        }
+        Ok(())
     }
 
     fn tunnels(&self) -> String {
@@ -215,6 +237,32 @@ impl Provider for Cloudflare {
         }
     }
 
+    async fn rotate_token(
+        &self,
+        tunnel: &Intent,
+        secret: &[u8; 32],
+    ) -> Result<ConnectorToken, Error> {
+        let row = self.require_tunnel(tunnel).await?;
+        let path = format!("{}/{}", self.tunnels(), row.id);
+        let b64 = Zeroizing::new(STANDARD.encode(secret));
+        let updated = self
+            .api
+            .expect::<Tunnel>(
+                Method::PATCH,
+                &path,
+                Some(json!({ "tunnel_secret": &*b64 })),
+            )
+            .await?;
+        if updated.id != row.id || updated.name != row.name || updated.deleted_at.is_some() {
+            return Err(Error::BadReply);
+        }
+        // Rotating the secret leaves existing replicas connected. None of
+        // them have the new token yet, so disconnect the earlier replicas
+        // before any node is allowed to receive it.
+        self.disconnect(tunnel).await?;
+        self.token(tunnel).await
+    }
+
     async fn token(&self, tunnel: &Intent) -> Result<ConnectorToken, Error> {
         let tunnel = self.require_tunnel(tunnel).await?;
         let value = self
@@ -300,6 +348,18 @@ impl Provider for Cloudflare {
             .ok_or(Error::InvalidConfiguration),
             Err(error) => Err(error),
         }
+    }
+
+    async fn find_dns(
+        &self,
+        tunnel: &Intent,
+        record: &Intent,
+        hostname: &str,
+    ) -> Result<Option<String>, Error> {
+        check_zone(hostname, &self.zone_name().await?)?;
+        let tunnel = self.require_tunnel(tunnel).await?;
+        let records = self.named_records(hostname).await?;
+        existing_dns(&records, record, &marker(record)?, &target(tunnel.id))
     }
 
     async fn remove_dns(

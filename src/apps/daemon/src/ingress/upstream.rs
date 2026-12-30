@@ -153,10 +153,7 @@ impl Upstream {
                 generation: publication.generation,
                 backend: publication.backends[(start % count + offset) % count],
             })
-            .filter(|key| {
-                policy.permits(clock, *key)
-                    && policy.gate_live(clock, key.route, key.backend.permit, true)
-            })
+            .filter(|key| policy.accepts(clock, *key))
             .collect();
         let mut good = ready.len();
         if let Some((_, now)) = clock.sample() {

@@ -2074,6 +2074,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::IssueLeaseKey { .. }
         | Mutation::RemotePlacement { .. }
+        | Mutation::Tunnel { .. }
         | Mutation::SetHostnameLimits { .. }
         | Mutation::SetSharedWebListeners { .. }
         | Mutation::ClaimHostname { .. }
@@ -6342,7 +6343,7 @@ fn compose_assign_permanent_stages_the_parent_commit_sequence() {
 
 #[test]
 fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
-    let (tx, workload, lease) = compose_fenceable();
+    let (mut tx, workload, lease) = compose_fenceable();
     // The workload holds a project address; Network retires it from the
     // committed reservation, after Cluster prunes the assignment rows.
     let unassign = command(
@@ -6417,6 +6418,16 @@ fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
             "{key:?}"
         );
     }
+
+    tx.put(
+        RecordKey::TunnelPlatform(HOST),
+        Record::ExecutionRevision(10),
+    )
+    .unwrap();
+    let removal = staged(&tx, &remove);
+    assert!(removal
+        .writes
+        .contains(&(RecordKey::TunnelPlatform(HOST), Record::Pruned)));
 }
 
 #[test]

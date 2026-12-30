@@ -185,6 +185,7 @@ mod tests {
             hostname_http: Vec::new(),
             hostname_https: Vec::new(),
             hostname_upstreams: Vec::new(),
+            tunnel: None,
         };
         let clock = FakeClock(boot, 0);
         let horizon = Horizon {

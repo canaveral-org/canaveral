@@ -2109,9 +2109,11 @@ fn verifies_release_with_literal_0_10_0_manifest() {
     // and that installer named the group cnv-<marker>.
     host.state.borrow_mut().legacy_group = true;
     let fixture = include_str!("../fixtures/manifest-0.10.0.json");
-    // That release's service could swap. Its unit is otherwise this one.
+    // That release could swap and predated the tunnel origin directory.
     let current = host.layout.definition(true);
-    let released = current.replace("MemorySwapMax=0\n", "");
+    let released = current
+        .replace("MemorySwapMax=0\n", "")
+        .replace("ReadWritePaths=-/run/canaveral-tunnel/origin\n", "");
     let digest = hash(released.as_bytes());
     assert_ne!(released, current);
     assert!(fixture.contains(&digest));

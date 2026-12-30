@@ -4,6 +4,9 @@ quarantine: []
 # Slow tests and measurements that intentionally run outside the required suite.
 # With a platform (Linux or macOS), the test is skipped only there.
 extended:
+  - test: canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::shuffled_rollout_events_recover_across_five_thousand_seeds
+    job: core/foundation-store
+    reason: Local matrix of 5,000 shuffled rollout seeds; the required suite runs a smaller set
   - test: canaveral_store::tests::seeded_crash_soak
     job: core/foundation-store
     reason: tools/ci/repeat-tests.sh runs the crash-window soak locally

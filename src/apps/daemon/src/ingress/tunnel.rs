@@ -11,7 +11,7 @@ use rustix::fs::{flock, FlockOperation};
 #[cfg(any(target_os = "linux", test))]
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs::{self, File},
     future::pending,
     io,
@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{
     net::{UnixListener, UnixStream},
-    sync::mpsc,
+    sync::{mpsc, OwnedSemaphorePermit, Semaphore},
     task::JoinHandle,
 };
 
@@ -48,6 +48,24 @@ pub struct TunnelGrant {
 }
 
 impl TunnelGrant {
+    /// Convert the connector origins from the same revision as the direct
+    /// projection passed to the ingress engine.
+    pub fn from_projection(projection: &canaveral_domain::IngressProjection) -> Vec<Self> {
+        projection
+            .tunnel
+            .iter()
+            .flat_map(|grant| &grant.origins)
+            .filter_map(|origin| {
+                Some(Self {
+                    hostname: origin.hostname.clone(),
+                    origin: Origin::new(origin.origin)?,
+                    upstream: origin.upstream.clone(),
+                    hostname_connections: origin.hostname_connections,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn listener(&self) -> IngressRetirement {
         IngressRetirement {
             route: self.upstream.route,
@@ -64,6 +82,13 @@ pub struct TunnelDirectory {
 }
 
 impl TunnelDirectory {
+    #[cfg(test)]
+    pub(crate) fn fixture(path: PathBuf) -> io::Result<Self> {
+        fs::set_permissions(&path, fs::Permissions::from_mode(DIRECTORY_MODE))?;
+        let gid = fs::metadata(&path)?.gid();
+        Self::open_at(path, rustix::process::geteuid().as_raw(), gid)
+    }
+
     /// The installer grants the dedicated connector group traversal and owns
     /// the parent directories. The ingress daemon alone creates sockets here.
     #[cfg(target_os = "linux")]
@@ -225,7 +250,7 @@ pub(super) fn admit_grants(
     grants
 }
 
-pub(super) struct Accepted(Origin, UnixStream);
+pub(super) struct Accepted(Origin, UnixStream, OwnedSemaphorePermit);
 
 struct Host {
     grant: TunnelGrant,
@@ -246,9 +271,15 @@ pub(super) struct Front {
     sender: mpsc::Sender<Accepted>,
     receiver: mpsc::Receiver<Accepted>,
     held: Option<Accepted>,
+    retained: VecDeque<Accepted>,
+    waiting: Arc<Semaphore>,
 }
 
 impl Front {
+    pub(super) fn enable(&mut self, directory: TunnelDirectory) {
+        self.directory.get_or_insert(directory);
+    }
+
     pub(super) fn new(directory: Option<TunnelDirectory>) -> Self {
         let (sender, receiver) = mpsc::channel(QUEUE);
         Self {
@@ -258,6 +289,8 @@ impl Front {
             sender,
             receiver,
             held: None,
+            retained: VecDeque::new(),
+            waiting: Arc::new(Semaphore::new(QUEUE + 1)),
         }
     }
 
@@ -265,7 +298,7 @@ impl Front {
         if !fresh || self.hosts.is_empty() {
             return pending().await;
         }
-        if let Some(socket) = self.held.take() {
+        if let Some(socket) = self.held.take().or_else(|| self.retained.pop_front()) {
             return socket;
         }
         self.receiver.recv().await.expect("the front owns a sender")
@@ -317,10 +350,23 @@ impl Front {
             }
         }
         self.trim(usize::MAX, |_| 0).await;
-        // Pending sockets may have been accepted against an earlier revision.
+        // Keep the relative order and the capacity permits for the surviving
+        // origins. Removed listeners have already stopped sending sockets.
         if removed {
-            self.held = None;
-            while self.receiver.try_recv().is_ok() {}
+            self.held = self
+                .held
+                .take()
+                .filter(|socket| self.hosts.contains_key(&socket.0));
+            self.retained
+                .retain(|socket| self.hosts.contains_key(&socket.0));
+            for _ in 0..self.receiver.len() {
+                let Ok(socket) = self.receiver.try_recv() else {
+                    break;
+                };
+                if self.hosts.contains_key(&socket.0) {
+                    self.retained.push_back(socket);
+                }
+            }
         }
     }
 
@@ -336,6 +382,7 @@ impl Front {
             };
             let origin = grant.origin.clone();
             let sender = self.sender.clone();
+            let waiting = Arc::clone(&self.waiting);
             let uid = self
                 .directory
                 .as_ref()
@@ -345,8 +392,16 @@ impl Front {
                 loop {
                     let (stream, _) =
                         reactor::accept_with_backoff(|| socket.listener.accept()).await;
-                    if connector_peer(&stream, uid)
-                        && sender.send(Accepted(origin.clone(), stream)).await.is_err()
+                    if !connector_peer(&stream, uid) {
+                        continue;
+                    }
+                    let Ok(slot) = Arc::clone(&waiting).acquire_owned().await else {
+                        break;
+                    };
+                    if sender
+                        .send(Accepted(origin.clone(), stream, slot))
+                        .await
+                        .is_err()
                     {
                         break;
                     }
@@ -396,7 +451,7 @@ impl Front {
 
     pub(super) fn accept(
         &mut self,
-        Accepted(origin, stream): Accepted,
+        Accepted(origin, stream, _slot): Accepted,
         dial: https::Dial,
         clock: Arc<dyn super::Clock>,
         budget: usize,
