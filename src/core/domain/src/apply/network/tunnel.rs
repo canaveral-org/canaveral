@@ -1,8 +1,8 @@
 use super::*;
 use crate::tunnel::{
     TunnelConnector, TunnelDispatch, TunnelEffect, TunnelEffectResult, TunnelHandle,
-    TunnelHostnameStatus, TunnelMutation, TunnelNodeGrant, TunnelOriginGrant, TunnelPublication,
-    TunnelQuery, TunnelState, TunnelStatus, TunnelWait, MAX_TUNNEL_DELEGATIONS,
+    TunnelHostnameStatus, TunnelMutation, TunnelNodeGrant, TunnelOriginGrant, TunnelOriginReport,
+    TunnelPublication, TunnelQuery, TunnelState, TunnelStatus, TunnelWait, MAX_TUNNEL_DELEGATIONS,
     MAX_TUNNEL_HOSTNAMES, TUNNEL_CLEANUP_RECHECK, TUNNEL_CONNECTOR_LEASE_SECONDS,
     TUNNEL_DISPATCH_SECONDS, TUNNEL_STOP_GRACE,
 };
@@ -79,7 +79,7 @@ fn route_status(
     let ready = row
         .connectors
         .iter()
-        .filter(|node| node.ready && !node.stopping && now < node.until)
+        .filter(|node| row.connector_serves(node, now))
         .count();
     let reason = if publication.withdrawing_since.is_some() {
         TunnelWait::Withdrawing
@@ -95,6 +95,13 @@ fn route_status(
         .is_none_or(|tunnel| tunnel.token.is_none())
     {
         TunnelWait::TokenPending
+    } else if ready == 0
+        && row
+            .connectors
+            .iter()
+            .any(|node| !node.stopping && now < node.until && !row.origins_ready(node.node, now))
+    {
+        TunnelWait::OriginPending
     } else if ready == 0 {
         TunnelWait::ConnectorPending
     } else if !row
@@ -103,11 +110,6 @@ fn route_status(
         .any(|route| route.origin == publication.intent)
     {
         TunnelWait::RoutesPending
-    } else if publication
-        .origin_ready_until
-        .is_none_or(|until| now >= until)
-    {
-        TunnelWait::OriginPending
     } else if publication.dns_id.is_none() {
         TunnelWait::DnsPending
     } else if ready == 1 {
@@ -207,10 +209,10 @@ pub(super) fn read(reader: &impl Reader, identity: Identity, query: TunnelQuery)
                     .collect(),
                 connectors: row
                     .connectors
-                    .into_iter()
-                    .map(|mut node| {
-                        node.ready &= !node.stopping && now < node.until;
-                        node
+                    .iter()
+                    .map(|node| TunnelConnector {
+                        ready: row.connector_serves(node, now),
+                        ..node.clone()
                     })
                     .collect(),
                 delegations: row.delegations,
@@ -455,7 +457,6 @@ pub(super) fn prepare(
                 withdrawing_since: None,
                 checked_absent: false,
                 dns_conflict: false,
-                origin_ready_until: None,
             });
             row.publications.sort_by(|a, b| a.hostname.cmp(&b.hostname));
         }
@@ -667,6 +668,7 @@ fn complete(
         let missing = tunnel.id.take().ok_or(ErrorCode::IngressClaimStale)?;
         tunnel.token = None;
         row.routes.clear();
+        row.origin_reports.clear();
         for connector in &mut row.connectors {
             connector.ready = false;
         }
@@ -930,6 +932,11 @@ pub(super) fn project(
     let Some(ready) = connector_ready.filter(|_| host.live) else {
         return Ok(None);
     };
+    if reader.get(&RecordKey::IngressFence(host.actor))?.is_some()
+        || crate::protected_host_suspect(reader, host.actor)?
+    {
+        return Ok(None);
+    }
     plan.put(
         RecordKey::TunnelPlatform(host.actor),
         Record::ExecutionRevision(now.saturating_add(12)),
@@ -950,8 +957,12 @@ pub(super) fn project(
         .ok_or(StoreError::Corrupt)?
         .intent;
     let mut origins = Vec::new();
-    let mut updated = row.connectors[index].ready != ready;
-    row.connectors[index].ready = ready;
+    let mut observed_origins = Vec::new();
+    let expected_origins = row
+        .publications
+        .iter()
+        .filter(|item| item.withdrawing_since.is_none() && !item.dns_conflict)
+        .count();
     let hostname_connections = hostname::limits(reader)?.hostname_connections_per_node;
     for publication in &mut row.publications {
         let project = ingress::route_project(publication.route)?;
@@ -959,8 +970,6 @@ pub(super) fn project(
             || publication.dns_conflict
             || !host.eligible(project)
             || !ports::organisation_active(reader, project.organisation_id)?
-            || matches!(reader.get(&RecordKey::IngressFence(host.actor))?,
-                Some(Record::ExecutionRevision(fence)) if fence >= publication.generation)
         {
             continue;
         }
@@ -974,16 +983,13 @@ pub(super) fn project(
             continue;
         };
         hostname::https::authorize(reader, plan, publication.route, host.actor, now, until)?;
-        let observed = ready
-            && !upstream.backends.is_empty()
+        if !upstream.backends.is_empty()
             && matches!(
                 reported.get(&publication.generation),
                 Some(IngressRuntimeState::Listening)
-            );
-        if observed {
-            let ready_until = Some(until.min(now.saturating_add(6)));
-            updated |= publication.origin_ready_until != ready_until;
-            publication.origin_ready_until = ready_until;
+            )
+        {
+            observed_origins.push(publication.intent);
         }
         origins.push(TunnelOriginGrant {
             hostname: publication.hostname.clone(),
@@ -992,13 +998,24 @@ pub(super) fn project(
             hostname_connections,
         });
     }
-    if updated {
-        save(plan, row)?;
+    let connect = expected_origins > 0 && observed_origins.len() == expected_origins;
+    row.connectors[index].ready = ready && connect;
+    row.origin_reports
+        .retain(|report| report.node != host.actor && now < report.until);
+    if connect {
+        row.origin_reports.push(TunnelOriginReport {
+            node: host.actor,
+            until: until.min(now.saturating_add(6)),
+            origins: observed_origins,
+        });
+        row.origin_reports.sort_by_key(|report| report.node);
     }
+    save(plan, row)?;
     Ok(Some(TunnelNodeGrant {
         intent,
         until,
         origins,
+        connect,
     }))
 }
 

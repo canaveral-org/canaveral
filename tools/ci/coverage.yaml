@@ -19794,6 +19794,7 @@ coverage:
           - canaveral_domain::apply::network::tunnel::tests::failed_dns_cleanup_does_not_delay_another_publication
           - canaveral_domain::apply::network::tunnel::tests::a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup
           - canaveral_domain::apply::network::tunnel::tests::an_incompatible_organisation_cannot_displace_live_connectors
+          - canaveral_domain::apply::network::tunnel::tests::one_listening_node_cannot_cover_for_a_second_connector
           - canaveral_domain::apply::network::tunnel::tests::tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal
           - canaveral_store::replication::tests::tunnel_effect_commands_require_the_current_consensus_leader

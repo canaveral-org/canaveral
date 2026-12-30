@@ -190,6 +190,7 @@ pub(super) async fn reply(
     let tunnel_token = match projection
         .as_ref()
         .and_then(|projection| projection.tunnel.as_ref())
+        .filter(|grant| grant.connect)
     {
         Some(grant) => deliver_token(store, services.wrapping_key_file, node, grant).await,
         None => None,

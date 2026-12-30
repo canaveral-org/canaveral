@@ -101,6 +101,7 @@ async fn unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_a
         projection.tunnel = Some(canaveral_domain::tunnel::TunnelNodeGrant {
             intent: Uuid::new_v4(),
             until: projection.grant_deadline,
+            connect: true,
             origins: vec![canaveral_domain::tunnel::TunnelOriginGrant {
                 hostname: NAME.into(), origin: origin_id, upstream, hostname_connections: 1,
             }],

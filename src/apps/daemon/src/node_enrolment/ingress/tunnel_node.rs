@@ -27,6 +27,17 @@ pub(super) fn origins(projection: &IngressProjection) -> Vec<TunnelGrant> {
     TunnelGrant::from_projection(projection)
 }
 
+/// Check the result of the current preparation before running the connector.
+pub(super) fn all_origins_listening(report: &Report, expected: &[IngressRetirement]) -> bool {
+    !expected.is_empty()
+        && expected.iter().all(|listener| {
+            report
+                .hostnames
+                .iter()
+                .any(|entry| *entry == (*listener, IngressRuntimeState::Listening))
+        })
+}
+
 pub(super) async fn renew(
     horizon: Horizon,
     scope: Option<(Uuid, Timestamp, Timestamp)>,

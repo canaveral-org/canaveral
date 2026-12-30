@@ -131,7 +131,6 @@ pub struct TunnelPublication {
     pub withdrawing_since: Option<Timestamp>,
     pub checked_absent: bool,
     pub dns_conflict: bool,
-    pub origin_ready_until: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -156,6 +155,8 @@ pub struct TunnelNodeGrant {
     pub intent: Uuid,
     pub until: Timestamp,
     pub origins: Vec<TunnelOriginGrant>,
+    #[serde(default)]
+    pub connect: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -165,6 +166,14 @@ pub struct TunnelConnector {
     pub until: Timestamp,
     pub ready: bool,
     pub stopping: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelOriginReport {
+    pub node: NodeActor,
+    pub until: Timestamp,
+    pub origins: Vec<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -243,6 +252,8 @@ pub struct TunnelState {
     pub delegations: Vec<TunnelDelegation>,
     pub publications: Vec<TunnelPublication>,
     pub connectors: Vec<TunnelConnector>,
+    #[serde(default)]
+    pub origin_reports: Vec<TunnelOriginReport>,
     pub routes: Vec<TunnelRoute>,
     pub effect: Option<TunnelEffect>,
     pub effect_number: Version,
@@ -252,6 +263,25 @@ pub struct TunnelState {
 }
 
 impl TunnelState {
+    pub fn origins_ready(&self, node: NodeActor, now: Timestamp) -> bool {
+        self.origin_reports.iter().any(|report| {
+            report.node == node
+                && now < report.until
+                && self
+                    .publications
+                    .iter()
+                    .filter(|item| item.withdrawing_since.is_none() && !item.dns_conflict)
+                    .all(|item| report.origins.contains(&item.intent))
+        })
+    }
+
+    pub fn connector_serves(&self, connector: &TunnelConnector, now: Timestamp) -> bool {
+        connector.ready
+            && !connector.stopping
+            && now < connector.until
+            && self.origins_ready(connector.node, now)
+    }
+
     pub fn desired_routes(&self) -> Vec<TunnelRoute> {
         self.publications
             .iter()
@@ -309,11 +339,10 @@ impl TunnelState {
                 && tunnel.id.is_some()
                 && row.dns_id.is_none()
                 && (row.dns_conflict
-                    || (row.origin_ready_until.is_some_and(|until| now < until)
-                        && self
-                            .connectors
-                            .iter()
-                            .any(|node| node.ready && !node.stopping && now < node.until)))
+                    || self
+                        .connectors
+                        .iter()
+                        .any(|node| self.connector_serves(node, now)))
             {
                 return Some(TunnelEffect::EnsureDns {
                     publication: row.intent,

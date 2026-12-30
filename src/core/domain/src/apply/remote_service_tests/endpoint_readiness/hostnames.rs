@@ -631,7 +631,6 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
                     withdrawing_since: None,
                     checked_absent: false,
                     dns_conflict: false,
-                    origin_ready_until: None,
                 }],
                 connectors: vec![TunnelConnector {
                     node: HOST,

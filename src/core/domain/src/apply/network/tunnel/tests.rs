@@ -69,7 +69,6 @@ fn stored(seed: u64) -> MemoryTransaction {
                 withdrawing_since: None,
                 checked_absent: false,
                 dns_conflict: false,
-                origin_ready_until: None,
             }],
             ..TunnelState::default()
         },
@@ -198,7 +197,16 @@ fn tunnel_replays_every_effect_after_a_lost_reply_and_rechecks_before_forgetting
                         stopping: id == 20,
                     })
                     .collect();
-                row.publications[0].origin_ready_until = Some(now + 18);
+                row.origin_reports = row
+                    .connectors
+                    .iter()
+                    .filter(|node| node.ready)
+                    .map(|node| TunnelOriginReport {
+                        node: node.node,
+                        until: now + 18,
+                        origins: vec![INTENT],
+                    })
+                    .collect();
                 tx.put(
                     RecordKey::TunnelState,
                     Record::TunnelState(Box::new(row.clone())),
@@ -353,7 +361,6 @@ fn failed_dns_cleanup_does_not_delay_another_publication() {
     other.route.id = Uuid::from_u128(999);
     other.intent = Uuid::from_u128(998);
     other.hostname = "other.example.com".into();
-    other.origin_ready_until = Some(140);
     row.publications = vec![first.clone(), other.clone()];
     let handle = row.tunnel.as_mut().unwrap();
     handle.id = Some(TUNNEL.into());
@@ -367,6 +374,11 @@ fn failed_dns_cleanup_does_not_delay_another_publication() {
         until: 140,
         ready: true,
         stopping: false,
+    });
+    row.origin_reports.push(TunnelOriginReport {
+        node: row.connectors[0].node,
+        until: 140,
+        origins: vec![other.intent],
     });
     let cleanup = TunnelEffect::RemoveDns {
         publication: first.intent,
@@ -455,4 +467,54 @@ fn an_incompatible_organisation_cannot_displace_live_connectors() {
     assert!(claim_fits(&tx, &row, PROJECT, 100).unwrap());
     assert!(!claim_fits(&tx, &row, other, 100).unwrap());
     assert!(serves(&row, ROUTE, actor, 100));
+}
+
+#[test]
+fn one_listening_node_cannot_cover_for_a_second_connector() {
+    let tx = stored(41);
+    let mut row = state(&tx).unwrap();
+    row.tunnel.as_mut().unwrap().id = Some(TUNNEL.into());
+    row.tunnel.as_mut().unwrap().token = Some(key());
+    row.publications[0].dns_id = Some("owned".into());
+    let mut other = row.publications[0].clone();
+    other.intent = SECOND;
+    other.hostname = "other.example.com".into();
+    row.publications.push(other);
+    row.routes = row.desired_routes();
+    row.connectors = [FIRST, SECOND]
+        .map(|node_id| TunnelConnector {
+            node: NodeActor {
+                node_id,
+                incarnation: 1,
+            },
+            until: 125,
+            ready: true,
+            stopping: false,
+        })
+        .to_vec();
+    row.origin_reports = vec![
+        TunnelOriginReport {
+            node: row.connectors[0].node,
+            until: 120,
+            origins: vec![INTENT, SECOND],
+        },
+        TunnelOriginReport {
+            node: row.connectors[1].node,
+            until: 120,
+            origins: vec![INTENT],
+        },
+    ];
+    assert_eq!(
+        route_status(&row, &row.publications[0], 102).reason,
+        TunnelWait::OnlyOneConnector
+    );
+    row.origin_reports[1].origins.push(SECOND);
+    assert_eq!(
+        route_status(&row, &row.publications[0], 102).reason,
+        TunnelWait::Active
+    );
+    assert_eq!(
+        route_status(&row, &row.publications[0], 120).reason,
+        TunnelWait::OriginPending
+    );
 }

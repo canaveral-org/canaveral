@@ -154,7 +154,8 @@ impl Reply {
                 || self
                     .projection
                     .as_ref()
-                    .is_some_and(|projection| projection.tunnel.is_some()))
+                    .and_then(|projection| projection.tunnel.as_ref())
+                    .is_some_and(|grant| grant.connect))
             && self.projection.is_some() == snapshot
             && self.mesh_revision.is_some() == snapshot
             && self.projection.as_ref().is_none_or(|projection| {
@@ -565,7 +566,9 @@ where
         projection.publications.retain(held);
         projection.hostname_upstreams.retain(held);
         if let Some(tunnel) = &mut projection.tunnel {
+            let origins = tunnel.origins.len();
             tunnel.origins.retain(|origin| held(&origin.upstream));
+            tunnel.connect &= tunnel.origins.len() == origins;
         }
         // Platform preparation can block without extending the old engine horizon.
         let Ok(mut prepared) = platform.prepare(&projection, horizon, &bound).await else {
@@ -577,14 +580,33 @@ where
         let connector = projection
             .tunnel
             .as_ref()
-            .map(|grant| (grant.intent, grant.until, projection.clock));
+            .filter(|grant| grant.connect)
+            .map(|grant| {
+                let expected = grant
+                    .origins
+                    .iter()
+                    .map(|origin| IngressRetirement {
+                        route: origin.upstream.route,
+                        generation: origin.upstream.generation,
+                    })
+                    .collect::<Vec<_>>();
+                ((grant.intent, grant.until, projection.clock), expected)
+            });
         let Ok(report) = engine
             .reconcile_with_tunnels(horizon, projection, prepared, origins)
             .await
         else {
             continue;
         };
-        tunnel_node::renew(horizon, connector, token).await;
+        if let (Some((scope, expected)), Some(token)) = (connector, token) {
+            if tunnel_node::all_origins_listening(&report, &expected) {
+                tunnel_node::renew(horizon, Some(scope), Some(token)).await;
+            } else {
+                tunnel_node::stop().await;
+            }
+        } else if tunnels_enabled {
+            tunnel_node::stop().await;
+        }
         observations = listener_observations(report, address_in_use);
     }
 }
