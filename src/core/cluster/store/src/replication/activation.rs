@@ -11,9 +11,8 @@ use futures_util::{stream::FuturesUnordered, StreamExt};
 use openraft::vote::RaftLeaderId;
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
+    fs::File,
     io::{self, Read, Write},
-    os::unix::fs::MetadataExt,
     path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -43,14 +42,24 @@ struct DatabaseFile {
 }
 
 impl DatabaseFile {
+    #[cfg(unix)]
     fn read(database: &Database) -> io::Result<Self> {
-        let metadata = fs::metadata(database.path())?;
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(database.path())?;
         Ok(Self {
             device: metadata.dev(),
             inode: metadata.ino(),
             created: metadata.created().ok(),
         })
     }
+
+    /// Without a stable file identity a witness cannot be bound to this
+    /// database, so automatic renewal is unavailable.
+    #[cfg(not(unix))]
+    fn read(_: &Database) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     fn same_file(&self, current: &Self) -> bool {
         // Device numbers can change when the same filesystem is remounted.
         // Without creation time, keep the device check to distinguish
