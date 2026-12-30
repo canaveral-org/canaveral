@@ -16178,6 +16178,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::public_dns_settings_reach_the_executor_and_survive_a_control_outage
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_new_public_dns_setting_rechecks_the_existing_link
   - capabilities:
       - feature:host-executor-keeps-the-internet-link-only-beside-a-mesh-that-admits-it
     checks:
