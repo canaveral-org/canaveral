@@ -45,9 +45,12 @@ export function unpackFont(woff) {
   woff.copy(head, 0, 4, 8);
   [count, 16 << power, power, 16 * count - (16 << power)].forEach((value, index) => head.writeUInt16BE(value, 4 + 2 * index));
   let at = head.length;
-  for (let index = 0; index < count; index++) {
-    const entry = 44 + 20 * index, record = 12 + 16 * index;
-    const [offset, packed, length] = [4, 8, 12].map(field => woff.readUInt32BE(entry + field));
+  // The tables keep the order of the original, which the font's checksum covers.
+  const entries = Array.from({ length: count }, (_, index) => {
+    const [offset, packed, length] = [4, 8, 12].map(field => woff.readUInt32BE(44 + 20 * index + field));
+    return { entry: 44 + 20 * index, record: 12 + 16 * index, offset, packed, length };
+  }).sort((one, other) => one.offset - other.offset);
+  for (const { entry, record, offset, packed, length } of entries) {
     const bytes = woff.subarray(offset, offset + packed), table = packed < length ? inflateSync(bytes) : bytes;
     if (table.length !== length) throw new Error('A table of the font has another length than it says.');
     woff.copy(head, record, entry, entry + 4);

@@ -529,6 +529,13 @@ jobs:
         working-directory: src/apps/console
       - run: cargo clippy --all-targets --locked --features daemon-integration -- -D warnings
         working-directory: src/apps/console
+      # The same program for a browser. One system is enough: the target is the same.
+      - name: Check the Console for a browser
+        if: runner.os == 'Linux'
+        working-directory: src/apps/console
+        run: |
+          ../../../tools/ci/retry.sh rustup target add wasm32-unknown-unknown
+          cargo clippy --locked --target wasm32-unknown-unknown --bin canaveral-console -- -D warnings
       - name: Install checksum-pinned cargo-deny
         env:
           DENY_TARGET: ${{ matrix.deny-target }}

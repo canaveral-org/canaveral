@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pack, unpack } from './archive.mjs';
 import { BINARIES, DETACHED_ASSETS, EXTRA_ASSETS, RECORD, STD_NOTICES, SUMS, TARGETS, archiveName, archiveRoot, coveredAssets, sbomName } from './assets.mjs';
-import { dependencyClosure } from './cargo.mjs';
+import { carrying, dependencyClosure } from './cargo.mjs';
 import { createLicenses } from './licenses.mjs';
 import { createSbom } from './sbom.mjs';
 import { checkFinalSigning, developerIdAuthority, machoSignature, runCommand } from './signing.mjs';
@@ -255,15 +255,22 @@ function readBuild(directory, target, version, commit) {
   return { record, files };
 }
 
+const CONSOLE = 'src/apps/console';
+
+/** What the binaries link. canaverald also carries the Console for a browser. */
+const shippedClosure = (root, target) => carrying(dependencyClosure(root, target), 'canaverald',
+  dependencyClosure(join(root, CONSOLE), 'wasm32-unknown-unknown', { console: 'canaveral-console' }));
+
 /**
  * Build the complete release directory. `builds` holds one directory per
  * target with the binaries and their build.json. Each input is read once, so
  * the recorded digests are those of the packed bytes. `stdNotices` returns
  * the standard library notices of the pinned Rust toolchain.
  */
-export function packageRelease({ builds, output, version, commit, candidateRun, allowTestData = false, root = ROOT, extras = EXTRA_ASSETS, closureOf = target => dependencyClosure(root, target), stdNotices = () => rustStdNotices(root) }) {
+export function packageRelease({ builds, output, version, commit, candidateRun, allowTestData = false, root = ROOT, extras = EXTRA_ASSETS, closureOf = target => shippedClosure(root, target), stdNotices = () => rustStdNotices(root) }) {
   parseVersion(version);
-  const license = readRegular(join(root, 'LICENSE')), notices = readRegular(join(root, 'THIRD_PARTY_NOTICES.md'));
+  const license = readRegular(join(root, 'LICENSE'));
+  const notices = Buffer.concat([readRegular(join(root, 'THIRD_PARTY_NOTICES.md')), Buffer.from('\n'), readRegular(join(root, CONSOLE, 'THIRD_PARTY_NOTICES.md'))]);
   const std = stdNotices();
   const stdRecord = { version: std.version, notices: { name: STD_NOTICES, sha256: describeFile(STD_NOTICES, std.bytes).sha256 } };
   const assets = new Map(Object.entries(extras).map(([name, path]) => [name, readRegular(join(root, path))]));

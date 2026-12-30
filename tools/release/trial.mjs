@@ -61,7 +61,7 @@ export const RESTART = {
   linux: ['/usr/bin/systemctl', ['restart', 'canaveral-core.service']],
   macos: ['/bin/launchctl', ['kickstart', '-k', 'system/com.canaveral.core']],
 };
-export const STEPS = ['verify', 'unpack', 'install', 'versions', 'sign-in', 'restart', 'upgrade', 'uninstall'];
+export const STEPS = ['verify', 'unpack', 'install', 'versions', 'sign-in', 'restart', 'upgrade', 'console', 'uninstall'];
 
 /** The release target of this machine, or null when there is none. */
 export function hostTarget(platform = process.platform, arch = process.arch) {
@@ -247,6 +247,18 @@ export async function runTrial({
       // The account created before the upgrade still signs in.
       await signIn(state.account);
       return { from: state.previous.version, to: state.release.version, state_format_change: formatChange };
+    });
+    await step('console', async () => {
+      // Last, because an earlier release may not have carried the page.
+      const get = async path => {
+        const response = await fetch(new URL(path, API).href, { method: 'GET', headers: { accept: '*/*' } });
+        if (response.status !== 200) throw new Error(`GET ${path} answered ${response.status}, not 200.`);
+        return response.text();
+      };
+      const script = /<script type="module" src="(\/assets\/[0-9a-f]+\/start\.js)">/.exec(await get('/'))?.[1];
+      if (!script) throw new Error('The daemon serves a page that does not start the Console.');
+      await get(script);
+      return { script };
     });
   } finally {
     await step('uninstall', async () => {

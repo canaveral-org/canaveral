@@ -1,6 +1,8 @@
 # Third-party notices
 
 Canaveral Console has [its own notices](src/apps/console/THIRD_PARTY_NOTICES.md).
+`canaverald` carries the Console for a browser, so each release archive has
+them below these.
 
 ## Container runtime fixtures
 

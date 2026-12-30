@@ -154,6 +154,7 @@
     "canaverald::client_stream": "container converted",
     "canaverald::compose": "composition converted",
     "canaverald::compute": "compute converted",
+    "canaverald::console": "foundation converted",
     "canaverald::container_output": "container converted",
     "canaverald::control_features": "cluster converted",
     "canaverald::control_membership": "cluster converted",

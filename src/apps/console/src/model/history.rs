@@ -173,6 +173,24 @@ mod tests {
     }
 
     #[test]
+    fn the_buttons_of_a_browser_retrace_the_visits_too() {
+        let mut history = History::new(Route::Connection);
+        history.visit(Route::Nodes);
+        history.visit(Route::Queue);
+
+        assert!(history.arrive(Route::Nodes));
+        assert!(history.can_go_forward());
+        assert!(!history.arrive(Route::Nodes));
+        assert!(history.arrive(Route::Queue));
+        assert!(!history.can_go_forward());
+
+        // An address that someone typed or followed is a visit of its own.
+        assert!(history.arrive(Route::Projects));
+        assert!(history.back());
+        assert_eq!(history.current(), Route::Queue);
+    }
+
+    #[test]
     fn detail_screens_are_retraced_too() {
         let lab = Route::Organisation("7e000000-0000-4000-8000-000000000001".parse().unwrap());
         let works = Route::Organisation("7e000000-0000-4000-8000-000000000002".parse().unwrap());

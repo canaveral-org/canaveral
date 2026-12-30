@@ -2741,6 +2741,7 @@ coverage:
       - job: validate
         tests:
           - boundaries::daemon boundary rejects static asset serving and embedding
+          - boundaries::the daemon carries the Console for a browser in two files and nowhere else
   - capabilities:
       - feature:watch-delivery
       - feature:watch-revocation
@@ -9366,6 +9367,7 @@ coverage:
           - organisations::a_missing_organisation_says_so
           - canaveral_console::model::route::tests::a_detail_screen_belongs_to_its_list
           - canaveral_console::model::history::tests::detail_screens_are_retraced_too
+          - canaveral_console::model::history::tests::the_buttons_of_a_browser_retrace_the_visits_too
           - canaveral_console::model::text::organisations::tests::counts_read_well
   - capabilities:
       - feature:console-nodes
@@ -10025,6 +10027,26 @@ coverage:
         tests:
           - canaveral_console::update::tests::a_build_says_its_version_number_and_commit
   - capabilities:
+      - feature:console-in-a-browser
+    checks:
+      - job: core/console
+        commands:
+          - cargo clippy --locked --target wasm32-unknown-unknown --bin canaveral-console -- -D warnings
+        tests:
+          - canaveral_console::model::route::tests::every_screen_is_found_at_its_address
+      - job: core/foundation
+        tests:
+          - canaverald::console::tests::a_browser_gets_the_page_and_keeps_only_its_files
+          - canaverald::console::tests::another_address_leads_to_the_one_that_can_sign_in
+          - canaverald::console::tests::a_build_without_the_page_serves_none
+      - job: core/tools
+        tests:
+          - release::the fonts of the browser Console unpack to whole TrueType fonts
+          - release::the browser Console keeps its files in a folder named after them
+          - release::the page of the browser Console runs nothing of its own inline
+          - release::the browser Console is bound with the version it is locked to
+          - release::the SBOM lists what the browser Console in the daemon is made of
+  - capabilities:
       - feature:console-debian-package
     checks:
       - job: core/tools
@@ -10101,6 +10123,7 @@ coverage:
           - release::on macOS the trial restarts through launchd and checks the macOS paths
           - release::the trial upgrades from a previous release and keeps its state
           - release::a failed step still uninstalls and fails the trial
+          - release::a daemon without the Console fails the trial
   - capabilities:
       - feature:release-record
     checks:

@@ -311,6 +311,12 @@ test('daemon boundary rejects static asset serving and embedding', () => {
   ]);
 });
 
+test('the daemon carries the Console for a browser in two files and nowhere else', () => {
+  const pkg = { features: {}, dependencies: [] }, page = 'static PAGE: &[u8] = include_bytes!("page");';
+  const files = ['src/apps/daemon/build.rs', 'src/apps/daemon/src/console.rs', 'src/apps/daemon/src/console/more.rs', 'src/apps/daemon/src/api.rs'];
+  assert.deepEqual(daemonAssetViolations(pkg, files.map(file => [file, page])), files.slice(2).map(file => `${file} embeds or serves static assets`));
+});
+
 test('boundary runner reports when cargo is missing', () => {
   const result = spawnSync(process.execPath, [fileURLToPath(new URL('./check-boundaries.mjs', import.meta.url))], { env: { ...process.env, PATH: '' }, encoding: 'utf8' });
   assert.equal(result.status, 1);

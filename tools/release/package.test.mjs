@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pack, unpack } from './archive.mjs';
 import { EXTRA_ASSETS, RECORD, STD_NOTICES, SUMS, TARGETS, archiveName, coveredAssets, sbomName } from './assets.mjs';
-import { REGISTRY, combine, lockChecksums, parseTree } from './cargo.mjs';
+import { REGISTRY, carrying, combine, lockChecksums, parseTree } from './cargo.mjs';
 import { createLicenses } from './licenses.mjs';
 import { ROOT, checkPlatformFloor, checkRelease, describeBuild, elfVersionNeeds, machoMinimums, macosSignature, packageRelease, parseRecord, parseStateFormat, verifyRelease } from './package.mjs';
 import { createSbom } from './sbom.mjs';
@@ -33,6 +33,8 @@ function fixture(t, { version = VERSION } = {}) {
   // The files copied into every release, as the repository has them.
   for (const path of Object.values(EXTRA_ASSETS)) cpSync(join(ROOT, path), join(root, path));
   writeFileSync(join(root, 'THIRD_PARTY_NOTICES.md'), '# Third-party notices\n');
+  mkdirSync(join(root, 'src/apps/console'), { recursive: true });
+  writeFileSync(join(root, 'src/apps/console/THIRD_PARTY_NOTICES.md'), '# Notices of the Console\n');
   for (const name of ['alpha', 'beta']) {
     mkdirSync(join(root, name));
     writeFileSync(join(root, name, 'LICENSE'), `Licence of ${name}\n`);
@@ -247,6 +249,27 @@ test('the SBOM lists what is linked and where it came from', t => {
   const edges = Object.fromEntries(sbom.dependencies.map(item => [item.ref, item.dependsOn]));
   assert.deepEqual(edges, { 'canaveral-test': ['canaveral', 'canaverald'], canaverald: ['pkg:cargo/alpha@1.0.0', 'pkg:cargo/beta@2.0.0', 'rust-std@1.99.1'], canaveral: ['pkg:cargo/beta@2.0.0', 'rust-std@1.99.1'], 'pkg:cargo/alpha@1.0.0': ['pkg:cargo/beta@2.0.0'], 'pkg:cargo/beta@2.0.0': [], 'rust-std@1.99.1': [] });
   assert.deepEqual(sbom.components[4], { type: 'library', 'bom-ref': 'rust-std@1.99.1', name: 'rust-std', version: '1.99.1', licenses: [{ license: { name: `Rust standard library notices in ${STD_NOTICES}` } }], properties: [{ name: 'canaveral:notices:sha256', value: sha256(STD.bytes) }] });
+});
+
+test('the SBOM lists what the browser Console in the daemon is made of', t => {
+  const { root, closure } = fixture(t);
+  const item = (name, version, source) => ({ name, version, source, license: 'MIT', manifest_path: join(root, name, 'Cargo.toml') });
+  const page = combine(
+    { packages: [item('canaveral-console', '0.3.0', null), item('beta', '2.0.0', REGISTRY), item('gamma', '3.0.0', REGISTRY)] },
+    { console: parseTree('0 canaveral-console v0.3.0\n1 beta v2.0.0\n2 gamma v3.0.0\n') },
+    new Map([['beta@2.0.0', '2'.repeat(64)], ['gamma@3.0.0', '3'.repeat(64)]]),
+  );
+  const whole = carrying(closure, 'canaverald', page);
+  const binaries = ['canaverald', 'canaveral'].map((name, index) => ({ name, sha256: String(index).repeat(64), size: 1 }));
+  const sbom = JSON.parse(createSbom({ name: 'canaveral-test', version: VERSION, binaries, closure: whole, std: STD_RECORD }));
+  const edges = Object.fromEntries(sbom.dependencies.map(entry => [entry.ref, entry.dependsOn]));
+  assert.ok(edges.canaverald.includes('canaveral-console@0.3.0'));
+  assert.ok(!edges.canaveral.includes('canaveral-console@0.3.0'));
+  assert.deepEqual(edges['canaveral-console@0.3.0'], ['pkg:cargo/beta@2.0.0']);
+  assert.deepEqual(edges['pkg:cargo/beta@2.0.0'], ['pkg:cargo/gamma@3.0.0']);
+  assert.equal(new Set(sbom.components.map(entry => entry['bom-ref'])).size, sbom.components.length);
+  // What it was combined from stays as it was.
+  assert.equal(closure.packages.get('beta@2.0.0').dependencies.size, 0);
 });
 
 test('dependency facts come from Cargo and unknown sources fail', () => {

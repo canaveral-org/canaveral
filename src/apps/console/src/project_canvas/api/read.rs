@@ -265,6 +265,19 @@ pub(in crate::api) async fn read_places(
     }
 }
 
+/// The same, for a canvas that is on screen.
+pub fn project_places(
+    organisation: Id,
+    project: Id,
+    cx: &mut App,
+) -> Entity<Live<Option<Vec<CanvasPlace>>>> {
+    let read: Read<Option<Vec<CanvasPlace>>> = Arc::new(move |client| {
+        let client = client.clone();
+        Box::pin(async move { read_places(&client, organisation, project).await })
+    });
+    cx.new(|cx| Live::new(read, |_| false, cx))
+}
+
 #[cfg(test)]
 mod tests {
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
@@ -295,17 +308,4 @@ mod tests {
             assert_eq!(refusal.code(), Some(&ErrorCode::Forbidden));
         });
     }
-}
-
-/// The same, for a canvas that is on screen.
-pub fn project_places(
-    organisation: Id,
-    project: Id,
-    cx: &mut App,
-) -> Entity<Live<Option<Vec<CanvasPlace>>>> {
-    let read: Read<Option<Vec<CanvasPlace>>> = Arc::new(move |client| {
-        let client = client.clone();
-        Box::pin(async move { read_places(&client, organisation, project).await })
-    });
-    cx.new(|cx| Live::new(read, |_| false, cx))
 }

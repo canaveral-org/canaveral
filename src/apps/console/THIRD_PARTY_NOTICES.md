@@ -17,6 +17,14 @@ A Windows build would also contain
 [dwrote](https://github.com/servo/dwrote-rs), under the same licence. Its
 notice is added with the first Windows build.
 
+## IBM Plex
+
+The Console for a browser contains the fonts
+[IBM Plex Sans and IBM Plex Mono](https://github.com/IBM/plex), unmodified,
+under the [SIL Open Font License 1.1](web/fonts/LICENSE.txt).
+The page has the licence as `PLEX_LICENSE.txt`. The desktop applications use
+the fonts of the system.
+
 ## Lucide icons
 
 The application contains icons from [Lucide](https://lucide.dev), through

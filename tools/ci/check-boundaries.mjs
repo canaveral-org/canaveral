@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Enforces the boundaries of the Rust core: the daemon links no client program,
-// makes no API calls, declares only local commands and serves no static assets.
+// makes no API calls, declares only local commands and serves no static assets
+// but the Console for a browser.
 // Every client reaches the API through the SDK, the CLI links no workspace crate
 // but the SDK (its tests may also link the domain, to check a copy against the
 // original, and the owner crates the domain links), and the SDK links none.
@@ -268,6 +269,11 @@ export function startupPolicyViolations(sourceFiles) {
   return violations;
 }
 
+// canaverald carries one page, the Console for a browser. The build script packs
+// it in and one module serves it. The page is a client like any other: it
+// reaches the core only through the API.
+const consolePage = new Set(['src/apps/daemon/build.rs', 'src/apps/daemon/src/console.rs']);
+
 export function daemonAssetViolations(pkg, sourceFiles) {
   const violations = [];
   if (Object.keys(pkg.features).some(feature => /dashboard/i.test(feature))) {
@@ -284,6 +290,7 @@ export function daemonAssetViolations(pkg, sourceFiles) {
   const embedsBytes = /\binclude_bytes\s*!/;
   const embedsText = /\binclude_str\s*!\s*\([^;]*?(?:\bOUT_DIR\b|\.(?:html?|js|css|zip|tar|gz|tgz|bz2|xz|zst|br|7z|pak|bundle)")/;
   for (const [file, source] of sourceFiles) {
+    if (consolePage.has(file)) continue;
     if (assetPath.test(file) || staticServing.test(source) || embedsBytes.test(source) || embedsText.test(source)) {
       violations.push(`${file} embeds or serves static assets`);
     }

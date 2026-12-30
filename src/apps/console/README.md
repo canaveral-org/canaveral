@@ -68,6 +68,25 @@ On Linux the menus are at the top of the window, and F10 leads to them.
 Tests run GPUI without a display, use a fake API and touch neither the network
 nor your session. They do not show how the window looks.
 
+### Build it for a browser
+
+`canaverald` carries the same Console as a page and serves it, as
+[its guide](../daemon/README.md#console-in-a-browser) explains. This builds the
+page, and a daemon with it:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.130   # as in Cargo.lock
+page=$(mktemp -d)/console-web
+node ../../../tools/release/console-web.mjs build --output "$page"
+cd ../../.. && CANAVERAL_CONSOLE_WEB="$page" cargo build --locked -p canaverald
+```
+
+In a browser, the Console has no simulator screens, opens no private apps on
+this machine and keeps no list of installations: those need the desktop
+application. What it remembers, such as the theme and unsent changes, stays in
+that browser until you sign out or clear it.
+
 ### See a screen without a display
 
 `examples/snapshot` draws the real shell to a PNG file and opens no window:

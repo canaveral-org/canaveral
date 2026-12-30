@@ -11,7 +11,7 @@ import { API, INSTALLED_PATHS, RESTART, STEPS, hostTarget, runTrial } from './tr
 const COMMIT = 'b'.repeat(40), TARGET = 'linux-x86_64';
 const FORMAT = { schema: 50, raft: 47, snapshot: 'CNVSNP42' };
 const TOKEN = 'cnv_setup_' + 'A'.repeat(43), SESSION = 'cnv_session_' + 'B'.repeat(43);
-const ACCOUNT = '00000000-0000-4000-8000-000000000001';
+const ACCOUNT = '00000000-0000-4000-8000-000000000001', SCRIPT = '/assets/0123456789abcdef/start.js';
 
 function temporary(t) {
   const directory = mkdtempSync(join(tmpdir(), 'canaveral-trial-test-'));
@@ -85,6 +85,9 @@ function machine({ format = FORMAT, fail = {}, os = 'linux' } = {}) {
   const fetch = async (url, { method, headers, body }) => {
     requests.push({ method, url, headers, body: body && JSON.parse(body) });
     if (!host.running) throw new TypeError('fetch failed');
+    const file = new URL(url).pathname;
+    if (file === '/' && !fail.page) return new Response(`<script type="module" src="${SCRIPT}"></script>`);
+    if (file === SCRIPT || file === '/') return new Response('', { status: fail.page ?? 200 });
     assert.ok(url.startsWith(API));
     const path = url.slice(API.length);
     if (method !== 'GET') assert.match(headers['operation-id'], /^[0-9a-f-]{36}$/);
@@ -118,7 +121,7 @@ test('the trial installs, signs in and uninstalls a candidate', async t => {
   const record = await runTrial(options(assets, fake, { evidence }));
   assert.equal(record.result, 'passed', JSON.stringify(record.steps));
   assert.deepEqual(record.steps.map(step => step.name), STEPS);
-  assert.deepEqual(results(record), { verify: 'passed', unpack: 'passed', install: 'passed', versions: 'passed', 'sign-in': 'passed', restart: 'passed', upgrade: 'skipped', uninstall: 'passed' });
+  assert.deepEqual(results(record), { verify: 'passed', unpack: 'passed', install: 'passed', versions: 'passed', 'sign-in': 'passed', restart: 'passed', upgrade: 'skipped', console: 'passed', uninstall: 'passed' });
   for (const step of record.steps) assert.ok(Number.isInteger(step.duration_ms) && step.duration_ms >= 0);
   assert.deepEqual(JSON.parse(readFileSync(evidence, 'utf8')), record);
   assert.equal(record.version, '0.10.0-rc.1');
@@ -167,7 +170,7 @@ test('the trial refuses a later previous release and another target', async t =>
   const first = await runTrial(options(assets, machine(), { previousAssets: later }));
   assert.equal(first.result, 'failed');
   assert.match(first.steps[0].error, /does not precede/);
-  assert.deepEqual(Object.values(results(first)), ['failed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped']);
+  assert.deepEqual(Object.values(results(first)), ['failed', ...Array(STEPS.length - 1).fill('skipped')]);
   const other = await runTrial(options(assets, machine(), { host: 'macos-arm64' }));
   assert.match(other.steps[0].error, /This machine is macos-arm64, not linux-x86_64/);
   const tampered = await runTrial(options(assets, machine(), { allowTestData: false }));
@@ -179,7 +182,7 @@ test('a failed step still uninstalls and fails the trial', async t => {
   const wrongVersion = machine({ fail: { version: '0.9.0' } });
   const record = await runTrial(options(assets, wrongVersion));
   assert.equal(record.result, 'failed');
-  assert.deepEqual(results(record), { verify: 'passed', unpack: 'passed', install: 'passed', versions: 'failed', 'sign-in': 'skipped', restart: 'skipped', upgrade: 'skipped', uninstall: 'passed' });
+  assert.deepEqual(results(record), { verify: 'passed', unpack: 'passed', install: 'passed', versions: 'failed', 'sign-in': 'skipped', restart: 'skipped', upgrade: 'skipped', console: 'skipped', uninstall: 'passed' });
   assert.match(record.steps[3].error, /--version printed/);
   assert.equal(wrongVersion.host.installed, null);
 
@@ -188,6 +191,13 @@ test('a failed step still uninstalls and fails the trial', async t => {
   assert.match(waited.steps.find(step => step.name === 'sign-in').error, /did not come up after 3 attempts/);
   assert.equal(stuck.requests.some(request => request.method === 'PUT'), false);
   assert.equal(results(waited).uninstall, 'passed');
+});
+
+test('a daemon without the Console fails the trial', async t => {
+  const record = await runTrial(options(release(t, '0.10.0-rc.1'), machine({ fail: { page: 404 } })));
+  assert.equal(record.result, 'failed');
+  assert.match(record.steps.find(step => step.name === 'console').error, /GET \/ answered 404/);
+  assert.equal(results(record).uninstall, 'passed');
 });
 
 test('the trial fails when uninstalling leaves files behind', async t => {

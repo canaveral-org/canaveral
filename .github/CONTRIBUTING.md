@@ -65,7 +65,8 @@ acceptance gaps explicit in the pull request.
 
 `npm run check:boundaries` fails when the daemon and the CLI stop being separate
 programs. It checks their workspace dependencies, the daemon's HTTP clients and
-subcommands, and that the daemon serves no static assets.
+subcommands, and that the daemon serves no static assets but the Console for a
+browser, from `src/apps/daemon/src/console.rs`.
 
 ## Commits and pull requests
 
