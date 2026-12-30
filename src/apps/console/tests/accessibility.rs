@@ -1429,7 +1429,8 @@ async fn a_short_service_panel_shows_waiting_changes_before_the_tabs(cx: &mut Te
                     tabs.center()
                 })
                 .unwrap();
-            swipe(cx, window, at, -150.);
+            // Only macOS glides on after a swipe, so it goes all the way itself.
+            swipe(cx, window, at, -height);
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 let visible = Bounds::new(Point::default(), window.viewport_size())
