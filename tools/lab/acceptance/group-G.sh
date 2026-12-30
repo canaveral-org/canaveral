@@ -34,6 +34,15 @@ running_tasks() {
     printf "%d\n" "$count"
   '
 }
+# How many containers each container host runs, for a failure report.
+task_counts() {
+  local address slot=0 counts=''
+  while read -r address _; do
+    slot=$((slot + 1))
+    if ((slot > 3)); then counts+="${counts:+,}n$slot:$(running_tasks "$address" 2>/dev/null || printf '?')"; fi
+  done <"$CVL_TEST_TMP/nodes.tsv"
+  printf '%s' "$counts"
+}
 tasks_match_placement() {
   local placements address node expected slot=0 total=0
   placements=$({ cli service show "$high_app" && cli service show "$low_app"; } | jq -sce '
@@ -138,16 +147,36 @@ scenario() {
     done
     printf 'returned_guests=1 active_services=3'
   }
+  returned_node_log() {
+    timeout 30 "$CVL_SSH" "$lost_address" sudo -n bash -euc '
+      systemctl show --property Id,ActiveState,SubState,NRestarts,ExecMainStatus canaveral-core canaveral-executor
+      journalctl --no-pager -b -u canaveral-core -u canaveral-executor -n 40 -o cat
+    ' </dev/null >"$scratch/returned.log" 2>&1 || true
+    node "$here/diagnostics.mjs" "$scratch/returned.log" >&2
+  }
   no_duplicates() {
     # Longer than the lease of a start, which is 90 seconds.
     local samples=0 until=$((SECONDS + 100)) pid
-    pid=$(executor_pid) && ((pid > 0)) || return 1
+    if ! pid=$(executor_pid) || ((pid == 0)); then
+      printf 'executor=not_running samples=0'
+      return 1
+    fi
     while ((SECONDS < until)); do
-      recovered && tasks_match_placement || return 1
+      if ! recovered; then
+        printf 'copies=not_on_other_nodes samples=%d' "$samples"
+        return 1
+      fi
+      if ! tasks_match_placement; then
+        printf 'tasks=%s samples=%d' "$(task_counts)" "$samples"
+        return 1
+      fi
       samples=$((samples + 1))
       sleep 2
     done
-    ((samples >= 10)) && [[ $(executor_pid) == "$pid" ]] || return 1
+    if ((samples < 10)) || [[ $(executor_pid) != "$pid" ]]; then
+      printf 'executor=restarted samples=%d' "$samples"
+      return 1
+    fi
     printf 'executor_running=1 watched_seconds=100 samples=%d tasks_before_loss=%d copies_on_removed_node=0 ready_replicas=6' "$samples" "$initial_tasks"
   }
   check 'abrupt loss with continuous requests' continuous_requests "$scratch/requests" "$power_at" "$end_at" || true
@@ -158,7 +187,7 @@ scenario() {
   fi
   if check 'removed node boots again' boots_again; then
     if ((restored > 0 && initial_tasks >= 2)); then
-      check 'no duplicate execution' no_duplicates || true
+      check 'no duplicate execution' no_duplicates || returned_node_log
     else
       skip_check 'no duplicate execution' 'the pre-loss task inventory or the replacement copies could not be established'
     fi
