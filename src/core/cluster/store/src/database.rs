@@ -4,14 +4,25 @@ use crate::{
 };
 use canaveral_domain::persistence::{installation_epoch, Reader, Record, RecordKey};
 use canaveral_domain::{Resource, StorageResult, StoreError, Subject, INITIAL_EPOCH};
-use rusqlite::{config::DbConfig, params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{
+    config::DbConfig,
+    params,
+    trace::{TraceEvent, TraceEventCodes},
+    Connection, OptionalExtension, TransactionBehavior,
+};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
+    cell::Cell,
     ffi::OsString,
     fs::{self, File, TryLockError},
+    future::Future,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, PoisonError,
+    },
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -75,6 +86,7 @@ struct Connections {
     gate_fault: std::sync::atomic::AtomicBool,
     writer_holds: WriterHolds,
     renewal_clock: crate::replication::renewal::ClockHistory,
+    renewal_witness: Arc<tokio::sync::Mutex<()>>,
     renewal_commit_pending: std::sync::atomic::AtomicBool,
     loss_commit_pending: std::sync::atomic::AtomicBool,
     loss_prefix_held: tokio::sync::watch::Sender<bool>,
@@ -93,12 +105,17 @@ pub(crate) const WRITER_BUSY: std::time::Duration = std::time::Duration::from_se
 /// A busy hold is still named this long after it ends.
 pub(crate) const WRITER_BUSY_RECENT: std::time::Duration = std::time::Duration::from_secs(5);
 
+const SLOW_WRITER_WAIT: Duration = Duration::from_millis(150);
+const SLOW_WRITER_HOLD: Duration = Duration::from_millis(250);
+
 /// Times writer holds for diagnostics only; nothing waits on them.
 pub(crate) struct WriterHolds {
     base: std::time::Instant,
     // Milliseconds since `base` plus one; zero when not held or never.
     since: std::sync::atomic::AtomicU64,
     slow_end: std::sync::atomic::AtomicU64,
+    reported_wait: AtomicU64,
+    reported_hold: AtomicU64,
 }
 
 impl WriterHolds {
@@ -107,6 +124,8 @@ impl WriterHolds {
             base: std::time::Instant::now(),
             since: Default::default(),
             slow_end: Default::default(),
+            reported_wait: Default::default(),
+            reported_hold: Default::default(),
         }
     }
 
@@ -120,6 +139,39 @@ impl WriterHolds {
         self.since
             .store(self.now(), std::sync::atomic::Ordering::Release);
         WriterHold(self)
+    }
+
+    fn log_slow(
+        &self,
+        node_id: Uuid,
+        operation: &'static str,
+        caller: &'static std::panic::Location<'static>,
+        timing: WriterTiming,
+    ) {
+        let now = self.now();
+        let outside_commit = timing.held.saturating_sub(timing.commits.elapsed);
+        for (stage, elapsed, threshold, last) in [
+            ("hold", timing.held, SLOW_WRITER_HOLD, &self.reported_hold),
+            ("wait", timing.waited, SLOW_WRITER_WAIT, &self.reported_wait),
+        ] {
+            if slow_writer_report_due(now, elapsed, threshold, last) {
+                tracing::warn!(
+                    condition = "slow_sqlite_writer", %node_id, operation, stage,
+                    file = caller.file(), line = caller.line(),
+                    elapsed_ms = %elapsed.as_millis(),
+                    wait_ms = %timing.waited.as_millis(),
+                    queue_wait_ms = %timing.queue_wait.as_millis(),
+                    hold_ms = %timing.held.as_millis(),
+                    work_ms = %outside_commit.as_millis(),
+                    commit_ms = %timing.commits.elapsed.as_millis(), commits = timing.commits.count,
+                    commit_us = %timing.commits.elapsed.as_micros(),
+                    statements = timing.commits.statements,
+                    thread_cpu_us = timing.cpu.map(|time| time.as_micros() as u64),
+                    "slow SQLite writer"
+                );
+                break;
+            }
+        }
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -143,6 +195,86 @@ impl WriterHolds {
             self.slow_end.store(now, Release);
         }
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct CommitTiming {
+    elapsed: Duration,
+    count: u64,
+    statements: u64,
+    started: Option<Instant>,
+}
+
+struct WriterTiming {
+    waited: Duration,
+    queue_wait: Duration,
+    held: Duration,
+    cpu: Option<Duration>,
+    commits: CommitTiming,
+}
+
+thread_local! {
+    static WRITER_COMMITS: Cell<CommitTiming> = const {
+        Cell::new(CommitTiming { elapsed: Duration::ZERO, count: 0, statements: 0, started: None })
+    };
+}
+
+fn profile_writer_commits(connection: &mut Connection) -> rusqlite::Result<()> {
+    let is_commit = |sql: &str| {
+        sql.trim()
+            .trim_end_matches(';')
+            .eq_ignore_ascii_case("COMMIT")
+    };
+    connection.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT | TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(move |event: TraceEvent<'_>| {
+            // SQLite supplies a wall-clock duration with millisecond precision.
+            // Measure across the same statement with the writer's monotonic clock.
+            let mut timing = WRITER_COMMITS.get();
+            match event {
+                TraceEvent::Stmt(_, sql) if is_commit(sql) => {
+                    timing.started = Some(Instant::now());
+                    WRITER_COMMITS.set(timing);
+                }
+                TraceEvent::Profile(statement, elapsed) => {
+                    timing.statements = timing.statements.saturating_add(1);
+                    if is_commit(&statement.sql()) {
+                        let elapsed = timing
+                            .started
+                            .take()
+                            .map_or(elapsed, |start| start.elapsed());
+                        timing.elapsed = timing.elapsed.saturating_add(elapsed);
+                        timing.count = timing.count.saturating_add(1);
+                    }
+                    WRITER_COMMITS.set(timing);
+                }
+                _ => {}
+            }
+        }),
+    )
+}
+
+fn writer_thread_cpu_time() -> Option<Duration> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::time::{clock_gettime, ClockId};
+        let now = clock_gettime(ClockId::ThreadCPUTime);
+        Some(Duration::new(
+            now.tv_sec.try_into().ok()?,
+            now.tv_nsec.try_into().ok()?,
+        ))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    None
+}
+
+fn slow_writer_report_due(now: u64, took: Duration, threshold: Duration, last: &AtomicU64) -> bool {
+    took > threshold
+        && last
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
+                (previous == 0 || now.saturating_sub(previous) >= 1_000).then_some(now)
+            })
+            .is_ok()
 }
 
 pub(crate) struct WriterHold<'a>(&'a WriterHolds);
@@ -413,6 +545,9 @@ impl Database {
         };
         let (reader, snapshot_reader) = (reader()?, reader()?);
         let database_path = Arc::new(path);
+        if let Err(error) = profile_writer_commits(&mut connection) {
+            tracing::warn!(node_id = %identity.node_id, %error, "could not measure SQLite writer statements");
+        }
         let handle = Handle {
             connection,
             lock,
@@ -438,6 +573,7 @@ impl Database {
                 gate_fault: Default::default(),
                 writer_holds: WriterHolds::new(),
                 renewal_clock: Default::default(),
+                renewal_witness: Default::default(),
                 renewal_commit_pending: Default::default(),
                 loss_commit_pending: Default::default(),
                 loss_prefix_held: tokio::sync::watch::Sender::new(false),
@@ -450,6 +586,10 @@ impl Database {
                 membership_reply_delay: Default::default(),
             }),
         })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub(crate) fn marker(&self) -> StoreMarker {
@@ -524,31 +664,82 @@ impl Database {
         &self.connections.snapshot_build
     }
 
-    pub(crate) async fn run<T: Send + 'static>(
+    #[track_caller]
+    pub(crate) fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Handle) -> StorageResult<T> + Send + 'static,
-    ) -> StorageResult<T> {
+    ) -> impl Future<Output = StorageResult<T>> + Send + 'static {
         let connections = self.connections.clone();
-        // A caller that times out while queued has no SQLite work to finish.
-        // Once scheduled, hold this place until the blocking work ends.
-        let turn = connections.writer_queue.clone().lock_owned().await;
-        tokio::task::spawn_blocking(move || {
-            let _turn = turn;
-            let mut writer = connections
-                .writer
-                .lock()
-                .map_err(|_| StoreError::Unavailable)?;
-            let handle = writer.as_mut().ok_or(StoreError::Unavailable)?;
-            let _held = connections.writer_holds.hold();
-            work(handle)
-        })
-        .await
-        .map_err(|_| StoreError::Unavailable)?
+        let node_id = self.identity.node_id;
+        let caller = std::panic::Location::caller();
+        let operation = std::any::type_name_of_val(&work);
+        async move {
+            let queued = Instant::now();
+            // Cancel before scheduling SQLite work, then retain the turn
+            // until the storage operation has finished.
+            let turn = connections.writer_queue.clone().lock_owned().await;
+            let queue_wait = queued.elapsed();
+            tokio::task::spawn_blocking(move || {
+                let (result, timing) = {
+                    let _turn = turn;
+                    let mut writer = connections
+                        .writer
+                        .lock()
+                        .map_err(|_| StoreError::Unavailable)?;
+                    let acquired = Instant::now();
+                    let handle = writer.as_mut().ok_or(StoreError::Unavailable)?;
+                    let _held = connections.writer_holds.hold();
+                    WRITER_COMMITS.set(CommitTiming::default());
+                    let waited = acquired.duration_since(queued);
+                    let cpu_start = writer_thread_cpu_time();
+                    let result = work(handle);
+                    let held = acquired.elapsed();
+                    let cpu = if held > SLOW_WRITER_HOLD || waited > SLOW_WRITER_WAIT {
+                        cpu_start
+                            .zip(writer_thread_cpu_time())
+                            .and_then(|(start, end)| end.checked_sub(start))
+                    } else {
+                        None
+                    };
+                    let timing = WriterTiming {
+                        waited,
+                        queue_wait,
+                        held,
+                        cpu,
+                        commits: WRITER_COMMITS.take(),
+                    };
+                    (result, timing)
+                };
+                // Both the writer and its queue turn are free before logging.
+                connections
+                    .writer_holds
+                    .log_slow(node_id, operation, caller, timing);
+                result
+            })
+            .await
+            .map_err(|_| StoreError::Unavailable)?
+        }
+    }
+
+    pub(crate) async fn lock_renewal_witness(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.connections.renewal_witness.clone().lock_owned().await
+    }
+
+    pub(crate) fn try_lock_renewal_witness(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        self.connections
+            .renewal_witness
+            .clone()
+            .try_lock_owned()
+            .ok()
     }
 
     pub(crate) async fn close(self) -> StorageResult<()> {
+        let witness = self.lock_renewal_witness().await;
         let turn = self.connections.writer_queue.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
+            // Keep exclusive ownership of the database until any witness
+            // write finishes, even if its caller gave up waiting.
+            let _witness = witness;
             let _turn = turn;
             let close = |slot: &Mutex<Option<Connection>>| {
                 slot.lock()
@@ -1543,6 +1734,8 @@ fn migrate(
             // Format 92 records microVM start times and gates forced lease return.
             // Format 95 gates effective settings for paused microVMs.
             // Format 96 gates replacement of the project secrets key.
+            // Format 97 records client devices and durable connection history.
+            // Format 98 records which service copies run earlier settings.
             // None of them changes the SQLite tables.
             56..=SCHEMA_VERSION => {
                 snapshot::migrate_snapshot_format(&tx, directory)
@@ -1599,6 +1792,67 @@ pub(crate) fn sql_index(value: u64) -> StorageResult<i64> {
 #[cfg(test)]
 mod writer_hold_tests {
     use super::*;
+
+    #[test]
+    fn sqlite_writer_profiling_counts_commits_and_excludes_rollbacks() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        profile_writer_commits(&mut connection).unwrap();
+        WRITER_COMMITS.set(CommitTiming::default());
+        connection
+            .execute_batch("CREATE TABLE fixture (value INTEGER)")
+            .unwrap();
+        let committed = connection.transaction().unwrap();
+        committed
+            .execute("INSERT INTO fixture VALUES (1)", [])
+            .unwrap();
+        committed.commit().unwrap();
+        let rolled_back = connection.transaction().unwrap();
+        rolled_back
+            .execute("INSERT INTO fixture VALUES (2)", [])
+            .unwrap();
+        rolled_back.rollback().unwrap();
+        let measured = WRITER_COMMITS.take();
+        assert_eq!(measured.count, 1);
+        assert_eq!(measured.statements, 7);
+        assert!(measured.elapsed > Duration::ZERO);
+        assert!(measured.started.is_none());
+    }
+
+    #[test]
+    fn slow_writer_reports_are_rate_limited_per_stage() {
+        let holds = WriterHolds::new();
+        let slow = Duration::from_millis(151);
+        assert!(!slow_writer_report_due(
+            1,
+            SLOW_WRITER_WAIT,
+            SLOW_WRITER_WAIT,
+            &holds.reported_wait
+        ));
+        assert!(slow_writer_report_due(
+            1,
+            slow,
+            SLOW_WRITER_WAIT,
+            &holds.reported_wait
+        ));
+        assert!(!slow_writer_report_due(
+            1_000,
+            slow,
+            SLOW_WRITER_WAIT,
+            &holds.reported_wait
+        ));
+        assert!(slow_writer_report_due(
+            1_000,
+            Duration::from_millis(251),
+            SLOW_WRITER_HOLD,
+            &holds.reported_hold
+        ));
+        assert!(slow_writer_report_due(
+            1_001,
+            slow,
+            SLOW_WRITER_WAIT,
+            &holds.reported_wait
+        ));
+    }
 
     #[test]
     fn a_long_writer_hold_is_named_busy_while_held_and_for_five_seconds_after() {

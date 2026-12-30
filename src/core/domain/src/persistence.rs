@@ -145,6 +145,30 @@ pub fn check_snapshot_row(
         check_snapshot_ledger(ledger)?;
     }
     match (key, record) {
+        (RecordKey::ClientHistoryIndex(project), Record::ClientHistoryIndex(index))
+            if !project.project_id.is_nil()
+                && !project.organisation_id.is_nil()
+                && index.valid() => {}
+        (RecordKey::ClientHistoryIndex(_), _) | (_, Record::ClientHistoryIndex(_)) => {
+            return Err("invalid connection history index in snapshot");
+        }
+        (RecordKey::ClientHistoryRow(project, id), Record::ClientHistoryRow(row))
+            if *project == row.project && *id == row.id && row.valid() => {}
+        (RecordKey::ClientHistoryRow(..), _) | (_, Record::ClientHistoryRow(_)) => {
+            return Err("invalid connection history row in snapshot");
+        }
+        (RecordKey::ClientDevices(account), Record::ClientDevices(rows))
+            if !account.is_nil()
+                && !rows.is_empty()
+                && crate::client_devices::valid_records(rows) => {}
+        (RecordKey::ClientDevices(_), _) | (_, Record::ClientDevices(_)) => {
+            return Err("invalid device rows in snapshot");
+        }
+        (RecordKey::ClientDeviceBinding(account, session), Record::ClientDeviceBinding(device))
+            if !account.is_nil() && !session.is_nil() && !device.is_nil() => {}
+        (RecordKey::ClientDeviceBinding(..), _) | (_, Record::ClientDeviceBinding(_)) => {
+            return Err("invalid device session binding in snapshot");
+        }
         (RecordKey::InstallationEpoch, Record::InstallationEpoch(epoch))
             if valid_epoch_record(*epoch) => {}
         (RecordKey::InstallationEpoch, _) | (_, Record::InstallationEpoch(_)) => {

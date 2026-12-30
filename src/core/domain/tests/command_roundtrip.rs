@@ -100,6 +100,7 @@ fn samples() -> Golden {
                 time,
                 // Left out by every command from before hosts delivered secrets.
                 secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
+                service_steps: matches!(action, RemotePlacement::Move { .. }),
                 action: Box::new(action),
             },
         )
@@ -156,7 +157,44 @@ fn samples() -> Golden {
         observed_at: 99,
         verifier: controller,
     };
+    let device = ClientDeviceProof { id, verifier };
     let mutations = [
+        (
+            session,
+            Mutation::BindClientDevice {
+                proof: device,
+                name: name.clone(),
+                platform: "linux".into(),
+                new_registration: true,
+            },
+        ),
+        (
+            session,
+            Mutation::RemoveClientDevice {
+                account_id: None,
+                device_id: id,
+            },
+        ),
+        (session, Mutation::UseClientDevice { proof: device }),
+        (
+            Actor::Internal,
+            Mutation::RecordClientHistory {
+                rows: vec![ClientHistoryRow {
+                    id,
+                    project,
+                    principal: ClientHistoryPrincipal::Account(id),
+                    device_id: None,
+                    service_id: id,
+                    port: "http".into(),
+                    started_at: 60,
+                    ended_at: Some(at),
+                    bytes_from_client: 0,
+                    bytes_to_client: 0,
+                    end_reason: Some("client_no_healthy_copy".into()),
+                    attempts: std::num::NonZeroU64::new(2),
+                }],
+            },
+        ),
         (
             session,
             Mutation::SetHostnameLimits {
@@ -406,15 +444,76 @@ fn samples() -> Golden {
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
+            next: ServiceMove::Rehome {
+                slot: 31,
+                yield_replica: Some(0),
+            },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
             next: ServiceMove::Vacate { replica: 0 },
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::Retire { slot: 31 },
         }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::MakeRoom {
+                slot: 31,
+                cover: 30,
+            },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Trial { slot: 31 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::TryHome {
+                cover: 30,
+                replica: 0,
+            },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::TryReplace { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::EndHomeTrial { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::RestoreHome { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::KeepHome { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::AbandonHomeTrial { replica: 0 },
+        }),
         remote(RemotePlacement::DeliverSecrets {
             work: remote_work,
             enrolment_key: "fixture-key".into(),
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::StartNew { home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::AdoptExtra { slot: 31, home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Replace { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Settle { slot: 31 },
         }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),

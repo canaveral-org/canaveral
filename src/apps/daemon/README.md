@@ -108,7 +108,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `max_watches_per_principal` | 8 |
 | `watch_ping_seconds`, `watch_missed_pongs` | 30, 2 |
 | `snapshot_total_bytes`, `snapshot_frame_bytes` | Snapshot size limits |
-| `ordinary_renewal` | Execution lease renewal, replicated control only (`false`) |
+| `ordinary_renewal` | Execution lease renewal. Automatically renews when every replicated control voter is ready, with an enrolment listener configured. |
 | `protected_host_failover` | Chosen when a replicated installation is created |
 | `renewal_freshness_seconds` | 5, below the 90-second lease |
 | `loss_timing_profile` | JSON loss timing profile path |
@@ -162,7 +162,8 @@ your images again after an upgrade: with an older image, a pause stops the
 programs as a power cut does.
 
 A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
-Control hands out requests only while it has one voter.
+The worker polls every control endpoint. The control leader hands out requests.
+The worker must be able to reach the current leader to start a sandbox.
 
 ## Simulators
 

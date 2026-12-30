@@ -24,11 +24,12 @@ pub(super) async fn get<S: Store>(
     let Options { output } = serde_urlencoded::from_str(query.unwrap_or_default())
         .map_err(|_| ErrorCode::InvalidRequest)?;
     let Some(output) = output else {
-        let service = read(state, actor, QueryKind::Get(Subject::Object(object))).await?;
+        let mut service = read(state, actor, QueryKind::Get(Subject::Object(object))).await?;
+        explain_renewal(state, &mut service).await;
         return resource_response(StatusCode::OK, Resource::Permanent(service), None);
     };
     let service = read(state, actor, QueryKind::ServiceOutput(object)).await?;
-    let (service, mut tails, _permit) = gather(state, actor, object, service, |slot| {
+    let (mut service, mut tails, _permit) = gather(state, actor, object, service, |slot| {
         Some(Read {
             slot,
             prefer_exit: matches!(output, Mode::LastExit),
@@ -36,6 +37,7 @@ pub(super) async fn get<S: Store>(
         })
     })
     .await?;
+    explain_renewal(state, &mut service).await;
     // Before the escaping, which leaves one line without any breaks.
     let unwritable = super::unwritable::folders(&tails);
     for entry in &mut tails {
@@ -52,6 +54,93 @@ pub(super) async fn get<S: Store>(
     let mut response = Json(body).into_response();
     set_etag(&mut response, version);
     Ok(response)
+}
+
+pub(in crate::api) async fn explain_renewal<S: Store>(
+    state: &State<S>,
+    service: &mut PermanentResource,
+) {
+    if !waiting_for_renewal(service) && !has_running_renewable_work(service) {
+        return;
+    }
+    if let Some(probe) = state.diagnostics.as_ref().and_then(|d| d.container_renewal) {
+        if let Some(report) = probe(&state.store).await.ok().flatten() {
+            mark_renewal_problem(service, report.status, report.leader);
+        }
+    }
+}
+
+fn running_replicas(service: &PermanentResource) -> usize {
+    service
+        .observed
+        .iter()
+        .filter(|copy| copy.generation == service.generation && copy.state == ReplicaState::Ready)
+        .count()
+}
+
+fn changing_copies(service: &PermanentResource) -> bool {
+    service
+        .conditions
+        .iter()
+        .any(|condition| condition.kind == PermanentConditionType::Changing)
+}
+
+fn has_running_renewable_work(service: &PermanentResource) -> bool {
+    service.state == PermanentState::Desired
+        && matches!(
+            service.spec.workload,
+            PermanentConfig::Service(_) | PermanentConfig::Vm(_)
+        )
+        && !service.spec.stopped()
+        && (running_replicas(service) != 0
+            || (changing_copies(service)
+                && service
+                    .observed
+                    .iter()
+                    .any(|copy| copy.state == ReplicaState::Ready)))
+}
+
+fn waiting_for_renewal(service: &PermanentResource) -> bool {
+    if service.state != PermanentState::Desired
+        || service
+            .conditions
+            .iter()
+            .any(|condition| condition.kind == PermanentConditionType::PlacementBlocked)
+    {
+        return false;
+    }
+    let PermanentConfig::Service(config) = &service.spec.workload else {
+        return false;
+    };
+    !config.stopped && running_replicas(service) < usize::from(config.replicas)
+}
+
+fn mark_renewal_problem(
+    service: &mut PermanentResource,
+    status: canaveral_store::replication::OrdinaryRenewalStatus,
+    leader: Option<uuid::Uuid>,
+) {
+    use canaveral_store::replication::OrdinaryRenewalStatus;
+    let Some((reason, message)) = crate::container_renewal_problem(status) else {
+        return;
+    };
+    let waiting = waiting_for_renewal(service);
+    // A rollout can be waiting for its first new copy while the older copies
+    // still depend on renewal. Keep the live warning beside its change status.
+    let kind = if status == OrdinaryRenewalStatus::Disabled
+        && has_running_renewable_work(service)
+        && (!waiting || changing_copies(service))
+    {
+        PermanentConditionType::RenewalUnavailable
+    } else if waiting {
+        PermanentConditionType::PlacementBlocked
+    } else {
+        return;
+    };
+    let mut condition = kind.condition();
+    condition.reason = reason.into();
+    condition.message = Some(crate::renewal_problem_message(reason, message, leader));
+    service.conditions.insert(0, condition);
 }
 
 /// What the nodes of `service` answer to the reads that `request` makes for
@@ -386,6 +475,7 @@ mod tests {
                         restart_blocked: true,
                         stranded: false,
                         restart_reserved: true,
+                        resolves_images: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,
                         standin: false,
@@ -422,7 +512,138 @@ mod tests {
         state: Arc<State<PlacedService>>,
     }
 
-    async fn placed() -> Placed {
+    #[tokio::test]
+    async fn service_show_explains_disabled_container_renewal() {
+        let fixture = placed(None).await;
+        let mut service = fixture.state.store.service.clone();
+        let original = service.conditions.clone();
+        mark_renewal_problem(
+            &mut service,
+            canaveral_store::replication::OrdinaryRenewalStatus::Enabled,
+            None,
+        );
+        assert_eq!(service.conditions, original);
+        mark_renewal_problem(
+            &mut service,
+            canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+            None,
+        );
+        assert_eq!(service.conditions[0].reason, "ordinary_renewal_disabled");
+        assert_eq!(
+            service.conditions[0].message.as_deref(),
+            Some(crate::CONTAINER_RENEWAL_DISABLED)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_running_service_names_the_leader_that_disabled_renewal() {
+        let fixture = placed(None).await;
+        let mut service = fixture.state.store.service.clone();
+        let PermanentConfig::Service(config) = &service.spec.workload else {
+            panic!("expected a service");
+        };
+        service.observed = (0..config.replicas)
+            .map(|replica| ReplicaReport {
+                permit_id: 1,
+                replica,
+                generation: service.generation,
+                sequence: 1,
+                state: ReplicaState::Ready,
+                exits: 0,
+                restarts: 0,
+                stop_evidence: None,
+            })
+            .collect();
+        let leader = Uuid::from_u128(42);
+        mark_renewal_problem(
+            &mut service,
+            canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+            Some(leader),
+        );
+        let condition = &service.conditions[0];
+        assert_eq!(condition.kind, PermanentConditionType::RenewalUnavailable);
+        assert!(condition
+            .message
+            .as_deref()
+            .unwrap()
+            .contains(&leader.to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_service_replacing_running_copies_keeps_its_renewal_warning() {
+        let fixture = placed(None).await;
+        let mut service = fixture.state.store.service.clone();
+        service.observed = vec![ReplicaReport {
+            permit_id: 1,
+            replica: 0,
+            generation: service.generation,
+            sequence: 1,
+            state: ReplicaState::Ready,
+            exits: 0,
+            restarts: 0,
+            stop_evidence: None,
+        }];
+        service.generation += 1;
+        let changing = PermanentConditionType::Changing.condition();
+        service.conditions.push(changing.clone());
+        mark_renewal_problem(
+            &mut service,
+            canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+            Some(Uuid::from_u128(42)),
+        );
+        assert_eq!(
+            service.conditions[0].kind,
+            PermanentConditionType::RenewalUnavailable
+        );
+        assert!(service.conditions.contains(&changing));
+    }
+
+    #[tokio::test]
+    async fn service_show_explains_standalone_control_and_the_automatic_rollout() {
+        use canaveral_store::replication::OrdinaryRenewalStatus;
+        for (status, reason) in [
+            (
+                OrdinaryRenewalStatus::RequiresReplication,
+                "ordinary_renewal_requires_replication",
+            ),
+            (
+                OrdinaryRenewalStatus::WaitingForVoters,
+                "ordinary_renewal_waiting_for_voters",
+            ),
+        ] {
+            let fixture = placed(None).await;
+            let mut shown = fixture.state.store.service.clone();
+            mark_renewal_problem(&mut shown, status, None);
+            assert_eq!(shown.conditions[0].reason, reason);
+            assert!(shown.conditions[0].message.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn service_show_uses_the_leader_mode_without_hiding_capacity() {
+        for existing_reason in [None, Some("no_eligible_host")] {
+            let mut fixture = placed(existing_reason).await;
+            let state = Arc::get_mut(&mut fixture.state).unwrap();
+            state.diagnostics.as_mut().unwrap().container_renewal = Some(|_| {
+                Box::pin(async {
+                    Ok(Some(canaveral_store::replication::LeaderOrdinaryRenewal {
+                        status: canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+                        leader: Some(Uuid::from_u128(42)),
+                    }))
+                })
+            });
+            let response = get(state, state.store.reader, state.store.object, None)
+                .await
+                .unwrap();
+            let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let reason = existing_reason.unwrap_or("ordinary_renewal_disabled");
+            assert_eq!(body["conditions"][0]["reason"], reason);
+            assert_eq!(body["conditions"].as_array().unwrap().len(), 1);
+        }
+    }
+
+    async fn placed(block_reason: Option<&str>) -> Placed {
         let project = ProjectScope {
             organisation_id: Uuid::from_u128(1),
             project_id: Uuid::from_u128(2),
@@ -462,7 +683,14 @@ mod tests {
                 managed_by: PermanentManager::Direct,
                 drift: None,
                 observed: vec![],
-                conditions: vec![],
+                conditions: block_reason
+                    .into_iter()
+                    .map(|reason| {
+                        let mut condition = PermanentConditionType::PlacementBlocked.condition();
+                        condition.reason = reason.into();
+                        condition
+                    })
+                    .collect(),
                 spec: PermanentSpec {
                     schema_version: 1,
                     name: "service".into(),
@@ -494,6 +722,7 @@ mod tests {
             },
             None,
             Some(Diagnostics {
+                container_renewal: None,
                 incarnation: controller.incarnation,
                 hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
                 acme_directory: crate::acme::Directory::default(),
@@ -507,6 +736,7 @@ mod tests {
                 membership: None,
                 output: Some(relay.clone()),
                 clients: None,
+                client_history: None,
                 secrets: None,
                 metrics: Arc::default(),
                 systems: Arc::default(),
@@ -533,7 +763,7 @@ mod tests {
             store,
             relay,
             state,
-        } = placed().await;
+        } = placed(None).await;
         let (object, reader, host) = (store.object, store.reader, store.host);
         for (revoke, change) in [(false, 0), (true, 0), (false, 1), (false, 2), (false, 3)] {
             store.changed.store(0, Ordering::Relaxed);
@@ -627,7 +857,7 @@ mod tests {
             store,
             relay,
             state,
-        } = placed().await;
+        } = placed(None).await;
         let (object, reader, host) = (store.object, store.reader, store.host);
         let printed = [
             (
@@ -693,7 +923,7 @@ mod tests {
             store,
             relay,
             state,
-        } = placed().await;
+        } = placed(None).await;
         let (object, reader, host) = (store.object, store.reader, store.host);
         let run = Uuid::from_u128(70);
         let page = |next, text: &str| Tail::Log {

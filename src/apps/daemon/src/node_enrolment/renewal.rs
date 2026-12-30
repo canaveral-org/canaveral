@@ -286,6 +286,11 @@ impl Lane {
     // FIFO and election fixtures share a busy runtime. Allow scheduling
     // jitter there while still requiring real boot-clock progress.
     #[cfg(test)]
+    pub(super) fn serial_available(&self) -> bool {
+        self.serial.try_lock().is_ok()
+    }
+
+    #[cfg(test)]
     pub(super) fn for_integration_test(feature: OrdinaryRenewal) -> Self {
         Self {
             progress_budget: Duration::from_millis(250),
@@ -365,13 +370,15 @@ impl Lane {
             return Err(StartupRefusal::ClockUnavailable);
         }
         lane.epoch = Some(epoch);
-        store
-            .pin_renewal_roster(revision)
-            .await
-            .map_err(|error| match error {
-                RenewalError::RenewalMembershipChanged => StartupRefusal::MembershipChanged,
-                _ => StartupRefusal::RosterUnsettled,
-            })?;
+        if feature == OrdinaryRenewal::LeaseAware {
+            store
+                .pin_renewal_roster(revision)
+                .await
+                .map_err(|error| match error {
+                    RenewalError::RenewalMembershipChanged => StartupRefusal::MembershipChanged,
+                    _ => StartupRefusal::RosterUnsettled,
+                })?;
+        }
         lane.serial = Arc::new(tokio::sync::Mutex::new(Some(revision)));
         Ok(lane)
     }
@@ -425,7 +432,7 @@ impl Lane {
 
     /// Match the checkpoint used for admission to the pinned voter keys.
     pub(super) fn permits_placement(&self, roster: &Roster) -> bool {
-        if self.feature == OrdinaryRenewal::LeaseAware {
+        if self.feature.follows_roster() {
             return roster.voter_sets.len() == 1;
         }
         if let Some(fixed) = &self.fixed_roster {
@@ -453,7 +460,7 @@ impl Lane {
         store: &SqliteStore,
     ) -> Result<AuthorityEpoch, Refused> {
         let epoch = self.authority_epoch(store)?;
-        if self.feature == OrdinaryRenewal::LeaseAware {
+        if self.feature.follows_roster() {
             let view = store.view().await.map_err(|_| Refused::Unavailable)?;
             if !epoch.admits(view.epoch) || view.committed != view.effective {
                 return Err(Refused::RenewalMembershipChanged);
@@ -773,7 +780,7 @@ fn prepare_for_mode(
         || roster.installation != authority.leader.installation_id
         || roster.epoch != authority.leader.epoch
         || !roster.can_sign(authority.leader.node_id)
-        || (feature != OrdinaryRenewal::LeaseAware
+        || (!feature.follows_roster()
             && (admission.roster != position(roster.id)
                 || admission.voter_keys_digest != expected_policy.voter_keys_digest))
     {
@@ -851,7 +858,7 @@ pub(super) async fn answer_with_cause(
         Ok(request) => request,
         Err(reason) => return (reason.reply(), None),
     };
-    let leader = if feature == OrdinaryRenewal::LeaseAware {
+    let leader = if feature.follows_roster() {
         store.renewal_leader_hint().await.ok()
     } else {
         store
@@ -861,7 +868,7 @@ pub(super) async fn answer_with_cause(
             .map(|barrier| barrier.leader)
     };
     let Some(leader) = leader else {
-        let cause = if feature == OrdinaryRenewal::LeaseAware {
+        let cause = if feature.follows_roster() {
             "leader_hint_unavailable"
         } else {
             "quorum_unavailable"
@@ -918,14 +925,6 @@ pub(super) async fn grant(
     let slot = Arc::clone(&lane.capacity)
         .try_acquire_owned()
         .map_err(|_| Refused::Busy)?;
-    let mut pinned = Arc::clone(&lane.serial).lock_owned().await;
-    let epoch = lane.check_membership(store).await?;
-    let roster = if lane.feature == OrdinaryRenewal::LeaseAware {
-        renewal_roster_from_verified_checkpoint(checkpoint, epoch)
-    } else {
-        roster_from_verified_checkpoint(checkpoint, epoch)
-    }
-    .ok_or(Refused::RenewalMembershipChanged)?;
     let authority = store.leader_command_authority().await.map_err(|error| {
         tracing::debug!(
             operation = "leader_command_authority",
@@ -934,6 +933,32 @@ pub(super) async fn grant(
         );
         Refused::Unavailable
     })?;
+    if lane.feature == OrdinaryRenewal::Automatic {
+        // A caller on the previous roster must fetch the new checkpoint even
+        // while the current voters are still qualifying for automatic renewal.
+        let roster = request.policy.roster;
+        if roster.index != authority.membership.index
+            || roster.term != authority.membership.term
+            || roster.leader != authority.membership.leader
+        {
+            return Err(Refused::RenewalMembershipChanged);
+        }
+        if !store
+            .automatic_ordinary_renewal_ready(authority)
+            .await
+            .unwrap_or(false)
+        {
+            return Err(Refused::Unavailable);
+        }
+    }
+    let mut pinned = Arc::clone(&lane.serial).lock_owned().await;
+    let epoch = lane.check_membership(store).await?;
+    let roster = if lane.feature.follows_roster() {
+        renewal_roster_from_verified_checkpoint(checkpoint, epoch)
+    } else {
+        roster_from_verified_checkpoint(checkpoint, epoch)
+    }
+    .ok_or(Refused::RenewalMembershipChanged)?;
     lane.check_position(authority.membership)?;
     if attempt.term != authority.term {
         tracing::debug!(
@@ -944,7 +969,7 @@ pub(super) async fn grant(
         );
         return Err(Refused::Unavailable);
     }
-    let admission = if lane.feature == OrdinaryRenewal::LeaseAware {
+    let admission = if lane.feature.follows_roster() {
         store
             .read_renewal_admission(authority, request.execution.generation)
             .await
@@ -987,7 +1012,7 @@ pub(super) async fn grant(
     }
     // Pinning is durable. Proposal and signing revalidate the pin against
     // live and applied membership, including any refusal since we pinned it.
-    if *pinned != Some(authority.membership) {
+    if lane.feature != OrdinaryRenewal::Automatic && *pinned != Some(authority.membership) {
         store
             .pin_renewal_roster(authority.membership)
             .await

@@ -30,6 +30,9 @@ point is missing here, so add a row with each new one.
 | `gate_faulted` | Local process, including learners | Reads only this process's persistence fault flag | `inconsistent_gate_fails_closed_and_recovers_on_restart` |
 | `health` | Local process, including learners | Reports only local database and Raft health, including a pending membership transition read from local Raft state | `learner_has_own_node_operations`, `empty_member_startup_and_identity`, `interrupted_transition_resumes_on_the_old_leader` |
 | `stopped` | Local process, including learners | Waits until this process's Raft has ended, so that the daemon ends too. Grants no authority | `control_ends_after_a_failed_write_and_starts_again` |
+| `leader_ordinary_renewal` | Replicated member | Reports the current control leader's ordinary renewal readiness after confirming its authority | `readme_classifies_every_store_entry_point` |
+| `leader_ordinary_renewal_report` | Replicated member | Reports readiness and the same quorum-confirmed leader's identity | `readme_classifies_every_store_entry_point` |
+| `automatic_ordinary_renewal_ready` | Current replicated leader | Checks ordinary renewal readiness for the exact term and membership of this grant | `readme_classifies_every_store_entry_point` |
 | `local_raft_role_term` | Local replicated process | Reads the local Raft role and term for diagnostics. A leader role can outlive quorum | `readme_classifies_every_store_entry_point` |
 | `replication_leader_contact_age` | Local replicated process | Observes time since this replica accepted traffic from its current leader. Supplies no quorum evidence or catch-up guarantee | `three_daemons_grow_and_fence_lost_quorum` |
 | `shutdown` | Local owner of the handle, including learners | Consumes the handle and stops its workers and database | `shutdown_releases_duplicated_lock` |

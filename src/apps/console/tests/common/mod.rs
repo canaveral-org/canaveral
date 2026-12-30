@@ -284,8 +284,8 @@ pub fn focused(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     .unwrap()
 }
 
-/// Scrolls the screen to its end, then clicks the control with this id and
-/// waits for the SDK, for a control below the fold.
+/// Scrolls to the control with this id, clicks it and waits for the SDK, for a
+/// control below the fold.
 pub fn click_far(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -302,9 +302,36 @@ pub fn press_far(
     id: impl Into<gpui_kit::ElementId>,
 ) {
     let id = id.into();
-    scroll_to_end(cx, window);
+    bring_into_view(cx, window, &id);
     cx.update_window(window, |_, window, cx| window.click(id, cx))
         .unwrap();
+}
+
+/// Scrolls the screen to its end. Where the control with this id is above that,
+/// turns the wheel from the top until it is in view. How far that is differs
+/// with the platform.
+fn bring_into_view(cx: &mut TestAppContext, window: AnyWindowHandle, id: &gpui_kit::ElementId) {
+    let shows = |cx: &mut TestAppContext, room: f32| {
+        cx.update_window(window, |_, window, _| {
+            let end = window.viewport_size().height - gpui_kit::px(room);
+            window
+                .try_find(id.clone())
+                .is_some_and(|it| it.visible() && it.bounds().bottom() <= end)
+        })
+        .unwrap()
+    };
+    scroll_to_end(cx, window);
+    if shows(cx, 0.) {
+        return;
+    }
+    scroll_at(cx, window, 100_000., over_the_screen);
+    for _ in 0..80 {
+        // Below the frame around the screen nothing can be clicked.
+        if shows(cx, 40.) {
+            return;
+        }
+        scroll_at(cx, window, -60., over_the_screen);
+    }
 }
 
 /// Like `click_far`, in the panel at the right edge of the window.
@@ -319,20 +346,25 @@ pub fn click_far_in_panel(
 
 /// Scrolls the screen to its end.
 pub fn scroll_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    // A wheel over the middle of the screen, right of the navigation.
-    scroll_at(cx, window, |_| gpui_kit::px(800.));
+    scroll_at(cx, window, -100_000., over_the_screen);
 }
 
 /// Scrolls the panel beside the canvas to its end.
 pub fn scroll_panel_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    scroll_at(cx, window, |width| width - gpui_kit::px(100.));
+    scroll_at(cx, window, -100_000., |width| width - gpui_kit::px(100.));
 }
 
-/// Turns the wheel all the way down, this far from the left of a window with
-/// this width.
+/// The middle of the screen, right of the navigation, also in a small window.
+fn over_the_screen(width: gpui_kit::Pixels) -> gpui_kit::Pixels {
+    gpui_kit::px(800.).min(width - gpui_kit::px(100.))
+}
+
+/// Turns the wheel by this much, this far from the left of a window with this
+/// width.
 fn scroll_at(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
+    by: f32,
     left: impl FnOnce(gpui_kit::Pixels) -> gpui_kit::Pixels,
 ) {
     cx.update_window(window, |_, window, cx| {
@@ -342,7 +374,7 @@ fn scroll_at(
             position: gpui_kit::point(left, gpui_kit::px(400.)),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                 gpui_kit::px(0.),
-                gpui_kit::px(-100_000.),
+                gpui_kit::px(by),
             )),
             ..Default::default()
         };
@@ -350,4 +382,74 @@ fn scroll_at(
         window.render_frame(cx);
     })
     .unwrap();
+}
+
+/// Audits every disabled button, including controls below the fold.
+pub fn panel_disabled_reasons(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    reasons: &[&str],
+) -> usize {
+    use canaveral_console::service_panel::model::text::SETTING_NAMES;
+    use gpui_kit::{ElementId, Role};
+    let tabs = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window
+                .within("service-panel")
+                .find_all_by_role(Role::Tab)
+                .into_iter()
+                .map(|tab| tab.label().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(tabs.len(), 5);
+    let mut count = 0;
+    for tab in tabs {
+        click(cx, window, tab.clone());
+        if tab == "Settings" {
+            let technical = SETTING_NAMES
+                .iter()
+                .position(|name| *name == "Technical details")
+                .unwrap();
+            click(
+                cx,
+                window,
+                ElementId::named_usize("setting-link", technical),
+            );
+            click_within(cx, window, "technical", "toggle");
+        }
+        count += disabled_panel_tab(cx, window, &tab, reasons);
+    }
+    count
+}
+
+pub fn disabled_panel_tab(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    tab: &str,
+    reasons: &[&str],
+) -> usize {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let panel = window.within("service-panel");
+        assert_eq!(panel.find(tab.to_owned()).selected(), Some(true));
+        let disabled = panel
+            .find_all_by_role(gpui_kit::Role::Button)
+            .into_iter()
+            .filter(|button| button.disabled() == Some(true))
+            .collect::<Vec<_>>();
+        for button in &disabled {
+            let name = button.label().unwrap_or_default().to_lowercase();
+            assert!(
+                reasons
+                    .iter()
+                    .any(|reason| name.contains(&reason.to_lowercase())),
+                "{tab}: disabled button {name:?} has no reason ({:?})",
+                button.path()
+            );
+        }
+        disabled.len()
+    })
+    .unwrap()
 }

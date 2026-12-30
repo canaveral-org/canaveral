@@ -40,6 +40,8 @@ const PULSE: Duration = Duration::from_millis(1600);
 pub enum CanvasEvent {
     /// The block may be opened, and was asked to.
     Open(BlockId),
+    /// A block clicked without moving the pointer or extending the selection.
+    Clicked(BlockId),
     /// The selection changed.
     Selected,
     /// These blocks have a new place, also after an undo.
@@ -97,6 +99,8 @@ pub struct CanvasView {
     revealing: Option<BlockId>,
     /// What the menu of an empty spot has for the application.
     pub(super) commands: Vec<Command>,
+    pub(crate) report_clicks: bool,
+
     placed: bool,
     glide: Option<(Camera, Camera, Instant)>,
     started: Instant,
@@ -229,6 +233,8 @@ impl CanvasView {
             search: None,
             revealing: None,
             commands: Vec::new(),
+            report_clicks: false,
+
             placed: false,
             glide: None,
             started: cx.background_executor().now(),

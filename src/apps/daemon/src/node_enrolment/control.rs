@@ -677,6 +677,33 @@ impl Listener {
         Ok(())
     }
 
+    /// A default-enabled listener can start before its bind or its roster is
+    /// ready. Each grant still verifies leadership, the roster and its clock.
+    pub(crate) async fn prepare_automatic_renewal(&mut self, store: &SqliteStore) {
+        let feature = OrdinaryRenewal::Automatic;
+        let lane = match renewal::Lane::for_applied_roster(store, feature).await {
+            Ok(lane) => lane,
+            Err(error) => match renewal::Lane::for_joining_replica(feature) {
+                Ok(lane) => {
+                    tracing::debug!(
+                        condition = error.condition(),
+                        "ordinary renewal awaits its applied roster"
+                    );
+                    lane
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        condition = error.condition(),
+                        "ordinary renewal has no boot clock"
+                    );
+                    renewal::Lane::new(feature)
+                }
+            },
+        };
+        self.renewal = feature;
+        self.renewal_lane = Some(Arc::new(lane));
+    }
+
     // A joining replica may start before it has caught up or become a voter.
     // Granting still requires the applied roster and current leader authority.
     pub(crate) async fn prepare_joined_renewal(
@@ -1097,6 +1124,7 @@ struct Admission {
     metrics: std::sync::Mutex<MemberWindow>,
     systems: std::sync::Mutex<MemberWindow>,
     microvms: std::sync::Mutex<MemberWindow>,
+    simulator_lines: std::sync::Mutex<MemberWindow>,
     /// Connections to agents, apart from the polls that announce them.
     microvm_agents: std::sync::Mutex<MemberWindow>,
     models: std::sync::Mutex<MemberWindow>,
@@ -1292,9 +1320,11 @@ impl Default for Admission {
             clients: MemberWindow::new(128).into(),
             metrics: MemberWindow::new(8).into(),
             systems: MemberWindow::new(8).into(),
-            // One poll each second, and up to four while a lease changes. A Mac
-            // that lends simulators polls at most as often.
-            microvms: MemberWindow::new(32).into(),
+            // Up to four polls per second while a lease changes, with an
+            // offer-only retry on a follower and room for older wire replies.
+            // Each control keeps its own window.
+            microvms: MemberWindow::new(64).into(),
+            simulator_lines: MemberWindow::new(128).into(),
             microvm_agents: MemberWindow::new(64).into(),
             models: MemberWindow::new(32).into(),
             ingress: std::sync::Mutex::default(),
@@ -1867,7 +1897,7 @@ async fn connection(
     if let Request::SimulatorLineV1 { lease, offer } = request {
         let node = match peer {
             Some(chain) => {
-                lending_node(services, captured, &chain, &services.limits.microvms).await
+                lending_node(services, captured, &chain, &services.limits.simulator_lines).await
             }
             None => Err(Failure::Api(ErrorCode::InvalidCredentials)),
         };
@@ -1965,6 +1995,9 @@ async fn connection(
         let (reply, named) = match peer {
             Some(chain) => match placement_reply(&mut stream, services, &chain, request).await {
                 Ok(reply) => (Reply::PlacementV1 { reply }, None),
+                Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED)) => {
+                    (renewal::Refused::Disabled.reply(), None)
+                }
                 Err(Failure::Api(code)) => (Reply::Rejected { code }, None),
                 Err(failure) => (
                     Reply::Rejected {
@@ -2158,6 +2191,19 @@ async fn lease_reply(
     let node = lending_node(services, captured, chain, &services.limits.microvms).await?;
     let (store, signal, microvms) = (services.store, services.signal, services.microvms);
     let controller = services.ca.node;
+    // The replication lane cannot relay a lease report under its worker's
+    // identity. Refuse it here so this follower can take the offer-only retry.
+    let reports = match &request {
+        Request::MicroVmV1 { poll } => &poll.reports,
+        Request::SimulatorsV1 { poll } => &poll.reports,
+        _ => return Err(Failure::Api(ErrorCode::InvalidRequest)),
+    };
+    if services.replicated && !reports.is_empty() {
+        store
+            .leader_command_authority()
+            .await
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
+    }
     Ok(match request {
         Request::MicroVmV1 { poll } => Reply::MicroVmV1 {
             leases: super::microvm::answer(store, signal, microvms, controller, node, poll).await?,
@@ -2193,6 +2239,41 @@ async fn lending_node(
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
     Ok(subject.actor())
+}
+
+fn require_placement_renewal(replicated: bool, enabled: bool) -> Result<(), Failure> {
+    if !replicated {
+        return Err(local(canaverald::CONTAINER_RENEWAL_REQUIRES_REPLICATION));
+    }
+    if !enabled {
+        return Err(local(canaverald::CONTAINER_RENEWAL_DISABLED));
+    }
+    Ok(())
+}
+
+async fn require_leader_placement_renewal(services: Services<'_>) -> Result<(), Failure> {
+    if services.replicated && !services.renewal.enabled() {
+        let local = services.store.identity().node_id;
+        if !services
+            .store
+            .leader_barrier()
+            .await
+            .is_ok_and(|barrier| barrier.leader.node_id == local)
+        {
+            return Err(Failure::Api(ErrorCode::Unavailable));
+        }
+    }
+    if services.renewal == OrdinaryRenewal::Automatic {
+        use canaveral_store::replication::OrdinaryRenewalStatus;
+        return match services.store.leader_ordinary_renewal().await {
+            Ok(Some(OrdinaryRenewalStatus::Enabled)) => Ok(()),
+            Ok(Some(OrdinaryRenewalStatus::Disabled)) => {
+                Err(local(canaverald::CONTAINER_RENEWAL_DISABLED))
+            }
+            _ => Err(Failure::Api(ErrorCode::Unavailable)),
+        };
+    }
+    require_placement_renewal(services.replicated, services.renewal.enabled())
 }
 
 async fn placement_reply(
@@ -2561,9 +2642,7 @@ async fn placement_reply(
             }
         }
         placement::Request::AuthorizeVm { claim } => {
-            if !services.replicated || !services.renewal.enabled() {
-                return Err(Failure::Api(ErrorCode::Unavailable));
-            }
+            require_leader_placement_renewal(services).await?;
             let checkpoint = current
                 .checkpoint
                 .as_ref()
@@ -2582,9 +2661,7 @@ async fn placement_reply(
             }
         }
         placement::Request::Authorize { claim } => {
-            if !services.replicated || !services.renewal.enabled() {
-                return Err(Failure::Api(ErrorCode::Unavailable));
-            }
+            require_leader_placement_renewal(services).await?;
             let checkpoint = current
                 .checkpoint
                 .as_ref()
@@ -3784,6 +3861,28 @@ pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::member::{connect, exchange};
     mod volume_fixture;
+
+    #[test]
+    fn container_renewal_refusal_names_the_disabled_setting() {
+        assert!(matches!(
+            require_placement_renewal(true, false),
+            Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED))
+        ));
+        for enabled in [false, true] {
+            assert!(matches!(
+                require_placement_renewal(false, enabled),
+                Err(Failure::Local(
+                    canaverald::CONTAINER_RENEWAL_REQUIRES_REPLICATION
+                ))
+            ));
+        }
+        assert!(require_placement_renewal(true, true).is_ok());
+        let reply = renewal::Refused::Disabled.reply();
+        assert_eq!(
+            serde_json::to_value(reply).unwrap(),
+            serde_json::json!({"type":"renewal_refused","reason":"disabled"})
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn repeated_refreshes_wait_after_a_control_ca_failure() {
@@ -4993,9 +5092,16 @@ pub(super) mod tests {
         placement_case(PlacementCase::Registry);
     }
 
+    #[test]
+    fn a_change_looks_up_its_images_while_every_copy_stays() {
+        placement_case(PlacementCase::Change);
+    }
+
     enum PlacementCase {
         Service,
         Registry,
+        /// A service with two copies gets other settings.
+        Change,
         LocalVolume,
         ScheduledVolume,
         ScheduledVolumeWithVoters,
@@ -5016,14 +5122,22 @@ pub(super) mod tests {
         placement_case(PlacementCase::Drain);
     }
 
-    /// The shared fixture's debug poll frame and nested calls exceed 2 MiB.
     fn placement_case(case: PlacementCase) {
-        let run = || {
+        run_large_fixture(move || remote_placement_fixture(case));
+    }
+
+    /// The integration fixtures' debug poll frames and nested calls exceed 2 MiB.
+    pub(super) fn run_large_fixture<F, T>(fixture: F)
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: std::future::Future<Output = ()>,
+    {
+        let run = move || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(remote_placement_fixture(case));
+                .block_on(fixture());
         };
         std::thread::Builder::new()
             .stack_size(4 << 20)
@@ -5094,7 +5208,7 @@ pub(super) mod tests {
                     | PlacementCase::ClosedVolumeWriter
                     | PlacementCase::ClosedVolumeRemoval
             );
-        let registry_test = matches!(case, PlacementCase::Registry);
+        let registry_test = matches!(case, PlacementCase::Registry | PlacementCase::Change);
         use crate::node_enrolment::member::{contact_placement, MemberState};
         use crate::remote_placement::{boot_time, submit, PlacementReconciler};
         use std::cell::Cell;
@@ -5435,20 +5549,20 @@ pub(super) mod tests {
                 .await
                 .unwrap();
             }
-            tokio::time::timeout(
-                Duration::from_secs(30),
-                registry_lookup_isolated_from_reconciliation(
-                    &store,
-                    operator,
-                    PlacementReconciler::new_at(controller, time),
-                    controller,
-                    object,
-                    spec,
-                    &images,
-                ),
-            )
-            .await
-            .expect("registry lookup stalled unrelated reconciliation");
+            let planner = PlacementReconciler::new_at(controller, time);
+            let run: std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> =
+                if matches!(case, PlacementCase::Change) {
+                    Box::pin(change_of_a_service_with_two_copies(
+                        &store, operator, planner, controller, object, spec, &images,
+                    ))
+                } else {
+                    Box::pin(registry_lookup_isolated_from_reconciliation(
+                        &store, operator, planner, controller, object, spec, &images,
+                    ))
+                };
+            tokio::time::timeout(Duration::from_secs(30), run)
+                .await
+                .expect("registry lookup stalled unrelated reconciliation");
             Arc::try_unwrap(store)
                 .ok()
                 .unwrap()
@@ -6367,6 +6481,16 @@ pub(super) mod tests {
                 }
             }
             for (node, state, key) in hosts {
+                let contact = |request: placement::Request| async move {
+                    match contact_placement(state, key, request.clone(), probe.clone()).await {
+                        Err(Failure::Api(ErrorCode::RateLimited)) => {
+                            // Simulated rounds advance faster than the listener's wall clock.
+                            tokio::time::sleep(MIN_HEARTBEAT).await;
+                            contact_placement(state, key, request, probe.clone()).await
+                        }
+                        reply => reply,
+                    }
+                };
                 // The network worker confirms what the last round cleaned up.
                 let (networks, _) = store.host_project_networks(*node, None).await.unwrap();
                 for network in networks {
@@ -6397,10 +6521,7 @@ pub(super) mod tests {
                     nonce: Uuid::new_v4(),
                     after: None,
                 };
-                let placement::Reply::Dispatch { dispatch, .. } =
-                    contact_placement(state, key, poll, probe.clone())
-                        .await
-                        .unwrap()
+                let placement::Reply::Dispatch { dispatch, .. } = contact(poll).await.unwrap()
                 else {
                     panic!("unexpected placement reply")
                 };
@@ -6432,9 +6553,7 @@ pub(super) mod tests {
                         result,
                     },
                 };
-                contact_placement(state, key, report, probe.clone())
-                    .await
-                    .unwrap();
+                contact(report).await.unwrap();
             }
             // Each round can use two of a node's 32 placement calls. Pace
             // rounds below that budget even when all local RPCs finish at once.
@@ -6486,6 +6605,99 @@ pub(super) mod tests {
             panic!("no execution view")
         };
         assert!(!extra.standin && extra.permit.is_none() && extra.reservation.is_none());
+    }
+
+    /// Both copies stay on the earlier settings until the images of the new
+    /// ones are known, so no copy looks those up. A visit of its own does.
+    async fn change_of_a_service_with_two_copies(
+        store: &SqliteStore,
+        operator: Actor,
+        mut planner: crate::remote_placement::PlacementReconciler,
+        controller: NodeActor,
+        object: Object,
+        mut spec: PermanentSpec,
+        images: &ServiceImages,
+    ) {
+        let change = |version, mutation| async move {
+            let Outcome::V1(applied) = store
+                .propose(Command::V2(CommandV2 {
+                    actor: operator,
+                    at: 0,
+                    if_match: version,
+                    operation: operation(Uuid::new_v4().as_bytes()),
+                    mutation,
+                }))
+                .await
+                .unwrap();
+            assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+        };
+        let execution = |replica| async move {
+            let view = store
+                .read(Query {
+                    actor: Actor::Node(controller),
+                    at: 0,
+                    kind: QueryKind::PermanentExecution { object, replica },
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let View::PermanentExecution(execution) = view.value else {
+                panic!("expected execution view");
+            };
+            execution
+        };
+        let PermanentConfig::Service(service) = &mut spec.workload else {
+            panic!("expected service spec");
+        };
+        service.replicas = 2;
+        change(
+            None,
+            Mutation::CreatePermanent {
+                object,
+                manager: PermanentManager::Direct,
+                spec: Box::new(spec),
+            },
+        )
+        .await;
+        let lookups = std::cell::Cell::new(0);
+        let mut resolve = |_, _: &ServiceSpec| {
+            lookups.set(lookups.get() + 1);
+            let images = images.clone();
+            Some(async move { Ok(images) })
+        };
+        for _ in 0..32 {
+            planner
+                .step_with_resolver(store, false, None, &mut resolve)
+                .await
+                .unwrap();
+        }
+        let before = [execution(0).await, execution(1).await];
+        assert!(before.iter().all(|copy| copy.permit.is_some()));
+        assert_eq!(lookups.get(), 1);
+        change(
+            Some(before[0].resource.version),
+            Mutation::EditPermanent {
+                object,
+                patch: serde_json::json!({"name": "renamed"}),
+                manager: PermanentManager::Direct,
+            },
+        )
+        .await;
+        let old = before[0].resource.generation;
+        for slot in 0..2 {
+            assert_eq!(execution(slot).await.resource.generation, old);
+        }
+        // The hosts have no room for an extra copy, so the first step is that
+        // one copy, which was never healthy here, makes place.
+        for _ in 0..32 {
+            planner
+                .step_with_resolver(store, false, None, &mut resolve)
+                .await
+                .unwrap();
+        }
+        assert_eq!(lookups.get(), 2, "the new settings had a lookup");
+        assert_eq!(execution(0).await.resource.generation, old + 1);
+        assert_eq!(execution(1).await.resource.generation, old);
     }
 
     async fn registry_lookup_isolated_from_reconciliation(

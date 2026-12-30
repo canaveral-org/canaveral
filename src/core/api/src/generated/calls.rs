@@ -52,6 +52,21 @@ impl Validate for AddSystemImageParams {
 
 pub type AddSystemImageRequest = OwnSystemImageSpec;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BindClientDeviceParams {
+    pub device_id: Id,
+}
+
+impl Validate for BindClientDeviceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.device_id.validate().map_err(|e| e.within("deviceId"))?;
+        Ok(())
+    }
+}
+
+pub type BindClientDeviceRequest = ClientDeviceRegistration;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum BindDatabaseOkBody {
@@ -2700,6 +2715,17 @@ pub type KeepNodeNetworkRequest = NodeNetworkKeepRequest;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListClientDevicesParams {
+}
+
+impl Validate for ListClientDevicesParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListDatabasesParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -2929,6 +2955,58 @@ impl Validate for ListOrganisationsParams {
         self.cursor.validate().map_err(|e| e.within("cursor"))?;
         validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
         self.limit.validate().map_err(|e| e.within("limit"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListOwnClientHistoryParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_time: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListOwnClientHistoryParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.before_id.validate().map_err(|e| e.within("beforeId"))?;
+        validate::field(&self.before_time, "beforeTime", &[Check::Minimum(Num::Int(0))])?;
+        self.before_time.validate().map_err(|e| e.within("beforeTime"))?;
+        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListProjectClientHistoryParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_time: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListProjectClientHistoryParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.before_id.validate().map_err(|e| e.within("beforeId"))?;
+        validate::field(&self.before_time, "beforeTime", &[Check::Minimum(Num::Int(0))])?;
+        self.before_time.validate().map_err(|e| e.within("beforeTime"))?;
+        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
         Ok(())
     }
 }
@@ -3596,6 +3674,34 @@ impl Validate for ReleaseEphemeralParams {
 }
 
 pub type ReleaseEphemeralRequest = EphemeralGeneration;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveAccountClientDeviceParams {
+    pub account_id: Id,
+    pub device_id: Id,
+}
+
+impl Validate for RemoveAccountClientDeviceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.account_id.validate().map_err(|e| e.within("accountId"))?;
+        self.device_id.validate().map_err(|e| e.within("deviceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveClientDeviceParams {
+    pub device_id: Id,
+}
+
+impl Validate for RemoveClientDeviceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.device_id.validate().map_err(|e| e.within("deviceId"))?;
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -4583,6 +4689,29 @@ impl Validate for WithdrawIngressParams {
     }
 }
 
+/// The successes of `removeAccountClientDevice`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoveAccountClientDeviceResponse {
+    /// 204
+    NoContent,
+}
+
+impl RemoveAccountClientDeviceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
 /// The successes of `signOut`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SignOutResponse {
@@ -5246,6 +5375,75 @@ impl EditMeResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `listClientDevices`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListClientDevicesResponse {
+    /// 200
+    Ok(ClientDeviceList),
+}
+
+impl ListClientDevicesResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `removeClientDevice`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoveClientDeviceResponse {
+    /// 204
+    NoContent,
+}
+
+impl RemoveClientDeviceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `bindClientDevice`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BindClientDeviceResponse {
+    /// 204
+    NoContent,
+}
+
+impl BindClientDeviceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
         }
     }
 }
@@ -6810,6 +7008,52 @@ impl PlaceCanvasBlocksResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `listProjectClientHistory`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListProjectClientHistoryResponse {
+    /// 200
+    Ok(ClientHistoryPage),
+}
+
+impl ListProjectClientHistoryResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `listOwnClientHistory`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListOwnClientHistoryResponse {
+    /// 200
+    Ok(ClientHistoryPage),
+}
+
+impl ListOwnClientHistoryResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

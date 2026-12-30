@@ -600,7 +600,8 @@ async fn the_project_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     // The choice of the project is one Tab stop, which names the project
     // chosen.
     let chosen = "Project, Example Website";
-    for _ in 0..12 {
+    // On Linux the menus and the buttons of the window come first.
+    for _ in 0..24 {
         if common::focused(cx, window) == chosen {
             break;
         }

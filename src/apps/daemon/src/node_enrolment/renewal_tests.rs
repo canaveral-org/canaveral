@@ -125,6 +125,30 @@ pub(in crate::node_enrolment) async fn heartbeat_tls() -> HeartbeatTls {
     }
 }
 
+/// A second TLS identity for a simulator line fixture. The line protocol is
+/// scripted by the test, so this listener only needs to identify itself.
+pub(in crate::node_enrolment) fn add_line_voter(
+    checkpoint: &mut Checkpoint,
+    address: SocketAddr,
+) -> (Uuid, tokio_rustls::TlsAcceptor) {
+    let node = NodeActor {
+        node_id: Uuid::new_v4(),
+        incarnation: 1,
+    };
+    let ca = Authority::generate(node, checkpoint.installation_id).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(
+            ca.server_key().unwrap(),
+        )));
+    checkpoint.voter_sets[0].insert(node.node_id);
+    checkpoint.authorities.insert(node.node_id, ca.certificate);
+    checkpoint.endpoints.insert(node.node_id, vec![address]);
+    (node.node_id, Arc::new(config).into())
+}
+
 impl RenewalFixture {
     async fn start() -> Self {
         Self::start_with_compaction(CompactionOptions::default()).await
@@ -350,6 +374,16 @@ pub(super) async fn place_host_vm(
     subject: SubjectId,
     slot: u128,
 ) -> VmExecutionFixture {
+    place_host_vm_with_tenant(store, operator, subject, slot, true).await
+}
+
+pub(super) async fn place_host_vm_with_tenant(
+    store: &SqliteStore,
+    operator: Actor,
+    subject: SubjectId,
+    slot: u128,
+    create_tenant: bool,
+) -> VmExecutionFixture {
     let host = fixture_node(store, subject.node_id).await;
     let plan = VmExecutionPlan {
         object: host_vm(subject, slot),
@@ -359,15 +393,17 @@ pub(super) async fn place_host_vm(
         architecture: host.inventory.architecture.clone(),
         at: now(),
     };
-    for command in plan.tenant() {
-        let applied = settle(store, command).await;
-        assert!(
-            matches!(
-                applied,
-                Applied::Rejected(ErrorCode::AlreadyExists) | Applied::Resource(_)
-            ),
-            "{applied:?}"
-        );
+    if create_tenant {
+        for command in plan.tenant() {
+            let applied = settle(store, command).await;
+            assert!(
+                matches!(
+                    applied,
+                    Applied::Rejected(ErrorCode::AlreadyExists) | Applied::Resource(_)
+                ),
+                "{applied:?}"
+            );
+        }
     }
     configure_vm_capacity(store, operator, subject, &host, plan.object.id).await;
     let applied = settle(store, plan.create()).await;

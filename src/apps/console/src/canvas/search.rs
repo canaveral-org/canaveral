@@ -348,7 +348,13 @@ impl CanvasView {
             // Nothing below it gets the pointer.
             .occlude()
             .child(search.field.render(Self::on_search_key, cx))
-            .when(!search.found.is_empty(), |panel| panel.child(list))
+            .when(!search.found.is_empty(), |panel| {
+                panel.child(kit::scrolling_gestures(
+                    "found-gestures",
+                    &search.scroll,
+                    list,
+                ))
+            })
             .children(note.map(|note: String| {
                 div()
                     .px_2()

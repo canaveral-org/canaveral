@@ -139,7 +139,7 @@ pub(crate) fn admits(
 ) -> StorageResult<Admission> {
     let opted_in = db
         .gate()
-        .is_some_and(|(_, gate)| gate.lease_aware_membership());
+        .is_some_and(|(_, gate)| gate.requires_membership_seal());
     for entry in entries {
         let (proposed, effect) = match &entry.payload {
             Payload::Membership(proposed) => (proposed, None),
@@ -151,9 +151,10 @@ pub(crate) fn admits(
         // A restart can change the local opt-in while a host still relies on
         // a promise. Only a durable drain can remove that obligation.
         let held = promises::activation_hold(tx)?;
-        let sealed_change = opted_in || state.seal_required || held.is_some();
+        let sealed_change = state.seal_required || held.is_some();
         if effect.is_none()
-            && (held.is_some() || (sealed_change && current.as_ref().is_some_and(control::trusted)))
+            && (held.is_some()
+                || ((opted_in || sealed_change) && current.as_ref().is_some_and(control::trusted)))
         {
             return Ok(refused(held));
         }
@@ -162,9 +163,10 @@ pub(crate) fn admits(
             && current
                 .as_ref()
                 .is_some_and(|membership| membership.get_joint_config().len() == 2);
-        if sealed_change
-            && ((effect.step == super::MembershipStep::Joint && !effect.seal_required)
-                || (reduces_joint && effect.step != super::MembershipStep::Final))
+        if ((opted_in || sealed_change)
+            && effect.step == super::MembershipStep::Joint
+            && !effect.seal_required)
+            || (sealed_change && reduces_joint && effect.step != super::MembershipStep::Final)
         {
             return Ok(refused(held));
         }
@@ -257,7 +259,7 @@ impl Replication {
                 promises::refresh(&mut handle.connection, &database, gate.as_ref())?;
                 let tx = handle.connection.transaction().map_err(sql_error)?;
                 let vote = raft_state::<Vote>(&tx, VOTE)?;
-                if !gate.lease_aware_membership()
+                if !(control::control_state(&tx)?.seal_required || gate.requires_membership_seal())
                     || !cut.retiring.voters().contains(&local)
                     || !vote.is_some_and(|vote| {
                         vote.is_committed()

@@ -378,6 +378,7 @@ impl Server {
             panic!("no local fixture node")
         };
         Diagnostics {
+            container_renewal: None,
             node_id: node.id,
             incarnation: node.cluster.incarnation,
             acme_directory: canaverald::acme::Directory::default(),
@@ -388,6 +389,7 @@ impl Server {
             enrolment_address: None,
             output: None,
             clients: None,
+            client_history: None,
             secrets: Some(Arc::new(secret_cases::FixtureCustody::default())),
             metrics: Arc::default(),
             systems: Arc::default(),
@@ -458,11 +460,20 @@ impl Server {
     fn launch<S: Store + 'static>(
         listener: BoundListener,
         store: Arc<S>,
-        diagnostics: Option<Diagnostics<S>>,
+        mut diagnostics: Option<Diagnostics<S>>,
     ) -> Self {
+        let journal = diagnostics.as_mut().map(|local| {
+            let directory = tempfile::tempdir().unwrap();
+            local.client_history = Some(
+                canaverald::client_history::Journal::open(directory.path().join("client-history"))
+                    .unwrap(),
+            );
+            directory
+        });
         let address = listener.local_addr().unwrap();
         let (shutdown, stop) = oneshot::channel();
         let task = tokio::spawn(async move {
+            let _journal = journal;
             serve_ports(listener, refusing_ports(store, diagnostics), async {
                 let _ = stop.await;
             })
@@ -554,15 +565,42 @@ impl Server {
         self.checked(request, Method::GET, path).await
     }
 
+    async fn enrol_device(&self, auth: &Auth, id: Uuid) -> String {
+        let token = credential(CredentialKind::ClientDevice);
+        self.send(
+            Method::PUT,
+            &format!("/me/devices/{id}"),
+            auth,
+            Some(json!({
+                "name": "Fixture device", "platform": "linux",
+                "token": token, "newRegistration": true,
+            })),
+            None,
+        )
+        .await
+        .assert_status(204);
+        format!("{id} {token}")
+    }
+
     /// Asks for a connection to a service port that the API will refuse.
     async fn connect_request(&self, path: &str, auth: &Auth) -> Reply {
-        let request = self
+        self.connect_with_device(path, auth, None).await
+    }
+
+    async fn connect_with_device(&self, path: &str, auth: &Auth, device: Option<&str>) -> Reply {
+        let mut request = self
             .request(Method::GET, path, auth)
             .header("Connection", "upgrade")
             .header("Upgrade", "websocket")
             .header("Sec-WebSocket-Version", "13")
-            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-            .header("Sec-WebSocket-Protocol", "canaveral.connect.v1");
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+        if let Some(device) = device {
+            request = request
+                .header("Sec-WebSocket-Protocol", "canaveral.connect.device.v1")
+                .header("Canaveral-Client-Device", device);
+        } else {
+            request = request.header("Sec-WebSocket-Protocol", "canaveral.connect.v1");
+        }
         self.checked(request, Method::GET, path).await
     }
 
@@ -1857,6 +1895,8 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         ("projectMemberId", id(53)),
         ("keyId", id(70)),
         ("sessionId", Uuid::new_v4()),
+        ("deviceId", Uuid::new_v4()),
+        ("accountId", f.operator_account),
         ("requestId", ephemeral_request_id(actor)),
         ("resourceId", id(995)),
         ("leaseId", id(2)),
@@ -2132,6 +2172,10 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             Some(json!({"currentPassword": PASSWORD, "newPassword": "another long password"}))
         }
         "editMe" => Some(json!({"displayName": "New name"})),
+        "bindClientDevice" => Some(json!({
+            "name": "Fixture device", "platform": "linux",
+            "token": credential(CredentialKind::ClientDevice), "newRegistration": true,
+        })),
         "redeemSetup" => {
             let unknown;
             let token = match actor {
@@ -2255,11 +2299,13 @@ async fn discovery_serves_the_contract_to_signed_in_callers() {
     }
     let operation = contract()["paths"]["/openapi.json"]["get"].clone();
     assert_eq!(operation["operationId"], "getOpenApi");
-    assert!(operation.get("security").is_some_and(|security| security
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|scheme| scheme.as_object().is_some_and(|scheme| !scheme.is_empty()))));
+    assert!(operation.get("security").is_some_and(|security| {
+        security
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|scheme| scheme.as_object().is_some_and(|scheme| !scheme.is_empty()))
+    }));
     for (actor, code) in [
         ("unauthenticated", ErrorCode::Unauthenticated),
         ("revoked_session", ErrorCode::Unauthenticated),
@@ -2977,7 +3023,21 @@ async fn tenant_matrix() {
                     continue;
                 }
                 if ["connectService", "openVmScreen", "openVmSsh"].contains(&name) {
-                    let reply = server.connect_request(&case.path, f.auth(actor)).await;
+                    let auth = f.auth(actor);
+                    let device = if name == "connectService"
+                        && is_allowed(actor)
+                        && auth
+                            .0
+                            .as_deref()
+                            .is_some_and(|header| header.starts_with("Bearer "))
+                    {
+                        Some(server.enrol_device(auth, Uuid::new_v4()).await)
+                    } else {
+                        None
+                    };
+                    let reply = server
+                        .connect_with_device(&case.path, auth, device.as_deref())
+                        .await;
                     if is_allowed(actor) {
                         // The caller may have it and no copy runs.
                         reply.code(ErrorCode::ClientNoHealthyCopy);
@@ -3009,7 +3069,12 @@ async fn tenant_matrix() {
                         case.version = current.json()["generation"].as_u64();
                     }
                 }
-                if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut" && !shown)
+                if (matches!(method, Method::PATCH | Method::DELETE)
+                    && !matches!(
+                        name,
+                        "signOut" | "removeClientDevice" | "removeAccountClientDevice"
+                    )
+                    && !shown)
                     || matches!(
                         name,
                         "setDatabaseRunning"
@@ -3064,6 +3129,22 @@ async fn tenant_matrix() {
                         });
                     } else {
                         case.version = Some(1);
+                    }
+                }
+                if matches!(name, "removeClientDevice" | "removeAccountClientDevice")
+                    && is_allowed(actor)
+                {
+                    let device = Uuid::parse_str(case.path.rsplit('/').next().unwrap()).unwrap();
+                    let auth = f.auth(actor);
+                    if name == "removeAccountClientDevice" {
+                        server.enrol_device(auth, device).await;
+                        let account = server.send(Method::GET, "/me", auth, None, None).await;
+                        case.path = format!(
+                            "/accounts/{}/devices/{device}",
+                            account.json()["account"]["id"].as_str().unwrap()
+                        );
+                    } else {
+                        server.enrol_device(auth, device).await;
                     }
                 }
                 let reply = {
@@ -5168,7 +5249,8 @@ async fn request_deadlines_and_header_limits() {
     let mut stream = TcpStream::connect(address).await.unwrap();
     let headers = format!(
         "PUT /api/v1/auth/sessions/{} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: 100\r\nOperation-Id: {}\r\n\r\n{{",
-        Uuid::new_v4(), Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
     );
     stream.write_all(headers.as_bytes()).await.unwrap();
     let mut reply = Vec::new();
@@ -6986,6 +7068,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
                             images: None,
                         }),
                         secret_files: true,
+                        service_steps: true,
                     },
                     None,
                     time(),

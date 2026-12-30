@@ -31,9 +31,10 @@ impl Control for Local<'_> {
 
     async fn check(&self) -> ReadResult<()> {
         let available = if self.replicated {
-            canaverald::control_features::require_ephemeral_clock(self.store)
-                .await
-                .is_ok()
+            match canaverald::control_features::require_ephemeral_clock(self.store).await {
+                Ok(permit) => permit.authority(self.store).await.is_ok(),
+                Err(_) => false,
+            }
         } else {
             self.store.ephemeral_clock_available().await?
         };
@@ -57,7 +58,14 @@ impl Control for Local<'_> {
     }
 
     async fn commit(&self, command: Command) -> StorageResult<Outcome> {
-        self.store.propose(command).await
+        if self.replicated {
+            self.store
+                .propose_local_with_index(command)
+                .await
+                .map(|(_, outcome)| outcome)
+        } else {
+            self.store.propose(command).await
+        }
     }
 }
 
@@ -85,7 +93,7 @@ pub(crate) async fn run(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        // With several voters a worker can poll whichever answers first.
+        // Older workers only poll the first voter they can reach.
         let attending = store.view().await.is_ok_and(|view| {
             sole_voter(
                 controller.node_id,
@@ -128,8 +136,25 @@ pub(crate) async fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) async fn check_follower(store: &SqliteStore, controller: NodeActor) {
+        let control = Local {
+            store,
+            controller,
+            replicated: true,
+            offers: &Offers::default(),
+        };
+        let result = Scheduler::default().step(&control).await;
+        assert!(
+            matches!(
+                result,
+                Err(Failure::Rejected(ErrorCode::EphemeralClockUnavailable))
+            ),
+            "follower entered the scheduler: {result:?}"
+        );
+    }
 
     #[test]
     fn only_a_sole_committed_and_effective_voter_attends() {

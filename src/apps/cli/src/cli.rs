@@ -154,6 +154,17 @@ pub struct Args {
 }
 
 #[derive(Subcommand)]
+enum Device {
+    List,
+    Remove {
+        device: Uuid,
+        /// Remove another person's device as an operator.
+        #[arg(long)]
+        account: Option<Uuid>,
+    },
+}
+
+#[derive(Subcommand)]
 enum Operation {
     #[command(about = "Serve project-scoped MCP tools over stdio")]
     Mcp(mcp::Options),
@@ -234,6 +245,11 @@ enum Operation {
     Account {
         #[command(subcommand)]
         command: installation::Account,
+    },
+    /// List or remove devices for private service connections.
+    Device {
+        #[command(subcommand)]
+        command: Device,
     },
     /// Invite and remove the operators of the installation.
     Operator {
@@ -1527,6 +1543,28 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             }
             result.get("session").cloned().ok_or(Failure::Network)?
         }
+        Operation::Device { command } => match command {
+            Device::List => api.send(client.list_client_devices()).await?,
+            Device::Remove { device, account } => {
+                if let Some(account) = account {
+                    api.send(client.remove_account_client_device(account, device))
+                        .await?
+                } else {
+                    let account = api
+                        .send(client.get_me())
+                        .await?
+                        .get("account")
+                        .and_then(|value| value.get("id"))
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|text| Uuid::parse_str(text).ok())
+                        .ok_or(Failure::Network)?;
+                    let result = api.send(client.remove_client_device(device)).await?;
+                    api.store
+                        .forget_client_device(client.origin(), account, device)?;
+                    result
+                }
+            }
+        },
         Operation::Logout => {
             let session = match api.session() {
                 Err(Failure::Api(Refusal {

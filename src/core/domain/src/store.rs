@@ -249,6 +249,18 @@ pub enum QueryKind {
         limit: u16,
     },
     Me,
+    ClientDevices,
+    ClientHistory {
+        project: ProjectScope,
+        mine: bool,
+        before: Option<crate::ClientHistoryPosition>,
+        limit: u16,
+    },
+    ClientDeviceTarget {
+        object: Object,
+        port: String,
+        proof: crate::ClientDeviceProof,
+    },
     /// Validate an Actor::Setup credential before preparing a redemption.
     CheckSetup,
     /// Phase 0 has exactly one local node. Only internal actors may query it.
@@ -571,6 +583,12 @@ pub enum View {
     Resource(Resource),
     ShownApps(crate::ShownApps),
     Me(Me),
+    ClientDevices(Vec<crate::ClientDevice>),
+    ClientHistory(crate::ClientHistoryPage),
+    ClientDeviceTarget {
+        target: crate::ClientTarget,
+        use_due: bool,
+    },
     SetupUsable,
     PermanentReconcile {
         items: Vec<crate::PermanentReconcileItem>,
@@ -613,7 +631,10 @@ pub enum View {
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
     EphemeralChoices(Vec<crate::EphemeralChoice>),
-    NodeEphemerals(Vec<crate::EphemeralRequest>),
+    NodeEphemerals {
+        at: Timestamp,
+        leases: Vec<crate::EphemeralRequest>,
+    },
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),

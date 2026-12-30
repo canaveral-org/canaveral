@@ -126,10 +126,13 @@ impl Rows<'_> {
     ) -> StorageResult<Option<crate::replication::LogPosition>> {
         crate::replication::applied_departure(self.connection, node)
     }
+    pub(crate) fn last_applied(&self) -> StorageResult<Option<crate::raft::LogId>> {
+        crate::raft::last_applied(self.connection)
+    }
     pub(crate) fn applied_membership(
         &self,
     ) -> StorageResult<Option<(crate::raft::LogId, crate::raft::Membership)>> {
-        let Some(applied) = crate::raft::last_applied(self.connection)? else {
+        let Some(applied) = self.last_applied()? else {
             return Ok(None);
         };
         let membership = crate::database::raft_state(self.connection, crate::raft::MEMBERSHIP)?

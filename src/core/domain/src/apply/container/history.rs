@@ -1,6 +1,6 @@
 //! Keeps the earlier settings of a service and finds one to go back to.
 
-use super::ServiceView;
+use super::{rollout, ServiceView};
 use crate::apply::*;
 
 fn history(reader: &impl Reader, object: Object) -> StorageResult<ServiceHistory> {
@@ -60,7 +60,7 @@ pub(in crate::apply) fn record(
     let before = history(reader, object)?;
     let mut after = before.clone();
     // After a stop nothing is ready any more, so remember that it was.
-    after.current.was_ready |= ready(earlier);
+    after.current.was_ready |= ready(reader, object, earlier)?;
     if let Some(change) = change {
         after.versions.push(KeptServiceVersion {
             generation: earlier.generation,
@@ -129,7 +129,7 @@ pub(in crate::apply) fn versions(
         change
     };
     let mut change = visible(history.current);
-    change.was_ready |= ready(&value);
+    change.was_ready |= ready(reader, object, &value)?;
     Ok(ServiceVersions {
         generation: value.generation,
         change,
@@ -150,16 +150,18 @@ pub(in crate::apply) fn versions(
 }
 
 /// Whether every copy that should run is ready with the current settings.
-fn ready(value: &PermanentResource) -> bool {
+fn ready(reader: &impl Reader, object: Object, value: &PermanentResource) -> StorageResult<bool> {
+    let mut value = value.clone();
+    rollout::project_kept(reader, object, &mut value)?;
     let count = value.spec.replica_count();
-    count > 0
+    Ok(count > 0
         && (0..count).all(|replica| {
             value.observed.iter().any(|report| {
                 report.replica == replica
                     && report.generation == value.generation
                     && report.state == ReplicaState::Ready
             })
-        })
+        }))
 }
 
 fn missing_volumes(

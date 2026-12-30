@@ -66,44 +66,80 @@ fn target(copies: Vec<PermanentWork>) -> ClientTarget {
 }
 
 /// Answers the one read that a client connection makes, unless it hangs.
-struct Access(StdMutex<Result<ClientTarget, ErrorCode>>, AtomicBool);
+struct Access {
+    target: StdMutex<Result<ClientTarget, ErrorCode>>,
+    blocked: AtomicBool,
+    use_due: AtomicBool,
+    last_used_writes: AtomicUsize,
+    history: StdMutex<Vec<ClientHistoryRow>>,
+}
 
 impl Access {
     fn new(answer: Result<ClientTarget, ErrorCode>) -> Self {
-        Self(StdMutex::new(answer), AtomicBool::new(false))
+        Self {
+            target: StdMutex::new(answer),
+            blocked: AtomicBool::new(false),
+            use_due: AtomicBool::new(false),
+            last_used_writes: AtomicUsize::new(0),
+            history: StdMutex::new(Vec::new()),
+        }
     }
 
     fn set(&self, answer: Result<ClientTarget, ErrorCode>) {
-        *self.0.lock().unwrap() = answer;
+        *self.target.lock().unwrap() = answer;
     }
 }
 
 impl Store for Access {
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
         assert!(matches!(query.actor, Actor::Session(_)));
+        let with_device = matches!(query.kind, QueryKind::ClientDeviceTarget { .. });
         match query.kind {
-            QueryKind::ClientTarget { object, port } => {
+            QueryKind::Replay(command)
+                if matches!(command.mutation, Mutation::UseClientDevice { .. }) =>
+            {
+                return Ok(Ok(Versioned {
+                    cursor: Cursor(0),
+                    value: View::Replay(None),
+                }));
+            }
+            QueryKind::ClientTarget { object, port }
+            | QueryKind::ClientDeviceTarget { object, port, .. } => {
                 assert_eq!((object, port.as_str()), (service(), "http"));
             }
             QueryKind::VmTarget { object, door } => {
                 assert_eq!(object, machine());
-                if let Ok(target) = &*self.0.lock().unwrap() {
+                if let Ok(target) = &*self.target.lock().unwrap() {
                     assert_eq!(ClientDoor::from(door), target.door);
                 }
             }
             _ => return Err(StoreError::Unavailable),
         }
-        if self.1.load(Ordering::Relaxed) {
+        if self.blocked.load(Ordering::Relaxed) {
             std::future::pending::<()>().await;
         }
-        Ok(self.0.lock().unwrap().clone().map(|target| Versioned {
+        Ok(self.target.lock().unwrap().clone().map(|target| Versioned {
             cursor: Cursor(0),
-            value: View::ClientTarget(target),
+            value: if with_device {
+                View::ClientDeviceTarget {
+                    target,
+                    use_due: self.use_due.load(Ordering::Relaxed),
+                }
+            } else {
+                View::ClientTarget(target)
+            },
         }))
     }
 
-    async fn propose(&self, _: Command) -> StorageResult<Outcome> {
-        panic!("a client connection changes no state")
+    async fn propose(&self, Command::V2(command): Command) -> StorageResult<Outcome> {
+        match command.mutation {
+            Mutation::UseClientDevice { .. } => {
+                self.last_used_writes.fetch_add(1, Ordering::Relaxed);
+            }
+            Mutation::RecordClientHistory { rows } => self.history.lock().unwrap().extend(rows),
+            _ => panic!("unexpected connection mutation"),
+        }
+        Ok(Applied::Empty.into())
     }
 
     async fn changes(&self, _: Scope, _: Cursor) -> ReadResult<Batch> {
@@ -117,6 +153,7 @@ struct Fixture {
     signal: ChangeSignal,
     address: std::net::SocketAddr,
     server: tokio::task::JoinHandle<()>,
+    journal_directory: tempfile::TempDir,
 }
 
 impl Drop for Fixture {
@@ -125,8 +162,12 @@ impl Drop for Fixture {
     }
 }
 
-fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
+fn diagnostics(
+    relay: &Arc<Relay>,
+    journal: Arc<crate::client_history::Journal>,
+) -> Diagnostics<Access> {
     Diagnostics {
+        container_renewal: None,
         incarnation: 1,
         hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
         acme_directory: crate::acme::Directory::default(),
@@ -143,6 +184,7 @@ fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
         metrics: Arc::default(),
         systems: Arc::default(),
         clients: Some(Arc::clone(relay)),
+        client_history: Some(journal),
         secrets: None,
         models: None,
         offers: Arc::default(),
@@ -160,10 +202,13 @@ impl Fixture {
         let store = Arc::new(Access::new(answer));
         let relay = Arc::<Relay>::default();
         let signal = ChangeSignal::default();
+        let journal_directory = tempfile::tempdir().unwrap();
+        let journal =
+            crate::client_history::Journal::open(journal_directory.path().join("history")).unwrap();
         let router = build(
             ApiPorts {
                 store: Arc::clone(&store),
-                diagnostics: Some(diagnostics(&relay)),
+                diagnostics: Some(diagnostics(&relay, journal)),
                 capabilities: CapabilityPorts::Refusing,
             },
             ApiConfig {
@@ -183,6 +228,7 @@ impl Fixture {
             signal,
             address,
             server,
+            journal_directory,
         }
     }
 
@@ -203,7 +249,16 @@ impl Fixture {
         let token = CredentialKind::Session.generate().unwrap();
         let headers = request.headers_mut();
         headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
-        headers.insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
+        if kind == "services" {
+            let device = CredentialKind::ClientDevice.generate().unwrap();
+            headers.insert(
+                "canaveral-client-device",
+                format!("{} {device}", id(32)).parse().unwrap(),
+            );
+            headers.insert("sec-websocket-protocol", DEVICE_PROTOCOL.parse().unwrap());
+        } else {
+            headers.insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
+        }
         request
     }
 
@@ -333,6 +388,18 @@ async fn a_refusal_is_a_plain_problem_before_the_upgrade() {
         job.failed(OpenFailure::Refused);
     });
     assert_eq!(answer, (502, "client_connection_refused".into()));
+    let reasons = history_receipts(&fixture)
+        .into_iter()
+        .filter_map(|row| row.end_reason)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        reasons,
+        [
+            "client_no_healthy_copy".to_owned(),
+            "client_connection_refused".to_owned()
+        ]
+        .into()
+    );
 
     let mut other = fixture.request();
     other.headers_mut().insert(
@@ -514,6 +581,7 @@ async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
         .await
         .unwrap();
     let wanted = Wanted {
+        device: None,
         actor: Actor::Session(
             CredentialKind::Session
                 .verifier(&CredentialKind::Session.generate().unwrap())
@@ -548,7 +616,7 @@ async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
     let watching = monitor(&state, &wanted, copy(0), changes);
     tokio::pin!(watching);
     assert!(still_open(&mut watching, 60).await);
-    store.1.store(true, Ordering::Relaxed);
+    store.blocked.store(true, Ordering::Relaxed);
     let since = Instant::now();
     assert_eq!(watching.await, ErrorCode::Unavailable);
     let took = since.elapsed();
@@ -590,4 +658,111 @@ async fn a_virtual_machine_has_a_screen_and_an_ssh_server() {
         assert_eq!(ending(&mut client).await, ("not_found".into(), 4404));
         assert_eq!(server.read(&mut [0; 1]).await.unwrap(), 0);
     }
+}
+
+#[tokio::test]
+async fn an_old_service_client_gets_device_upgrade_and_remote_revocation_closes_a_stream() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    let mut old = fixture.request();
+    old.headers_mut().remove("canaveral-client-device");
+    old.headers_mut()
+        .insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
+    assert_eq!(
+        fixture.refused(old).await,
+        (426, "client_device_required".into(), None)
+    );
+    let (mut client, _service) = fixture.connected(copy(0)).await;
+    // A write served by another voter does not notify this fixture's local
+    // change signal. Its one-second read must pick up the committed change.
+    fixture.store.set(Err(ErrorCode::ClientDeviceRevoked));
+    assert_eq!(
+        timeout(Duration::from_secs(2), ending(&mut client))
+            .await
+            .unwrap(),
+        ("client_device_revoked".into(), 4401),
+    );
+    assert_eq!(
+        fixture.refused(fixture.request()).await,
+        (401, "client_device_revoked".into(), None)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_history_journal_refuses_before_contacting_the_service() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    let history = fixture.journal_directory.path().join("history");
+    std::fs::remove_dir(&history).unwrap();
+    std::fs::write(&history, b"a file where the private journal should be").unwrap();
+    let refusal = timeout(Duration::from_secs(2), fixture.refused(fixture.request()))
+        .await
+        .unwrap();
+    assert_eq!(
+        (refusal.0, refusal.1.as_str()),
+        (503, "client_history_unavailable")
+    );
+}
+
+#[tokio::test]
+async fn a_real_stream_refreshes_its_device_and_replicates_its_receipt() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    fixture.store.use_due.store(true, Ordering::Relaxed);
+    let (_client, _host) = fixture.connected(copy(0)).await;
+    assert_eq!(fixture.store.last_used_writes.load(Ordering::Relaxed), 1);
+    timeout(Duration::from_secs(20), async {
+        loop {
+            if fixture
+                .store
+                .history
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|row| row.service_id == service().id)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the control should share the stream receipt");
+}
+
+#[tokio::test]
+async fn a_legacy_probe_header_cannot_bypass_history() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    let mut request = fixture.request();
+    request
+        .headers_mut()
+        .insert("canaveral-connect-probe", "1".parse().unwrap());
+    let (client, mut host) = tokio::join!(connect_async(request), async {
+        let job = fixture.relay.take(copy(0).node()).await.unwrap();
+        let (daemon, host) = tokio::io::duplex(128);
+        assert!(job.ready(daemon));
+        host
+    });
+    let mut client = client.unwrap().0;
+    assert_eq!(event(&mut client).await, json!({"type": "open"}));
+    client
+        .send(tungstenite::Message::Binary(vec![9].into()))
+        .await
+        .unwrap();
+    let mut byte = [0];
+    timeout(Duration::from_secs(2), host.read_exact(&mut byte))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(byte, [9]);
+    let receipts = history_receipts(&fixture);
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].service_id, service().id);
+    assert!(receipts[0].attempts.is_none());
+}
+
+fn history_receipts(fixture: &Fixture) -> Vec<ClientHistoryRow> {
+    std::fs::read_dir(fixture.journal_directory.path().join("history"))
+        .unwrap()
+        .map(|entry| {
+            serde_json::from_slice(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap()
+        })
+        .collect()
 }

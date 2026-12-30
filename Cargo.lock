@@ -896,6 +896,7 @@ dependencies = [
  "openraft",
  "rcgen",
  "rusqlite",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

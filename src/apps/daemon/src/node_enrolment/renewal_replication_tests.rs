@@ -28,6 +28,8 @@ mod container_voters;
 mod departing_signers;
 #[path = "renewal_replication_tests/learner_staging.rs"]
 mod learner_staging;
+#[path = "renewal_replication_tests/load.rs"]
+mod load;
 #[path = "renewal_replication_tests/promise.rs"]
 mod promise;
 #[path = "renewal_replication_tests/secrets_key.rs"]
@@ -682,6 +684,7 @@ impl LossVoters {
 
 enum VoterFixture {
     Renewal,
+    AutomaticLoad,
     /// Three voters that keep renewal disabled, so membership can change.
     Membership,
     VmMove {
@@ -725,6 +728,7 @@ async fn fixed_voters_with_clock(
 ) {
     let ids = match fixture {
         VoterFixture::Renewal
+        | VoterFixture::AutomaticLoad
         | VoterFixture::Membership
         | VoterFixture::Loss(_)
         | VoterFixture::LeaseAware(_) => 78..=80,
@@ -736,7 +740,10 @@ async fn fixed_voters_with_clock(
         let mut voter = TestVoter::new(id, directory().unwrap()).await;
         if matches!(
             fixture,
-            VoterFixture::Membership | VoterFixture::VmMove { .. } | VoterFixture::PromisePair(_)
+            VoterFixture::Membership
+                | VoterFixture::AutomaticLoad
+                | VoterFixture::VmMove { .. }
+                | VoterFixture::PromisePair(_)
         ) {
             // The first voter leads while the others join.
             voter.elections = Some(Arc::new(ElectionClock::new(!voters.is_empty())));
@@ -896,6 +903,7 @@ async fn fixed_voters_with_clock(
     for (index, (marker, voter)) in markers.into_iter().zip(&voters).enumerate() {
         let feature = match fixture {
             VoterFixture::Membership => OrdinaryRenewal::Disabled,
+            VoterFixture::AutomaticLoad => OrdinaryRenewal::Automatic,
             _ => OrdinaryRenewal::FixedEpoch,
         };
         let mut options = voter.options(&network, first, feature).await;
@@ -907,6 +915,21 @@ async fn fixed_voters_with_clock(
             }
             VoterFixture::LeaseAware(simulation) => {
                 options.gate = Arc::new(simulation.gate_with(index, OrdinaryRenewal::LeaseAware));
+            }
+            VoterFixture::AutomaticLoad => {
+                let elapsed = AtomicU64::new(1);
+                options.gate = Arc::new(
+                    ControlRenewalGate::new(
+                        feature,
+                        canaverald::control_renewal::AuthorityEpoch::BOOTSTRAP,
+                    )
+                    .with_simulated_clock(move || {
+                        Some(canaveral_store::replication::RenewalInstant {
+                            origin: Uuid::from_u128(880 + index as u128),
+                            elapsed_nanos: elapsed.fetch_add(1, Ordering::Relaxed),
+                        })
+                    }),
+                );
             }
             _ => {}
         }
@@ -1606,10 +1629,90 @@ async fn disabled_voter_applies_renewal_and_refuses_heartbeat_authority() {
             }
         ));
     }
+    // A previous member only understands the earlier refusal on this path.
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum PreviousPlacementReply {
+        Rejected { code: ErrorCode },
+    }
+    let previous = &voters[0];
+    let request = Request::PlacementV1 {
+        request: placement::Request::AuthorizeVm {
+            claim: Box::new(super::first_placement::VmClaim {
+                nonce: Uuid::nil(),
+                work: PermanentWork {
+                    object: renewal_tests::host_vm(previous.subject, 0),
+                    replica: 0,
+                    permit: canaveral_domain::ReportPermit {
+                        id: 1,
+                        reservation_revision: Some(1),
+                        node: previous.subject.actor(),
+                        generation: 1,
+                        protection: canaveral_domain::PermanentProtection::FailoverProtected,
+                    },
+                },
+                launch: None,
+                heartbeat,
+                retry: false,
+            }),
+        },
+    };
+    let mut stream = connect(
+        &[endpoints[disabled]],
+        std::slice::from_ref(&voters[disabled].ca.certificate),
+        Some((&previous.leaf_key, &previous.issued)),
+    )
+    .await
+    .unwrap();
+    write_frame(&mut stream, &request, REQUEST_LIMIT)
+        .await
+        .unwrap();
+    let reply: PreviousPlacementReply = read_frame(&mut stream, REPLY_LIMIT).await.unwrap();
+    assert!(
+        matches!(
+            reply,
+            PreviousPlacementReply::Rejected {
+                code: ErrorCode::Unavailable
+            }
+        ),
+        "{reply:?}"
+    );
+    assert_eq!(
+        stores[disabled].leader_ordinary_renewal().await.unwrap(),
+        Some(canaveral_store::replication::OrdinaryRenewalStatus::Enabled)
+    );
+
     stop_disabled.send(()).unwrap();
     stop_leader.send(()).unwrap();
     disabled_server.await.unwrap();
     leader_server.await.unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    voters[leader].listener = Some(listener);
+    let (stop, server) =
+        voters[leader].serve_with(stores[leader].clone(), OrdinaryRenewal::Disabled);
+    let previous = &voters[0];
+    let mut stream = connect(
+        &[endpoint],
+        std::slice::from_ref(&voters[leader].ca.certificate),
+        Some((&previous.leaf_key, &previous.issued)),
+    )
+    .await
+    .unwrap();
+    write_frame(&mut stream, &request, REQUEST_LIMIT)
+        .await
+        .unwrap();
+    let reply: Reply = read_frame(&mut stream, REPLY_LIMIT).await.unwrap();
+    assert!(matches!(
+        reply,
+        Reply::RenewalRefused {
+            reason: renewal::Refused::Disabled,
+            ..
+        }
+    ));
+    stop.send(()).unwrap();
+    server.await.unwrap();
     for store in stores {
         Arc::try_unwrap(store)
             .ok()
@@ -2347,3 +2450,6 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
     .await
     .expect("the three-voter relay fixture hung");
 }
+
+#[path = "renewal_replication_tests/sandbox_polls.rs"]
+mod sandbox_polls;

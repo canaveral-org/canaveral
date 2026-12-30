@@ -34,6 +34,7 @@ fn object() -> Object {
 
 fn view() -> PermanentExecution {
     PermanentExecution {
+        resolves_images: true,
         resource: PermanentResource {
             id: object().id,
             project: project(),

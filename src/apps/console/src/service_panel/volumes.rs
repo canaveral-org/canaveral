@@ -48,15 +48,20 @@ impl ServicePanel {
             parts.push(quiet("full", words::full(containers.len() > 1)));
             return parts;
         }
-        let enabled = self.service.read(cx).signed_in(cx)
-            && self.managed_on_canvas(service).is_none()
-            && self.change_unavailable.is_none();
+        let unavailable = self.edit_refusal(service, cx);
+        let enabled = unavailable.is_none();
+        let name = |label| {
+            unavailable
+                .as_ref()
+                .map(|why| super::model::text::disabled(label, why))
+        };
         let mut actions = Vec::new();
         match self.machine(service, volumes, cx) {
             Ok(_) => {
                 // Chosen again when it is pressed: the machines go on changing.
                 let create = cx.listener(|this, _, window, cx| this.new_volume(window, cx));
-                let create = kit::action("new-volume", words::NEW, None, enabled, create);
+                let create =
+                    kit::action("new-volume", words::NEW, name(words::NEW), enabled, create);
                 actions.push(create.into_any_element());
             }
             Err(why) => parts.push(quiet("no-machine", format!("{} {}", why.what, why.then))),
@@ -71,7 +76,7 @@ impl ServicePanel {
                 this.service
                     .update(cx, |service, cx| service.give_volume(offers, window, cx));
             });
-            let give = kit::action("use-volume", words::USE, None, enabled, give);
+            let give = kit::action("use-volume", words::USE, name(words::USE), enabled, give);
             actions.push(give.into_any_element());
         }
         if !actions.is_empty() {

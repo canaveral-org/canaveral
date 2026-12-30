@@ -7,7 +7,6 @@ use crate::{
 };
 use canaveral_domain::{Actor, Command, CommandV2, Mutation, Query, QueryKind, Store, View};
 use canaveral_store::{OpenError, OpenOptions, SnapshotLimits, SqliteStore, StoreMarker};
-use canaverald::control_features::OrdinaryRenewal;
 use clap::Args;
 use serde::Deserialize;
 use std::{
@@ -24,12 +23,11 @@ mod lab_profile;
 
 const CORE: &str = "canaveral-core";
 
-fn ordinary_renewal(setting: Option<bool>, control: bool) -> Result<OrdinaryRenewal, Failure> {
-    match (setting.unwrap_or(false), control) {
-        (false, _) => Ok(OrdinaryRenewal::Disabled),
-        (true, true) => Ok(OrdinaryRenewal::LeaseAware),
-        (true, false) => Err(local("ordinary_renewal_requires_control")),
+fn ordinary_renewal(setting: Option<bool>, control: bool) -> Result<Option<bool>, Failure> {
+    if setting == Some(true) && !control {
+        return Err(local("ordinary_renewal_requires_control"));
     }
+    Ok(setting)
 }
 
 async fn enrol_bootstrap_host<T>(
@@ -156,7 +154,7 @@ pub struct Settings {
     pub backup_minutes: Option<u64>,
     #[arg(long, env = "CANAVERAL_CORE_CONTROL", action = clap::ArgAction::Set)]
     pub control: Option<bool>,
-    /// Enable execution renewal on a stable, fixed control roster.
+    /// Enable execution renewal. By default, replicated control with enrolment enables it.
     #[arg(long, env = "CANAVERAL_CORE_ORDINARY_RENEWAL", action = clap::ArgAction::Set)]
     pub ordinary_renewal: Option<bool>,
     /// Opt a new replicated installation into protected host failover at bootstrap.

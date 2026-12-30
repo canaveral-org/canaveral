@@ -15,6 +15,7 @@ use common::{
     Fixture, LAB, PROJECT,
 };
 use gpui_kit::{
+    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, AppContext as _, Decorations, Entity, TestAppContext, Tiling,
     VisualTestContext,
 };
@@ -81,6 +82,41 @@ async fn the_menus_lead_to_every_place_with_only_a_keyboard(cx: &mut TestAppCont
         // The keys of the window still work, without a click.
         press(cx, window, &["secondary-["]);
         assert_ne!(route(cx), place);
+    }
+}
+
+/// The bar grows with the text, and what is below it gives way.
+#[gpui_kit::test]
+async fn the_menus_fit_in_the_bar_at_every_text_size(cx: &mut TestAppContext) {
+    let (_fixture, window, _shell) = undecorated(cx).await;
+    for (width, height) in [(1280., 800.), (720., 480.)] {
+        VisualTestContext::from_window(window, cx)
+            .simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height)));
+        for percent in [100, 150, 200] {
+            cx.update(|cx| canaveral_console::kit::text_size::set(percent, cx));
+            settle(cx);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let bar = window.find("menus").bounds();
+                // The line below the bar is a part of it.
+                let line = gpui_kit::px(1.);
+                let elements = window.elements();
+                for name in [text::APP_NAME, "Go", "View"] {
+                    let menu = elements.iter().find(|it| it.label() == Some(name));
+                    let menu = menu.unwrap_or_else(|| panic!("no {name}")).bounds();
+                    assert!(
+                        menu.top() >= bar.top() - line && menu.bottom() <= bar.bottom() + line,
+                        "{name} {menu:?} is not in {bar:?} at {percent} % and {height}"
+                    );
+                }
+                let find = elements
+                    .iter()
+                    .find(|it| it.label() == Some(text::frame::FIND));
+                let below = find.expect("the bar has Find or do").bounds();
+                assert!(below.top() >= bar.bottom(), "{below:?} is under {bar:?}");
+            })
+            .unwrap();
+        }
     }
 }
 
