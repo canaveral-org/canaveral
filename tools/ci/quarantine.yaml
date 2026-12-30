@@ -82,6 +82,10 @@ extended:
     job: core/foundation
     platform: Linux
     reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::priority_trial_on_runner_pauses_and_reboots_the_same_lease
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
   - test: durable::simulator_host::a_worker_lends_a_simulator_and_leaves_nothing_behind
     job: core/foundation
     platform: macOS
