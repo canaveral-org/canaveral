@@ -6897,7 +6897,7 @@ components:
       - version
       type: object
     PlacementBlockReason:
-      description: Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.
+      description: Why a service replica waits. ordinary_renewal_disabled is a live service condition reported by control. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.
       enum:
       - no_eligible_host
       - tenancy_not_dedicated
@@ -6924,6 +6924,7 @@ components:
       - image_source_not_allowed
       - images_unresolved
       - volume_unavailable
+      - ordinary_renewal_disabled
     PlacementDecision:
       oneOf:
       - additionalProperties: false

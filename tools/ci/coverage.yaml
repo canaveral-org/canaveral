@@ -320,14 +320,29 @@ coverage:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
   - capabilities:
       - feature:container-renewal-disabled-diagnostics
+      - trait:ConsensusGate.ordinary_renewal_enabled
+      - membership-op:leader_ordinary_renewal
     checks:
       - job: core/foundation
         tests:
           - canaverald::api::container::output::tests::service_show_explains_disabled_container_renewal
+          - canaverald::api::container::output::tests::service_show_uses_the_leader_mode_without_hiding_capacity
           - canaverald-bin::node_enrolment::control::tests::container_renewal_refusal_names_the_disabled_setting
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::disabled_voter_applies_renewal_and_refuses_heartbeat_authority
+          - canaverald-bin::node_enrolment::member::tests::vm_placement_retries_a_follower_or_lost_reply_but_preserves_a_refusal
           - canaverald-bin::local_status::tests::container_renewal_refusal_on_a_host_expires
           - canaveral-bin::cli::permanent::tests::text_status_shows_the_container_renewal_setting_to_change
           - canaverald-bin::local_status::tests::local_status_reports_loss_timing_only_from_a_live_report
+  - capabilities:
+      - feature:ordinary-renewal-on-by-default
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::config::compose::tests::unset_renewal_follows_replication_and_configured_enrolment
+          - durable::implicit_renewal_allows_startup_without_a_bound_enrolment_listener
+          - durable::serve_refuses_ordinary_renewal_without_the_control_store_and_listener
+          - durable::three_daemons_grow_and_fence_lost_quorum
+          - durable::mixed_renewal_modes_leave_writes_available_until_the_leader_enables_renewal
   - capabilities:
       - feature:containerd-task-stdio
     checks:

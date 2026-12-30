@@ -472,7 +472,7 @@ mod tests {
 
     #[tokio::test]
     async fn service_show_explains_disabled_container_renewal() {
-        let fixture = placed().await;
+        let fixture = placed(None).await;
         let mut service = fixture.state.store.service.clone();
         let original = service.conditions.clone();
         mark_renewal_disabled(&mut service, None);
@@ -488,40 +488,26 @@ mod tests {
 
     #[tokio::test]
     async fn service_show_uses_the_leader_mode_without_hiding_capacity() {
-        for blocked in [false, true] {
-            let mut fixture = placed().await;
+        for existing_reason in [None, Some("no_eligible_host")] {
+            let mut fixture = placed(existing_reason).await;
             let state = Arc::get_mut(&mut fixture.state).unwrap();
             state
                 .diagnostics
                 .as_mut()
                 .unwrap()
                 .container_renewal_enabled = Some(|_| Box::pin(async { Ok(Some(false)) }));
-            if blocked {
-                drop(fixture.store);
-                let mut condition = PermanentConditionType::PlacementBlocked.condition();
-                condition.reason = "no_eligible_host".into();
-                Arc::get_mut(&mut state.store)
-                    .unwrap()
-                    .service
-                    .conditions
-                    .push(condition);
-            }
             let response = get(state, state.store.reader, state.store.object, None)
                 .await
                 .unwrap();
             let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
             let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            let reason = if blocked {
-                "no_eligible_host"
-            } else {
-                "ordinary_renewal_disabled"
-            };
+            let reason = existing_reason.unwrap_or("ordinary_renewal_disabled");
             assert_eq!(body["conditions"][0]["reason"], reason);
             assert_eq!(body["conditions"].as_array().unwrap().len(), 1);
         }
     }
 
-    async fn placed() -> Placed {
+    async fn placed(block_reason: Option<&str>) -> Placed {
         let project = ProjectScope {
             organisation_id: Uuid::from_u128(1),
             project_id: Uuid::from_u128(2),
@@ -561,7 +547,14 @@ mod tests {
                 managed_by: PermanentManager::Direct,
                 drift: None,
                 observed: vec![],
-                conditions: vec![],
+                conditions: block_reason
+                    .into_iter()
+                    .map(|reason| {
+                        let mut condition = PermanentConditionType::PlacementBlocked.condition();
+                        condition.reason = reason.into();
+                        condition
+                    })
+                    .collect(),
                 spec: PermanentSpec {
                     schema_version: 1,
                     name: "service".into(),
@@ -633,7 +626,7 @@ mod tests {
             store,
             relay,
             state,
-        } = placed().await;
+        } = placed(None).await;
         let (object, reader, host) = (store.object, store.reader, store.host);
         for (revoke, change) in [(false, 0), (true, 0), (false, 1), (false, 2), (false, 3)] {
             store.changed.store(0, Ordering::Relaxed);
@@ -727,7 +720,7 @@ mod tests {
             store,
             relay,
             state,
-        } = placed().await;
+        } = placed(None).await;
         let (object, reader, host) = (store.object, store.reader, store.host);
         let printed = [
             (
@@ -793,7 +786,7 @@ mod tests {
             store,
             relay,
             state,
-        } = placed().await;
+        } = placed(None).await;
         let (object, reader, host) = (store.object, store.reader, store.host);
         let run = Uuid::from_u128(70);
         let page = |next, text: &str| Tail::Log {

@@ -378,6 +378,7 @@ impl Server {
             panic!("no local fixture node")
         };
         Diagnostics {
+            container_renewal_enabled: None,
             node_id: node.id,
             incarnation: node.cluster.incarnation,
             acme_directory: canaverald::acme::Directory::default(),

@@ -8034,6 +8034,7 @@ string_enum! {
         ImageSourceNotAllowed => "image_source_not_allowed",
         ImagesUnresolved => "images_unresolved",
         VolumeUnavailable => "volume_unavailable",
+        OrdinaryRenewalDisabled => "ordinary_renewal_disabled",
     }
 }
 

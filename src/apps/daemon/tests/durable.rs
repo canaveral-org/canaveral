@@ -5,6 +5,7 @@ use canaveral_domain::{
     SetupGrant, Store, View,
 };
 use canaveral_store::{OpenOptions, SqliteStore};
+use canaverald::control_features::OrdinaryRenewal;
 mod common;
 #[cfg(target_os = "linux")]
 #[path = "durable/microvm_host.rs"]
@@ -1408,6 +1409,7 @@ async fn implicit_renewal_allows_startup_without_a_bound_enrolment_listener() {
     )
     .await;
     assert!(standalone.enrolment.is_none());
+    standalone.setup_path().await;
     standalone.stop("-TERM").await;
 
     let work = WorkingDirectory::new();
@@ -1428,6 +1430,7 @@ async fn implicit_renewal_allows_startup_without_a_bound_enrolment_listener() {
     };
     let mut daemon = Daemon::from_child(start()).await;
     assert!(daemon.enrolment.is_none());
+    daemon.setup_path().await;
     assert_eq!(
         wait_for_raft_leader(&work, |leader| leader["status"] == "known").await["status"],
         "known"
@@ -1942,7 +1945,7 @@ async fn addressless_leader_can_commit_its_api_address() {
         Daemon::from_child(Daemon::replicated_command(&work, 0).spawn().unwrap()).await;
     let setup = daemon.setup_path().await;
     daemon.stop("-TERM").await;
-    let store = open_fixture_replica(&work).await;
+    let store = open_fixture_replica(&work, OrdinaryRenewal::Disabled).await;
     let identity = PeerIdentity::from_marker(store.marker(), 1);
     let revision = store.view().await.unwrap().committed.revision.unwrap();
     let operation_id = Uuid::new_v4();
@@ -1993,7 +1996,7 @@ async fn addressless_leader_can_commit_its_api_address() {
     .unwrap();
     daemon.cli(&work, &args).await;
     daemon.stop("-TERM").await;
-    let store = open_fixture_replica(&work).await;
+    let store = open_fixture_replica(&work, OrdinaryRenewal::Disabled).await;
     assert_eq!(
         store.leader_barrier().await.unwrap().api_address,
         Some(address)
@@ -2304,7 +2307,7 @@ async fn store_rolls_back_control_authority_removal() {
             .verifier(session["token"].as_str().unwrap())
             .unwrap(),
     );
-    let store = open_fixture_replica(&control).await;
+    let store = open_fixture_replica(&control, OrdinaryRenewal::LeaseAware).await;
     let revision = store.view().await.unwrap().committed.revision.unwrap();
     let operation = Uuid::new_v4();
     let change: MembershipChange = serde_json::from_value(change).unwrap();
@@ -2960,6 +2963,17 @@ async fn grow_three_daemons(mixed: bool) {
         let unchanged = control_set(leader.address).await;
         assert_eq!(revision(unchanged.clone()), expected);
         assert!(unchanged["pending"]["jointRevision"].is_null());
+        timeout(TIMEOUT, async {
+            loop {
+                let status = control.local_status().await;
+                if status["containerPlacement"]["reason"] == "ordinary_renewal_disabled" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the disabled leader did not report its mode");
         let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
         let write = client
             .put(format!(
@@ -3227,12 +3241,18 @@ async fn grow_three_daemons(mixed: bool) {
             .bearer_auth(token)
             .send()
     };
+    // The mixed case also checks restart as a learner with retained credentials.
+    let demoted_ports = mixed.then(|| (leader.address.port(), leader.enrolment.unwrap().port()));
+    if let Some((api, enrolment)) = demoted_ports {
+        leader = Daemon::from_child(start("follow demotion", &control, api, raft, enrolment)).await;
+        wait_for_raft_leader(&control, |leader| voters[1..].contains(&leader["nodeId"])).await;
+    }
     let retired = voters[0].as_str().unwrap();
     let before = revision(control_set(active).await);
     let live = vec![active, survivor.address, second.address];
     let demotion = Uuid::new_v4();
     let departure = json!({"Transition":{"voters":&voters[1..],
-        "departing":{(retired):{"RetainLearner":{"keep_ca":false}}}}});
+        "departing":{(retired):{"RetainLearner":{"keep_ca":mixed}}}}});
     let prepared = follow(
         live.clone(),
         demotion,
@@ -3241,6 +3261,42 @@ async fn grow_three_daemons(mixed: bool) {
     .await;
     assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
     finalize(live, demotion, before, false).await;
+    if let Some((api, enrolment)) = demoted_ports {
+        let current = control_set(active).await;
+        let applied = current["current"]["index"].as_u64().unwrap();
+        let mut retained = voters[1..]
+            .iter()
+            .map(|voter| voter.as_str().unwrap())
+            .collect::<Vec<_>>();
+        retained.sort_unstable();
+        assert_eq!(current["current"]["voterSets"], json!([retained]));
+        timeout(TIMEOUT, async {
+            loop {
+                if control.local_status().await["lastApplied"]
+                    .as_u64()
+                    .is_some_and(|index| index >= applied)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the retained learner did not apply its demotion");
+        leader.kill().await;
+        let demoted = Daemon::from_child(start(
+            "restart after applied demotion",
+            &control,
+            api,
+            raft,
+            enrolment,
+        ))
+        .await;
+        demoted.stop("-TERM").await;
+        second.stop("-TERM").await;
+        survivor.stop("-TERM").await;
+        return;
+    }
     let node: Value = get(&format!("/nodes/{retired}"))
         .await
         .unwrap()
@@ -3251,41 +3307,6 @@ async fn grow_three_daemons(mixed: bool) {
         .unwrap();
     assert_eq!(node["cluster"]["roles"]["control"], false);
     assert_eq!(node["cluster"]["controlCa"], Value::Null);
-    let demoted_ports = (leader.address.port(), leader.enrolment.unwrap().port());
-    let applied = control_set(active).await["current"]["index"]
-        .as_u64()
-        .unwrap();
-    leader = Daemon::from_child(start(
-        "catch up original voter after demotion",
-        &control,
-        demoted_ports.0,
-        raft,
-        demoted_ports.1,
-    ))
-    .await;
-    timeout(TIMEOUT, async {
-        loop {
-            if control.local_status().await["lastApplied"]
-                .as_u64()
-                .is_some_and(|index| index >= applied)
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the demoted control did not apply its demotion");
-    leader.kill().await;
-    let mut demoted = Daemon::from_child(start(
-        "restart after applied demotion",
-        &control,
-        demoted_ports.0,
-        raft,
-        demoted_ports.1,
-    ))
-    .await;
-    demoted.kill().await;
     let material: Value = get("/installation/join-material")
         .await
         .unwrap()
@@ -3453,7 +3474,11 @@ async fn grow_three_daemons(mixed: bool) {
                 let status = work.local_status().await;
                 let pin = &status["renewalRosterPin"];
                 if !pin.is_null() {
-                    assert_eq!(pin["revision"], fixed);
+                    // A voter that ran renewal already keeps its original pin.
+                    assert!(
+                        pin["revision"]["index"].as_u64().unwrap()
+                            <= fixed["index"].as_u64().unwrap()
+                    );
                     assert_eq!(pin["membershipChanged"], false);
                     break;
                 }
@@ -3533,9 +3558,11 @@ async fn wait_for_raft_leader(work: &WorkingDirectory, matches: impl Fn(&Value) 
     })
 }
 
-// Runs only while the control daemon is stopped. Fixture daemons run without
-// `--ordinary-renewal`.
-async fn open_fixture_replica(control: &WorkingDirectory) -> canaveral_store::SqliteStore {
+// Runs only while the control daemon is stopped.
+async fn open_fixture_replica(
+    control: &WorkingDirectory,
+    renewal: OrdinaryRenewal,
+) -> canaveral_store::SqliteStore {
     use canaveral_store::{
         replication::{MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock},
         SqliteStore, StoreMarker,
@@ -3557,7 +3584,7 @@ async fn open_fixture_replica(control: &WorkingDirectory) -> canaveral_store::Sq
     // stop can leave the daemon's last leader command committed but not yet
     // applied, and only the durable-admission gate can apply it on reopen.
     options.gate = std::sync::Arc::new(canaverald::control_renewal::ControlRenewalGate::new(
-        canaverald::control_features::OrdinaryRenewal::Disabled,
+        renewal,
         canaverald::control_renewal::AuthorityEpoch::BOOTSTRAP,
     ));
     options.membership_domain_effect = Some(std::sync::Arc::new(canaverald::ControlDomainEffect));
@@ -3587,7 +3614,7 @@ async fn prepare_fixture_learner(
     change: Value,
 ) -> canaveral_store::replication::MembershipIntent {
     use canaveral_store::replication::MembershipIntent;
-    let store = open_fixture_replica(control).await;
+    let store = open_fixture_replica(control, OrdinaryRenewal::LeaseAware).await;
     let revision = store
         .read_control_snapshot()
         .await
@@ -3858,7 +3885,7 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
             assert_eq!(status["pending"]["kind"], "add_learner");
             assert!(status["pending"]["jointRevision"].is_null());
             daemon.kill().await;
-            let store = open_fixture_replica(&control).await;
+            let store = open_fixture_replica(&control, OrdinaryRenewal::LeaseAware).await;
             let receipt = store
                 .apply_membership(intent.operation_id, intent.expected_revision)
                 .await

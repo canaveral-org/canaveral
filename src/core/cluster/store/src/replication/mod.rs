@@ -2040,7 +2040,7 @@ impl Replication {
     // appending it so that the old voter set can continue to commit writes.
     pub(super) async fn check_renewal_promotions(
         self: &Arc<Self>,
-        old: &Membership,
+        old: &crate::raft::Membership,
         proposed: &crate::raft::Voters,
     ) -> Result<(), MembershipError> {
         if self.options.gate.lease_aware_membership() {
@@ -2056,16 +2056,19 @@ impl Replication {
                 let peer = self.routed_peer(&member.peer(self.local));
                 self.rpc(&peer, Request::RenewalMode, RPC_TIMEOUT).await
             });
-        if futures_util::future::join_all(checks)
-            .await
-            .into_iter()
-            .any(|reply| matches!(reply, Ok(Response::RenewalMode(true))))
-        {
-            tracing::warn!(
-                condition = "renewal_mode_mismatch",
-                "enable ordinary renewal on the leader before promoting control voters that use it"
-            );
-            return Err(MembershipError::EvidenceUnavailable);
+        for reply in futures_util::future::join_all(checks).await {
+            match reply {
+                Ok(Response::RenewalMode(false)) => {}
+                Ok(Response::RenewalMode(true)) => {
+                    tracing::warn!(
+                        condition = "renewal_mode_mismatch",
+                        "enable ordinary renewal on the leader before promoting control voters that use it"
+                    );
+                    return Err(MembershipError::EvidenceUnavailable);
+                }
+                // A disconnected or older peer could also require a sealed joint entry.
+                _ => return Err(MembershipError::EvidenceUnavailable),
+            }
         }
         Ok(())
     }

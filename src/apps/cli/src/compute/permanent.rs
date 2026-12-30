@@ -413,7 +413,7 @@ pub(super) fn status(resource: &Value) -> Cell {
             blocked["message"]
                 .as_str()
                 .map(render::safe)
-                .unwrap_or_else(|| "ordinary renewal is disabled".into())
+                .unwrap_or_else(|| why_blocked(reason))
         } else {
             why_blocked(reason)
         };
@@ -471,6 +471,7 @@ fn why_blocked(reason: &str) -> String {
         ImagesUnresolved => "its images are not resolved yet",
         VolumeUnavailable => "a volume it needs is unavailable",
         ModelNotReady => "no node has its AI model yet",
+        OrdinaryRenewalDisabled => "ordinary renewal is disabled on the control leader",
         Unknown(other) => return other.replace('_', " "),
     };
     text.into()
