@@ -2,7 +2,10 @@
 //! value could stay behind searched afterwards.
 
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
+    Engine as _,
+};
 
 /// Where the key goes unless a setting says otherwise.
 pub(super) const DEFAULT_KEY: &str = "state/service-secrets-wrapping-key";
@@ -79,13 +82,19 @@ pub(super) fn assert_same_key<'a>(works: impl IntoIterator<Item = &'a WorkingDir
 
 /// Every form this codebase could write `value` in, the decimal byte list of
 /// its JSON among them.
-fn forms(value: &str) -> Vec<Vec<u8>> {
-    let bytes = value.as_bytes();
+pub(super) fn forms(value: &str) -> Vec<Vec<u8>> {
+    byte_forms(value.as_bytes())
+}
+
+pub(super) fn byte_forms(bytes: &[u8]) -> Vec<Vec<u8>> {
     let decimal = serde_json::to_string(bytes).unwrap();
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     vec![
         bytes.to_vec(),
         STANDARD.encode(bytes).into_bytes(),
+        STANDARD_NO_PAD.encode(bytes).into_bytes(),
+        URL_SAFE.encode(bytes).into_bytes(),
+        URL_SAFE_NO_PAD.encode(bytes).into_bytes(),
         hex.into_bytes(),
         decimal.trim_matches(['[', ']']).as_bytes().to_vec(),
     ]
@@ -93,7 +102,7 @@ fn forms(value: &str) -> Vec<Vec<u8>> {
 
 /// The daemon's state and runtime directories: the database, its write-ahead
 /// log, the Raft log, snapshots and receipts are all below them.
-fn assert_disk_clean(work: &WorkingDirectory, needles: &[Vec<u8>]) {
+pub(super) fn assert_disk_clean(work: &WorkingDirectory, needles: &[Vec<u8>]) {
     let mut scanned = 0;
     let mut stack = vec![work.path().join("state"), work.path().join("run")];
     while let Some(path) = stack.pop() {
@@ -210,7 +219,7 @@ async fn a_secret_leaves_no_trace_of_its_value() {
         json!(["secret:use", "secret:write"])
     );
     let values = [(); 3].map(|()| Uuid::new_v4().simple().to_string());
-    let needles: Vec<_> = values.iter().flat_map(|value| forms(value)).collect();
+    let mut needles: Vec<_> = values.iter().flat_map(|value| forms(value)).collect();
     assert!(!key.exists());
 
     let operation = Uuid::new_v4().to_string();
@@ -251,6 +260,25 @@ async fn a_secret_leaves_no_trace_of_its_value() {
     let listed = cli.secret(&["list"], "").await.unwrap();
     assert_eq!(listed["items"], json!([replaced]));
     assert_eq!(cli.secret(&["show", &id], "").await.unwrap(), replaced);
+    let before_key = std::fs::read(&key).unwrap();
+    needles.extend(byte_forms(&before_key[before_key.len() - 32..]));
+    let rotate = ["installation", "replace-secrets-key"];
+    let mut progress = cli_value(&rotate, &daemon.cli_output(&work, &rotate).await);
+    timeout(Duration::from_secs(30), async {
+        while progress["oldKeyRetired"] != true {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            progress = daemon
+                .cli(&work, &["installation", "replace-secrets-key", "--status"])
+                .await;
+        }
+    })
+    .await
+    .expect("the rotation retires the earlier key");
+    let after_key = std::fs::read(&key).unwrap();
+    assert!(before_key != after_key, "a different key is on disk");
+    needles.extend(byte_forms(&after_key[after_key.len() - 32..]));
+    assert_absent("rotation status", progress.to_string().as_bytes(), &needles);
+    assert_eq!(cli.secret(&["show", &id], "").await.unwrap(), replaced);
     let replace = ["replace", &id, "--version", "2"];
     let replaced = cli.secret(&replace, &values[2]).await.unwrap();
     assert_eq!(replaced["version"], 3);
@@ -259,6 +287,16 @@ async fn a_secret_leaves_no_trace_of_its_value() {
     // Without its key the daemon refuses values and makes no other key.
     let saved = keys.path().join("saved");
     std::fs::rename(&key, &saved).unwrap();
+    for entry in std::fs::read_dir(keys.path()).unwrap() {
+        let entry = entry.unwrap();
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("secrets-key.key-")
+        {
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+    }
     let daemon = Daemon::from_child(serve(&work, &key, port, replication)).await;
     let refused = cli
         .secret(&["create", "other"], &values[0])

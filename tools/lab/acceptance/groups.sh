@@ -6,7 +6,7 @@ set -Eeuo pipefail
 umask 077
 : "${CVL_TEST_TMP:?}" "${CVL_RESULTS:?}" "${CVL_NODES:?}" "${CVL_IMAGE:?}" "${CVL_SSH:?}" "${CVL_SESSION:?}" "${CVL_CLI:?}" "${CVL_PORT:?}"
 group=$1
-case "$group" in [A-H]) ;; *) exit 2 ;; esac
+case "$group" in [A-I]) ;; *) exit 2 ;; esac
 scratch=$(mktemp -d "$CVL_TEST_TMP/scenario-$group.XXXXXXXX")
 org=$(cat "$CVL_TEST_TMP/org")
 status=0
@@ -78,7 +78,8 @@ wait_for() {
   printf 'group %s: %s timed out waiting for %s after %d attempts\n' "$group" "$step" "$1" "$retries" >&2
   case "$1" in
     replicas_ready) diagnose_replicas "$2" "$3" ;;
-    worker_replaced) diagnose_replicas worker 1 ;;
+    worker_replaced | worker_run) diagnose_replicas worker 1 ;;
+    secrets_key_retired) diagnose_key_replacement ;;
   esac
   return 1
 }
@@ -321,6 +322,54 @@ replace_secret() {
   restart_worker && wait_for 80 check_hash "$(secret_hash "$scratch/new")" || return 1
   printf 'matching_hashes=2'
 }
+control_secrets_keys() {
+  "$CVL_SSH" "$1" sudo -n bash -c "$2" bash "$3" /var/lib/canaveral-core/service-secrets-wrapping-key
+}
+installed_key_fingerprint() {
+  local probe=$1 address observed fingerprint=
+  shift
+  for address; do
+    observed=$(control_secrets_keys "$address" "$probe" current </dev/null) || return
+    [[ $observed =~ ^[0-9a-f]{64}$ && ( -z $fingerprint || $fingerprint == "$observed" ) ]] || return 1
+    fingerprint=$observed
+  done
+  printf '%s\n' "$fingerprint"
+}
+secrets_key_retired() {
+  api --output json installation replace-secrets-key --status |
+    jq -e --arg request "$1" --argjson voters "$2" '
+      .request == $request and .state == "complete" and .oldKeyRetired == true and
+      .retirementScope == "every_voter" and (.readyNodes | length) == $voters and
+      .waitingNodes == [] and .reentry == []' >/dev/null
+}
+# The items to enter again name secrets and projects, so only their number is shown.
+diagnose_key_replacement() {
+  api --output json installation replace-secrets-key --status | jq -r '
+    "key replacement \(.state), old key retired \(.oldKeyRetired), scope \(.retirementScope), remaining \(.remaining), " +
+    "reason \(.reason // "none") on \(.reasonNode.name // .reasonNode // "no node"), " +
+    "waiting nodes \(.waitingNodes | length), ready nodes \(.readyNodes | length), to enter again \(.reentry | length)"' >&2 || true
+}
+rotate_secrets_key() {
+  local probe previous request before expected address
+  local -a addresses controls
+  # The lab enrols the first three addresses as control voters.
+  read -r -a addresses <<<"$CVL_NODES" || return
+  controls=("${addresses[@]:0:3}")
+  [[ ${#controls[@]} == 3 ]] || return 1
+  probe=$(cat "$here/secrets-key-files.sh") || return
+  previous=$(wait_for 30 installed_key_fingerprint "$probe" "${controls[@]}") || return
+  request=$(api --output json installation replace-secrets-key | jq -er '.request | strings') || return
+  wait_for 80 secrets_key_retired "$request" "${#controls[@]}" || return
+  expected=$(secret_hash "$scratch/new") && wait_for 30 worker_run >/dev/null && before=$(worker_run) &&
+    restart_worker && wait_for 80 worker_replaced "$before" && wait_for 80 check_hash "$expected" || return 1
+  for address in "${controls[@]}"; do
+    if ! control_secrets_keys "$address" "$probe" retired <<<"$previous"; then
+      printf 'could not confirm secrets key retirement on %s\n' "$address" >&2
+      return 1
+    fi
+  done
+  printf 'retired_on_controls=%d matching_hashes_after_rotation=1' "${#controls[@]}"
+}
 scan() {
   local where=$1 address
   for address in $CVL_NODES; do
@@ -411,7 +460,7 @@ scan_api() {
   [[ $result == 1 ]] || return 1
   printf 'api_reads=6 positive_controls=1 secret_matches=0'
 }
-if [[ $group == [D-H] ]]; then
+if [[ $group == [D-I] ]]; then
   # shellcheck source=/dev/null
   source "$here/group-$group.sh"
   scenario
@@ -460,6 +509,7 @@ case "$group" in
     apply "$app" >/dev/null
     if ! wait_for 150 replicas_ready worker 1; then
       check 'replacement read after restart' false || true
+      skip_check 'key replacement keeps the secret usable and retires the old key' 'the secret reader never reached ready'
       for location in ps 'proc cmdline' logs 'API responses' 'node state on disk'; do
         skip_check "absence from $location" 'the secret reader never reached ready'
       done
@@ -467,7 +517,11 @@ case "$group" in
     fi
     step='connect to the secret reader'
     connect worker
-    check 'replacement read after restart' replace_secret || true
+    if check 'replacement read after restart' replace_secret; then
+      check 'key replacement keeps the secret usable and retires the old key' rotate_secrets_key || true
+    else
+      skip_check 'key replacement keeps the secret usable and retires the old key' 'the replacement value was not confirmed'
+    fi
     step='prepare the private scan patterns'
     {
       for secret in "$scratch/old" "$scratch/new"; do

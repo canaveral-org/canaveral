@@ -73,8 +73,8 @@ esac
 
 test('three-node inventory marks every check not run and supports individual groups', () => {
   const results = unrun('all', 'no guests');
-  const counts = {A: 9, B: 3, C: 6, D: 5, E: 6, F: 3, G: 5, H: 9};
-  assert.equal(results.length, 46);
+  const counts = {A: 9, B: 3, C: 7, D: 5, E: 6, F: 3, G: 5, H: 9, I: 4};
+  assert.equal(results.length, 51);
   assert.equal(new Set(results.map(({group, check}) => `${group}:${check}`)).size, results.length);
   for (const [group, count] of Object.entries(counts)) {
     const selected = unrun(group, 'no guests');
@@ -86,7 +86,7 @@ test('three-node inventory marks every check not run and supports individual gro
 
 test('three-node inventory rejects unsupported group names', () => {
   for (const invalid of ['', 'a', 'ABC', 'constructor', '../lab']) {
-    assert.throws(() => unrun(invalid, 'no guests'), /choose all or A through H/);
+    assert.throws(() => unrun(invalid, 'no guests'), /choose all or A through I/);
   }
 });
 
@@ -99,7 +99,39 @@ test('three-node summary distinguishes observed checks from checks never reached
   assert.match(summary, /\| cluster \| fail \| 1 \|/);
   assert.match(summary, /\| A \| plan before mutation \| pass \| steps=5 \|/);
   assert.match(summary, /\| H \| stop and resume \| not run \| no observation \|/);
-  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 45);
+  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 50);
+});
+
+test('key retirement fails if any managed key file still holds the old key', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-key-retirement-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const key = join(tmp, 'service-secrets-wrapping-key');
+  const script = fileURLToPath(new URL('./secrets-key-files.sh', import.meta.url));
+  const run = (mode, input) => spawnSync('bash', [script, mode, key], {encoding: 'utf8', input});
+  const previous = 'synthetic-previous-key';
+  writeFileSync(key + '.offered', previous);
+  const current = run('current');
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /^[0-9a-f]{64}\n$/);
+
+  writeFileSync(key, 'synthetic-successor-key');
+  assert.equal(run('retired', current.stdout).status, 1);
+  rmSync(key + '.offered');
+  for (const left of [key + '.key-synthetic-id', key + '.candidate-synthetic-id', join(tmp, '.tmpSynthetic')]) {
+    writeFileSync(left, previous);
+    const refused = run('retired', current.stdout);
+    assert.equal(refused.status, 1, left);
+    assert.equal(refused.stdout, '');
+    assert.equal(refused.stderr, 'retired secrets key is still present\n');
+    rmSync(left);
+  }
+  writeFileSync(join(tmp, 'other-state'), 'synthetic-state');
+  writeFileSync(key, previous);
+  assert.equal(run('retired', current.stdout).status, 1);
+  writeFileSync(key, 'synthetic-successor-key');
+  assert.equal(run('retired', current.stdout).status, 0);
+  rmSync(key);
+  assert.equal(run('retired', current.stdout).status, 1);
 });
 
 test('a missing matrix result marks the selected group and its checks as missing', async () => {
@@ -250,8 +282,8 @@ test('a renewal passes only after the new certificate has answered for a while',
 
 test('the summary names the groups that were not selected', async () => {
   const { summarize } = await import('./summary.mjs');
-  assert.match(summarize([], ['B']), /nothing is known of: A, C, D, E, F, G, H\./);
-  assert.doesNotMatch(summarize([], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']), /nothing is known/);
+  assert.match(summarize([], ['B']), /nothing is known of: A, C, D, E, F, G, H, I\./);
+  assert.doesNotMatch(summarize([], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']), /nothing is known/);
 });
 
 test('the first reservation of a service comes from any control node, after the loss', t => {
@@ -274,4 +306,46 @@ test('the first reservation of a service comes from any control node, after the 
   assert.equal(first('low').stdout, `${since + 8100}\n`);
   assert.equal(first('other').status, 1);
   assert.equal(first('high', 'one two').status, 1);
+});
+
+test('HTTPS host loss requires four visits per second to each survivor and automatic fallback', async () => {
+  const {lossEvidence, returnEvidence} = await import('./https-recovery.mjs');
+  const addresses = ['192.0.2.14', '192.0.2.15', '192.0.2.16'];
+  const [lost, first, second] = addresses;
+  const from = 1000;
+  const to = from + 130_000;
+  const response = (visitor, at, answeredBy) => ({
+    visitor, at, ms: 20, answeredBy, ok: answeredBy !== null, errors: ['no HTTPS page'],
+  });
+  const healthy = [];
+  for (let at = from; at < to; at += 250) {
+    healthy.push(response('any', at, first), response(first, at, first),
+      response(second, at, second), response(lost, at, null));
+  }
+  const result = lossEvidence(healthy, addresses, lost, from, from, to);
+  assert.equal(result.passed, true);
+  assert.equal(result.alternateMs, 20);
+  assert.equal(result.visitors[first].requests, 520);
+  assert.equal(result.visitors[second].longestGapMs, 250);
+  assert.equal(result.visitors[lost].failed, 520);
+  const sparse = healthy.filter(row => row.visitor !== second || row.at % 500 === 0);
+  assert.equal(lossEvidence(sparse, addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence(healthy.filter(row => row.visitor !== 'any'), addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence([...healthy, response(lost, from, lost)], addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence([...healthy, response('any', from, lost)], addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence(healthy, addresses, lost, from, from, to - 1).passed, false);
+  // The power cut takes time. An answer of the lost host before its end counts for nobody.
+  const cut = from + 1000;
+  const cutting = [response(lost, from + 200, lost), response('any', from + 200, lost)];
+  for (let at = from; at < to + 1000; at += 250) {
+    cutting.push(response('any', at, first), response(first, at, first), response(second, at, second));
+    if (at >= cut) cutting.push(response(lost, at, null));
+  }
+  assert.equal(lossEvidence(cutting, addresses, lost, from, cut, to + 1000).passed, true);
+  // An app that still fails now and then at the end has not settled.
+  const flaky = healthy.map(row => row.visitor === first && row.at === to - 1000 ? response(first, row.at, null) : row);
+  assert.equal(lossEvidence(flaky, addresses, lost, from, from, to).passed, false);
+  assert.equal(returnEvidence(healthy, addresses, lost, from, to).passed, true);
+  const broken = healthy.map(row => row.visitor === second && row.at % 1000 === 0 ? response(second, row.at, null) : row);
+  assert.equal(returnEvidence(broken, addresses, lost, from, to).passed, false);
 });
