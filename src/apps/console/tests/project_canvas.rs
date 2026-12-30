@@ -9,6 +9,8 @@ mod common;
 mod databases;
 #[path = "project_canvas/deploy.rs"]
 mod deploy;
+#[path = "project_canvas/following.rs"]
+mod following;
 #[path = "project_canvas/movement.rs"]
 mod movement;
 #[path = "project_canvas/secrets.rs"]
@@ -148,7 +150,7 @@ fn move_web(
     window: AnyWindowHandle,
     screen: &Entity<ProjectCanvas>,
 ) {
-    Shop::new(12).answer_panel(fixture, 0);
+    Shop::new(12).answer_panel(fixture);
     cx.update_window(window, |_, window, cx| {
         let view = screen.read(cx).view().unwrap().clone();
         window.focus(&view.focus_handle(cx), cx);
@@ -335,7 +337,7 @@ async fn managed_blocks_leave_changes_off_and_can_be_taken_over(cx: &mut TestApp
         ),
     ] {
         if matches!(thing, Thing::Service(_)) {
-            shop.answer_panel(&fixture, 0);
+            shop.answer_panel(&fixture);
         }
         let selected = choose(cx, window, &screen, thing);
         assert!(selected.contains("manages this"), "{selected}");
@@ -360,7 +362,7 @@ async fn managed_blocks_leave_changes_off_and_can_be_taken_over(cx: &mut TestApp
         match thing {
             Thing::Service(_) => {
                 shop.services[0] = direct;
-                shop.answer_panel(&fixture, 0);
+                shop.answer_panel(&fixture);
             }
             Thing::Vm(_) => shop.vms[0] = direct,
             Thing::Volume(_) => shop.volumes[0] = direct,
@@ -405,7 +407,7 @@ async fn a_selected_service_has_its_panel_beside_the_canvas(cx: &mut TestAppCont
     fixture.api.reply("listProjectMembers", admin());
     let shop = Shop::new(3);
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     let tree = choose(cx, window, &screen, web());
     for text in [
         "Copy 1: healthy",
@@ -431,9 +433,9 @@ async fn a_selected_service_has_its_panel_beside_the_canvas(cx: &mut TestAppCont
         assert_eq!(view.selection().count(), 0);
     });
 
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     click(cx, window, "own-screen");
     let route = Route::Service(parsed(LAB), parsed(PROJECT), parsed(&id(0x2c, 1)));
     cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
@@ -557,7 +559,7 @@ async fn the_keyboard_and_volume_row_choose_parts_of_a_service(cx: &mut TestAppC
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     cx.update(|cx| cx.set_reduce_motion(true));
     cx.update_window(window, |_, window, cx| {
@@ -579,7 +581,7 @@ async fn the_keyboard_and_volume_row_choose_parts_of_a_service(cx: &mut TestAppC
     assert_eq!(active(cx), "shop.example.com");
     press(cx, window, &["down"]);
     assert_eq!(active(cx), "web-data");
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     press(cx, window, &["up", "up"]);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -665,9 +667,9 @@ async fn the_menu_of_a_block_has_only_what_works(cx: &mut TestAppContext) {
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("https://shop.example.com"));
 
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     menu(cx, web());
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     press(cx, window, &["down", "enter"]);
     let route = Route::Service(parsed(LAB), parsed(PROJECT), parsed(&id(0x2c, 1)));
     cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
@@ -966,7 +968,7 @@ async fn what_a_member_reports_is_on_the_block_and_beside_it(cx: &mut TestAppCon
     click(cx, window, "Canvas");
 
     // The panel says who, and an admin who solved it takes the mark away.
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     let tree = spoken(cx, window);
     let said = "Lin Example said 2 minutes ago that this app does not work.";
@@ -1059,7 +1061,7 @@ async fn both_keyboard_steps_can_move_a_block_past_the_one_above_it(cx: &mut Tes
         let service = shop.services[index]["id"].as_str().unwrap();
         let blocker = shop.services[index - 1]["id"].as_str().unwrap();
         let thing = Thing::Service(parsed(service));
-        shop.answer_panel(&fixture, index);
+        shop.answer_panel(&fixture);
         choose(cx, window, &screen, thing);
         let before = visible_positions(cx, &screen);
         cx.update_window(window, |_, window, cx| {
@@ -1313,9 +1315,11 @@ async fn a_new_admin_gets_the_canvas_when_they_open_the_project_again(cx: &mut T
     let shop = Shop::new(3);
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, refused).await;
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+    fixture.answer_quiet_health();
     fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
     fixture.api.reply("listProjectMembers", admin());
+    fixture.answer_no_choice();
     visit(cx, window, &shell, canvas_route());
     assert_eq!(positions(cx, &screen).len(), 3);
 }
@@ -1364,7 +1368,7 @@ async fn the_panel_stops_reading_when_the_list_is_shown(cx: &mut TestAppContext)
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     click(cx, window, "List");
     spoken(cx, window);
@@ -1494,12 +1498,12 @@ async fn returning_to_the_project_keeps_the_selection_while_access_is_checked(
 }
 
 #[gpui_kit::test]
-async fn an_open_takeover_waits_for_access_and_checks_the_latest_version(cx: &mut TestAppContext) {
+async fn an_open_takeover_waits_for_access_and_checks_the_latest_settings(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(3);
     shop.services[0]["managedBy"] = json!({ "kind": "stack", "id": id(0x7c, 1) });
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     click(cx, window, "take-over");
     let access = fixture.api.reply_later("listProjectMembers");
@@ -1520,6 +1524,7 @@ async fn an_open_takeover_waits_for_access_and_checks_the_latest_version(cx: &mu
 
     let old = shop.services[0]["version"].as_u64().unwrap();
     shop.services[0]["version"] = json!(old + 1);
+    shop.services[0]["spec"]["workload"]["config"]["replicas"] = json!(1);
     shop.answer(&fixture);
     reload(cx, &screen);
     click(cx, window, "submit");
@@ -1529,7 +1534,37 @@ async fn an_open_takeover_waits_for_access_and_checks_the_latest_version(cx: &mu
 }
 
 #[gpui_kit::test]
+async fn a_takeover_uses_the_version_from_a_new_machine_report(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.services[0]["managedBy"] = json!({ "kind": "stack", "id": id(0x7c, 1) });
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture);
+    choose(cx, window, &screen, web());
+    click(cx, window, "take-over");
+    let version = shop.services[0]["version"].as_u64().unwrap() + 1;
+    shop.services[0]["version"] = json!(version);
+    shop.services[0]["observed"][0]["sequence"] = json!(17);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+
+    shop.services[0]["managedBy"] = json!({ "kind": "direct" });
+    fixture.api.reply(
+        "manageService",
+        FakeResponse::new(200, shop.services[0].clone()),
+    );
+    shop.answer(&fixture);
+    click(cx, window, "submit");
+    let sent = volume_changes(&fixture, "manageService");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].expected_version, Some(version));
+    assert!(!common::dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
 async fn an_offline_move_returns_after_opening_another_project(cx: &mut TestAppContext) {
+    use std::sync::{Arc, Mutex};
+
     let fixture = Fixture::signed_in();
     let shop = Shop::new(12);
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
@@ -1564,11 +1599,29 @@ async fn an_offline_move_returns_after_opening_another_project(cx: &mut TestAppC
     visit(cx, window, &shell, Route::ProjectCanvas(parsed(LAB), other));
     visit(cx, window, &shell, canvas_route());
     for _ in 0..3 {
-        answer_again(&fixture, &shop);
+        fixture.answer_me();
+        fixture.answer_projects();
+        fixture
+            .api
+            .reply("getProject", FakeResponse::new(200, project()));
+        fixture.api.reply("listProjectMembers", admin());
+        shop.answer_without_places(&fixture);
     }
-    fixture
-        .api
-        .reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    let places = Arc::new(Mutex::new(json!(shop.places)));
+    let saved = places.clone();
+    fixture.api.reply_by("getProjectCanvas", move |request| {
+        let places = if request.path.contains(PROJECT) {
+            saved.lock().unwrap().clone()
+        } else {
+            json!([])
+        };
+        FakeResponse::new(200, json!({ "places": places }))
+    });
+    fixture.api.reply_by("placeCanvasBlocks", move |request| {
+        assert!(request.path.contains(PROJECT));
+        *places.lock().unwrap() = request.body["places"].clone();
+        FakeResponse::new(204, Value::Null)
+    });
     cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.retry_connection(cx)));
     settle(cx);
     let restored = cx.update(|cx| {
@@ -1591,7 +1644,7 @@ async fn returning_to_a_project_keeps_logs_open_without_reading_before_access(
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     let logs = || FakeResponse::new(200, common::log_page("sample", false, vec![]));
     fixture.api.reply("getServiceLogs", logs());
@@ -1624,7 +1677,7 @@ async fn internet_settings_from_the_panel_wait_for_canvas_deploy(cx: &mut TestAp
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     click(cx, window, "Settings");
     click(cx, window, ElementId::named_usize("setting-link", 2));
@@ -1640,7 +1693,7 @@ async fn internet_settings_from_the_panel_wait_for_canvas_deploy(cx: &mut TestAp
     shop.services[0]["version"] = json!(2);
     shop.services[0]["spec"]["workload"]["config"]["internetAccess"] = json!(true);
     shop.answer(&fixture);
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     fixture.api.reply(
         "editService",
         FakeResponse::new(200, shop.services[0].clone()),
@@ -1658,7 +1711,7 @@ async fn app_and_service_changes_wait_for_project_access(cx: &mut TestAppContext
     let mut shop = Shop::new(3);
     shop.report(0);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     click(cx, window, "Settings");
     click(cx, window, ElementId::named_usize("setting-link", 2));
@@ -1764,10 +1817,11 @@ async fn choosing_another_service_keeps_the_tab_and_shows_that_service(cx: &mut 
     let mut shop = Shop::new(3);
     let next = shop.service("worker", 1);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     click(cx, window, "Metrics");
-    shop.answer_panel(&fixture, shop.services.len() - 1);
+    let detail_reads = volume_changes(&fixture, "getService").len();
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, Thing::Service(parsed(&next)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -1775,19 +1829,19 @@ async fn choosing_another_service_keeps_the_tab_and_shows_that_service(cx: &mut 
         assert_eq!(window.find("name").label(), Some("worker"));
     })
     .unwrap();
+    assert_eq!(
+        volume_changes(&fixture, "getService").len(),
+        detail_reads,
+        "the panel uses the details the canvas already read"
+    );
     click(cx, window, "List");
-    shop.answer_panel(&fixture, shop.services.len() - 1);
+    shop.answer_panel(&fixture);
     click(cx, window, "Canvas");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("Metrics").selected(), Some(true));
     })
     .unwrap();
-    assert!(volume_changes(&fixture, "getService")
-        .last()
-        .unwrap()
-        .path
-        .ends_with(&format!("/{next}")));
 }
 
 #[gpui_kit::test]
@@ -1825,7 +1879,7 @@ async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut 
         ),
     );
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     fixture.api.reply(
         "getService",
         FakeResponse::new(200, shop.services[0].clone()),
@@ -1866,7 +1920,7 @@ async fn the_open_panel_keeps_its_tab_and_focus_when_text_grows(cx: &mut TestApp
     let shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     click(cx, window, "Metrics");
     assert_eq!(common::focused(cx, window), "Metrics");
@@ -1886,12 +1940,12 @@ async fn the_first_panels_tab_survives_showing_the_list(cx: &mut TestAppContext)
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     click(cx, window, "Metrics");
     click(cx, window, "List");
 
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     click(cx, window, "Canvas");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -1906,12 +1960,10 @@ async fn taking_over_a_deleting_service_explains_the_refusal(cx: &mut TestAppCon
     let mut shop = Shop::new(3);
     shop.services[0]["managedBy"] = json!({ "kind": "stack", "id": id(0x7c, 1) });
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    let mut deleting = shop.services[0].clone();
-    deleting["state"] = json!("deleting");
-    fixture
-        .api
-        .reply("getService", FakeResponse::new(200, deleting));
-    shop.answer_panel(&fixture, 0);
+    shop.services[0]["state"] = json!("deleting");
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
 
     cx.update_window(window, |_, window, cx| {

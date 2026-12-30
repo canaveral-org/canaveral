@@ -80,6 +80,63 @@ fn answer_logs(fixture: &Fixture) {
     });
 }
 
+#[gpui_kit::test]
+async fn project_logs_update_the_service_name_after_a_report(cx: &mut TestAppContext) {
+    view_updates_after_a_report(logs(), cx).await;
+}
+
+#[gpui_kit::test]
+async fn project_charts_update_the_service_name_after_a_report(cx: &mut TestAppContext) {
+    let route = Route::ProjectCharts(LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    view_updates_after_a_report(route, cx).await;
+}
+
+async fn view_updates_after_a_report(route: Route, cx: &mut TestAppContext) {
+    use std::{thread, time::Duration};
+
+    let fixture = Fixture::signed_in();
+    let ids = listed(&fixture, 1);
+    answer_logs(&fixture);
+    fixture.api.reply_by("getServiceMetrics", |_| {
+        FakeResponse::new(200, common::healthy_use())
+    });
+    let stream = fixture.api.accept("watchResources");
+    stream.send(json!({ "version": 1, "type": "checkpoint", "cursor": "start" }));
+    let (window, shell) = sign_in(cx, &fixture).await;
+    visit(cx, window, &shell, route);
+    assert!(spoken(cx, window).contains("worker-0"));
+
+    let mut renamed = common::healthy_service();
+    let charts = matches!(route, Route::ProjectCharts(..));
+    let metrics_before = count(&fixture, "getServiceMetrics");
+    if charts {
+        renamed["generation"] = json!(renamed["generation"].as_u64().unwrap() + 1);
+    }
+    let version = renamed["version"].as_u64().unwrap() + 1;
+    renamed["id"] = json!(ids[0]);
+    renamed["version"] = json!(version);
+    renamed["spec"]["name"] = json!("renamed-by-a-report");
+    fixture.api.reply_by("listServices", move |_| {
+        FakeResponse::new(200, json!({ "items": [renamed.clone()] }))
+    });
+    stream.send(json!({
+        "version": 1, "type": "upsert", "cursor": "renamed",
+        "resourceVersion": version, "resource": {},
+        "subject": { "kind": "service", "id": ids[0], "organisationId": LAB, "projectId": PROJECT },
+    }));
+    for _ in 0..60 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+        if spoken(cx, window).contains("renamed-by-a-report")
+            && (!charts || count(&fixture, "getServiceMetrics") > metrics_before)
+        {
+            return;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    panic!("{route:?} did not show the renamed service after its report");
+}
+
 fn many_lines(fixture: &Fixture, lines: usize, unreachable: bool) {
     fixture.api.reply_by("getServiceLogs", move |_| {
         let output = (0..lines)

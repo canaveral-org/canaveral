@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, Live, Session},
+    api::{self, displayed, followers::Scope, Live, Session},
     kit::{self, app_menu::AppMenus, bars, Icon, Place, Symbol},
     model::{
         apps::{self, ProjectApps},
@@ -459,6 +459,32 @@ impl Shell {
     /// The current screen.
     pub fn route(&self) -> Route {
         self.history.current()
+    }
+
+    fn watch_scope(&self, cx: &App) -> Option<Scope> {
+        let session = self.session.read(cx);
+        let me = session.state().me()?;
+        let choice = ProjectChoice::existing(cx).map(|choice| choice.read(cx));
+        let organisation = choice
+            .and_then(ProjectChoice::organisation)
+            .or_else(|| me.memberships.first().map(|member| member.organisation_id));
+        Some(match self.route() {
+            Route::Organisation(organisation) => Scope::Organisation(organisation),
+            Route::Services
+            | Route::VirtualMachines
+            | Route::Queue
+            | Route::Routes
+            | Route::Databases => match choice.and_then(ProjectChoice::chosen) {
+                Some((organisation, project)) => Scope::Project(organisation, project),
+                None => Scope::Organisation(organisation?),
+            },
+            Route::Projects => Scope::Organisation(organisation?),
+            route => match route.project_scope() {
+                Some((organisation, project)) => Scope::Project(organisation, project),
+                None if me.account.operator => Scope::Installation,
+                None => Scope::Organisation(organisation?),
+            },
+        })
     }
 
     /// The screens, each made on its first visit.
@@ -917,6 +943,28 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let owner = cx.entity_id();
+        let scope = self.watch_scope(cx);
+        let overview = matches!(
+            self.route(),
+            Route::Home | Route::Projects | Route::Nodes | Route::ClusterSummary
+        );
+        let draw = || self.render_shell(window, cx).into_any_element();
+        if overview {
+            displayed::overview(owner, scope, draw)
+        } else {
+            displayed::surface(owner, scope, draw)
+        }
+    }
+}
+
+impl Shell {
+    fn render_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The visible places and menus rely on the project roles when the
+        // account itself does not say which screens it may use.
+        if let Some((apps, _)) = &self.apps {
+            apps.read(cx).displayed();
+        }
         let screen = self.screen(window, cx).into_any_element();
         let top = self.top_bar(window, cx);
         let narrow = self.route().project_scope().is_some() || bars::narrow_bar(window, cx);

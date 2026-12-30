@@ -122,6 +122,11 @@ async fn rollback_refusals_are_explained_in_the_confirmation(cx: &mut TestAppCon
                 FakeResponse::new(200, common::service_resources()),
             );
         }
+        if status == 412 {
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, service.clone()));
+        }
         fixture
             .api
             .reply("getService", FakeResponse::new(200, service));
@@ -415,9 +420,20 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
         member["role"] = json!("member");
     }
     // The panel's access read polls, independently of the dialog.
+    fixture.api.reply_by("listProjectMembers", move |_| {
+        FakeResponse::new(200, members.clone())
+    });
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
     fixture
         .api
-        .reply("listProjectMembers", FakeResponse::new(200, members));
+        .reply_by("listVolumes", |_| FakeResponse::new(200, common::volumes()));
+    fixture.answer_me();
+    fixture
+        .api
+        .reply("listSecrets", FakeResponse::new(200, common::secrets(1)));
     read_again(cx, &fixture, service);
     fixture
         .api

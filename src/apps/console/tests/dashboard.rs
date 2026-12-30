@@ -1163,31 +1163,62 @@ async fn on_service(
 ) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
-    fixture.answer_home();
-    let (window, shell) = launch(cx, &fixture).await;
-    // The screen, its last exit and the dialog read the service.
-    for _ in 0..2 {
-        fixture.api.reply("getService", ok(api_service()));
-    }
-    fixture.api.reply("getService", service);
-    answer_service_panel(&fixture);
+    fixture.answer_organisations();
     for _ in 0..3 {
-        fixture.api.reply("listRoutes", ok(routes()));
-        fixture.api.reply("getServiceMetrics", ok(common::no_use()));
+        fixture.answer_projects();
     }
+    let empty = || json!({ "items": [], "nextCursor": null, "watchCursor": "empty" });
+    for list in ["listVms", "listVolumes", "listDatabases"] {
+        fixture.api.reply_by(list, move |_| ok(empty()));
+    }
+    fixture.api.reply_by("listServices", move |request| {
+        if request.path.contains(LAB) && request.path.contains(PROJECT) {
+            ok(common::service_resources())
+        } else {
+            ok(empty())
+        }
+    });
+    fixture.api.reply_by("listRoutes", move |request| {
+        if request.path.contains(LAB) && request.path.contains(PROJECT) {
+            ok(routes())
+        } else {
+            ok(empty())
+        }
+    });
     fixture
         .api
-        .reply("listServices", ok(common::service_resources()));
+        .reply_by("getHostname", |_| ok(common::hostname()));
+    fixture
+        .api
+        .reply_by("getProjectCanvas", |_| ok(json!({ "places": [] })));
+    let (window, shell) = launch(cx, &fixture).await;
+    // Both the screen and its last exit can stay active while opening the dialog.
+    fixture.api.reply_by("getService", |request| {
+        if request.query.iter().any(|(name, _)| name == "output") {
+            ok(common::api_service_output())
+        } else {
+            ok(api_service())
+        }
+    });
+    answer_service_panel(&fixture);
+    for _ in 0..3 {
+        fixture.api.reply("getServiceMetrics", ok(common::no_use()));
+    }
     fixture.api.reply("listShownApps", ok(nothing_shown()));
     fixture.answer_secrets();
-    let service = Route::Service(id(LAB), id(PROJECT), id(SERVICE));
-    visit(cx, window, &shell, service);
+    visit(
+        cx,
+        window,
+        &shell,
+        Route::Service(id(LAB), id(PROJECT), id(SERVICE)),
+    );
     click(cx, window, "Settings");
     click(
         cx,
         window,
         gpui_kit::ElementId::named_usize("setting-link", 5),
     );
+    fixture.api.reply("getService", service);
     (fixture, window, shell)
 }
 

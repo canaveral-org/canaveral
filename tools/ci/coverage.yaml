@@ -8412,6 +8412,7 @@ coverage:
           - client::a_terminal_is_followed_to_its_end
           - client::a_watch_ends_without_access_and_on_a_message_it_cannot_read
           - client::a_watch_relists_resumes_and_reports_its_state
+          - client::short_watches_back_off_until_one_has_lived_for_thirty_seconds
           - client::capability_operations_carry_the_identity_they_need
           - client::dropping_a_stream_closes_it
           - client::pages_are_collected_with_the_first_checkpoint
@@ -8894,7 +8895,7 @@ coverage:
           - window::releasing_outside_a_pressed_menu_button_keeps_menu_focus
           - window::tab_leaves_a_frame_menu_in_the_trigger_buttons_reading_order
           - window::resizing_closes_an_open_frame_menu
-          - window::reopening_find_reuses_a_refused_project_read
+          - window::reopening_find_retries_a_refused_project_read
           - window::a_heading_action_stays_on_the_right_when_controls_wrap
           - window::a_canvas_message_aligns_with_the_project_name
           - window::an_expired_find_cache_does_not_read_in_the_background
@@ -8902,7 +8903,6 @@ coverage:
           - window::clicking_a_frame_menu_button_twice_closes_it
           - window::cluster_menu_arrows_skip_unavailable_rows_and_keep_the_choice_on_refresh
           - window::typing_in_find_replaces_an_explicit_choice_with_the_best_match
-          - canaveral_console::shell::find::tests::find_forgets_a_previously_read_list_when_access_is_refused
           - canaveral_console::kit::find::tests::a_chosen_find_row_reports_an_active_descendant
           - window::a_late_project_list_cannot_reopen_a_closed_menu
           - window::the_rail_tooltip_starts_clear_of_the_icon_and_focus_ring
@@ -8915,8 +8915,11 @@ coverage:
           - window::find_uses_the_best_result_and_keeps_an_arrow_choice_when_more_arrives
           - window::find_opens_storage_by_its_side_bar_name_or_its_contents
           - canaveral_console::shell::find::tests::find_matches_each_side_bar_place_and_the_words_on_its_screens
-          - window::find_reads_once_for_a_minute_and_reopens_with_cached_results
+          - window::find_pauses_cached_reads_when_closed_and_refreshes_when_old
           - window::find_reads_again_before_it_says_that_nothing_is_there
+          - window::find_refreshes_reported_results_and_forgets_refused_ones
+          - window::find_keeps_every_result_when_the_same_account_loses_connection
+          - window::find_uses_at_most_eight_watches_for_many_organisations
           - window::find_looks_again_after_a_late_answer_and_asks_for_nothing_twice
           - window::find_holds_at_most_eight_reads_in_flight
           - window::a_service_keeps_its_heading_in_place_on_every_tab_and_at_both_heights
@@ -9231,6 +9234,16 @@ coverage:
       - job: core/console
         tests:
           - live::visited_screens_share_a_read_and_refresh_remote_changes
+          - live::a_read_stays_awake_until_the_last_window_leaves_it
+          - live::each_screen_refreshes_its_displayed_reads_without_a_stream
+          - live::each_screen_refreshes_its_displayed_reads_with_a_stream
+          - live::shared_answers_are_cleared_when_the_same_accounts_access_changes
+          - live::returning_to_an_old_or_failed_read_refreshes_it_at_once
+          - live::the_last_read_survives_waiting_and_transient_failures
+          - live::a_lasting_refusal_clears_the_last_read
+          - live::reconnecting_keeps_the_last_read_while_the_same_account_reloads
+          - live::a_new_person_cannot_see_the_previous_last_read
+          - live::a_last_read_never_carries_over_to_a_different_project_or_record
           - live::signing_out_clears_and_signing_in_reads_again
           - live::a_failed_read_says_why_and_try_again_reads_again
           - live::a_refresh_failure_clears_old_data_and_automatically_recovers
@@ -9238,10 +9251,24 @@ coverage:
           - live::a_saved_session_recovers_when_the_installation_is_down_at_startup
           - live::an_expired_answer_ends_the_session
           - live::a_profile_switch_drops_the_old_result
-          - live::a_newer_read_replaces_an_older_one
+          - live::a_reload_waits_for_the_older_read_without_losing_the_new_round
           - live::detail_titles_keep_their_name_only_for_the_same_read_scope
           - live::detail_titles_survive_temporary_failures_but_clear_on_refusal
           - canaveral_console::api::live::tests::refresh_backoff_caps_resets_and_stops_for_permanent_failures
+          - canaveral_console::api::followers::tests::an_installation_watch_only_covers_installation_reads
+          - canaveral_console::api::revisions::tests::another_report_closes_the_recheck_if_the_write_basis_changed
+          - canaveral_console::api::shared_reads::tests::a_second_reader_joins_a_pending_read_and_a_later_one_reuses_its_answer
+          - canaveral_console::api::shared_reads::tests::a_late_answer_is_shown_and_leaves_the_shared_key_due
+          - canaveral_console::api::shared_reads::tests::a_new_round_does_not_duplicate_a_pending_request
+          - canaveral_console::api::shared_reads::tests::a_new_reader_asks_after_a_saved_refusal
+          - canaveral_console::api::shared_reads::tests::a_read_cannot_move_a_resource_behind_a_confirmed_write
+          - canaveral_console::api::shared_reads::tests::generated_shared_reads_converge_without_duplicate_requests
+          - canaveral_console::api::shared_reads::tests::a_list_reader_reuses_all_the_pages
+          - canaveral_console::api::shared_reads::tests::sign_ins_resource_ids_and_privileged_reads_have_separate_answers
+          - canaveral_console::api::shared_reads::tests::metrics_for_new_settings_get_a_fresh_answer
+          - canaveral_console::api::shared_reads::tests::dropping_the_last_reader_cancels_the_call_and_releases_the_answer
+          - canaveral_console::api::followers::tests::a_project_reader_ignores_reports_from_its_neighbours
+          - canaveral_console::api::followers::tests::an_organisation_watch_covers_only_its_own_projects
           - canaveral_console::model::live::tests::an_answer_is_loaded_or_empty_by_the_screens_rule
           - canaveral_console::model::live::tests::a_failed_read_keeps_its_wording
           - canaveral_console::model::live::tests::only_an_answer_has_answered
@@ -9276,6 +9303,7 @@ coverage:
           - invitations::text_that_is_not_a_credential_is_not_sent
           - invitations::a_rate_limit_says_how_long_to_wait
           - invitations::a_lost_answer_reads_the_account_again
+          - invitations::an_uncertain_invitation_still_reads_organisations_if_access_is_unchanged
   - capabilities:
       - feature:console-installation
     checks:
@@ -9385,7 +9413,7 @@ coverage:
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
           - cluster_map::a_failed_read_of_what_is_reserved_says_so_and_can_be_repeated
           - cluster_map::the_map_rests_while_another_screen_is_open
-          - cluster_map::coming_back_to_the_map_does_not_hurry_a_read_that_failed
+          - cluster_map::coming_back_to_the_map_retries_a_read_that_failed
           - cluster_map::the_empty_place_adds_a_machine
           - canaveral_console::model::map::tests::a_machine_is_away_once_the_others_report_without_it
           - canaveral_console::model::map::tests::the_only_machine_that_runs_the_cluster_is_never_away
@@ -9495,11 +9523,21 @@ coverage:
           - projects::a_card_without_the_places_of_its_blocks_says_so
           - projects::a_card_says_when_what_it_shows_is_old
           - projects::only_the_first_projects_are_looked_into
+          - projects::request_counts_for_forty_projects_of_twenty_services
+          - projects::request_counts_for_forty_projects_of_twenty_services_with_a_stream
+          - projects::find_request_budget_without_a_stream
+          - projects::find_request_budget_with_a_stream
+          - projects::projects_hears_of_a_service_on_another_page
+          - projects::cluster_hears_of_a_service_in_an_unopened_project
+          - projects::services_refreshes_a_list_inherited_from_projects_after_five_seconds
+          - projects::an_unavailable_project_picture_keeps_the_previous_read_time_and_retries
           - canaveral_console::project_canvas::tests::a_card_says_how_a_project_does
+          - canaveral_console::project_canvas::tests::a_large_project_card_uses_tiles_without_lines
           - canaveral_console::project_canvas::tests::a_card_counts_virtual_machines
           - canaveral_console::project_canvas::tests::a_miniature_has_the_blocks_where_people_put_them
           - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small
           - project_observability::project_logs_put_the_service_first_and_merge_by_time
+          - project_observability::project_logs_update_the_service_name_after_a_report
           - project_observability::a_short_project_log_can_receive_wheel_and_trackpad_input
           - project_observability::an_unreachable_machine_is_visible_above_a_long_project_log
           - project_observability::project_log_gap_notices_wrap_in_the_smallest_window
@@ -9513,6 +9551,7 @@ coverage:
           - project_observability::a_ninth_service_keeps_the_eight_logs_already_open
           - project_observability::refused_project_logs_say_who_can_read_them
           - project_observability::project_charts_show_a_row_for_each_service_and_keep_refusals_local
+          - project_observability::project_charts_update_the_service_name_after_a_report
           - project_observability::searching_the_project_log_hides_nonmatches_and_keeps_trailing_space_out_of_highlights
           - project_observability::incomplete_project_logs_explain_the_gap_restart_and_unreachable_machine
           - project_observability::paused_project_logs_count_new_lines_until_following_resumes
@@ -9632,6 +9671,9 @@ coverage:
       - job: core/console
         tests:
           - services::installed::service_changes_persist_without_an_executor
+          - services::installed::a_command_line_change_is_visible_within_two_seconds
+          - services::installed::the_console_can_read_after_an_idle_connection
+          - services::installed::the_console_can_write_after_an_idle_connection
           - services::the_services_of_a_project_are_listed_with_how_their_copies_do
           - services::the_bar_above_the_services_stays_on_one_line_in_a_small_window
           - services::someone_who_is_not_an_admin_learns_who_sees_the_services
@@ -9646,6 +9688,31 @@ coverage:
           - services::a_service_with_a_volume_stays_at_one_copy
           - services::stop_names_its_service_and_starts_at_cancel
           - services::internet_access_is_turned_on_and_off_again
+          - services::an_edit_is_not_sent_again_on_different_settings
+          - services::a_service_edit_stops_after_three_report_conflicts
+          - services::a_lost_answer_to_a_service_edit_keeps_its_operation
+          - services::a_lost_second_answer_retries_the_revised_operation
+          - services::signing_out_during_the_version_read_prevents_resending
+          - services::following::readers_share_an_organisation_watch_and_read_from_the_api
+          - services::following::a_slow_service_answer_is_shown_while_reports_keep_it_due
+          - services::stopping_a_service_does_not_restore_saved_settings_from_before_the_change
+          - services::following::a_burst_leads_with_one_read_and_leaves_one_after_it
+          - services::following::a_busy_service_page_stays_below_polling_every_five_seconds
+          - services::following::a_copy_waiting_for_placement_is_read_again_without_a_report
+          - services::following::a_quiet_watch_has_a_safety_read_and_resumes_once_after_an_hour
+          - services::following::a_busy_service_list_stays_below_polling_every_five_seconds
+          - services::following::losing_watch_access_restores_polling_without_signing_out
+          - services::following::reconnecting_with_an_expired_cursor_relists_the_visible_project
+          - services::following::switching_account_and_cluster_closes_the_old_watch
+          - services::following::departing_project_stops_its_watch_and_old_clusters_still_poll
+          - services::following::a_report_recovers_a_slow_read_after_a_server_failure
+          - services::following::a_second_service_window_reads_again_after_a_refusal
+          - services::following::leaving_service_stops_its_members_secrets_and_organisations_reads
+          - services::following::signing_out_cancels_the_watch_before_the_server_answers
+          - services::following::an_expired_watch_expires_the_console_session
+          - project_canvas::following::watching_a_busy_canvas_costs_less_than_five_second_polling
+          - service_panel::volumes::placement_fills_an_empty_machine_choice
+          - service_panel::volumes::placement_keeps_the_machine_someone_chose
           - services::a_service_is_restarted_in_one_step
           - services::a_restart_of_a_service_that_was_stopped_shows_that
           - services::a_restart_of_a_service_that_was_removed_shows_that
@@ -9817,6 +9884,7 @@ coverage:
           - routes::a_route_with_all_its_connections_is_full
           - routes::an_https_route_shows_its_claim_and_the_proof_it_needs
           - routes::a_hostname_is_claimed_verified_and_withdrawn
+          - routes::a_pending_hostname_is_read_again_after_five_seconds
           - routes::a_tcp_publication_is_withdrawn_and_published
           - routes::a_route_is_created_from_the_form_and_from_json
           - routes::a_route_finds_its_service_by_name
@@ -21194,7 +21262,8 @@ coverage:
           - service_panel::the_head_keeps_its_buttons_in_place_and_its_words_whole_at_large_text
           - project_canvas::an_unknown_project_role_closes_the_canvas
           - project_canvas::returning_to_a_project_keeps_logs_open_without_reading_before_access
-          - project_canvas::an_open_takeover_waits_for_access_and_checks_the_latest_version
+          - project_canvas::an_open_takeover_waits_for_access_and_checks_the_latest_settings
+          - project_canvas::a_takeover_uses_the_version_from_a_new_machine_report
           - project_canvas::an_offline_move_returns_after_opening_another_project
           - project_canvas::adding::planned_services_return_when_the_admin_role_returns
           - project_canvas::changing::losing_access_blocks_apply_and_keeps_the_local_draft

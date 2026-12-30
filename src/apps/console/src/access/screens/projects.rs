@@ -178,11 +178,6 @@ impl ProjectsScreen {
         self.dialog = Some(change_dialog::open(change, window, cx).downgrade());
     }
 
-    /// Stops reading what is in the projects while another screen shows.
-    pub fn rest(&self, cx: &mut App) {
-        self.cards.update(cx, |cards, _| cards.rest());
-    }
-
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choice = self.choice.read(cx);
         let (organisation, projects) = (choice.organisation()?, choice.projects()?);

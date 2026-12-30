@@ -20,7 +20,7 @@ use super::{
     ServicePanel, Tab,
 };
 use crate::{
-    api::live,
+    api::{displayed, followers::Scope, live},
     kit::{self, colors, detail_panel, hue, timeline::Line, Icon, Symbol},
     model::{
         errors, format,
@@ -1327,6 +1327,17 @@ fn headed(
 
 impl Render for ServicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (organisation, project, _) = self.place;
+        displayed::surface(
+            cx.entity_id(),
+            Some(Scope::Project(organisation, project)),
+            || self.render_panel(window, cx),
+        )
+    }
+}
+
+impl ServicePanel {
+    fn render_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let narrow = kit::is_narrow(window, cx);
         let low = kit::is_low(window, cx);
         let outer_scroll = self.scrolls_with_page(low);
@@ -1367,6 +1378,9 @@ impl Render for ServicePanel {
             self._observing
                 .push(cx.observe(&members, |_, _, cx| cx.notify()));
             self.members = Some(members);
+        }
+        if let Some(members) = &self.members {
+            members.read(cx).displayed();
         }
         if self.tab == Tab::Logs && self.logs.is_none() {
             self.start_logs(window, cx);

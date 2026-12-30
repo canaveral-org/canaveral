@@ -408,6 +408,7 @@ impl ProjectCanvas {
 
     /// Someone goes to another screen.
     pub fn leave(&self, cx: &mut App) {
+        self.things.update(cx, |things, _| things.release_reads());
         if let Some((_, panel)) = &self.panel {
             panel.update(cx, |panel, cx| panel.pause_logs(true, cx));
             let tile = panel.read(cx).service().read(cx).tile().clone();
@@ -691,9 +692,13 @@ impl ProjectCanvas {
     }
 
     fn read_nodes(&mut self, cx: &mut Context<Self>) {
-        let nodes = self.nodes.as_ref();
-        if let Some(nodes) = nodes.and_then(|(nodes, _)| nodes.read(cx).state().loaded()) {
-            self.known_nodes.clone_from(nodes);
+        if let Some((nodes, _)) = &self.nodes {
+            let nodes = nodes.read(cx);
+            if let Some(current) = nodes.state().loaded() {
+                self.known_nodes.clone_from(current);
+            } else if nodes.refused() || matches!(nodes.state(), LiveState::Empty) {
+                self.known_nodes.clear();
+            }
         }
         self.draw(cx);
     }
@@ -1900,14 +1905,45 @@ impl ProjectCanvas {
             .into_any_element()
     }
 
+    fn managed_revision(&self, thing: Thing) -> Option<api::Revision> {
+        let (version, true) = self.managed_version(thing)? else {
+            return None;
+        };
+        let things = self.known_things()?;
+        match thing {
+            Thing::Service(id) => things
+                .services
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| {
+                    api::Revision::of(version, serde_json::json!(item), things.specs.get(&id))
+                }),
+            Thing::Vm(id) => things
+                .vms
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| api::Revision::of(version, serde_json::json!(item), None)),
+            Thing::Route(id) => things
+                .routes
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| api::Revision::of(version, serde_json::json!(item), None)),
+            Thing::Volume(id) => things
+                .volumes
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| api::Revision::of(version, serde_json::json!(item), None)),
+            Thing::Database(_) | Thing::Secret(_) => None,
+        }
+    }
+
     fn take_over(&self, thing: Thing, window: &mut Window, cx: &mut Context<Self>) {
         use screens::{
             change_dialog,
             permanent::{self, ManagementTarget, Reload, Version},
         };
 
-        let Some((version, true)) = self.managed_version(thing).filter(|_| self.can_change(cx))
-        else {
+        let Some(revision) = self.managed_revision(thing).filter(|_| self.can_change(cx)) else {
             return;
         };
         let (target, id) = match thing {
@@ -1921,8 +1957,9 @@ impl ProjectCanvas {
         let version: Version = Rc::new(move |cx| {
             let canvas = canvas.upgrade().ok_or(errors::REOPEN_CHANGED)?;
             let canvas = canvas.read(cx);
-            (canvas.can_change(cx) && canvas.managed_version(thing) == Some((version, true)))
-                .then_some(version)
+            canvas
+                .managed_revision(thing)
+                .filter(|current| canvas.can_change(cx) && revision.same_settings(current))
                 .ok_or(errors::REOPEN_CHANGED)
         });
         let (organisation, project) = self.place;
@@ -2085,6 +2122,8 @@ impl Render for ProjectCanvas {
             let content = screens::signed_out(&self.session, cx);
             return frame.child(padded(content));
         }
+        self.project.read(cx).displayed();
+        self.members.read(cx).displayed();
         if self.admin != Some(true) {
             return frame.child(
                 div()
@@ -2092,6 +2131,14 @@ impl Render for ProjectCanvas {
                     .track_focus(&self.empty)
                     .child(padded(self.access(cx))),
             );
+        }
+        self.things.read(cx).displayed();
+        self.apps.read(cx).displayed();
+        if let Some((nodes, _)) = &self.nodes {
+            nodes.read(cx).displayed();
+        }
+        if self.shows_canvas(cx) {
+            self.saved.read(cx).displayed();
         }
         let (known, since) = match &self.known {
             Some((things, since)) if self.asked => (things, *since),

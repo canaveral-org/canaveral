@@ -24,6 +24,7 @@ gpui-kit = "~1.0"
 # The only way to the API. It brings the HTTP and WebSocket libraries, so the
 # Console names none itself. See tests/boundaries.rs.
 canaveral-sdk = { path = "../../sdk/rust", features = ["local-port", "stored-credentials"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 serde_json = "1"
 # The type of a picture that GPUI draws, and how one arrives. GPUI brings this version.
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -50,7 +51,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 # The same, from the desktop portal. GPUI Kit uses this version too.
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
-futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials", "testing"] }

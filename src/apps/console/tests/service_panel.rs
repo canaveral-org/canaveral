@@ -59,9 +59,13 @@ async fn beside(
 ) -> (AnyWindowHandle, Asked) {
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
-    answer("listVolumes", common::volumes());
+    fixture
+        .api
+        .reply_by("listVolumes", |_| FakeResponse::new(200, common::volumes()));
     fixture.answer_secrets();
-    answer("listServices", common::service_resources());
+    fixture.api.reply_by("listServices", |_| {
+        FakeResponse::new(200, common::service_resources())
+    });
     answer("getServiceMetrics", common::no_use());
     beside_project(cx, fixture, service).await
 }
@@ -720,6 +724,9 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
 async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     // One machine measures and the other does not.
     let fixture = Fixture::signed_in();
+    fixture.api.reply_by("getService", |_| {
+        FakeResponse::new(200, common::starting_service())
+    });
     let used = common::first_use();
     let window = with_use(cx, &fixture, common::starting_service(), used.clone()).await;
     let why = format!("Copy 2: {}", common::NOT_MEASURED);
@@ -750,6 +757,8 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     assert!(!tree.contains("9%"), "keeps numbers: {tree}");
 
     // Without any number there is no chart, only what a copy may use.
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
     let fixture = Fixture::signed_in();
     let mut nothing = used;
     nothing["copies"].as_array_mut().unwrap().remove(0);

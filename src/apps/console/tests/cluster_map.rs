@@ -856,11 +856,11 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
     assert_eq!(reads(), (2, 2));
     assert_spoken(&spoken(cx, window), &["Everything is healthy"]);
 
-    // The last answer was still on screen, so one more read follows it.
+    // Both reads stop as soon as the map leaves the screen.
     visit(cx, window, &shell, Route::Connection);
     for _ in 0..4 {
         wait(cx);
-        assert_eq!(reads(), (3, 3));
+        assert_eq!(reads(), (2, 2));
     }
     // It catches up at once. What it said before may be hours old, so that is
     // gone before the new answer is there. One step, so that no answer can land
@@ -881,9 +881,9 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
         &spoken(cx, window),
         &["Everything is healthy", "% reserved", "orders"],
     );
-    assert_eq!(reads(), (4, 4));
+    assert_eq!(reads(), (3, 3));
     wait(cx);
-    assert_eq!(reads(), (5, 5));
+    assert_eq!(reads(), (4, 4));
 }
 
 #[gpui_kit::test]
@@ -946,7 +946,7 @@ async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut Test
 }
 
 #[gpui_kit::test]
-async fn coming_back_to_the_map_does_not_hurry_a_read_that_failed(cx: &mut TestAppContext) {
+async fn coming_back_to_the_map_retries_a_read_that_failed(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture
         .api
@@ -959,8 +959,9 @@ async fn coming_back_to_the_map_does_not_hurry_a_read_that_failed(cx: &mut TestA
     };
     visit(cx, window, &shell, Route::Connection);
     cx.executor().advance_clock(Duration::from_secs(5));
+    fixture.answer_cluster(1);
     visit(cx, window, &shell, Route::Nodes);
-    assert_eq!(reads(), 1);
+    assert_eq!(reads(), 2);
     fixture.answer_cluster(1);
     cx.executor().advance_clock(Duration::from_secs(10));
     settle(cx);

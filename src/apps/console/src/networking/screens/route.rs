@@ -275,7 +275,7 @@ impl RouteScreen {
         };
         let services = self.services.clone();
         let form = route_choices(&fill);
-        let (place, version, reload) = (self.place(), read.resource.version, self.reload());
+        let (place, version, reload) = (self.place(), read.revision.clone(), self.reload());
         let spec = read.spec;
         let change = Change::new(
             words::EDIT_TITLE,
@@ -286,7 +286,14 @@ impl RouteScreen {
                 let target = target_id(values, Some(&shown), &services, cx)?;
                 let entry = specs::route(&route_form(values, &target))?;
                 let reload = reload.clone();
-                api::edit_route(place, version, &spec, &entry, move |cx| reload(cx), cx)
+                api::edit_route(
+                    place,
+                    version.clone(),
+                    &spec,
+                    &entry,
+                    move |cx| reload(cx),
+                    cx,
+                )
             }),
         );
         self.open(change, form, None, window, cx);
@@ -301,7 +308,7 @@ impl RouteScreen {
             Kind::Route,
             words::EDIT_JSON_TITLE,
             self.place(),
-            permanent::fixed(read.resource.version),
+            permanent::fixed(read.revision),
             api::spec_text(&read.spec),
             self.reload(),
         );
@@ -316,7 +323,7 @@ impl RouteScreen {
         let (change, form) = permanent::manage(
             Kind::Route,
             self.place(),
-            permanent::fixed(read.resource.version),
+            permanent::fixed(read.revision),
             self.reload(),
         );
         self.open(change, form, None, window, cx);
@@ -331,7 +338,7 @@ impl RouteScreen {
             Kind::Route,
             (words::DELETE_TITLE, words::DELETE_INTRO),
             self.place(),
-            permanent::fixed(read.resource.version),
+            permanent::fixed(read.revision),
             self.reload(),
             (self.navigate.clone(), Route::Routes),
         );

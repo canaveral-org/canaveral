@@ -54,6 +54,9 @@ impl Fixture {
         let profiles = ProfileStore::new(folder.path().join("profiles"));
         let api = FakeApi::new();
         api.reply_by("bindClientDevice", |_| FakeResponse::new(204, Value::Null));
+        api.reply_by("watchResources", |_| {
+            FakeResponse::problem(404, "not_found")
+        });
         Self {
             api,
             store: profiles.session(&ProfileName::default_profile()),
@@ -1611,6 +1614,14 @@ impl Fixture {
     /// Everything that the map of `count` machines reads, once each: the
     /// machines and what runs on them in the one project there is.
     pub fn answer_cluster(&self, count: usize) {
+        self.answer_cluster_work(count, true);
+    }
+
+    pub fn answer_cluster_summary(&self, count: usize) {
+        self.answer_cluster_work(count, false);
+    }
+
+    fn answer_cluster_work(&self, count: usize, topology: bool) {
         let reply = |operation: &str, body: Value| {
             self.api.reply(operation, FakeResponse::new(200, body));
         };
@@ -1669,7 +1680,10 @@ impl Fixture {
                 ]),
             ));
         }
-        for service in &services {
+        for service in services
+            .iter()
+            .filter(|service| topology || service["id"].as_str() == Some(QUEUE_SERVICE))
+        {
             reply("getService", service.clone());
         }
         for service in &mut services {
@@ -1682,7 +1696,7 @@ impl Fixture {
             // The disk of this one keeps it on its machine.
             vms[0]["spec"]["workload"]["config"]["volumes"] = json!([{ "id": UPLOADS }]);
         }
-        for vm in &vms {
+        for vm in vms.iter().filter(|_| topology) {
             let mut vm = vm.clone();
             if count == 5 {
                 vm["replicaSteps"] = json!([

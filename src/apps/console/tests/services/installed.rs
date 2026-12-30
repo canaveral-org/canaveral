@@ -1,12 +1,74 @@
-use canaveral_sdk::{
-    types::{PermanentPatch, RemotePlacementStep},
-    ErrorCode, ListOptions,
+use std::{
+    thread,
+    time::{Duration, Instant},
 };
 
-use super::{
-    change, click, common, errors, retype, scroll_settings_to, visit, Route, TestAppContext,
-};
+use canaveral_sdk::{types::RemotePlacementStep, ErrorCode, ListOptions};
+
+use super::{change, click, common, retype, scroll_settings_to, visit, Route, TestAppContext};
 use common::daemon::{leaves, next_poll, shows, Installation};
+
+#[gpui_kit::test]
+async fn the_console_can_read_after_an_idle_connection(cx: &mut TestAppContext) {
+    let installation = Installation::new();
+    let organisation = installation.organisation();
+    let project = installation.project(organisation);
+    let service = installation.service(organisation, project);
+    let (window, shell) = common::open(cx, installation.connection.clone()).await;
+    visit(cx, window, &shell, Route::Services);
+    let list = cx.update(|cx| {
+        shell
+            .read(cx)
+            .screens()
+            .services()
+            .unwrap()
+            .read(cx)
+            .services()
+            .unwrap()
+            .clone()
+    });
+
+    thread::sleep(Duration::from_secs(15));
+    list.update(cx, |live, cx| live.reload(cx));
+    common::settle(cx);
+    cx.update(|cx| {
+        let list = list.read(cx);
+        assert!(list
+            .state()
+            .loaded()
+            .is_some_and(|services| services.iter().any(|entry| entry.id == service)));
+    });
+}
+
+#[gpui_kit::test]
+async fn the_console_can_write_after_an_idle_connection(cx: &mut TestAppContext) {
+    let installation = Installation::new();
+    let organisation = installation.organisation();
+    let project = installation.project(organisation);
+    let (window, shell) = common::open(cx, installation.connection.clone()).await;
+    visit(cx, window, &shell, Route::Services);
+    click(cx, window, "new-service-json");
+    let field = cx.update(|cx| {
+        let list = shell.read(cx).screens().services().unwrap().read(cx);
+        list.dialog().unwrap().read(cx).fields()[0].clone()
+    });
+    let spec = common::daemon::service_spec();
+    retype(cx, window, &field, &spec.to_string());
+
+    thread::sleep(Duration::from_secs(15));
+    submit_change(cx, window);
+    let response = installation
+        .read(
+            installation
+                .client
+                .list_services(organisation, project, ListOptions::default()),
+        )
+        .unwrap()
+        .value()
+        .unwrap();
+    assert_eq!(response.value.items.len(), 1);
+    assert_eq!(response.value.items[0].spec.name, "fixture-web");
+}
 
 #[gpui_kit::test]
 async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
@@ -106,34 +168,6 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
     assert_eq!(running.spec.workload.config.replicas, 2);
     shows_button(cx, window, "Stop");
 
-    let mut current = running;
-    let mut attempts = 0;
-    loop {
-        attempts += 1;
-        let mut spec = serde_json::to_value(&current.spec).unwrap();
-        spec["workload"]["config"]["stopped"] = serde_json::json!(true);
-        let outcome = installation.read(server.edit_service(
-            organisation,
-            project,
-            id,
-            current.version,
-            PermanentPatch {
-                manager: None,
-                spec: serde_json::from_value(spec).unwrap(),
-            },
-        ));
-        match outcome {
-            Ok(_) => break,
-            Err(error) if error.code() == Some(&ErrorCode::VersionConflict) && attempts < 3 => {
-                current = read();
-            }
-            Err(error) => panic!("stop through the SDK: {error}"),
-        }
-    }
-    next_poll(cx);
-    assert_eq!(read().spec.workload.config.stopped, Some(true));
-    shows_button(cx, window, "Start");
-
     scroll_settings_to(cx, window, "remove");
     click(cx, window, "remove");
     submit_change(cx, window);
@@ -148,17 +182,67 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
     leaves(cx, window, "fixture-web");
 }
 
-// Reconciliation can update the service between reading it and confirming a change.
-// Retry only the version conflict that the Console explicitly offers to retry.
-fn submit_change(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle) {
-    for _ in 0..3 {
-        click(cx, window, "submit");
-        if !common::dialog_open(cx, window) {
+#[gpui_kit::test]
+async fn a_command_line_change_is_visible_within_two_seconds(cx: &mut TestAppContext) {
+    let installation = Installation::new();
+    let organisation = installation.organisation();
+    let project = installation.project(organisation);
+    let service = installation.service(organisation, project);
+    let (window, shell) = common::open(cx, installation.connection.clone()).await;
+    common::settle(cx);
+    visit(
+        cx,
+        window,
+        &shell,
+        Route::Service(organisation, project, service),
+    );
+    click(cx, window, "Settings");
+    scroll_settings_to(cx, window, "stop-or-start");
+    shows_button(cx, window, "Stop");
+    let output = installation
+        .cli()
+        .args([
+            "service",
+            "--organisation",
+            &organisation.to_string(),
+            "--project",
+            &project.to_string(),
+            "stop",
+            &service.to_string(),
+        ])
+        .output()
+        .expect("start the CLI built beside the test daemon");
+    assert!(
+        output.status.success(),
+        "stop through the CLI: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let started = Instant::now();
+    let mut advanced = Duration::ZERO;
+    while started.elapsed() < Duration::from_secs(2) {
+        cx.run_until_parked();
+        let tree = common::walk::Tree::read(cx, window);
+        if tree
+            .nodes
+            .iter()
+            .any(|node| node.role == "Button" && node.name == "Start")
+        {
             return;
         }
-        shows(cx, window, errors::SERVICE_MOVED.what.as_ref());
+        let elapsed = started.elapsed();
+        cx.executor().advance_clock(elapsed - advanced);
+        advanced = elapsed;
+        thread::sleep(Duration::from_millis(10));
     }
-    panic!("the service kept changing during confirmation");
+    panic!("the Console did not show the CLI's change within two seconds");
+}
+
+fn submit_change(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle) {
+    click(cx, window, "submit");
+    assert!(
+        !common::dialog_open(cx, window),
+        "one confirmation must be enough for a service write"
+    );
 }
 
 fn shows_button(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, name: &str) {

@@ -33,7 +33,7 @@ fn cluster() -> Fixture {
     let fixture = Fixture::signed_in();
     fixture.answer_empty_project_extras();
     for _ in 0..2 {
-        fixture.answer_cluster(5);
+        fixture.answer_cluster_summary(5);
     }
     // Home reads them for itself, and so do the cards.
     for _ in 0..2 {

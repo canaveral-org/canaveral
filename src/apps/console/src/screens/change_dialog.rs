@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use super::secret_dialog;
 use crate::{
-    api::{MutationId, MutationState, Mutations, Session},
+    api::{displayed, MutationId, MutationState, Mutations, Session},
     kit::{self, Field},
     model::{
         errors::{self, Wording},
@@ -627,6 +627,33 @@ impl ChangeDialog {
         }
     }
 
+    /// Learns a default while the form is open. The options and an existing
+    /// selection belong to the form as it was opened.
+    pub(crate) fn follow_empty_choice<T: 'static>(
+        &mut self,
+        source: &Entity<T>,
+        id: &'static str,
+        default: impl Fn(&T, &App) -> Option<String> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(choice) = self.choices.iter().position(|choice| choice.id == id) else {
+            return;
+        };
+        let following = cx.observe(source, move |dialog, source, cx| {
+            let spec = &dialog.choices[choice];
+            if spec.selected.is_some() || !matches!(dialog.stage, Stage::Editing(_)) {
+                return;
+            }
+            let Some(option) = default(source.read(cx), cx) else {
+                return;
+            };
+            if let Some(index) = spec.options.iter().position(|(id, _)| id == &option) {
+                dialog.choose(choice, index, cx);
+            }
+        });
+        self._subscriptions.push(following);
+    }
+
     /// Ticks or clears box `check`, as a click on it does.
     pub fn tick(&mut self, check: usize, checked: bool, cx: &mut Context<Self>) {
         if !matches!(self.stage, Stage::Editing(_)) {
@@ -1028,6 +1055,14 @@ impl ChangeDialog {
 
 impl Render for ChangeDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        displayed::surface(cx.entity_id(), None, || {
+            self.render_dialog(cx).into_any_element()
+        })
+    }
+}
+
+impl ChangeDialog {
+    fn render_dialog(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = matches!(self.stage, Stage::Editing(_));
         let content = self.content.as_ref().map(|content| content.draw.clone());
         let content = content.map(|draw| draw(editing, cx));

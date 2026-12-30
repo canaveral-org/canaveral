@@ -10,7 +10,6 @@ use std::{
 };
 
 use canaveral_sdk::{
-    collect_pages,
     types::{
         HostnameStatus, Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem,
         PermanentRouteConfigListener, Project, RouteResource, ServiceMetrics, ServiceResource,
@@ -22,10 +21,14 @@ use canaveral_sdk::{
 use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
 
-use super::live::{invalid, Answer, Live};
+use super::{
+    live::{invalid, Answer, Live},
+    shared_reads::ReadClient,
+};
 use crate::model::{
     fills::Uses,
     map::Work,
+    services::{self, CopyState},
     usage::{self, MachineHour},
 };
 
@@ -45,18 +48,12 @@ pub(super) async fn one<T, R: Send + 'static>(
     typed(response.data, response.status, read)
 }
 
-/// Every page of a list.
-pub(super) async fn all<T, R: 'static>(
-    page: impl Fn(ListOptions) -> Call<R> + Send + Sync + 'static,
+pub(super) async fn shared_all<T, R: 'static>(
+    client: &ReadClient,
+    page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
     read: fn(Value) -> Option<T>,
 ) -> Result<Vec<T>, Error> {
-    let page = move |cursor| {
-        page(ListOptions {
-            cursor,
-            limit: None,
-        })
-    };
-    let items = collect_pages(page).await?.items;
+    let items = client.list(page).await?.items;
     items
         .into_iter()
         .map(|item| typed(item, 200, read))
@@ -206,13 +203,13 @@ pub fn service_uses(services: Vec<(Id, Id, Id)>, cx: &mut App) -> Entity<Live<Us
 
 /// The addresses of a project, and the claim of each that has a hostname.
 async fn addresses(
-    client: &CanaveralClient,
+    client: &ReadClient,
     organisation: Id,
     project: Id,
 ) -> Result<(Vec<RouteResource>, Vec<HostnameStatus>), Error> {
-    let lists = client.clone();
-    let routes = all(
-        move |page| lists.list_routes(organisation, project, page),
+    let routes = shared_all(
+        client,
+        move |client, page| client.list_routes(organisation, project, page),
         |value| serde_json::from_value::<RouteResource>(value).ok(),
     );
     let routes = visible(routes.await)?.unwrap_or_default();
@@ -221,8 +218,8 @@ async fn addresses(
         let listener = &route.spec.workload.config.listener;
         if matches!(listener, PermanentRouteConfigListener::Https(_)) {
             let call = client.get_hostname(organisation, project, route.id);
-            let read = one(call, |value| serde_json::from_value(value).ok());
-            hostnames.extend(visible(read.await)?);
+            let read = client.get(call).await.and_then(|answer| answer.decode());
+            hostnames.extend(visible(read)?);
         }
     }
     Ok((routes, hostnames))
@@ -230,7 +227,7 @@ async fn addresses(
 
 /// What one project runs, or nothing where the account cannot see inside.
 async fn project_work(
-    client: CanaveralClient,
+    client: ReadClient,
     organisation: Id,
     project: Id,
     name: String,
@@ -242,43 +239,64 @@ async fn project_work(
     } else {
         Default::default()
     };
-    let lists = client.clone();
-    let services = all(
-        move |page| lists.list_services(organisation, project, page),
+    let services = shared_all(
+        &client,
+        move |client, page| client.list_services(organisation, project, page),
         |value| serde_json::from_value::<ServiceResource>(value).ok(),
     );
-    let Some(listed) = visible(services.await)? else {
+    let Some(listed_services) = visible(services.await)? else {
         return Ok(None);
     };
-    let lists = client.clone();
-    let vms = all(
-        move |page| lists.list_vms(organisation, project, page),
+    let vms = shared_all(
+        &client,
+        move |client, page| client.list_vms(organisation, project, page),
         |value| serde_json::from_value::<VmResource>(value).ok(),
     );
-    let known_vms = visible(vms.await)?.unwrap_or_default();
-    let lists = client.clone();
-    let volumes = all(
-        move |page| lists.list_volumes(organisation, project, page),
+    let listed_vms = visible(vms.await)?.unwrap_or_default();
+    let volumes = shared_all(
+        &client,
+        move |client, page| client.list_volumes(organisation, project, page),
         |value| serde_json::from_value(value).ok(),
     );
     let volumes = visible(volumes.await)?.unwrap_or_default();
-    // Only the read of one of them says where it is.
-    let mut vms = Vec::new();
-    for vm in known_vms {
+    // The topology needs every placement. The summaries need it when a
+    // workload lacks a current report and may be blocked.
+    let mut vms = Vec::with_capacity(listed_vms.len());
+    for vm in listed_vms {
+        let reported = vm
+            .observed
+            .iter()
+            .any(|report| report.generation == vm.generation);
+        if with_addresses
+            && (reported
+                || vm.replica_steps.is_some()
+                || vm.spec.workload.config.stopped == Some(true))
+        {
+            vms.push(vm);
+            continue;
+        }
         let call = client.get_vm(organisation, project, vm.id);
-        let read = one(call, |value| serde_json::from_value(value).ok());
-        vms.extend(visible(read.await)?);
+        let read = client.get(call).await.and_then(|answer| answer.decode());
+        vms.extend(visible(read)?.or_else(|| with_addresses.then_some(vm)));
     }
-    let mut services = Vec::new();
-    for service in listed {
+    let mut services = Vec::with_capacity(listed_services.len());
+    for service in listed_services {
+        let missing_placement = service.replica_steps.is_none()
+            && services::copies(&service)
+                .iter()
+                .any(|copy| copy.state == CopyState::Unreported);
+        if with_addresses && !missing_placement {
+            services.push(service);
+            continue;
+        }
         let call = client.get_service(
             organisation,
             project,
             service.id,
             GetServiceOptions::default(),
         );
-        let read = one(call, |value| serde_json::from_value(value).ok());
-        services.extend(visible(read.await)?);
+        let read = client.get(call).await.and_then(|answer| answer.decode());
+        services.extend(visible(read)?.or_else(|| with_addresses.then_some(service)));
     }
     Ok(Some(Work {
         services,
@@ -291,20 +309,19 @@ async fn project_work(
     }))
 }
 
-async fn work(client: CanaveralClient, with_addresses: bool) -> Result<Work, Error> {
-    let lists = client.clone();
-    let organisations = all(
-        move |page| lists.list_organisations(page),
-        |value| serde_json::from_value::<OrganisationListItem>(value).ok(),
-    );
+async fn work(client: ReadClient, with_addresses: bool) -> Result<Work, Error> {
+    let organisations = shared_all(&client, CanaveralClient::list_organisations, |value| {
+        serde_json::from_value::<OrganisationListItem>(value).ok()
+    });
     let organisations = organisations.await?;
     let counted: u64 = organisations.iter().map(|item| item.project_count).sum();
     let projects = each(organisations, |organisation| {
         let lists = client.clone();
         let organisation = organisation.id;
         async move {
-            let projects = all(
-                move |page| lists.list_projects(organisation, page),
+            let projects = shared_all(
+                &lists,
+                move |client, page| client.list_projects(organisation, page),
                 |value| serde_json::from_value::<Project>(value).ok(),
             );
             let projects = visible(projects.await)?.unwrap_or_default();
@@ -346,13 +363,13 @@ pub fn all_work(cx: &mut App) -> Entity<Live<Work>> {
 
 fn live_work(with_addresses: bool, cx: &mut App) -> Entity<Live<Work>> {
     cx.new(|cx| {
-        Live::new(
-            Arc::new(move |client: &CanaveralClient| {
-                Box::pin(work(client.clone(), with_addresses))
-            }),
+        Live::shared(
+            Arc::new(move |client: &ReadClient| Box::pin(work(client.clone(), with_addresses))),
             |_| false,
             cx,
         )
         .while_seen()
+        .keep_lists()
+        .watch_totals()
     })
 }

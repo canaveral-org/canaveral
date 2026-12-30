@@ -1,44 +1,57 @@
 //! Data that a screen reads from the API, as a GPUI entity.
 //!
 //! A [`Live`] refreshes while its screen retains it and the session is valid.
-//! A newer read replaces an older one: dropping the older task aborts its
-//! request (see [`crate::bridge`]).
+//! A change can require a newer request than the one already in flight.
 
 use std::{
-    collections::HashMap,
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
     future::Future,
     pin::Pin,
+    rc::Rc,
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 use canaveral_sdk::{
     collect_pages,
     types::{
-        ControlSetReport, DatabaseResource, EphemeralPlacement, EphemeralPolicy, EphemeralQueue,
-        EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
-        InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
-        Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, SecretResource,
+        ControlSetReport, DatabaseResource, DatabaseStatusPhase, EphemeralPlacement,
+        EphemeralPolicy, EphemeralQueue, EphemeralRequest, GrantCandidate, HostnameStatus, Id,
+        IngressStatus, Installation, InstallationDiagnostics, JoinMaterial, JoinToken, Node,
+        NodeDefaults, NodeUsage, Organisation, OrganisationListItem, OrganisationMember,
+        PermanentReplicaState, PermanentState, PlacementExplanation, Project, ProjectKey,
+        ProjectMember, ProjectRoleChange, RemotePlacementStep, RouteResource, SecretResource,
         ServiceMetrics, ServiceResource, SetupAudit, ShownApps, VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
     ListGrantCandidatesOptions, ListOptions,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EntityId, Global, Subscription, Task, WeakEntity,
+};
 use serde_json::Value;
 
-use super::{expired, Session};
+use super::{
+    displayed, expired,
+    followers::{self, Filter, Scope},
+    shared_reads::{self, Asked, ReadClient, Reader, SharedReads},
+    Revision, Session,
+};
 use crate::{
     bridge,
     model::{
         databases::{ServiceName, UsedVolume},
         errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
+        ingress,
         live::LiveState,
+        services,
+        session::Session as SessionState,
         text::routes as route_words,
         usage::{self, Usage},
+        volumes as volume_model,
     },
 };
 
@@ -55,9 +68,16 @@ pub use settings::{change_setting, setting_changes, settings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
+type SharedRead<T> = Arc<dyn Fn(&ReadClient) -> Answer<T> + Send + Sync>;
 
 /// Wait between successful reads, or before the first retry.
 pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
+const SAFETY_INTERVAL: Duration = Duration::from_secs(60);
+const ENTRY_FRESHNESS: Duration = Duration::from_secs(5);
+const SUMMARY_INTERVAL: Duration = Duration::from_secs(30);
+const WATCH_INTERVAL: Duration = Duration::from_secs(2);
+const SERVICE_CONTEXT_INTERVAL: Duration = Duration::from_secs(5);
+const UNSETTLED_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Reconnect after transient errors, doubling the delay up to one minute.
 /// The SDK parses and bounds the server's Retry-After header.
@@ -82,12 +102,19 @@ impl Refresh {
                 self.server_wait = retry_after.is_some_and(|delay| !delay.is_zero());
                 Some(backoff.max(retry_after.unwrap_or_default()))
             }
-            Err(_) => None,
+            Err(_) => {
+                self.failures = 0;
+                None
+            }
         }
     }
 
     pub(super) fn can_reload(&self) -> bool {
         !self.server_wait
+    }
+
+    fn backing_off(&self) -> bool {
+        self.failures != 0
     }
 }
 
@@ -135,22 +162,83 @@ struct Sight {
     held: bool,
 }
 
+/// The last answer for this read, including an answer with nothing in it.
+/// Kept data is for display only. Writes still need a current answer and
+/// its revision.
+pub struct LastRead<'a, T> {
+    pub value: &'a T,
+    pub at: SystemTime,
+    pub failed: Option<&'a Wording>,
+}
+
+struct Received {
+    at: SystemTime,
+    sign_in: (Id, u64),
+    permissions: u64,
+}
+
+/// Periodic picture reads share two turns per refresh interval. A report, a
+/// retry, or a stale picture entering the viewport can read sooner.
+#[derive(Default)]
+pub(super) struct PicturePolls {
+    next: Option<Instant>,
+    waiting: VecDeque<EntityId>,
+}
+
+impl PicturePolls {
+    fn wait(&mut self, owner: EntityId, now: Instant, interval: Duration) -> Option<Duration> {
+        if !self.waiting.contains(&owner) {
+            self.waiting.push_back(owner);
+        }
+        let next = self.next.unwrap_or(now).max(now);
+        if self.waiting.front() == Some(&owner) && next == now {
+            self.waiting.pop_front();
+            self.next = Some(now + interval / 2);
+            None
+        } else {
+            Some(
+                next.saturating_duration_since(now)
+                    .max(Duration::from_secs(1)),
+            )
+        }
+    }
+
+    fn leave(&mut self, owner: EntityId) {
+        self.waiting.retain(|waiting| *waiting != owner);
+    }
+}
+
 /// One piece of data that a screen shows, and where its read stands.
 pub struct Live<T> {
+    owner: EntityId,
     session: Entity<Session>,
-    read: Read<T>,
+    read: SharedRead<T>,
+    shared: Option<SharedReads>,
+    reader: Reader,
     is_empty: fn(&T) -> bool,
     /// The words for a failed read.
     describe: fn(&Error) -> Wording,
     state: LiveState<T>,
+    received: Option<Received>,
+    kept: Option<T>,
+    connection_failure: Option<Wording>,
     name_of: Option<fn(&T) -> String>,
     name: Option<String>,
     /// The HTTP status of the last failed read, when known.
     failed_status: Option<u16>,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
     epoch: Option<u64>,
-    /// The pending read or the wait before the next one.
     reading: Option<Task<()>>,
+    timer: Option<Task<()>>,
+    started: Option<Asked>,
+    after: u64,
+    watch_interval: Duration,
+    /// The last successful answer, while waiting for the safety poll.
+    answered: Option<Instant>,
+    watch: Option<followers::Status>,
+    dirty: bool,
+    urgent: bool,
+    _visibility: Subscription,
     refresh: Refresh,
     /// Every installation of this version has it, so "not found" means that
     /// the installation is older.
@@ -160,6 +248,11 @@ pub struct Live<T> {
     suspected: Option<u64>,
     /// The wait after a read that succeeded.
     every: Duration,
+    unsettled: Option<fn(&T) -> bool>,
+    keep_lists: bool,
+    watch_totals: bool,
+    directory: bool,
+    picture_polls: Option<Rc<RefCell<PicturePolls>>>,
     once: bool,
     sight: Option<Sight>,
     _session: Subscription,
@@ -169,23 +262,73 @@ impl<T: Send + 'static> Live<T> {
     /// Reads with `read` whenever someone signs in. `is_empty` says when an
     /// answer has nothing to show.
     pub(super) fn new(read: Read<T>, is_empty: fn(&T) -> bool, cx: &mut Context<Self>) -> Self {
+        Self::start(Arc::new(move |client| read(client)), is_empty, false, cx)
+    }
+
+    pub(super) fn shared(
+        read: SharedRead<T>,
+        is_empty: fn(&T) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::start(read, is_empty, true, cx)
+    }
+
+    fn start(
+        read: SharedRead<T>,
+        is_empty: fn(&T) -> bool,
+        sharing: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let session = Session::global(cx);
+        let shared = sharing.then(|| session.read(cx).shared_reads.clone());
         let observing = cx.observe(&session, |this, _, cx| this.session_changed(cx));
+        let reader = cx.weak_entity();
+        let owner = reader.entity_id();
+        followers::register(
+            owner,
+            Rc::new(move |status, refresh, cx| {
+                let _ = reader.update(cx, |this, cx| this.watched(status, refresh, cx));
+            }),
+            cx,
+        );
         let mut this = Self {
+            owner,
             session,
             read,
+            shared,
+            reader: Reader::default(),
             is_empty,
             describe: errors::describe,
             state: LiveState::SignedOut,
+            received: None,
+            kept: None,
+            connection_failure: None,
             name_of: None,
             name: None,
             failed_status: None,
             epoch: None,
             reading: None,
+            timer: None,
+            started: None,
+            after: 0,
+            watch_interval: WATCH_INTERVAL,
+            answered: None,
+            watch: None,
+            dirty: false,
+            urgent: false,
+            _visibility: cx.on_release(move |live: &mut Self, cx| {
+                live.leave_picture_polls();
+                followers::release(owner, cx);
+            }),
             refresh: Refresh::default(),
             always_there: false,
             suspected: None,
             every: REFRESH_INTERVAL,
+            unsettled: None,
+            keep_lists: false,
+            watch_totals: false,
+            directory: false,
+            picture_polls: None,
             once: false,
             sight: None,
             _session: observing,
@@ -212,6 +355,22 @@ impl<T: Send + 'static> Live<T> {
         Self::new(read, is_empty, cx)
     }
 
+    fn resource<R: Send + 'static>(
+        call: impl Fn(&CanaveralClient) -> Call<R> + Send + Sync + 'static,
+        decode: fn(Value) -> Option<T>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let read: SharedRead<T> = Arc::new(move |client| {
+            let call = call(client);
+            let client = client.clone();
+            Box::pin(async move {
+                let response = client.get(call).await?;
+                decode(response.data).ok_or_else(|| invalid(response.status))
+            })
+        });
+        Self::shared(read, |_| false, cx)
+    }
+
     /// Words a failed read with `describe`, where a refusal has more to say
     /// here than on every screen.
     fn described(mut self, describe: fn(&Error) -> Wording) -> Self {
@@ -224,10 +383,211 @@ impl<T: Send + 'static> Live<T> {
         self
     }
 
+    pub(super) fn watching(self, filter: followers::Filter, cx: &mut Context<Self>) -> Self {
+        followers::watch(self.owner, filter, cx);
+        self
+    }
+
+    pub(super) fn watch_interval(mut self, interval: Duration) -> Self {
+        self.watch_interval = interval;
+        self
+    }
+
+    fn watched(
+        &mut self,
+        status: followers::Status,
+        reason: Option<followers::Reason>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.watch.is_none() && !status.visible {
+            return;
+        }
+        let previous = self.watch.replace(status);
+        let changed = previous != Some(status);
+        let now = cx.background_executor().now();
+        if let Some(reason) = reason {
+            self.dirty = true;
+            self.urgent |= matches!(reason, followers::Reason::Relist);
+            self.refresh = Refresh::default();
+        }
+        if !status.visible {
+            self.leave_picture_polls();
+            let can_reload = self.refresh.can_reload();
+            if can_reload {
+                self.timer = None;
+            }
+            self.dirty |= self.reading.take().is_some();
+            if self.keep_lists {
+                self.reader.keep_lists();
+            }
+            if let Some(sight) = &mut self.sight {
+                sight.seen = false;
+                sight.held = false;
+            }
+            return;
+        }
+        if self.reading.is_some() {
+            return;
+        }
+        let age = self.answered.map(|at| now.saturating_duration_since(at));
+        let interval = self.cadence();
+        let failed = matches!(self.state, LiveState::Failed(_));
+        let reopened = previous.map_or(age.is_some(), |watch| !watch.visible);
+        if reopened && failed {
+            self.refresh = Refresh::default();
+            self.read(true, cx);
+            return;
+        }
+        if !self.refresh.can_reload() {
+            return;
+        }
+        if reopened && self.due_after_absence(age, interval) {
+            if let Some(sight) = &mut self.sight {
+                if !sight.seen {
+                    sight.held = true;
+                    return;
+                }
+            }
+            self.refresh(cx);
+        } else if self.dirty {
+            self.after_event(cx);
+        } else if changed && self.polls() {
+            if let Some(age) = age {
+                self.wait(interval.saturating_sub(age), true, cx);
+            }
+        } else if changed && !self.refresh.backing_off() {
+            self.timer = None;
+        }
+    }
+
+    fn cadence(&self) -> Duration {
+        let overview = self.watch.is_some_and(|watch| watch.overview_only);
+        if self
+            .unsettled
+            .is_some_and(|pending| self.state.loaded().is_some_and(pending))
+        {
+            UNSETTLED_INTERVAL
+        } else if self
+            .watch
+            .is_some_and(|watch| watch.live || overview && watch.surface_live && !self.watch_totals)
+            && self.every == REFRESH_INTERVAL
+        {
+            SAFETY_INTERVAL
+        } else if overview && self.every == REFRESH_INTERVAL {
+            SUMMARY_INTERVAL
+        } else {
+            self.every
+        }
+    }
+
+    fn due_after_absence(&self, age: Option<Duration>, interval: Duration) -> bool {
+        let interval = self.entry_interval(interval);
+        self.dirty
+            || self.reader.is_due()
+            || !self.once && age.map_or_else(|| self.refresh.backing_off(), |age| age >= interval)
+    }
+
+    fn entry_interval(&self, interval: Duration) -> Duration {
+        if self.shared.is_some() && self.watch.is_none_or(|watch| !watch.live) {
+            interval.min(ENTRY_FRESHNESS)
+        } else {
+            interval
+        }
+    }
+
+    fn polls(&self) -> bool {
+        !self.once && (!self.directory || self.watch.is_some_and(|watch| watch.live))
+    }
+
+    fn after_event(&mut self, cx: &mut Context<Self>) {
+        if self.reading.is_some() {
+            return;
+        }
+        if let Some(sight) = &mut self.sight {
+            if !sight.seen {
+                sight.held = true;
+                return;
+            }
+        }
+        let now = cx.background_executor().now();
+        let until = self
+            .started
+            .filter(|_| !self.urgent)
+            .map_or(now, |at| at.clock + self.watch_interval);
+        if now >= until {
+            self.read_with(false, true, cx);
+        } else {
+            self.wait(until - now, false, cx);
+        }
+    }
+
+    fn wait(&mut self, delay: Duration, periodic: bool, cx: &mut Context<Self>) {
+        self.timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.timer = None;
+                if !this.watch.is_some_and(|watch| watch.visible) {
+                    if !this.refresh.can_reload() {
+                        this.refresh.server_wait = false;
+                    }
+                    this.dirty |= this.refresh.backing_off();
+                } else if this.dirty && this.refresh.can_reload() {
+                    this.after_event(cx);
+                } else if let Some(wait) = periodic.then(|| this.wait_for_picture(cx)).flatten() {
+                    this.wait(wait, true, cx);
+                } else {
+                    match &mut this.sight {
+                        Some(sight) if !sight.seen => sight.held = true,
+                        _ => this.read(false, cx),
+                    }
+                }
+            });
+        }));
+    }
+
     /// Reads this often, where that brings something new.
     fn every(mut self, every: Duration) -> Self {
         self.every = every;
         self
+    }
+
+    /// Polls sooner while the API says a change is still under way.
+    pub(super) fn while_unsettled(mut self, unsettled: fn(&T) -> bool) -> Self {
+        self.unsettled = Some(unsettled);
+        self
+    }
+
+    /// Lets another screen use recent list answers after leaving the overview.
+    pub(super) fn keep_lists(mut self) -> Self {
+        self.keep_lists = true;
+        self
+    }
+
+    pub(crate) fn release_reads(&mut self) {
+        self.reader = Reader::default();
+    }
+
+    pub(super) fn watch_totals(mut self) -> Self {
+        self.watch_totals = true;
+        self
+    }
+
+    pub(super) fn share_picture_polls(&mut self, polls: Rc<RefCell<PicturePolls>>) {
+        self.picture_polls = Some(polls);
+    }
+
+    fn wait_for_picture(&self, cx: &App) -> Option<Duration> {
+        self.picture_polls.as_ref()?.borrow_mut().wait(
+            self.owner,
+            cx.background_executor().now(),
+            self.cadence(),
+        )
+    }
+
+    fn leave_picture_polls(&self) {
+        if let Some(polls) = &self.picture_polls {
+            polls.borrow_mut().leave(self.owner);
+        }
     }
 
     /// Refreshes only while a screen draws the data, for a read that costs many
@@ -238,19 +598,113 @@ impl<T: Send + 'static> Live<T> {
         self
     }
 
-    /// Says that the data is on screen now, and does a read that was held back.
-    /// The answer from before is gone then: it may be hours old.
+    /// Marks the data visible and resumes any read held until the screen opens.
     pub fn seen(&mut self, cx: &mut Context<Self>) {
+        self.displayed();
         if let Some(sight) = &mut self.sight {
             sight.seen = true;
             if std::mem::take(&mut sight.held) {
-                self.read(true, cx);
+                if self.dirty {
+                    self.after_event(cx);
+                } else {
+                    self.read(false, cx);
+                }
             }
         }
     }
 
     pub fn state(&self) -> &LiveState<T> {
+        self.displayed();
         &self.state
+    }
+
+    /// What was last read for this entity, even during a transient failure.
+    /// Use the value only for display. A write still needs a current revision.
+    pub fn last_read(&self) -> Option<LastRead<'_, T>> {
+        self.displayed();
+        let received = self.received.as_ref()?;
+        let value = self.state.loaded().or(self.kept.as_ref())?;
+        let failed = match &self.state {
+            LiveState::Failed(wording) => Some(wording),
+            _ => self.connection_failure.as_ref(),
+        };
+        Some(LastRead {
+            value,
+            at: received.at,
+            failed,
+        })
+    }
+
+    pub(crate) fn is_reading(&self) -> bool {
+        self.reading.is_some() || self.state.is_loading()
+    }
+
+    pub(crate) fn stale_without_watch(&self, age: Duration, cx: &App) -> bool {
+        self.watch.is_none_or(|watch| !watch.live)
+            && !self.is_reading()
+            && self.answered.is_some_and(|at| {
+                cx.background_executor().now().saturating_duration_since(at) >= age
+            })
+    }
+
+    pub(crate) fn refresh_search(
+        &mut self,
+        age: Duration,
+        reopening: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if reopening && matches!(self.state, LiveState::Failed(_)) {
+            self.refresh = Refresh::default();
+            self.read(true, cx);
+        } else if (self.stale_without_watch(age, cx) || reopening && self.reader.is_due())
+            && self.refresh.can_reload()
+        {
+            self.read(!reopening, cx);
+        }
+    }
+
+    fn keep_answer(&mut self, next: LiveState<T>) {
+        if let LiveState::Loaded(value) = std::mem::replace(&mut self.state, next) {
+            self.kept = self.received.is_some().then_some(value);
+        }
+    }
+
+    fn forget_answer(&mut self) {
+        self.received = None;
+        self.kept = None;
+        self.connection_failure = None;
+    }
+
+    fn record_answer(&mut self, answer: Result<T, Error>, received: Option<Received>) {
+        self.connection_failure = None;
+        match answer {
+            Ok(value) => {
+                self.received = received;
+                self.kept = None;
+                self.name = self.name_of.map(|name| name(&value));
+                self.state = if (self.is_empty)(&value) {
+                    self.kept = self.received.is_some().then_some(value);
+                    LiveState::Empty
+                } else {
+                    LiveState::Loaded(value)
+                };
+            }
+            Err(error) => {
+                let failed = LiveState::Failed((self.describe)(&error));
+                if error.is_transient() {
+                    self.keep_answer(failed);
+                } else {
+                    self.name = None;
+                    self.forget_answer();
+                    self.state = failed;
+                }
+            }
+        }
+    }
+
+    /// Marks data drawn from a snapshot kept by an observer of this read.
+    pub(crate) fn displayed(&self) {
+        displayed::read(self.owner);
     }
 
     fn named(mut self, name_of: fn(&T) -> String) -> Self {
@@ -261,32 +715,56 @@ impl<T: Send + 'static> Live<T> {
     /// The detail page's last confirmed name, including during a reload of
     /// the same resource in the same session.
     pub fn detail_name(&self, cx: &App) -> Option<&str> {
+        self.displayed();
         (self.epoch == self.session.read(cx).epoch())
             .then_some(self.name.as_deref())
             .flatten()
     }
 
     pub(crate) fn for_current_session(&self, cx: &App) -> bool {
+        self.displayed();
         self.epoch.is_some() && self.epoch == self.session.read(cx).epoch()
+    }
+
+    pub(crate) fn last_authorized_read(&self, cx: &App) -> Option<LastRead<'_, T>> {
+        let session = self.session.read(cx);
+        let received = self.received.as_ref()?;
+        (Some(received.sign_in) == session.confirmed_sign_in()
+            && received.permissions == session.read_permissions_version)
+            .then(|| self.last_read())
+            .flatten()
     }
 
     /// Whether the last answer was that this person may not read it, or that it
     /// does not exist. What was read before is then no longer theirs to see. A
     /// read that failed in another way says nothing about that.
     pub fn refused(&self) -> bool {
+        self.displayed();
         matches!(self.failed_status, Some(403 | 404))
     }
 
     pub(crate) fn forbidden(&self) -> bool {
+        self.displayed();
         self.failed_status == Some(403)
     }
 
     /// Reads again, for Try again or after a change. Nothing happens while
     /// nobody is signed in.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.mark_due();
         if self.refresh.can_reload() {
             self.read(true, cx);
         }
+    }
+
+    fn recheck(&mut self, cx: &mut Context<Self>) {
+        self.mark_due();
+        self.refresh(cx);
+    }
+
+    fn mark_due(&mut self) {
+        self.after = shared_reads::mark();
+        self.reader.invalidate(self.after);
     }
 
     /// Reads again after a change, and keeps what is on screen until the answer.
@@ -298,8 +776,34 @@ impl<T: Send + 'static> Live<T> {
 
     fn session_changed(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let (epoch, changes) = (session.epoch(), session.changes());
-        if epoch == self.epoch {
+        let sign_in = session.confirmed_sign_in();
+        let epoch = if self.shared.is_some() && sign_in.is_none() {
+            None
+        } else {
+            session.epoch()
+        };
+        let changes = session.changes();
+        let access = session.shared_reads.clone();
+        let showing = self.received.as_ref().is_some_and(|last| {
+            Some(last.sign_in) == sign_in && last.permissions == session.read_permissions_version
+        });
+        let failure = match session.state() {
+            SessionState::ConnectionLost(wording) if showing => Some(wording.clone()),
+            _ => None,
+        };
+        if !showing && self.received.is_some() {
+            self.forget_answer();
+            cx.notify();
+        }
+        if self.connection_failure != failure {
+            self.connection_failure = failure;
+            cx.notify();
+        }
+        let access_changed = self
+            .shared
+            .as_ref()
+            .is_some_and(|shared| !shared.same_session(&access));
+        if epoch == self.epoch && !access_changed {
             if self.suspected.is_some_and(|before| before != changes) {
                 self.suspected = None;
                 self.reload(cx);
@@ -307,43 +811,128 @@ impl<T: Send + 'static> Live<T> {
             return;
         }
         self.epoch = epoch;
+        self.leave_picture_polls();
+        if self.shared.is_some() {
+            self.shared = Some(access);
+            self.reader = Reader::default();
+        }
         self.name = None;
         self.failed_status = None;
         self.refresh = Refresh::default();
+        self.started = None;
+        self.answered = None;
+        self.after = 0;
+        self.dirty = false;
+        self.urgent = false;
+        self.timer = None;
+        self.reading = None;
         if epoch.is_some() {
-            self.read(true, cx);
+            if self.watch.is_some_and(|watch| !watch.visible) {
+                self.dirty = true;
+                self.keep_answer(LiveState::Loading);
+                cx.notify();
+            } else {
+                self.read(true, cx);
+            }
         } else {
-            self.reading = None;
-            self.state = LiveState::SignedOut;
+            self.keep_answer(LiveState::SignedOut);
             cx.notify();
         }
     }
 
     fn read(&mut self, foreground: bool, cx: &mut Context<Self>) {
+        self.read_with(foreground, false, cx);
+    }
+
+    fn read_with(&mut self, foreground: bool, unchanged: bool, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         let Some(epoch) = session.epoch().filter(|epoch| Some(*epoch) == self.epoch) else {
             return;
         };
-        let client = session.client.as_ref().expect("a signed-in client");
-        let answer = bridge::run(cx, (self.read)(client));
+        if self.shared.as_ref().is_some_and(|shared| {
+            session.confirmed_sign_in().is_none() || !shared.same_session(&session.shared_reads)
+        }) {
+            return;
+        }
+        if self.watch.is_some_and(|watch| !watch.visible) {
+            self.dirty = true;
+            if foreground {
+                // Reopening may explicitly check access before the next frame.
+                self.keep_answer(LiveState::Loading);
+                cx.notify();
+            }
+            return;
+        }
+        if self.shared.is_some() && self.reading.is_some() {
+            self.dirty = true;
+            self.urgent |= foreground;
+            return;
+        }
+        self.leave_picture_polls();
+        self.reader = self.reader.round();
+        let now = cx.background_executor().now();
+        let sign_in = session.confirmed_sign_in();
+        let permissions = session.read_permissions_version;
+        let started = Asked::now(now);
+        let clock = cx.background_executor().clone();
+        let timers = clock.clone();
+        let client = ReadClient::new(
+            session.client.clone().expect("a signed-in client"),
+            session.shared_reads.clone(),
+            self.reader.clone(),
+            move || clock.now(),
+        )
+        .after(self.after)
+        .reuse_unchanged(unchanged, unchanged && !self.urgent)
+        .pause_with(move |delay| Box::pin(timers.timer(delay)));
+        let shared = self.shared.clone();
+        let answer = bridge::run(cx, (self.read)(&client));
+        self.started = Some(started);
+        self.timer = None;
+        self.dirty = false;
+        self.urgent = false;
         if let Some(sight) = &mut self.sight {
             sight.held = false;
         }
         if foreground {
-            self.state = LiveState::Loading;
+            self.keep_answer(LiveState::Loading);
             cx.notify();
         }
-        // Replaces, and so aborts, a read that is still on its way.
+        // A shared read finishes before its follow-up can start.
         self.reading = Some(cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            let delay = this.update(cx, |this, cx| {
-                if this.session.read(cx).epoch() != Some(epoch) {
-                    return None;
+            let asked = client.asked().unwrap_or(started);
+            let _ = this.update(cx, |this, cx| {
+                let session = this.session.read(cx);
+                if session.epoch() != Some(epoch)
+                    || shared.as_ref().is_some_and(|shared| {
+                        session.confirmed_sign_in().is_none()
+                            || !shared.same_session(&session.shared_reads)
+                    })
+                {
+                    return;
+                }
+                this.reading = None;
+                this.reader.finish();
+                if this.watch_totals {
+                    let projects = this.reader.projects();
+                    let owner = this.owner;
+                    cx.defer(move |cx| followers::watch_totals(owner, projects, cx));
+                }
+                if client.outdated() {
+                    this.dirty = true;
+                    this.after_event(cx);
+                    return;
+                }
+                if asked.order > this.after {
+                    this.after = 0;
                 }
                 if let Some(error) = answer.as_ref().err().filter(|error| expired(error)) {
+                    this.forget_answer();
+                    cx.notify();
                     this.session
                         .update(cx, |session, cx| session.report(error, cx));
-                    return None;
+                    return;
                 }
                 let listed = this.always_there;
                 this.suspected = answer.as_ref().err().and_then(|error| {
@@ -351,35 +940,66 @@ impl<T: Send + 'static> Live<T> {
                         .update(cx, |session, cx| session.suspect(error, listed, cx))
                 });
                 let delay = (!this.once).then(|| this.refresh.next(&answer)).flatten();
+                if this.shared.is_some() {
+                    this.dirty = this.reader.is_due();
+                }
                 if let Some(sight) = &mut this.sight {
                     sight.seen = false;
                 }
-                let status = answer.as_ref().err().and_then(Error::status);
-                this.failed_status = status;
-                let delay = delay.map(|delay| if answer.is_ok() { this.every } else { delay });
-                match &answer {
-                    Ok(value) => this.name = this.name_of.map(|name| name(value)),
-                    Err(error)
-                        if !error.is_transient() || matches!(status, Some(401 | 403 | 404)) =>
-                    {
-                        this.name = None
-                    }
-                    Err(_) => {}
+                this.failed_status = answer.as_ref().err().and_then(Error::status);
+                let succeeded = answer.is_ok();
+                this.answered = succeeded.then_some(asked.clock);
+                let session = this.session.read(cx);
+                let received = sign_in
+                    .filter(|_| {
+                        succeeded
+                            && sign_in == session.confirmed_sign_in()
+                            && permissions == session.read_permissions_version
+                    })
+                    .map(|sign_in| Received {
+                        at: asked.at,
+                        sign_in,
+                        permissions,
+                    });
+                this.record_answer(answer, received);
+                cx.defer(followers::checkpoint);
+                let age = cx
+                    .background_executor()
+                    .now()
+                    .saturating_duration_since(asked.clock);
+                let reused = asked.order < started.order;
+                if reused && this.dirty && !unchanged {
+                    this.urgent = true;
                 }
-                this.state = LiveState::answered(
-                    answer.map_err(|error| (this.describe)(&error)),
-                    this.is_empty,
-                );
+                let delay = delay.and_then(|delay| {
+                    if succeeded {
+                        this.polls().then(|| {
+                            let interval = this.cadence();
+                            if reused {
+                                interval.saturating_sub(age)
+                            } else {
+                                interval
+                            }
+                        })
+                    } else {
+                        Some(delay)
+                    }
+                });
                 cx.notify();
-                delay
-            });
-            let Ok(Some(delay)) = delay else {
-                return;
-            };
-            cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |this, cx| match &mut this.sight {
-                Some(sight) if !sight.seen => sight.held = true,
-                _ => this.read(false, cx),
+                if this.watch.is_some_and(|watch| !watch.visible) && this.refresh.can_reload() {
+                    return;
+                }
+                if this.dirty && this.refresh.can_reload() {
+                    this.after_event(cx);
+                } else if succeeded
+                    && reused
+                    && this.watch.is_some_and(|watch| watch.visible)
+                    && age >= this.entry_interval(this.cadence())
+                {
+                    this.wait(Duration::ZERO, false, cx);
+                } else if let Some(delay) = delay {
+                    this.wait(delay, succeeded, cx);
+                }
             });
         }));
     }
@@ -416,6 +1036,29 @@ fn pages<T: Send + 'static, R: 'static>(
     Live::new(read, Vec::is_empty, cx).always_there()
 }
 
+fn shared_pages<T: Send + 'static, R: 'static>(
+    page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
+    decode: fn(Value) -> Option<T>,
+    cx: &mut Context<Live<Vec<T>>>,
+) -> Live<Vec<T>> {
+    let page = Arc::new(page);
+    let read: SharedRead<Vec<T>> = Arc::new(move |client| {
+        let client = client.clone();
+        let page = page.clone();
+        Box::pin(async move {
+            let collected = client
+                .list(move |client, options| page(client, options))
+                .await?;
+            collected
+                .items
+                .into_iter()
+                .map(|item| decode(item).ok_or_else(|| invalid(200)))
+                .collect()
+        })
+    });
+    Live::shared(read, Vec::is_empty, cx).always_there()
+}
+
 /// The organisations that the account can see, shared by every screen that
 /// lists them, so a change reloads them once.
 struct Organisations(Entity<Live<Vec<OrganisationListItem>>>);
@@ -429,14 +1072,17 @@ pub fn organisations(cx: &mut App) -> Entity<Live<Vec<OrganisationListItem>>> {
         return live.clone();
     }
     let live = cx.new(|cx| {
-        pages(
-            |client, cursor| {
-                client.list_organisations(ListOptions {
-                    cursor,
-                    limit: None,
-                })
-            },
+        shared_pages(
+            CanaveralClient::list_organisations,
             |item| serde_json::from_value::<OrganisationListItem>(item).ok(),
+            cx,
+        )
+        .watching(
+            Filter {
+                scope: Scope::Installation,
+                kinds: &["organisation"],
+                id: None,
+            },
             cx,
         )
     });
@@ -451,6 +1097,12 @@ pub(super) fn reload_organisations(cx: &mut App) {
     }
 }
 
+pub(super) fn invalidate_organisations(cx: &mut App) {
+    if let Some(Organisations(live)) = cx.try_global::<Organisations>() {
+        live.clone().update(cx, |live, _| live.mark_due());
+    }
+}
+
 /// The installation: `getInstallation`.
 pub fn installation(cx: &mut App) -> Entity<Live<Installation>> {
     cx.new(|cx| {
@@ -461,6 +1113,14 @@ pub fn installation(cx: &mut App) -> Entity<Live<Installation>> {
             cx,
         )
         .always_there()
+        .watching(
+            Filter {
+                scope: Scope::Installation,
+                kinds: &["installation"],
+                id: None,
+            },
+            cx,
+        )
     })
 }
 
@@ -488,6 +1148,14 @@ pub fn organisation(id: Id, cx: &mut App) -> Entity<Live<Organisation>> {
             cx,
         )
         .named(|organisation| organisation.name.clone())
+        .watching(
+            Filter {
+                scope: Scope::Organisation(id),
+                kinds: &["organisation"],
+                id: Some(id),
+            },
+            cx,
+        )
     })
 }
 
@@ -504,14 +1172,17 @@ pub fn nodes(cx: &mut App) -> Entity<Live<Vec<Node>>> {
         return live.clone();
     }
     let live = cx.new(|cx| {
-        pages(
-            |client, cursor| {
-                client.list_nodes(ListOptions {
-                    cursor,
-                    limit: None,
-                })
-            },
+        shared_pages(
+            CanaveralClient::list_nodes,
             |item| serde_json::from_value::<Node>(item).ok(),
+            cx,
+        )
+        .watching(
+            Filter {
+                scope: Scope::Installation,
+                kinds: &["node"],
+                id: None,
+            },
             cx,
         )
     });
@@ -533,6 +1204,14 @@ pub fn node(id: Id, cx: &mut App) -> Entity<Live<Node>> {
             move |client| client.get_node(id),
             |value| serde_json::from_value::<Node>(value).ok(),
             |_| false,
+            cx,
+        )
+        .watching(
+            Filter {
+                scope: Scope::Installation,
+                kinds: &["node"],
+                id: Some(id),
+            },
             cx,
         )
     })
@@ -745,6 +1424,17 @@ fn list<T: Decode + Send + 'static, R: 'static>(
     page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
     cx: &mut App,
 ) -> Entity<Live<Vec<T>>> {
+    listed(page, None, cx)
+}
+
+fn listed<T: Decode + Send + 'static, R: 'static>(
+    page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
+    watch: Option<Filter>,
+    cx: &mut App,
+) -> Entity<Live<Vec<T>>> {
+    if let Some(watch) = watch {
+        return cx.new(|cx| shared_pages(page, decode::<T>, cx).watching(watch, cx));
+    }
     cx.new(|cx| {
         pages(
             move |client, cursor| {
@@ -774,6 +1464,8 @@ impl Default for FindReads {
 impl FindReads {
     pub fn list<T: Decode + Send + 'static, R: 'static>(
         &self,
+        scope: Option<Scope>,
+        kinds: &'static [&'static str],
         page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
         cx: &mut App,
     ) -> Entity<Live<Vec<T>>> {
@@ -783,16 +1475,9 @@ impl FindReads {
                 let client = client.clone();
                 let page = page.clone();
                 Box::pin(async move {
-                    let collected = collect_pages(move |cursor| {
-                        page(
-                            &client,
-                            ListOptions {
-                                cursor,
-                                limit: None,
-                            },
-                        )
-                    })
-                    .await?;
+                    let collected = client
+                        .list(move |client, options| page(client, options))
+                        .await?;
                     collected
                         .items
                         .into_iter()
@@ -800,6 +1485,11 @@ impl FindReads {
                         .collect()
                 })
             },
+            scope.map(|scope| Filter {
+                scope,
+                kinds,
+                id: None,
+            }),
             cx,
         )
     }
@@ -813,8 +1503,9 @@ impl FindReads {
         self.read(
             move |client| {
                 let call = client.list_shown_apps(organisation, project);
+                let client = client.clone();
                 Box::pin(async move {
-                    match call.await {
+                    match client.get(call).await {
                         Ok(answer) => serde_json::from_value::<ShownApps>(answer.data)
                             .map(|apps| vec![apps])
                             .map_err(|_| invalid(200)),
@@ -830,18 +1521,20 @@ impl FindReads {
                     }
                 })
             },
+            None,
             cx,
         )
     }
 
     fn read<T: Send + 'static>(
         &self,
-        read: impl Fn(&CanaveralClient) -> Answer<Vec<T>> + Send + Sync + 'static,
+        read: impl Fn(&ReadClient) -> Answer<Vec<T>> + Send + Sync + 'static,
+        watch: Option<Filter>,
         cx: &mut App,
     ) -> Entity<Live<Vec<T>>> {
         let permits = self.0.clone();
         let read = Arc::new(read);
-        let limited: Read<Vec<T>> = Arc::new(move |client| {
+        let limited: SharedRead<Vec<T>> = Arc::new(move |client| {
             let client = client.clone();
             let permits = permits.clone();
             let read = read.clone();
@@ -854,14 +1547,19 @@ impl FindReads {
             })
         });
         cx.new(|cx| {
-            let mut live = Live::new(limited, Vec::is_empty, cx);
-            live.once = true;
-            live
+            let mut live = Live::shared(limited, Vec::is_empty, cx);
+            live.directory = true;
+            match watch {
+                Some(filter) => live.watching(filter, cx),
+                None => live,
+            }
         })
     }
 
     pub fn projects(&self, organisation: Id, cx: &mut App) -> Entity<Live<Vec<Project>>> {
         self.list(
+            Some(Scope::Organisation(organisation)),
+            &["project", "project_member"],
             move |client, page| client.list_projects(organisation, page),
             cx,
         )
@@ -879,9 +1577,16 @@ fn one<T: Decode + Send + 'static, R: Send + 'static>(
 fn named_one<T: Decode + Send + 'static, R: Send + 'static>(
     call: impl Fn(&CanaveralClient) -> Call<R> + Send + Sync + 'static,
     name: fn(&T) -> String,
+    watch: Filter,
+    unsettled: fn(&T) -> bool,
     cx: &mut App,
 ) -> Entity<Live<T>> {
-    cx.new(|cx| Live::call(call, decode::<T>, |_| false, cx).named(name))
+    cx.new(|cx| {
+        Live::resource(call, decode::<T>, cx)
+            .named(name)
+            .watching(watch, cx)
+            .while_unsettled(unsettled)
+    })
 }
 
 /// The members of an organisation: `listOrganisationMembers`, every page.
@@ -927,10 +1632,21 @@ pub fn projects(organisation: Id, cx: &mut App) -> Entity<Live<Vec<Project>>> {
             return live.clone();
         }
     }
-    let live = list(
-        move |client, page| client.list_projects(organisation, page),
-        cx,
-    );
+    let live = cx.new(|cx| {
+        shared_pages(
+            move |client, page| client.list_projects(organisation, page),
+            decode,
+            cx,
+        )
+        .watching(
+            Filter {
+                scope: Scope::Organisation(organisation),
+                kinds: &["project", "project_member"],
+                id: None,
+            },
+            cx,
+        )
+    });
     cx.set_global(Projects(organisation, live.clone()));
     live
 }
@@ -946,11 +1662,19 @@ pub fn reload_projects(organisation: Id, cx: &mut App) {
 
 /// One project: `getProject`.
 pub fn project(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Project>> {
-    named_one(
-        move |client| client.get_project(organisation, project),
-        |project: &Project| project.name.clone(),
-        cx,
-    )
+    cx.new(|cx| {
+        Live::call(
+            move |client| client.get_project(organisation, project),
+            decode,
+            |_| false,
+            cx,
+        )
+        .named(|project: &Project| project.name.clone())
+        .watching(
+            Filter::project((organisation, project), &["project"], Some(project)),
+            cx,
+        )
+    })
 }
 
 /// Who has access to a project: `listProjectMembers`, every page.
@@ -959,8 +1683,13 @@ pub fn project_members(
     project: Id,
     cx: &mut App,
 ) -> Entity<Live<Vec<ProjectMember>>> {
-    list(
+    listed(
         move |client, page| client.list_project_members(organisation, project, page),
+        Some(Filter::project(
+            (organisation, project),
+            &["project_member"],
+            None,
+        )),
         cx,
     )
 }
@@ -1001,8 +1730,13 @@ pub fn grant_candidates(
 
 /// The keys of a project: `listProjectKeys`, every page.
 pub fn project_keys(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<ProjectKey>>> {
-    list(
+    listed(
         move |client, page| client.list_project_keys(organisation, project, page),
+        Some(Filter::project(
+            (organisation, project),
+            &["project_key"],
+            None,
+        )),
         cx,
     )
 }
@@ -1028,6 +1762,7 @@ pub struct WithSpec<T> {
     pub resource: T,
     /// The resource's `spec`, every field kept.
     pub spec: Value,
+    pub(crate) revision: Revision,
 }
 
 macro_rules! with_spec {
@@ -1035,9 +1770,11 @@ macro_rules! with_spec {
         impl Decode for WithSpec<$type> {
             fn decode(value: Value) -> Option<Self> {
                 let spec = value.get("spec")?.clone();
+                let revision = Revision::from_read(&value)?;
                 Some(Self {
                     resource: serde_json::from_value(value).ok()?,
                     spec,
+                    revision,
                 })
             }
         }
@@ -1046,21 +1783,33 @@ macro_rules! with_spec {
 
 with_spec!(VmResource, RouteResource, ServiceResource);
 
-/// The list of `T` of the project that a screen shows last, shared by the
-/// list's screen and the screen of one item, so a change reloads it once.
-struct ProjectList<T>(Id, Id, Entity<Live<Vec<T>>>);
+type ProjectListKey = (EntityId, Id, Id);
 
-impl<T: 'static> Global for ProjectList<T> {}
+struct ProjectLists<T>(HashMap<ProjectListKey, WeakEntity<Live<Vec<T>>>>);
 
-/// Every page of a list of `T` of a project, shared: the list of the project
-/// asked for last is kept, and another project replaces it.
+impl<T: 'static> Global for ProjectLists<T> {}
+
+/// Every page of a list of `T` of a project, shared while it is used.
 fn project_list<T: Decode + Send + 'static, R: 'static>(
     organisation: Id,
     project: Id,
     page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
+    watch: Filter,
+    unsettled: fn(&Vec<T>) -> bool,
     cx: &mut App,
 ) -> Entity<Live<Vec<T>>> {
-    shared_project_list(organisation, project, |cx| list(page, cx), cx)
+    shared_project_list(
+        organisation,
+        project,
+        |cx| {
+            cx.new(|cx| {
+                shared_pages(page, decode::<T>, cx)
+                    .watching(watch, cx)
+                    .while_unsettled(unsettled)
+            })
+        },
+        cx,
+    )
 }
 
 fn shared_project_list<T: 'static>(
@@ -1069,22 +1818,36 @@ fn shared_project_list<T: 'static>(
     create: impl FnOnce(&mut App) -> Entity<Live<Vec<T>>>,
     cx: &mut App,
 ) -> Entity<Live<Vec<T>>> {
-    if let Some(ProjectList(kept, kept_project, live)) = cx.try_global::<ProjectList<T>>() {
-        if (*kept, *kept_project) == (organisation, project) {
-            return live.clone();
-        }
+    if let Some(live) = known_project_list(organisation, project, cx) {
+        return live;
     }
     let live = create(cx);
-    cx.set_global(ProjectList(organisation, project, live.clone()));
+    if !cx.has_global::<ProjectLists<T>>() {
+        cx.set_global(ProjectLists::<T>(HashMap::new()));
+    }
+    let session = Session::global(cx).entity_id();
+    let lists = &mut cx.global_mut::<ProjectLists<T>>().0;
+    lists.retain(|_, live| live.upgrade().is_some());
+    lists.insert((session, organisation, project), live.downgrade());
     live
+}
+
+fn known_project_list<T: 'static>(
+    organisation: Id,
+    project: Id,
+    cx: &App,
+) -> Option<Entity<Live<Vec<T>>>> {
+    let session = Session::global(cx).entity_id();
+    cx.try_global::<ProjectLists<T>>()?
+        .0
+        .get(&(session, organisation, project))?
+        .upgrade()
 }
 
 /// Reads the shared list of `T` of a project again, if a screen has read it.
 fn reload_project_list<T: Send + 'static>(organisation: Id, project: Id, cx: &mut App) {
-    if let Some(ProjectList(kept, kept_project, live)) = cx.try_global::<ProjectList<T>>() {
-        if (*kept, *kept_project) == (organisation, project) {
-            live.clone().update(cx, |live, cx| live.reload(cx));
-        }
+    if let Some(live) = known_project_list::<T>(organisation, project, cx) {
+        live.update(cx, |live, cx| live.reload(cx));
     }
 }
 
@@ -1100,21 +1863,18 @@ pub fn service_resources(
         project,
         |cx| {
             cx.new(|cx| {
-                pages(
-                    move |client, cursor| {
-                        client.list_services(
-                            organisation,
-                            project,
-                            ListOptions {
-                                cursor,
-                                limit: None,
-                            },
-                        )
-                    },
+                shared_pages(
+                    move |client, page| client.list_services(organisation, project, page),
                     decode::<ServiceResource>,
                     cx,
                 )
                 .described(errors::describe_services)
+                .while_unsettled(|items| items.iter().any(services::unsettled))
+                .watch_interval(SERVICE_CONTEXT_INTERVAL)
+                .watching(
+                    Filter::project((organisation, project), &["service"], None),
+                    cx,
+                )
             })
         },
         cx,
@@ -1129,7 +1889,29 @@ pub fn service(
     cx: &mut App,
 ) -> Entity<Live<WithSpec<ServiceResource>>> {
     cx.new(|cx| {
-        Live::call(
+        Live::resource(
+            move |client| {
+                client.get_service(organisation, project, service, GetServiceOptions::default())
+            },
+            decode,
+            cx,
+        )
+        .described(errors::describe_services)
+        .named(|read: &WithSpec<ServiceResource>| read.resource.spec.name.clone())
+        .while_unsettled(|read| services::unsettled(&read.resource))
+        .watching(service_watch(organisation, project, service), cx)
+    })
+}
+
+/// Reads the service afresh when someone opens a dialog to choose an app target.
+pub(crate) fn service_for_app_tile(
+    organisation: Id,
+    project: Id,
+    service: Id,
+    cx: &mut App,
+) -> Entity<Live<WithSpec<ServiceResource>>> {
+    cx.new(|cx| {
+        let mut live = Live::call(
             move |client| {
                 client.get_service(organisation, project, service, GetServiceOptions::default())
             },
@@ -1137,9 +1919,14 @@ pub fn service(
             |_| false,
             cx,
         )
-        .described(errors::describe_services)
-        .named(|read: &WithSpec<ServiceResource>| read.resource.spec.name.clone())
+        .described(errors::describe_services);
+        live.once = true;
+        live
     })
+}
+
+fn service_watch(organisation: Id, project: Id, service: Id) -> Filter {
+    Filter::project((organisation, project), &["service"], Some(service))
 }
 
 /// The active deployment and the earlier settings still kept by the API.
@@ -1149,15 +1936,15 @@ pub fn service_versions(
 ) -> Entity<Live<canaveral_sdk::types::ServiceVersions>> {
     cx.new(|cx| {
         let (organisation, project, id) = place;
-        Live::call(
+        Live::resource(
             move |client| client.list_service_versions(organisation, project, id),
             |value| serde_json::from_value(value).ok(),
-            |_| false,
             cx,
         )
         .described(errors::describe_service_history)
-        .every(Duration::from_secs(60))
         .while_seen()
+        .watch_interval(SERVICE_CONTEXT_INTERVAL)
+        .watching(service_watch(organisation, project, id), cx)
     })
 }
 
@@ -1168,30 +1955,55 @@ pub fn service_usage(
     organisation: Id,
     project: Id,
     service: Id,
+    generation: u64,
     cx: &mut App,
 ) -> Entity<Live<Usage>> {
-    let known = Arc::new(Mutex::new(Usage::default()));
-    let read: Read<Usage> = Arc::new(move |client| {
+    let known = Arc::new(Mutex::new((None::<SharedReads>, Usage::default())));
+    let read: SharedRead<Usage> = Arc::new(move |client| {
         let known = known.clone();
-        let since = known.lock().unwrap_or_else(PoisonError::into_inner).since();
+        let client = client.clone();
+        let scope = client.scope().clone();
+        let since = {
+            let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+            let (scope_of_usage, used) = &mut *known;
+            if scope_of_usage
+                .as_ref()
+                .is_none_or(|previous| !previous.same_session(&scope))
+            {
+                *scope_of_usage = Some(scope.clone());
+                *used = Usage::default();
+            }
+            used.since()
+        };
         let options = GetServiceMetricsOptions {
             step: Some(usage::STEP),
             since,
         };
-        let call = client.get_service_metrics(organisation, project, service, options);
         Box::pin(async move {
-            let response = call.await?;
+            let response = client
+                .service_metrics((organisation, project, service), generation, options)
+                .await?;
             let answer = serde_json::from_value::<ServiceMetrics>(response.data)
                 .map_err(|_| invalid(response.status))?;
             let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
-            known.add(answer);
-            Ok(known.clone())
+            let (scope_of_usage, used) = &mut *known;
+            let mut discarded = Usage::default();
+            let used = if scope_of_usage
+                .as_ref()
+                .is_some_and(|current| current.same_session(&scope))
+            {
+                used
+            } else {
+                &mut discarded
+            };
+            used.add(answer);
+            Ok(used.clone())
         })
     });
     // A node measures once in each step.
     let every = Duration::from_secs(usage::STEP.into());
     cx.new(|cx| {
-        Live::new(read, |_| false, cx)
+        Live::shared(read, |_| false, cx)
             .described(errors::describe_service_use)
             .every(every)
             .while_seen()
@@ -1207,23 +2019,26 @@ pub fn service_last_exit(
     service: Id,
     cx: &mut App,
 ) -> Entity<Live<ServiceResource>> {
+    let read: SharedRead<ServiceResource> = Arc::new(move |client| {
+        let client = client.clone();
+        Box::pin(async move {
+            let call = client.get_service(
+                organisation,
+                project,
+                service,
+                GetServiceOptions {
+                    output: Some(GetServiceOutput::LastExit),
+                },
+            );
+            let response = client.last_exit(call).await?;
+            decode(response.data).ok_or_else(|| invalid(response.status))
+        })
+    });
     cx.new(|cx| {
-        Live::call(
-            move |client| {
-                client.get_service(
-                    organisation,
-                    project,
-                    service,
-                    GetServiceOptions {
-                        output: Some(GetServiceOutput::LastExit),
-                    },
-                )
-            },
-            decode,
-            |_| false,
-            cx,
-        )
-        .described(errors::describe_service_output)
+        Live::shared(read, |_| false, cx)
+            .described(errors::describe_service_output)
+            .watch_interval(SERVICE_CONTEXT_INTERVAL)
+            .watching(service_watch(organisation, project, service), cx)
     })
 }
 
@@ -1233,14 +2048,15 @@ pub fn vms(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VmRes
         organisation,
         project,
         move |client, page| client.list_vms(organisation, project, page),
+        Filter::project((organisation, project), &["vm"], None),
+        |items| items.iter().any(vm_unsettled),
         cx,
     )
 }
 
 /// The virtual machines of a project, if a screen has read them.
-pub fn known_vms(organisation: Id, project: Id, cx: &App) -> Option<&Live<Vec<VmResource>>> {
-    let ProjectList(kept, kept_project, live) = cx.try_global::<ProjectList<VmResource>>()?;
-    ((*kept, *kept_project) == (organisation, project)).then(|| live.read(cx))
+pub fn known_vms(organisation: Id, project: Id, cx: &App) -> Option<Entity<Live<Vec<VmResource>>>> {
+    known_project_list(organisation, project, cx)
 }
 
 /// One virtual machine: `getVm`.
@@ -1253,8 +2069,22 @@ pub fn vm(
     named_one(
         move |client| client.get_vm(organisation, project, vm),
         |read: &WithSpec<VmResource>| read.resource.spec.name.clone(),
+        Filter::project((organisation, project), &["vm"], Some(vm)),
+        |read| vm_unsettled(&read.resource),
         cx,
     )
+}
+
+fn vm_unsettled(vm: &VmResource) -> bool {
+    vm.state == PermanentState::Deleting
+        || vm
+            .replica_steps
+            .iter()
+            .flatten()
+            .any(|step| matches!(step.remote_placement, RemotePlacementStep::Pending(_)))
+        || vm.observed.iter().any(|report| {
+            report.generation == vm.generation && report.state == PermanentReplicaState::Starting
+        })
 }
 
 /// Reads the virtual machines of a project again.
@@ -1268,6 +2098,12 @@ pub fn routes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<Ro
         organisation,
         project,
         move |client, page| client.list_routes(organisation, project, page),
+        Filter::project((organisation, project), &["route"], None),
+        |items| {
+            items
+                .iter()
+                .any(|route| route.state == PermanentState::Deleting)
+        },
         cx,
     )
 }
@@ -1278,6 +2114,8 @@ pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<V
         organisation,
         project,
         move |client, page| client.list_volumes(organisation, project, page),
+        Filter::project((organisation, project), &["volume"], None),
+        |items| items.iter().any(volume_model::unsettled),
         cx,
     )
 }
@@ -1289,6 +2127,8 @@ pub fn secrets(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<S
         organisation,
         project,
         move |client, page| client.list_secrets(organisation, project, page),
+        Filter::project((organisation, project), &["secret"], None),
+        |_| false,
         cx,
     )
 }
@@ -1314,6 +2154,8 @@ pub fn route(
     named_one(
         move |client| client.get_route(organisation, project, route),
         |read: &WithSpec<RouteResource>| route_words::detail_title(&read.resource),
+        route_watch(organisation, project, route),
+        |read| read.resource.state == PermanentState::Deleting,
         cx,
     )
 }
@@ -1326,10 +2168,11 @@ pub fn hostname(
     route: Id,
     cx: &mut App,
 ) -> Entity<Live<Option<HostnameStatus>>> {
-    let read: Read<Option<HostnameStatus>> = Arc::new(move |client| {
+    let read: SharedRead<Option<HostnameStatus>> = Arc::new(move |client| {
         let call = client.get_hostname(organisation, project, route);
+        let client = client.clone();
         Box::pin(async move {
-            match call.await {
+            match client.get(call).await {
                 Ok(response) => {
                     let status = response.status;
                     serde_json::from_value(response.data)
@@ -1341,7 +2184,11 @@ pub fn hostname(
             }
         })
     });
-    cx.new(|cx| Live::new(read, Option::is_none, cx))
+    cx.new(|cx| {
+        Live::shared(read, Option::is_none, cx)
+            .while_unsettled(|status| status.as_ref().is_some_and(ingress::hostname_unsettled))
+            .watching(route_watch(organisation, project, route), cx)
+    })
 }
 
 /// The TCP publication of a route: `getIngressPublication`.
@@ -1351,10 +2198,19 @@ pub fn publication(
     route: Id,
     cx: &mut App,
 ) -> Entity<Live<IngressStatus>> {
-    one(
-        move |client| client.get_ingress_publication(organisation, project, route),
-        cx,
-    )
+    cx.new(|cx| {
+        Live::resource(
+            move |client| client.get_ingress_publication(organisation, project, route),
+            decode,
+            cx,
+        )
+        .while_unsettled(ingress::publication_unsettled)
+        .watching(route_watch(organisation, project, route), cx)
+    })
+}
+
+fn route_watch(organisation: Id, project: Id, route: Id) -> Filter {
+    Filter::project((organisation, project), &["route"], Some(route))
 }
 
 /// How many ephemeral requests wait in the installation, for an operator:
@@ -1378,6 +2234,8 @@ pub fn ephemeral_requests(
         organisation,
         project,
         move |client, page| client.list_ephemeral(organisation, project, page),
+        Filter::project((organisation, project), &["ephemeral"], None),
+        |_| false,
         cx,
     )
 }
@@ -1394,11 +2252,15 @@ pub fn ephemeral_request(
     request: Id,
     cx: &mut App,
 ) -> Entity<Live<EphemeralRequest>> {
-    named_one(
-        move |client| client.get_ephemeral(organisation, project, request),
-        |request: &EphemeralRequest| request.spec.image.clone(),
-        cx,
-    )
+    cx.new(|cx| {
+        Live::call(
+            move |client| client.get_ephemeral(organisation, project, request),
+            decode::<EphemeralRequest>,
+            |_| false,
+            cx,
+        )
+        .named(|request: &EphemeralRequest| request.spec.image.clone())
+    })
 }
 
 /// What holds an ephemeral request back, if anything: `explainEphemeral`.
@@ -1453,42 +2315,30 @@ pub fn organisation_ephemeral_ceiling(
 
 type DatabaseList = Live<Vec<DatabaseResource>>;
 
-/// Storage and the canvas can stay open on different projects.
-#[derive(Default)]
-struct DatabaseReads(HashMap<(Id, Id), WeakEntity<DatabaseList>>);
-
-impl Global for DatabaseReads {}
-
 /// The managed databases of a project: `listDatabases`, every page, shared.
 pub fn databases(organisation: Id, project: Id, cx: &mut App) -> Entity<DatabaseList> {
-    let place = (organisation, project);
-    if let Some(read) = cx
-        .default_global::<DatabaseReads>()
-        .0
-        .get(&place)
-        .and_then(WeakEntity::upgrade)
-    {
-        return read;
-    }
-    let read = list(
+    project_list(
+        organisation,
+        project,
         move |client, page| client.list_databases(organisation, project, page),
+        Filter::project((organisation, project), &["database"], None),
+        |items| {
+            items.iter().any(|database| {
+                database
+                    .status
+                    .as_ref()
+                    .is_some_and(|status| status.phase == DatabaseStatusPhase::Deleting)
+            })
+        },
         cx,
-    );
-    let reads = &mut cx.default_global::<DatabaseReads>().0;
-    reads.retain(|_, read| read.upgrade().is_some());
-    reads.insert(place, read.downgrade());
-    read
+    )
 }
 
 /// Reads the databases of a project again.
 pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
-    let read = cx
-        .default_global::<DatabaseReads>()
-        .0
-        .get(&(organisation, project))
-        .and_then(WeakEntity::upgrade);
+    let read = known_project_list::<DatabaseResource>(organisation, project, cx);
     if let Some(read) = read {
-        read.update(cx, |read, cx| read.refresh(cx));
+        read.update(cx, |read, cx| read.recheck(cx));
     }
 }
 
@@ -1500,20 +2350,14 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
         project,
         |cx| {
             cx.new(|cx| {
-                let read: Read<Vec<ServiceName>> = Arc::new(move |client| {
+                let read: SharedRead<Vec<ServiceName>> = Arc::new(move |client| {
                     let client = client.clone();
                     Box::pin(async move {
-                        let pages = collect_pages(move |cursor| {
-                            client.list_services(
-                                organisation,
-                                project,
-                                ListOptions {
-                                    cursor,
-                                    limit: None,
-                                },
-                            )
-                        })
-                        .await?;
+                        let pages = client
+                            .list(move |client, page| {
+                                client.list_services(organisation, project, page)
+                            })
+                            .await?;
                         let mut services = Vec::new();
                         for item in pages.items {
                             match item.get("state").and_then(Value::as_str) {
@@ -1530,7 +2374,10 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
                         Ok(services)
                     })
                 });
-                Live::new(read, Vec::is_empty, cx)
+                Live::shared(read, Vec::is_empty, cx).watching(
+                    Filter::project((organisation, project), &["service"], None),
+                    cx,
+                )
             })
         },
         cx,

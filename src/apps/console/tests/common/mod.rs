@@ -188,6 +188,7 @@ pub fn operations(fixture: &Fixture) -> Vec<String> {
         .api
         .requests()
         .into_iter()
+        .filter(|request| request.operation != "watchResources")
         .map(|request| request.operation)
         .collect()
 }
