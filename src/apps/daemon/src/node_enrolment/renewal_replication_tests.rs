@@ -28,6 +28,8 @@ mod container_voters;
 mod departing_signers;
 #[path = "renewal_replication_tests/learner_staging.rs"]
 mod learner_staging;
+#[path = "renewal_replication_tests/load.rs"]
+mod load;
 #[path = "renewal_replication_tests/promise.rs"]
 mod promise;
 #[path = "renewal_replication_tests/secrets_key.rs"]
@@ -682,6 +684,7 @@ impl LossVoters {
 
 enum VoterFixture {
     Renewal,
+    AutomaticLoad,
     /// Three voters that keep renewal disabled, so membership can change.
     Membership,
     VmMove {
@@ -725,6 +728,7 @@ async fn fixed_voters_with_clock(
 ) {
     let ids = match fixture {
         VoterFixture::Renewal
+        | VoterFixture::AutomaticLoad
         | VoterFixture::Membership
         | VoterFixture::Loss(_)
         | VoterFixture::LeaseAware(_) => 78..=80,
@@ -736,7 +740,10 @@ async fn fixed_voters_with_clock(
         let mut voter = TestVoter::new(id, directory().unwrap()).await;
         if matches!(
             fixture,
-            VoterFixture::Membership | VoterFixture::VmMove { .. } | VoterFixture::PromisePair(_)
+            VoterFixture::Membership
+                | VoterFixture::AutomaticLoad
+                | VoterFixture::VmMove { .. }
+                | VoterFixture::PromisePair(_)
         ) {
             // The first voter leads while the others join.
             voter.elections = Some(Arc::new(ElectionClock::new(!voters.is_empty())));
@@ -896,6 +903,7 @@ async fn fixed_voters_with_clock(
     for (index, (marker, voter)) in markers.into_iter().zip(&voters).enumerate() {
         let feature = match fixture {
             VoterFixture::Membership => OrdinaryRenewal::Disabled,
+            VoterFixture::AutomaticLoad => OrdinaryRenewal::Automatic,
             _ => OrdinaryRenewal::FixedEpoch,
         };
         let mut options = voter.options(&network, first, feature).await;
@@ -907,6 +915,21 @@ async fn fixed_voters_with_clock(
             }
             VoterFixture::LeaseAware(simulation) => {
                 options.gate = Arc::new(simulation.gate_with(index, OrdinaryRenewal::LeaseAware));
+            }
+            VoterFixture::AutomaticLoad => {
+                let elapsed = AtomicU64::new(1);
+                options.gate = Arc::new(
+                    ControlRenewalGate::new(
+                        feature,
+                        canaverald::control_renewal::AuthorityEpoch::BOOTSTRAP,
+                    )
+                    .with_simulated_clock(move || {
+                        Some(canaveral_store::replication::RenewalInstant {
+                            origin: Uuid::from_u128(880 + index as u128),
+                            elapsed_nanos: elapsed.fetch_add(1, Ordering::Relaxed),
+                        })
+                    }),
+                );
             }
             _ => {}
         }

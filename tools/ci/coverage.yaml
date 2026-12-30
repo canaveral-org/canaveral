@@ -389,6 +389,24 @@ coverage:
           - canaveral_store::database::writer_hold_tests::sqlite_writer_profiling_counts_commits_and_excludes_rollbacks
           - canaveral_store::replication::tests::loss_inventory::promises::restarted_voter_requires_a_seal_until_its_bound_hold_drains
   - capabilities:
+      - feature:concurrent-ordinary-renewal-readiness
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::load::sixty_four_concurrent_heartbeats_receive_grants_with_delayed_voters
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::load::two_hundred_running_executions_keep_their_leases_under_renewal_load
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::activation::tests::a_probe_only_shares_with_current_callers_until_its_first_reply
+          - canaveral_store::replication::tests::automatic_renewal::shared_readiness_is_refused_when_the_leader_changes_during_the_probe
+          - canaveral_store::replication::tests::automatic_renewal::concurrent_readiness_keeps_the_enabled_majority_with_one_voter_off
+  - capabilities:
+      - feature:renewal-repair-checks-a-contended-witness
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::automatic_renewal::a_contended_local_witness_is_checked_before_the_repair_syncs
+  - capabilities:
       - feature:ordinary-renewal-on-by-default
     checks:
       - job: core/foundation
