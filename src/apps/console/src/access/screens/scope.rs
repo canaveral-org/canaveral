@@ -48,6 +48,10 @@ impl ProjectChoice {
         choice
     }
 
+    pub(crate) fn existing(cx: &App) -> Option<&Entity<Self>> {
+        cx.try_global::<Shared>().map(|shared| &shared.0)
+    }
+
     fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let organisations = live::organisations(cx);

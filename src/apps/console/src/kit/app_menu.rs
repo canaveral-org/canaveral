@@ -3,10 +3,16 @@
 
 use gpui_kit::{
     base::actions::Cancel,
-    component::{menu::AppMenuBar, ActiveTheme as _, GlobalState, TitleBar},
-    div, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    Menu, ParentElement as _, Render, Styled as _, Subscription, Window,
+    component::{menu::AppMenuBar, ActiveTheme as _, GlobalState, TitleBar, TITLE_BAR_HEIGHT},
+    div, px, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    Menu, ParentElement as _, Pixels, Render, Styled as _, Subscription, TestSupportExt as _,
+    Window,
 };
+
+/// How high the bar is, in points of the usual text. In a low window it is
+/// little more than its words, so that the screen keeps the room.
+const HEIGHT: f32 = 34.;
+const LOW: f32 = 24.;
 
 /// The bar with the menus. Without decorations by the desktop, as in GNOME on
 /// Wayland, it is also the top of the window: it has the window's buttons and
@@ -39,6 +45,15 @@ impl AppMenus {
         cfg!(target_os = "linux") || is_undecorated(window)
     }
 
+    /// The height that the bar takes from what is below it.
+    pub fn height(window: &Window, cx: &App) -> Pixels {
+        if Self::is_shown(window) {
+            bar(window, cx)
+        } else {
+            px(0.)
+        }
+    }
+
     /// Moves the focus to the first menu. Escape takes it back.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.focus.contains_focused(window, cx) {
@@ -69,6 +84,18 @@ impl AppMenus {
     }
 }
 
+fn bar(window: &Window, cx: &App) -> Pixels {
+    let height = super::text_size::in_points(window.viewport_size().height, cx);
+    let low = height < super::ROOM_FOR_BARS;
+    let bar = super::points(if low { LOW } else { HEIGHT }).to_pixels(window.rem_size());
+    if is_undecorated(window) {
+        // The buttons of the window don't grow with the text.
+        bar.max(TITLE_BAR_HEIGHT)
+    } else {
+        bar
+    }
+}
+
 fn is_undecorated(window: &Window) -> bool {
     matches!(window.window_decorations(), Decorations::Client { .. })
 }
@@ -77,17 +104,19 @@ impl Render for AppMenus {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let menus = div()
             .id("menus")
+            .test_support()
             .track_focus(&self.focus)
             // The bar would take the key itself, so it is caught before it.
             .capture_action(cx.listener(Self::leave))
             .h_full()
             .child(self.menus.clone());
         if is_undecorated(window) {
-            return TitleBar::new().child(menus).into_any_element();
+            let bar = TitleBar::new().h(bar(window, cx));
+            return bar.child(menus).into_any_element();
         }
         div()
             .flex_none()
-            .h(super::points(34.))
+            .h(bar(window, cx))
             .px_2()
             .border_b_1()
             .border_color(cx.theme().border)

@@ -644,6 +644,41 @@ pub fn set_internet(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// Gives a service the exact images and settings of a kept generation.
+pub fn roll_back_service(
+    (organisation, project, id): Place,
+    version: u64,
+    generation: u64,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let call = client(cx)?.roll_back_service(
+        organisation,
+        project,
+        id,
+        version,
+        canaveral_sdk::types::ServiceRollback {
+            generation,
+            manager: None,
+        },
+    );
+    let again = |state: &MutationState| match state {
+        MutationState::Failed(error)
+            if matches!(
+                error.code(),
+                Some(
+                    canaveral_sdk::ErrorCode::ServiceVersionNotKept
+                        | canaveral_sdk::ErrorCode::ServiceVersionVolumeMissing
+                )
+            ) =>
+        {
+            true
+        }
+        state => reads_again(state, true),
+    };
+    Ok(send_reading(call, again, reload, cx))
+}
+
 /// Replaces every copy of a service. Its settings stay, so this asks for no
 /// version. A refusal can mean that the service is no longer as it was read,
 /// so then it is read again too.

@@ -61,7 +61,9 @@ async fn with_volumes(
     for _ in 0..16 {
         answer("getServiceMetrics", common::no_use());
     }
-    beside_project(cx, fixture, service).await.0
+    let window = beside_project(cx, fixture, service).await.0;
+    settings(cx, window, 4);
+    window
 }
 
 /// The services of the project: this one, and one that uses the uploads.
@@ -107,6 +109,7 @@ fn change(
     assert!(!dialog_open(cx, window));
     // The first read after it can still get an answer from before.
     for _ in 0..2 {
+        fixture.answer_empty_history();
         fixture.answer_operator();
         answer("listRoutes", common::routes());
         fixture.api.reply("listVolumes", listed(volumes));

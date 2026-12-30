@@ -1748,6 +1748,7 @@ impl Fixture {
     /// screens needs no more than this.
     pub fn answer_every_read(&self, times: usize) {
         for _ in 0..times {
+            self.answer_empty_history();
             self.api.reply(
                 "getServiceLogs",
                 FakeResponse::new(200, log_page("sample", false, vec![])),
@@ -2089,7 +2090,20 @@ impl Fixture {
 
     /// Someone who does not choose what members see: the panel of a service
     /// then says nothing about it.
+    pub fn answer_empty_history(&self) {
+        self.api.reply(
+            "listServiceVersions",
+            FakeResponse::new(
+                200,
+                json!({
+                    "generation": 3, "wasReady": false, "versions": [],
+                }),
+            ),
+        );
+    }
+
     pub fn answer_no_choice(&self) {
+        self.answer_empty_history();
         self.api
             .reply("listShownApps", FakeResponse::problem(403, "forbidden"));
     }

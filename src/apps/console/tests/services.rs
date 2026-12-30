@@ -29,8 +29,9 @@ use common::{
     PROJECT, SERVICE,
 };
 use gpui_kit::{
-    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
-    VisualTestContext,
+    px, size,
+    test::{TestQueryExt as _, TestWindowExt as _},
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext,
 };
 use serde_json::{json, Value};
 
@@ -58,6 +59,7 @@ async fn on_service(
         fixture.api.reply("getService", answer);
     }
     fixture.answer_no_choice();
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     (window, shell)
 }
@@ -92,10 +94,78 @@ fn no_routes(fixture: &Fixture) {
 fn answer_list(fixture: &Fixture) {
     let services = ok(common::service_resources());
     fixture.api.reply("listServices", services);
+    fixture
+        .api
+        .reply("listProjectMembers", ok(common::project_members()));
+}
+
+fn settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: usize) {
+    click(cx, window, "Settings");
+    click(
+        cx,
+        window,
+        gpui_kit::ElementId::named_usize("setting-link", section),
+    );
+}
+
+/// Brings a Settings control into view with a phased trackpad gesture.
+fn scroll_settings_to(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    use gpui_kit::{point, Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase};
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let before = window.find(id).bounds().top();
+        for _ in 0..14 {
+            let viewport = window
+                .find("settings-scroll")
+                .bounds()
+                .intersect(&Bounds::new(point(px(0.), px(0.)), window.viewport_size()));
+            let button = window.find(id);
+            if button.visible() && viewport.contains(&button.bounds().center()) {
+                return;
+            }
+            for (delta, touch_phase) in [
+                (0., TouchPhase::Started),
+                (-100., TouchPhase::Moved),
+                (-100., TouchPhase::Moved),
+                (0., TouchPhase::Ended),
+            ] {
+                let event = ScrollEvent {
+                    position: point(viewport.center().x, viewport.top() + px(12.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    touch_phase,
+                    ..Default::default()
+                };
+                window.dispatch_event(event.to_platform_input(), cx);
+                window.render_frame(cx);
+            }
+        }
+        let after = window.find(id).bounds().top();
+        let viewport = window.find("settings-scroll").bounds();
+        let size = window.viewport_size();
+        panic!("trackpad did not reach {id} at {size:?}: its top moved from {before:?} to {after:?}, viewport {viewport:?}");
+    })
+    .unwrap();
+}
+
+fn click_technical_action(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    use gpui_kit::{point, InputEvent as _, ScrollDelta, ScrollEvent};
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let event = ScrollEvent {
+            position: window.find("settings-scroll").bounds().center(),
+            delta: ScrollDelta::Lines(point(0., -1000.)),
+            ..Default::default()
+        };
+        window.dispatch_event(event.to_platform_input(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    click(cx, window, id);
 }
 
 /// Opens what can be changed of the service, and picks `what` of it.
 fn change(cx: &mut TestAppContext, window: AnyWindowHandle, what: &'static str) {
+    settings(cx, window, 2);
     click(cx, window, "change");
     click(cx, window, what);
 }
@@ -128,6 +198,9 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
     );
 
     // The row opens the service, and going back does not read the list again.
+    fixture
+        .api
+        .reply("listProjectMembers", ok(common::project_members()));
     fixture.answer_no_choice();
     fixture.api.reply("getService", ok(common::api_service()));
     fixture
@@ -136,6 +209,24 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
     click(cx, window, format!("open-{SERVICE}"));
     settle(cx);
     assert_eq!(cx.update(|cx| shell.read(cx).route()), service_route());
+
+    assert_eq!(common::screen_title(cx, window), "example-api");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .elements()
+                .into_iter()
+                .filter(|item| item.role() == Some(gpui_kit::Role::Heading)
+                    && item.label() == Some("example-api")
+                    && item.visible())
+                .count(),
+            1
+        );
+    })
+    .unwrap();
+    click(cx, window, "close");
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Services);
 
     // A project without services says how to get one.
     fixture.api.reply(
@@ -207,6 +298,7 @@ async fn someone_who_is_not_an_admin_learns_who_sees_the_services(cx: &mut TestA
         .api
         .reply("getService", FakeResponse::problem(403, "forbidden"));
     fixture.answer_no_choice();
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     let service = screen(cx, &shell);
     let state = cx.update(|cx| service.read(cx).service().read(cx).state().clone());
@@ -236,13 +328,7 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
         ],
     );
     // What few people need stays closed until it is asked for.
-    assert!(!tree.contains(common::IMAGE), "{tree}");
-    // The name of the service is the title of its screen.
-    assert_eq!(
-        tree.matches(r#""label": "example-api""#).count(),
-        1,
-        "{tree}"
-    );
+    assert!(!tree.contains("Image ID"), "{tree}");
     assert!(!operations(&fixture).iter().any(|sent| sent == "listNodes"));
     // Only the read of the last error asks the nodes.
     let queries: Vec<_> = fixture
@@ -255,7 +341,8 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
     let last_exit = vec![("output".to_owned(), "last_exit".to_owned())];
     assert_eq!(queries, [Vec::new(), last_exit]);
 
-    click_far(cx, window, "toggle");
+    settings(cx, window, 6);
+    click(cx, window, "toggle");
     expect(
         &spoken(cx, window),
         &[
@@ -282,6 +369,7 @@ async fn an_operator_reads_the_names_of_the_nodes(cx: &mut TestAppContext) {
         ok(running_service(SERVICE, "example-api", 1, healthy, steps)),
     );
     fixture.api.reply("listNodes", ok(common::nodes()));
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     let tree = spoken(cx, window);
     expect(&tree, &["Copy 1: healthy. On Node One."]);
@@ -355,6 +443,7 @@ async fn copies_that_wait_for_different_reasons_are_told_apart(cx: &mut TestAppC
 
 /// Reads the service again, as the refresh does.
 fn read_again(cx: &mut TestAppContext, fixture: &Fixture, shell: &Entity<Shell>, service: Value) {
+    fixture.answer_empty_history();
     fixture.api.reply("getService", ok(service));
     let service = screen(cx, shell);
     cx.update(|cx| {
@@ -506,11 +595,13 @@ async fn a_service_says_which_volumes_it_uses(cx: &mut TestAppContext) {
         .api
         .reply("listVolumes", FakeResponse::problem(403, "forbidden"));
     let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    settings(cx, window, 4);
     // Where the service finds it, also when the volumes cannot be read.
     let tree = spoken(cx, window);
     expect(&tree, &["/data"]);
     assert!(!tree.contains(NODE_TWO), "{tree}");
-    click_far(cx, window, "toggle");
+    settings(cx, window, 6);
+    click(cx, window, "toggle");
     expect(&spoken(cx, window), &[&format!("{NODE_TWO} at /data")]);
 }
 
@@ -523,7 +614,8 @@ async fn a_service_shows_its_image_by_name_and_its_variables(cx: &mut TestAppCon
     container["environment"] = json!([{ "name": "LOG_LEVEL", "value": "info" },
                                       { "name": "LONG", "value": "x".repeat(100) }]);
     let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
-    click_far(cx, window, "toggle");
+    settings(cx, window, 6);
+    click(cx, window, "toggle");
     let long = format!("LOG_LEVEL=info, LONG={}…", "x".repeat(40));
     let image = "docker.io/library/nginx:1.29 (sha256:0123456789ab)";
     let tree = spoken(cx, window);
@@ -560,7 +652,8 @@ async fn a_service_names_its_public_image(cx: &mut TestAppContext) {
         }
         service["spec"]["workload"]["config"]["containers"][0]["image"] = image;
         let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
-        click_far(cx, window, "toggle");
+        settings(cx, window, 6);
+        click(cx, window, "toggle");
         let tree = spoken(cx, window);
         expect(
             &tree,
@@ -740,6 +833,10 @@ async fn a_size_is_held_against_the_machines_only_when_it_changes(cx: &mut TestA
     machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(400);
     fixture.api.reply("listNodes", ok(machines));
     fixture.api.reply("getService", ok(healthy()));
+    fixture
+        .api
+        .reply("listOrganisations", ok(common::organisations()));
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     settle(cx);
     change(cx, window, "change-size");
@@ -792,6 +889,10 @@ async fn several_containers_are_held_against_the_machines_together(cx: &mut Test
     machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(2000);
     fixture.api.reply("listNodes", ok(machines));
     fixture.api.reply("getService", ok(service.clone()));
+    fixture
+        .api
+        .reply("listOrganisations", ok(common::organisations()));
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     settle(cx);
     change(cx, window, "change-size");
@@ -871,6 +972,7 @@ async fn stop_names_its_service_and_starts_at_cancel(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let running = healthy();
     let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
+    settings(cx, window, 7);
     // Someone reaches the button with the keyboard. A click leaves the focus.
     let buttons = walk::buttons(&walk::Tree::read(cx, window));
     let stop = buttons.iter().find(|button| button.name == words::STOP);
@@ -906,6 +1008,7 @@ async fn stop_names_its_service_and_starts_at_cancel(cx: &mut TestAppContext) {
     spec["workload"]["config"]["stopped"] = json!(true);
     let sent_spec = |edit: usize| sent(&fixture, "editService")[edit].body.clone();
     assert_eq!(sent_spec(0), json!({ "spec": spec }));
+    click(cx, window, "Deployments");
     let tree = spoken(cx, window);
     expect(&tree, &[r#""Stopping""#, "Copy 1: stopping.", why]);
     assert!(!tree.contains("healthy"), "{tree}");
@@ -938,6 +1041,7 @@ async fn stop_names_its_service_and_starts_at_cancel(cx: &mut TestAppContext) {
     }
 
     // A start that the project has no room for says so, and can be sent again.
+    settings(cx, window, 7);
     click(cx, window, "stop-or-start");
     expect(&spoken(cx, window), &["example-api gets 1 copy again."]);
     let full = FakeResponse::problem(409, "permanent_quota");
@@ -960,6 +1064,7 @@ async fn internet_access_is_turned_on_and_off_again(cx: &mut TestAppContext) {
     let running = healthy();
     let (window, _) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
     assert!(!spoken(cx, window).contains(panel::INTERNET));
+    settings(cx, window, 2);
     click(cx, window, "change");
     let off = "Internet access. Off. It reaches only its own project.";
     expect(&spoken(cx, window), &[off]);
@@ -1006,6 +1111,7 @@ async fn internet_access_is_turned_on_and_off_again(cx: &mut TestAppContext) {
 async fn a_service_is_restarted_in_one_step(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    settings(cx, window, 7);
     click(cx, window, "restart");
     let kept = "Kept: its settings, and its volumes with their data.";
     expect(&spoken(cx, window), &[words::RESTART_INTRO, kept]);
@@ -1047,6 +1153,7 @@ async fn restart_too_late(
 ) -> String {
     let fixture = Fixture::signed_in();
     let (window, _) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    settings(cx, window, 7);
     click(cx, window, "restart");
     fixture.api.reply("restartService", refused);
     fixture.api.reply("getService", now);
@@ -1091,6 +1198,7 @@ async fn a_service_without_running_copies_has_no_restart(cx: &mut TestAppContext
     stopped["observed"] = json!([]);
     stopped["conditions"] = common::stopped_service()["conditions"].clone();
     let (window, _) = on_service(cx, &fixture, vec![ok(stopped)]).await;
+    settings(cx, window, 7);
     let tree = spoken(cx, window);
     expect(&tree, &[words::START]);
     assert!(!tree.contains(words::RESTART), "{tree}");
@@ -1102,6 +1210,7 @@ async fn a_service_that_cannot_be_read_after_a_change_is_not_shown_as_before(
 ) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    settings(cx, window, 7);
     click(cx, window, "stop-or-start");
     fixture.api.reply("editService", ok(healthy()));
     let failed = FakeResponse::problem(403, "permission_denied");
@@ -1144,6 +1253,7 @@ fn click_held(
 async fn a_service_stays_on_screen_when_it_is_read_again_twice(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    settings(cx, window, 7);
     // With the keyboard, which leaves the focus on the button.
     let buttons = walk::buttons(&walk::Tree::read(cx, window));
     let stop = buttons.iter().find(|button| button.name == words::STOP);
@@ -1167,7 +1277,10 @@ async fn a_service_stays_on_screen_when_it_is_read_again_twice(cx: &mut TestAppC
     drop(first);
     assert!(!dialog_open(cx, window));
     assert_eq!(sent(&fixture, "editService").len(), 2);
-    assert_eq!(focused(cx, window), words::STOP);
+    assert_eq!(
+        focused(cx, window),
+        format!("{}. {}", words::STOP, panel::CHANGE_LOADING)
+    );
     let tree = spoken(cx, window);
     expect(&tree, &["1 of 1 copy healthy", words::STOP]);
     assert!(!tree.contains(panel::READING_AGAIN), "{tree}");
@@ -1186,6 +1299,7 @@ async fn a_service_stays_on_screen_when_it_is_read_again_twice(cx: &mut TestAppC
     let tree = spoken(cx, window);
     expect(&tree, &[words::START]);
     assert!(!tree.contains(panel::READING_AGAIN), "{tree}");
+    settings(cx, window, 7);
     click(cx, window, "stop-or-start");
     assert!(dialog_open(cx, window));
 }
@@ -1195,6 +1309,7 @@ async fn a_change_is_sent_on_the_newest_version_with_the_same_settings(cx: &mut 
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
     // A copy restarts while the dialog is open.
+    settings(cx, window, 8);
     click(cx, window, "remove");
     let mut newer = healthy();
     newer["version"] = json!(8);
@@ -1234,10 +1349,11 @@ async fn a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack(cx: &mu
     service["managedBy"] = json!({ "kind": "stack", "id": NODE_TWO });
     let (window, shell) = on_service(cx, &fixture, vec![ok(service)]).await;
     let warning = "After a change here it cannot change the service any more";
-    click_far(cx, window, "toggle");
+    settings(cx, window, 6);
+    click(cx, window, "toggle");
     for button in ["change-size", "change-container-0", "edit-json"] {
         match button {
-            "edit-json" => click_far(cx, window, button),
+            "edit-json" => click_technical_action(cx, window, button),
             button => change(cx, window, button),
         }
         let stack = format!("Stack {NODE_TWO} manages this service.");
@@ -1336,6 +1452,7 @@ async fn one_of_several_containers_is_changed(cx: &mut TestAppContext) {
 async fn a_removal_says_what_is_lost_and_goes_back_to_the_list(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    settings(cx, window, 8);
     click(cx, window, "remove");
     expect(
         &spoken(cx, window),
@@ -1373,10 +1490,13 @@ async fn a_removal_says_what_is_lost_and_goes_back_to_the_list(cx: &mut TestAppC
 
     // While it is being removed, nothing of it can be changed.
     fixture.api.reply("getService", ok(leaving));
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     expect(&spoken(cx, window), &["Being removed, 1 copy left"]);
+    settings(cx, window, 2);
     click(cx, window, "change");
     assert!(!spoken(cx, window).contains(panel::CHANGES));
+    settings(cx, window, 8);
     click(cx, window, "remove");
     assert!(!dialog_open(cx, window));
 }
@@ -1385,8 +1505,9 @@ async fn a_removal_says_what_is_lost_and_goes_back_to_the_list(cx: &mut TestAppC
 async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
-    click_far(cx, window, "toggle");
-    click_far(cx, window, "edit-json");
+    settings(cx, window, 6);
+    click(cx, window, "toggle");
+    click_technical_action(cx, window, "edit-json");
     let open = dialog(cx, &shell);
     let mut spec = healthy()["spec"].clone();
     let mut invalid = spec.clone();
@@ -1413,7 +1534,7 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
     click(cx, window, "submit");
     assert_eq!(sent(&fixture, "editService")[0].body["spec"], spec);
 
-    click_far(cx, window, "manage");
+    click_technical_action(cx, window, "manage");
     fixture.api.reply("manageService", ok(healthy()));
     fixture.api.reply("getService", ok(healthy()));
     answer_list(&fixture);
@@ -1457,7 +1578,9 @@ async fn the_use_of_a_service_is_not_read_while_another_screen_is_open(cx: &mut 
     fixture.answer_every_read(12);
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
+    click(cx, window, "Metrics");
     let reads = || sent(&fixture, "getServiceMetrics").len();
     let wait = |cx: &mut TestAppContext| {
         cx.executor().advance_clock(Duration::from_secs(10));
@@ -1492,3 +1615,143 @@ async fn the_use_of_a_service_is_not_read_while_another_screen_is_open(cx: &mut 
 #[cfg(feature = "daemon-integration")]
 #[path = "services/installed.rs"]
 mod installed;
+
+#[gpui_kit::test]
+async fn the_settings_index_reveals_its_heading_on_the_own_screen(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_service(cx, &fixture, vec![ok(common::healthy_service())]).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    click_far(cx, window, "Settings");
+    common::click_far(cx, window, "settings-index");
+    let mut at_remove = false;
+    for _ in 0..12 {
+        let tree = walk::Tree::read(cx, window);
+        if tree.nodes.iter().any(|node| {
+            node.role == "MenuItem" && node.selected && node.name == panel::SETTING_NAMES[8]
+        }) {
+            at_remove = true;
+            break;
+        }
+        press(cx, window, &["down"]);
+    }
+    assert!(at_remove, "the menu should reach Remove");
+    press(cx, window, &["enter"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let heading = window
+            .find_all_by_role(gpui_kit::Role::Heading)
+            .into_iter()
+            .find(|heading| heading.focused() == Some(true))
+            .expect("focus moved to a setting heading");
+        assert_eq!(
+            heading.label(),
+            Some(canaveral_console::service_panel::model::text::SETTING_NAMES[8])
+        );
+        assert!(heading.visible());
+    })
+    .unwrap();
+    press(cx, window, &["tab"]);
+    assert_eq!(focused(cx, window), words::REMOVE);
+    press(cx, window, &["enter"]);
+    assert!(dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
+async fn standalone_logs_show_the_service_name_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_service(cx, &fixture, vec![ok(common::healthy_service())]).await;
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::new(200, common::sample_logs()),
+    );
+    click(cx, window, "Logs");
+    assert!(spoken(cx, window).contains("Log lines"));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let names = window
+            .find_all_by_role(gpui_kit::Role::Heading)
+            .into_iter()
+            .filter(|heading| heading.visible() && heading.label() == Some("example-api"))
+            .count();
+        assert_eq!(names, 1);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_trackpad_scrolls_nested_service_settings_at_both_sizes(cx: &mut TestAppContext) {
+    use gpui_kit::ElementId;
+
+    for (width, height, section, action) in
+        [(1536., 1080., 0, "remove"), (1240., 800., 6, "edit-json")]
+    {
+        let fixture = Fixture::signed_in();
+        let (window, _) = on_service(cx, &fixture, vec![ok(common::healthy_service())]).await;
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+        settings(cx, window, section);
+        if action == "edit-json" {
+            click(cx, window, "toggle");
+        }
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(!window.find(action).visible());
+        })
+        .unwrap();
+        scroll_settings_to(cx, window, action);
+        cx.update_window(window, |_, window, cx| {
+            use canaveral_console::service_panel::model::text::SETTING_NAMES;
+            window.render_frame(cx);
+            let area = window.find("settings-scroll").bounds();
+            let last = SETTING_NAMES.len() - 1;
+            let end = window
+                .find(ElementId::named_usize("setting", last))
+                .bounds();
+            let first = (0..SETTING_NAMES.len())
+                .find(|&index| {
+                    window
+                        .find(ElementId::named_usize("setting", index))
+                        .bounds()
+                        .bottom()
+                        >= area.top()
+                })
+                .unwrap();
+            if section == 0 {
+                assert_ne!(first, section);
+            }
+            let shown = if end.bottom() <= area.bottom() + px(1.) {
+                last
+            } else {
+                first
+            };
+            for index in 0..SETTING_NAMES.len() {
+                let link = window.find(ElementId::named_usize("setting-link", index));
+                assert_eq!(link.checked(), Some(index == shown), "{:?}", link.label());
+            }
+        })
+        .unwrap();
+        click(cx, window, action);
+        assert!(dialog_open(cx, window));
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn the_keyboard_opens_both_technical_service_dialogs(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_service(cx, &fixture, vec![ok(common::healthy_service())]).await;
+    settings(cx, window, 6);
+    click(cx, window, "toggle");
+    for id in ["edit-json", "manage"] {
+        let tree = walk::Tree::read(cx, window);
+        let button = walk::buttons(&tree)
+            .into_iter()
+            .find(|button| button.element.contains(id))
+            .unwrap_or_else(|| panic!("no technical action {id}"));
+        assert!(walk::go_to(cx, window, &button), "Tab did not reach {id}");
+        press(cx, window, &["enter"]);
+        assert!(dialog_open(cx, window));
+        press(cx, window, &["escape"]);
+    }
+}

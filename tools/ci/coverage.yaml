@@ -1237,6 +1237,10 @@ coverage:
       - job: core/lab-linux
         tests:
           - "lab::disk inspection separates matches, read errors and a vanished file"
+          - "lab::device probe sends the same proof to each voter and distinguishes a refusal from an upgrade"
+          - "lab::ordinary project history requires a refusal and a nonempty personal page with only that account"
+          - "lab::device listener diagnostics show the refusal with credential values removed"
+          - "lab::device listener evidence rejects a client that died for a different reason"
           - "lab::three-node inventory marks every check not run and supports individual groups"
           - "lab::three-node inventory rejects unsupported group names"
           - "lab::three-node summary distinguishes observed checks from checks never reached"
@@ -1252,6 +1256,7 @@ coverage:
       - job: core/lab-macos
         tests:
           - "lab::disk inspection separates matches, read errors and a vanished file"
+          - "lab::device probe sends the same proof to each voter and distinguishes a refusal from an upgrade"
           - "lab::three-node inventory marks every check not run and supports individual groups"
           - "lab::three-node inventory rejects unsupported group names"
           - "lab::three-node summary distinguishes observed checks from checks never reached"
@@ -8872,6 +8877,47 @@ coverage:
       - job: core/console
         tests:
           - window::a_click_goes_to_every_screen
+          - window::the_frame_shares_its_grid_in_a_window_at_both_text_sizes
+          - window::the_frame_menus_anchor_to_the_button_and_escape_restores_focus
+          - window::the_project_menu_scrolls_at_720_by_480_with_a_fixed_footer
+          - window::the_members_project_rocket_opens_apps
+          - window::a_heading_has_room_to_wrap_at_the_largest_text_size
+          - window::find_reserves_the_scrollbar_strip_beside_results
+          - window::highlights_in_a_short_menu_have_equal_insets
+          - window::releasing_outside_a_pressed_menu_button_keeps_menu_focus
+          - window::tab_leaves_a_frame_menu_in_the_trigger_buttons_reading_order
+          - window::resizing_closes_an_open_frame_menu
+          - window::reopening_find_reuses_a_refused_project_read
+          - window::a_heading_action_stays_on_the_right_when_controls_wrap
+          - window::a_canvas_message_aligns_with_the_project_name
+          - window::an_expired_find_cache_does_not_read_in_the_background
+          - window::reopening_find_retries_a_failed_directory
+          - window::clicking_a_frame_menu_button_twice_closes_it
+          - window::cluster_menu_arrows_skip_unavailable_rows_and_keep_the_choice_on_refresh
+          - window::typing_in_find_replaces_an_explicit_choice_with_the_best_match
+          - canaveral_console::shell::find::tests::find_forgets_a_previously_read_list_when_access_is_refused
+          - canaveral_console::kit::find::tests::a_chosen_find_row_reports_an_active_descendant
+          - window::a_late_project_list_cannot_reopen_a_closed_menu
+          - window::the_rail_tooltip_starts_clear_of_the_icon_and_focus_ring
+          - window::the_fifth_shortcut_opens_apps
+          - window::the_cluster_menu_shows_the_current_state_once_and_marks_lost_projects
+          - window::the_cluster_menu_keeps_each_clusters_place
+          - window::a_cluster_cannot_be_chosen_while_an_attempt_is_sending
+          - window::a_late_find_answer_from_an_old_profile_is_ignored
+          - window::find_uses_the_best_result_and_keeps_an_arrow_choice_when_more_arrives
+          - window::find_reads_once_for_a_minute_and_reopens_with_cached_results
+          - window::find_reads_again_before_it_says_that_nothing_is_there
+          - window::find_looks_again_after_a_late_answer_and_asks_for_nothing_twice
+          - window::find_holds_at_most_eight_reads_in_flight
+          - window::service_logs_keep_the_service_heading_at_both_heights
+          - window::creating_resources_refreshes_open_lists_after_using_find
+          - window::the_project_name_opens_another_project_or_all_projects
+          - window::the_cluster_menu_switches_and_opens_the_existing_connection_form
+          - window::find_uses_the_signed_in_projects_and_says_when_a_list_is_refused
+          - window::find_for_a_member_offers_their_apps_without_technical_reads
+          - window::find_says_when_the_connection_is_lost_and_can_still_open_appearance
+          - window::the_person_menu_signs_out_through_the_existing_session
+          - canaveral_console::model::find::tests::search_matches_parts_of_names_and_projects_without_accents
           - window::back_and_forward_retrace_the_screens
           - window::a_signed_out_screen_leads_to_the_sign_in
           - canaveral_console::model::history::tests::starts_with_nowhere_to_go
@@ -8917,6 +8963,7 @@ coverage:
       - job: core/console
         tests:
           - window::the_side_bar_works_from_the_keyboard
+          - window::find_works_from_the_keyboard_and_restores_focus
           - window::the_tabs_work_from_the_keyboard
           - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
           - canaveral_console::kit::arrows::tests::the_keys_go_to_the_card_that_is_next_to_it
@@ -8954,6 +9001,12 @@ coverage:
           - canaveral_console::canvas::tests::find::what_was_found_grows_with_the_text_and_stays_in_sight
           - canaveral_console::canvas::tests::view::a_reason_grows_with_the_text_and_stays_on_the_canvas
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
+          - accessibility::a_waiting_change_keeps_the_narrow_service_panel_usable
+          - accessibility::a_short_service_panel_shows_waiting_changes_before_the_tabs
+          - accessibility::the_first_focus_names_the_service_and_a_waiting_change_is_said_once
+          - accessibility::the_service_panel_keeps_keyboard_focus_when_waiting_changes_come_and_go
+          - accessibility::every_service_tab_remains_visible_to_the_keyboard_when_text_grows
+          - accessibility::every_service_tab_remains_visible_with_a_waiting_change_when_text_grows
           - accessibility::the_blocks_and_lines_of_a_canvas_can_be_read
           - accessibility::the_search_of_a_canvas_works_with_only_a_keyboard
           - accessibility::the_items_of_a_canvas_are_where_the_blocks_are
@@ -8962,6 +9015,7 @@ coverage:
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - app_menu::the_menus_lead_to_every_place_with_only_a_keyboard
           - app_menu::escape_leads_back_from_the_menus
+          - app_menu::the_menus_fit_in_the_bar_at_every_text_size
           - app_menu::back_and_forward_are_offered_only_where_they_lead_somewhere
           - app_menu::a_screen_below_the_menus_works_with_only_a_keyboard
           - announcements::a_failed_read_is_said_with_what_to_do
@@ -8985,6 +9039,7 @@ coverage:
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
           - canaveral_console::model::palette::tests::defaults_are_neutral
           - canaveral_console::model::palette::tests::surfaces_step_darker_in_light_and_lighter_in_dark
+          - canaveral_console::model::palette::tests::the_surround_matches_the_panel_and_sits_above_the_canvas
           - canaveral_console::model::palette::tests::accent_cannot_take_over_status_or_waiting_changes
           - canaveral_console::model::palette::tests::the_waiting_change_orange_is_reserved
           - canaveral_console::model::palette::tests::hard_to_read_choices_move_and_keep_their_appearance
@@ -9440,6 +9495,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - services::standalone_logs_show_the_service_name_once
           - service_panel::logs::logs_drain_pages_and_read_only_in_the_logs_view
           - service_panel::logs::logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up
           - service_panel::logs::logs_filter_and_copy_the_shown_lines
@@ -9455,6 +9511,8 @@ coverage:
           - service_panel::logs::logs_start_again_at_once_after_a_position_was_accepted
           - service_panel::logs::logs_of_one_copy_say_nothing_about_another
           - service_panel::logs::another_service_starts_in_overview_and_cannot_show_a_late_answer
+          - canaveral_console::service_panel::log_view::tests::a_step_in_a_log_ends_where_a_line_starts
+          - canaveral_console::service_panel::log_view::tests::a_step_never_skips_a_part_of_a_long_line
           - canaveral_console::service_panel::model::logs::tests::logs_merge_across_pages_without_reordering_a_copy
           - canaveral_console::service_panel::model::logs::tests::a_copy_that_disappears_leaves_its_lines_from_before
           - canaveral_console::service_panel::model::logs::tests::runs_and_missing_lines_survive_empty_reads
@@ -16542,6 +16600,38 @@ coverage:
       - feature:service-rollback-keeps-copies-and-stop
       - feature:service-rollback-names-what-does-not-come-back
     checks:
+      - job: core/console
+        tests:
+          - service_panel::deployments::a_rollback_uses_the_kept_generation_and_preserves_run_state
+          - service_panel::deployments::stale_history_offers_to_read_the_deployments_again
+          - service_panel::deployments::variables_explains_the_database_read_and_releases_it
+          - service_panel::deployments::a_new_generation_stops_an_open_rollback
+          - service_panel::deployments::a_volume_from_an_older_version_requires_one_copy
+          - service_panel::deployments::restored_ports_and_restart_are_explained_for_one_copy
+          - service_panel::deployments::an_access_refusal_hides_previously_read_history
+          - service_panel::deployments::variable_text_quotes_values_and_discloses_only_secret_names
+          - service_panel::deployments::losing_the_role_while_the_dialog_is_open_prevents_rollback
+          - service_panel::deployments::the_panel_chrome_and_first_address_share_the_content_edges
+          - project_canvas::choosing_another_service_keeps_the_tab_and_shows_that_service
+          - project_canvas::a_stack_service_cannot_roll_back_and_disabled_actions_say_why
+          - services::the_trackpad_scrolls_nested_service_settings_at_both_sizes
+          - accessibility::the_side_index_of_service_settings_scrolls_inside_the_panel
+          - accessibility::the_inline_settings_index_marks_the_section_at_the_top
+          - accessibility::the_settings_index_keeps_its_marked_entry_visible_when_resized
+          - services::the_keyboard_opens_both_technical_service_dialogs
+          - project_canvas::the_open_panel_keeps_its_tab_and_focus_when_text_grows
+          - project_canvas::the_first_panels_tab_survives_showing_the_list
+          - project_canvas::taking_over_a_deleting_service_explains_the_refusal
+          - service_panel::deployments::rollback_does_not_restart_a_stopped_service
+          - service_panel::deployments::an_open_rollback_reports_a_failed_service_read
+          - services::the_settings_index_reveals_its_heading_on_the_own_screen
+          - service_panel::deployments::a_lost_rollback_answer_reuses_the_same_operation
+          - service_panel::deployments::the_keyboard_can_reach_all_tabs_at_twice_the_text_size
+          - canaveral_console::service_panel::model::deployments::tests::a_missing_volume_excludes_an_earlier_deployment
+          - service_panel::deployments::rollback_refusals_are_explained_in_the_confirmation
+          - service_panel::deployments::trouble_precedes_the_address_and_has_only_reported_steps
+          - canaveral_console::service_panel::model::deployments::tests::only_observations_of_the_current_deployment_supply_steps
+          - canaveral_console::service_panel::model::deployments::tests::only_older_generations_are_listed_newest_first
       - job: core/foundation
         tests:
           - http::permanent_cli_and_project_watch_use_the_same_resource_versions

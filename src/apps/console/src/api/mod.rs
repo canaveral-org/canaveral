@@ -83,7 +83,7 @@ pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     change_volumes, create_from_json, create_route, create_service, create_vm, delete,
     edit_container, edit_from_json, edit_route, edit_secrets, edit_size, edit_vm, edit_volumes,
-    manage, new_id, restart, set_internet, set_stopped, spec_text, Kind, Place,
+    manage, new_id, restart, roll_back_service, set_internet, set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
 pub use secrets::{create_secret, delete_secret, replace_secret};
