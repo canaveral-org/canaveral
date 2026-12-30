@@ -70,7 +70,9 @@ pub(super) const PARAGRAPH: Rems = scaled(512.);
 pub(super) const DIALOG_WIDTH: Rems = scaled(448.);
 pub(super) const INDEX_WINDOW: f32 = 720.;
 pub(super) const CHART_WIDTH: Rems = scaled(160.);
-pub(super) const CHART_LABEL: Rems = scaled(36.);
+pub(super) const CHART_LABEL_LINES: usize = 2;
+pub(super) const CHART_LABEL_LINE: Rems = scaled(18.);
+pub(super) const CHART_LABEL: Rems = Rems(CHART_LABEL_LINE.0 * CHART_LABEL_LINES as f32);
 
 pub(super) const WIDE_WINDOW: f32 = 900.;
 pub(super) const LOW_WINDOW: f32 = 400.;

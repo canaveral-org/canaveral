@@ -35,8 +35,12 @@ pub fn chart(
         .flex_basis(measure::CHART_WIDTH)
         .child(
             super::column("chart-caption", Gap::None)
-                .min_h(measure::CHART_LABEL)
-                .child(super::quiet(title, cx))
+                .child(
+                    super::quiet(title, cx)
+                        .h(measure::CHART_LABEL)
+                        .line_height(measure::CHART_LABEL_LINE)
+                        .line_clamp(measure::CHART_LABEL_LINES),
+                )
                 .child(
                     div()
                         .min_w_0()

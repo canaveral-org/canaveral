@@ -584,7 +584,14 @@ async fn the_worst_project_chart_is_first_and_only_visible_rows_are_read(cx: &mu
         tree.find("worker-23").unwrap() < tree.find("worker-00").unwrap(),
         "{tree}"
     );
-    assert!(tree.contains("1 broken"), "{tree}");
+    assert!(
+        tree.contains("worker-23, http 8080, 1 of 4 healthy. Keeps stopping"),
+        "{tree}"
+    );
+    assert!(
+        tree.contains("worker-00, http 8080, 1 of 4 healthy. No machine has enough room left"),
+        "{tree}"
+    );
     let reads = count(&fixture, "getServiceMetrics");
     assert!(
         (1..24).contains(&reads),
