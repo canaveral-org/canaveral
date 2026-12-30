@@ -4,11 +4,11 @@ use super::measure;
 use std::ops::Range;
 
 use gpui_kit::{
-    component::StyledExt as _, div, list, prelude::FluentBuilder as _, AnyElement, App, Div,
-    ElementId, FocusHandle, FollowMode, HighlightStyle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ListOffset, ListState, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, TestSupportExt as _, UnderlineStyle,
-    Window,
+    base::A11yDisabledExt as _, component::StyledExt as _, div, list, prelude::FluentBuilder as _,
+    AnyElement, App, Div, ElementId, FocusHandle, FollowMode, HighlightStyle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListOffset, ListState, ParentElement as _,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    TestSupportExt as _, UnderlineStyle, Window,
 };
 
 use crate::model::text::{FOLLOW_LOGS, LOG_TIME_UNAVAILABLE, PAUSE_FOLLOWING_LOGS, PAUSE_LOGS};
@@ -140,7 +140,6 @@ pub fn lines(
     div()
         .id(name.0)
         .test_support()
-        .track_focus(focus)
         .role(Role::List)
         .aria_label(name.1)
         .on_key_down(key)
@@ -148,6 +147,7 @@ pub fn lines(
         .min_h_0()
         .min_w_0()
         .child(focus_frame(body, focus, window, cx))
+        .track_control_focus(focus)
 }
 
 pub fn scroll_key(state: &ListState, event: &KeyDownEvent) -> bool {
