@@ -94,7 +94,7 @@ async fn a_secret_can_be_saved_replaced_and_deleted_from_the_canvas(cx: &mut Tes
         .unwrap();
     next_poll(cx);
     click(cx, window, "delete");
-    type_at_focus(cx, window, "fixture-secret");
+    super::type_name_to_remove(cx, window, "fixture-secret");
     click(cx, window, "submit");
     assert_eq!(list().len(), 1);
     super::deploy(cx, window);
@@ -187,7 +187,10 @@ async fn the_canvas_follows_volume_records_and_explains_the_missing_machine(
     shows(cx, window, &changed.spec.name);
 
     click(cx, window, "remove");
+    super::type_name_to_remove(cx, window, "renamed-volume");
     click(cx, window, "submit");
+    assert_ne!(read().state, VolumeState::Deleting);
+    super::deploy(cx, window);
     match installation.read(server.get_volume(organisation, project, id)) {
         Ok(response) => assert_eq!(response.value().unwrap().value.state, VolumeState::Deleting),
         Err(error) => assert_eq!(error.code(), Some(&ErrorCode::NotFound)),
