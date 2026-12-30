@@ -13765,6 +13765,7 @@ pub struct SecretReentry {
     pub id: Id,
     pub name: String,
     pub project: SecretReentryProject,
+    pub project_name: String,
 }
 
 impl Validate for SecretReentry {
@@ -13772,6 +13773,7 @@ impl Validate for SecretReentry {
         self.id.validate().map_err(|e| e.within("id"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
+        self.project_name.validate().map_err(|e| e.within("projectName"))?;
         Ok(())
     }
 }
@@ -13889,11 +13891,16 @@ impl Validate for SecretsRotationNode {
 pub struct SecretsRotationStatus {
     pub old_key_retired: bool,
     pub ready_nodes: Vec<SecretsRotationNode>,
+    #[serde(deserialize_with = "validate::present")]
+    pub reason: Option<Option<SecretsRotationStatusReason>>,
+    #[serde(deserialize_with = "validate::present")]
+    pub reason_node: Option<SecretsRotationNode>,
     pub reentry: Vec<SecretReentry>,
     #[serde(deserialize_with = "validate::present")]
     pub remaining: Option<u64>,
     #[serde(deserialize_with = "validate::present")]
     pub request: Option<String>,
+    pub retirement_scope: SecretsRotationStatusRetirementScope,
     pub state: SecretsRotationStatusState,
     pub waiting_nodes: Vec<SecretsRotationNode>,
 }
@@ -13902,13 +13909,74 @@ impl Validate for SecretsRotationStatus {
     fn validate(&self) -> Result<(), Invalid> {
         self.old_key_retired.validate().map_err(|e| e.within("oldKeyRetired"))?;
         self.ready_nodes.validate().map_err(|e| e.within("readyNodes"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.reason_node.validate().map_err(|e| e.within("reasonNode"))?;
         self.reentry.validate().map_err(|e| e.within("reentry"))?;
         validate::field(&self.remaining, "remaining", &[Check::Minimum(Num::Int(0))])?;
         self.remaining.validate().map_err(|e| e.within("remaining"))?;
         validate::field(&self.request, "request", &[Check::Uuid])?;
         self.request.validate().map_err(|e| e.within("request"))?;
+        self.retirement_scope.validate().map_err(|e| e.within("retirementScope"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.waiting_nodes.validate().map_err(|e| e.within("waitingNodes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SecretsRotationStatusReason {
+    #[serde(rename = "key_file_unwritable")]
+    KeyFileUnwritable,
+    #[serde(rename = "key_unavailable_on_leader")]
+    KeyUnavailableOnLeader,
+    #[serde(rename = "previous_key_lost")]
+    PreviousKeyLost,
+    #[serde(rename = "unreadable_values")]
+    UnreadableValues,
+    #[serde(rename = "waiting_for_voters")]
+    WaitingForVoters,
+}
+
+impl SecretsRotationStatusReason {
+    pub const ALL: &'static [Self] = &[Self::KeyFileUnwritable, Self::KeyUnavailableOnLeader, Self::PreviousKeyLost, Self::UnreadableValues, Self::WaitingForVoters];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::KeyFileUnwritable => "key_file_unwritable",
+            Self::KeyUnavailableOnLeader => "key_unavailable_on_leader",
+            Self::PreviousKeyLost => "previous_key_lost",
+            Self::UnreadableValues => "unreadable_values",
+            Self::WaitingForVoters => "waiting_for_voters",
+        }
+    }
+}
+
+impl Validate for SecretsRotationStatusReason {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SecretsRotationStatusRetirementScope {
+    #[serde(rename = "every_voter")]
+    EveryVoter,
+}
+
+impl SecretsRotationStatusRetirementScope {
+    pub const ALL: &'static [Self] = &[Self::EveryVoter];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EveryVoter => "every_voter",
+        }
+    }
+}
+
+impl Validate for SecretsRotationStatusRetirementScope {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -15114,17 +15182,20 @@ impl Validate for SettingSource {
 pub enum SettingTakesEffect {
     #[serde(rename = "new_joins")]
     NewJoins,
+    #[serde(rename = "live")]
+    Live,
     #[serde(rename = "not_used_yet")]
     NotUsedYet,
 }
 
 impl SettingTakesEffect {
-    pub const ALL: &'static [Self] = &[Self::NewJoins, Self::NotUsedYet];
+    pub const ALL: &'static [Self] = &[Self::NewJoins, Self::Live, Self::NotUsedYet];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NewJoins => "new_joins",
+            Self::Live => "live",
             Self::NotUsedYet => "not_used_yet",
         }
     }

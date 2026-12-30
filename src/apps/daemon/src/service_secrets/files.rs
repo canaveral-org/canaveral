@@ -9,6 +9,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use canaveral_domain::SecretsKeyId;
 use std::{
     fs, io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -255,7 +256,7 @@ impl KeyFiles {
         let prefix = self
             .path
             .file_name()
-            .and_then(|name| name.to_str())
+            .map(OsStrExt::as_bytes)
             .ok_or_else(|| invalid_key("the key file name is invalid"))?;
         let parent = self
             .path
@@ -265,7 +266,8 @@ impl KeyFiles {
         for entry in fs::read_dir(parent)? {
             let entry = entry?;
             let name = entry.file_name();
-            let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix(prefix)) else {
+            let Some(suffix) = name.as_bytes().strip_prefix(prefix)
+                .and_then(|suffix| std::str::from_utf8(suffix).ok()) else {
                 continue;
             };
             let version = suffix.strip_prefix(".key-").is_some_and(|id| {
@@ -280,7 +282,7 @@ impl KeyFiles {
                 let path = entry.path();
                 let key = WrappingKey::load(&path)?;
                 if key.id != current {
-                    if version && path != self.version_path(key.id) {
+                    if version && Some(name.as_os_str()) != self.version_path(key.id).file_name() {
                         return Err(invalid_key("the file holds another key"));
                     }
                     private_file::remove_durable(&path)?;

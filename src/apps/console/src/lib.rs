@@ -109,8 +109,10 @@ pub fn init(connection: api::Connection, cx: &mut App) -> Result<(), canvas::Reg
     project_canvas::provider::validate_kinds()?;
     kit::init(cx);
     let text_size = connection.text_size_file();
+    let appearance = connection.appearance_file();
     api::init(connection, cx);
     kit::text_size::kept_in(text_size, cx);
+    kit::theme::kept_in(appearance, cx);
     update::init(cx);
     shell::init(cx);
     Ok(())

@@ -9234,6 +9234,8 @@ pub struct SecretReentry {
     pub name: String,
     #[serde(rename = "project")]
     pub project: SecretReentryProject,
+    #[serde(rename = "projectName")]
+    pub project_name: String,
 }
 
 impl Fits for SecretReentry {
@@ -9242,6 +9244,7 @@ impl Fits for SecretReentry {
             && self.id.fits()
             && self.name.fits()
             && self.project.fits()
+            && self.project_name.fits()
     }
 }
 
@@ -9323,12 +9326,18 @@ pub struct SecretsRotationStatus {
     pub old_key_retired: bool,
     #[serde(rename = "readyNodes")]
     pub ready_nodes: Vec<SecretsRotationNode>,
+    #[serde(rename = "reason")]
+    pub reason: Option<Option<SecretsRotationStatusReason>>,
+    #[serde(rename = "reasonNode")]
+    pub reason_node: Option<SecretsRotationNode>,
     #[serde(rename = "reentry")]
     pub reentry: Vec<SecretReentry>,
     #[serde(rename = "remaining")]
     pub remaining: Option<u64>,
     #[serde(rename = "request")]
     pub request: Option<uuid::Uuid>,
+    #[serde(rename = "retirementScope")]
+    pub retirement_scope: SecretsRotationStatusRetirementScope,
     #[serde(rename = "state")]
     pub state: SecretsRotationStatusState,
     #[serde(rename = "waitingNodes")]
@@ -9340,11 +9349,30 @@ impl Fits for SecretsRotationStatus {
         true
             && self.old_key_retired.fits()
             && self.ready_nodes.fits()
+            && self.reason.fits()
+            && self.reason_node.fits()
             && self.reentry.fits()
             && self.remaining.fits()
             && self.request.fits()
+            && self.retirement_scope.fits()
             && self.state.fits()
             && self.waiting_nodes.fits()
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusReason {
+        KeyFileUnwritable => "key_file_unwritable",
+        KeyUnavailableOnLeader => "key_unavailable_on_leader",
+        PreviousKeyLost => "previous_key_lost",
+        UnreadableValues => "unreadable_values",
+        WaitingForVoters => "waiting_for_voters",
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusRetirementScope {
+        EveryVoter => "every_voter",
     }
 }
 
@@ -10204,6 +10232,7 @@ string_enum! {
 string_enum! {
     SettingTakesEffect {
         NewJoins => "new_joins",
+        Live => "live",
         NotUsedYet => "not_used_yet",
     }
 }
@@ -12749,6 +12778,8 @@ pub fn round_trip(
         "SecretValue" => again::<SecretValue>(value),
         "SecretsRotationNode" => again::<SecretsRotationNode>(value),
         "SecretsRotationStatus" => again::<SecretsRotationStatus>(value),
+        "SecretsRotationStatusReason" => again::<SecretsRotationStatusReason>(value),
+        "SecretsRotationStatusRetirementScope" => again::<SecretsRotationStatusRetirementScope>(value),
         "SecretsRotationStatusState" => again::<SecretsRotationStatusState>(value),
         "ServiceChangeActor" => again::<ServiceChangeActor>(value),
         "ServiceChangeActorPerson" => again::<ServiceChangeActorPerson>(value),

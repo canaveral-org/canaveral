@@ -22,7 +22,7 @@ use crate::{
         self,
         search::{SearchField, SearchKey},
     },
-    model::palette::{Appearance, Palette},
+    model::palette::Appearance,
 };
 
 /// How many are listed. More of them take longer to read than to type on.
@@ -274,7 +274,7 @@ impl CanvasView {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
         let search = self.search.as_ref()?;
-        let palette = Palette::of(appearance, kit::system::contrast(cx));
+        let palette = kit::theme::palette_for(appearance, cx);
         let listed = search.found.len().min(MOST);
         let names = told_apart(search.found.iter().map(Found::words).collect());
         let rows = search.found.iter().zip(names).take(MOST).enumerate();

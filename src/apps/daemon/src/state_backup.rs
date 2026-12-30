@@ -153,7 +153,8 @@ fn missing_key(name: &str, values: u64) -> String {
     } else {
         "current"
     };
-    format!("the {kind} project secrets key is missing or unreadable; {values} secret value(s) need re-entry if the key cannot be recovered")
+    let subject = if values == 1 { "value needs" } else { "values need" };
+    format!("The {kind} project secrets key is missing or unreadable. {values} secret {subject} re-entry if the key cannot be recovered.")
 }
 
 fn project_keys(view: View, path: &Path, files: &mut Files) -> Result<Option<String>, String> {

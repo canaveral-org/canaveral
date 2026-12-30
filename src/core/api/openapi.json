@@ -379,6 +379,7 @@
                         "secret_unresolved",
                         "secrets_single_control",
                         "secrets_key_unavailable",
+                        "secrets_key_changing",
                         "permanent_quota",
                         "permanent_busy",
                         "permanent_management_conflict",
@@ -11367,10 +11368,14 @@
               "projectId"
             ],
             "type": "object"
+          },
+          "projectName": {
+            "type": "string"
           }
         },
         "required": [
           "project",
+          "projectName",
           "id",
           "name"
         ],
@@ -11450,6 +11455,7 @@
         "additionalProperties": false,
         "properties": {
           "oldKeyRetired": {
+            "description": "Every voter confirmed retirement of its copy. Other control nodes clean up after applying the completion.",
             "type": "boolean"
           },
           "readyNodes": {
@@ -11458,8 +11464,32 @@
             },
             "type": "array"
           },
+          "reason": {
+            "enum": [
+              "key_file_unwritable",
+              "key_unavailable_on_leader",
+              "previous_key_lost",
+              "unreadable_values",
+              "waiting_for_voters",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasonNode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecretsRotationNode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reentry": {
-            "description": "The project secrets that must be entered again if the earlier key is unavailable on every voter.",
+            "description": "The project secrets that need re-entry because the earlier key was lost or the saved value could not be opened.",
             "items": {
               "$ref": "#/components/schemas/SecretReentry"
             },
@@ -11478,6 +11508,12 @@
               "string",
               "null"
             ]
+          },
+          "retirementScope": {
+            "enum": [
+              "every_voter"
+            ],
+            "type": "string"
           },
           "state": {
             "enum": [
@@ -11504,7 +11540,10 @@
           "readyNodes",
           "waitingNodes",
           "reentry",
-          "oldKeyRetired"
+          "oldKeyRetired",
+          "retirementScope",
+          "reason",
+          "reasonNode"
         ],
         "type": "object"
       },
@@ -12326,9 +12365,10 @@
             "type": "string"
           },
           "takesEffect": {
-            "description": "new_joins works for machines that join after the change. not_used_yet means that the part of Canaveral that uses the setting is not there yet.",
+            "description": "new_joins works for machines that join after the change. live works without a restart, at the time described by the setting. not_used_yet means that the part of Canaveral that uses the setting is not there yet.",
             "enum": [
               "new_joins",
+              "live",
               "not_used_yet"
             ],
             "type": "string"

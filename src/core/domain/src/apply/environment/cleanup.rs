@@ -26,10 +26,12 @@ pub(in crate::apply) fn scan_expiry(
         }
     }
     for &id in &assigned {
-        let value = lifecycle::assigned(reader, id)?.ok_or(StoreError::Corrupt)?;
+        let mut value = lifecycle::assigned(reader, id)?.ok_or(StoreError::Corrupt)?;
+        let rules = CommandRules::CURRENT;
+        let extended = lifecycle::extend_pause(reader, &mut value, rules)?;
         let lapsed =
             (value.state.running() || value.state.paused()) && lifecycle::lease_lapsed(&value, at)?;
-        if lapsed || lifecycle::pauses_now(reader, &value, at)? {
+        if extended || lapsed || lifecycle::pauses_now(reader, &value, at, rules)? {
             due.push(expiry_target(&value));
         }
     }

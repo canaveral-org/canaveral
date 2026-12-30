@@ -152,7 +152,7 @@ pub fn side_bar(
         .flex_col()
         .w_20()
         .h_full()
-        .bg(hsla(palette(cx).grouped))
+        .bg(hsla(palette(cx).chrome))
         .when(is_lined(cx), |bar| {
             bar.border_r_1().border_color(hsla(palette(cx).edge))
         })

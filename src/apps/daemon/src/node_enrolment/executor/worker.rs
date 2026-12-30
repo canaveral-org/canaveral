@@ -9,7 +9,7 @@ use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    net::{Ipv4Addr, SocketAddrV4},
+    net::Ipv4Addr,
     num::NonZeroU64,
     os::unix::fs::PermissionsExt,
     sync::Mutex,
@@ -802,11 +802,8 @@ impl Worker {
             // for the internet.
             uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
-            upstream: network::PUBLIC_RESOLVERS
-                .into_iter()
-                .filter(|_| routed)
-                .map(|resolver| SocketAddrV4::new(resolver, 53))
-                .collect(),
+            // The internet worker applies the saved or current resolver list.
+            upstream: Vec::new(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {
@@ -864,6 +861,7 @@ impl Worker {
             }
         }
         let restart_contained_at = clock();
+        let dns = networks.controller.dns_server();
         let host = Host {
             state_dir: self.state_dir,
             config: self.config,
@@ -891,7 +889,7 @@ impl Worker {
             restart_cutoffs: Arc::new(restart_cutoffs),
             restart_contained_at,
             keeper,
-            dns: networks.controller.dns_server(),
+            dns,
             takeovers: Arc::new(Mutex::new(takeovers)),
             publications: Arc::default(),
             project_reads: Arc::default(),
@@ -1544,14 +1542,20 @@ impl Host {
     }
 
     fn ask_control(&self, request: placement::Request) -> Result<placement::Reply, Failure> {
+        self.io.block_on(self.control_request(request))
+    }
+
+    async fn control_request(
+        &self,
+        request: placement::Request,
+    ) -> Result<placement::Reply, Failure> {
         let member = self.member()?;
         let (subject, key) = member.local_identity()?;
         if subject != self.queue.subject {
             return Err(local("host_executor_enrolment_changed"));
         }
         let (probe, _unused) = mesh::probe_channel();
-        self.io
-            .block_on(member::contact_placement(&member, &key, request, probe))
+        member::contact_placement(&member, &key, request, probe).await
     }
 
     fn read_fence_floor(&self, executions: Vec<Uuid>) -> Result<Vec<Uuid>, Failure> {

@@ -41,7 +41,8 @@ fn next(route: Route) -> Option<Route> {
     Some(match route {
         Route::Home => Route::Connection,
         Route::Connection => Route::Account,
-        Route::Account => Route::Installation,
+        Route::Account => Route::Appearance,
+        Route::Appearance => Route::Installation,
         Route::Installation => Route::Organisations,
         Route::Organisations => Route::Organisation(lab),
         Route::Organisation(_) => Route::Nodes,
@@ -652,7 +653,7 @@ fn canvas_with_a_collapsed_group() -> Canvas {
     let kind = BlockKind {
         name: "lamp",
         icon: "icons/sun.svg",
-        color: BlockColor {
+        color: BlockColor::Fixed {
             light: Rgb(0x6b4fa0),
             dark: Rgb(0xb9a2e8),
         },

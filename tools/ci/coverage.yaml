@@ -4860,6 +4860,12 @@ coverage:
           - canaveral_domain_cluster::settings::tests::all_settings_have_valid_definitions
           - canaveral_domain_cluster::settings::tests::incomplete_definitions_are_refused
   - capabilities:
+      - feature:settings-defaults-follow-upgrades
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_cluster::settings::tests::new_defaults_reach_unset_values_without_overwriting_choices
+  - capabilities:
       - feature:machine-join-registry-defaults
     checks:
       - job: core/foundation-store
@@ -8845,12 +8851,39 @@ coverage:
           - window::asking_for_more_contrast_keeps_the_place
           - canaveral_console::kit::system::tests::what_steps_back_stays_easy_to_read_with_more_contrast
           - canaveral_console::model::palette::tests::edges_are_clear_with_more_contrast
-          - canaveral_console::model::palette::tests::another_colour_gets_firmer_only_with_more_contrast
           - canaveral_console::kit::theme::tests::each_appearance_shows_its_own_palette
           - canaveral_console::kit::theme::tests::every_system_appearance_has_a_palette
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
-          - canaveral_console::model::palette::tests::neutrals_are_warm_and_never_pure_black_or_white
+          - canaveral_console::model::palette::tests::defaults_are_neutral
           - canaveral_console::model::palette::tests::surfaces_step_darker_in_light_and_lighter_in_dark
+          - canaveral_console::model::palette::tests::accent_cannot_take_over_status_or_waiting_changes
+          - canaveral_console::model::palette::tests::the_waiting_change_orange_is_reserved
+          - canaveral_console::model::palette::tests::hard_to_read_choices_move_and_keep_their_appearance
+          - canaveral_console::model::palette::tests::a_secret_has_a_hue_that_nothing_beside_it_has
+          - canaveral_console::model::themes::tests::theme_text_round_trips_and_ignores_unknown_fields
+          - canaveral_console::model::themes::tests::malformed_fields_and_long_text_are_refused
+          - canaveral_console::model::themes::tests::removing_or_editing_a_theme_keeps_both_choices_valid
+          - appearance::the_keyboard_chooses_a_theme_for_each_system_appearance
+          - appearance::themes_can_be_made_changed_copied_and_deleted_with_keys
+          - appearance::copying_and_pasting_theme_text_validates_before_saving
+          - appearance::appearance_survives_a_restart_and_recovers_from_a_damaged_file
+          - appearance::a_failed_save_at_the_largest_text_shows_the_error_below_its_field
+          - appearance::a_second_console_sees_choices_after_its_window_becomes_active
+          - appearance::changes_that_could_not_be_saved_go_along_with_the_next_one
+          - appearance::an_edit_of_a_theme_that_changed_elsewhere_says_so_on_the_page
+          - appearance::a_kept_change_that_finds_its_theme_changed_says_so
+          - canaveral_console::model::themes::review_tests::damaged_entries_leave_the_other_themes_and_remap_the_choice
+          - canaveral_console::model::themes::review_tests::names_need_visible_text_and_cannot_change_direction
+          - canaveral_console::model::themes::review_tests::stale_edits_and_deletes_use_the_original_and_renames_keep_selection
+          - canaveral_console::model::palette::tests::built_in_actions_focus_selection_and_kinds_stay_apart_from_orange
+          - canaveral_console::model::palette::tests::orange_is_refused_even_when_contrast_moves_a_different_colour_to_it
+          - canaveral_console::kit::theme::tests::dark_fields_and_outline_buttons_keep_text_and_hints_readable
+          - canaveral_console::kit::theme::tests::native_chrome_is_forced_only_for_an_explicit_mode
+          - canaveral_console::kit::theme_store::tests::only_owned_regular_files_that_others_cannot_write_are_read
+          - canaveral_console::kit::theme_store::tests::recovery_never_replaces_an_old_backup_or_the_only_original
+          - canaveral_console::kit::theme_store::tests::competing_writes_merge_and_wait_at_most_about_a_second
+          - canaveral_console::kit::theme_store::tests::a_change_that_is_only_shown_is_never_called_saved
+          - canaveral_console::kit::hue::tests::chart_marks_keep_amber_distinct_from_warning
   - capabilities:
       - feature:console-shared-pieces
     checks:
@@ -16167,6 +16200,13 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
   - capabilities:
+      - feature:public-dns-resolvers-follow-live-settings
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::public_dns_settings_reach_the_executor_and_survive_a_control_outage
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_new_public_dns_setting_rechecks_the_existing_link
+  - capabilities:
       - feature:host-executor-keeps-the-internet-link-only-beside-a-mesh-that-admits-it
     checks:
       - job: core/foundation
@@ -16533,6 +16573,10 @@ coverage:
           - canaverald::client_stream::tests::connections_are_limited_per_caller_service_organisation_and_node
           - canaverald::client_stream::tests::one_projects_bytes_are_spread_over_time
           - canaverald-bin::node_enrolment::control::renewal_tests::client_stream_tests::a_client_connection_reaches_only_the_dedicated_host_it_is_for
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener
+          - canaverald-bin::node_enrolment::client_stream::tests::a_closed_waiting_client_poll_leaves_the_offer_for_the_next_host_poll
+          - canaverald-bin::node_enrolment::client_stream::tests::a_client_offer_with_only_a_partial_length_returns_to_the_queue
+          - canaverald-bin::node_enrolment::client_stream::tests::a_delivered_client_offer_is_never_requeued
       - job: core/sdk
         tests:
           - transport::a_service_connection_needs_no_request_and_a_refusal_is_an_api_error
@@ -19773,6 +19817,39 @@ coverage:
           - canaveral_domain::apply::network::hostname::order::tests::challenge_requires_current_acknowledgements_from_every_advertised_node
           - canaveral_store::tests::sealed_hostname_keys_survive_snapshot_without_plaintext
   - capabilities:
+      - feature:ingress-tunnel-provider
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::tunnel::cloudflare::tests::lost_create_and_delete_answers_reconcile_owned_objects
+          - canaverald::tunnel::cloudflare::tests::refuses_foreign_dns_and_tunnels_and_preserves_changed_records
+          - canaverald::tunnel::cloudflare::tests::reports_retry_and_key_actions_and_waits_for_connections
+          - canaverald::tunnel::cloudflare::tests::route_replacement_has_only_private_origins_and_a_final_404
+          - canaverald::tunnel::cloudflare::tests::dns_recovers_a_concurrent_owned_create_and_reports_later_drift
+          - canaverald::tunnel::cloudflare::tests::dns_refuses_foreign_types_but_finds_its_own_cname_on_the_next_page
+          - canaverald::tunnel::cloudflare::tests::zone_owns_the_apex_and_its_subdomains_only
+          - canaverald::tunnel::cloudflare::tests::null_connections_allow_tunnel_removal
+  - capabilities:
+      - feature:ingress-tunnel-connector
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::tunnel::connector::tests::connector_recovers_stale_files_retries_and_replaces_the_token
+          - canaverald::tunnel::connector::tests::occupied_metrics_port_is_reported_and_triggers_unit_cleanup
+          - canaverald::tunnel::connector::tests::install_finishes_a_private_directory_left_by_an_interruption
+  - capabilities:
+      - feature:ingress-tunnel-private-origin
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ingress::tests::tunnel_cases::unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_ack
+          - canaverald::ingress::tests::tunnel_cases::broken_and_reserved_origins_preserve_direct_routes_and_retry_only_the_socket
+          - canaverald::ingress::tests::tunnel_cases::tunnel_waits_for_the_next_snapshot_while_the_node_lease_lives
+          - canaverald::ingress::tests::tunnel_cases::origin_rejects_a_socket_peer_with_the_wrong_user_id
+          - canaverald::ingress::tests::tunnel_cases::idle_origins_do_not_take_accept_queue_slots
+          - canaverald::ingress::tests::tunnel_cases::conflicting_tunnel_share_preserves_direct_https_without_an_upstream
+          - canaverald::ingress::https::worker::tests::direct_https_and_tunnel_hostnames_share_the_project_connection_limit
+  - capabilities:
       - feature:service-secret-value-custody
       - feature:service-secret-leak-test
       - command:RegisterSecretsKey
@@ -20126,6 +20203,17 @@ coverage:
     checks:
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
+      - feature:paused-microvm-settings-take-effect
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::extending_retention_counts_as_a_change_and_wakes_watchers
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_pauses
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_machine_disk_setting_governs_new_pauses_without_dropping_existing_files
+          - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_extends_an_earlier_pause_using_the_chosen_setting
   - capabilities:
       - command:PauseEphemeral
       - command:PausedEphemeral

@@ -5,6 +5,9 @@
 //! after the new key starts sealing. Existing commands do not introduce a
 //! replacement record and keep their original rules.
 //!
+//! Schema 95 gates the effective settings and pause start time of paused
+//! microVMs. Earlier pause commands keep their original defaults.
+//!
 //! Schema 92 records microVM start times and returns borrowed environments on
 //! forced node removal. Earlier removal commands keep their original rules.
 //!
@@ -139,6 +142,14 @@ pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/73-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_secrets_rotation {
+    pub(crate) const SCHEMA_VERSION: u32 = 95;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP83";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/71";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/71-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_paused_settings {
     pub(crate) const SCHEMA_VERSION: u32 = 92;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP80";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/68";

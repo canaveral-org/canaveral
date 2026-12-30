@@ -238,8 +238,10 @@ which refuses to upgrade a changed one.
 Encrypted cluster backups continue during replacement and include each key
 needed by the snapshot that the daemon can read. A backup can be restored
 when a key is missing. Backup and restore report how many secret values need
-re-entry if the key cannot be recovered. The backup retries if the node's
-identity files change while it captures the image.
+re-entry if the key cannot be recovered. If a restored replacement is in
+progress and its current key is missing, recover that key to resume the
+replacement. The backup retries at the next check, about 20 seconds later, if
+the node's identity files change during capture.
 
 A machine that runs a service with secrets keeps their values in memory only.
 The host executor locks its memory, the installed service may not swap, and

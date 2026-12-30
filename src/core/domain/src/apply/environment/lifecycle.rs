@@ -1,8 +1,13 @@
 use super::*;
+use crate::settings::{SettingsPlace, PAUSED_MICROVM_DISK_BUDGET, PAUSED_MICROVM_RETENTION};
 use std::collections::BTreeMap;
 
 const HOLD_SECONDS: u64 = 60;
 const REFUSALS_PER_MINUTE: u16 = 128;
+const DAY: u64 = 86_400;
+// These numbers are part of the pre-settings rule and must replay unchanged.
+const LEGACY_RETENTION: u64 = 14 * DAY;
+const LEGACY_DISK_PERCENT: u64 = 20;
 
 pub(super) fn request(
     reader: &impl Reader,
@@ -482,6 +487,7 @@ pub(in crate::apply) fn prepare(
                 fenced: false,
                 startup_millis: None,
                 kept_until: None,
+                paused_since: None,
                 resumed_until: None,
                 pause_problem: None,
             };
@@ -536,13 +542,15 @@ pub(in crate::apply) fn prepare(
             {
                 // It never started again, so its files are still there.
                 value.state = EphemeralState::Pausing;
-            } else if !cancel && pauses_now(reader, &value, at)? {
+            } else if !cancel && pauses_now(reader, &value, at, rules)? {
                 value.state = EphemeralState::Pausing;
-            } else if !cancel
-                && (value.state.running() || value.state.paused())
-                && lease_lapsed(&value, at)?
-            {
-                end(&mut value, EphemeralState::Expired)?;
+            } else if !cancel && (value.state.running() || value.state.paused()) {
+                let extended = extend_pause(reader, &mut value, rules)?;
+                if lease_lapsed(&value, at)? {
+                    end(&mut value, EphemeralState::Expired)?;
+                } else if !extended {
+                    return Err(ErrorCode::EphemeralTransition.into());
+                }
             } else {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
@@ -571,6 +579,7 @@ pub(in crate::apply) fn prepare(
             }
             value.state = EphemeralState::Ready;
             lease.resumed_until = None;
+            lease.paused_since = None;
             lease.startup_millis = *startup_millis;
             put_request(&mut plan, value)?;
         }
@@ -637,7 +646,7 @@ pub(in crate::apply) fn prepare(
                     if value.spec.kind != EphemeralKind::LinuxSandbox {
                         return Err(ErrorCode::EphemeralPauseUnsupported.into());
                     }
-                    if !pause_fits(reader, &value)? {
+                    if !pause_fits(reader, &value, rules)? {
                         return Err(ErrorCode::EphemeralPausedDiskFull.into());
                     }
                     EphemeralState::Pausing
@@ -663,7 +672,7 @@ pub(in crate::apply) fn prepare(
                 // and stopped just as control heard that it was ready. Its disk
                 // is kept already, so a refusal would only cost the files. At
                 // its end the share decides, as it does when control is first.
-                EphemeralState::Ready => !value.pause_due(at) || pause_fits(reader, &value)?,
+                EphemeralState::Ready => !value.pause_due(at) || pause_fits(reader, &value, rules)?,
                 // A resumed environment that cannot start is paused again.
                 EphemeralState::Admitted => lease.resumed_until.is_some(),
                 _ => false,
@@ -671,13 +680,21 @@ pub(in crate::apply) fn prepare(
             if !expected {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
-            let until = issuer_deadline(
-                at,
-                paused_default(&crate::cluster::settings::PAUSED_MICROVM_RETENTION)? * 86_400,
-            )
-            .ok_or(ErrorCode::InvalidRequest)?;
             let resumed = lease.resumed_until.take();
-            lease.kept_until = Some(resumed.unwrap_or(until));
+            lease.kept_until = if rules.paused_settings() {
+                if resumed.is_none() {
+                    lease.paused_since = Some(at);
+                }
+                Some(match resumed {
+                    Some(until) => until,
+                    None => issuer_deadline(at, retention(reader, value.project, rules)?)
+                        .ok_or(ErrorCode::InvalidRequest)?,
+                })
+            } else {
+                let until =
+                    issuer_deadline(at, LEGACY_RETENTION).ok_or(ErrorCode::InvalidRequest)?;
+                Some(resumed.unwrap_or(until))
+            };
             lease.pause_problem = if *files_missing {
                 Some(PauseProblem::FilesMissing)
             } else {
@@ -686,6 +703,9 @@ pub(in crate::apply) fn prepare(
             let before = value.held();
             value.lease = Some(lease);
             value.state = EphemeralState::Paused;
+            if resumed.is_some() {
+                extend_pause(reader, &mut value, rules)?;
+            }
             plan = mutation::ephemeral_shrink(reader, lease.node, *lease_id, value.held(), at)?;
             exchange_held(&mut plan, reader, value.project, before, value.held())?;
             put_request(&mut plan, value)?;
@@ -702,6 +722,7 @@ pub(in crate::apply) fn prepare(
                 *project,
                 request_object(*project, *request_id),
             )?;
+            extend_pause(reader, &mut value, rules)?;
             if value.state != EphemeralState::Paused || lease_lapsed(&value, at)? {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
@@ -714,6 +735,7 @@ pub(in crate::apply) fn prepare(
             generation,
         } => {
             let mut value = live(reader, *project, *request_id, *generation)?;
+            extend_pause(reader, &mut value, rules)?;
             if value.state != EphemeralState::Resuming || lease_lapsed(&value, at)? {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
@@ -962,10 +984,49 @@ pub(super) fn lease_lapsed(value: &EphemeralRequest, at: Timestamp) -> Decision<
     Ok(at >= lease.kept_until.unwrap_or(lease.deadline))
 }
 
-/// Our default for a setting of paused environments. What people choose for
-/// it does not count yet, and the list of settings says so.
-fn paused_default(setting: &crate::cluster::settings::Setting) -> StorageResult<u64> {
-    setting.default_integer().ok_or(StoreError::Corrupt)
+fn retention(
+    reader: &impl Reader,
+    project: ProjectScope,
+    rules: CommandRules,
+) -> StorageResult<u64> {
+    if !rules.paused_settings() {
+        return Ok(LEGACY_RETENTION);
+    }
+    let days = mutation::settings::integer_in_use(
+        reader,
+        &PAUSED_MICROVM_RETENTION,
+        SettingsPlace::Project { project },
+    )?;
+    Ok(days * DAY)
+}
+
+/// A published deadline is a promise. Refresh it from the original pause
+/// time when the new setting keeps the files longer. A shorter setting only
+/// changes future pauses, so it cannot bypass the owner's wipe warning.
+pub(super) fn extend_pause(
+    reader: &impl Reader,
+    value: &mut EphemeralRequest,
+    rules: CommandRules,
+) -> Decision<bool> {
+    if !rules.paused_settings() || !value.state.paused() {
+        return Ok(false);
+    }
+    let lease = value.lease.as_mut().ok_or(StoreError::Corrupt)?;
+    let until = lease.kept_until.ok_or(StoreError::Corrupt)?;
+    // Old pauses always used the same duration, including after a failed resume.
+    let legacy_offset = issuer_deadline(0, LEGACY_RETENTION).expect("fixed duration");
+    let since = lease
+        .paused_since
+        .or_else(|| until.checked_sub(legacy_offset))
+        .ok_or(StoreError::Corrupt)?;
+    let extended = issuer_deadline(since, retention(reader, value.project, rules)?)
+        .ok_or(ErrorCode::InvalidRequest)?;
+    if extended <= until {
+        return Ok(false);
+    }
+    lease.kept_until = Some(extended);
+    lease.paused_since = Some(since);
+    Ok(true)
 }
 
 fn pausing_or_paused(value: &EphemeralRequest) -> bool {
@@ -978,23 +1039,35 @@ pub(super) fn pauses_now(
     reader: &impl Reader,
     value: &EphemeralRequest,
     at: Timestamp,
+    rules: CommandRules,
 ) -> Decision<bool> {
-    Ok(value.pause_due(at) && pause_fits(reader, value)?)
+    Ok(value.pause_due(at) && pause_fits(reader, value, rules)?)
 }
 
 /// Whether the disk of `value` fits in the share of its node's disk that all
 /// paused environments there may use together.
-fn pause_fits(reader: &impl Reader, value: &EphemeralRequest) -> Decision<bool> {
+fn pause_fits(
+    reader: &impl Reader,
+    value: &EphemeralRequest,
+    rules: CommandRules,
+) -> Decision<bool> {
     let lease = value.lease.ok_or(StoreError::Corrupt)?;
     let disk = mutation::cluster_view::node_at(reader, lease.node)?
         .inventory
         .capacity()
         .disk_bytes;
-    let limit = u128::from(disk)
-        * u128::from(paused_default(
-            &crate::cluster::settings::PAUSED_MICROVM_DISK_BUDGET,
-        )?)
-        / 100;
+    let percent = if rules.paused_settings() {
+        mutation::settings::integer_in_use(
+            reader,
+            &PAUSED_MICROVM_DISK_BUDGET,
+            SettingsPlace::Machine {
+                node_id: lease.node.node_id,
+            },
+        )?
+    } else {
+        LEGACY_DISK_PERCENT
+    };
+    let limit = u128::from(disk) * u128::from(percent) / 100;
     let paused = on_node(reader, lease.node)?
         .iter()
         .filter(|other| {
@@ -1030,7 +1103,8 @@ pub(super) fn resuming(
             );
         }
         waiting.sort_by_key(|value| value.sequence);
-        for value in waiting {
+        for mut value in waiting {
+            extend_pause(reader, &mut value, CommandRules::CURRENT)?;
             let actor = value.lease.ok_or(StoreError::Corrupt)?.node;
             if actor.node_id == node.id
                 && !lease_lapsed(&value, at)?

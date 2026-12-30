@@ -111,3 +111,134 @@ async fn leader_ticks_keep_a_machine_free_for_a_request_that_waited_too_long() {
     );
     group.close().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_replicated_scheduler_extends_an_earlier_pause_using_the_chosen_setting() {
+    use canaveral_domain::{
+        settings::{edit, SettingsPlace, PAUSED_MICROVM_RETENTION},
+        CommandRules, EphemeralState, Query, QueryKind, View,
+    };
+
+    let group = Group::start_group(9_313, 1, GateMode::Test, true).await;
+    let store = group.node(0);
+    let (node, project, request_id, _) = seed_ephemeral_queue(store).await;
+    let host = Actor::Node(node);
+    let expected = next_admission(store, node).await.unwrap();
+    let generation = expected.generation;
+    let lease_id = Uuid::from_u128(200);
+    done(
+        store,
+        host,
+        40,
+        None,
+        Mutation::AdmitEphemeral { expected, lease_id },
+    )
+    .await;
+    done(
+        store,
+        host,
+        41,
+        None,
+        Mutation::ReadyEphemeral {
+            project,
+            request_id,
+            generation,
+            lease_id,
+            startup_millis: None,
+            admitted_at: None,
+        },
+    )
+    .await;
+    let place = SettingsPlace::Project { project };
+    let key = PAUSED_MICROVM_RETENTION.key;
+    let set = Mutation::ChangeSetting {
+        place,
+        key: key.into(),
+        edit: edit(place, key, false, Some(21_u64.into()), None).unwrap(),
+    };
+    assert_eq!(
+        store
+            .propose(command(operator(), 42, Some(1), set))
+            .await
+            .unwrap(),
+        Applied::Empty.into()
+    );
+    let pause = Mutation::PauseEphemeral {
+        project,
+        request_id,
+        generation,
+    };
+    done(store, operator(), 43, None, pause).await;
+
+    // Replay a host report admitted by the old leader after the setting
+    // existed. Its committed deadline is still based on 14 days.
+    let report = Mutation::PausedEphemeral {
+        project,
+        request_id,
+        generation,
+        lease_id,
+        files_missing: false,
+    };
+    let entry = Prepared::Command {
+        command: Box::new(command(host, 44, None, report)),
+        forwarded_by: None,
+        rules: CommandRules::FenceRemovedEphemerals,
+    };
+    let old = store.raft.client_write(entry).await.unwrap().data.unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Ephemeral(old))) = old else {
+        panic!("old report failed: {old:?}");
+    };
+    let old_lease = old.lease.unwrap();
+    assert_eq!(old.state, EphemeralState::Paused);
+    assert_eq!(old_lease.paused_since, None);
+    let at = committed_clock(store).await;
+    assert_eq!(
+        old_lease.kept_until,
+        canaveral_domain::issuer_deadline(at, 14 * 86_400)
+    );
+
+    let View::EphemeralExpiry(page) = store
+        .read(Query {
+            actor: host,
+            at,
+            kind: QueryKind::ScanEphemeralExpiry(Default::default()),
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value
+    else {
+        panic!("missing scheduler scan");
+    };
+    assert_eq!(page.due.len(), 1);
+    let target = page.due[0];
+    assert_eq!(
+        (target.project, target.request_id, target.generation),
+        (project, request_id, generation)
+    );
+    // The daemon scheduler calls Store::propose even when ticking the clock
+    // requires an intent and a confirmation.
+    let expiry = command(
+        host,
+        45,
+        None,
+        Mutation::ExpireEphemeral {
+            project,
+            request_id,
+            generation,
+        },
+    );
+    let applied = store.propose(expiry.clone()).await.unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Ephemeral(ref paused))) = applied else {
+        panic!("reconciliation failed: {applied:?}");
+    };
+    assert_eq!(paused.state, EphemeralState::Paused);
+    let lease = paused.lease.unwrap();
+    assert_eq!(lease.paused_since, Some(at));
+    assert_eq!(
+        lease.kept_until,
+        canaveral_domain::issuer_deadline(at, 21 * 86_400)
+    );
+    assert_eq!(store.propose(expiry).await.unwrap(), applied);
+    group.close().await;
+}

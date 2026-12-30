@@ -40,6 +40,7 @@ pub mod settings;
 pub mod simulator_keys;
 pub mod specs;
 pub mod text;
+pub mod themes;
 pub mod usage;
 #[path = "../storage/model/volume_use.rs"]
 pub mod volume_use;

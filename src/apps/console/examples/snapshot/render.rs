@@ -81,6 +81,10 @@ pub enum Step {
     Click(String),
     #[cfg(test)]
     Focus(String),
+    #[cfg(test)]
+    DamagedAppearance,
+    #[cfg(test)]
+    Theme(canaveral_console::model::themes::BuiltIn),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
     /// Applies the changes in the review, which make one service.
@@ -530,6 +534,22 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         _ => fixture.connection(),
     };
 
+    #[cfg(test)]
+    if snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::DamagedAppearance))
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        assert_ne!(snapshot.session, FakeSession::Saved);
+        let file = connection.appearance_file().unwrap();
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(file.parent().unwrap())?;
+        std::fs::write(file, "{")?;
+    }
+
     let (mut cx, window, drawn) = open(connection, snapshot, Drawn::build)?;
     cx.update_window(window, |_, window, cx| {
         drawn.update(cx, |drawn, cx| {
@@ -847,6 +867,16 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
     match step {
         #[cfg(test)]
         Step::SelectDatabase | Step::SelectManagedService | Step::RecheckAccess => unreachable!(),
+        #[cfg(test)]
+        Step::DamagedAppearance => {}
+        #[cfg(test)]
+        Step::Theme(theme) => {
+            let theme = *theme;
+            kit::theme::change(cx, move |themes| {
+                themes.select(canaveral_console::model::themes::Choice::BuiltIn(theme));
+                kit::theme::Said::Heard(String::new())
+            });
+        }
         Step::Press(key) => window.press(key, cx),
         Step::Type(text) => match text.strip_prefix('@') {
             None => window.input(text, cx),
