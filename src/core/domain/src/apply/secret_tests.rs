@@ -258,7 +258,8 @@ fn the_first_key_stays_and_only_its_values_are_stored() {
         stored(&f, object),
         Some(Record::SecretValue {
             revision: 1,
-            sealed: sealed(KEY, 1)
+            sealed: sealed(KEY, 1),
+            unreadable: false,
         })
     );
 }
@@ -343,6 +344,22 @@ fn secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits() {
 
         assert_eq!(read(&f).sealing(), next);
         assert_eq!(
+            run(
+                &mut f.tx,
+                command(
+                    Actor::Internal,
+                    813,
+                    None,
+                    Mutation::ChangeSecretsKey {
+                        step: SecretsKeyStep::Finish { to: next },
+                    }
+                )
+            ),
+            Applied::Rejected(ErrorCode::SecretsKeyChanging),
+            "seed {seed}: a voter must keep the previous key while a value needs it"
+        );
+        assert_eq!(read(&f).key_id, KEY);
+        assert_eq!(
             f.send(
                 f.owner,
                 None,
@@ -380,6 +397,7 @@ fn secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits() {
                 let Some(Record::SecretValue {
                     revision: at,
                     sealed,
+                    ..
                 }) = stored(f, *object)
                 else {
                     panic!("seed {seed}: the latest value disappeared");
@@ -538,10 +556,18 @@ fn secrets_key_replacement_lists_only_values_that_need_reentry() {
     };
     assert_eq!(status.request, Some(id(u128::from(request))));
     assert_eq!(status.remaining, Some(1));
+    let Ok(View::Resource(Resource::Project(project))) = read_as(
+        &f.tx,
+        Actor::Internal,
+        QueryKind::Get(Subject::Object(project_object(f.project))),
+    ) else {
+        panic!("no project record");
+    };
     assert_eq!(
         status.reentry,
         [SecretReentry {
             project: f.project,
+            project_name: project.name,
             id: expired.id,
             name: "expired".into()
         }]
@@ -583,7 +609,8 @@ fn a_replace_stores_only_a_value_sealed_for_the_next_revision() {
         stored(&f, object),
         Some(Record::SecretValue {
             revision: 2,
-            sealed: sealed(KEY, 2)
+            sealed: sealed(KEY, 2),
+            unreadable: false,
         })
     );
 }

@@ -112,6 +112,22 @@ pub struct SecretsRotation {
     pub ready: Vec<Uuid>,
     pub waiting: Vec<Uuid>,
     pub old_key_lost: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<SecretsRotationProblem>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretsRotationReason {
+    KeyFileUnwritable,
+    KeyUnavailableOnLeader,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretsRotationProblem {
+    pub node: Uuid,
+    pub reason: SecretsRotationReason,
 }
 
 impl SecretsRotation {
@@ -121,6 +137,7 @@ impl SecretsRotation {
                 && nodes.windows(2).all(|pair| pair[0] < pair[1])
         };
         !self.request.is_nil()
+            && self.problem.is_none_or(|problem| !problem.node.is_nil())
             && sorted(&self.ready)
             && sorted(&self.waiting)
             && self
@@ -176,6 +193,9 @@ pub struct SecretsRotationStatus {
     pub waiting_nodes: Vec<SecretsRotationNode>,
     pub reentry: Vec<SecretReentry>,
     pub old_key_retired: bool,
+    pub retirement_scope: &'static str,
+    pub reason: Option<&'static str>,
+    pub reason_node: Option<SecretsRotationNode>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -189,6 +209,7 @@ pub struct SecretsRotationNode {
 #[serde(rename_all = "camelCase")]
 pub struct SecretReentry {
     pub project: ProjectScope,
+    pub project_name: String,
     pub id: Uuid,
     pub name: String,
 }
@@ -213,6 +234,14 @@ pub enum SecretsKeyStep {
     ReportKeyLoss {
         to: SecretsKeyId,
         old_key_lost: bool,
+    },
+    Waiting {
+        request: Uuid,
+        problem: SecretsRotationProblem,
+    },
+    Unreadable {
+        object: Object,
+        revision: Version,
     },
     Reseal {
         object: Object,

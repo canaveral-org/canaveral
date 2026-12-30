@@ -354,7 +354,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     assert!(confirmed(&daemon, &fresh).await.is_none());
     daemon.stop("-TERM").await;
     std::fs::remove_file(state.join("restored.json")).unwrap();
-    // Refuse to publish a backup if it cannot restore project secrets.
+    // A backup is still worth making without the project secrets key.
     std::fs::remove_file(&restored_key).unwrap();
     // A completed rotation keeps a durable copy alongside the canonical key.
     for entry in std::fs::read_dir(&state).unwrap() {
@@ -369,10 +369,14 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     }
     std::fs::remove_dir_all(&folder).unwrap();
     let daemon = Daemon::from_child(start(&fresh)).await;
-    until("a report that the key is missing", async || {
+    until("a report about the key and the folder", async || {
         let backup = fresh.local_status().await["backup"].clone();
         let problem = backup["problem"].as_str()?;
-        problem.contains("project secrets key").then_some(())
+        (backup["lastBackupAt"].is_u64()
+            && problem.contains("project secrets key")
+            && problem.contains("1 secret value(s)")
+            && problem.contains("could not copy"))
+        .then_some(())
     })
     .await;
 

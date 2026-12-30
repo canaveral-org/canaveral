@@ -92,6 +92,7 @@ fn ask_for_another_key(reader: &impl Reader, request: Uuid) -> Decision<Plan> {
                 ready: Vec::new(),
                 waiting: Vec::new(),
                 old_key_lost: false,
+                problem: None,
             },
         );
     }
@@ -123,36 +124,58 @@ pub(in crate::apply) fn rotation_status(
     };
     let (ready_nodes, waiting_nodes, reentry) = match &rotation {
         Some(rotation) => {
-            let reentry = if rotation.old_key_lost
-                && matches!(rotation.change, SecretsKeyChange::Sealing { .. })
-            {
-                old_values(reader, None, usize::MAX)
-                    .map_err(|_| StoreError::Corrupt)?
-                    .into_iter()
-                    .map(|value| {
-                        let project = value
-                            .object
-                            .collection
-                            .project()
-                            .ok_or(StoreError::Corrupt)?;
-                        let Some(Resource::Secret(secret)) = object_resource(reader, value.object)?
-                        else {
-                            return Err(StoreError::Corrupt);
-                        };
-                        Ok(crate::SecretReentry {
-                            project,
-                            id: secret.id,
-                            name: secret.name,
-                        })
-                    })
-                    .collect::<StorageResult<Vec<_>>>()?
-            } else {
-                Vec::new()
-            };
+            let mut reentry = Vec::new();
+            if matches!(rotation.change, SecretsKeyChange::Sealing { .. }) {
+                for candidate in
+                    old_values(reader, None, usize::MAX, true).map_err(|_| StoreError::Corrupt)?
+                {
+                    if !rotation.old_key_lost && !value(reader, candidate.object)?.2 {
+                        continue;
+                    }
+                    let project = candidate
+                        .object
+                        .collection
+                        .project()
+                        .ok_or(StoreError::Corrupt)?;
+                    let Some(Resource::Secret(secret)) = object_resource(reader, candidate.object)?
+                    else {
+                        return Err(StoreError::Corrupt);
+                    };
+                    let Some(Resource::Project(project_row)) =
+                        object_resource(reader, project_object(project))?
+                    else {
+                        return Err(StoreError::Corrupt);
+                    };
+                    reentry.push(crate::SecretReentry {
+                        project,
+                        project_name: project_row.name,
+                        id: secret.id,
+                        name: secret.name,
+                    });
+                }
+            }
             (nodes(&rotation.ready)?, nodes(&rotation.waiting)?, reentry)
         }
         None => Default::default(),
     };
+    let problem = rotation.as_ref().and_then(|rotation| rotation.problem);
+    let reason = match problem.map(|problem| problem.reason) {
+        Some(SecretsRotationReason::KeyFileUnwritable) => Some("key_file_unwritable"),
+        Some(SecretsRotationReason::KeyUnavailableOnLeader) => Some("key_unavailable_on_leader"),
+        None if rotation
+            .as_ref()
+            .is_some_and(|rotation| rotation.old_key_lost) =>
+        {
+            Some("previous_key_lost")
+        }
+        None if !reentry.is_empty() => Some("unreadable_values"),
+        None if !waiting_nodes.is_empty() => Some("waiting_for_voters"),
+        None => None,
+    };
+    let reason_node = problem
+        .map(|problem| nodes(&[problem.node]))
+        .transpose()?
+        .and_then(|nodes| nodes.into_iter().next());
     Ok(SecretsRotationStatus {
         state,
         remaining,
@@ -161,6 +184,9 @@ pub(in crate::apply) fn rotation_status(
         waiting_nodes,
         reentry,
         old_key_retired: state == "complete",
+        retirement_scope: "every_voter",
+        reason,
+        reason_node,
     })
 }
 
@@ -204,9 +230,31 @@ fn total(reader: &impl Reader) -> StorageResult<u64> {
     Ok(total)
 }
 
-fn value(reader: &impl Reader, object: Object) -> StorageResult<(Version, SealedSecret)> {
+pub(in crate::apply) fn backup_keys(
+    reader: &impl Reader,
+) -> StorageResult<Vec<(SecretsKeyId, u64)>> {
+    let Some(state) = key(reader)? else {
+        return Ok(Vec::new());
+    };
+    let total = total(reader)?;
+    if let Some(SecretsKeyChange::Sealing { to, left }) = state.change() {
+        let current = total.checked_sub(left).ok_or(StoreError::Corrupt)?;
+        let mut keys = vec![(to, current)];
+        if left > 0 {
+            keys.push((state.key_id, left));
+        }
+        return Ok(keys);
+    }
+    Ok(vec![(state.key_id, total)])
+}
+
+fn value(reader: &impl Reader, object: Object) -> StorageResult<(Version, SealedSecret, bool)> {
     match reader.get(&RecordKey::SecretValue(object))? {
-        Some(Record::SecretValue { revision, sealed }) => Ok((revision, sealed)),
+        Some(Record::SecretValue {
+            revision,
+            sealed,
+            unreadable,
+        }) => Ok((revision, sealed, unreadable)),
         _ => Err(StoreError::Corrupt),
     }
 }
@@ -216,6 +264,7 @@ pub(in crate::apply) fn old_values(
     reader: &impl Reader,
     after: Option<Object>,
     limit: usize,
+    include_unreadable: bool,
 ) -> Decision<Vec<OldSecretValue>> {
     let Some(state) = key(reader)? else {
         return Ok(Vec::new());
@@ -240,8 +289,8 @@ pub(in crate::apply) fn old_values(
             if object_resource(reader, object)?.is_none() {
                 continue;
             }
-            let (revision, sealed) = value(reader, object)?;
-            if sealed.key_id() != state.sealing() {
+            let (revision, sealed, unreadable) = value(reader, object)?;
+            if (include_unreadable || !unreadable) && sealed.key_id() != state.sealing() {
                 values.push(OldSecretValue {
                     object,
                     revision,
@@ -274,6 +323,7 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
         ready: ready.clone(),
         waiting: waiting.clone(),
         old_key_lost,
+        problem: None,
     };
     let next = match (step, state.change()) {
         (Step::Distribute { from, to }, Some(Phase::Asked))
@@ -285,6 +335,7 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
                 ready: Vec::new(),
                 waiting: Vec::new(),
                 old_key_lost: false,
+                problem: None,
             }
         }
         (
@@ -333,7 +384,37 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
         {
             let mut rotation = state.rotation.clone().ok_or(StoreError::Corrupt)?;
             rotation.old_key_lost = *old_key_lost;
+            rotation.problem = None;
             rotation
+        }
+        (
+            Step::Waiting {
+                request: expected,
+                problem,
+            },
+            Some(phase),
+        ) if *expected == request && phase != Phase::Complete => {
+            let mut rotation = state.rotation.clone().ok_or(StoreError::Corrupt)?;
+            rotation.problem = Some(*problem);
+            rotation
+        }
+        (Step::Unreadable { object, revision }, Some(Phase::Sealing { to, .. })) => {
+            scope(*object)?;
+            if object_resource(reader, *object)?.is_none() {
+                return Ok(plan);
+            }
+            let (stored, sealed, unreadable) = value(reader, *object)?;
+            if stored == *revision && sealed.key_id() != to && !unreadable {
+                plan.put(
+                    RecordKey::SecretValue(*object),
+                    Record::SecretValue {
+                        revision: stored,
+                        sealed,
+                        unreadable: true,
+                    },
+                );
+            }
+            return Ok(plan);
         }
         (
             Step::Reseal {
@@ -349,7 +430,7 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
             if object_resource(reader, *object)?.is_none() {
                 return Ok(plan);
             }
-            let (stored, previous) = value(reader, *object)?;
+            let (stored, previous, _) = value(reader, *object)?;
             if stored != *revision || previous.key_id() == to {
                 return Ok(plan);
             }
@@ -362,6 +443,7 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
                 Record::SecretValue {
                     revision: stored,
                     sealed: sealed.clone(),
+                    unreadable: false,
                 },
             );
             return Ok(plan);
@@ -375,6 +457,7 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
         ) if *to == expected => {
             let mut rotation = state.rotation.clone().ok_or(StoreError::Corrupt)?;
             rotation.change = Phase::Retiring { from: state.key_id };
+            rotation.problem = None;
             plan.put(RecordKey::SecretsKey, Record::SecretsKey(*to));
             rotation
         }
@@ -416,6 +499,7 @@ fn count_down(
         return Err(StoreError::Corrupt);
     }
     *left = left.checked_sub(1).ok_or(StoreError::Corrupt)?;
+    rotation.problem = None;
     put_rotation(plan, rotation);
     Ok(())
 }
@@ -491,6 +575,7 @@ fn create(
         Record::SecretValue {
             revision: 1,
             sealed: sealed.clone(),
+            unreadable: false,
         },
     );
     plan.put(
@@ -544,6 +629,7 @@ fn replace(
         Record::SecretValue {
             revision,
             sealed: sealed.clone(),
+            unreadable: false,
         },
     );
     Ok(plan)
@@ -735,8 +821,9 @@ pub(in crate::apply) fn recorded_delivery(
         if container.secrets.iter().all(|named| named.id != id) {
             continue;
         }
-        let Some(Record::SecretValue { revision, sealed }) =
-            reader.get(&RecordKey::SecretValue(object))?
+        let Some(Record::SecretValue {
+            revision, sealed, ..
+        }) = reader.get(&RecordKey::SecretValue(object))?
         else {
             return Err(StoreError::Corrupt.into());
         };

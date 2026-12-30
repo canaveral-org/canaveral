@@ -2,7 +2,10 @@
 //! value could stay behind searched afterwards.
 
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
+    Engine as _,
+};
 
 /// Where the key goes unless a setting says otherwise.
 pub(super) const DEFAULT_KEY: &str = "state/service-secrets-wrapping-key";
@@ -89,6 +92,9 @@ pub(super) fn byte_forms(bytes: &[u8]) -> Vec<Vec<u8>> {
     vec![
         bytes.to_vec(),
         STANDARD.encode(bytes).into_bytes(),
+        STANDARD_NO_PAD.encode(bytes).into_bytes(),
+        URL_SAFE.encode(bytes).into_bytes(),
+        URL_SAFE_NO_PAD.encode(bytes).into_bytes(),
         hex.into_bytes(),
         decimal.trim_matches(['[', ']']).as_bytes().to_vec(),
     ]

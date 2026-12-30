@@ -1585,7 +1585,7 @@ components:
     SecretsRotationStatus:
       type: object
       additionalProperties: false
-      required: [state, remaining, request, readyNodes, waitingNodes, reentry, oldKeyRetired]
+      required: [state, remaining, request, readyNodes, waitingNodes, reentry, oldKeyRetired, retirementScope, reason, reasonNode]
       properties:
         state: {type: string, enum: [idle, requested, distributing, sealing, retiring, complete]}
         remaining: {type: [integer, "null"], minimum: 0}
@@ -1597,10 +1597,20 @@ components:
           type: array
           items: {$ref: "#/components/schemas/SecretsRotationNode"}
         reentry:
-          description: The project secrets that must be entered again if the earlier key is unavailable on every voter.
+          description: The project secrets that need re-entry because the earlier key was lost or the saved value could not be opened.
           type: array
           items: {$ref: "#/components/schemas/SecretReentry"}
-        oldKeyRetired: {type: boolean}
+        oldKeyRetired:
+          description: Every voter confirmed retirement of its copy. Other control nodes clean up after applying the completion.
+          type: boolean
+        retirementScope: {type: string, enum: [every_voter]}
+        reason:
+          type: [string, "null"]
+          enum: [key_file_unwritable, key_unavailable_on_leader, previous_key_lost, unreadable_values, waiting_for_voters, null]
+        reasonNode:
+          anyOf:
+            - {$ref: "#/components/schemas/SecretsRotationNode"}
+            - {type: "null"}
     SecretsRotationNode:
       type: object
       additionalProperties: false
@@ -1611,8 +1621,9 @@ components:
     SecretReentry:
       type: object
       additionalProperties: false
-      required: [project, id, name]
+      required: [project, projectName, id, name]
       properties:
+        projectName: {type: string}
         project:
           type: object
           additionalProperties: false

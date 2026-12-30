@@ -193,6 +193,23 @@ fn keeps_the_key(
 }
 
 impl Custody {
+    pub(super) async fn clean_completed(&self) -> Result<(), ErrorCode> {
+        // A newly received candidate may be needed for the next replacement.
+        // Keep its receive lock across the applied-state read and cleanup.
+        let _receiving = self.receiving.0.lock().await;
+        if let Some(state) = self
+            .store
+            .applied_secrets_key()
+            .await
+            .map_err(unavailable)?
+            .filter(|state| state.change() == Some(SecretsKeyChange::Complete))
+        {
+            self.files
+                .prune_completed(state)
+                .map_err(|_| ErrorCode::SecretsKeyUnavailable)?;
+        }
+        Ok(())
+    }
     /// Answer the other control nodes, and give them the key when they lack
     /// it. Runs for as long as the daemon does.
     pub(crate) async fn share(self: &Arc<Self>) {
@@ -627,7 +644,7 @@ impl Custody {
                 tracing::warn!(
                     condition = "secrets_key_not_shared",
                     ?missing,
-                    "a control node of the new set does not have the key of this installation's secrets"
+                    "the proposed voter set lacks the project secrets key; restore it on the proposed voters or remove the absent voters together in one membership change"
                 );
                 return Err(ErrorCode::SecretsKeyUnavailable);
             }
@@ -642,16 +659,21 @@ impl Custody {
         to: SecretsKeyId,
     ) -> BTreeSet<Uuid> {
         join_all(nodes.iter().map(|node| async move {
-            let retired =
-                tokio::time::timeout(PATIENCE, self.ask(*node, &Question::Retire { from, to }))
-                    .await;
-            (!matches!(retired, Ok(Ok(Answer::Yes)))).then_some(*node)
+            (!confirms_retirement(self.ask(*node, &Question::Retire { from, to })).await)
+                .then_some(*node)
         }))
         .await
         .into_iter()
         .flatten()
         .collect()
     }
+}
+
+async fn confirms_retirement(reply: impl std::future::Future<Output = io::Result<Answer>>) -> bool {
+    matches!(
+        tokio::time::timeout(PATIENCE, reply).await,
+        Ok(Ok(Answer::Yes))
+    )
 }
 
 impl AnswerPeers for Custody {
@@ -674,6 +696,12 @@ impl AnswerPeers for Custody {
 mod tests {
     use super::*;
     use crate::service_secrets::files::KeyFiles;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_voter_that_does_not_reply_has_not_retired_its_key() {
+        assert!(!confirms_retirement(std::future::pending()).await);
+        assert!(confirms_retirement(async { Ok(Answer::Yes) }).await);
+    }
 
     /// What the receiver believes, against what was sealed.
     type Change = dyn Fn(&mut Route, &mut Vec<u8>);

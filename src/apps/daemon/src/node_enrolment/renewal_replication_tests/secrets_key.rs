@@ -356,6 +356,36 @@ async fn key_replacement_checks_keys_when_voters_join_or_leave() {
     );
     await_sharing(custody).await;
     custody.allows_voters(&pair, &all).await.unwrap();
+    // A proposed voter needs both keys during sealing. Check the two keys
+    // independently, with the other key and both existing voters present.
+    for key in [old, next] {
+        let held = tempfile::tempdir().unwrap();
+        let original = voters[learner].directory.path();
+        let mut moved = Vec::new();
+        for entry in std::fs::read_dir(original).unwrap() {
+            let entry = entry.unwrap();
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("secrets-key")
+                && std::fs::read(entry.path())
+                    .is_ok_and(|bytes| crate::service_secrets::backup_key_matches(&bytes, key))
+            {
+                let saved = held.path().join(entry.file_name());
+                std::fs::rename(entry.path(), &saved).unwrap();
+                moved.push((saved, entry.path()));
+            }
+        }
+        assert!(!moved.is_empty());
+        assert_eq!(
+            custody.allows_voters(&pair, &all).await,
+            Err(ErrorCode::SecretsKeyUnavailable)
+        );
+        for (saved, original) in moved {
+            std::fs::rename(saved, original).unwrap();
+        }
+        custody.allows_voters(&pair, &all).await.unwrap();
+    }
     commit_membership(
         store,
         MembershipChange::Transition {

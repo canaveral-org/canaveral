@@ -4,7 +4,8 @@
 use super::{unavailable, Custody, SecretContext};
 use canaveral_domain::{
     Actor, Applied, Command, CommandV2, ErrorCode, Mutation, Outcome, Query, QueryKind,
-    SecretsKeyChange, SecretsKeyId, SecretsKeyStep, SecretsRotation, Store, View,
+    SecretsKeyChange, SecretsKeyId, SecretsKeyStep, SecretsRotation, SecretsRotationProblem,
+    SecretsRotationReason, Store, View,
 };
 use canaveral_store::replication::LeaderCommandAuthority;
 use std::{collections::BTreeSet, time::Duration};
@@ -15,15 +16,21 @@ const BATCH: u16 = 16;
 
 impl Custody {
     pub(super) async fn rotate(&self) {
+        let mut last_error = None;
         loop {
-            if let Err(code) = self.rotate_once().await {
-                tracing::debug!(?code, "secrets key replacement is waiting");
+            let error = self.rotate_once().await.err();
+            if error != last_error {
+                if let Some(code) = error {
+                    tracing::warn!(?code, node = %self.store.identity().node_id, "secrets key replacement is waiting");
+                }
+                last_error = error;
             }
             tokio::time::sleep(INTERVAL).await;
         }
     }
 
     pub(crate) async fn rotate_once(&self) -> Result<(), ErrorCode> {
+        self.clean_completed().await?;
         let role = self.store.local_raft_role_term();
         if role.is_some_and(|(role, _)| role != "leader") {
             return Ok(());
@@ -49,10 +56,15 @@ impl Custody {
         };
         let next = match rotation.change {
             SecretsKeyChange::Asked => {
-                let to = self
-                    .files
-                    .candidate(rotation.request, state.key_id)
-                    .map_err(|_| ErrorCode::SecretsKeyUnavailable)?;
+                let Ok(to) = self.files.candidate(rotation.request, state.key_id) else {
+                    return self
+                        .wait(
+                            authority,
+                            rotation,
+                            SecretsRotationReason::KeyFileUnwritable,
+                        )
+                        .await;
+                };
                 SecretsKeyStep::Distribute {
                     from: state.key_id,
                     to,
@@ -116,15 +128,33 @@ impl Custody {
                         )
                         .await?;
                     }
-                    return self.reseal_batch(authority, state.key_id, to).await;
+                    return match self.reseal_batch(authority, state.key_id, to).await {
+                        Err(ErrorCode::SecretsKeyUnavailable) => {
+                            self.wait(
+                                authority,
+                                rotation,
+                                SecretsRotationReason::KeyUnavailableOnLeader,
+                            )
+                            .await
+                        }
+                        result => result,
+                    };
                 }
                 let nodes = self.rotation_members(authority).await?;
-                if rotation.old_key_lost
-                    || !self
-                        .all_missing(&self.other_controls(&nodes), state.key_id)
-                        .await
-                {
+                if rotation.old_key_lost {
                     return Ok(());
+                }
+                if !self
+                    .all_missing(&self.other_controls(&nodes), state.key_id)
+                    .await
+                {
+                    return self
+                        .wait(
+                            authority,
+                            rotation,
+                            SecretsRotationReason::KeyUnavailableOnLeader,
+                        )
+                        .await;
                 }
                 SecretsKeyStep::ReportKeyLoss {
                     to,
@@ -154,6 +184,30 @@ impl Custody {
             SecretsKeyChange::Complete => return Ok(()),
         };
         self.commit_rotation(authority, next).await
+    }
+
+    async fn wait(
+        &self,
+        authority: Option<LeaderCommandAuthority>,
+        rotation: &SecretsRotation,
+        reason: SecretsRotationReason,
+    ) -> Result<(), ErrorCode> {
+        let problem = SecretsRotationProblem {
+            node: self.store.identity().node_id,
+            reason,
+        };
+        if rotation.problem != Some(problem) {
+            self.commit_rotation(
+                authority,
+                SecretsKeyStep::Waiting {
+                    request: rotation.request,
+                    problem,
+                },
+            )
+            .await?;
+            tracing::warn!(?reason, node = %problem.node, "secrets key replacement is waiting");
+        }
+        Ok(())
     }
 
     async fn rotation_members(
@@ -251,9 +305,21 @@ impl Custody {
                 secret_id: value.object.id,
                 value_revision: value.revision,
             };
-            let plaintext = old
-                .open(context, &value.sealed)
-                .map_err(|_| ErrorCode::SecretsKeyUnavailable)?;
+            let Ok(plaintext) = old.open(context, &value.sealed) else {
+                self.commit_rotation(
+                    authority,
+                    SecretsKeyStep::Unreadable {
+                        object: value.object,
+                        revision: value.revision,
+                    },
+                )
+                .await?;
+                tracing::warn!(
+                    project = %context.project_id, secret = %context.secret_id,
+                    "a project secret could not be opened and needs re-entry"
+                );
+                continue;
+            };
             let sealed = new
                 .seal(context, plaintext.expose())
                 .map_err(|_| ErrorCode::Internal)?;

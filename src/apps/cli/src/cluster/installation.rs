@@ -132,7 +132,7 @@ impl Installation {
                 api.send(client.edit_installation(version, body)).await
             }
             Self::ReplaceSecretsKey { status } => {
-                const NOTICE: &str = "Anyone with the old key and old logs, snapshots or backups can still read the values in those copies. Replace the values themselves. In each project, canaveral secret list shows which secrets were delivered to a removed node.";
+                const NOTICE: &str = "Replace values exposed by an old key and its logs, snapshots or backups. Re-enter values if the earlier key is lost or the status lists unreadable secrets. If an absent voter blocks replacement, remove it from the voter set. Remove multiple absent voters together in one change. Backups continue during replacement and retry if node identity files change during capture.";
                 if !status {
                     eprintln!("{NOTICE}");
                     api.send(client.replace_secrets_key()).await?;

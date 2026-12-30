@@ -80,11 +80,22 @@ impl KeyFiles {
         self.version(id).is_ok() || self.any().is_ok_and(|key| key.id == id)
     }
 
-    fn version_path(&self, id: SecretsKeyId) -> PathBuf {
+    pub(super) fn version_path(&self, id: SecretsKeyId) -> PathBuf {
         let mut path = self.path.clone().into_os_string();
         path.push(".key-");
         path.push(URL_SAFE_NO_PAD.encode(id.0));
         path.into()
+    }
+
+    pub(super) fn backup(&self, id: SecretsKeyId) -> Option<Zeroizing<Vec<u8>>> {
+        let _turn = self.turn();
+        let key = self.version(id).ok().or_else(|| {
+            [&self.path, &self.offered]
+                .into_iter()
+                .filter_map(|path| WrappingKey::load(path).ok())
+                .find(|key| key.id == id)
+        })?;
+        Some(contents(&key.secret))
     }
 
     fn version(&self, id: SecretsKeyId) -> io::Result<WrappingKey> {
@@ -229,6 +240,54 @@ impl KeyFiles {
             Ok(_) => return Err(invalid_key("another key file is in its place")),
         }
         private_file::sync_parent(&self.path)
+    }
+
+    /// Once every voter has retired the old key, a learner can have more
+    /// than one obsolete key left over from earlier membership changes.
+    pub(super) fn prune_completed(
+        &self,
+        state: canaveral_domain::SecretsKeyState,
+    ) -> io::Result<()> {
+        let current = state.key_id;
+        self.promote_if_current(current, &Some(state))?;
+        self.committed_key(current)?;
+        let _turn = self.turn();
+        let prefix = self
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| invalid_key("the key file name is invalid"))?;
+        let parent = self
+            .path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        for entry in fs::read_dir(parent)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix(prefix)) else {
+                continue;
+            };
+            let version = suffix.strip_prefix(".key-").is_some_and(|id| {
+                URL_SAFE_NO_PAD
+                    .decode(id)
+                    .is_ok_and(|bytes| bytes.len() == 32)
+            });
+            let candidate = suffix
+                .strip_prefix(".candidate-")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+            if suffix == ".offered" || version || candidate {
+                let path = entry.path();
+                let key = WrappingKey::load(&path)?;
+                if key.id != current {
+                    if version && path != self.version_path(key.id) {
+                        return Err(invalid_key("the file holds another key"));
+                    }
+                    private_file::remove_durable(&path)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn any(&self) -> io::Result<WrappingKey> {

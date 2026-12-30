@@ -256,7 +256,7 @@ errors! {
     SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
     SecretsSingleControl => ("secrets_single_control", 409, "Most control nodes must have the secrets key before the first secret"),
-    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "A control node does not have the secrets key"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "A control node does not have the project secrets key. Restore it on proposed voters or remove the absent voters in one membership change."),
     SettingUnknown => ("setting_unknown", 404, "There is no setting with this key"),
     SettingLevel => ("setting_level", 409, "This setting cannot be changed at this level"),
     SettingType => ("setting_type", 422, "This is not a value of the type of the setting"),

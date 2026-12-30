@@ -396,6 +396,8 @@ pub enum Record {
     SecretValue {
         revision: Version,
         sealed: SealedSecret,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreadable: bool,
     },
     SecretName(Uuid),
     /// The newest revision that each host received. It outlives the permit and
@@ -2259,6 +2261,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             check(reader, identity, Action::Internal, Target::Public)?;
             View::SecretsKey(secrets::key(reader)?)
         }
+        QueryKind::SecretsBackupKeys => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::SecretsBackupKeys(secrets::backup_keys(reader)?)
+        }
         QueryKind::SecretsKeyStatus => {
             check(
                 reader,
@@ -2270,7 +2276,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         }
         QueryKind::OldSecretValues { after, limit } => {
             check(reader, identity, Action::Internal, Target::Public)?;
-            View::OldSecretValues(secrets::old_values(reader, after, page_size(limit)?)?)
+            View::OldSecretValues(secrets::old_values(
+                reader,
+                after,
+                page_size(limit)?,
+                false,
+            )?)
         }
         QueryKind::ServiceSecrets {
             work,

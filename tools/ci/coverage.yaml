@@ -19805,11 +19805,15 @@ coverage:
       - command:ReplaceSecretsKey
       - command:ChangeSecretsKey
       - query:SecretsKeyStatus
+      - query:SecretsBackupKeys
       - query:OldSecretValues
       - error:secrets_key_changing
     checks:
       - job: core/foundation
         tests:
+          - canaverald-bin::service_secrets::tests::retirement_keeps_every_previous_copy_until_the_successor_is_on_disk
+          - canaverald-bin::service_secrets::tests::rotation_names_a_blocked_key_directory_and_skips_an_unreadable_value
+          - canaverald-bin::service_secrets::handover::tests::a_voter_that_does_not_reply_has_not_retired_its_key
           - durable::state_backup::a_lost_control_node_comes_back_on_a_new_machine
           - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::an_accepted_start_receives_its_secrets_once_they_are_on_record
           - durable::secrets::a_secret_leaves_no_trace_of_its_value

@@ -1,6 +1,9 @@
 //! Turn a backup into the state of a new machine.
 
-use super::{sealed, Contents, IDENTITY, OPTIONAL, STORE, WRAPPING_KEYS};
+use super::{
+    missing_key, sealed, secrets_query, Contents, Part, IDENTITY, OPTIONAL, PREVIOUS_SECRETS_KEY,
+    SECRETS_KEY, STORE, WRAPPING_KEYS,
+};
 use crate::{
     config, local,
     local_cli::Failure,
@@ -110,7 +113,8 @@ impl Restore {
                 local("this machine's clock is behind the time of the backup; set the clock first")
             })?;
         let content = sealed::Opener::new(file, bytes, &key);
-        let restored = restore(&state, replaced, content, request.installation_id, age).await?;
+        let (restored, warnings) =
+            restore(&state, replaced, content, request.installation_id, age).await?;
         let mut report = json!({
             "installationId": request.installation_id,
             "backupMadeAt": request.created_at,
@@ -125,6 +129,9 @@ impl Restore {
         }
         if !keys.is_empty() {
             report["wrappingKeyFiles"] = json!(keys);
+        }
+        if !warnings.is_empty() {
+            report["warnings"] = json!(warnings);
         }
         Ok(report)
     }
@@ -228,7 +235,7 @@ async fn restore(
     content: impl Read,
     installation: uuid::Uuid,
     age: u64,
-) -> Result<Vec<Value>, Failure> {
+) -> Result<(Vec<Value>, Vec<String>), Failure> {
     let staging = state.join(STAGING);
     let interrupted = unfinished(state);
     if interrupted {
@@ -242,7 +249,7 @@ async fn restore(
     let new = staging.join("new");
     private_file::private_state_dir(&new).map_err(unwritable)?;
     let prepared = prepare(&new, content, installation, age).await;
-    let (contents, addresses) = match prepared {
+    let (contents, addresses, warnings) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             // An earlier attempt may have replaced files already. Then the
@@ -270,7 +277,7 @@ async fn restore(
     sync(state).map_err(unwritable)?;
     fs::remove_dir_all(&staging).map_err(unwritable)?;
     sync(state).map_err(unwritable)?;
-    Ok(addresses)
+    Ok((addresses, warnings))
 }
 
 /// Build the complete new state in `new`.
@@ -279,53 +286,51 @@ async fn prepare(
     content: impl Read,
     installation: uuid::Uuid,
     age: u64,
-) -> Result<(Contents, Vec<Value>), Failure> {
-    let contents = unpack(content, new)?;
+) -> Result<(Contents, Vec<Value>, Vec<String>), Failure> {
+    let mut contents = unpack(content, new)?;
     if contents.state.identity.installation_id != installation {
         return Err(local("the backup is damaged"));
     }
     restore_backup_image(new.join(STORE), contents.state.identity, age)
         .await
         .map_err(|error| Failure::Startup(format!("could not restore the state: {error}")))?;
-    let secrets = read_stopped(
-        new.join(STORE),
-        contents.state.identity,
-        Query {
-            actor: Actor::Internal,
-            at: 0,
-            kind: QueryKind::SecretsKey,
-        },
-    )
-    .await
-    .map_err(|_| local("could not check the project secrets in the restored state"))?;
-    if let View::SecretsKey(Some(secrets)) = secrets {
-        if !matches!(
-            secrets.change(),
-            None | Some(canaveral_domain::SecretsKeyChange::Complete)
-        ) {
-            return Err(local("this backup was made during secrets key replacement; use a backup made before or after it"));
-        }
-        let file = match private_file::open_private(&new.join(super::SECRETS_KEY), false) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(local("this backup is missing the project secrets key"));
-            }
-            Err(_) => {
-                return Err(local(
-                    "the project secrets key in this backup could not be read",
-                ))
-            }
-        };
+    let secrets = read_stopped(new.join(STORE), contents.state.identity, secrets_query())
+        .await
+        .map_err(|_| local("could not check the project secrets in the restored state"))?;
+    let View::SecretsBackupKeys(keys) = secrets else {
+        return Err(local(
+            "could not check the project secrets in the restored state",
+        ));
+    };
+    let mut warnings = Vec::new();
+    let canonical = new.join(SECRETS_KEY);
+    for (name, (id, values)) in [SECRETS_KEY, PREVIOUS_SECRETS_KEY].into_iter().zip(keys) {
+        let path = new.join(name);
         let mut bytes = Zeroizing::new(Vec::new());
-        file.take(256)
-            .read_to_end(&mut bytes)
-            .map_err(|_| local("the project secrets key in this backup could not be read"))?;
-        if !crate::service_secrets::backup_key_matches(&bytes, secrets.key_id) {
-            return Err(local(
-                "the project secrets key in this backup does not match the stored values",
-            ));
+        let present = contents.files.iter().any(|part| part.name == name);
+        let usable = present
+            && private_file::open_private(&path, false)
+                .and_then(|file| file.take(256).read_to_end(&mut bytes))
+                .is_ok()
+            && crate::service_secrets::backup_key_matches(&bytes, id);
+        if !usable {
+            warnings.push(missing_key(name, values));
+            contents.files.retain(|part| part.name != name);
+            continue;
         }
+        // Keep versioned copies of both keys so a restored in-progress
+        // replacement can resume even if the previous key was unavailable.
+        let version = crate::service_secrets::versioned_key_path(&canonical, id);
+        fs::hard_link(&path, &version).map_err(unwritable)?;
+        let version_name = version.file_name().unwrap().to_string_lossy().into_owned();
+        contents.files.push(Part {
+            name: version_name,
+            size: bytes.len() as u64,
+        });
     }
+    contents
+        .files
+        .retain(|part| part.name != PREVIOUS_SECRETS_KEY);
     // The lost node may come back with the old key. Other nodes must not send
     // their traffic to it, wherever it is.
     if new.join(mesh::KEY_FILE).try_exists().map_err(unwritable)? {
@@ -333,7 +338,7 @@ async fn prepare(
     }
     let addresses = BootstrapReplica::addresses(new)?;
     private_file::write_durable(&new.join(RESTORED), b"{}", true).map_err(unwritable)?;
-    Ok((contents, addresses))
+    Ok((contents, addresses, warnings))
 }
 
 fn unpack(mut content: impl Read, new: &Path) -> Result<Contents, Failure> {
@@ -351,6 +356,7 @@ fn unpack(mut content: impl Read, new: &Path) -> Result<Contents, Failure> {
         IDENTITY.contains(&name)
             || OPTIONAL.contains(&name)
             || WRAPPING_KEYS.contains(&name)
+            || name == PREVIOUS_SECRETS_KEY
             || name == STORE
     };
     let complete = IDENTITY

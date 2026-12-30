@@ -212,21 +212,34 @@ the installation. A marker without its matching database stops startup.
 credentials. To copy it yourself, stop the daemon, copy the whole directory and
 encrypt the copy.
 
-The key that seals project secrets, `service-secrets-wrapping-key`, is in it
-too, so a copy opens every secret. A control node that does not vote yet keeps
-it in `service-secrets-wrapping-key.offered`. To keep the two apart, leave both
-files out of the copy and back the first one up separately. When you restore, put it back with the
-daemon's account as its owner and mode 0600. Every control node gets the key
-from the others and keeps its own file. **When the last file is gone no secret
-can be read again, and no new one can be stored, even after you delete them
-all.**
+Project secrets are sealed with a key stored in `service-secrets-wrapping-key`
+and, on some controls, a file with the same prefix and a `.offered`,
+`.key-<id>`, or `.candidate-<request>` suffix. A raw state copy may contain
+these keys, including the current key after replacement. To keep the keys
+separate from a raw copy, exclude the canonical file and every file with that
+prefix. Keep a separate encrypted copy of the key files you excluded. Restore
+them with the daemon's account as owner and mode 0600.
 
-A daemon that you start yourself can keep the key outside the state directory.
-Create the first secret, stop the daemon, move the file, set
-`service_secrets_key_file` to its new path and start the daemon. From then on
-the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
-is cleared. The installed service does not support this setting yet: its
-configuration belongs to the installer, which refuses to upgrade a changed one.
+Run `canaveral installation replace-secrets-key` to replace the key, and add
+`--status` to check progress. If all copies of the previous key were lost,
+re-enter the values listed in the replacement status. Re-enter any individual
+value that the status says could not be opened. If an absent voter blocks the
+replacement, remove it from the voter set. Remove multiple absent voters
+together in one membership change.
+
+A daemon that you start yourself can keep project secrets keys outside the
+state directory. Stop the daemon, move the canonical file and its companion
+files together, set `service_secrets_key_file` to the canonical path, and
+restart. The daemon needs write access to that directory to create, exchange
+and replace these keys. Use persistent storage. The installed service does
+not support this setting yet. Its configuration belongs to the installer,
+which refuses to upgrade a changed one.
+
+Encrypted cluster backups continue during replacement and include each key
+needed by the snapshot that the daemon can read. A backup can be restored
+when a key is missing. Backup and restore report how many secret values need
+re-entry if the key cannot be recovered. The backup retries if the node's
+identity files change while it captures the image.
 
 A machine that runs a service with secrets keeps their values in memory only.
 The host executor locks its memory, the installed service may not swap, and
