@@ -480,17 +480,12 @@ fn variable_value(variable: &Value) -> Option<&str> {
 
 fn is_sensitive(name: &str, value: Option<&str>) -> bool {
     const WORDS: &[&str] = &[
-        "secret",
         "pass",
-        "password",
-        "passwords",
         "passwd",
         "passphrase",
         "pwd",
         "private",
         "pin",
-        "token",
-        "tokens",
         "key",
         "apikey",
         "privatekey",
@@ -500,10 +495,18 @@ fn is_sensitive(name: &str, value: Option<&str>) -> bool {
         "cookie",
         "dsn",
     ];
+    const SUFFIXES: &[&str] = &[
+        "password",
+        "passwords",
+        "secret",
+        "secrets",
+        "token",
+        "tokens",
+    ];
     const PREFIXES: &[&str] = &["sk-", "ghp_", "github_pat_", "eyj", "akia", "asia", "xox"];
     let name = name.to_ascii_lowercase();
     name.split(|character: char| !character.is_ascii_alphanumeric())
-        .any(|part| WORDS.contains(&part))
+        .any(|part| WORDS.contains(&part) || SUFFIXES.iter().any(|suffix| part.ends_with(suffix)))
         || value.is_some_and(|value| {
             let lower = value.to_ascii_lowercase();
             let random_key = value.len() >= 20
@@ -763,12 +766,21 @@ mod tests {
     }
 
     #[test]
-    fn only_whole_words_in_variable_names_mean_a_secret() {
+    fn sensitive_words_and_suffixes_in_variable_names_are_hidden() {
         for name in [
             "PIN",
             "APP_PIN",
             "API_TOKEN",
             "PASSWORD",
+            "PGPASSWORD",
+            "DBPASSWORD",
+            "dbPassword",
+            "clientSecret",
+            "authToken",
+            "SECRETS",
+            "clientSecrets",
+            "dbPasswords",
+            "refreshTokens",
             "tls-private-key",
             "Db_Dsn",
         ] {

@@ -154,7 +154,15 @@ fn session(f: &Fixture) {
 
 #[gpui_kit::test]
 async fn seeded_deploys_drive_the_canvas_and_leave_a_reason(cx: &mut TestAppContext) {
-    for seed in [1, 4, 12, 23, 37, 48] {
+    const DEFAULT_SEEDS: [u64; 6] = [1, 4, 12, 23, 37, 48];
+    let count =
+        std::env::var("CANAVERAL_CONSOLE_DEPLOY_SEEDS").map_or(DEFAULT_SEEDS.len(), |value| {
+            value
+                .parse::<usize>()
+                .expect("CANAVERAL_CONSOLE_DEPLOY_SEEDS is a seed count")
+        });
+    let extra = (1..).filter(|seed| !DEFAULT_SEEDS.contains(seed));
+    for seed in DEFAULT_SEEDS.into_iter().chain(extra).take(count) {
         scenario(cx, seed).await;
     }
 }

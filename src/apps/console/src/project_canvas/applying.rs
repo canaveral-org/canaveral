@@ -535,9 +535,9 @@ impl ProjectCanvas {
         for (&thing, draft) in &self.waiting.removals {
             let progress = match draft.state {
                 RemovalState::Draft => Draft,
-                RemovalState::Sent(_) | RemovalState::Reading => Applying,
+                RemovalState::Sent(_) | RemovalState::Reading | RemovalState::Removing => Applying,
                 RemovalState::Held => Machine,
-                RemovalState::Failed(_) | RemovalState::Removing => Failed,
+                RemovalState::Failed(_) => Failed,
                 RemovalState::Conflict => Choice,
             };
             mark(thing, progress);
@@ -625,13 +625,16 @@ impl ProjectCanvas {
             .flat_map(str::lines)
             .filter_map(|line| Removal::read(line, place))
         {
-            self.waiting.removals.insert(
-                removal.thing,
-                RemovalDraft {
-                    removal,
-                    state: RemovalState::Draft,
-                },
-            );
+            let state = if super::progress::own_removal(place, removal.thing, cx)
+                && self.removal_is_reported(removal.thing)
+            {
+                RemovalState::Removing
+            } else {
+                RemovalState::Draft
+            };
+            self.waiting
+                .removals
+                .insert(removal.thing, RemovalDraft { removal, state });
         }
         for link in kept
             .as_deref()

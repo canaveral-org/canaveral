@@ -1273,7 +1273,7 @@ async fn each_removal_in_a_chain_gets_time_to_finish(cx: &mut TestAppContext) {
         assert!(world.lock().unwrap().shop.services.iter().any(|resource| {
             resource["spec"]["name"] == name && resource["state"] == "deleting"
         }));
-        pass_time(cx, &fixture, 12);
+        pass_time(cx, &fixture, 20);
         world
             .lock()
             .unwrap()
@@ -1292,7 +1292,8 @@ async fn our_slow_removal_cannot_be_retried_or_taken_back(cx: &mut TestAppContex
     let shop = linked(&["web", "api"]);
     let world = serve(&fixture, &shop);
     world.lock().unwrap().slow = true;
-    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
     remove(cx, &fixture, window, &screen, web(), "web");
     deploy_bar(cx, window);
     settle(cx);
@@ -1301,6 +1302,9 @@ async fn our_slow_removal_cannot_be_retried_or_taken_back(cx: &mut TestAppContex
     let status = waiting_text(cx, window);
     assert!(status.contains("Still being removed"), "{status}");
     assert!(!status.contains("Someone else changed this"), "{status}");
+    let canvas = spoken(cx, window);
+    assert!(canvas.contains("Being applied"), "{canvas}");
+    assert!(!canvas.contains("Could not be applied"), "{canvas}");
     click(cx, window, "review");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -1310,6 +1314,32 @@ async fn our_slow_removal_cannot_be_retried_or_taken_back(cx: &mut TestAppContex
     })
     .unwrap();
     click(cx, window, "not-yet");
+    let prior = screen.downgrade();
+    drop(screen);
+    fixture.answer_me();
+    fixture.answer_projects();
+    visit(
+        cx,
+        window,
+        &shell,
+        Route::ProjectCanvas(parsed(LAB), parsed(&id(0x9b, 2))),
+    );
+    fixture.answer_me();
+    fixture.answer_projects();
+    visit(cx, window, &shell, canvas_route());
+    let screen = cx.update(|cx| {
+        shell
+            .read(cx)
+            .screens()
+            .project_canvas(parsed(LAB), parsed(PROJECT))
+            .unwrap()
+            .clone()
+    });
+    assert!(prior.upgrade().is_none());
+    let status = waiting_text(cx, window);
+    assert!(status.contains("Still being removed"), "{status}");
+    assert!(!status.contains("Someone else changed this"), "{status}");
+    assert_eq!(operations(&fixture), ["deleteService"]);
     world
         .lock()
         .unwrap()

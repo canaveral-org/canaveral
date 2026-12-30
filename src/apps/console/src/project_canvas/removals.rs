@@ -1,6 +1,6 @@
 //! Deletions confirmed in the canvas and held until Deploy.
 
-use canaveral_sdk::types::{Id, VolumeCondition, VolumeResource};
+use canaveral_sdk::types::{Id, PermanentState, VolumeCondition, VolumeResource, VolumeState};
 use gpui_kit::{App, Context, Window};
 
 use super::{applying::Send, map::Thing, screen::ProjectCanvas, text};
@@ -180,6 +180,36 @@ impl ProjectCanvas {
                 .iter()
                 .find(|route| route.id == id)
                 .map(|route| route.version),
+        }
+    }
+
+    /// An earlier request can have lost its answer without starting removal.
+    pub(super) fn removal_is_reported(&self, thing: Thing) -> bool {
+        let Some(things) = self.known_things() else {
+            return false;
+        };
+        match thing {
+            Thing::Service(id) => self
+                .service_of(id)
+                .is_some_and(|service| service.state == PermanentState::Deleting),
+            Thing::Route(id) => things
+                .routes
+                .iter()
+                .any(|route| route.id == id && route.state == PermanentState::Deleting),
+            Thing::Vm(id) => things
+                .vms
+                .iter()
+                .any(|vm| vm.id == id && vm.state == PermanentState::Deleting),
+            Thing::Volume(id) => things
+                .volumes
+                .iter()
+                .any(|volume| volume.id == id && volume.state == VolumeState::Deleting),
+            Thing::Database(id) => {
+                self.databases().into_iter().flatten().any(|database| {
+                    database.id == id && crate::model::databases::deleting(database)
+                })
+            }
+            Thing::Secret(_) => false,
         }
     }
 
