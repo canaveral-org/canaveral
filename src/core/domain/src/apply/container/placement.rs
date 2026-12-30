@@ -1497,11 +1497,6 @@ fn due_move(
                 .filter(|extra| !extra.leaving)
                 .map(|extra| ServiceMove::Retire { slot: extra.slot }),
             change::Due::Cover { home } => {
-                // One that was told to stop still holds its room for a while.
-                let covering = moves
-                    .standins
-                    .values()
-                    .any(|copy| copy.reason == MoveReason::Drain);
                 let mut yields = false;
                 let mut covered = false;
                 let mut retained = false;
@@ -1525,17 +1520,16 @@ fn due_move(
                     // After a restart control first has to admit every host
                     // again. Do not take that for a full cluster.
                     Some(slot) if fits_under(slot, Gate::Committed)? => None,
-                    // Without room for an extra copy, the new copy takes the
-                    // place of an old one. A copy that serves, or that moves
-                    // while another serves for it, stays while a drain uses
-                    // the room, which is free again afterwards.
+                    // A full cluster can reuse room held by an old copy that
+                    // has never proved its settings and is not serving.
+                    // Leave the room alone while a drain cover serves for it.
                     _ if change::in_place(&copies, home)
+                        && !serves
                         && !proven(home)
                         && !rollout.in_place_failed
                         && !retained
-                        && !(covering && (serves || covered) && reservation(home)?.is_some())
-                        && takes_over(reader, holds, value, home, clock, gate, secret_files)?
-                        && (!serves || others_stay(Some(home), None, true, &mut settle_room)?) =>
+                        && !(covered && reservation(home)?.is_some())
+                        && takes_over(reader, holds, value, home, clock, gate, secret_files)? =>
                     {
                         Some(ServiceMove::Replace { replica: home })
                     }

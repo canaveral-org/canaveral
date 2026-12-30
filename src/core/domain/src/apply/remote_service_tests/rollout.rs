@@ -1791,6 +1791,14 @@ fn a_needed_running_extra_stays_while_it_proves_its_settings() {
 }
 
 #[test]
+fn a_newly_serving_home_keeps_its_room_when_a_later_edit_arrives() {
+    // The added replica starts while all three eligible machines are full.
+    // The next edit arrives before that replica has served long enough to
+    // prove its settings. It still counts toward the three serving homes.
+    shuffled_rollout(4235);
+}
+
+#[test]
 fn a_home_trial_keeps_its_room_and_settings_through_restoration() {
     use crate::remote_service::{HomeTrial, HomeTrialPhase};
 

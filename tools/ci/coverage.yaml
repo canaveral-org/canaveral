@@ -17989,6 +17989,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_needed_drain_copy_keeps_its_room_until_the_rollout_can_start
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::redundant_proven_covers_give_room_to_superseding_settings
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_needed_running_extra_stays_while_it_proves_its_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_newly_serving_home_keeps_its_room_when_a_later_edit_arrives
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::rolling_back_with_needed_covers_finishes_without_extra_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::reducing_or_deleting_a_service_frees_waiting_drain_covers
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_good_change_at_any_pass_of_a_drain_finishes_in_tight_room
