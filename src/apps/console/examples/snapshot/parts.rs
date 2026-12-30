@@ -12,7 +12,7 @@ use canaveral_console::{
 use canaveral_sdk::types::AppIcon;
 use gpui_kit::{
     px, App, AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Render, Window,
+    ParentElement as _, Render, Styled as _, Window,
 };
 
 #[derive(Clone, Copy)]
@@ -26,6 +26,8 @@ enum Part {
     Split,
     Panel,
     Bar,
+    Canvas,
+    Review,
     Dialog,
     Line,
     Column,
@@ -65,6 +67,8 @@ const PARTS: &[(Part, &str)] = &[
     (Part::Split, "Split"),
     (Part::Panel, "Side panel"),
     (Part::Bar, "Bar"),
+    (Part::Canvas, "Canvas controls"),
+    (Part::Review, "Change review"),
     (Part::Dialog, "Dialog"),
     (Part::Line, "Line"),
     (Part::Column, "Column"),
@@ -368,28 +372,149 @@ impl Parts {
                 ));
             }
             Part::Panel => {
-                group = group.child(kit::side_panel(
-                    "panel",
-                    "orders",
-                    |_, _| {},
-                    vec![
-                        detail("database", "PostgreSQL"),
-                        card("active", "Active version"),
-                    ],
-                    cx,
+                group = group.child(kit::panel_width(
+                    gpui_kit::div().child(kit::side_panel(
+                        "panel",
+                        "orders",
+                        |_, _| {},
+                        vec![
+                            detail("database", "PostgreSQL"),
+                            card("active", "Active version"),
+                        ],
+                        cx,
+                    )),
+                    true,
                 ))
             }
+            Part::Canvas => {
+                let noop: kit::OnSelect = Rc::new(|_, _| {});
+                let make_bar = |title: &'static str, ready| {
+                    kit::canvas_controls::changes(
+                        title.into(),
+                        ("Details", "Review changes", "Deploy"),
+                        (ready, !ready),
+                        noop.clone(),
+                        noop.clone(),
+                        cx,
+                    )
+                    .into_any_element()
+                };
+                group = group
+                    .children(kit::canvas_controls::over_panel(Some(make_bar(
+                        "Apply 2 changes",
+                        true,
+                    ))))
+                    .child(
+                        gpui_kit::div()
+                            .h(px(224.))
+                            .child(kit::canvas_controls::viewport(
+                                kit::column("canvas-sample", Gap::Small)
+                                    .child(kit::card_title("Project canvas"))
+                                    .child(kit::canvas_controls::focus_outline(cx)),
+                                kit::canvas_controls::Actions {
+                                    views: "Show as",
+                                    canvas: "Canvas",
+                                    list: "List",
+                                    new: "New",
+                                    new_name: "New service",
+                                    enabled: true,
+                                    primary: true,
+                                    show_list: noop.clone(),
+                                    add: noop.clone(),
+                                },
+                                Some(make_bar("Waiting to confirm web.", false)),
+                                vec![vec![kit::canvas_controls::Tool {
+                                    id: "sample-fit",
+                                    name: "Show all",
+                                    icon: kit::Icon::Maximize.into(),
+                                    on_press: noop,
+                                }]],
+                                |_, _, _| {},
+                                (false, window),
+                                cx,
+                            )),
+                    );
+            }
+            Part::Review => {
+                let row = kit::review::change(
+                    0,
+                    vec!["Changes the image.".into()],
+                    None,
+                    vec![kit::review::quiet_button(
+                        "sample-take-back",
+                        "Take back",
+                        None,
+                        true,
+                        |_, _, _| {},
+                    )
+                    .into_any_element()],
+                    cx,
+                );
+                group = group
+                    .child(kit::review::group(
+                        0,
+                        "web".into(),
+                        Symbol::Kind(Kind::Service),
+                        Vec::new(),
+                        vec![row.into_any_element()],
+                        cx,
+                    ))
+                    .child(kit::review::actions(
+                        kit::button_of(
+                            "sample-deploy",
+                            "Deploy",
+                            ButtonKind::Main,
+                            ButtonState::Ready,
+                            |_, _, _| {},
+                        )
+                        .into_any_element(),
+                        kit::button_of(
+                            "sample-wait",
+                            "Not yet",
+                            ButtonKind::Usual,
+                            ButtonState::Ready,
+                            |_, _, _| {},
+                        )
+                        .into_any_element(),
+                        kit::button_of(
+                            "sample-take-back-all",
+                            "Take back all",
+                            ButtonKind::Quiet,
+                            ButtonState::Ready,
+                            |_, _, _| {},
+                        )
+                        .into_any_element(),
+                        cx,
+                    ));
+            }
             Part::Dialog => {
-                group = group.child(kit::button_of(
-                    "open-dialog",
-                    "Open dialog",
-                    ButtonKind::Main,
-                    ButtonState::Ready,
-                    |_, window, cx| {
-                        let content = cx.new(|_| SampleDialog);
-                        kit::open_dialog("Rename project", content.into(), true, window, cx);
-                    },
-                ))
+                group = group
+                    .child(kit::button_of(
+                        "open-dialog",
+                        "Open dialog",
+                        ButtonKind::Main,
+                        ButtonState::Ready,
+                        |_, window, cx| {
+                            let content = cx.new(|_| SampleDialog);
+                            kit::open_dialog("Rename project", content.into(), true, window, cx);
+                        },
+                    ))
+                    .child(kit::button_of(
+                        "open-centered-dialog",
+                        "Review changes",
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
+                        |_, window, cx| {
+                            let content = cx.new(|_| SampleDialog);
+                            kit::open_centered_dialog(
+                                "Review changes",
+                                content.into(),
+                                |_| None,
+                                window,
+                                cx,
+                            );
+                        },
+                    ))
             }
             Part::Line => {
                 group = group.child(

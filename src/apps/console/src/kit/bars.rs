@@ -15,9 +15,9 @@ use gpui_kit::{
     deferred, div, point,
     prelude::FluentBuilder as _,
     px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _, PathBuilder, Pixels,
-    Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
+    PathBuilder, Pixels, Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 
 use crate::model::{look::Tone, text::frame};

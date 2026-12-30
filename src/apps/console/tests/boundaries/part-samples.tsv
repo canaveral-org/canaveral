@@ -32,6 +32,10 @@ kit/button.rs::main_action	- Legacy form action goes when the forms move to Butt
 kit/button.rs::pagination	- The last page of Projects shows this control with disabled reasons.
 kit/button.rs::pressable	- The Card and Rows samples use this interaction surface with their content.
 kit/button.rs::views	View switch
+kit/canvas_controls.rs::changes	Canvas controls
+kit/canvas_controls.rs::focus_outline	Canvas controls
+kit/canvas_controls.rs::over_panel	Canvas controls
+kit/canvas_controls.rs::viewport	Canvas controls
 kit/caption.rs::caption	State
 kit/card.rs::outline	- The canvas and the miniature use this drawing for a place without a block.
 kit/card.rs::padded	- The Card sample uses this surface and its padding.
@@ -49,6 +53,7 @@ kit/cards.rs::facts	- Legacy fact list goes when Compute moves to Details table.
 kit/cards.rs::large_cards	- The Projects scene draws the project previews with this Grid variant.
 kit/cards.rs::named_technical	- Technical details shows the same disclosure with its usual name.
 kit/cards.rs::overview	- Node and organisation show this legacy card heading before moving to shared details.
+kit/cards.rs::panel_width	Side panel
 kit/cards.rs::person	- Person draws this portrait with a name beside it.
 kit/cards.rs::person_head	Person
 kit/cards.rs::project_picture	Card
@@ -126,6 +131,10 @@ kit/meter.rs::meter	Meter	kit::meter::meter
 kit/panel_navigation.rs::index	Split
 kit/panel_navigation.rs::symbol	Icon
 kit/panel_navigation.rs::tabs	Tabs	kit::panel_navigation::tabs
+kit/review.rs::actions	Change review
+kit/review.rs::change	Change review
+kit/review.rs::group	Change review
+kit/review.rs::quiet_button	Change review
 kit/ring.rs::ring	Ring	kit::ring::ring
 kit/said.rs::announced	- Only a screen reader announces the last global message.
 kit/said.rs::announcement	- Only a screen reader announces text updates.
@@ -136,11 +145,9 @@ kit/scroll.rs::scrollbar	- The Log sample uses this scrollbar on its output.
 kit/scroll.rs::scrolling	Catalogue layout
 kit/scroll.rs::scrolling_page	- The project canvas shows its service panel beneath a bar that can scroll away.
 kit/search.rs::render	Find	self.search.render
-kit/section.rs::beside	- Legacy split adapter goes when the Canvas moves to Split.
 kit/section.rs::fields	Details table
 kit/section.rs::group	Section
 kit/section.rs::row	- Legacy form actions go when the remaining dialogs move to the shared footer.
-kit/section.rs::rows	- Legacy list goes when the Canvas moves to Rows.
 kit/section.rs::section	Section
 kit/section.rs::section_with	- Legacy card section goes when the panel moves to Card.
 kit/section.rs::table	Details table

@@ -55,7 +55,7 @@ pub(crate) fn open_dialog_with_footer(
     );
 }
 
-pub(crate) fn open_centered_dialog(
+pub fn open_centered_dialog(
     title: &'static str,
     content: gpui_kit::AnyView,
     footer: impl Fn(&App) -> Option<AnyElement> + 'static,

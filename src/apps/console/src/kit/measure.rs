@@ -42,6 +42,7 @@ pub const CANVAS_ICON: f32 = 20.;
 pub const CANVAS_CHANGE_ICON: f32 = 16.;
 pub const CANVAS_ARROW: f32 = 8.;
 pub const CANVAS_MAP_HEIGHT: f32 = 72.;
+pub const CANVAS_FACT_MIN: f32 = 140.;
 pub const CANVAS_MAP_WIDTH: f32 = 120.;
 pub(super) const SHORT_RAIL_TARGET: Rems = scaled(24.);
 pub const BLOCK: Rems = scaled(CANVAS_BLOCK);
@@ -49,7 +50,6 @@ pub const GRID: Rems = scaled(CANVAS_GRID);
 pub const ROW: Rems = scaled(56.);
 pub const MENU: Rems = scaled(320.);
 pub(super) const RAIL_CARET: Rems = scaled(14.);
-pub(super) const NAVIGATION_MARK: Rems = scaled(6.);
 pub(super) const COUNT_ICON: Rems = scaled(14.);
 pub(super) const METER_HEIGHT: Rems = scaled(4.);
 pub(super) const RESERVATION_HEIGHT: Rems = scaled(6.);
@@ -128,6 +128,7 @@ pub(super) const OUTLINE_HEIGHT: Rems = scaled(88.);
 pub(super) const OUTLINE_WIDTH: Rems = scaled(232.);
 
 pub(super) const CANVAS_CHANGE_BAR: Rems = scaled(320.);
+pub(super) const CANVAS_TOOL_COMPACT: Rems = scaled(22.);
 pub(super) const CANVAS_CHANGE_BUTTON: Rems = scaled(28.);
 pub(super) fn canvas_change_inset(text_scale: f32) -> Pixels {
     px(CANVAS_GRID * text_scale) - EDGE

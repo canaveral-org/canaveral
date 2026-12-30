@@ -36,7 +36,7 @@ use crate::{
         Live, MutationId, MutationState, Mutations, Session,
     },
     canvas::{BlockPosition, BlockRow, CanvasEvent, CanvasView, Command, Refusal, Tone},
-    kit::{self, ListRow},
+    kit::{self, bars},
     model::{
         errors::{self, Wording},
         live::LiveState,
@@ -1149,9 +1149,8 @@ impl ProjectCanvas {
         }
     }
 
-    fn open(&self, thing: Thing, label: &str) -> Option<AnyElement> {
+    fn open_target(&self, thing: Thing) -> Option<(Id, Route)> {
         let to = self.screen(thing).filter(|_| !self.is_planned(thing))?;
-        let navigate = self.navigate.clone();
         let id = match thing {
             Thing::Route(id)
             | Thing::Service(id)
@@ -1160,6 +1159,12 @@ impl ProjectCanvas {
             | Thing::Database(id) => id,
             Thing::Secret(_) => return None,
         };
+        Some((id, to))
+    }
+
+    fn open(&self, thing: Thing, label: &str) -> Option<AnyElement> {
+        let (id, to) = self.open_target(thing)?;
+        let navigate = self.navigate.clone();
         let storage = matches!(to, Route::Databases | Route::Database(..));
         let button = kit::action(
             ElementId::Name(format!("open-{id}").into()),
@@ -1383,32 +1388,47 @@ impl ProjectCanvas {
                 .iter()
                 .filter(|(thing, _)| belongs(thing))
                 .map(|(thing, block)| {
-                    let state = block.state.as_ref().map(|state| state.text.as_str());
-                    let rows = block.rows.iter().filter_map(|row| match row {
+                    let facts = block.rows.iter().filter_map(|row| match row {
                         BlockRow::Text { name, value } => Some(format!("{name}: {value}")),
                         BlockRow::Meter { .. } | BlockRow::Chart(_) => None,
                     });
-                    let state = state.into_iter().chain(block.detail.as_deref());
-                    let beside: Vec<_> = state.map(str::to_owned).chain(rows).collect();
-                    let beside = beside.join(". ");
-                    ListRow {
-                        main: block.label.clone(),
-                        name: format!("{}. {beside}", block.label),
-                        beside,
-                        current: false,
-                        actions: self.open(*thing, &block.label).into_iter().collect(),
+                    let detail = block
+                        .detail
+                        .iter()
+                        .cloned()
+                        .chain(facts)
+                        .collect::<Vec<_>>()
+                        .join(". ");
+                    let status = block
+                        .state
+                        .as_ref()
+                        .map(|state| (state.tone, state.text.clone()));
+                    let open = self.open_target(*thing);
+                    let row_id = match open {
+                        Some((id, _)) => format!("open-{id}"),
+                        None => format!("row-{thing:?}"),
+                    };
+                    let description = kit::Description {
+                        identity: kit::Identity::Symbol(details::symbol(*thing)),
+                        name: block.label.clone(),
+                        detail,
+                        state: status,
+                    };
+                    let row = kit::Item::described(row_id, description);
+                    if let Some((_, to)) = open {
+                        let navigate = self.navigate.clone();
+                        row.open(Rc::new(move |window, cx| navigate(to, window, cx)))
+                    } else {
+                        row
                     }
                 })
                 .collect();
             (!rows.is_empty()).then(|| {
-                let rows = kit::rows(id, title, rows, cx);
+                let rows = kit::items(id, title, rows, cx);
                 kit::section(id, title, rows, cx)
             })
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::column("canvas-list", kit::Gap::Sections)
             .children(part("addresses", words::ADDRESSES, |thing| {
                 matches!(thing, Thing::Route(_))
             }))
@@ -1598,7 +1618,7 @@ impl ProjectCanvas {
             panel.set_change_unavailable(change_unavailable, cx);
             panel.set_database_volumes(data_volumes, cx);
         });
-        kit::canvas_controls::beside_panel(panel.clone(), full)
+        kit::panel_width(div().child(panel.clone()), full).into_any_element()
     }
 
     fn form_panel(&self, low: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1695,7 +1715,7 @@ impl ProjectCanvas {
             actions.push(delete.into_any_element());
         }
         let later =
-            (!removes).then(|| details::quiet("delete-later", secret_words::DELETE_LATER, cx));
+            (!removes).then(|| kit::quiet_line("delete-later", secret_words::DELETE_LATER, cx));
         let part = div()
             .flex()
             .flex_col()
@@ -1785,17 +1805,11 @@ impl ProjectCanvas {
                 _ => None,
             },
         ];
-        let parts = div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .text_sm()
-            .children(parts.into_iter().flatten());
-        let parts = vec![parts.into_any_element()];
+        let parts = parts.into_iter().flatten().collect();
         let canvas = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| Self::close(&canvas, window, cx);
         let panel = kit::side_panel("details", shown.label.clone(), close, parts, cx);
-        Some(kit::canvas_controls::beside_panel(panel, narrow))
+        Some(kit::panel_width(div().child(panel), narrow).into_any_element())
     }
 
     fn managed_version(&self, thing: Thing) -> Option<(u64, bool)> {
@@ -2022,7 +2036,12 @@ impl ProjectCanvas {
 impl Render for ProjectCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = div().size_full().flex().flex_col();
-        let padded = kit::canvas_controls::content_below;
+        let padded = |content| {
+            kit::scrolling(
+                "content-below",
+                bars::screen_inset(kit::page("canvas-content").child(content), true),
+            )
+        };
         // A panel that nobody sees must not go on reading.
         if !self.shows_canvas(cx) {
             self.remember_panel_tab(cx);
@@ -2137,7 +2156,7 @@ impl Render for ProjectCanvas {
                 .flex()
                 .flex_col()
                 .child(padded(content.into_any_element()));
-            return frame.child(kit::beside(content, None, cx));
+            return frame.child(kit::split(content, None));
         }
         if !canvas {
             return frame.child(self.tools(cx)).child(padded(self.rows(cx)));
@@ -2152,7 +2171,7 @@ impl Render for ProjectCanvas {
             let form = div().size_full().flex().justify_center().children(form);
             return frame
                 .children(kit::canvas_controls::over_panel(self.floating_changes(cx)))
-                .child(kit::beside(form, None, cx));
+                .child(kit::split(form, None));
         }
         let view = self.canvas(window, cx);
         let actions = self.canvas_actions(cx);
@@ -2167,10 +2186,15 @@ impl Render for ProjectCanvas {
             .child(view);
         let narrow = kit::is_narrow(window, cx);
         let short_service = match self.narrow_details {
-            Some(Thing::Service(id)) if low && narrow && self.selected(cx) == self.narrow_details => Some(id),
+            Some(Thing::Service(id))
+                if low && narrow && self.selected(cx) == self.narrow_details =>
+            {
+                Some(id)
+            }
             _ => None,
         };
-        let waiting = short_service.is_some()
+        let waiting = short_service
+            .is_some()
             .then(|| kit::canvas_controls::over_panel(self.floating_changes(cx)))
             .flatten();
         let first = (low && waiting.is_some()).then(|| self.narrow_waiting_focus.clone());
@@ -2221,6 +2245,6 @@ impl Render for ProjectCanvas {
             (details.is_some(), window),
             cx,
         );
-        frame.child(kit::beside(drawing, details, cx))
+        frame.child(kit::split(drawing, details))
     }
 }

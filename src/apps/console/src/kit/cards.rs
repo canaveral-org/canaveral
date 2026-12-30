@@ -533,13 +533,24 @@ fn panel_head(name: SharedString, on_close: Close) -> impl IntoElement {
         )
 }
 
+/// Gives a panel its place beside the work, or all the width in a narrow window.
+pub fn panel_width(panel: Div, full: bool) -> Div {
+    panel
+        .flex_none()
+        .min_w_0()
+        .when(full, |panel| panel.w_full())
+        .when(!full, |panel| panel.w(measure::PANEL))
+        .max_w_full()
+        .h_full()
+}
+
 fn panel(
     id: &'static str,
     name: SharedString,
     on_close: Close,
     cx: &App,
 ) -> impl IntoElement + ParentElement {
-    div()
+    panel_width(div(), false)
         .id(id)
         .test_support()
         .role(Role::Complementary)
@@ -553,9 +564,6 @@ fn panel(
         .flex()
         .min_w_0()
         .flex_col()
-        .w(measure::PANEL)
-        .max_w_full()
-        .h_full()
         .bg(hsla(palette(cx).grouped))
         .when(super::system::is_lined(cx), |panel| {
             panel.border_l_1().border_color(hsla(palette(cx).edge))

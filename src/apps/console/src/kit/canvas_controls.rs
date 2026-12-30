@@ -3,10 +3,7 @@
 use gpui_kit::{
     assets::IconName,
     base::StyledExt as _,
-    component::{
-        button::{Button, ButtonVariants as _},
-        Disableable as _, Selectable as _, Sizable as _,
-    },
+    component::{Disableable as _, Sizable as _},
     div,
     prelude::FluentBuilder as _,
     AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -15,7 +12,7 @@ use gpui_kit::{
 
 use super::{card, look::hsla, measure, palette, ButtonKind, OnSelect};
 
-pub(crate) fn over_panel(changes: Option<AnyElement>) -> Option<impl IntoElement> {
+pub fn over_panel(changes: Option<AnyElement>) -> Option<impl IntoElement> {
     changes.map(|changes| {
         div()
             .flex()
@@ -24,42 +21,6 @@ pub(crate) fn over_panel(changes: Option<AnyElement>) -> Option<impl IntoElement
             .p(measure::LG)
             .child(changes)
     })
-}
-
-pub(crate) fn detail_panel(contents: AnyElement, narrow: bool, compact_logs: bool) -> AnyElement {
-    div()
-        .h_full()
-        .min_h_0()
-        .min_w_0()
-        .when(narrow, |panel| panel.w_full())
-        .flex()
-        .flex_col()
-        .when(!compact_logs, |panel| panel.pt(measure::LG))
-        .child(contents)
-        .into_any_element()
-}
-
-pub(crate) fn beside_panel(contents: impl IntoElement, narrow: bool) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .min_w_0()
-        .h_full()
-        .when(narrow, |panel| panel.w_full())
-        .when(!narrow, |panel| panel.w(measure::PANEL))
-        .child(contents)
-        .into_any_element()
-}
-
-pub(crate) fn content_below(contents: AnyElement) -> impl IntoElement {
-    super::scrolling(
-        "content-below",
-        div()
-            .px(measure::LG)
-            .pt(measure::LG)
-            .pb(measure::XL)
-            .child(contents),
-    )
 }
 
 fn actions_room(window: &Window, beside_panel: bool, cx: &App) -> f32 {
@@ -73,7 +34,7 @@ fn actions_room(window: &Window, beside_panel: bool, cx: &App) -> f32 {
     super::in_points(window.viewport_size().width - occupied, cx)
 }
 
-pub(crate) struct Actions {
+pub struct Actions {
     pub views: &'static str,
     pub canvas: &'static str,
     pub list: &'static str,
@@ -90,16 +51,10 @@ impl Actions {
         let show = self.show_list;
         let add = self.add;
         let view = |label: &'static str, icon, chosen| {
-            super::button::button_kind(label, ButtonKind::Quiet)
+            super::button::view_choice(label, chosen)
                 .small()
                 .h_full()
                 .text_size(measure::DETAIL)
-                .selected(chosen)
-                .accessibility_label(if chosen {
-                    format!("{label}, shown now")
-                } else {
-                    label.to_owned()
-                })
                 .when(icons, |button| {
                     button.w(measure::BAR_BUTTON).icon(icon).tooltip(label)
                 })
@@ -149,7 +104,7 @@ impl Actions {
     }
 }
 
-pub(crate) fn focus_outline(cx: &App) -> impl IntoElement {
+pub fn focus_outline(cx: &App) -> impl IntoElement {
     div()
         .id("canvas-focus")
         .test_support()
@@ -161,7 +116,7 @@ pub(crate) fn focus_outline(cx: &App) -> impl IntoElement {
 }
 
 /// A command in a small group of icon controls.
-pub(crate) struct Tool {
+pub struct Tool {
     pub id: &'static str,
     pub name: &'static str,
     pub icon: IconName,
@@ -171,14 +126,13 @@ pub(crate) struct Tool {
 impl Tool {
     fn render(self, compact: bool) -> impl IntoElement {
         let on_press = self.on_press;
-        Button::new(self.id)
-            .ghost()
+        super::button::button_kind(self.id, ButtonKind::Quiet)
             .small()
             .icon(self.icon)
             .tooltip(self.name)
             .w_full()
             .h(if compact {
-                measure::scaled(22.)
+                measure::CANVAS_TOOL_COMPACT
             } else {
                 measure::BAR_BUTTON
             })
@@ -187,7 +141,7 @@ impl Tool {
 }
 
 /// The viewport keeps its whole area. Controls take up space only where drawn.
-pub(crate) fn viewport(
+pub fn viewport(
     work: impl IntoElement,
     actions: Actions,
     changes: Option<AnyElement>,
@@ -254,7 +208,7 @@ pub(crate) fn viewport(
 }
 
 /// The main changes action and the way to review it.
-pub(crate) fn changes(
+pub fn changes(
     title: SharedString,
     (details, review, deploy): (&'static str, &'static str, &'static str),
     (ready, wrap_title): (bool, bool),
@@ -274,7 +228,7 @@ pub(crate) fn changes(
         .min_h(measure::CONTROL_LARGE)
         .when(wrap_title, |bar| bar.py(measure::XS))
         .pl(measure::canvas_change_inset(super::text_size::scale(cx)))
-        .pr(measure::scaled(6.))
+        .pr(measure::DENSE_INSET)
         .gap(measure::SM)
         .flex()
         .flex_wrap()

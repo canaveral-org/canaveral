@@ -15,7 +15,7 @@ use super::{
 };
 
 /// One resource and the changes that concern it.
-pub(crate) fn group(
+pub fn group(
     index: usize,
     name: String,
     symbol: Symbol,
@@ -46,7 +46,7 @@ pub(crate) fn group(
 }
 
 /// One change with room for its sentence and right-aligned actions.
-pub(crate) fn change(
+pub fn change(
     index: usize,
     texts: Vec<String>,
     path: Option<&str>,
@@ -100,7 +100,7 @@ pub(crate) fn change(
         })
 }
 
-pub(crate) fn quiet_button(
+pub fn quiet_button(
     id: impl Into<ElementId>,
     label: &'static str,
     name: Option<String>,
@@ -116,7 +116,7 @@ pub(crate) fn quiet_button(
 }
 
 /// Two decisions together, with the action for all changes at the far edge.
-pub(crate) fn actions(
+pub fn actions(
     deploy: AnyElement,
     later: AnyElement,
     take_all: AnyElement,

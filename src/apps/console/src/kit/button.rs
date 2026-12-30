@@ -2,7 +2,7 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use super::{in_points, look, measure, palette, Icon, OnSelect, Symbol};
+use super::{in_points, measure, Icon, OnSelect, Symbol};
 use gpui_kit::{
     anchored,
     base::A11yDisabledExt as _,
@@ -501,14 +501,15 @@ impl RenderOnce for Pressable {
     }
 }
 
-/// A button that is in use, with the surface that a tab in use has.
-#[derive(IntoElement)]
-struct Chosen(Button);
-
-impl RenderOnce for Chosen {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.0.bg(look::hsla(palette(cx).tile))
-    }
+/// A choice in a view switch, shared by its text and compact icon presentations.
+pub(super) fn view_choice(label: &'static str, chosen: bool) -> Button {
+    button_kind(label, ButtonKind::Quiet)
+        .selected(chosen)
+        .accessibility_label(if chosen {
+            format!("{label}, shown now")
+        } else {
+            label.to_owned()
+        })
 }
 
 /// Ways to look at the same thing, side by side, of which one is in use.
@@ -533,16 +534,10 @@ fn views_sized<const N: usize>(
     let on_change = Rc::new(on_change);
     let buttons = labels.into_iter().enumerate().map(|(index, label)| {
         let on_change = on_change.clone();
-        let button = button_kind(label, ButtonKind::Quiet)
+        view_choice(label, index == chosen)
             .label(label)
             .when(compact, |button| button.xsmall())
-            .on_click(move |_, window, cx| on_change(&index, window, cx));
-        if index == chosen {
-            let name = format!("{label}, shown now");
-            Chosen(button.accessibility_label(name)).into_any_element()
-        } else {
-            button.into_any_element()
-        }
+            .on_click(move |_, window, cx| on_change(&index, window, cx))
     });
     div()
         .id(id)
