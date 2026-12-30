@@ -97,6 +97,7 @@ kit/list_row.rs::leading_items	Rows
 kit/log_view.rs::follow	Log
 kit/log_view.rs::frame	Log
 kit/log_view.rs::lines	Log
+kit/log_view.rs::notice	Log
 kit/log_view.rs::render	Log
 kit/log_view.rs::toolbar	Log
 kit/look.rs::status	State
@@ -106,6 +107,7 @@ kit/machine.rs::rollup	Machine
 kit/machine.rs::summary	Machine
 kit/mark.rs::mark	State
 kit/mark.rs::mark_in	State
+kit/menu.rs::checklist	Menu
 kit/menu.rs::more	Menu
 kit/menu.rs::pick	Menu
 kit/menu.rs::pick_compact	Menu

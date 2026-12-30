@@ -131,8 +131,8 @@ impl ProjectCharts {
                 .child(self.row(service, description, self.reads.get(&id), end, cx))
                 .on_prepaint(move |bounds, window, cx| {
                     let visible = bounds.intersect(&window.content_mask().bounds);
-                    if visible.size.width > gpui_kit::px(0.)
-                        && visible.size.height > gpui_kit::px(0.)
+                    if visible.size.width > gpui_kit::Pixels::default()
+                        && visible.size.height > gpui_kit::Pixels::default()
                     {
                         window.defer(cx, move |_, cx| {
                             let _ = owner.update(cx, |view, cx| view.seen(id, cx));

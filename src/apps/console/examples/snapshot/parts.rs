@@ -192,6 +192,13 @@ impl Parts {
                             [kit::log_view::follow(&self.logs, false).into_any_element()],
                             Vec::new(),
                         ))
+                        .child(kit::log_view::notice(
+                            "log-notice",
+                            "web  Copy 1 started again.".into(),
+                            None,
+                            true,
+                            cx,
+                        ))
                         .child(output.render(false, cx)),
                 );
             }
@@ -395,22 +402,43 @@ impl Parts {
                 ))
             }
             Part::Menu => {
-                group = group.child(kit::pick(
-                    "menu",
-                    "Choose a project",
-                    vec![
-                        kit::Pick {
-                            label: "Example Website".into(),
-                            refused: None,
-                        },
-                        kit::Pick {
-                            label: "Example Shop".into(),
-                            refused: Some("Only project admins can open it."),
-                        },
-                    ],
-                    Some(0),
-                    |_, _, _| {},
-                ))
+                group = group
+                    .child(kit::pick(
+                        "menu",
+                        "Choose a project",
+                        vec![
+                            kit::Pick {
+                                label: "Example Website".into(),
+                                refused: None,
+                            },
+                            kit::Pick {
+                                label: "Example Shop".into(),
+                                refused: Some("Only project admins can open it."),
+                            },
+                        ],
+                        Some(0),
+                        |_, _, _| {},
+                    ))
+                    .child(kit::menu::checklist(
+                        "1 service".into(),
+                        "Showing logs for web".into(),
+                        "Choose services",
+                        None,
+                        vec![
+                            kit::choice_check("web", "web".into(), true, None, |_, _, _| {}, cx)
+                                .into_any_element(),
+                            kit::choice_check(
+                                "worker",
+                                "worker".into(),
+                                false,
+                                None,
+                                |_, _, _| {},
+                                cx,
+                            )
+                            .into_any_element(),
+                        ],
+                        false,
+                    ))
             }
             Part::Tabs => {
                 group = group.child(kit::panel_navigation::tabs(

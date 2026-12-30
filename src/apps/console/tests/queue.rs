@@ -27,8 +27,8 @@ use common::{
     PROJECT, WAITING,
 };
 use gpui_kit::{
-    point, px, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, InputEvent as _,
-    MouseButton, MouseDownEvent, ScrollDelta, TestAppContext,
+    point, px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity,
+    InputEvent as _, MouseButton, MouseDownEvent, ScrollDelta, TestAppContext,
 };
 use serde_json::json;
 
@@ -770,6 +770,8 @@ async fn the_page_scrolls_past_a_screen_in_use(cx: &mut TestAppContext) {
     let stream = answer_screen(&fixture, false, 3);
     open_screen(cx, window, &stream);
     click(cx, window, "screen");
+    // Keep this a scroll test when the shared parts make the page shorter.
+    gpui_kit::VisualTestContext::from_window(window, cx).simulate_resize(size(px(1058.), px(480.)));
     assert_eq!(common::focused(cx, window), "Screen of iPhone 17e");
     let moved = cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
