@@ -8,13 +8,16 @@ use canaveral_console::model::{
     palette::{Appearance, Contrast},
     route::Route,
 };
-use render::{render, render_pieces, FakeApp, FakeService, FakeSession, Snapshot, Step};
+use render::{
+    render, render_parts, render_pieces, FakeApp, FakeService, FakeSession, Snapshot, Step,
+};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
   --route <name>         The screen, such as cluster or virtual-machines, or
-                         pieces for every shared piece on one sheet, or
+                         parts for the shared-kit catalogue, pieces for the
+                         original sample sheet, or
                          placement, organisation, canvas, project, service,
                          new-service, vm, request, simulator or route for one
                          of the fake
@@ -70,6 +73,7 @@ fn main() -> ExitCode {
 fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let mut file = None;
     let mut pieces = false;
+    let mut parts = false;
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
@@ -114,6 +118,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         let unknown = || format!("{argument} does not accept {value}.");
         match argument.as_str() {
             "--route" if value == "pieces" => pieces = true,
+            "--route" if value == "parts" => parts = true,
             "--route" => {
                 snapshot.route = Route::all()
                     .find(|route| route.title().to_lowercase().replace(' ', "-") == value)
@@ -224,7 +229,9 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
     }
     let file = file.ok_or("Name the file to write.")?;
-    let image = if pieces {
+    let image = if parts {
+        render_parts(&snapshot)?
+    } else if pieces {
         render_pieces(&snapshot)?
     } else {
         render(&snapshot)?

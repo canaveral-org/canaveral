@@ -8942,6 +8942,9 @@ coverage:
           - service_panel::what_could_not_be_read_is_said_and_read_again
           - boundaries::only_the_kit_module_words_a_problem_on_a_screen
           - boundaries::only_the_kit_module_makes_something_clickable
+          - boundaries::look::screens_leave_their_appearance_to_the_kit
+          - boundaries::look::the_kit_takes_its_sizes_from_measure
+          - boundaries::look::the_catalogue_covers_the_public_parts
   - capabilities:
       - feature:console-theme
     checks:

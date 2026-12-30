@@ -1,0 +1,634 @@
+//! The shared Console parts, with invented names and readings.
+
+use std::rc::Rc;
+
+use canaveral_console::{
+    kit::{self, ButtonKind, ButtonState, Description, Gap, Identity, Item, Symbol},
+    model::{
+        live::LiveState,
+        look::{Kind, Tone},
+    },
+};
+use canaveral_sdk::types::AppIcon;
+use gpui_kit::{
+    px, App, AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState,
+    ParentElement as _, Render, Window,
+};
+
+#[derive(Clone, Copy)]
+enum Part {
+    Page,
+    Section,
+    Card,
+    Grid,
+    Rows,
+    Details,
+    Split,
+    Panel,
+    Bar,
+    Dialog,
+    Line,
+    Column,
+    Button,
+    Icon,
+    App,
+    Find,
+    Log,
+    Badge,
+    State,
+    Field,
+    Choice,
+    Menu,
+    Tabs,
+    Switch,
+    Meter,
+    Ring,
+    Chart,
+    Name,
+    Copy,
+    Person,
+    Machine,
+    Address,
+    Time,
+    Heading,
+    Note,
+    Reads,
+}
+
+const PARTS: &[(Part, &str)] = &[
+    (Part::Page, "Page"),
+    (Part::Section, "Section"),
+    (Part::Card, "Card"),
+    (Part::Grid, "Grid"),
+    (Part::Rows, "Rows"),
+    (Part::Details, "Details table"),
+    (Part::Split, "Split"),
+    (Part::Panel, "Side panel"),
+    (Part::Bar, "Bar"),
+    (Part::Dialog, "Dialog"),
+    (Part::Line, "Line"),
+    (Part::Column, "Column"),
+    (Part::Button, "Button"),
+    (Part::Icon, "Icon"),
+    (Part::App, "App"),
+    (Part::Find, "Find"),
+    (Part::Log, "Log"),
+    (Part::Badge, "Badge"),
+    (Part::State, "State"),
+    (Part::Field, "Field"),
+    (Part::Choice, "Choice"),
+    (Part::Menu, "Menu"),
+    (Part::Tabs, "Tabs"),
+    (Part::Switch, "View switch"),
+    (Part::Meter, "Meter"),
+    (Part::Ring, "Ring"),
+    (Part::Chart, "Chart"),
+    (Part::Name, "Name and detail"),
+    (Part::Copy, "Text to copy"),
+    (Part::Person, "Person"),
+    (Part::Machine, "Machine"),
+    (Part::Address, "Address"),
+    (Part::Time, "Time"),
+    (Part::Heading, "Heading"),
+    (Part::Note, "Note"),
+    (Part::Reads, "Empty, loading, nothing found and failed"),
+];
+
+pub struct Parts {
+    field: kit::Field,
+    invalid: kit::Field,
+    focus: gpui_kit::FocusHandle,
+    tabs: [gpui_kit::FocusHandle; 3],
+    search: kit::search::SearchField,
+    logs: ListState,
+}
+
+impl Parts {
+    pub fn build(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let field = kit::Field::new("project-name", "Project name", false, window, cx);
+        field.set("Example Website", window, cx);
+        cx.new(|cx| Self {
+            field,
+            invalid: kit::Field::new("missing-name", "Name", false, window, cx),
+            focus: cx.focus_handle(),
+            tabs: std::array::from_fn(|_| cx.focus_handle()),
+            search: kit::search::SearchField::new("Find", "Find by name", |_, _| {}, window, cx),
+            logs: ListState::new(1, ListAlignment::Top, px(100.)),
+        })
+    }
+
+    fn sample(&self, part: Part, cx: &Context<Self>) -> gpui_kit::AnyElement {
+        let detail = |id, text| kit::quiet_line(id, text, cx).into_any_element();
+        let card = |id: &'static str, text| {
+            kit::card(id, text, None, vec![detail("card-detail", text)]).into_any_element()
+        };
+        let meter_colour = kit::kind_color(Kind::Service, cx);
+        let mut group = kit::column("sample", Gap::Small);
+        match part {
+            Part::Bar => {
+                group = group.child(
+                    kit::bar("project-bar")
+                        .child(kit::symbol_tile(Symbol::Rocket, cx))
+                        .child(detail("project", "Example Website"))
+                        .child(kit::button("find", "Find or do", |_, _, _| {})),
+                );
+            }
+            Part::App => {
+                let app = kit::AppTile {
+                    icon: AppIcon::Book,
+                    name: "Library".into(),
+                    description: "What we are reading.".into(),
+                    tone: Tone::Active,
+                    state: "Works".into(),
+                    project: Some("Examples".into()),
+                    notes: Vec::new(),
+                    problem: None,
+                };
+                group = group.child(
+                    app.with(
+                        "app",
+                        vec![kit::open_button(
+                            "open-app",
+                            "Open",
+                            "Open Library".into(),
+                            |_, _, _| {},
+                        )
+                        .into_any_element()],
+                        Some(
+                            kit::star(
+                                "favourite",
+                                "Library is a favourite".into(),
+                                true,
+                                true,
+                                |_, _, _| {},
+                            )
+                            .into_any_element(),
+                        ),
+                        cx,
+                    ),
+                );
+            }
+            Part::Find => {
+                group = group
+                    .child(self.search.render(|_, _, _, _| {}, cx))
+                    .child(Description::project("Example Website", None).head("found-project", cx));
+            }
+            Part::Log => {
+                let output = kit::log_view::Line {
+                    id: "output".into(),
+                    label: "12:02:24, web, Connection released".into(),
+                    time: "12:02:24".into(),
+                    service: Some("web".into()),
+                    source: vec![],
+                    text: "Connection released".into(),
+                    matches: vec![],
+                    error: true,
+                };
+                group = group.child(
+                    kit::log_view::frame(false)
+                        .child(kit::log_view::toolbar(
+                            false,
+                            detail("search", "Search logs"),
+                            [kit::log_view::follow(&self.logs, false).into_any_element()],
+                            Vec::new(),
+                        ))
+                        .child(output.render(false, cx)),
+                );
+            }
+            Part::Page => {
+                let body = kit::page("page")
+                    .child(
+                        kit::line("heading", Gap::Related)
+                            .child(kit::title("Projects"))
+                            .child(kit::main_action(
+                                "create",
+                                "New project",
+                                true,
+                                |_, _, _| {},
+                            )),
+                    )
+                    .child(detail("project-count", "4 projects"));
+                group = group.child(body);
+            }
+            Part::Section => {
+                group = group.child(kit::wide_section(
+                    "section",
+                    "History",
+                    detail("history", "No changes yet."),
+                    cx,
+                ))
+            }
+            Part::Card => {
+                group = group.child(card("at-rest", "At rest")).child(
+                    kit::card(
+                        "on-a-panel",
+                        "On a panel",
+                        Some(Rc::new(|_, _| {})),
+                        vec![detail("card-detail", "Open example")],
+                    )
+                    .on_panel(cx),
+                );
+            }
+            Part::Grid => {
+                group = group.child(kit::cards(
+                    "grid",
+                    "Projects",
+                    vec![card("one", "Website"), card("two", "Shop")],
+                ))
+            }
+            Part::Rows => {
+                group = group.child(kit::items(
+                    "rows",
+                    "Resources",
+                    vec![
+                        Item::described(
+                            "web",
+                            Description::resource(
+                                Kind::Service,
+                                "web",
+                                "http 8080",
+                                Some((Tone::Active, "Healthy".into())),
+                            ),
+                        )
+                        .open(Rc::new(|_, _| {})),
+                        Item::described(
+                            "orders",
+                            Description::resource(
+                                Kind::Database,
+                                "orders",
+                                "PostgreSQL",
+                                Some((Tone::Idle, "Stopped".into())),
+                            ),
+                        ),
+                        Item::described(
+                            "example-setting",
+                            Description {
+                                identity: Identity::None,
+                                name: "Example time".into(),
+                                detail: "How long an example is kept.".into(),
+                                state: None,
+                            },
+                        )
+                        .value("14 days".into(), "Our default".into())
+                        .badge("Does not work yet"),
+                    ],
+                    cx,
+                ))
+            }
+            Part::Details => {
+                group = group.child(kit::table(
+                    "details",
+                    vec![
+                        ("Name", "web".into()),
+                        ("State", "Saved".into()),
+                        ("Sends to", "example-api, port http".into()),
+                    ],
+                    cx,
+                ))
+            }
+            Part::Split => {
+                group = group.child(kit::split(
+                    detail("work", "Work"),
+                    Some(card("details", "Details")),
+                ))
+            }
+            Part::Panel => {
+                group = group.child(kit::side_panel(
+                    "panel",
+                    "orders",
+                    |_, _| {},
+                    vec![
+                        detail("database", "PostgreSQL"),
+                        card("active", "Active version"),
+                    ],
+                    cx,
+                ))
+            }
+            Part::Dialog => {
+                group = group.child(kit::main_action(
+                    "open-dialog",
+                    "Open dialog",
+                    true,
+                    |_, window, cx| {
+                        let content = cx.new(|_| SampleDialog);
+                        kit::open_dialog("Rename project", content.into(), true, window, cx);
+                    },
+                ))
+            }
+            Part::Line => {
+                group = group.child(
+                    kit::line("line", Gap::Group)
+                        .child(detail("first", "First"))
+                        .child(detail("second", "Second")),
+                )
+            }
+            Part::Column => {
+                group = group.child(
+                    kit::column("column", Gap::Group)
+                        .child(detail("first", "First"))
+                        .child(detail("second", "Second")),
+                )
+            }
+            Part::Button => {
+                for (id, label, kind, state) in [
+                    ("main", "Save", ButtonKind::Main, ButtonState::Ready),
+                    ("usual", "Copy", ButtonKind::Usual, ButtonState::Ready),
+                    ("quiet", "Cancel", ButtonKind::Quiet, ButtonState::Ready),
+                    ("danger", "Remove", ButtonKind::Danger, ButtonState::Ready),
+                    ("chosen", "Selected", ButtonKind::Usual, ButtonState::Chosen),
+                    (
+                        "off",
+                        "Edit",
+                        ButtonKind::Usual,
+                        ButtonState::Off("Only a project admin can edit."),
+                    ),
+                    ("busy", "Saving", ButtonKind::Main, ButtonState::Busy),
+                ] {
+                    group = group.child(kit::button_of(id, label, kind, state, |_, _, _| {}, cx));
+                }
+            }
+            Part::Icon => {
+                group = group.child(
+                    kit::line("icons", Gap::Small)
+                        .children(Kind::ALL.map(|kind| kit::symbol_tile(Symbol::Kind(kind), cx)))
+                        .child(kit::icon_button(
+                            "close",
+                            kit::Icon::Close,
+                            "Close",
+                            true,
+                            &self.focus,
+                            |_, _, _| {},
+                        )),
+                )
+            }
+            Part::Badge => group = group.child(kit::badge("badge", "Does not work yet", cx)),
+            Part::State => {
+                let states = Tone::ALL.into_iter().zip([
+                    "Healthy",
+                    "Stopped",
+                    "Starting",
+                    "Almost full",
+                    "Keeps stopping",
+                ]);
+                group =
+                    group.children(states.map(|(tone, word)| kit::status(word, tone, word, cx)));
+            }
+            Part::Field => {
+                group = group
+                    .child(self.field.render(cx))
+                    .child(
+                        self.invalid
+                            .render_with_error(false, Some("Type a project name."), cx),
+                    )
+            }
+            Part::Choice => {
+                group = group.child(kit::choice(
+                    "roles",
+                    "Role",
+                    vec![
+                        ("admin".into(), "Admin".into()),
+                        ("member".into(), "Member".into()),
+                    ],
+                    Some(1),
+                    |_, _, _| {},
+                    cx,
+                ))
+            }
+            Part::Menu => {
+                group = group.child(kit::pick(
+                    "menu",
+                    "Choose a project",
+                    vec![
+                        kit::Pick {
+                            label: "Example Website".into(),
+                            refused: None,
+                        },
+                        kit::Pick {
+                            label: "Example Shop".into(),
+                            refused: Some("Only project admins can open it."),
+                        },
+                    ],
+                    Some(0),
+                    |_, _, _| {},
+                ))
+            }
+            Part::Tabs => {
+                group = group.child(kit::panel_navigation::tabs(
+                    "Service views",
+                    ["Deployments", "Metrics", "Logs"],
+                    0,
+                    &self.tabs,
+                    |_, _, _| {},
+                    cx,
+                ))
+            }
+            Part::Switch => {
+                group = group.child(kit::views(
+                    "view",
+                    "How to show variables",
+                    ["Rows", "Text"],
+                    0,
+                    |_, _, _| {},
+                ))
+            }
+            Part::Meter => {
+                group = group
+                    .child(kit::meter(
+                        "used",
+                        "Storage",
+                        "3.8 of 10 GB",
+                        Some(0.38),
+                        meter_colour,
+                        cx,
+                    ))
+                    .child(kit::meter(
+                        "unknown",
+                        "Storage",
+                        "No reading",
+                        None,
+                        meter_colour,
+                        cx,
+                    ))
+            }
+            Part::Ring => {
+                group = group.child(
+                    kit::line("rings", Gap::Small)
+                        .child(kit::ring("known", "Memory", Some(0.4), meter_colour, cx))
+                        .child(kit::ring("unknown", "Memory", None, meter_colour, cx)),
+                )
+            }
+            Part::Chart => {
+                group = group.child(kit::chart(
+                    "processor",
+                    "Processor".into(),
+                    "42%".into(),
+                    kit::sparkline(
+                        "usage",
+                        "Processor",
+                        vec![Some(0.3), Some(0.42), None, Some(0.3), Some(0.42)],
+                        meter_colour,
+                        cx,
+                    ),
+                    (detail("first", "An hour ago"), detail("last", "Now")),
+                    cx,
+                ))
+            }
+            Part::Name => {
+                group = group.child(kit::card_head(
+                    Symbol::Kind(Kind::Service),
+                    "web",
+                    "example/web",
+                    cx,
+                ))
+            }
+            Part::Copy => {
+                group = group
+                    .child(kit::SelectableCode {
+                        id: "output",
+                        name: "Last error",
+                        text: "Connection released".into(),
+                    })
+                    .child(kit::copy_button(
+                        "copy",
+                        "Connection released",
+                        "Copy the last error",
+                    ))
+            }
+            Part::Person => {
+                group = group
+                    .child(kit::person_head(
+                        Some("Ada Example"),
+                        "Ada Example",
+                        "Admin",
+                        cx,
+                    ))
+                    .child(kit::person_head(
+                        None,
+                        "Member not set up yet",
+                        "Invitation sent",
+                        cx,
+                    ))
+            }
+            Part::Machine => {
+                group = group.child(
+                    Description::machine(
+                        "Birch",
+                        "8 CPUs · 16 GB",
+                        (Tone::Active, "Healthy".into()),
+                    )
+                    .head("machine", cx),
+                )
+            }
+            Part::Address => {
+                group = group.child(
+                    Description::resource(Kind::Address, "app.example.com", "HTTPS", None)
+                        .head("address", cx),
+                )
+            }
+            Part::Time => group = group.child(detail("time", "15 December 2025, 09:00 UTC")),
+            Part::Heading => {
+                group = group.child(kit::title("Projects")).child(kit::wide_section(
+                    "section",
+                    "Name",
+                    detail("name", "Example Website"),
+                    cx,
+                ))
+            }
+            Part::Note => {
+                group = group.child(kit::note(
+                    "note",
+                    vec!["The files stay in the volume.".into()],
+                    cx,
+                ))
+            }
+            Part::Reads => {
+                let failure =
+                    LiveState::<()>::Failed(canaveral_console::model::errors::NOTHING_CHOSEN);
+                let read = |id, state| {
+                    kit::live(
+                        id,
+                        state,
+                        kit::LiveText {
+                            loading: "Loading projects…",
+                            empty: vec!["No projects yet.".into()],
+                        },
+                        |_, _, _| {},
+                        |_| detail("ready", "Ready"),
+                        cx,
+                    )
+                };
+                group = group
+                    .child(kit::empty(
+                        "empty",
+                        Symbol::Projects,
+                        "No projects yet",
+                        "Make your first project.",
+                        None,
+                        cx,
+                    ))
+                    .child(read("loading", &LiveState::Loading))
+                    .child(kit::nothing_found(
+                        "nothing",
+                        "No projects match “team”.".into(),
+                        Some(kit::button("clear", "Clear search", |_, _, _| {}).into_any_element()),
+                        cx,
+                    ))
+                    .child(read("failed", &failure));
+            }
+        }
+        group.into_any_element()
+    }
+}
+
+impl Render for Parts {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let examples = PARTS
+            .iter()
+            .map(|(part, label)| {
+                kit::card(
+                    *label,
+                    *label,
+                    None,
+                    vec![
+                        kit::card_title(*label).into_any_element(),
+                        self.sample(*part, cx),
+                    ],
+                )
+                .into_any_element()
+            })
+            .collect();
+        kit::scrolling(
+            "catalogue",
+            gpui_kit::div().child(
+                kit::page("catalogue-page")
+                    .child(kit::title("Console parts"))
+                    .child(kit::wide_cards(
+                        "examples",
+                        "Examples of the shared parts",
+                        examples,
+                    )),
+            ),
+        )
+    }
+}
+
+struct SampleDialog;
+
+impl Render for SampleDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        kit::column("rename", Gap::Group)
+            .child(kit::paragraphs(
+                "example",
+                vec!["Projects keep their addresses.".into()],
+                cx,
+            ))
+            .child(kit::main_action(
+                "rename-project",
+                "Rename project",
+                true,
+                |_, window, cx| {
+                    kit::close_dialog(window, cx);
+                },
+            ))
+    }
+}

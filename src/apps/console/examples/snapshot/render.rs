@@ -10,6 +10,8 @@ mod fixture;
 #[allow(dead_code)]
 mod shop;
 
+#[path = "parts.rs"]
+mod parts;
 #[path = "pieces.rs"]
 mod pieces;
 
@@ -74,6 +76,13 @@ pub enum FakeApp {
 }
 
 /// One thing that a person does on the screen before it is drawn.
+#[cfg_attr(
+    test,
+    allow(
+        dead_code,
+        reason = "The separate snapshot test uses additional actions."
+    )
+)]
 #[derive(Clone, Debug)]
 pub enum Step {
     Press(String),
@@ -264,6 +273,16 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
     let fixture = Fixture::signed_out();
     let (mut cx, window, _) = open(fixture.connection(), snapshot, pieces::Pieces::build)?;
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    cx.capture_screenshot(window)
+}
+
+pub fn render_parts(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let fixture = Fixture::signed_out();
+    let (mut cx, window, _) = open(fixture.connection(), snapshot, parts::Parts::build)?;
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    for action in &snapshot.steps {
+        step(&mut cx, window, action)?;
+    }
     cx.capture_screenshot(window)
 }
 
