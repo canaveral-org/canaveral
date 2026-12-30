@@ -247,6 +247,54 @@ async fn a_report_from_a_host_does_not_stop_a_run_and_a_person_does() {
     assert_eq!(fixture.sent().len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_busy_replay_keeps_the_operation_and_a_version_conflict_stays_unknown() {
+    let (service, route) = scaled().await;
+    for (status, code, recovers) in [
+        (409, "permanent_busy", true),
+        (409, "permanent_busy", false),
+        (412, "version_conflict", false),
+    ] {
+        let fixture = Fixture::new();
+        let on = fixture
+            .project(vec![service.clone()], vec![route.clone()])
+            .await;
+        fixture
+            .api
+            .reply("editService", FakeResponse::problem(503, "unavailable"));
+        fixture
+            .api
+            .reply("editService", FakeResponse::problem(status, code));
+        if recovers {
+            fixture
+                .api
+                .reply("editService", FakeResponse::new(200, json!({"version": 4})));
+        } else if status == 409 {
+            fixture
+                .api
+                .reply("editService", FakeResponse::problem(status, code));
+        }
+        let (_, result) = apply(&on, &shop()).await;
+        if recovers {
+            result.unwrap();
+        } else {
+            let error = result.unwrap_err();
+            let ApplyFailure::Api(canaveral_sdk::Error::UncertainMutation(unknown)) = error else {
+                panic!("an earlier edit may have applied: {error:?}");
+            };
+            assert_eq!(
+                unknown.cause.code().map(canaveral_sdk::ErrorCode::as_str),
+                Some(code)
+            );
+            assert_eq!(unknown.operation_id, fixture.sent()[0].operation_id);
+        }
+        let sent = fixture.sent();
+        assert_eq!(sent.len(), if status == 409 { 3 } else { 2 });
+        assert!(sent[0].operation_id.is_some());
+        assert!(sent.iter().all(|request| request == &sent[0]));
+    }
+}
+
 /// The project has a service that the file does not have.
 async fn with_leftover(fixture: &Fixture) -> StackProject {
     let (mut service, route) = created().await;

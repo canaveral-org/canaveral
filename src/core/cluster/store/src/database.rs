@@ -689,6 +689,11 @@ impl Database {
         self.connections.writer_holds.busy()
     }
 
+    #[cfg(test)]
+    pub(crate) fn writer_turn_held(&self) -> bool {
+        self.connections.writer_queue.try_lock().is_err()
+    }
+
     pub(crate) fn gate_faulted(&self) -> bool {
         self.connections
             .gate_fault

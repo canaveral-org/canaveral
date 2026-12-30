@@ -78,6 +78,7 @@ coverage:
           - canaveral-bin::cli::wait::tests::a_deletion_is_over_when_the_service_is_gone
           - canaveral-bin::cli::wait::tests::a_change_beside_the_stack_does_not_hold_up_the_wait
           - canaveral-bin::cli::wait::tests::a_timeout_is_a_week_at_most
+          - canaveral-bin::cli::wait::tests::a_store_retry_respects_the_service_wait_deadline
           - client_binary::a_change_says_whether_it_may_have_been_made
   - capabilities:
       - feature:cli-status-overview
@@ -3692,6 +3693,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_store::replication::tests::leaf_rotation_waits_for_offline_learner_to_apply_overlap
+          - canaveral_store::replication::tests::leaf_rotation_waits_for_online_learner_to_publish_overlap
           - canaveral_store::replication::tests::committed_endpoint_update_supplies_the_leader_api_address
           - canaveral_store::replication::control::checkpoint_bytes_golden
   - capabilities:
@@ -8246,6 +8248,7 @@ coverage:
           - stack::a_name_that_was_deleted_before_gets_the_next_id
           - stack::two_runs_at_once_do_not_create_a_service_twice
           - stack::a_report_from_a_host_does_not_stop_a_run_and_a_person_does
+          - stack::a_busy_replay_keeps_the_operation_and_a_version_conflict_stays_unknown
           - stack::a_removal_releases_waits_and_deletes
           - stack::a_removal_that_was_begun_is_finished_when_it_is_named
           - stack::a_service_stops_changes_and_starts_when_its_size_changes
@@ -13229,6 +13232,7 @@ coverage:
           - canaveral-bin::cli::outcome_tests::a_store_retry_stops_at_a_refusal_and_keeps_the_unknown_outcome
           - canaveral-bin::cli::outcome_tests::a_hung_store_retry_does_not_extend_the_retry_budget
           - canaveral-bin::cli::stack::tests::stack_apply_replays_a_store_refusal_with_the_same_operation
+          - client_binary::store_retries_show_the_operation_only_in_person_output
   # The CLI keeps a sign-in per installation in the SDK's profiles.
   - capabilities:
       - feature:cli-profiles
@@ -16850,6 +16854,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_store::replication::tests::leaf_rotation_waits_for_offline_learner_to_apply_overlap
+          - canaveral_store::replication::tests::leaf_rotation_waits_for_online_learner_to_publish_overlap
   - capabilities:
       - feature:promotion-around-failed-departing-voter
       - feature:seeded-managed-membership-model
@@ -20274,6 +20279,7 @@ coverage:
         tests:
           - canaveral-bin::cli::run_tests::a_run_that_cannot_start_fails_and_leaves_no_request_behind
           - canaveral-bin::cli::run::tests::a_request_whose_answer_was_lost_is_withdrawn
+          - canaveral-bin::cli::run::tests::a_refusal_after_an_unconfirmed_submit_still_withdraws_the_request
           - canaveral-bin::cli::run::tests::a_refused_request_leaves_nothing_to_withdraw
           - canaveral-bin::cli::run::tests::an_interrupted_run_gives_its_microvm_back_and_outlasts_a_short_outage
           - canaveral-bin::cli::run::tests::a_second_interrupt_does_not_stop_the_release

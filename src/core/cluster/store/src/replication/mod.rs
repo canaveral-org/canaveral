@@ -1742,8 +1742,11 @@ impl Replication {
                 if let Some(position) = *self.test_progress.lock().unwrap() {
                     return Ok(Response::Progress(Some(position)));
                 }
+                // Leaf rotation uses this acknowledgement as proof that the
+                // peer has installed the pin. Apply reconciles trust after
+                // COMMIT, before releasing the writer.
                 self.database
-                    .read_connection(crate::raft::last_applied)
+                    .run(|handle| crate::raft::last_applied(&handle.connection))
                     .await
                     .map(Response::Progress)
                     .map_err(|_| unavailable())

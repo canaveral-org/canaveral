@@ -983,6 +983,7 @@ pub(crate) enum Point {
     AfterLossMatchCommit,
     BeforeLossResolutionCommit,
     AfterLossResolutionCommit,
+    BeforeTrustReconcile,
     BeforeMembershipAppend,
     AfterJointFlush,
     AfterJointCommit,
@@ -3878,7 +3879,7 @@ async fn pause_snapshot_build(store: &SqliteStore) -> (Arc<tokio::sync::Notify>,
     pause_at(store, Point::SnapshotBuild).await
 }
 
-async fn pause_at(
+pub(crate) async fn pause_at(
     store: &SqliteStore,
     point: Point,
 ) -> (Arc<tokio::sync::Notify>, mpsc::Sender<()>) {
@@ -4012,6 +4013,7 @@ async fn cancellation_at_writer_start_keeps_the_durable_work_and_its_place() {
     caller.abort();
     assert!(caller.await.unwrap_err().is_cancelled());
 
+    let turn_held = store.database.writer_turn_held();
     let before: Option<u64> = store
         .database
         .read_connection(|connection| database::raft_state(connection, "test_cancelled_write"))
@@ -4025,6 +4027,7 @@ async fn cancellation_at_writer_start_keeps_the_durable_work_and_its_place() {
     let queued = futures_util::poll!(&mut next).is_pending();
     release.send(()).unwrap();
     assert_eq!(before, None);
+    assert!(turn_held, "cancelling the caller released the writer queue");
     assert!(queued);
     assert_eq!(next.await.unwrap(), Some(42));
     store.shutdown().await.unwrap();

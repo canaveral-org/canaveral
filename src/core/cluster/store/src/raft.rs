@@ -1424,6 +1424,10 @@ impl RaftStateMachine<Types> for Backend {
                     fault.reach(crate::tests::Point::AfterLossResolutionCommit);
                 }
                 if trust_changed {
+                    #[cfg(test)]
+                    if let Some(fault) = &handle.fault {
+                        fault.reach(crate::tests::Point::BeforeTrustReconcile);
+                    }
                     database.reconcile_trust(&handle.connection)?;
                 }
 

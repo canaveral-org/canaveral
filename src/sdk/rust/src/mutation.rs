@@ -211,6 +211,7 @@ pub(crate) struct Progress {
     dispatches: u64,
     failures: u32,
     retry_at: Option<SystemTime>,
+    store_retry_reported: bool,
 }
 
 impl Progress {
@@ -316,6 +317,7 @@ pub(crate) async fn execute(call: &Call, read_only: bool) -> Result<ApiResponse,
         error.status() == Some(503) && error.code() == Some(&ErrorCode::Unavailable)
     };
     let mut read_failures = 0;
+    let mut notice = call.client.store_retry_notice;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let (earliest, read_delay) = match &error {
@@ -345,6 +347,11 @@ pub(crate) async fn execute(call: &Call, read_only: bool) -> Result<ApiResponse,
         };
         if earliest >= remaining {
             return Err(error);
+        }
+        if let Some(notice) = notice.take().filter(|_| {
+            read_only || !std::mem::replace(&mut call.progress().store_retry_reported, true)
+        }) {
+            notice(call.sent_operation_id());
         }
         match timeout_at(deadline, async {
             if !read_delay.is_zero() {

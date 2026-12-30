@@ -459,3 +459,86 @@ async fn a_change_says_whether_it_may_have_been_made() {
         assert_eq!(problem["code"], code);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn store_retries_show_the_operation_only_in_person_output() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = seen.clone();
+    let routes = Router::new().route(
+        "/api/v1/organisations/{org}/projects/{project}/services/{service}",
+        axum::routing::delete(move |headers: HeaderMap| {
+            let requests = requests.clone();
+            async move {
+                let mut requests = requests.lock().unwrap();
+                requests.push(headers["operation-id"].to_str().unwrap().to_owned());
+                if !requests.len().is_multiple_of(3) {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        axum::Json(serde_json::json!({"code": "unavailable", "status": 503})),
+                    )
+                        .into_response()
+                } else {
+                    (
+                        StatusCode::OK,
+                        axum::Json(serde_json::json!({"version": 2})),
+                    )
+                        .into_response()
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session.json");
+    let token = generate_credential(CredentialKind::Session).unwrap();
+    SessionStore::new(session.clone())
+        .save(
+            &ApiOrigin::new(api.parse().unwrap()).unwrap(),
+            token.expose(),
+        )
+        .unwrap();
+    let id = "00000000-0000-4000-8000-000000000001";
+
+    for format in ["table", "json"] {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_canaveral"))
+            .args([
+                "--output",
+                format,
+                "--api",
+                &api,
+                "service",
+                "-o",
+                id,
+                "-p",
+                id,
+                "delete",
+                id,
+                "--version",
+                "1",
+            ])
+            .env_clear()
+            .env("CANAVERAL_CORE_SESSION_FILE", &session)
+            .output()
+            .await
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let requests = seen.lock().unwrap();
+        let attempts = &requests[requests.len() - 3..];
+        assert!(attempts.iter().all(|id| id == &attempts[0]));
+        if format == "table" {
+            assert_eq!(
+                stderr,
+                format!("Store unavailable. Retrying operation {}\n", attempts[0])
+            );
+        } else {
+            assert!(stderr.is_empty(), "{stderr}");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                serde_json::json!({"version": 2})
+            );
+        }
+    }
+}

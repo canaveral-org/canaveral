@@ -152,6 +152,7 @@ pub struct CanaveralClient {
     pub(crate) shared: Arc<Shared>,
     pub(crate) credentials: Credentials,
     pub(crate) store_retry_window: Duration,
+    pub(crate) store_retry_notice: Option<fn(Option<Uuid>)>,
 }
 
 impl fmt::Debug for CanaveralClient {
@@ -191,6 +192,7 @@ impl CanaveralClient {
             }),
             credentials: options.credentials,
             store_retry_window: Duration::ZERO,
+            store_retry_notice: None,
         }
     }
 
@@ -204,6 +206,7 @@ impl CanaveralClient {
             shared: Arc::clone(&self.shared),
             credentials,
             store_retry_window: self.store_retry_window,
+            store_retry_notice: self.store_retry_notice,
         }
     }
 
@@ -212,6 +215,13 @@ impl CanaveralClient {
     /// the first call's normal retry options. Defaults to zero.
     pub fn with_store_retry_window(mut self, window: Duration) -> Self {
         self.store_retry_window = window;
+        self
+    }
+
+    /// Call `notice` once before the first automatic store-unavailable retry
+    /// of each request. Reads pass no operation ID.
+    pub fn with_store_retry_notice(mut self, notice: fn(Option<Uuid>)) -> Self {
+        self.store_retry_notice = Some(notice);
         self
     }
 

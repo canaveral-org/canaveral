@@ -10,7 +10,7 @@ use canaveral_sdk::GetServiceOptions;
 use clap::Args;
 use serde_json::Value;
 use std::{io::IsTerminal, time::Duration};
-use tokio::time::{sleep, Instant};
+use tokio::time::{sleep, timeout_at, Instant};
 use uuid::Uuid;
 
 /// How long to stay between two reads.
@@ -52,14 +52,32 @@ impl Wait {
             ..api.clone()
         };
         let end = Instant::now() + Duration::from_secs(self.timeout);
-        let aloud = std::io::stderr().is_terminal();
+        let expired = |last: &str| Failure::Unsettled {
+            id,
+            message: format!(
+                "The change was made, but it is not finished after {} seconds: {last}. \
+                 Canaveral goes on with it. Look again with: canaveral service show {id}",
+                self.timeout
+            ),
+            cause: None,
+        };
+        let aloud = api.person && std::io::stderr().is_terminal();
         let mut said = String::new();
         loop {
             let read = GetServiceOptions { output: None };
-            let now = match api
-                .send(api.client.get_service(org, project, id, read))
-                .await
-            {
+            let result = timeout_at(
+                end,
+                api.send(api.client.get_service(org, project, id, read)),
+            )
+            .await
+            .map_err(|_| {
+                expired(if said.is_empty() {
+                    "no answer from the cluster"
+                } else {
+                    &said
+                })
+            })?;
+            let now = match result {
                 Ok(service) => {
                     if validate_resource(&service, "service").is_err() {
                         let cause = "this version can't read the answer of the cluster";
@@ -99,15 +117,7 @@ impl Wait {
                 said = now;
             }
             if Instant::now() + PAUSE > end {
-                return Err(Failure::Unsettled {
-                    id,
-                    message: format!(
-                        "The change was made, but it is not finished after {} seconds: {said}. \
-                         Canaveral goes on with it. Look again with: canaveral service show {id}",
-                        self.timeout
-                    ),
-                    cause: None,
-                });
+                return Err(expired(&said));
             }
             sleep(PAUSE).await;
         }
@@ -189,6 +199,24 @@ mod tests {
             wait: true,
             timeout,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_retry_respects_the_service_wait_deadline() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = crate::cli::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        fake.reply("getService", FakeResponse::problem(503, "unavailable"));
+        fake.hang("getService");
+        let started = Instant::now();
+        let failure = wait(1)
+            .until(&api, id, id, id, Goal::Settled { version: 2 })
+            .await
+            .unwrap_err();
+        assert_eq!(started.elapsed(), Duration::from_secs(1));
+        assert_eq!(fake.requests().len(), 2);
+        assert_eq!(failure.json()["code"], "wait_ended");
     }
 
     #[tokio::test(start_paused = true)]

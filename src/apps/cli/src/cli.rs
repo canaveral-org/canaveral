@@ -1389,6 +1389,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         args.operation_id,
     )?;
     api.person = matches!(Format::detect(args.output), Format::Person(_));
+    if api.person {
+        api.client = api.client.with_store_retry_notice(report_store_retry);
+    }
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
@@ -1700,6 +1703,15 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
     };
     Ok(Some(result))
+}
+
+fn report_store_retry(operation_id: Option<Uuid>) {
+    use std::io::Write;
+    let mut stderr = std::io::stderr().lock();
+    let _ = match operation_id {
+        Some(id) => writeln!(stderr, "Store unavailable. Retrying operation {id}"),
+        None => writeln!(stderr, "Store unavailable. Retrying the read"),
+    };
 }
 
 #[cfg(test)]

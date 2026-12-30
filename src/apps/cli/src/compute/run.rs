@@ -103,17 +103,11 @@ impl Run {
                 request.submit(&self).await?;
                 taken.set(true);
                 request.execute(&self).await
-            } => ran.map_err(|failure| match failure {
-                // The advice to repeat a change by its ID does not fit here.
-                Failure::Uncertain { refusal, .. } => {
-                    refusal.map_or(Failure::Network, |refusal| Failure::Api(*refusal))
-                }
-                failure => failure,
-            }),
+            } => ran,
         };
         // Control may have the request, unless it answered with a refusal.
         let refused = |failure: &Failure| match failure {
-            Failure::Network | Failure::Command(_) => false,
+            Failure::Network | Failure::Command(_) | Failure::Uncertain { .. } => false,
             Failure::Api(refusal) => refusal.status < 500 && refusal.status != 408,
             _ => true,
         };
@@ -125,7 +119,13 @@ impl Run {
                 );
             }
         }
-        match ran? {
+        // The advice to repeat a change by its ID does not fit this command.
+        match ran.map_err(|failure| match failure {
+            Failure::Uncertain { refusal, .. } => {
+                refusal.map_or(Failure::Network, |refusal| Failure::Api(*refusal))
+            }
+            failure => failure,
+        })? {
             0 => Ok(()),
             code => Err(Failure::Command(code)),
         }
@@ -547,6 +547,38 @@ mod tests {
             "getEphemeral",
         ];
         assert_eq!(sent(&fake), expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_after_an_unconfirmed_submit_still_withdraws_the_request() {
+        for (status, code) in [
+            (429, "rate_limited"),
+            (403, "permission_denied"),
+            (401, "unauthenticated"),
+        ] {
+            let fake = FakeApi::new();
+            fake.reply("submitEphemeral", FakeResponse::problem(503, "unavailable"));
+            fake.reply("submitEphemeral", FakeResponse::problem(status, code));
+            reply(&fake, "getEphemeral", "waiting");
+            reply(&fake, "cancelEphemeral", "cancelled");
+            reply(&fake, "getEphemeral", "cancelled");
+
+            let failure = run(&fake, &[]).await.unwrap_err();
+            assert_eq!(failure.json()["code"], code);
+            assert_eq!(
+                sent(&fake),
+                [
+                    "submitEphemeral",
+                    "submitEphemeral",
+                    "getEphemeral",
+                    "cancelEphemeral",
+                    "getEphemeral"
+                ]
+            );
+            let requests = fake.requests();
+            assert_eq!(requests[0], requests[1]);
+            assert_eq!(requests[2].path, requests[0].path);
+        }
     }
 
     #[tokio::test]
