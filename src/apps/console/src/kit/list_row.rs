@@ -8,15 +8,16 @@ use gpui_kit::{
 
 use crate::model::{look::Tone, text};
 
-use super::{look::hsla, menu::RowAction, palette, points, OnSelect, Symbol};
+use super::{
+    look::hsla, measure, menu::RowAction, palette, Description, Identity, OnSelect, Symbol,
+};
 
 pub struct Item {
     id: ElementId,
-    symbol: Symbol,
-    title: String,
-    detail: String,
+    description: Description,
     name: String,
-    state: Option<(Tone, String)>,
+    value: Option<(String, String)>,
+    badge: Option<&'static str>,
     open: Option<OnSelect>,
     actions: Vec<RowAction>,
     below: Vec<AnyElement>,
@@ -24,18 +25,25 @@ pub struct Item {
 
 impl Item {
     pub fn new(id: impl Into<ElementId>, symbol: Symbol, title: String, detail: String) -> Self {
-        let name = if detail.is_empty() {
-            title.clone()
-        } else {
-            format!("{title}, {detail}")
-        };
+        Self::described(
+            id,
+            Description {
+                identity: Identity::Symbol(symbol),
+                name: title,
+                detail,
+                state: None,
+            },
+        )
+    }
+
+    pub fn described(id: impl Into<ElementId>, description: Description) -> Self {
+        let name = description.spoken();
         Self {
             id: id.into(),
-            symbol,
-            title,
-            detail,
+            description,
             name,
-            state: None,
+            value: None,
+            badge: None,
             open: None,
             actions: Vec::new(),
             below: Vec::new(),
@@ -48,7 +56,19 @@ impl Item {
     }
 
     pub fn state(mut self, state: Option<(Tone, String)>) -> Self {
-        self.state = state;
+        self.description.state = state;
+        self
+    }
+
+    pub fn value(mut self, value: String, source: String) -> Self {
+        self.name = format!("{}, {value}, {source}", self.name);
+        self.value = Some((value, source));
+        self
+    }
+
+    pub fn badge(mut self, label: &'static str) -> Self {
+        self.name = format!("{}, {label}", self.name);
+        self.badge = Some(label);
         self
     }
 
@@ -69,6 +89,7 @@ impl Item {
 
     fn render(self, index: usize, has_states: bool, has_actions: bool, cx: &App) -> AnyElement {
         let edge = hsla(palette(cx).edge);
+        let picture = self.description.picture(cx);
         let name = div()
             .id("row-name-column")
             .test_support()
@@ -76,36 +97,33 @@ impl Item {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap_4()
-            .child(
-                div()
-                    .id("row-icon")
-                    .test_support()
-                    .flex_none()
-                    .child(super::symbol_tile(self.symbol, cx)),
+            .gap(measure::LG)
+            .children(
+                picture.map(|icon| div().id("row-icon").test_support().flex_none().child(icon)),
             )
             .child(
                 div()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .child(super::card_title(self.title.clone()))
+                    .gap(measure::XS)
+                    .child(super::card_title(self.description.name))
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(points(12.5))
+                            .text_size(measure::DETAIL)
                             .text_color(hsla(palette(cx).quiet))
-                            .child(self.detail),
-                    ),
+                            .child(self.description.detail),
+                    )
+                    .children(self.badge.map(|label| super::badge("row-badge", label, cx))),
             );
         let body = div()
             .flex()
             .flex_1()
             .items_center()
             .min_w_0()
-            .gap_3()
+            .gap(measure::MD)
             .child(name)
             .child(
                 div()
@@ -121,9 +139,17 @@ impl Item {
                     })
                     .min_w_0()
                     .children(
-                        self.state
+                        self.description
+                            .state
                             .map(|(tone, state)| super::status("state", tone, state, cx).wraps()),
-                    ),
+                    )
+                    .children(self.value.map(|(value, source)| {
+                        super::column("row-value", super::Gap::None)
+                            .text_size(measure::BODY)
+                            .items_end()
+                            .child(div().child(value))
+                            .child(super::quiet(source, cx))
+                    })),
             );
         let content = match self.open {
             Some(open) => super::pressable(
@@ -161,9 +187,9 @@ impl Item {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left(points(-8.))
-                    .right(points(-8.))
-                    .rounded_lg()
+                    .left(-measure::SM)
+                    .right(-measure::SM)
+                    .rounded(measure::CARD_CORNER)
                     .group_hover("resource-row", move |style| style.bg(hover)),
             )
             .child(
@@ -172,9 +198,9 @@ impl Item {
                     .items_center()
                     .w_full()
                     .min_w_0()
-                    .min_h(points(56.))
-                    .when(has_actions, |row| row.gap_2())
-                    .py_2()
+                    .min_h(measure::ROW)
+                    .when(has_actions, |row| row.gap(measure::SM))
+                    .py(measure::XS)
                     .child(content)
                     .child(
                         div()
@@ -183,21 +209,27 @@ impl Item {
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .w(points(if has_actions { 32. } else { 0. }))
+                            .w(if has_actions {
+                                measure::BAR_BUTTON
+                            } else {
+                                measure::NONE
+                            })
                             .children(menu),
                     ),
             )
             .children(
                 self.below
                     .into_iter()
-                    .map(|detail| div().pb_3().child(detail)),
+                    .map(|detail| div().pb(measure::MD).child(detail)),
             )
             .into_any_element()
     }
 }
 
 pub fn items(id: &'static str, name: &'static str, rows: Vec<Item>, cx: &App) -> impl IntoElement {
-    let has_states = rows.iter().any(|row| row.state.is_some());
+    let has_states = rows
+        .iter()
+        .any(|row| row.description.state.is_some() || row.value.is_some());
     let has_actions = rows.iter().any(|row| !row.actions.is_empty());
     let rows = rows
         .into_iter()
@@ -234,7 +266,7 @@ pub fn leading_items(
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap(measure::SM)
         .child(items(id, name, rows, cx))
         .children(extra)
 }

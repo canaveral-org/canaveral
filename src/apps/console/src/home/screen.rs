@@ -8,8 +8,8 @@ use std::{
 
 use canaveral_sdk::types::{Id, Node, NodeMetrics};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity, FontWeight,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, Window,
 };
 
 use super::{
@@ -18,10 +18,9 @@ use super::{
 };
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, hue, mark::mark, Symbol},
+    kit::{self, hue, Gap, Symbol},
     model::{
         live::LiveState,
-        look::Tone,
         map::{ClusterMap, Machine, Work},
         route::Route,
         text::map as map_words,
@@ -114,7 +113,12 @@ impl HealthScreen {
         if let Some(nodes) = machines.map(|machines| &machines.nodes) {
             // Without them nobody can say that everything is healthy.
             if !matches!(nodes.read(cx).state(), LiveState::Loaded(_)) {
-                return state_of("home-machines", nodes, |_| div().into_any_element(), cx);
+                return state_of(
+                    "home-machines",
+                    nodes,
+                    |_| kit::column("health-pending", Gap::None).into_any_element(),
+                    cx,
+                );
             }
         }
         let nodes = machines.and_then(|it| it.nodes.read(cx).state().loaded());
@@ -123,7 +127,12 @@ impl HealthScreen {
         if let Some(work) = state.loaded().cloned() {
             return self.shown(&self.map(nodes, &work, cx), &work, window, cx);
         }
-        state_of("home-data", &self.work, |_| div().into_any_element(), cx)
+        state_of(
+            "home-data",
+            &self.work,
+            |_| kit::column("health-pending", Gap::None).into_any_element(),
+            cx,
+        )
     }
 
     fn shown(
@@ -135,57 +144,19 @@ impl HealthScreen {
     ) -> AnyElement {
         let concerns = model::concerns(map, work);
         let (tone, says) = model::headline(map, work, &concerns);
-        let amounts = model::amounts(map, work);
-        let said = format!("{says}. {amounts}");
-        let headline = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    // Capitals and digits are higher than the middle of the line.
-                    .child(
-                        div()
-                            .flex_none()
-                            .relative()
-                            .top(px(2.))
-                            .child(mark(tone, 14.)),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(kit::points(24.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(says),
-                    ),
-            )
-            .when(!amounts.is_empty(), |this| {
-                this.child(kit::quiet(amounts, cx))
-            });
-        let headline = kit::spoken("headline", said, headline);
+        let headline = kit::health_heading(tone, says, model::amounts(map, work), cx);
         match self.summary {
             Summary::Projects if concerns.is_empty() => {
                 kit::disclosure("project-health", words::OVERVIEW, headline, window, cx)
                     .into_any_element()
             }
-            Summary::Projects => div()
-                .flex()
-                .flex_col()
-                .gap_4()
+            Summary::Projects => kit::column("project-health", Gap::Group)
                 .child(headline)
                 .child(self.concerns(&concerns, window, cx))
                 .into_any_element(),
-            Summary::Cluster => div()
-                .flex()
-                .flex_col()
-                .gap_6()
+            Summary::Cluster => kit::column("cluster-health", Gap::Sections)
                 .child(headline)
-                .when(!map.machines.is_empty(), |this| {
-                    this.child(self.cluster(map, cx))
-                })
+                .children((!map.machines.is_empty()).then(|| self.cluster(map, cx)))
                 .into_any_element(),
         }
     }
@@ -229,10 +200,7 @@ impl HealthScreen {
     /// The machines in small, and how full they are together.
     fn cluster(&self, map: &ClusterMap, cx: &App) -> impl IntoElement {
         let full = model::fullness(map);
-        let rings = div()
-            .flex()
-            .flex_none()
-            .gap_4()
+        let rings = kit::line("cluster-rings", Gap::Group)
             .child(kit::ring(
                 "all-processors",
                 map_words::PROCESSOR,
@@ -247,30 +215,12 @@ impl HealthScreen {
                 hue::memory(cx),
                 cx,
             ));
-        let rings = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap_2()
+        let rings = kit::column("cluster-usage", Gap::Small)
             .child(rings)
             .children(words::measured(&full).map(|words| kit::quiet(words, cx)));
         let machines = map.machines.iter();
         let machines = machines.map(|it| machine(it, cx).into_any_element());
-        // Two beside each other at least, or they go below the rings.
-        let machines = div()
-            .flex_grow(1.)
-            .flex_basis(kit::points(420.))
-            .min_w_0()
-            .child(kit::columns(machines.collect(), 188., 280.));
-        let inside = div()
-            .flex()
-            .flex_wrap()
-            .items_start()
-            .gap_x_8()
-            .gap_y_6()
-            .child(rings)
-            .child(machines)
-            .into_any_element();
+        let inside = kit::machine::rollup(rings, machines.collect()).into_any_element();
         let names: Vec<_> = map.machines.iter().map(map_words::machine_name).collect();
         let card = kit::card(
             "open-cluster",
@@ -306,38 +256,20 @@ fn state_of<T: Send + 'static>(
 
 /// One machine in small: its drawing, its name and how it is.
 fn machine(machine: &Machine, cx: &App) -> impl IntoElement {
-    let colors = kit::colors(cx);
-    let tone = machine.condition.tone();
-    let lamp = match tone {
-        Tone::Idle => colors.strong,
-        tone => kit::mark::color(tone, cx),
-    };
-    let says = map_words::condition(machine.condition);
-    let says = says.unwrap_or_else(|| map_words::HEALTHY.into());
+    let says = map_words::condition(machine.condition).unwrap_or_else(|| map_words::HEALTHY.into());
     let id = ElementId::Name(format!("machine-{}", machine.id).into());
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .w_full()
-        // As high as a ring.
-        .min_h(kit::points(54.))
-        .child(
-            div()
-                .flex_none()
-                .when(machine.condition.is_gone(), |this| {
-                    this.opacity(kit::system::faded(0.5, cx))
-                })
-                .child(kit::machine::machine(machine.shape, 54., lamp)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .child(kit::card_title(machine.name.clone()))
-                .child(kit::status(id, tone, says, cx)),
-        )
+    let description = kit::Description::machine(
+        machine.name.clone(),
+        String::new(),
+        (machine.condition.tone(), says),
+    );
+    kit::machine::summary(
+        id,
+        machine.shape,
+        description,
+        machine.condition.is_gone(),
+        cx,
+    )
 }
 
 impl Render for HealthScreen {

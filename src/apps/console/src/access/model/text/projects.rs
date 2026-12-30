@@ -215,6 +215,12 @@ pub fn open(project: &Project) -> String {
     format!("Open project {}", project.name)
 }
 
+pub fn cause(name: &str, state: &str) -> String {
+    let mut letters = state.chars();
+    let first = letters.next().into_iter().flat_map(char::to_lowercase);
+    format!("{name} {}", first.chain(letters).collect::<String>())
+}
+
 pub fn grant_row(member: &ProjectMember) -> String {
     format!("{}, {}", member.display_name, role(&member.role))
 }

@@ -7,14 +7,14 @@ use std::{cmp::Reverse, rc::Rc};
 
 use canaveral_sdk::types::{Id, OrganisationRole, Project};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Session},
     home::screen::{HealthScreen, Summary},
-    kit::{self, MainAction, Symbol},
+    kit::{self, Gap, MainAction, Symbol},
     model::{live::LiveState, text, text::projects as words},
 };
 
@@ -210,7 +210,7 @@ impl ProjectsScreen {
                 empty: Vec::new(),
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-            |_| div().into_any_element(),
+            |_| kit::column("empty-project-read", Gap::None).into_any_element(),
             cx,
         );
         Some(shown.into_any_element())
@@ -292,30 +292,19 @@ impl ProjectsScreen {
                 )
                 .into_any_element()
             });
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(kit::paragraphs(
-                    "no-projects-found",
-                    vec![words::no_match(query.trim())],
-                    cx,
-                ))
-                .children(clear)
-                .into_any_element()
+            kit::nothing_found(
+                "no-projects-found",
+                words::no_match(query.trim()),
+                clear,
+                cx,
+            )
+            .into_any_element()
         } else {
             kit::large_cards("projects", words::LIST, tiles).into_any_element()
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        kit::column("project-list", Gap::Group)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_3()
+                kit::line("project-list-tools", Gap::Related)
                     .child(kit::counted(Symbol::Projects, words::count(total), cx))
                     .children(sort),
             )
@@ -333,11 +322,7 @@ impl ProjectsScreen {
         count: usize,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_3()
+        kit::line("project-pages", Gap::Related)
             .child(kit::action(
                 "previous-projects",
                 words::PREVIOUS_PAGE,
@@ -374,10 +359,7 @@ impl Render for ProjectsScreen {
             let navigate = self.navigate.clone();
             self.health = Some(cx.new(|cx| HealthScreen::new(Summary::Projects, navigate, cx)));
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("projects-page")
             .children(self.health.clone())
             .children(instead)
             .children(list)

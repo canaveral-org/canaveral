@@ -1,17 +1,18 @@
 //! The log surface used by a service and by a whole project.
 
+use super::measure;
 use std::ops::Range;
 
 use gpui_kit::{
-    component::StyledExt as _, div, list, px, AnyElement, App, Div, ElementId, FocusHandle,
-    FollowMode, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListOffset,
-    ListState, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledText, TestSupportExt as _, UnderlineStyle, Window,
+    component::StyledExt as _, div, list, AnyElement, App, Div, ElementId, FocusHandle, FollowMode,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListOffset, ListState,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, TestSupportExt as _, UnderlineStyle, Window,
 };
 
 use crate::model::text::{FOLLOW_LOGS, LOG_TIME_UNAVAILABLE, PAUSE_FOLLOWING_LOGS, PAUSE_LOGS};
 
-use super::{action_sized, colors, focus_frame, points, scrollbar, scrolling_gestures, theme};
+use super::{action_sized, colors, focus_frame, scrollbar, scrolling_gestures, theme};
 
 pub fn frame(compact: bool) -> Div {
     div()
@@ -20,9 +21,13 @@ pub fn frame(compact: bool) -> Div {
         .flex_1()
         .min_h_0()
         .min_w_0()
-        .gap(points(if compact { 4. } else { 8. }))
-        .text_size(points(13.))
-        .line_height(points(if compact { 14. } else { 17. }))
+        .gap(if compact { measure::XS } else { measure::SM })
+        .text_size(measure::DETAIL)
+        .line_height(if compact {
+            measure::BODY
+        } else {
+            measure::LOG_LINE
+        })
 }
 
 pub fn toolbar(
@@ -31,7 +36,7 @@ pub fn toolbar(
     actions: impl IntoIterator<Item = AnyElement>,
     filters: impl IntoIterator<Item = AnyElement>,
 ) -> impl IntoElement {
-    let space = points(if compact { 4. } else { 8. });
+    let space = if compact { measure::XS } else { measure::SM };
     div()
         .flex()
         .items_center()
@@ -43,14 +48,14 @@ pub fn toolbar(
                 .flex_wrap()
                 .flex_grow(1.)
                 .flex_shrink(1.)
-                .flex_basis(points(280.))
+                .flex_basis(measure::LOG_SEARCH)
                 .min_w_0()
                 .items_center()
                 .gap(space)
                 .child(
                     div()
                         .flex_1()
-                        .flex_basis(points(110.))
+                        .flex_basis(measure::LOG_FILTER)
                         .min_w_0()
                         .child(search),
                 )
@@ -62,7 +67,7 @@ pub fn toolbar(
                 .flex_none()
                 .max_w_full()
                 .items_center()
-                .gap(points(4.))
+                .gap(measure::XS)
                 .children(filters),
         )
 }
@@ -138,7 +143,7 @@ pub fn lines(
 }
 
 pub fn scroll_key(state: &ListState, event: &KeyDownEvent) -> bool {
-    let step = px(36.);
+    let step = measure::LOG_KEY_STEP;
     let page = (state.viewport_bounds().size.height - step).max(step);
     match event.keystroke.key.as_str() {
         "up" => state.scroll_by(-step),
@@ -170,7 +175,7 @@ impl Line {
                 range,
                 HighlightStyle {
                     underline: Some(UnderlineStyle {
-                        thickness: px(1.5),
+                        thickness: measure::STROKE,
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -188,23 +193,23 @@ impl Line {
             .items_start()
             .min_w_0()
             .w_full()
-            .gap_2()
+            .gap(measure::SM)
             .border_l_2()
             .border_color(if self.error {
                 super::mark::color(crate::model::look::Tone::Danger, cx)
             } else {
                 gpui_kit::transparent_black()
             })
-            .pl(points(6.))
-            .pr(points(14.))
-            .py(points(if compact { 2. } else { 4. }))
+            .pl(measure::DENSE_INSET)
+            .pr(measure::BODY)
+            .py(if compact { measure::XXS } else { measure::XS })
             .text_color(colors(cx).ink)
             .child(
                 div()
                     .id("log-time")
                     .test_support()
                     .flex_none()
-                    .w(points(78.))
+                    .w(measure::LOG_TIME)
                     .truncate()
                     .text_color(quiet)
                     .child(self.time),
@@ -214,7 +219,11 @@ impl Line {
                     .id("log-service")
                     .test_support()
                     .flex_none()
-                    .w(points(if compact { 80. } else { 128. }))
+                    .w(if compact {
+                        measure::LOG_SERVICE
+                    } else {
+                        measure::FIELD_NAME
+                    })
                     .truncate()
                     .font_semibold()
                     .child(service)
@@ -229,7 +238,7 @@ impl Line {
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap_x(points(8.))
+                            .gap_x(measure::SM)
                             .text_color(quiet)
                             .children(
                                 self.source
@@ -257,7 +266,7 @@ pub fn notice(
     cx: &App,
 ) -> AnyElement {
     let edge = super::look::hsla(super::palette(cx).edge);
-    let line = || div().h(px(1.)).bg(edge);
+    let line = || div().h(measure::EDGE).bg(edge);
     div()
         .id(id)
         .test_support()
@@ -267,18 +276,18 @@ pub fn notice(
         .items_center()
         .w_full()
         .min_w_0()
-        .gap(points(8.))
-        .py(px(4.))
-        .pr(px(14.))
+        .gap(measure::SM)
+        .py(measure::DASH_SPACE)
+        .pr(measure::LOG_NOTICE_INSET)
         .text_color(colors(cx).quiet)
-        .children(divider.then(|| line().w(px(10.)).flex_none()))
+        .children(divider.then(|| line().w(measure::LOG_DIVIDER_START).flex_none()))
         .child(div().min_w_0().whitespace_normal().child(text))
         .children(divider.then(|| {
             line()
                 .id("log-notice-rule")
                 .test_support()
                 .flex_1()
-                .min_w(px(12.))
+                .min_w(measure::LOG_DIVIDER_END)
         }))
         .into_any_element()
 }

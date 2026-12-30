@@ -174,16 +174,38 @@ impl ProjectCards {
         if empty {
             name.push(words::EMPTY_CANVAS.into());
         }
-        let state = standing.map(|(tone, standing)| {
-            let standing = match seen {
-                _ if empty => words::EMPTY_CANVAS.into(),
-                Some(Seen::Of(outline)) => outline
-                    .attention
-                    .first()
-                    .map_or(standing, |(name, issue, _)| format!("{name}: {issue}")),
-                _ => standing,
+        let visible = standing.map(|(tone, standing)| {
+            let (line, shorter) = match seen {
+                _ if empty => (words::EMPTY_CANVAS.into(), None),
+                Some(Seen::Of(outline)) => {
+                    let count = outline.healthy_count();
+                    match outline.attention.first() {
+                        Some((name, issue, _)) => {
+                            let cause = words::cause(name, issue);
+                            (
+                                count.as_ref().map_or_else(
+                                    || cause.clone(),
+                                    |count| format!("{cause}, {count}"),
+                                ),
+                                count,
+                            )
+                        }
+                        None if tone == Tone::Active => (count.unwrap_or(standing), None),
+                        None => (standing, None),
+                    }
+                }
+                _ => (standing, None),
             };
-            kit::status(id("standing"), tone, standing, cx).with_detail(health)
+            (tone, line, shorter)
+        });
+        let description = kit::Description::project(
+            project.name.clone(),
+            visible
+                .as_ref()
+                .map(|(tone, words, _)| (*tone, words.clone())),
+        );
+        let state = visible.map(|(tone, words, shorter)| {
+            kit::caption(id("standing"), tone, words, shorter, cx).into_any_element()
         });
         let picture = match seen {
             Some(Seen::Of(outline) | Seen::Old(outline)) => Picture::Of(outline.miniature.clone()),
@@ -197,7 +219,7 @@ impl ProjectCards {
             Some(Rc::new(move |window, cx| navigate(route, window, cx))),
             vec![preview.into_any_element()],
         )
-        .project_preview(project.name.clone())
+        .project_preview(description.name)
         .into_any_element()
     }
 }

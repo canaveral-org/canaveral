@@ -142,11 +142,16 @@ async fn a_click_goes_to_every_screen(cx: &mut TestAppContext) {
         cx.simulate_click(centre, Modifiers::none());
         cx.update(|window, cx| {
             window.render_frame(cx);
+            let route = shell.read(cx).route();
             for other in AREAS.iter().filter(|area| area.main() != Route::Account) {
-                let current = other == shell.read(cx).route().area();
-                assert_eq!(place(window, other).selected(), Some(current));
+                let current = other == route.area() && !route.is_personal();
+                assert_eq!(place(window, other).selected(), Some(current), "{route:?}");
             }
-            shell.read(cx).route()
+            assert_eq!(
+                window.find("person-menu").selected(),
+                Some(route.is_personal())
+            );
+            route
         })
     };
     for area in AREAS {
@@ -953,7 +958,7 @@ async fn the_frame_menus_anchor_to_the_button_and_escape_restores_focus(cx: &mut
     settle(cx);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("person-menu").selected(), Some(true));
+        assert_eq!(window.find("person-menu").selected(), Some(false));
     })
     .unwrap();
 

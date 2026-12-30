@@ -1,6 +1,7 @@
 //! Menus: one at a place of its own, such as beside the pointer, and one that
 //! shows what is chosen in a bar.
 
+use super::measure;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
@@ -12,7 +13,7 @@ use gpui_kit::{
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
         ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     },
-    deferred, div, px, Anchor, App, AppContext as _, Context, DismissEvent, ElementId, Entity,
+    deferred, div, Anchor, App, AppContext as _, Context, DismissEvent, ElementId, Entity,
     FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, Window,
@@ -30,7 +31,6 @@ pub(super) fn init(cx: &mut App) {
 }
 
 /// The track lies over the row, alongside its contents.
-pub(super) const ROW_SCROLLBAR_WIDTH: Pixels = px(16.);
 
 /// An entry of a [`Menu`].
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,13 +67,12 @@ impl Menu {
         cx: &mut Context<V>,
     ) -> Self {
         let on_choose = Rc::new(on_choose);
-        let scale = super::text_size::scale(cx);
         let view = cx.weak_entity();
-        let menu = PopupMenu::build(window, cx, |menu, _, _| {
+        let menu = PopupMenu::build(window, cx, |menu, window, _| {
             let mut menu = menu
                 .accessibility_label(name)
-                .min_w(px(180. * scale))
-                .max_w(px(320. * scale));
+                .min_w(measure::MENU_MIN.to_pixels(window.rem_size()))
+                .max_w(measure::MENU.to_pixels(window.rem_size()));
             let mut index = 0;
             for section in sections {
                 if index > 0 && !section.is_empty() {
@@ -113,7 +112,7 @@ impl Menu {
     pub fn render(&self) -> impl IntoElement {
         let menu = anchored()
             .position(self.at)
-            .snap_to_window_with_margin(px(8.))
+            .snap_to_window_with_margin(measure::WINDOW_MARGIN)
             .child(self.menu.clone());
         deferred(menu).with_priority(1)
     }
@@ -130,7 +129,7 @@ fn item(entry: MenuEntry) -> PopupMenuItem {
         div()
             .flex()
             .flex_col()
-            .py_1()
+            .py(measure::XS)
             .child(label.clone())
             .child(div().text_xs().whitespace_normal().child(reason.clone()))
     })
@@ -318,12 +317,12 @@ impl FrameMenu {
             .flex_none()
             .flex_col()
             .justify_center()
-            .min_h(super::points(32.))
-            .pl(super::points(8.))
-            .pr(ROW_SCROLLBAR_WIDTH)
-            .py(super::points(4.))
-            .rounded(px(5.))
-            .text_size(super::points(13.))
+            .min_h(measure::BAR_BUTTON)
+            .pl(measure::SM)
+            .pr(measure::ROW_SCROLLBAR_WIDTH)
+            .py(measure::XS)
+            .rounded(measure::CONTROL_CORNER)
+            .text_size(measure::DETAIL)
             .text_color(if row.status.is_some() || !row.unavailable {
                 ink
             } else {
@@ -333,14 +332,14 @@ impl FrameMenu {
                 div()
                     .id(("frame-menu-row-text", index))
                     .test_support()
-                    .mr(super::points(8.))
+                    .mr(measure::SM)
                     .child(div().truncate().child(row.title.clone()))
                     .children(row.status.map(|state| {
                         div()
                             .id("profile-state")
                             .test_support()
                             .truncate()
-                            .text_size(super::points(11.))
+                            .text_size(measure::HINT)
                             .text_color(quiet)
                             .child(state)
                     })),
@@ -362,8 +361,8 @@ impl FrameMenu {
                 div()
                     .id(("frame-menu-divider", index))
                     .test_support()
-                    .h(px(1.))
-                    .my(super::points(4.))
+                    .h(measure::EDGE)
+                    .my(measure::XS)
                     .bg(super::look::hsla(palette.edge))
             }))
             .child(item)
@@ -397,7 +396,7 @@ impl gpui_kit::Render for FrameMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::prelude::FluentBuilder as _;
         let viewport = window.viewport_size();
-        let gap = super::points(4.).to_pixels(window.rem_size());
+        let gap = measure::XS.to_pixels(window.rem_size());
         let y = if self.above {
             self.button.top() - gap
         } else {
@@ -407,15 +406,16 @@ impl gpui_kit::Render for FrameMenu {
         let list_end = self.pinned.unwrap_or(self.rows.len());
         let footer = if let Some(index) = self.pinned {
             let divider = if self.breaks.contains(&index) {
-                2. * gap + px(1.)
+                2. * gap + measure::EDGE
             } else {
-                px(0.)
+                measure::ORIGIN
             };
-            super::points(32.).to_pixels(window.rem_size()) + divider
+            measure::BAR_BUTTON.to_pixels(window.rem_size()) + divider
         } else {
-            px(0.)
+            measure::ORIGIN
         };
-        let list_height = (available - footer - 2. * gap - px(2.)).max(px(0.));
+        let list_height =
+            (available - footer - 2. * gap - measure::DOUBLE_EDGE).max(measure::ORIGIN);
         let surface = div()
             .id("popup-menu")
             .test_support()
@@ -444,12 +444,12 @@ impl gpui_kit::Render for FrameMenu {
             .flex()
             .flex_col()
             .min_h_0()
-            .w(super::points(248.)
+            .w(measure::SHORT_MENU
                 .to_pixels(window.rem_size())
                 .min(viewport.width - self.button.left() - gap))
             .max_h(available)
             .p(gap)
-            .rounded(px(8.))
+            .rounded(measure::CARD_CORNER)
             .shadow_md()
             .border_1()
             .border_color(super::look::hsla(super::palette(cx).edge))
@@ -528,7 +528,10 @@ pub(super) fn row_actions(
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
             entries.iter().cloned().fold(
                 menu.accessibility_label(title.clone())
-                    .max_w(px(320.).min(window.viewport_size().width - px(16.)))
+                    .max_w(
+                        measure::MENU_MAX_PIXELS
+                            .min(window.viewport_size().width - measure::OUTER_INSET),
+                    )
                     .scrollable(true),
                 |menu, entry| {
                     let name = entry.unavailable.map_or(entry.name.clone(), |reason| {
@@ -613,7 +616,7 @@ pub fn pick_field(
         .id(SharedString::from(format!("{id}-field")))
         .flex()
         .flex_col()
-        .gap_1()
+        .gap(measure::XS)
         .child(
             Label::new(name)
                 .id("label")
@@ -671,7 +674,7 @@ fn pick_with(
                             div()
                                 .flex()
                                 .flex_col()
-                                .py_1()
+                                .py(measure::XS)
                                 .child(label.clone())
                                 .child(div().text_xs().child(why))
                         }
@@ -690,7 +693,7 @@ fn pick_with(
         // Not a flex box: the library puts a box around the button that would
         // stay as wide as the whole name in one.
         .min_w_0()
-        .max_w_64()
+        .max_w(measure::NARROW_CONTENT)
         .child(menu)
 }
 
@@ -744,19 +747,19 @@ impl gpui_kit::RenderOnce for Checklist {
             trigger
         };
         let trigger_bounds = Rc::new(Cell::new(gpui_kit::Bounds::default()));
-        let measure = trigger_bounds.clone();
+        let anchor = trigger_bounds.clone();
         let popup = Popup::new("checklist", trigger)
-            .offset(px(4.))
-            .on_position(move |_, bounds| measure.set(bounds));
+            .offset(measure::DASH_SPACE)
+            .on_position(move |_, bounds| anchor.set(bounds));
         if !open {
             return popup;
         }
         let focus = state.read(cx).focus_handle(cx);
         let cancel = state.clone();
-        let maximum = window.viewport_size().height * 0.44;
-        let width = super::points(280.)
+        let maximum = window.viewport_size().height * measure::CHECKLIST_HEIGHT_SHARE;
+        let width = measure::CHECKLIST_WIDTH
             .to_pixels(window.rem_size())
-            .min(window.viewport_size().width - px(16.));
+            .min(window.viewport_size().width - measure::OUTER_INSET);
         let scroll = window
             .use_keyed_state("checklist-scroll", cx, |_, _| gpui_kit::ScrollHandle::new())
             .read(cx)
@@ -792,7 +795,7 @@ impl gpui_kit::RenderOnce for Checklist {
             .id("checklist-options")
             .test_support()
             .role(Role::List)
-            .gap(super::points(4.))
+            .gap(measure::XS)
             .children(rows);
         popup.content(
             div()
@@ -821,9 +824,9 @@ impl gpui_kit::RenderOnce for Checklist {
                 .w(width)
                 .flex()
                 .flex_col()
-                .gap(super::points(8.))
-                .p(super::points(8.))
-                .rounded(px(7.))
+                .gap(measure::SM)
+                .p(measure::SM)
+                .rounded(measure::CONTROL_CORNER)
                 .border_1()
                 .border_color(cx.theme().border)
                 .bg(cx.theme().popover)

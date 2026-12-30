@@ -8,13 +8,13 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{HostnameState, HostnameStatus, Id, IngressStatus, RouteResource};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Subscription, WeakEntity,
+    Window,
 };
 
 use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
-    kit,
+    kit::{self, Gap},
     model::{
         route::Route,
         specs,
@@ -486,16 +486,14 @@ impl RouteScreen {
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |status| {
                 let Some(status) = status else {
-                    return div().into_any_element();
+                    return kit::column("no-hostname-details", Gap::None).into_any_element();
                 };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .when(status.state == HostnameState::Pending, |this| {
-                        this.child(kit::note("proof", words::proof(status), cx))
-                    })
-                    .child(kit::fields("hostname-fields", words::hostname(status), cx))
+                kit::column("hostname-details", Gap::Related)
+                    .children(
+                        (status.state == HostnameState::Pending)
+                            .then(|| kit::note("proof", words::proof(status), cx)),
+                    )
+                    .child(kit::table("hostname-fields", words::hostname(status), cx))
                     .into_any_element()
             },
             cx,
@@ -503,13 +501,8 @@ impl RouteScreen {
         kit::section(
             "hostname",
             words::HOSTNAME_SECTION,
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .when(!buttons.is_empty(), |this| {
-                    this.child(kit::row("hostname-actions", buttons))
-                })
+            kit::column("hostname-content", Gap::Related)
+                .children((!buttons.is_empty()).then(|| kit::row("hostname-actions", buttons)))
                 .child(content),
             cx,
         )
@@ -553,20 +546,15 @@ impl RouteScreen {
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |status| {
-                kit::fields("publication-fields", words::publication(status), cx).into_any_element()
+                kit::table("publication-fields", words::publication(status), cx).into_any_element()
             },
             cx,
         );
         kit::section(
             "publication",
             words::PUBLICATION_SECTION,
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .when(!buttons.is_empty(), |this| {
-                    this.child(kit::row("publication-actions", buttons))
-                })
+            kit::column("publication-content", Gap::Related)
+                .children((!buttons.is_empty()).then(|| kit::row("publication-actions", buttons)))
                 .child(content),
             cx,
         )
@@ -604,7 +592,7 @@ impl Render for RouteScreen {
             },
             move |_, _, cx| route.update(cx, |live, cx| live.reload(cx)),
             |read| {
-                kit::fields(
+                kit::table(
                     "route-fields",
                     words::details(&read.resource, &services),
                     cx,
@@ -613,17 +601,11 @@ impl Render for RouteScreen {
             },
             cx,
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("route-page")
             .child(kit::section(
                 "details",
                 words::DETAILS_SECTION,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
+                kit::column("route-details", Gap::Related)
                     .children(actions)
                     .child(details),
                 cx,

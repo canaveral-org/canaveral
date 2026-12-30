@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use gpui_kit::{rems, App, Global, Pixels, Rems};
+use gpui_kit::{App, Global, Pixels, Rems};
 
 use super::theme;
 use crate::bridge;
@@ -21,9 +21,9 @@ use crate::bridge;
 pub const STEPS: [u16; 6] = [100, 110, 125, 150, 175, 200];
 
 /// The height of the usual text, which one rem is at 100%.
-pub(super) const TEXT: f32 = 16.;
+pub(super) const TEXT: f32 = super::measure::REM;
 /// The same for what programs write.
-pub(super) const MONO: f32 = 13.;
+pub(super) const MONO: f32 = super::measure::MONOSPACE;
 
 /// The size in use.
 pub(super) struct TextSize {
@@ -56,7 +56,7 @@ impl Global for TextSize {}
 
 /// A size that grows with the text, `n` points at 100%.
 pub fn points(n: f32) -> Rems {
-    rems(n / TEXT)
+    super::measure::scaled(n)
 }
 
 /// How many points of the usual size `width` has room for.

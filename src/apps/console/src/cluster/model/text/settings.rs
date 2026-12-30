@@ -16,6 +16,7 @@ pub const CHANGE_TITLE: &str = "Change a setting";
 pub const USE_DEFAULT: &str = "Use our default";
 pub const USE_CLUSTER: &str = "Use the cluster's value";
 pub const ALLOWED: &str = "Allowed";
+pub const NOT_USED_YET: &str = "Does not work yet";
 pub const HISTORY: &str = "Changes to settings";
 pub const HISTORY_LOADING: &str = "Loading changes…";
 pub const HISTORY_EMPTY: &str = "Nobody has changed a setting yet.";
@@ -120,8 +121,8 @@ fn limits(limits: &SettingLimits, unit: &SettingUnit) -> Option<String> {
     }
 }
 
-/// What a person reads about a setting, besides its name and explanation.
-pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, String)> {
+/// Where the value in use comes from.
+pub fn source(setting: &Setting, place: SettingsPlace) -> String {
     let source = match &setting.source {
         SettingSource::Default => "Our default",
         SettingSource::Cluster if place == SettingsPlace::Cluster => "Chosen here",
@@ -130,13 +131,17 @@ pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, Str
         other => other.as_str(),
     };
     // The cluster's limits can change a value that nobody chose here.
-    let source = match (setting.limited, &setting.chosen) {
+    match (setting.limited, &setting.chosen) {
         (true, None) => format!("{source}, adjusted to the cluster's limits"),
         _ => source.into(),
-    };
+    }
+}
+
+/// What a person reads before changing a setting.
+pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, String)> {
     let mut fields = vec![
         ("In use", value(&setting.value, &setting.unit)),
-        ("Comes from", source),
+        ("Comes from", source(setting, place)),
     ];
     if setting.source != SettingSource::Default || setting.limited {
         fields.push(("Our default", value(&setting.default, &setting.unit)));

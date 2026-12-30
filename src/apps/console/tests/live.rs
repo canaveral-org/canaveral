@@ -361,7 +361,7 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
         (
             Route::Project(lab, project),
             "getProject",
-            "Project settings",
+            "Settings",
             common::project(),
         ),
         (

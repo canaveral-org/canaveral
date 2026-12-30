@@ -461,15 +461,16 @@ impl OrganisationScreen {
                         }
                         let waiting =
                             words::pending(member).then(|| (Tone::Busy, words::waiting(member)));
-                        kit::Item::new(
-                            ElementId::Name(format!("member-{}", member.id).into()),
-                            if waiting.is_some() {
-                                Symbol::Invitation
-                            } else {
-                                Symbol::People
-                            },
+                        let mut description = kit::Description::person(
                             words::name(member),
-                            words::role(&member.role).to_owned(),
+                            words::role(&member.role),
+                        );
+                        if waiting.is_some() {
+                            description.identity = kit::Identity::Symbol(Symbol::Invitation);
+                        }
+                        kit::Item::described(
+                            ElementId::Name(format!("member-{}", member.id).into()),
+                            description,
                         )
                         .named(words::row_name(member))
                         .state(waiting)

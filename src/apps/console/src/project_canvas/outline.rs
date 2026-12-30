@@ -176,6 +176,11 @@ impl Outline {
         (services > 0 && healthy == services).then(|| unchecked.into())
     }
 
+    /// The short count at the foot of a project's picture.
+    pub fn healthy_count(&self) -> Option<String> {
+        (self.services > 0).then(|| format!("{} of {} healthy", self.healthy, self.services))
+    }
+
     /// How many there are of each kind that it has, in words.
     pub fn counts(&self) -> Vec<(Kind, usize, String)> {
         [

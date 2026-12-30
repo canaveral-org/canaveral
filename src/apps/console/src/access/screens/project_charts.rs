@@ -11,12 +11,12 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Live, Session},
-    kit::{self, hue, timeline::Line, Symbol},
+    kit::{self, hue, timeline::Line, Description, Gap},
     model::{
         live::LiveState,
-        look::{Kind, Tone},
+        look::Tone,
         services,
-        text::{projects as words, services as service_words},
+        text::projects as words,
         usage::{Measure, Usage},
     },
     service_panel::model::text as chart_words,
@@ -113,28 +113,22 @@ impl ProjectCharts {
         let end = self.reads.values().filter_map(usage).max().unwrap_or(0);
         let mut services: Vec<_> = services
             .iter()
-            .map(|service| {
-                let copies = services::copies(service);
-                let tone = if services::rest(service).is_some() {
-                    Tone::Idle
-                } else {
-                    copies
-                        .iter()
-                        .map(|copy| service_words::copy_tone(&copy.state))
-                        .max()
-                        .unwrap_or(Tone::Idle)
-                };
-                (service, tone, service_words::status_of(service, &copies))
-            })
+            .map(|service| (service, Description::service(service)))
             .collect();
-        services.sort_by_key(|(service, tone, _)| (Reverse(*tone), &service.spec.name, service.id));
+        services.sort_by_key(|(service, description)| {
+            let tone = description
+                .state
+                .as_ref()
+                .map_or(Tone::Idle, |(tone, _)| *tone);
+            (Reverse(tone), &service.spec.name, service.id)
+        });
         let owner = cx.weak_entity();
-        let rows = services.into_iter().map(|(service, tone, state)| {
+        let rows = services.into_iter().map(|(service, description)| {
             let id = service.id;
             let owner = owner.clone();
             div()
                 .relative()
-                .child(self.row(service, tone, state, self.reads.get(&id), end, cx))
+                .child(self.row(service, description, self.reads.get(&id), end, cx))
                 .on_prepaint(move |bounds, window, cx| {
                     let visible = bounds.intersect(&window.content_mask().bounds);
                     if visible.size.width > gpui_kit::px(0.)
@@ -146,10 +140,7 @@ impl ProjectCharts {
                     }
                 })
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        kit::column("chart-rows", Gap::Related)
             .children(rows)
             .into_any_element()
     }
@@ -157,8 +148,7 @@ impl ProjectCharts {
     fn row(
         &self,
         service: &ServiceResource,
-        tone: Tone,
-        state: String,
+        description: Description,
         read: Option<&Read>,
         end: u64,
         cx: &App,
@@ -181,10 +171,7 @@ impl ProjectCharts {
                 (Measure::Received, 0),
                 (Measure::Sent, 0),
             ];
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_4()
+            kit::line("service-measures", Gap::Group)
                 .children(
                     measures
                         .into_iter()
@@ -243,19 +230,12 @@ impl ProjectCharts {
                     .then(|| div().absolute().top_0().left_0().right_0().child(details)),
             )
         };
-        let name = &service.spec.name;
         kit::card(
             ElementId::Name(format!("charts-{}", service.id).into()),
-            format!("{name}, {state}"),
+            description.spoken(),
             None,
             vec![
-                kit::chart_head(
-                    Symbol::Kind(Kind::Service),
-                    name.clone(),
-                    kit::status("health", tone, state, cx).wraps(),
-                    cx,
-                )
-                .into_any_element(),
+                description.head("service-state", cx).into_any_element(),
                 details.into_any_element(),
             ],
         )
@@ -301,33 +281,25 @@ fn chart(usage: &Usage, measure: Measure, limit: u64, end: u64, cx: &App) -> Any
         Measure::Received => ("received", kit::colors(cx).ink),
         Measure::Sent => ("sent", kit::colors(cx).quiet),
     };
-    div()
-        .id(id)
-        .flex_1()
-        .flex_basis(kit::points(160.))
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(kit::quiet(title, cx))
-        .child(div().min_w_0().truncate().child(value))
-        .child(kit::timeline::timeline(
+    kit::chart(
+        id,
+        title,
+        value,
+        kit::timeline::timeline(
             "chart",
             name,
             lines.collect(),
             (limit > 0).then_some(limit as f32 / top),
             colour,
             cx,
-        ))
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .gap_2()
-                .child(kit::quiet_line("hour-ago", chart_words::HOUR_AGO, cx))
-                .child(kit::quiet_line("axis-now", chart_words::NOW, cx)),
-        )
-        .into_any_element()
+        ),
+        (
+            kit::quiet_line("hour-ago", chart_words::HOUR_AGO, cx),
+            kit::quiet_line("axis-now", chart_words::NOW, cx),
+        ),
+        cx,
+    )
+    .into_any_element()
 }
 
 impl Render for ProjectCharts {
@@ -360,10 +332,7 @@ impl Render for ProjectCharts {
         )
         .into_any_element();
         if let Some(list) = list {
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
+            kit::column("charts-content", Gap::Related)
                 .children(failed.then_some(reading))
                 .child(self.rows(&list, cx))
                 .into_any_element()

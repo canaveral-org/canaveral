@@ -3,10 +3,12 @@
 //! back. Everything here is drawn from the list that the API returns: a new
 //! setting shows up without a change to this file.
 
-use canaveral_sdk::types::{Setting, SettingChange, SettingPatch};
+use std::rc::Rc;
+
+use canaveral_sdk::types::{Setting, SettingChange, SettingPatch, SettingTakesEffect};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -131,12 +133,17 @@ impl SettingsScreen {
         let (live, changes) = (reads.settings.clone(), reads.changes.clone());
         let (place, about) = (self.place, setting.clone());
         let (title, intro, submit) = words;
+        let note = [setting.name.clone(), setting.explanation.clone()];
+        let note = note
+            .into_iter()
+            .chain(
+                words::fields(setting, place)
+                    .into_iter()
+                    .map(|(name, value)| format!("{name}: {value}.")),
+            )
+            .collect();
         let form = Form {
-            note: vec![
-                setting.name.clone(),
-                setting.explanation.clone(),
-                format!("{}: {}.", words::ALLOWED, setting.allowed),
-            ],
+            note,
             ..Form::default()
         };
         let send = Box::new(move |values: &Values, cx: &mut App| {
@@ -193,69 +200,61 @@ impl SettingsScreen {
         );
     }
 
-    fn card(&self, setting: &Setting, can_change: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, setting: &Setting, can_change: bool, cx: &Context<Self>) -> kit::Item {
         let id = |part: &str| ElementId::Name(format!("{part}-{}", setting.key).into());
-        let mut actions = Vec::new();
-        if can_change && !settings::entries(setting, self.place).is_empty() {
-            let about = setting.clone();
-            actions.push(
-                kit::action(
-                    id("change"),
-                    words::CHANGE,
-                    Some(words::action(words::CHANGE, setting)),
-                    true,
-                    cx.listener(move |this, _, window, cx| this.change(&about, window, cx)),
-                )
-                .into_any_element(),
-            );
-        }
-        if can_change && settings::is_chosen(setting, self.place) {
-            let label = words::reset(self.place);
-            let about = setting.clone();
-            actions.push(
-                kit::action(
-                    id("reset"),
+        let action =
+            |part: &str, label, call: fn(&mut Self, &Setting, &mut Window, &mut Context<Self>)| {
+                let about = setting.clone();
+                let this = cx.weak_entity();
+                kit::RowAction {
+                    id: id(part),
                     label,
-                    Some(words::action(label, setting)),
-                    true,
-                    cx.listener(move |this, _, window, cx| this.reset(&about, window, cx)),
-                )
-                .into_any_element(),
-            );
-        }
-        let mut parts = vec![
-            kit::paragraphs(
-                "about",
-                vec![setting.name.clone(), setting.explanation.clone()],
-                cx,
-            )
-            .into_any_element(),
-            kit::fields("facts", words::fields(setting, self.place), cx).into_any_element(),
+                    name: words::action(label, setting),
+                    unavailable: None,
+                    invoke: Rc::new(move |window, cx| {
+                        let _ = this.update(cx, |this, cx| call(this, &about, window, cx));
+                    }),
+                }
+            };
+        let actions = [
+            (can_change && !settings::entries(setting, self.place).is_empty())
+                .then(|| action("change", words::CHANGE, Self::change)),
+            (can_change && settings::is_chosen(setting, self.place))
+                .then(|| action("reset", words::reset(self.place), Self::reset)),
         ];
-        if !actions.is_empty() {
-            parts.push(kit::row("actions", actions).into_any_element());
-        }
-        kit::card(
+        let row = kit::Item::described(
             id("setting"),
-            SharedString::from(setting.name.clone()),
-            None,
-            parts,
+            kit::Description {
+                identity: kit::Identity::None,
+                name: setting.name.clone(),
+                detail: setting.explanation.clone(),
+                state: None,
+            },
         )
-        .into_any_element()
+        .value(
+            words::value(&setting.value, &setting.unit),
+            words::source(setting, self.place),
+        )
+        .actions(actions.into_iter().flatten().collect());
+        if setting.takes_effect == SettingTakesEffect::NotUsedYet {
+            row.badge(words::NOT_USED_YET)
+        } else {
+            row
+        }
     }
 
     fn list(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
         let can_change = self.can_change(reads, cx);
         let live = reads.settings.clone();
-        // A copy, because drawing the cards needs the context too.
+        // A copy, because drawing the rows needs the context too.
         let state = reads.settings.read(cx).state().clone();
         let loaded = state.loaded().map(|settings| {
-            let cards: Vec<_> = settings
+            let rows = settings
                 .items
                 .iter()
-                .map(|setting| self.card(setting, can_change, cx))
+                .map(|setting| self.row(setting, can_change, cx))
                 .collect();
-            (cards, settings.unknown)
+            (rows, settings.unknown)
         });
         kit::live(
             "adjustable-data",
@@ -266,20 +265,18 @@ impl SettingsScreen {
             },
             move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
             |_| {
-                let (cards, unknown) = loaded.unwrap_or_default();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
+                let (rows, unknown) = loaded.unwrap_or_default();
+                kit::column("settings-content", kit::Gap::Group)
                     .child(kit::paragraphs(
                         "adjustable-intro",
                         vec![words::intro(self.place).into()],
                         cx,
                     ))
-                    .children(cards)
-                    .when(unknown > 0, |this| {
-                        this.child(kit::note("unknown", vec![words::unknown(unknown)], cx))
-                    })
+                    .child(kit::items("settings", words::SECTION, rows, cx))
+                    .children(
+                        (unknown > 0)
+                            .then(|| kit::note("unknown", vec![words::unknown(unknown)], cx)),
+                    )
                     .into_any_element()
             },
             cx,
@@ -339,11 +336,13 @@ impl Render for SettingsScreen {
         };
         let list = self.list(reads, cx);
         let history = self.history(reads, cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
-            .child(kit::section("adjustable", words::SECTION, list, cx))
+        let list = if self.place == SettingsPlace::Cluster {
+            list
+        } else {
+            kit::wide_section("adjustable", words::SECTION, list, cx).into_any_element()
+        };
+        kit::page("settings-page")
+            .child(list)
             .children(history)
             .into_any_element()
     }

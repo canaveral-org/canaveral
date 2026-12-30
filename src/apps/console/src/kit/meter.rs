@@ -1,7 +1,8 @@
 //! A bar that shows a part of a whole.
 
+use super::measure;
 use gpui_kit::{
-    component::ActiveTheme as _, div, prelude::FluentBuilder as _, px, relative, App, Div, Hsla,
+    component::ActiveTheme as _, div, prelude::FluentBuilder as _, relative, App, Div, Hsla,
     IntoElement, ParentElement as _, Styled as _,
 };
 
@@ -45,7 +46,7 @@ pub fn gauge_bar(
     let band = |part| {
         layer()
             .w(relative(part))
-            .min_w(super::points(3.))
+            .min_w(measure::GAUGE_MIN)
             .rounded_full()
     };
     bar(6.)
@@ -56,16 +57,17 @@ pub fn gauge_bar(
                 .map(|part| band(part).bg(color.opacity(super::system::contrast(cx).band(0.35)))),
         )
         .children(
-            known(used).map(|part| layer().child(filled(part, color, cx).min_w(super::points(3.)))),
+            known(used)
+                .map(|part| layer().child(filled(part, color, cx).min_w(measure::GAUGE_MIN))),
         )
         .children(reserved.map(|part| {
-            let ink = cx.theme().foreground.opacity(0.75);
+            let ink = cx.theme().foreground.opacity(measure::RESERVATION_MARK);
             // Its end is where the band ends, and it stays inside the bar.
             let mark = div()
                 .flex_none()
-                .w(super::points(1.5))
-                .h(super::points(10.))
-                .mt(px(-2.))
+                .w(measure::GAUGE_MARK)
+                .h(measure::TICK_HEIGHT)
+                .mt(-measure::DOUBLE_EDGE)
                 .bg(ink);
             band(part).flex().justify_end().child(mark)
         }))

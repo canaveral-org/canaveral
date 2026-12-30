@@ -12,9 +12,9 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Kind, Live, Session},
-    kit::{self, MainAction, OnSelect, Symbol},
+    kit::{self, MainAction, OnSelect},
     model::{
-        errors, look,
+        errors,
         route::Route,
         text::{permanent as shared, services as words},
     },
@@ -167,20 +167,15 @@ impl ServicesScreen {
 
 /// A service by its name, its addresses and how its copies do.
 fn card(service: &ServiceResource, open: OnSelect) -> kit::Item {
-    let (tone, state, _) = words::standing(service);
-    let ports = words::ports_of(service).unwrap_or_else(|| look::Kind::Service.word().into());
-    kit::Item::new(
+    kit::Item::described(
         ElementId::Name(format!("open-{}", service.id).into()),
-        Symbol::Kind(look::Kind::Service),
-        service.spec.name.clone(),
-        ports,
+        kit::Description::service(service),
     )
     .named(format!(
         "{}, {}",
         words::open(service),
         words::status(service)
     ))
-    .state(Some((tone, state)))
     .open(open)
 }
 

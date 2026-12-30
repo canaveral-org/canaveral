@@ -1,5 +1,6 @@
 //! A field to look for something, for a view that lists what it finds below.
 
+use super::measure;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -86,7 +87,7 @@ impl SearchField {
         let on_key = Rc::new(on_key);
         let icon = svg()
             .path("icons/search.svg")
-            .size_4()
+            .size(measure::LG)
             .flex_none()
             .text_color(cx.theme().muted_foreground);
         // The field would take these keys itself, so they are caught before it.

@@ -148,6 +148,20 @@ impl Area {
 }
 
 impl Route {
+    pub fn is_personal(self) -> bool {
+        matches!(self, Self::Account | Self::Appearance)
+    }
+
+    /// The project is named in the bar above these views.
+    pub fn project_view_title(self) -> Option<&'static str> {
+        match self {
+            Self::ProjectCharts(..) => Some("Charts"),
+            Self::ProjectLogs(..) => Some("Logs"),
+            Self::Project(..) => Some("Settings"),
+            _ => None,
+        }
+    }
+
     /// Every screen that a bar leads to, in the order of the places. A screen
     /// that shows one thing is reached from its parent.
     pub fn all() -> impl Iterator<Item = Route> {

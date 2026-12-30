@@ -1623,7 +1623,7 @@ async fn the_settings_index_reveals_its_heading_on_the_own_screen(cx: &mut TestA
     cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
     VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
     click_far(cx, window, "Settings");
-    common::click_far(cx, window, "settings-index");
+    click(cx, window, "settings-index");
     let mut at_remove = false;
     for _ in 0..12 {
         let tree = walk::Tree::read(cx, window);

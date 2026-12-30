@@ -1,18 +1,14 @@
 //! The application's menus in its window, where the desktop has no place for
 //! them: everywhere but on macOS.
 
+use super::measure;
 use gpui_kit::{
     base::actions::Cancel,
     component::{menu::AppMenuBar, ActiveTheme as _, GlobalState, TitleBar, TITLE_BAR_HEIGHT},
-    div, px, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    div, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     Menu, ParentElement as _, Pixels, Render, Styled as _, Subscription, TestSupportExt as _,
     Window,
 };
-
-/// How high the bar is, in points of the usual text. In a low window it is
-/// little more than its words, so that the screen keeps the room.
-const HEIGHT: f32 = 34.;
-const LOW: f32 = 24.;
 
 /// The bar with the menus. Without decorations by the desktop, as in GNOME on
 /// Wayland, it is also the top of the window: it has the window's buttons and
@@ -50,7 +46,7 @@ impl AppMenus {
         if Self::is_shown(window) {
             bar(window, cx)
         } else {
-            px(0.)
+            measure::ORIGIN
         }
     }
 
@@ -86,8 +82,9 @@ impl AppMenus {
 
 fn bar(window: &Window, cx: &App) -> Pixels {
     let height = super::text_size::in_points(window.viewport_size().height, cx);
-    let low = height < super::ROOM_FOR_BARS;
-    let bar = super::points(if low { LOW } else { HEIGHT }).to_pixels(window.rem_size());
+    let low = height < measure::LOW_WINDOW;
+    let bar = (if low { measure::XL } else { measure::ACCOUNT_MENU_ROW })
+        .to_pixels(window.rem_size());
     if is_undecorated(window) {
         // The buttons of the window don't grow with the text.
         bar.max(TITLE_BAR_HEIGHT)
@@ -117,7 +114,7 @@ impl Render for AppMenus {
         div()
             .flex_none()
             .h(bar(window, cx))
-            .px_2()
+            .px(measure::SM)
             .border_b_1()
             .border_color(cx.theme().border)
             .child(menus)

@@ -1,5 +1,6 @@
 //! The result list shown under the search field.
 
+use super::measure;
 use gpui_kit::{
     component::{ActiveTheme as _, StyledExt as _},
     div, AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -7,13 +8,13 @@ use gpui_kit::{
     TestSupportExt as _, Window,
 };
 
-use super::{look::hsla, palette, points};
+use super::{look::hsla, palette};
 
 pub fn group(title: &'static str) -> impl IntoElement {
     div()
-        .mx_2()
-        .py_1()
-        .text_size(points(12.))
+        .mx(measure::SM)
+        .py(measure::XS)
+        .text_size(measure::DETAIL)
         .font_semibold()
         .child(title)
 }
@@ -43,11 +44,11 @@ pub fn result(
         .flex()
         .items_center()
         .justify_between()
-        .gap_2()
-        .min_h(points(32.))
-        .pl_2()
-        .pr(super::menu::ROW_SCROLLBAR_WIDTH)
-        .rounded(gpui_kit::px(7.))
+        .gap(measure::SM)
+        .min_h(measure::BAR_BUTTON)
+        .pl(measure::SM)
+        .pr(measure::ROW_SCROLLBAR_WIDTH)
+        .rounded(measure::CONTROL_CORNER)
         .cursor_pointer()
         .bg(if chosen {
             hsla(palette(cx).selected)
@@ -63,7 +64,7 @@ pub fn result(
             div()
                 .id(("find-kind", index))
                 .test_support()
-                .mr_2()
+                .mr(measure::SM)
                 .min_w_0()
                 .truncate()
                 .text_xs()
@@ -81,12 +82,12 @@ pub fn panel(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    let height =
-        (window.viewport_size().height * 0.48).min(points(300.).to_pixels(window.rem_size()));
+    let height = (window.viewport_size().height * 0.48)
+        .min(measure::FIND_HEIGHT.to_pixels(window.rem_size()));
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap(measure::SM)
         .child(field)
         .children(
             notices

@@ -21,6 +21,15 @@ use serde_json::{json, Value};
 
 const CLUSTER: (&str, Option<&str>) = ("listSettings", Some("listSettingChanges"));
 
+fn setting_menu(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    click_far(cx, window, format!("actions-setting-{key}"));
+}
+
+fn setting_action(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str, action: &str) {
+    setting_menu(cx, window, key);
+    common::click(cx, window, format!("{action}-{key}"));
+}
+
 async fn on_settings(
     cx: &mut TestAppContext,
     fixture: &Fixture,
@@ -72,26 +81,34 @@ async fn a_setting_shows_up_with_only_what_the_api_says_of_it(cx: &mut TestAppCo
         "Example time",
         "How long an example is kept.",
         "30 days",
-        "14 days",
-        "1 to 365 days",
-        "At most 60 days",
+        "Chosen here",
+        words::NOT_USED_YET,
         "Example servers",
         "1.1.1.1, 9.9.9.9",
         "Our default",
-        "Change: Example servers",
-        "Use our default: Example time",
         "Ada Example changed Example time from our default to 30 days",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    setting_menu(cx, window, "example.servers");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Change: Example servers"), "{tree}");
     // Nothing was chosen, so there is nothing to go back from.
     assert!(!tree.contains("Use our default: Example servers"), "{tree}");
+    common::press(cx, window, &["escape"]);
+    setting_menu(cx, window, "example.days");
+    assert!(spoken(cx, window).contains("Use our default: Example time"));
+    common::click(cx, window, "change-example.days");
+    let tree = spoken(cx, window);
+    for expected in ["14 days", "1 to 365 days", "At most 60 days"] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
 }
 
 #[gpui_kit::test]
 async fn a_change_sends_only_what_changed_and_reads_again(cx: &mut TestAppContext) {
     let (fixture, window, shell) = as_operator(cx).await;
-    click_far(cx, window, "change-example.days");
+    setting_action(cx, window, "example.days", "change");
     let screen = screen(cx, &shell);
     let fields = cx.update(|cx| screen.read(cx).dialog().unwrap().read(cx).fields().to_vec());
     let [field, smallest, largest] = fields.as_slice() else {
@@ -169,7 +186,7 @@ async fn setting_a_budget_keeps_exact_amounts_and_names_bad_fields(cx: &mut Test
         FakeResponse::new(200, common::setting_changes()),
     );
     let (window, shell) = on_settings(cx, &fixture).await;
-    click_far(cx, window, "change-example.budgets");
+    setting_action(cx, window, "example.budgets", "change");
     let screen = screen(cx, &shell);
     let fields = cx.update(|cx| {
         let dialog = screen.read(cx).dialog().unwrap();
@@ -207,7 +224,7 @@ async fn setting_a_budget_keeps_exact_amounts_and_names_bad_fields(cx: &mut Test
 #[gpui_kit::test]
 async fn one_action_goes_back_to_our_default(cx: &mut TestAppContext) {
     let (fixture, window, _) = as_operator(cx).await;
-    click_far(cx, window, "reset-example.days");
+    setting_action(cx, window, "example.days", "reset");
     let intro = "Limits that you set are removed too.";
     assert!(spoken(cx, window).contains(intro));
     fixture
@@ -250,7 +267,8 @@ async fn a_machine_changes_only_itself(cx: &mut TestAppContext) {
     assert!(!has_read());
     click_far_in_panel(cx, window, "toggle");
     assert!(has_read());
-    click_far_in_panel(cx, window, "reset-example.days");
+    click_far_in_panel(cx, window, "actions-setting-example.days");
+    common::click(cx, window, "reset-example.days");
     fixture.api.reply(
         "changeNodeSetting",
         FakeResponse::new(200, common::settings()),
@@ -273,7 +291,7 @@ async fn a_project_changes_only_itself(cx: &mut TestAppContext) {
     settle(cx);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, &shell, Route::Project(lab, project));
-    click_far(cx, window, "reset-example.days");
+    setting_action(cx, window, "example.days", "reset");
     fixture.api.reply(
         "changeProjectSetting",
         FakeResponse::new(200, common::settings()),
@@ -312,7 +330,15 @@ async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut Test
         visit(cx, window, &shell, Route::Project(lab, project));
         let tree = spoken(cx, window);
         assert!(tree.contains("How long an example is kept."), "{tree}");
-        assert_eq!(tree.contains("Change: Example time"), admin, "{tree}");
+        assert_eq!(
+            tree.contains("actions-setting-example.days"),
+            admin,
+            "{tree}"
+        );
+        if admin {
+            setting_menu(cx, window, "example.days");
+            assert!(spoken(cx, window).contains("Change: Example time"));
+        }
         assert_eq!(tree.contains(words::HISTORY), admin, "{tree}");
     }
 }

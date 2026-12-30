@@ -573,11 +573,12 @@ impl ProjectScreen {
                                 Self::remove,
                             ),
                         ];
-                        kit::Item::new(
+                        kit::Item::described(
                             ElementId::Name(format!("grant-{}", member.id).into()),
-                            Symbol::People,
-                            member.display_name.clone(),
-                            words::role(&member.role).to_owned(),
+                            kit::Description::person(
+                                member.display_name.clone(),
+                                words::role(&member.role),
+                            ),
                         )
                         .named(words::grant_row(member))
                         .actions(actions)

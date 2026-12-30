@@ -624,7 +624,7 @@ impl Shell {
                         area.title,
                         Some(symbol(area)),
                         entrance,
-                        area == route.area(),
+                        area == route.area() && !route.is_personal(),
                         focus,
                         cx,
                     ))
@@ -801,7 +801,9 @@ impl Shell {
             || (matches!(route, Route::ProjectLogs(..)) && kit::is_low(window, cx));
         let heading = (!is_canvas).then(|| {
             bars::screen_heading(
-                self.title(cx),
+                route
+                    .project_view_title()
+                    .map_or_else(|| self.title(cx), str::to_owned),
                 self.screens.place(route, cx),
                 if service_logs {
                     (None, None)
