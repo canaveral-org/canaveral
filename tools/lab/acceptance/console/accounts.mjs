@@ -61,7 +61,7 @@ async function signOut(desk) {
   await desk.waitFor('Account ID', /entry/);
 }
 
-function sharedSession(desk) {
+export function sharedSession(desk) {
   const directory = join(stateDirectory(desk), 'profiles');
   const profiles = readdirSync(directory, { withFileTypes: true })
     .filter(entry => entry.isDirectory());

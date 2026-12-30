@@ -7,7 +7,7 @@ on:
       group:
         description: Console acceptance group
         type: choice
-        options: [all, accounts, screens, package, clusters, trouble, looks, services, canvas, members]
+        options: [all, accounts, screens, package, upgrade, clusters, trouble, looks, services, canvas, members]
         default: all
 permissions:
   contents: read
@@ -31,6 +31,7 @@ jobs:
       build: ${{ steps.matrix.outputs.build }}
       run: ${{ steps.matrix.outputs.run }}
       reuse: ${{ steps.matrix.outputs.reuse }}
+      group: ${{ steps.matrix.outputs.group }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -40,18 +41,23 @@ jobs:
           node-version: '24.22.3'
       - id: matrix
         env:
-          GROUP: ${{ inputs.group || 'all' }}
+          GROUP: ${{ inputs.group }}
         run: |
-          matrix=$(node "$TRIAL/results.mjs" matrix "$GROUP")
+          trailers=$(git log -1 --format=%B | git interpret-trailers --parse)
+          selection=${GROUP:-$(sed -n 's/^Console-Groups: //p' <<<"$trailers")}
+          selection=${selection:-all}
+          matrix=$(node "$TRIAL/results.mjs" matrix "$selection")
           # When only the steps changed, name the run that built the software.
-          built=$(cat "$TRIAL/built-by" 2>/dev/null || true)
+          built=$(sed -n 's/^Console-Built-By: //p' <<<"$trailers")
+          built=${built:-$(cat "$TRIAL/built-by" 2>/dev/null || true)}
           [[ -z $built || $built =~ ^[0-9]+$ ]]
           {
             echo "run=${built:-$GITHUB_RUN_ID}"
             echo "reuse=$([[ -n $built ]] && echo true || echo false)"
+            echo "group=$selection"
             echo "matrix=$matrix"
             echo "core=$(jq 'any(.include[]; .ready and .controls > 0)' <<<"$matrix")"
-            echo "package=$(jq 'any(.include[]; .ready and .group == "package")' <<<"$matrix")"
+            echo "package=$(jq 'any(.include[]; .ready and .group == "upgrade")' <<<"$matrix")"
             echo "build=$(jq 'any(.include[]; .ready)' <<<"$matrix")"
           } >>"$GITHUB_OUTPUT"
   binaries:
@@ -162,12 +168,14 @@ jobs:
           }
           apt update -qq
           apt install -y --no-install-recommends xvfb openbox weston xdotool imagemagick \
-            at-spi2-core dbus dbus-x11 libglib2.0-bin desktop-file-utils x11-utils fonts-dejavu-core
+            at-spi2-core dbus dbus-x11 libglib2.0-bin desktop-file-utils x11-utils x11-xkb-utils fonts-dejavu-core
           npm --prefix "$TRIAL" install --ignore-scripts --no-audit --no-fund dbus-next@0.10.2
           if [[ $CVL_CONTROL_NODES != 0 ]]; then
             apt install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin
             tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/cvl-console-binaries.tar"
-            apt install -y --no-install-recommends "$CVL_DESK_PACKAGES"/current/*.deb
+            if [[ $CVL_CHOICE != upgrade ]]; then
+              apt install -y --no-install-recommends "$CVL_DESK_PACKAGES"/current/*.deb
+            fi
           fi
       - name: Drive the installed Console
         env:
@@ -202,6 +210,6 @@ jobs:
           path: ${{ runner.temp }}/cvl-console-results
       - name: Combine evidence across groups and displays
         env:
-          GROUP: ${{ inputs.group || 'all' }}
+          GROUP: ${{ needs.select.outputs.group || inputs.group || 'all' }}
           PACKAGES: ${{ needs.select.outputs.reuse == 'true' && 'success' || needs.packages.result }}
         run: node "$TRIAL/results.mjs" summary "$GROUP" "$RUNNER_TEMP/cvl-console-results" "$PACKAGES"

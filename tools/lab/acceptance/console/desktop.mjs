@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import dbus from 'dbus-next';
 import { canCapture, flat, sayOpen } from './privacy.mjs';
-import { command, ConsoleError, NotRun, tabTo, TrialError, until } from './steps.mjs';
+import { command, ConsoleError, NotRun, tabTo, TrialError, typeVerified, until } from './steps.mjs';
 
 export { command, ConsoleError, NotRun, TrialError, until };
 
@@ -14,6 +14,7 @@ const ACC = 'org.a11y.atspi.Accessible';
 const REGISTRY = 'org.a11y.atspi.Registry';
 const ROOT = '/org/a11y/atspi/accessible/root';
 const PROPS = 'org.freedesktop.DBus.Properties';
+const TEXT = 'org.a11y.atspi.Text';
 const roleNames = {
   2: 'alert', 7: 'check box', 11: 'combo box', 16: 'dialog', 23: 'frame', 29: 'label',
   31: 'list', 32: 'list item', 33: 'menu', 34: 'menu bar', 35: 'menu item',
@@ -72,7 +73,12 @@ export class Desktop {
       try { return this.xdo('getdisplaygeometry'); } catch { return false; }
     }, { ErrorType: TrialError });
     if (this.display === 'wayland') {
-      this.start('weston', ['--backend=x11', '--renderer=pixman', '--width=1280', '--height=800', '--socket=wl-trial'], this.xenv);
+      // XTEST and the nested seat must agree about shifted punctuation in a link.
+      command('setxkbmap', ['-layout', 'us'], { env: this.xenv });
+      const config = join(this.work, 'weston.ini');
+      fs.writeFileSync(config, '[keyboard]\nkeymap_layout=us\nrepeat-rate=0\n');
+      this.start('weston', ['--backend=x11', '--renderer=pixman', '--width=1280', '--height=800',
+        '--socket=wl-trial', `--config=${config}`], this.xenv);
       await until('Weston did not create its Wayland socket',
         () => fs.existsSync(join(this.env.XDG_RUNTIME_DIR, 'wl-trial')), { ErrorType: TrialError });
       this.env.WAYLAND_DISPLAY = 'wl-trial';
@@ -124,8 +130,7 @@ export class Desktop {
       return null;
     }, { seconds: 30 });
     if (this.display === 'wayland') {
-      // Without a window manager, X gives the keys to what is under the pointer.
-      this.xdo('mousemove', '1260', '760');
+      this.xdo('search', '--onlyvisible', '--name', '^Weston', 'windowfocus', '--sync');
     } else {
       this.xdo('search', '--onlyvisible', '--name', 'Canaveral Console', 'windowactivate', '--sync');
     }
@@ -212,24 +217,27 @@ export class Desktop {
       this.exposed = true;
       this.secrets.add(text);
     }
-    // A nested display can lose a key when they follow each other too fast.
-    // Only the number of characters is compared: some of this is secret.
-    for (const pace of [1, 6, 20, 40]) {
-      await this.key('ctrl+a');
-      command('xdotool', ['type', '--clearmodifiers', '--delay', String(pace), '--file', '-'], {
-        env: this.xenv, input: text, stdio: ['pipe', 'ignore', 'pipe'],
-      });
-      if (await until('short', async () => {
-        const count = await this.length(field);
-        return count === null || count === [...text].length;
-      }, { seconds: 4 }).catch(() => false)) return;
-    }
-    throw new TrialError(`“${name}” did not take all of what was typed`);
+    const masked = field.role === 'password entry';
+    await typeVerified({
+      name, text, masked,
+      paces: this.display === 'wayland' ? [10, 25, 45] : [1, 10, 25],
+      type: async pace => {
+        await this.focus(name, /entry/);
+        this.xdo('key', '--clearmodifiers', '--delay', String(pace), 'ctrl+a', 'BackSpace');
+        command('xdotool', ['type', '--clearmodifiers', '--delay', String(pace), '--file', '-'], {
+          env: this.xenv, input: text, stdio: ['pipe', 'ignore', 'pipe'], timeout: 90_000,
+        });
+      },
+      // Compare only in this process. AT-SPI is read-only and the observed
+      // value never enters a diagnostic. Password fields can omit Text.
+      read: () => masked ? this.length(field) : call(this.bus, ...field.address, TEXT, 'GetText', 'ii', [0, -1])
+        .catch(() => null),
+    });
   }
 
   /** How many characters a field holds, or null where it does not say. */
   async length(field) {
-    const value = await call(this.bus, ...field.address, PROPS, 'Get', 'ss', ['org.a11y.atspi.Text', 'CharacterCount']).catch(() => null);
+    const value = await call(this.bus, ...field.address, PROPS, 'Get', 'ss', [TEXT, 'CharacterCount']).catch(() => null);
     const count = value && typeof value === 'object' && 'value' in value ? value.value : value;
     return Number.isInteger(count) ? count : null;
   }

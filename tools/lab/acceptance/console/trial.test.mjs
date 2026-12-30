@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { canCapture, sayNames, sayOpen } from './privacy.mjs';
 import { groups, matrix, table } from './results.mjs';
-import { chooseResult, command, ConsoleError, isResult, openServiceTab, tabTo, TrialError } from './steps.mjs';
+import { chooseResult, command, ConsoleError, isResult, openServiceTab, tabTo, TrialError, typeVerified } from './steps.mjs';
 import { routeVariants, screens, serviceTabs, unexpectedActions } from './screens-inventory.mjs';
 
 const result = (display, status, extra = {}) => ({
@@ -18,12 +18,14 @@ test('Console trial schedules only the groups that are written with its guest an
     { group: 'screens', display: 'wayland', controls: 1, hosts: 0, ready: true },
     { group: 'package', display: 'x11', controls: 0, hosts: 0, ready: true },
     { group: 'package', display: 'wayland', controls: 0, hosts: 0, ready: true },
+    { group: 'upgrade', display: 'x11', controls: 1, hosts: 0, ready: true },
     { group: 'trouble', display: 'x11', controls: 1, hosts: 0, ready: true },
     { group: 'services', display: 'x11', controls: 1, hosts: 1, ready: true },
   ]);
   assert.equal(matrix('clusters')[0].controls, 2);
   assert.equal(matrix('services')[0].hosts, 1);
   assert.equal(matrix('looks')[0].ready, false);
+  assert.deepEqual(matrix('screens,upgrade').map(entry => entry.group), ['screens', 'screens', 'upgrade']);
   assert.throws(() => matrix('constructor'), /Unknown Console trial group/);
   const all = table('all', [], 'success').text;
   assert.equal(all.split('\n').filter(line => /\| not run \|/.test(line)).length,
@@ -32,6 +34,20 @@ test('Console trial schedules only the groups that are written with its guest an
   const start = readFileSync(new URL('./hosted.sh', import.meta.url), 'utf8');
   const started = [...start.matchAll(/^  ([a-z|]+)\)$/gm)].flatMap(match => match[1].split('|'));
   assert.deepEqual([...new Set(matrix('all').map(one => one.group))].filter(group => !started.includes(group)), []);
+});
+
+test('Console typing retries a wrong character without exposing either value', async () => {
+  const typed = [];
+  await typeVerified({
+    name: 'Connection link', text: 'a?B', masked: false, paces: [10, 25],
+    type: async pace => { typed.push(pace); },
+    read: async () => typed.length === 1 ? 'a/B' : 'a?B',
+  });
+  assert.deepEqual(typed, [10, 25]);
+  await assert.rejects(typeVerified({
+    name: 'Connection link', text: 'private fixture', masked: false, paces: [],
+    type: async () => {}, read: async () => null,
+  }), { message: 'Keyboard input in “Connection link” could not be verified' });
 });
 
 test('Console trial requires both display results and names Console and trial failures', () => {

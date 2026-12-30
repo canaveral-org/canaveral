@@ -19,6 +19,19 @@ export async function until(description, check, { seconds = 22, ErrorType = Cons
   throw new ErrorType(description);
 }
 
+/** A matching length alone misses wrong keys and lost modifiers. */
+export async function typeVerified({ name, text, masked, paces, type, read }) {
+  for (const pace of paces) {
+    await type(pace);
+    const matches = await until('Input has not settled', async () => {
+      const observed = await read();
+      return masked ? observed === null || observed === [...text].length : observed === text;
+    }, { seconds: 2 }).catch(() => false);
+    if (matches) return;
+  }
+  throw new TrialError(`Keyboard input in “${name}” could not be verified`);
+}
+
 export function command(program, args, options = {}) {
   let output;
   try {

@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ENTRY, requireConsole, stateDirectory } from './accounts.mjs';
+import { cli, connect, credentials, ENTRY, go, OWNER, requireConsole, sharedSession, signIn, stateDirectory } from './accounts.mjs';
 import { command, ConsoleError, TrialError, until } from './desktop.mjs';
 
 const packageName = 'canaveral-console';
 const startScreen = 'Connect to a cluster';
+const upgradePlace = 'Projects';
+const upgradeProject = 'Trial Project';
 const packageIn = directory => {
   const files = readdirSync(directory).filter(name => /^canaveral-console_.*\.deb$/.test(name));
   if (files.length !== 1) throw new TrialError('Expected exactly one Console Debian package');
@@ -48,11 +50,61 @@ function seedOfflineSignIn(desk) {
   return () => existsSync(session) && readFileSync(session, 'utf8') === contents && (statSync(session).mode & 0o077) === 0;
 }
 
-export async function packageTrial(desk, check) {
+function packagesForUpgrade() {
   const packages = process.env.CVL_DESK_PACKAGES;
   const previous = packageIn(join(packages, 'previous'));
   const current = packageIn(join(packages, 'current'));
   command('dpkg', ['--compare-versions', version(previous), 'lt', version(current)]);
+  return { previous, current };
+}
+
+export async function upgrade(desk, check) {
+  await check('302-6', async () => {
+    const { previous, current } = packagesForUpgrade();
+    const cluster = credentials();
+    if (existsSync('/usr/bin/canaveral-console')) throw new TrialError('The upgrade runner already had the Console installed');
+    install(previous);
+    if (installedVersion() !== version(previous)) throw new TrialError('The previous Debian package did not install');
+    await startFromApplications(desk);
+    await connect(desk, cluster);
+    const account = cluster.read('account');
+    await signIn(desk, account, cluster.read('password'), OWNER);
+    const profile = sharedSession(desk);
+    const whoami = () => cli(desk, '--profile', profile, 'whoami')?.account?.id;
+    requireConsole(whoami() === account, 'The previous Console sign-in was not usable from the CLI');
+    await go(desk, upgradePlace);
+    await desk.waitFor(upgradePlace, /landmark/);
+    await desk.waitFor(new RegExp(upgradeProject));
+
+    const sizeFile = join(stateDirectory(desk), 'console-text-size');
+    const sizeIs = value => existsSync(sizeFile) && Number(readFileSync(sizeFile, 'utf8').trim()) === value;
+    await desk.key('ctrl+equal');
+    await until('The previous Console did not save the selected 110% text size', () => sizeIs(110));
+    await desk.close();
+
+    install(current);
+    if (installedVersion() !== version(current)) throw new TrialError('The current Debian package did not replace the previous package');
+    await desk.launch(true);
+    await desk.waitFor(upgradePlace, /landmark/);
+    await desk.waitFor(new RegExp(upgradeProject));
+    requireConsole(whoami() === account && sharedSession(desk) === profile,
+      'The upgrade did not retain the real shared sign-in');
+    requireConsole(sizeIs(110), 'The upgrade changed the saved text size');
+    // The next step confirms that the new process loaded 110% before restoring it.
+    await desk.key('ctrl+equal');
+    await until('The upgraded Console did not step from 110% to 125%', () => sizeIs(125));
+    await desk.key('ctrl+minus');
+    await until('The upgraded Console did not restore 110% text size', () => sizeIs(110));
+    return {
+      status: 'passed',
+      picture: await desk.capture('live-upgrade', upgradePlace),
+      reason: 'Installed two real Debian versions, upgraded in place and reopened the same project list, using the same account in Console and CLI and the saved 110% text size.',
+    };
+  });
+}
+
+export async function packageTrial(desk, check) {
+  const current = packageIn(join(process.env.CVL_DESK_PACKAGES, 'current'));
   if (existsSync('/usr/bin/canaveral-console') || existsSync(ENTRY)) {
     throw new TrialError('The package runner already had the Console installed');
   }
@@ -70,35 +122,6 @@ export async function packageTrial(desk, check) {
 
   if (desk.app) await desk.close();
 
-  let sessionRemains;
-  await check('302-6', async () => {
-    if (existsSync('/usr/bin/canaveral-console')) purge();
-    install(previous);
-    const settings = join(stateDirectory(desk), 'console-text-size');
-    await startFromApplications(desk);
-    await desk.key('ctrl+equal');
-    const chosen = await until('The old Console did not save its text size', () => {
-      if (!existsSync(settings)) return false;
-      const value = Number(readFileSync(settings, 'utf8').trim());
-      return value > 100 && value;
-    });
-    await desk.close();
-    sessionRemains = seedOfflineSignIn(desk);
-
-    install(current);
-    requireConsole(installedVersion() === version(current), 'The current Debian package did not replace the preceding package');
-    await desk.launch(true);
-    await desk.waitFor(/Offline trial|offline-trial|Could not reach|cannot reach/i);
-    await desk.close();
-    requireConsole(sessionRemains() && Number(readFileSync(settings, 'utf8').trim()) === chosen,
-      'The upgrade changed the saved text size or CLI session file');
-    return {
-      status: 'not run',
-      reason: 'Installed and launched two real package revisions and preserved the settings and an inert CLI session. Live sign-in preservation requires a cluster.',
-    };
-  });
-
-  if (desk.app) await desk.close();
   await check('302-5', async () => {
     if (!existsSync('/usr/bin/canaveral-console') || installedVersion() !== version(current)) install(current);
     if (readdirSync('/dev').some(name => /^nvidia\d+$/.test(name)) ||
@@ -132,7 +155,7 @@ export async function packageTrial(desk, check) {
   });
 
   await check('linux-removal', async () => {
-    if (!sessionRemains) return { status: 'not run', reason: 'The CLI session fixture was not written' };
+    const sessionRemains = seedOfflineSignIn(desk);
     purge();
     requireConsole(!existsSync('/usr/bin/canaveral-console') && !existsSync(ENTRY) && sessionRemains(),
       'Package removal left its executable or menu entry, or changed CLI state');

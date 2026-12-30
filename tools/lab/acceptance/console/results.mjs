@@ -6,7 +6,8 @@ import { safeTail } from '../diagnostics.mjs';
 export const groups = {
   accounts: { controls: 1, hosts: 0, displays: ['x11'], boxes: ['296-1', '304-9'], ready: true },
   screens: { controls: 1, hosts: 0, displays: ['x11', 'wayland'], boxes: ['296-2', '296-3', '302-3'], ready: true },
-  package: { controls: 0, hosts: 0, displays: ['x11', 'wayland'], boxes: ['302-2', '302-5', '302-6', 'linux-removal'], ready: true },
+  package: { controls: 0, hosts: 0, displays: ['x11', 'wayland'], boxes: ['302-2', '302-5', 'linux-removal'], ready: true },
+  upgrade: { controls: 1, hosts: 0, displays: ['x11'], boxes: ['302-6'], ready: true },
   clusters: { controls: 2, hosts: 0, displays: ['x11'], boxes: ['296-1', '304-3', '304-5', '304-6', '304-7', '304-8', '300-6'] },
   trouble: { controls: 1, hosts: 0, displays: ['x11'], boxes: ['296-4', '304-7'], ready: true },
   looks: { controls: 1, hosts: 0, displays: ['x11'], boxes: ['296-5', 'milestone-1'] },
@@ -16,9 +17,10 @@ export const groups = {
 };
 
 export function matrix(selection) {
-  if (selection !== 'all' && !Object.hasOwn(groups, selection)) throw new Error('Unknown Console trial group');
+  const selected = selection.split(',');
+  if (selection !== 'all' && selected.some(group => !Object.hasOwn(groups, group))) throw new Error('Unknown Console trial group');
   return Object.entries(groups).filter(([group, spec]) =>
-    selection === 'all' ? spec.ready : selection === group
+    selection === 'all' ? spec.ready : selected.includes(group)
   ).flatMap(([group, { displays, controls, hosts, ready }]) =>
     displays.map(display => ({ group, display, controls, hosts, ready: Boolean(ready) }))
   );
@@ -61,7 +63,7 @@ export function table(selection, rows, build) {
   ];
   let failed = false;
   for (const [group, spec] of Object.entries(groups)) {
-    if (selection !== 'all' && group !== selection) continue;
+    if (selection !== 'all' && !scheduled.some(entry => entry.group === group)) continue;
     for (const box of spec.boxes) {
       const checks = spec.displays.map(display => {
         const job = scheduled.find(entry => entry.group === group && entry.display === display);
