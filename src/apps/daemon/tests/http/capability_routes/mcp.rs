@@ -914,7 +914,7 @@ async fn mcp_types_into_a_terminal_and_reads_it() {
     let channel = &found["structuredContent"]["value"]["channel"];
     let scope = args(lease, json!({"channel":channel}));
     let open = |script: &str| {
-        json!({"program":"/bin/sh","args":["-c",script],"env":{"PS1":"> "},"cwd":"",
+        json!({"program":"/bin/sh","args":["-c",script],"env":{"PS1":"> ","LC_ALL":"C.UTF-8"},"cwd":"",
             "rows":24,"cols":80,"waitMs":10_000})
     };
 
@@ -972,8 +972,10 @@ async fn mcp_types_into_a_terminal_and_reads_it() {
     let mut late = String::new();
     let mut first = None;
     timeout(RPC_WAIT, async {
-        // Let it all go by.
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Let it all go by. The agent reads a terminal once per 20 ms, and
+        // macOS gives at most 1 KiB per read.
+        let pause = if cfg!(target_os = "macos") { 12 } else { 3 };
+        tokio::time::sleep(Duration::from_secs(pause)).await;
         loop {
             let read = json!({"session":session,"cursor":cursor,"waitMs":5000});
             let read = args(scope.clone(), read);
