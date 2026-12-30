@@ -155,8 +155,8 @@ scenario() {
   }
   returned_node_log() {
     timeout 30 "$CVL_SSH" "$lost_address" sudo -n bash -euc '
-      systemctl show --property Id,ActiveState,SubState,NRestarts,ExecMainStatus canaveral-core canaveral-executor
       journalctl --no-pager -b -u canaveral-core -u canaveral-executor -n 40 -o cat
+      systemctl show --property Id,ActiveState,SubState,NRestarts,ExecMainStatus canaveral-core canaveral-executor
     ' </dev/null >"$scratch/returned.log" 2>&1 || true
     node "$here/diagnostics.mjs" "$scratch/returned.log" >&2
   }
@@ -194,6 +194,11 @@ scenario() {
     fi
     if ((samples < 10 || unanswered > samples)) || ! wait_for 15 recovered; then
       printf 'samples=%d control_unanswered=%d' "$samples" "$unanswered"
+      return 1
+    fi
+    # Nothing was counted while the last check waited.
+    if ! seen=$(task_counts) || ! six_elsewhere "$seen" || ! placed=$(wait_for 5 placed_counts) || [[ $seen != "$placed" ]]; then
+      printf 'last_running=%s last_placed=%s samples=%d' "${seen:-unreadable}" "${placed:-unreadable}" "$samples"
       return 1
     fi
     printf 'executor_running=1 watched_seconds=100 samples=%d control_unanswered=%d tasks_before_loss=%d copies_on_removed_node=0 ready_replicas=6' "$samples" "$unanswered" "$initial_tasks"
