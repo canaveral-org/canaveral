@@ -114,7 +114,11 @@ impl Run {
         if taken.get() || !ran.as_ref().is_err_and(refused) {
             if let Err(failure) = request.give_back(taken.get(), &mut stops).await {
                 say!(
-                    "Request {id} was not confirmed gone ({failure}). See what became of it with: canaveral environment --organisation {organisation} --project {project} show {id}",
+                    "Request {id} may still exist ({failure}). Check its state and generation on the same cluster:\n    \
+                     canaveral --output json environment --organisation {organisation} --project {project} show {id}\n\
+                     If it is waiting, cancel it:\n    \
+                     canaveral environment --organisation {organisation} --project {project} cancel {id} --generation <generation>\n\
+                     For a granted lease, use release instead of cancel.",
                     id = request.id
                 );
             }

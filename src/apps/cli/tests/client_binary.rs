@@ -415,6 +415,91 @@ async fn a_run_whose_terminal_closed_withdraws_its_request() {
     assert_eq!(ended.code(), Some(129), "{seen:?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_withdrawal_reports_how_to_cancel_the_request() {
+    use axum::{extract::Path as Parameter, routing::put, Json};
+    use std::sync::{Arc, Mutex};
+
+    let id = "00000000-0000-4000-8000-000000000001";
+    let path = format!("/api/v1/organisations/{id}/projects/{id}/ephemeral-requests/{{request}}");
+    for (status, code) in [
+        (StatusCode::UNAUTHORIZED, "unauthenticated"),
+        (StatusCode::FORBIDDEN, "permission_denied"),
+    ] {
+        let cancelled = Arc::new(Mutex::new(Vec::new()));
+        let attempts = Arc::clone(&cancelled);
+        let routes = Router::new()
+            .route(
+                &path,
+                get(|| async { Json(serde_json::json!({"state": "waiting", "generation": 4})) })
+                    .put(|| async {
+                        (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            [(header::RETRY_AFTER, "60")],
+                            Json(serde_json::json!({"code": "unavailable", "status": 503})),
+                        )
+                    }),
+            )
+            .route(
+                &format!("{path}/cancel"),
+                put(move |Parameter(request): Parameter<uuid::Uuid>| {
+                    let attempts = Arc::clone(&attempts);
+                    async move {
+                        attempts.lock().unwrap().push(request);
+                        (
+                            status,
+                            Json(serde_json::json!({"code": code, "status": status.as_u16()})),
+                        )
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("session.json");
+        let token = generate_credential(CredentialKind::Session).unwrap();
+        SessionStore::new(session.clone())
+            .save(
+                &ApiOrigin::new(api.parse().unwrap()).unwrap(),
+                token.expose(),
+            )
+            .unwrap();
+        let output = canaveral(
+            &session,
+            &[
+                "--api",
+                &api,
+                "environment",
+                "-o",
+                id,
+                "-p",
+                id,
+                "run",
+                "--image",
+                "small",
+                "--",
+                "true",
+            ],
+        )
+        .await;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(7), "{stderr}");
+        let attempts = cancelled.lock().unwrap();
+        let [request] = attempts.as_slice() else {
+            panic!("expected one cancellation: {attempts:?}");
+        };
+        assert!(
+            stderr.contains(&format!("Request {request} may still exist")),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("cancel {request} --generation <generation>")),
+            "{stderr}"
+        );
+    }
+}
+
 /// An address that refuses the connection got nothing. One that takes the
 /// request and hangs up may have made the change.
 #[tokio::test(flavor = "multi_thread")]

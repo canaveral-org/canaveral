@@ -20285,6 +20285,7 @@ coverage:
           - canaveral-bin::cli::run::tests::a_second_interrupt_does_not_stop_the_release
           - canaveral-bin::cli::run::tests::a_second_interrupt_stops_the_wait_for_the_removal
           - client_binary::a_run_whose_terminal_closed_withdraws_its_request
+          - client_binary::a_refused_withdrawal_reports_how_to_cancel_the_request
           - canaverald-bin::node_enrolment::microvm_agents::tests::only_the_asked_worker_answers_and_an_abandoned_wait_is_withdrawn
           - canaveral_domain_access::target_tests::a_target_on_another_node_is_served_only_when_the_connector_reaches_it
       - job: core/microvm-native

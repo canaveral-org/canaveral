@@ -304,9 +304,16 @@ impl From<ApplyError> for Failure {
                         let title = problem.title.as_deref().unwrap_or("it was refused");
                         format!("{} ({})", safe(title), problem.code)
                     }
-                    Error::UncertainMutation(_) | Error::Transport(_) => {
-                        "Canaveral did not confirm the change".into()
-                    }
+                    Error::UncertainMutation(_) => error.code().map_or_else(
+                        || "Canaveral did not confirm the change".into(),
+                        |code| {
+                            format!(
+                                "Canaveral did not confirm the change ({})",
+                                safe(code.as_str())
+                            )
+                        },
+                    ),
+                    Error::Transport(_) => "Canaveral did not confirm the change".into(),
                     other => other.to_string(),
                 };
                 (reason, Some(Box::new(Self::from(error))))
@@ -679,7 +686,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             .all(|sent| sent.operation_id.is_none()));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_run_that_stops_says_where_and_how_to_go_on() {
         let fake = FakeApi::new();
         project(&fake, vec![]);
@@ -701,9 +708,27 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         // Without an answer nobody knows, and the ID of one change is no help.
         project(&fake, vec![]);
         fake.disconnect("createService");
-        let failure = run(&fake, &["apply"]).await.unwrap_err().to_string();
-        assert!(failure.contains("did not confirm the change"), "{failure}");
-        assert!(!failure.contains("--operation-id"), "{failure}");
+        let failure = run(&fake, &["apply"]).await.unwrap_err();
+        assert!(failure.to_string().contains("did not confirm the change"));
+        let cause = &failure.json()["cause"];
+        assert_eq!(cause["code"], "outcome_unknown");
+        assert!(cause["operationId"].is_string());
+        let title = cause["title"].as_str().unwrap();
+        assert!(title.contains("Run the same command again"), "{title}");
+        assert!(!title.contains("--operation-id"), "{title}");
+
+        for (status, code) in [(409, "permanent_busy"), (412, "version_conflict")] {
+            project(&fake, vec![]);
+            fake.reply("createService", FakeResponse::problem(503, "unavailable"));
+            fake.reply("createService", FakeResponse::problem(status, code));
+            let failure = run(&fake, &["apply"]).await.unwrap_err();
+            let text = failure.to_string();
+            assert!(
+                text.contains(&format!("did not confirm the change ({code})")),
+                "{text}"
+            );
+            assert_eq!(failure.json()["cause"]["apiCode"], code);
+        }
     }
 
     #[tokio::test(start_paused = true)]

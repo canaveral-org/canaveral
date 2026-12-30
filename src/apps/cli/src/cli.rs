@@ -839,15 +839,27 @@ impl Failure {
                 down,
                 cause,
                 ..
-            } => json!({
-                "code": "stack_stopped",
-                "title": self.to_string(),
-                "resource": item,
-                "nextRunNeeds": remove,
-                "deleteById": delete.as_ref().map(|(id, _)| id),
-                "mayBeStopped": down,
-                "cause": cause.as_ref().map(|cause| cause.json()),
-            }),
+            } => {
+                let title = self.to_string();
+                let cause = cause.as_deref().map(|cause| {
+                    let mut problem = cause.json();
+                    if matches!(cause, Self::Uncertain { .. }) {
+                        // Continue the stack with its own instructions. Its
+                        // individual operation ID is diagnostic only here.
+                        problem["title"] = json!(&title);
+                    }
+                    problem
+                });
+                json!({
+                    "code": "stack_stopped",
+                    "title": title,
+                    "resource": item,
+                    "nextRunNeeds": remove,
+                    "deleteById": delete.as_ref().map(|(id, _)| id),
+                    "mayBeStopped": down,
+                    "cause": cause,
+                })
+            }
             _ => json!({"code": "local_error", "title": self.to_string()}),
         }
     }
