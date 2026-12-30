@@ -5,7 +5,8 @@ use gpui_kit::{
     base::actions::Cancel,
     component::{menu::AppMenuBar, ActiveTheme as _, GlobalState, TitleBar, TITLE_BAR_HEIGHT},
     div, px, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    Menu, ParentElement as _, Pixels, Rems, Render, Styled as _, Subscription, Window,
+    Menu, ParentElement as _, Pixels, Render, Styled as _, Subscription, TestSupportExt as _,
+    Window,
 };
 
 /// How high the bar is, in points of the usual text. In a low window it is
@@ -46,10 +47,8 @@ impl AppMenus {
 
     /// The height that the bar takes from what is below it.
     pub fn height(window: &Window, cx: &App) -> Pixels {
-        if is_undecorated(window) {
-            TITLE_BAR_HEIGHT
-        } else if Self::is_shown(window) {
-            bar(window, cx).to_pixels(window.rem_size())
+        if Self::is_shown(window) {
+            bar(window, cx)
         } else {
             px(0.)
         }
@@ -85,10 +84,16 @@ impl AppMenus {
     }
 }
 
-fn bar(window: &Window, cx: &App) -> Rems {
+fn bar(window: &Window, cx: &App) -> Pixels {
     let height = super::text_size::in_points(window.viewport_size().height, cx);
     let low = height < super::ROOM_FOR_BARS;
-    super::points(if low { LOW } else { HEIGHT })
+    let bar = super::points(if low { LOW } else { HEIGHT }).to_pixels(window.rem_size());
+    if is_undecorated(window) {
+        // The buttons of the window don't grow with the text.
+        bar.max(TITLE_BAR_HEIGHT)
+    } else {
+        bar
+    }
 }
 
 fn is_undecorated(window: &Window) -> bool {
@@ -99,13 +104,15 @@ impl Render for AppMenus {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let menus = div()
             .id("menus")
+            .test_support()
             .track_focus(&self.focus)
             // The bar would take the key itself, so it is caught before it.
             .capture_action(cx.listener(Self::leave))
             .h_full()
             .child(self.menus.clone());
         if is_undecorated(window) {
-            return TitleBar::new().child(menus).into_any_element();
+            let bar = TitleBar::new().h(bar(window, cx));
+            return bar.child(menus).into_any_element();
         }
         div()
             .flex_none()
