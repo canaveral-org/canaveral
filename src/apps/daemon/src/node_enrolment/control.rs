@@ -5009,9 +5009,16 @@ pub(super) mod tests {
         placement_case(PlacementCase::Registry);
     }
 
+    #[test]
+    fn a_change_looks_up_its_images_while_every_copy_stays() {
+        placement_case(PlacementCase::Change);
+    }
+
     enum PlacementCase {
         Service,
         Registry,
+        /// A service with two copies gets other settings.
+        Change,
         LocalVolume,
         ScheduledVolume,
         ScheduledVolumeWithVoters,
@@ -5110,7 +5117,7 @@ pub(super) mod tests {
                     | PlacementCase::ClosedVolumeWriter
                     | PlacementCase::ClosedVolumeRemoval
             );
-        let registry_test = matches!(case, PlacementCase::Registry);
+        let registry_test = matches!(case, PlacementCase::Registry | PlacementCase::Change);
         use crate::node_enrolment::member::{contact_placement, MemberState};
         use crate::remote_placement::{boot_time, submit, PlacementReconciler};
         use std::cell::Cell;
@@ -5451,20 +5458,20 @@ pub(super) mod tests {
                 .await
                 .unwrap();
             }
-            tokio::time::timeout(
-                Duration::from_secs(30),
-                registry_lookup_isolated_from_reconciliation(
-                    &store,
-                    operator,
-                    PlacementReconciler::new_at(controller, time),
-                    controller,
-                    object,
-                    spec,
-                    &images,
-                ),
-            )
-            .await
-            .expect("registry lookup stalled unrelated reconciliation");
+            let planner = PlacementReconciler::new_at(controller, time);
+            let run: std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> =
+                if matches!(case, PlacementCase::Change) {
+                    Box::pin(change_of_a_service_with_two_copies(
+                        &store, operator, planner, controller, object, spec, &images,
+                    ))
+                } else {
+                    Box::pin(registry_lookup_isolated_from_reconciliation(
+                        &store, operator, planner, controller, object, spec, &images,
+                    ))
+                };
+            tokio::time::timeout(Duration::from_secs(30), run)
+                .await
+                .expect("registry lookup stalled unrelated reconciliation");
             Arc::try_unwrap(store)
                 .ok()
                 .unwrap()
@@ -6383,6 +6390,16 @@ pub(super) mod tests {
                 }
             }
             for (node, state, key) in hosts {
+                let contact = |request: placement::Request| async move {
+                    match contact_placement(state, key, request.clone(), probe.clone()).await {
+                        Err(Failure::Api(ErrorCode::RateLimited)) => {
+                            // Simulated rounds advance faster than the listener's wall clock.
+                            tokio::time::sleep(MIN_HEARTBEAT).await;
+                            contact_placement(state, key, request, probe.clone()).await
+                        }
+                        reply => reply,
+                    }
+                };
                 // The network worker confirms what the last round cleaned up.
                 let (networks, _) = store.host_project_networks(*node, None).await.unwrap();
                 for network in networks {
@@ -6413,10 +6430,7 @@ pub(super) mod tests {
                     nonce: Uuid::new_v4(),
                     after: None,
                 };
-                let placement::Reply::Dispatch { dispatch, .. } =
-                    contact_placement(state, key, poll, probe.clone())
-                        .await
-                        .unwrap()
+                let placement::Reply::Dispatch { dispatch, .. } = contact(poll).await.unwrap()
                 else {
                     panic!("unexpected placement reply")
                 };
@@ -6448,9 +6462,7 @@ pub(super) mod tests {
                         result,
                     },
                 };
-                contact_placement(state, key, report, probe.clone())
-                    .await
-                    .unwrap();
+                contact(report).await.unwrap();
             }
             // Each round can use two of a node's 32 placement calls. Pace
             // rounds below that budget even when all local RPCs finish at once.
@@ -6502,6 +6514,99 @@ pub(super) mod tests {
             panic!("no execution view")
         };
         assert!(!extra.standin && extra.permit.is_none() && extra.reservation.is_none());
+    }
+
+    /// Both copies stay on the earlier settings until the images of the new
+    /// ones are known, so no copy looks those up. A visit of its own does.
+    async fn change_of_a_service_with_two_copies(
+        store: &SqliteStore,
+        operator: Actor,
+        mut planner: crate::remote_placement::PlacementReconciler,
+        controller: NodeActor,
+        object: Object,
+        mut spec: PermanentSpec,
+        images: &ServiceImages,
+    ) {
+        let change = |version, mutation| async move {
+            let Outcome::V1(applied) = store
+                .propose(Command::V2(CommandV2 {
+                    actor: operator,
+                    at: 0,
+                    if_match: version,
+                    operation: operation(Uuid::new_v4().as_bytes()),
+                    mutation,
+                }))
+                .await
+                .unwrap();
+            assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+        };
+        let execution = |replica| async move {
+            let view = store
+                .read(Query {
+                    actor: Actor::Node(controller),
+                    at: 0,
+                    kind: QueryKind::PermanentExecution { object, replica },
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let View::PermanentExecution(execution) = view.value else {
+                panic!("expected execution view");
+            };
+            execution
+        };
+        let PermanentConfig::Service(service) = &mut spec.workload else {
+            panic!("expected service spec");
+        };
+        service.replicas = 2;
+        change(
+            None,
+            Mutation::CreatePermanent {
+                object,
+                manager: PermanentManager::Direct,
+                spec: Box::new(spec),
+            },
+        )
+        .await;
+        let lookups = std::cell::Cell::new(0);
+        let mut resolve = |_, _: &ServiceSpec| {
+            lookups.set(lookups.get() + 1);
+            let images = images.clone();
+            Some(async move { Ok(images) })
+        };
+        for _ in 0..32 {
+            planner
+                .step_with_resolver(store, false, None, &mut resolve)
+                .await
+                .unwrap();
+        }
+        let before = [execution(0).await, execution(1).await];
+        assert!(before.iter().all(|copy| copy.permit.is_some()));
+        assert_eq!(lookups.get(), 1);
+        change(
+            Some(before[0].resource.version),
+            Mutation::EditPermanent {
+                object,
+                patch: serde_json::json!({"name": "renamed"}),
+                manager: PermanentManager::Direct,
+            },
+        )
+        .await;
+        let old = before[0].resource.generation;
+        for slot in 0..2 {
+            assert_eq!(execution(slot).await.resource.generation, old);
+        }
+        // The hosts have no room for an extra copy, so the first step is that
+        // one copy, which was never healthy here, makes place.
+        for _ in 0..32 {
+            planner
+                .step_with_resolver(store, false, None, &mut resolve)
+                .await
+                .unwrap();
+        }
+        assert_eq!(lookups.get(), 2, "the new settings had a lookup");
+        assert_eq!(execution(0).await.resource.generation, old + 1);
+        assert_eq!(execution(1).await.resource.generation, old);
     }
 
     async fn registry_lookup_isolated_from_reconciliation(

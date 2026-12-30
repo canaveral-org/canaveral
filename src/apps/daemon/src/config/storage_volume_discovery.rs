@@ -27,6 +27,7 @@ async fn remote(f: &Fixture, action: RemotePlacement) -> Applied {
             time: SAMPLE,
             action: Box::new(action),
             secret_files: true,
+            service_steps: false,
         },
         None,
     )

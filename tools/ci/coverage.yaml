@@ -18168,6 +18168,115 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
   - capabilities:
+      - feature:service-change-in-steps
+      - state:PermanentConditionType.Changing
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_replaces_every_copy_while_as_many_keep_serving
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_that_never_becomes_healthy_leaves_the_old_copies_and_can_be_undone
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_second_change_overtakes_one_that_is_stuck
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_service_with_one_copy_stops_it_first
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_service_can_shrink_and_grow_during_a_change
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_stop_ends_a_change_and_the_next_start_uses_only_the_new_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::copies_that_ended_for_good_are_replaced_without_an_extra_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::other_ports_stop_every_copy_first
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::without_room_for_an_extra_copy_the_change_waits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_host_that_control_has_not_admitted_again_is_not_a_full_one
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_new_copy_that_ends_soon_after_its_start_replaces_nothing
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_service_with_every_slot_in_use_waits_for_a_free_slot
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_extra_copy_that_lost_its_room_does_not_hold_up_the_change
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_edit_from_before_the_steps_still_stops_every_copy_first
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_edit_from_before_the_steps_forgets_the_report_of_an_extra_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::another_protection_ends_a_change_that_is_under_way
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::opening_a_port_to_clients_replaces_no_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::going_back_from_a_release_that_never_works_restarts_no_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_at_any_moment_of_another_costs_no_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_broken_change_keeps_proven_settings_when_each_old_copy_exits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_broken_change_keeps_proven_settings_when_each_old_host_is_removed
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_failed_proven_extra_does_not_block_a_later_correction
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::long_failure_cycles_allow_a_correction_at_capacity
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::continuously_failing_probes_allow_a_correction_at_capacity
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::continuously_failing_probes_release_a_proven_change_extra
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::alternating_probe_results_do_not_establish_a_sustained_failure
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::brief_failure_and_missing_reports_leave_the_earlier_settings_recoverable
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_failing_drain_cover_can_give_its_room_to_the_correction
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::restarting_or_scaling_settings_can_require_new_proof
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_service_created_stopped_requires_proof_when_started
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::repeatedly_failing_proven_homes_can_try_a_correction_in_their_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_failed_in_place_correction_restores_its_proven_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_home_waiting_beside_an_older_cover_reports_the_need_for_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_proven_extra_keeps_its_permit_as_a_home_without_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_moved_extra_proves_itself_before_its_source_stops
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_host_empties_while_a_change_is_stuck
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::with_room_for_one_extra_copy_the_drain_goes_before_a_stuck_change
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_needed_drain_copy_keeps_its_room_until_the_rollout_can_start
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::redundant_proven_covers_give_room_to_superseding_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_needed_running_extra_stays_while_it_proves_its_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::giving_back_a_drain_covers_room_cannot_use_the_change_extra_twice
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_newly_serving_home_keeps_its_room_when_a_later_edit_arrives
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_edit_keeps_the_old_permit_and_gives_an_unoffered_home_current_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::rolling_back_with_needed_covers_finishes_without_extra_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::reducing_or_deleting_a_service_frees_waiting_drain_covers
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_good_change_at_any_pass_of_a_drain_finishes_in_tight_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_broken_change_cannot_withdraw_the_last_healthy_covers
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::both_proven_drain_covers_stay_until_their_host_has_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::draining_a_healthy_extra_copy_allows_its_starting_home_copy_to_finish
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_slow_start_keeps_the_room_it_needs_to_complete_a_change
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_retiring_cover_returns_its_room_before_a_starting_slot_yields
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_broken_home_gives_room_to_the_drain_that_covers_the_other_home
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_draining_extra_can_borrow_room_after_the_last_old_home_stops
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::backoff_does_not_make_an_ample_cluster_take_room_from_a_healthy_cover
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_slow_change_keeps_proven_covers_until_the_new_copy_is_ready
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::editing_while_the_extra_copy_is_briefly_up_keeps_the_old_permits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_retiring_cover_cannot_keep_a_home_from_claiming_free_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::shuffled_rollout_events_recover
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_briefly_running_home_does_not_retire_its_old_drain_cover
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_overtaken_crash_loop_gives_room_back_before_a_healthy_drain_cover
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_crashing_copy_cannot_count_as_a_healthy_neighbour_during_a_trial
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::stale_preparation_can_end_while_an_added_replica_waits_for_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_covered_home_can_replace_its_hung_settings_after_the_host_returns
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_in_place_replacement_waits_for_the_other_copies_to_stay_healthy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::superseded_drain_copies_release_room_for_corrected_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_extra_copy_only_covers_one_home_during_replacement
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_extra_cannot_stand_in_for_an_unproven_neighbour
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_healthy_cover_stays_while_another_home_tries_the_current_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_removed_hosts_ready_report_does_not_replace_a_live_cover
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_home_trial_keeps_its_room_and_settings_through_restoration
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_correction_reaches_the_other_homes_after_losing_the_trial_host
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_completed_change_keeps_copies_on_distinct_available_hosts
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::first_placements_wait_briefly_for_other_workers_to_attest
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::adoption_waits_for_a_better_hosts_network_cleanup_until_the_deadline
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_unhealthy_home_kept_by_rollback_gives_room_to_a_drain
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_good_edit_or_undo_recovers_a_broken_change_after_trial_host_removal
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::restoring_a_trial_home_waits_for_its_network_cleanup
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::rollout_moves_keep_the_rule_that_was_logged
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::service_edits_keep_their_rollout_rule_when_pause_settings_are_available
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::mixed_rollout_events_recover_with_tight_and_spare_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_healthy_extra_copy_moves_while_a_later_change_is_stuck
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_retries_its_extra_copy_after_forced_host_removal
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::surviving_copies_keep_their_permits_during_host_loss_with_a_broken_change
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::an_extra_copy_of_a_change_waits_for_a_higher_priority_app
+          - canaveral_store::tests::service_rollout_survives_snapshot_install
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_at_the_project_limit_still_empties_a_host
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_secret_of_a_copy_that_still_runs_is_not_deleted
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::scaling_down_the_last_copy_using_earlier_settings_releases_its_secret
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_correction_reaches_an_app_that_drains_and_never_worked
+          - canaveral_domain::apply::container::change::tests::as_many_copies_serve_at_every_step_as_before_the_change
+          - canaveral_domain::apply::container::change::tests::new_settings_that_never_become_healthy_stop_no_old_copy
+          - canaveral_domain::apply::container::change::tests::a_new_copy_that_is_not_healthy_holds_the_next_replacement
+          - canaveral_domain::apply::container::change::tests::a_new_copy_that_did_its_work_holds_nothing_up
+          - canaveral_domain::apply::container::change::tests::an_old_copy_that_serves_nobody_is_replaced_first
+          - canaveral_domain::apply::container::change::tests::an_unproven_overtaken_extra_gives_room_to_a_waiting_home
+          - canaveral_domain::apply::container::change::tests::an_old_copy_that_ended_for_good_is_replaced_without_an_extra_copy
+          - canaveral_domain::apply::container::change::tests::an_extra_copy_of_an_overtaken_change_covers_as_long_as_it_serves
+          - canaveral_domain::apply::container::change::tests::without_room_only_one_healthy_copy_is_missing_at_a_time
+          - canaveral_domain::apply::container::change::tests::a_change_that_is_undone_needs_no_extra_copy
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::tests::a_change_looks_up_its_images_while_every_copy_stays
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
+  - capabilities:
       - feature:service-host-drain
       - query:ServiceMove
     checks:
@@ -20442,6 +20551,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_pauses
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_reports_keep_their_retention_rule_when_service_rollouts_are_available
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_machine_disk_setting_governs_new_pauses_without_dropping_existing_files
           - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_extends_an_earlier_pause_using_the_chosen_setting
   - capabilities:

@@ -7067,6 +7067,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
                             images: None,
                         }),
                         secret_files: true,
+                        service_steps: true,
                     },
                     None,
                     time(),

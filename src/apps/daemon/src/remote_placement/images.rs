@@ -402,9 +402,16 @@ impl ImageResolutions {
     }
 
     pub(super) fn forget(&mut self, object: Object) {
-        self.retries.remove(&object);
+        self.pinned(object, Version::MAX);
+    }
+
+    /// The images of this generation are known. A copy that stays on earlier
+    /// settings says nothing about the lookup for the new ones.
+    pub(super) fn pinned(&mut self, object: Object, generation: Version) {
+        let done = |work: &ImageWork| work.object == object && work.generation <= generation;
+        self.retries.retain(|_, retry| !done(&retry.work));
         for (work, handle) in self.active.values() {
-            if work.object == object {
+            if done(work) {
                 handle.abort();
             }
         }

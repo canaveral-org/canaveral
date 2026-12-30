@@ -84,14 +84,14 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 47);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 48);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP85");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP86");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/73");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/74");
     assert_eq!(
         crate::format::VM_DISPATCH_ALPN,
-        b"canaveral-store/73-vm-dispatch"
+        b"canaveral-store/74-vm-dispatch"
     );
 }
 
@@ -256,7 +256,8 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// then `CNVSNP77` at schema 89,
 /// then `CNVSNP78` at schema 90,
 /// then `CNVSNP79` at schema 91, `CNVSNP80` at schema 92,
-/// `CNVSNP83` at schema 95, and `CNVSNP84` at schema 96.
+/// `CNVSNP83` at schema 95, `CNVSNP84` at schema 96, and
+/// `CNVSNP85` at schema 97.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
@@ -268,7 +269,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70, sealed_schema_71, sealed_schema_72, sealed_schema_73, sealed_schema_74, sealed_schema_75, sealed_schema_76, sealed_schema_77, sealed_schema_78, sealed_schema_79, sealed_schema_80, sealed_schema_81, sealed_schema_82, sealed_schema_83, sealed_schema_84, sealed_schema_85, sealed_schema_86, sealed_schema_87, sealed_schema_88, sealed_schema_89, sealed_schema_90, sealed_schema_91, sealed_schema_92, sealed_schema_95, sealed_schema_96] =
+    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70, sealed_schema_71, sealed_schema_72, sealed_schema_73, sealed_schema_74, sealed_schema_75, sealed_schema_76, sealed_schema_77, sealed_schema_78, sealed_schema_79, sealed_schema_80, sealed_schema_81, sealed_schema_82, sealed_schema_83, sealed_schema_84, sealed_schema_85, sealed_schema_86, sealed_schema_87, sealed_schema_88, sealed_schema_89, sealed_schema_90, sealed_schema_91, sealed_schema_92, sealed_schema_95, sealed_schema_96, sealed_schema_97] =
         [
             "CNVSNP43",
             "CNVSNP44",
@@ -309,6 +310,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_paused_settings::SNAPSHOT_FORMAT,
             crate::format::before_secrets_rotation::SNAPSHOT_FORMAT,
             crate::format::before_client_devices::SNAPSHOT_FORMAT,
+            crate::format::before_service_rollouts::SNAPSHOT_FORMAT,
         ]
         .map(|magic| {
             let mut body = prior[..prior.len() - 16].to_vec();
@@ -385,6 +387,11 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             "",
             &sealed_schema_96,
         ),
+        (
+            crate::format::before_service_rollouts::SCHEMA_VERSION,
+            "",
+            &sealed_schema_97,
+        ),
     ] {
         let directory = tempdir().unwrap();
         let path = directory.path().join("store.db");
@@ -406,7 +413,9 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         }
         drop(db);
 
-        let reopened = SqliteStore::open(&path, options()).await.unwrap();
+        let reopened = SqliteStore::open(&path, options())
+            .await
+            .unwrap_or_else(|error| panic!("opening schema {schema}: {error}"));
         let mut snapshot = snapshot::current(&reopened.database)
             .await
             .unwrap()

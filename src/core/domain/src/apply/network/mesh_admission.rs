@@ -6,6 +6,7 @@ use super::*;
 
 pub(in crate::apply) const ADMISSION_SECONDS: u64 = 5;
 const ADMISSION_NANOS: u64 = ADMISSION_SECONDS * 1_000_000_000;
+const INITIAL_CONTACT_SECONDS: u64 = 20;
 
 /// How a host's mesh admission is checked. The controller also requires its
 /// own grant, observed recently on its boot clock. A status read has only
@@ -41,6 +42,33 @@ pub(in crate::apply) fn mesh_admitted(
                     Gate::Committed => true,
                 }
     ))
+}
+
+/// Recent committed evidence that a worker may attest soon. This grants no
+/// placement authority. A worker that has never attested reports inventory
+/// on enrolment and at renewal, which updates the node on the committed clock.
+pub(in crate::apply) fn placement_contact_recent(
+    reader: &impl Reader,
+    node: &Node,
+    clock: Timestamp,
+) -> StorageResult<bool> {
+    Ok(
+        match records::mesh_admission(&OwnerView::reader(reader), node.id)? {
+            Some(grant)
+                if grant.node.incarnation == node.cluster.incarnation
+                    && grant.identity_revision == node.cluster.identity.revision =>
+            {
+                clock < grant.expires_at.saturating_add(ADMISSION_SECONDS)
+            }
+            _ => {
+                clock
+                    < node
+                        .cluster
+                        .updated_at
+                        .saturating_add(INITIAL_CONTACT_SECONDS)
+            }
+        },
+    )
 }
 
 /// The grant a control node reports for `target`, after the caller has

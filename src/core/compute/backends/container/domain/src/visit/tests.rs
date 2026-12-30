@@ -39,6 +39,7 @@ fn view() -> ServiceSlot<Vec<PermanentRun>> {
         runs: Vec::new(),
         restart_blocked: false,
         restart_reserved: false,
+        resolves_images: true,
     }
 }
 
@@ -180,8 +181,8 @@ fn a_reservation_on_a_removed_node_goes_back_before_the_next_start() {
 }
 
 #[test]
-fn unpinned_images_are_resolved_by_replica_zero_only() {
-    let view = view();
+fn unpinned_images_are_resolved_by_the_chosen_slot_only() {
+    let mut view = view();
     assert_eq!(plan_visit(&view, None, 0), VisitAction::ReadPlacement);
     let unpinned = placement(false, place());
     assert_eq!(
@@ -190,7 +191,25 @@ fn unpinned_images_are_resolved_by_replica_zero_only() {
             registry_allowed: true
         }
     );
+    view.resolves_images = false;
     assert_eq!(plan_visit(&view, Some(&unpinned), 1), VisitAction::Done);
+}
+
+#[test]
+fn the_lookup_visit_resolves_images_and_never_places_a_copy() {
+    let mut view = view();
+    let slot = IMAGE_LOOKUP_SLOT;
+    assert_eq!(plan_visit(&view, None, slot), VisitAction::ReadPlacement);
+    assert_eq!(
+        plan_visit(&view, Some(&placement(false, place())), slot),
+        VisitAction::ResolveImages {
+            registry_allowed: true
+        }
+    );
+    let pinned = placement(true, place());
+    assert_eq!(plan_visit(&view, Some(&pinned), slot), VisitAction::Done);
+    view.state = PermanentState::Deleting;
+    assert_eq!(plan_visit(&view, None, slot), VisitAction::Done);
 }
 
 #[test]
