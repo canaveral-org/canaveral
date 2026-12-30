@@ -48,8 +48,8 @@ pub use attached_volumes::{GUEST_UID, RAMFS_MAGIC};
 pub use native::OutputReader;
 #[cfg(target_os = "linux")]
 pub use native::{
-    CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget, StopWatchdog,
-    VerifiedTool, LAUNCHER,
+    may_give, CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget,
+    StopWatchdog, VerifiedTool, LAUNCHER,
 };
 pub use output::{
     read_runs, MemberOutput, RunLog, StreamTail, CONTAINER_LOG_BYTES, STREAM_TAIL_BYTES,

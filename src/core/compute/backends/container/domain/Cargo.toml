@@ -15,6 +15,7 @@ component = "owner"
 [dependencies]
 canaveral-domain-cluster = { path = "../../../../cluster/placement" }
 canaveral-domain-foundation = { path = "../../../../foundation" }
+canaveral-plugin = { path = "../../../../plugins" }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

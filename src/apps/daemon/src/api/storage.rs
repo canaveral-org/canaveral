@@ -72,9 +72,9 @@ pub(super) const BINDINGS: &[Binding] = &[
 pub(super) const HIDES_AUTHENTICATION_FAILURE: &[Endpoint] = &[Endpoint::ModelLookup];
 
 /// Endpoints served outside `query` and `mutation`: `seal` serves the writes
-/// that carry a secret's value.
+/// that carry a secret's value, and `set_running` needs the stored database.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::SealSecret];
+pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::SealSecret, Endpoint::DatabaseRunning];
 
 // Omission must not be interpreted as a request to disconnect.
 #[derive(serde::Deserialize)]
@@ -264,7 +264,6 @@ pub(super) async fn mutation(
     match (endpoint, method) {
         (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
         | (Database, &Method::PUT | &Method::PATCH | &Method::DELETE)
-        | (DatabaseRunning, &Method::PUT)
         | (VolumeMove, &Method::PUT | &Method::DELETE)
         | (VolumeMoveCopy, &Method::DELETE)
         | (VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
@@ -273,6 +272,63 @@ pub(super) async fn mutation(
         | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
     }
+}
+
+/// The group of the plugins that a database can name as its engine.
+const DATABASE: &str = "database";
+
+fn usual_server(plugin: &canaveral_plugin::Plugin) -> ApiResult<DatabaseServer> {
+    let usual = plugin.capacity.ok_or(ErrorCode::InvalidRequest)?.usual;
+    Ok(DatabaseServer {
+        size_bytes: usual.disk_bytes,
+        cpu_millicores: usual.cpu_millicores,
+        memory_bytes: usual.memory_bytes,
+        node_id: None,
+    })
+}
+
+/// Starts or stops a database. A start takes the recipe of the engine that the
+/// database has, so that is read first.
+pub(super) async fn set_running<S: Store>(
+    state: &State<S>,
+    actor: Actor,
+    ids: &Ids,
+    request: Request,
+) -> ApiResult<Mutation> {
+    let object = Endpoint::DatabaseRunning.object(ids)?;
+    if !body::<DatabaseRunningInput>(request).await?.running {
+        return Ok(Mutation::SetDatabaseRunning {
+            object,
+            start: None,
+        });
+    }
+    let found = state
+        .read(actor, QueryKind::Get(Subject::Object(object)))
+        .await;
+    let engine = match found.map(|found| found.value) {
+        Ok(View::Resource(Resource::Database(database))) => Some(database.spec.engine),
+        _ => None,
+    };
+    let served = |plugin: &&canaveral_plugin::Plugin| {
+        plugin.group == DATABASE && DatabaseLaunch::of(plugin).is_some()
+    };
+    let registry = canaveral_plugins::registry();
+    // Apply says in its own order why a start is refused: the caller may not,
+    // the database is gone or changed, or its engine has no server. It refuses
+    // the recipe of another engine, so any one brings that answer.
+    let plugin = engine
+        .and_then(|engine| registry.get(engine.as_str()))
+        .filter(served)
+        .or_else(|| registry.iter().find(served))
+        .ok_or(ErrorCode::InvalidRequest)?;
+    let launch = DatabaseLaunch::of(plugin).ok_or(ErrorCode::InvalidRequest)?;
+    Ok(Mutation::SetDatabaseRunning {
+        object,
+        start: Some(Box::new(DatabaseStart {
+            server: usual_server(plugin)?,
+            launch,
+        })),
+    })
 }
 
 async fn decode(
@@ -351,30 +407,22 @@ async fn decode(
         }
         (Database, &Method::PUT) => {
             let mut spec: DatabaseSpec = body(request).await?;
-            let served = spec.engine == DatabaseEngine::Postgresql;
-            if served {
-                spec.server.get_or_insert_default();
+            let plugin = canaveral_plugins::registry()
+                .get(spec.engine.as_str())
+                .filter(|plugin| plugin.group == DATABASE)
+                .ok_or(ErrorCode::InvalidRequest)?;
+            let launch = DatabaseLaunch::of(plugin).map(Box::new);
+            if launch.is_some() && spec.server.is_none() {
+                spec.server = Some(usual_server(plugin)?);
             }
             Mutation::CreateDatabase {
                 object: endpoint.object(ids)?,
                 spec,
-                launch: served.then(|| Box::new(postgresql_launch())),
+                launch,
             }
         }
         (Database, &Method::DELETE) => Mutation::DeleteDatabase {
             object: endpoint.object(ids)?,
-        },
-        (DatabaseRunning, &Method::PUT) => Mutation::SetDatabaseRunning {
-            object: endpoint.object(ids)?,
-            start: body::<DatabaseRunningInput>(request)
-                .await?
-                .running
-                .then(|| {
-                    Box::new(DatabaseStart {
-                        server: DatabaseServer::default(),
-                        launch: postgresql_launch(),
-                    })
-                }),
         },
         (Database, &Method::PATCH) => Mutation::BindDatabase {
             object: endpoint.object(ids)?,

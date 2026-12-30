@@ -2847,7 +2847,7 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                             object: database_object(f.project, id(number)),
                             spec: DatabaseSpec {
                                 name: format!("database-{number}"),
-                                engine: DatabaseEngine::Sqlite,
+                                engine: PluginName::new("sqlite").unwrap(),
                                 server: None,
                             },
                             launch: None,
@@ -8731,7 +8731,11 @@ async fn seed_database_host(f: &Fixture) -> NodeActor {
                     total_bytes: 64 << 30,
                     available_bytes: 64 << 30,
                 }),
-                features: SERVICE_FEATURES.map(String::from).into(),
+                features: SERVICE_FEATURES
+                    .into_iter()
+                    .chain(["postgresql"])
+                    .map(String::from)
+                    .collect(),
                 ..local.inventory
             },
             mesh_public_key: "database-fixture-key".into(),

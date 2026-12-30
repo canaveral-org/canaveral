@@ -130,10 +130,12 @@ fn project_of(object: Object) -> Decision<ProjectScope> {
     }
 }
 
-fn check_server(spec: &DatabaseSpec, server: &DatabaseServer) -> Decision<()> {
-    if !server.valid()
-        || spec.engine != DatabaseEngine::Postgresql
-        || spec.name.len() > MAX_SERVED_DATABASE_NAME
+fn check_server(
+    spec: &DatabaseSpec,
+    server: &DatabaseServer,
+    launch: &DatabaseLaunch,
+) -> Decision<()> {
+    if !server.valid() || spec.engine != launch.engine || spec.name.len() > MAX_SERVED_DATABASE_NAME
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
@@ -148,7 +150,7 @@ pub(in crate::apply) fn create(
 ) -> Decision<Plan> {
     let project = project_of(object)?;
     let server = spec.server.ok_or(ErrorCode::InvalidRequest)?;
-    check_server(spec, &server)?;
+    check_server(spec, &server, launch)?;
     let (runtime, parts) = first_start(reader, object, project, spec, &server, launch)?;
     let mut plan = Plan::new(Applied::Empty);
     let record = records::create(reader, object, spec, Some(runtime))?;
@@ -238,7 +240,7 @@ pub(in crate::apply) fn set_running(
             return unchanged(database);
         };
         let server = *database.spec.server.get_or_insert(start.server);
-        check_server(&database.spec, &server)?;
+        check_server(&database.spec, &server, &start.launch)?;
         let (runtime, parts) = first_start(
             reader,
             object,
@@ -270,6 +272,7 @@ pub(in crate::apply) fn set_running(
         // A start takes the recipe of today, which may be newer.
         (_, Some(DatabaseStart { launch, .. })) => {
             let server = database.spec.server.ok_or(StoreError::Corrupt)?;
+            check_server(&database.spec, &server, launch)?;
             let architecture = service.architecture.clone();
             spec = server_spec(&database.spec, object.id, &server, launch, &architecture);
             runtime.state = DatabaseState::Running;

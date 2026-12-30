@@ -185,6 +185,7 @@ impl Settings {
             ctr: self.ctr.container()?,
             shim: self.shim.container()?,
             runc: self.runc.container()?,
+            system_calls: |plugin| server(plugin).map_or(&[], |server| server.system_calls),
         })
     }
 

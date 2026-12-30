@@ -1221,7 +1221,8 @@ impl DatabaseHost<'_> {
         registry: String,
     ) -> tokio::task::JoinHandle<Result<(), Failure>> {
         self.report_features(daemon).await;
-        let mut launch = postgresql_launch();
+        let plugin = canaveral_plugins::registry().get("postgresql").unwrap();
+        let mut launch = DatabaseLaunch::of(plugin).unwrap();
         for image in &mut launch.images {
             image.name.registry.clone_from(&registry);
         }
@@ -1246,7 +1247,7 @@ impl DatabaseHost<'_> {
             object,
             spec: DatabaseSpec {
                 name: "orders".into(),
-                engine: DatabaseEngine::Postgresql,
+                engine: launch.engine.clone(),
                 server: Some(server),
             },
             launch: Some(Box::new(launch.clone())),

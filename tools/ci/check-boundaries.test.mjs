@@ -462,7 +462,7 @@ test('a plugin is named only in its crate, the build list and the exceptions', (
   assert.deepEqual(check({ [path]: 2, 'src/gone.rs': 1 }), ['src/gone.rs has a plugin name exception but no source']);
   assert.deepEqual(pluginNameViolations(new Map([['src/core/one', []]]), [], {}), [
     'src/core/one is a plugin outside src/plugins/',
-    'src/core/one names no words of three or more lowercase letters for its plugin',
+    'src/core/one names no lowercase words of three or more characters for its plugin',
   ]);
 });
 
@@ -1009,6 +1009,7 @@ const orderEdges = {
   'canaveral-container': ['canaveral-domain'],
   'canaveral-capability': [],
   'canaveral-agent-protocol': ['canaveral-capability'],
+  'canaveral-plugin': [],
 };
 const orderMetadata = (change = {}) => {
   const edges = { ...orderEdges, ...change };

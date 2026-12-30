@@ -9,6 +9,20 @@ struct Golden {
     outcomes: Vec<Outcome>,
 }
 
+/// The recipe of a database server as an earlier version committed it. It is
+/// data: this version need not have the plugin that it names.
+fn recorded_launch() -> DatabaseLaunch {
+    let golden: serde_json::Value = serde_json::from_str(include_str!("command_v2.json")).unwrap();
+    let commands = golden["commands"].as_array().unwrap();
+    let launch = commands
+        .iter()
+        .map(|command| &command["command"]["mutation"])
+        .find(|mutation| mutation["kind"] == "create_database" && mutation["launch"].is_object())
+        .map(|mutation| mutation["launch"].clone())
+        .expect("a database with a server is on record");
+    serde_json::from_value(launch).unwrap()
+}
+
 fn samples() -> Golden {
     let id = Uuid::from_u128(1);
     let project = ProjectScope {
@@ -1888,9 +1902,10 @@ fn samples() -> Golden {
         digest: Fingerprint::of(b"volume"),
     };
     let database = database_object(project, id);
+    let launch = recorded_launch();
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
-        engine: DatabaseEngine::Postgresql,
+        engine: launch.engine.clone(),
         server: None,
     };
     let model_spec = ModelSpec {
@@ -2060,7 +2075,7 @@ fn samples() -> Golden {
                     }),
                     ..database_spec.clone()
                 },
-                launch: Some(Box::new(postgresql_launch())),
+                launch: Some(Box::new(launch.clone())),
             },
         ),
         (
@@ -2069,7 +2084,7 @@ fn samples() -> Golden {
                 object: database,
                 start: Some(Box::new(DatabaseStart {
                     server: DatabaseServer::default(),
-                    launch: postgresql_launch(),
+                    launch: launch.clone(),
                 })),
             },
         ),

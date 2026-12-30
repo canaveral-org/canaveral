@@ -668,7 +668,7 @@ async fn a_member_cannot_tell_a_hidden_resource_from_a_missing_one() {
             object: database_object(f.project, id(995)),
             spec: DatabaseSpec {
                 name: "ledger".into(),
-                engine: DatabaseEngine::Sqlite,
+                engine: PluginName::new("sqlite").unwrap(),
                 server: None,
             },
             launch: None,

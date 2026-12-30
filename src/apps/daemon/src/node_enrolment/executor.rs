@@ -60,6 +60,13 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
+/// The server that this executor runs for a plugin. Work for a plugin that it
+/// does not have never reaches it: the plugin's name is a required feature.
+#[cfg(any(target_os = "linux", test))]
+fn server(plugin: &PluginName) -> Option<&'static canaveral_plugin::Server> {
+    canaveral_plugins::registry().get(plugin.as_str())?.server
+}
+
 /// Every feature this executor carries out: virtual machines where it can run
 /// them, whether the machine has a checked way to the internet now, whether it
 /// can move volumes, and what the executor runs itself.
@@ -75,6 +82,12 @@ fn features(internet: bool, machines: bool, moves: bool) -> BTreeSet<String> {
         .chain(internet.then_some(INTERNET_READY_FEATURE))
         .chain(machines.then_some(LINUX_VM_FEATURE))
         .chain(moves.then_some(VOLUME_MOVE_FEATURE))
+        .chain(
+            canaveral_plugins::registry()
+                .iter()
+                .filter(|plugin| plugin.server.is_some())
+                .map(|plugin| plugin.name),
+        )
         .map(String::from)
         .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
         .collect()

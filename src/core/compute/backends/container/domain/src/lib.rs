@@ -14,13 +14,15 @@ use canaveral_domain_foundation::{
     Timestamp, Version, CLOCK_TICK_CAP,
 };
 
+mod database;
 mod folder;
 mod image;
-mod postgresql;
 mod readiness;
 mod remote;
 mod visit;
 
+pub use canaveral_plugin::PluginName;
+pub use database::DatabaseLaunch;
 pub use folder::{
     folders_valid, service_volume_destination_valid, MAX_TEMPORARY_FOLDERS,
     SERVICE_FOLDERS_FEATURE, TEMPORARY_FOLDER_BYTES,
@@ -28,12 +30,11 @@ pub use folder::{
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
     RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE,
-    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, POSTGRESQL_FEATURE,
+    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
     SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_HTTP_CHECK_FEATURE,
     SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE, SERVICE_MODEL_FEATURE,
     SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
 };
-pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
 pub use readiness::{
     healthy, last_seen, observed, observed_until, probe_check, running, valid_until, Health,
 };
@@ -344,16 +345,10 @@ pub struct ServiceSpec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub internet_access: bool,
     /// Set by Canaveral on the service that runs a database, never by a
-    /// caller. A host gives its container what that engine needs.
+    /// caller. A host gives its container what that plugin asks for, as far as
+    /// Canaveral allows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<ServiceEngine>,
-}
-
-/// The program a service runs, when Canaveral chose it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ServiceEngine {
-    Postgresql,
+    pub engine: Option<PluginName>,
 }
 
 /// Immutable image metadata carried from the project registry resolver to the

@@ -8,7 +8,10 @@
 use canaveral_plugin::{Plugin, Registry};
 use std::sync::LazyLock;
 
-static PLUGINS: &[&Plugin] = &[];
+static PLUGINS: &[&Plugin] = &[
+    &canaveral_plugin_postgresql::PLUGIN,
+    &canaveral_plugin_sqlite::PLUGIN,
+];
 
 static REGISTRY: LazyLock<Registry> =
     LazyLock::new(|| Registry::new(PLUGINS).unwrap_or_else(|refused| panic!("{refused}")));

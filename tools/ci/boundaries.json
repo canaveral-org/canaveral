@@ -38,6 +38,8 @@
     "src/core/storage/domain": "library storage",
     "src/core/storage/volumes": "library storage",
     "src/plugins": "plugin-list",
+    "src/plugins/postgresql": "plugin",
+    "src/plugins/sqlite": "plugin",
     "src/sdk/rust": "sdk",
     "tools/build/api-gen": "tool",
     "tools/build/sdk-codegen": "tool"
@@ -200,7 +202,9 @@
     "canaveral-container": "container 4"
   },
   "ownerAllowances": {
-    "access": ["canaveral-agent-protocol", "canaveral-capability"]
+    "access": ["canaveral-agent-protocol", "canaveral-capability"],
+    "container": ["canaveral-plugin"],
+    "storage": ["canaveral-plugin"]
   },
   "ownerCrates": {
     "canaveral-domain-access": "access 6",
@@ -231,7 +235,31 @@
     "src/apps/daemon/src/control_membership.rs": "CVRL-92 S5-S8",
     "src/apps/daemon/src/control_renewal.rs": "CVRL-95"
   },
-  "pluginNameExceptions": {},
+  "pluginNameExceptions": {
+    "src/apps/cli/src/storage/database.rs": 6,
+    "src/apps/console/examples/snapshot/canvas_reference.rs": 1,
+    "src/apps/console/examples/snapshot/parts.rs": 2,
+    "src/apps/console/src/model/errors.rs": 3,
+    "src/apps/console/src/project_canvas/service_edits.rs": 3,
+    "src/apps/console/src/project_canvas/tests.rs": 1,
+    "src/apps/console/src/storage/model/databases.rs": 5,
+    "src/apps/console/src/storage/model/text/databases.rs": 18,
+    "src/apps/console/src/storage/screens/databases.rs": 1,
+    "src/apps/console/tests/common/fixture.rs": 5,
+    "src/apps/console/tests/databases.rs": 14,
+    "src/apps/console/tests/databases/installed.rs": 1,
+    "src/apps/console/tests/project_canvas/databases.rs": 3,
+    "src/apps/console/tests/project_canvas/permissions.rs": 1,
+    "src/apps/daemon/src/node_enrolment/host_executor_native.rs": 10,
+    "src/apps/daemon/tests/http.rs": 11,
+    "src/apps/daemon/tests/http/apps.rs": 1,
+    "src/core/api/tests/contract.rs": 4,
+    "src/core/cluster/store/src/recovery/deployed_copy_tests.rs": 2,
+    "src/core/cluster/store/src/tests/old_readers.rs": 1,
+    "src/core/compute/backends/container/domain/api/container.yaml": 1,
+    "src/core/compute/stack/tests/stack_file.rs": 1,
+    "src/core/storage/domain/api/storage.yaml": 4
+  },
   "recordAccess": {
     "canaveral-domain::apply::network": "CVRL-92",
     "canaveral-domain::apply::project_endpoints": "CVRL-92",

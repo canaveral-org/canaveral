@@ -39,7 +39,7 @@ pub struct Room {
 }
 
 impl Room {
-    pub(crate) fn fits_in(self, other: Self) -> bool {
+    pub fn fits_in(self, other: Self) -> bool {
         self.cpu_millicores <= other.cpu_millicores
             && self.memory_bytes <= other.memory_bytes
             && self.disk_bytes <= other.disk_bytes

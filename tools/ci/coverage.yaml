@@ -155,6 +155,7 @@ coverage:
           - canaveral_plugin::testing::tests::the_test_plugins_keep_every_promise
           - canaveral_plugin::testing::tests::a_broken_promise_is_named
           - canaveral_plugins::tests::every_plugin_keeps_its_promises
+          - canaveral_plugin_postgresql::ready::tests::a_server_is_ready_only_when_it_takes_connections
       - job: validate
         tests:
           - boundaries::plugins depend on the shared words only, and only the build list depends on them
@@ -172,7 +173,7 @@ coverage:
           - canaveral_domain_storage::tests::engine_identity_is_scoped_to_the_project
           - canaveral_domain_storage::tests::consumer_identity_changes_with_the_execution_permit
         localCommands:
-          - cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-plugin -p canaveral-plugins -p canaveral-store --all-features --locked
+          - cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-plugin -p canaveral-plugins -p canaveral-plugin-postgresql -p canaveral-plugin-sqlite -p canaveral-store --all-features --locked
       - job: core/foundation
         localCommands:
           - cargo test -p canaverald -p canaveral-domain-access -p canaveral-cli --locked
@@ -15890,7 +15891,7 @@ coverage:
           - canaveral_container::runtime::tests::reviewed_parser_guards_refuse_hash_parent_and_env_injection
           - canaveral_container::oci::tests::oci_golden
           - canaveral_container::oci::tests::oci_limits_and_syscalls_are_deny_by_default
-          - canaveral_container::oci::tests::only_a_postgresql_container_gets_its_extra_calls
+          - canaveral_container::oci::tests::a_plugin_gets_only_the_extra_calls_that_may_be_given
   - capabilities:
       - feature:containerd-aggregate-cgroup-budget
       - feature:containerd-owned-image-disk-budget
@@ -19192,7 +19193,6 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::executor::probes::tests::a_probe_is_reported_only_after_started_and_only_from_this_boot
-          - canaverald-bin::node_enrolment::executor::probes::tests::a_database_is_ready_only_when_it_takes_connections
   - capabilities:
       - feature:host-executor-endpoint-reply-recipient
     checks:
@@ -21808,7 +21808,7 @@ coverage:
     checks:
       - job: core/container
         tests:
-          - canaveral_container::oci::tests::only_a_postgresql_container_gets_its_extra_calls
+          - canaveral_container::oci::tests::a_plugin_gets_only_the_extra_calls_that_may_be_given
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data

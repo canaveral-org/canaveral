@@ -1010,6 +1010,12 @@ async fn dispatch<S: Store + 'static>(
             storage::seal(&state, actor, &ids, if_match, id, request).await?;
         sealed_request = Some(fingerprint);
         (actor, mutation)
+    } else if matches!(endpoint, Endpoint::DatabaseRunning) {
+        let actor = credentials.actor;
+        (
+            actor,
+            storage::set_running(&state, actor, &ids, request).await?,
+        )
     } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
         (

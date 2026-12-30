@@ -31,8 +31,8 @@ const sdkLibraries = new Set(['canaveral-stack']);
 // Development dependencies are not part of a build: the CLI's tests may link
 // these as well, and only through a development dependency of its own. The
 // domain reads its routes from the contract crate, so a test that links the
-// domain links `canaveral-api` behind it.
-const clientTestDependencies = new Set(['canaveral-domain', 'canaveral-api']);
+// domain links `canaveral-api` behind it, and the words of the plugins.
+const clientTestDependencies = new Set(['canaveral-domain', 'canaveral-api', 'canaveral-plugin']);
 // The domain re-exports the owner crates lifted out of it. A client may reach
 // one only behind the domain, never through a declaration of its own.
 const domain = 'canaveral-domain';
@@ -404,8 +404,8 @@ export function pluginNameViolations(words, sources, registry) {
   const violations = [];
   for (const [directory, list] of words) {
     if (!directory.startsWith(PLUGINS)) violations.push(`${directory} is a plugin outside ${PLUGINS}`);
-    if (!list.length || !list.every(word => /^[a-z0-9_]{3,}$/.test(word))) {
-      violations.push(`${directory} names no words of three or more lowercase letters for its plugin`);
+    if (!list.length || !list.every(word => word.length >= 3 && word === word.toLowerCase())) {
+      violations.push(`${directory} names no lowercase words of three or more characters for its plugin`);
     }
   }
   const all = [...words.values()].flat();

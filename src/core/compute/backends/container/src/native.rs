@@ -113,7 +113,12 @@ pub struct ContainerdConfig {
     pub ctr: VerifiedTool,
     pub shim: VerifiedTool,
     pub runc: VerifiedTool,
+    /// The system calls that a plugin asks for. The runtime gives only those
+    /// that [`may_give`] allows.
+    pub system_calls: fn(&canaveral_domain::PluginName) -> &'static [&'static str],
 }
+
+pub use oci::may_give;
 
 /// A synchronous controller for a separately supervised, private containerd.
 pub type Containerd = Runtime;
@@ -981,6 +986,10 @@ impl Native {
             &target.execution.owner(),
             target.network,
             &self.directory_mounts(target, member)?,
+            match &member.profile {
+                crate::Profile::Standard => &[],
+                crate::Profile::Plugin(name) => (self.config.system_calls)(name),
+            },
             rendering,
         )
     }

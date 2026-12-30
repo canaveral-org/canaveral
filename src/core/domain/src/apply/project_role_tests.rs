@@ -191,7 +191,7 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
                 object: database,
                 spec: DatabaseSpec {
                     name: "app".into(),
-                    engine: DatabaseEngine::Sqlite,
+                    engine: crate::testing::engines::serverless(),
                     server: None,
                 },
                 launch: None,
