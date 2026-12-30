@@ -1932,6 +1932,12 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "setSharedWebListeners" => {
             Some(json!({"addresses": [ingress_cases::ADDRESS], "ports": [80, 443]}))
         }
+        "moveHostnameAddress" => {
+            ids.insert("resourceId", id(995));
+            Some(
+                json!({"sourceNodeId": f.node, "targetNodeId": id(998), "address": ingress_cases::ADDRESS}),
+            )
+        }
         "claimHostname" => {
             ids.insert("resourceId", ingress_cases::actor_route(actor));
             Some(json!({"routeGeneration":1, "nodes":[f.node]}))
@@ -2727,6 +2733,7 @@ async fn tenant_operations(included: impl Fn(&str) -> bool) {
         let hostname = matches!(
             name,
             "setSharedWebListeners"
+                | "moveHostnameAddress"
                 | "claimHostname"
                 | "getHostname"
                 | "verifyHostname"
@@ -2743,7 +2750,10 @@ async fn tenant_operations(included: impl Fn(&str) -> bool) {
         } else if hostname {
             ingress_cases::seed_hostnames(
                 &f,
-                matches!(name, "getHostname" | "verifyHostname" | "withdrawHostname"),
+                matches!(
+                    name,
+                    "getHostname" | "verifyHostname" | "withdrawHostname" | "moveHostnameAddress"
+                ),
             )
             .await;
         } else if tunnel {
@@ -3138,6 +3148,27 @@ async fn tenant_operations(included: impl Fn(&str) -> bool) {
                         current.assert_status(200);
                         case.version = current.json()["generation"].as_u64();
                     }
+                }
+                if name == "moveHostnameAddress" {
+                    case.version = Some(1);
+                    let reply = server
+                        .send(
+                            method.clone(),
+                            &case.path,
+                            f.auth(actor),
+                            case.body,
+                            case.version,
+                        )
+                        .await;
+                    if is_allowed(actor) {
+                        // The caller can ask, but the live source cannot yield its address.
+                        reply.code(ErrorCode::HostnameAddressSourceUnconfirmed);
+                        answers.check(operation, policy, actor, 200);
+                    } else {
+                        answers.check(operation, policy, actor, reply.status);
+                        assert!(matches!(reply.status, 401 | 403 | 404));
+                    }
+                    continue;
                 }
                 if (matches!(method, Method::PATCH | Method::DELETE)
                     && !matches!(

@@ -52,6 +52,7 @@ fn hostname_mutation(mutation: &Mutation) -> bool {
         mutation,
         Mutation::SetHostnameLimits { .. }
             | Mutation::SetSharedWebListeners { .. }
+            | Mutation::MoveHostnameAddress { .. }
             | Mutation::ClaimHostname { .. }
             | Mutation::VerifyHostname { .. }
             | Mutation::RefreshHostnameProof { .. }
@@ -87,13 +88,14 @@ pub(in crate::apply) fn prepare(
     identity: Identity,
     command: &CommandV2,
     grants: &impl EndpointGrants,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     if let Mutation::Tunnel { command: step } = &command.mutation {
         tunnel::prepare(reader, command, step, grants)
     } else if hostname_mutation(&command.mutation) {
-        hostname::prepare(reader, identity, command, grants)
+        hostname::prepare(reader, identity, command, grants, rules)
     } else if ingress_mutation(&command.mutation) {
-        ingress::prepare(reader, identity, command, grants)
+        ingress::prepare(reader, identity, command, grants, rules)
     } else {
         Err(StoreError::Corrupt.into())
     }
@@ -106,6 +108,13 @@ pub(in crate::apply) fn access(mutation: &Mutation) -> Option<Decision<mutation:
         return Some(tunnel::access(command));
     }
     Some(match *mutation {
+        Mutation::MoveHostnameAddress { route, .. } => {
+            let endpoint = operation::route(OperationId::MoveHostnameAddress);
+            ingress::route_access(route, endpoint).map(|mut access| {
+                access.target = Target::Installation;
+                access
+            })
+        }
         Mutation::ClaimHostname { route, .. } => {
             ingress::route_access(route, operation::route(OperationId::ClaimHostname))
         }
@@ -235,9 +244,10 @@ pub(in crate::apply) fn fence_node(
     plan: &mut Plan,
     reader: &impl Reader,
     node: NodeActor,
+    rules: CommandRules,
 ) -> StorageResult<()> {
     forget_tunnel_platform(plan, reader, node)?;
-    ingress::fence(plan, reader, node)
+    ingress::fence(plan, reader, node, rules.fence_removed_ingress())
 }
 
 pub(in crate::apply) fn forget_tunnel_platform(

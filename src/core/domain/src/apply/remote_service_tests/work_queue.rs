@@ -183,7 +183,20 @@ fn schedule_permanent(
     object: Object,
     op: u64,
 ) -> Option<EphemeralHoldGrant> {
+    schedule_permanent_slot(tx, object, 0, op)
+}
+
+fn schedule_permanent_slot(
+    tx: &mut MemoryTransaction,
+    object: Object,
+    replica: u16,
+    op: u64,
+) -> Option<EphemeralHoldGrant> {
     let observed_at = maintenance::clock(tx).unwrap().at;
+    let value = permanent::row(tx, object).ok().unwrap();
+    let generation = permanent::slot_resource(tx, object, &value, replica)
+        .unwrap()
+        .generation;
     let outcome = at_committed_clock(
         tx,
         command(
@@ -192,8 +205,8 @@ fn schedule_permanent(
             None,
             Mutation::SchedulePermanentPreemption {
                 object,
-                replica: 0,
-                generation: 1,
+                replica,
+                generation,
                 time: SAMPLE,
                 observed_at,
             },
@@ -1254,4 +1267,68 @@ fn an_extra_copy_of_a_change_waits_for_a_higher_priority_app() {
     };
     let next = read_as(&cluster.tx, Actor::Node(CONTROL), turn).unwrap();
     assert_eq!(next, View::PlacementTurn(Some((second, 0))));
+}
+
+#[test]
+fn extras_for_one_service_slot_use_its_priority_once() {
+    use crate::MoveReason::{Change, Drain};
+
+    for (reasons, victim_level, expected) in [
+        (&[Drain][..], NORMAL, Some(Drain)),
+        (&[Change][..], NORMAL, Some(Change)),
+        (&[Drain, Change][..], NORMAL, Some(Change)),
+        (&[Drain, Change][..], HIGH, None),
+    ] {
+        let (mut tx, service, owner) = status_fixture(&[HOST, SECOND], 1);
+        assert_eq!(reserve_replica(&mut tx, service, 0), HOST);
+        let mut draining = fixture_node(&tx, HOST);
+        draining.cluster.placement.draining = true;
+        put_node(&mut tx, draining);
+
+        let project = service.collection.project().unwrap();
+        let offer = sandbox_offer(&mut tx, SECOND, 1);
+        let victim = start_sandbox(&mut tx, owner, project, 100, victim_level, &offer);
+        let value = permanent::row(&tx, service).ok().unwrap();
+        let mut extras = Vec::new();
+        for &reason in reasons {
+            let mut plan = Plan::new(Applied::Empty);
+            let replica = container::moves::cover(
+                &mut plan,
+                &tx,
+                service,
+                &value,
+                0,
+                value.generation,
+                reason,
+            )
+            .ok()
+            .unwrap();
+            for (key, row) in plan.writes {
+                tx.put(key, row).unwrap();
+            }
+            extras.push((replica, reason));
+        }
+        attest(&mut tx, SECOND);
+        // Check each extra against the same committed state. A hold installed
+        // by the first check would otherwise hide a second interruption.
+        for (replica, reason) in extras {
+            let mut attempt = tx.clone();
+            let hold = schedule_permanent_slot(&mut attempt, service, replica, 120);
+            if expected == Some(reason) {
+                let hold = hold.unwrap();
+                assert_eq!(hold.node_id, SECOND.node_id);
+                assert_eq!(hold.notices.len(), 1);
+                assert_eq!(hold.notices[0].request_id, victim.id);
+                maintenance::advance(&mut attempt, hold.notices[0].deadline).unwrap();
+                environment::maintain(&mut attempt, hold.notices[0].deadline).unwrap();
+                assert_eq!(
+                    sandbox_row(&attempt, &victim).state,
+                    EphemeralState::Pausing
+                );
+            } else {
+                assert!(hold.is_none());
+                assert_eq!(sandbox_row(&attempt, &victim).state, EphemeralState::Ready);
+            }
+        }
+    }
 }

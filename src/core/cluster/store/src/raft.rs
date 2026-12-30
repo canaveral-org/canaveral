@@ -1589,6 +1589,9 @@ enum EncodedCommand {
     PriorityPreemption {
         priority_preemption: RuleCommand,
     },
+    FenceRemovedIngress {
+        fence_removed_ingress: RuleCommand,
+    },
     // Schema 98 combines rolling replacements and paused microVM settings.
     ServiceRollouts {
         service_rollouts: RuleCommand,
@@ -1751,6 +1754,13 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(priority_preemption.command),
                 forwarded_by: priority_preemption.forwarded_by,
                 rules: CommandRules::PriorityPreemption,
+            },
+            EncodedCommand::FenceRemovedIngress {
+                fence_removed_ingress,
+            } => Self::Command {
+                command: Box::new(fence_removed_ingress.command),
+                forwarded_by: fence_removed_ingress.forwarded_by,
+                rules: CommandRules::FenceRemovedIngress,
             },
             EncodedCommand::ServiceRollouts { service_rollouts } => Self::Command {
                 command: Box::new(service_rollouts.command),
@@ -1943,6 +1953,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::PriorityPreemption,
             } => Self::PriorityPreemption {
                 priority_preemption: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::FenceRemovedIngress,
+            } => Self::FenceRemovedIngress {
+                fence_removed_ingress: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

@@ -319,9 +319,11 @@ pub(super) fn extend_releasing_hold(
             let Some(Resource::Permanent(value)) = object_resource(reader, object)? else {
                 return Ok(false);
             };
-            if value.generation != generation
+            let slot = permanent::slot_resource(reader, object, &value, replica)?;
+            if slot.generation != generation
                 || value.state != PermanentState::Desired
-                || value.spec.stopped()
+                || slot.spec.stopped()
+                || !compose::work_queue::priority_copy(reader, object, &value, replica)?
                 || !container::moves::wanted(reader, object, &value, replica)?
             {
                 return Ok(false);

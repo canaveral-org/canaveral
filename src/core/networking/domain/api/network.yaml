@@ -379,6 +379,59 @@ paths:
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move:
+    parameters:
+      - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    put:
+      operationId: moveHostnameAddress
+      x-domain-binding: "Mutation::MoveHostnameAddress"
+      summary: Move a hostname and its HTTPS address after source removal
+      description: |
+        Remove the source node to confirm it is gone. Canaveral transfers the
+        address and shared ports 80 and 443 after the source's listener grants
+        for the address expire. The hostname and certificate are retained.
+        The source reservation must cover a single address. The replacement
+        can already allow the address and can have the same reservation.
+        Move all hostnames sharing the address to the same replacement before
+        changing the source listeners. If the original reservation changed,
+        withdraw the remaining hostnames and claim them on the replacement.
+        TCP routes can be published on the replacement after their old grants
+        expire.
+        Assign and announce the address through your network and keep it out
+        of the source's boot configuration.
+      x-authorization:
+        - action: configure_ingress
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/HostnameAddressMove'}
+      responses:
+        "204": {description: Address moved or already moved}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "412": {$ref: '#/components/responses/Problem412'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "428": {$ref: '#/components/responses/Problem428'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname:
     parameters:
       - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
@@ -1322,6 +1375,14 @@ components:
         hostnameConnectionsPerNode: {type: integer, minimum: 1, maximum: 65535, default: 256}
         projectOrdersPerDay: {type: integer, minimum: 1, maximum: 1024, default: 4}
         installationOrdersPerDay: {type: integer, minimum: 1, maximum: 1024, default: 20}
+    HostnameAddressMove:
+      type: object
+      additionalProperties: false
+      required: [sourceNodeId, targetNodeId, address]
+      properties:
+        sourceNodeId: {$ref: '#/components/schemas/Id'}
+        targetNodeId: {$ref: '#/components/schemas/Id'}
+        address: {type: string, description: IPv4 or IPv6 address}
     SharedWebListeners:
       type: object
       additionalProperties: false

@@ -226,7 +226,7 @@ pub(in crate::apply) fn unnoted(
         projects: BTreeMap::new(),
     };
     let mut slots = BTreeSet::new();
-    permanent_slots(&judge, |value, replica| {
+    permanent_slots(&judge, |_, value, replica| {
         let Some((reason, _)) = permanent_reason(&judge, &mut sight, value, replica)? else {
             return Ok(true);
         };
@@ -629,7 +629,7 @@ fn permanent_line<R: Reader>(
         .map(|slot| ((slot.object, slot.replica), slot.since))
         .collect();
     let mut line = Vec::new();
-    permanent_slots(judge, |value, replica| {
+    permanent_slots(judge, |_, value, replica| {
         let object = permanent::resource_object(value);
         let since = since.get(&(object, replica)).copied();
         line.push(Slot {
@@ -767,7 +767,7 @@ fn permanent_waiting<R: Reader>(
 /// machine, until `visit` returns false.
 fn permanent_slots<R: Reader>(
     judge: &Judge<'_, R>,
-    mut visit: impl FnMut(&PermanentResource, u16) -> Decision<bool>,
+    mut visit: impl FnMut(&PermanentResource, &PermanentResource, u16) -> Decision<bool>,
 ) -> Decision<()> {
     let collections = match judge.project {
         None => vec![Collection::PermanentReconcile],
@@ -812,7 +812,7 @@ fn permanent_slots<R: Reader>(
                         continue;
                     }
                     let slot = permanent::slot_resource(judge.reader, object, &value, replica)?;
-                    if !visit(&slot, replica)? {
+                    if !visit(&value, &slot, replica)? {
                         return Ok(());
                     }
                 }
@@ -820,6 +820,44 @@ fn permanent_slots<R: Reader>(
         }
     }
     Ok(())
+}
+
+/// One copy represents the placement demand for a desired slot. A pending
+/// home has its own demand. Once it is assigned, a rollout extra takes
+/// precedence over a drain extra that covers the same home.
+pub(in crate::apply) fn priority_copy(
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+    replica: u16,
+) -> Decision<bool> {
+    let count = value.spec.replica_count();
+    if replica < count {
+        return Ok(true);
+    }
+    let moves = container::moves::moves(reader, object)?;
+    let Some(copy) = moves.standins.get(&replica) else {
+        return Ok(false);
+    };
+    if copy.home < count
+        && !mutation::assignment_reserved(reader, permanent_assignment(object, copy.home))?
+    {
+        return Ok(false);
+    }
+    let rollout = container::rollout::rollout(reader, object)?;
+    let first = moves
+        .standins
+        .iter()
+        .filter(|(_, other)| other.home == copy.home)
+        .filter(|(_, other)| !container::moves::over(value, &rollout, other))
+        .min_by_key(|(slot, other)| {
+            (
+                other.reason != crate::MoveReason::Change,
+                other.replaces.is_none(),
+                **slot,
+            )
+        });
+    Ok(first.is_some_and(|(slot, _)| *slot == replica))
 }
 
 /// Make room only for a wanted slot that passes the usual readiness and host checks.
@@ -843,6 +881,7 @@ pub(in crate::apply) fn priority_preemption(
     if slot.generation != generation
         || slot.state != PermanentState::Desired
         || slot.spec.stopped()
+        || !priority_copy(reader, object, &value, replica)?
         || !container::moves::wanted(reader, object, &value, replica)?
         || mutation::assignment_reserved(reader, workload)?
         || environment::permanent_hold_node(reader, workload, at)?.is_some()
@@ -928,13 +967,15 @@ pub(in crate::apply) fn permanent_before_resume(
     };
     let mut ranks = Ranks::new(reader)?;
     let mut ahead = false;
-    permanent_slots(&judge, |value, replica| {
+    permanent_slots(&judge, |desired, value, replica| {
         let slot_rank = ranks.permanent(value)?;
         if slot_rank >= rank || value.spec.stopped() {
             return Ok(true);
         }
         let object = permanent::resource_object(value);
-        if !container::moves::wanted(reader, object, value, replica)? {
+        if !priority_copy(reader, object, desired, replica)?
+            || !container::moves::wanted(reader, object, desired, replica)?
+        {
             return Ok(true);
         }
         let Ok(hosts) = permanent_hosts(&judge, value, replica)? else {

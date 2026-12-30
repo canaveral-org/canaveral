@@ -2827,7 +2827,7 @@ coverage:
           - canaveral_store::tests::old_readers::the_formats_change_together_at_the_old_reader_gate
           - canaveral_store::tests::old_readers::an_earlier_binary_refuses_a_store_and_snapshot_of_a_new_epoch
           - canaveral_store::tests::replay::schema_upgrade_reseals_the_first_release_snapshot
-          - canaveral_store::tests::replay::tunnel_upgrade_reseals_both_predecessor_databases
+          - canaveral_store::tests::replay::address_move_upgrade_reseals_predecessor_databases
           - canaveral_store::replication::tests::tls_processes::obsolete_alpn_is_refused_as_a_version_mismatch
           - canaveral_store::snapshot::format_version_is_checked_independently_of_checksum
   - capabilities:
@@ -5449,6 +5449,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::service_assignment_elsewhere_consumes_a_fenced_hold
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::deleting_a_waiting_service_withdraws_its_fenced_hold
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::restoring_a_waiting_service_withdraws_its_old_generation_hold
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::extras_for_one_service_slot_use_its_priority_once
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::automatic_resume_yields_to_a_higher_service_or_vm_that_can_make_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::the_scheduler_keeps_default_app_database_and_vm_reservations
           - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
@@ -20636,6 +20637,47 @@ coverage:
           - http::openapi_conformance
           - http::tenant_matrix
           - http::hostname_cases::hostname_claim_verifies_replays_hides_and_withdraws_via_http
+  - capabilities:
+      - feature:hostname-address-move
+      - command:MoveHostnameAddress
+      - error:hostname_address_source_unconfirmed
+      - error:hostname_address_source_mismatch
+      - error:hostname_address_target_unavailable
+      - error:hostname_address_tunnel
+      - error:hostname_address_in_use
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_only_after_confirmation_and_the_last_grant
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_two_projects_and_retires_the_removed_sources_tcp_route
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_waits_for_a_recent_renewal_and_preserves_a_stalled_attempt
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_again_with_a_reservation_left_on_the_first_source
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_loss_retires_an_http_grant_without_an_attachment
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_withdrawal_queues_an_attachment_after_an_old_removal
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_from_an_earlier_enrolment_after_its_lease
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_a_published_challenge_to_the_replacement
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::tunnel_hostname_has_no_address_to_move
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::removed_tunnel_connector_retires_its_hostname_binding
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::the_previous_command_rules_do_not_admit_address_moves
+          - canaveral_store::replication::admission::tests::every_forwarded_mutation_has_a_rule_and_its_denials
+          - canaveral_store::replication::tests::hostname_address_move_commits_with_a_current_majority_and_replays_on_return
+          - canaveral_store::tests::replay::address_move_upgrade_reseals_predecessor_databases
+          - canaveral_store::replication::tests::tls_processes::obsolete_alpn_is_refused_as_a_version_mismatch
+  - capabilities:
+      - api:moveHostnameAddress
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::hostname_cases::hostname_claim_verifies_replays_hides_and_withdraws_via_http
+          - http::hostname_cases::cli_moves_a_hostname_address_only_after_confirmation_and_expiry
+  - capabilities:
+      - cli:ingress operator move-hostname-address
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::ingress_client::tests::operator_moves_a_hostname_address_through_the_public_api
+          - http::hostname_cases::cli_moves_a_hostname_address_only_after_confirmation_and_expiry
   - capabilities:
       - cli:ingress operator hostname-limits
       - cli:ingress operator set-hostname-limits

@@ -987,6 +987,8 @@ pub enum CommandRules {
     ServiceSteps,
     /// Service rollouts with the paused microVM rules from schema 95.
     ServiceRollouts,
+    /// A removed host releases ingress once its grants expire.
+    FenceRemovedIngress,
     PriorityPreemption,
 }
 
@@ -997,17 +999,27 @@ impl CommandRules {
         self == Self::PriorityPreemption
     }
 
+    fn fence_removed_ingress(self) -> bool {
+        matches!(self, Self::FenceRemovedIngress | Self::PriorityPreemption)
+    }
+
     fn service_steps(self) -> bool {
         matches!(
             self,
-            Self::ServiceSteps | Self::ServiceRollouts | Self::PriorityPreemption
+            Self::ServiceSteps
+                | Self::ServiceRollouts
+                | Self::FenceRemovedIngress
+                | Self::PriorityPreemption
         )
     }
 
     fn paused_settings(self) -> bool {
         matches!(
             self,
-            Self::PausedSettings | Self::ServiceRollouts | Self::PriorityPreemption
+            Self::PausedSettings
+                | Self::ServiceRollouts
+                | Self::FenceRemovedIngress
+                | Self::PriorityPreemption
         )
     }
 
@@ -1018,6 +1030,7 @@ impl CommandRules {
                 | Self::PausedSettings
                 | Self::ServiceSteps
                 | Self::ServiceRollouts
+                | Self::FenceRemovedIngress
                 | Self::PriorityPreemption
         )
     }
@@ -1046,6 +1059,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1073,6 +1087,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1098,6 +1113,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1126,6 +1142,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1154,6 +1171,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1182,6 +1200,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1211,6 +1230,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1239,6 +1259,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1267,6 +1288,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1296,6 +1318,7 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::PausedSettings
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1324,6 +1347,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1352,6 +1376,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1380,6 +1405,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1408,6 +1434,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1436,6 +1463,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => true,
         }
     }
@@ -1463,6 +1491,7 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
+            | Self::FenceRemovedIngress
             | Self::PriorityPreemption => ProjectRules::AdminsBuild,
         }
     }

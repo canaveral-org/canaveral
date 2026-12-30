@@ -183,9 +183,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             std::slice::from_ref(node_id),
         ),
         // Network describes these through `network::access` above.
-        Tunnel { .. } | ClaimHostname { .. } | VerifyHostname { .. } | WithdrawHostname { .. } => {
-            return Err(StoreError::Corrupt.into())
-        }
+        Tunnel { .. }
+        | MoveHostnameAddress { .. }
+        | ClaimHostname { .. }
+        | VerifyHostname { .. }
+        | WithdrawHostname { .. } => return Err(StoreError::Corrupt.into()),
         AuthorizeHostnameServing { route, .. } => {
             return permanent::internal_path(route, "hostname-serving")
         }
@@ -870,6 +872,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             &super::endpoint_projection::ComposedEndpoints { reader },
+            rules,
         ),
         Mutation::RemotePlacement {
             controller,

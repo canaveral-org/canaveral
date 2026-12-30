@@ -336,18 +336,20 @@ pub(super) fn still_needed(
                 Err(Failure::Rejected(ErrorCode::NotFound)) => return Ok(false),
                 Err(error) => return Err(error),
             };
-            if value.generation != *generation
+            let slot = permanent::slot_resource(reader, *object, &value, *replica)?;
+            if slot.generation != *generation
                 || value.state != PermanentState::Desired
-                || value.spec.stopped()
+                || slot.spec.stopped()
+                || !compose::work_queue::priority_copy(reader, *object, &value, *replica)?
                 || !container::moves::wanted(reader, *object, &value, *replica)?
                 || mutation::assignment_reserved(reader, permanent_assignment(*object, *replica))?
             {
                 return Ok(false);
             }
-            if compose::permanent_fits_elsewhere(reader, &value, *replica, at, node)? {
+            if compose::permanent_fits_elsewhere(reader, &slot, *replica, at, node)? {
                 return Ok(false);
             }
-            let rank = crate::apply::compose::Ranks::new(reader)?.permanent(&value)?;
+            let rank = crate::apply::compose::Ranks::new(reader)?.permanent(&slot)?;
             (request.clone(), rank)
         }
         EphemeralPreemption::Failover { .. } => return Ok(false),

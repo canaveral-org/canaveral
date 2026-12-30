@@ -2083,6 +2083,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::Tunnel { .. }
         | Mutation::SetHostnameLimits { .. }
         | Mutation::SetSharedWebListeners { .. }
+        | Mutation::MoveHostnameAddress { .. }
         | Mutation::ClaimHostname { .. }
         | Mutation::VerifyHostname { .. }
         | Mutation::RefreshHostnameProof { .. }

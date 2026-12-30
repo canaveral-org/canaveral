@@ -2,6 +2,8 @@
 //!
 //! Schema 101 gates priority holds and automatic sandbox resumption.
 //!
+//! Schema 100 gates the command that moves a hostname's public address.
+//!
 //! Schema 99 gates provider-managed hostname state and its leader commands.
 //!
 //! Schema 98 gates replacing the copies of a service one by one. Earlier readers
@@ -153,6 +155,21 @@ pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
 pub(crate) const ALPN: &[u8] = b"canaveral-store/77";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
 pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/77-vm-dispatch";
+#[cfg(test)]
+pub(crate) mod before_priority_preemption {
+    pub(crate) const SCHEMA_VERSION: u32 = 100;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP88";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/76";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/76-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_hostname_address_move {
+    pub(crate) const SCHEMA_VERSION: u32 = 99;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP87";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/75";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/75-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_tunnels {
