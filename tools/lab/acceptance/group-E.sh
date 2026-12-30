@@ -8,9 +8,10 @@ keyfile() {
 page_gone() { ! page_answer; }
 page_answer() { [[ $(visit /) == acceptance ]]; }
 connect_refused() {
-  local service=$1 port=$2 expected=$3 result=0 problem
+  local service=$1 port=$2 expected=$3 result=0 problem session
   shift 3
-  timeout 20 "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" --output json \
+  session=$(connection_session) || return
+  timeout 20 "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$session" --output json \
     connect --organisation "$org" --project "$project" "$service" "$port" --listen 19809 "$@" \
     >"$scratch/refused.out" 2>"$scratch/refused.err" || result=$?
   problem=$(error_code <"$scratch/refused.err") || return
@@ -25,21 +26,101 @@ external_connect() {
   connect web && wait_for 80 page_answer || return 1
   printf 'external_requests=1 distinct_cluster_nodes=2'
 }
-shown_app_visibility() {
-  local service member account refused
-  local invitation=$scratch/member-invitation password=$scratch/member-password session=$scratch/member-session.json
-  service=$(cli service show web | jq -er .id) || return
+create_project_member() {
+  local session=$1 assignment=$2 name=$3 member account
+  local invitation=$session.invitation password=$session.password setup=$session.setup
   api --output json member --organisation "$org" create member >"$invitation" || return
   member=$(jq -er .member.id "$invitation") || return
-  jq -er .setupCredential "$invitation" >"$scratch/member-setup" || return
-  bash "${CVL_MASK:?}" <"$scratch/member-setup" || return
+  jq -er .setupCredential "$invitation" >"$setup" || return
+  bash "${CVL_MASK:?}" <"$setup" || return
   openssl rand -hex 32 >"$password" && bash "$CVL_MASK" <"$password" || return
-  account=$(CVL_SESSION="$session" api --output json setup --credential-file "$scratch/member-setup" \
-    --password-file "$password" --display-name 'Acceptance member' | jq -er .id) || return
+  account=$(CVL_SESSION="$session" api --output json setup --credential-file "$setup"     --password-file "$password" --display-name "$name" | jq -er .id) || return
   CVL_SESSION="$session" api login "$account" --password-file "$password" >/dev/null || return
   jq -er .token "$session" | bash "$CVL_MASK" || return
-  rm -f -- "$invitation" "$scratch/member-setup" "$password"
-  cli member create member --organisation-member "$member" >/dev/null || return
+  rm -f -- "$invitation" "$setup" "$password"
+  api --output json member --organisation "$org" --project "$assignment" create member     --organisation-member "$member" >/dev/null || return
+  printf '%s\n' "$account" >"$session.account"
+}
+
+device_checks() (
+  local status=0 listen=19810
+  local session=$scratch/device-session.json outsider=$scratch/outsider.json context=$scratch/device-trial.json
+  local member=$scratch/member-session.json
+  local -a pids=() voters=("$CVL_PORT")
+  device_cleanup() {
+    local pid
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
+  }
+  trap device_cleanup EXIT
+
+  missing_history_member() {
+    printf 'the ordinary project member was not created\n' >&2
+    return 1
+  }
+
+  live_device() {
+    local address slot=0 port local_tunnel sql another account
+    wait_for 80 replicas_ready sql 1 || return
+    # Port 19808 belongs to the distinct device used by the PostgreSQL check.
+    if ! postgres_ready; then
+      printf 'the other device PostgreSQL connection on port 19808 was not ready\n' >&2
+      return 1
+    fi
+    sql=$(cli service show sql | jq -er .id) || return
+    account=$(cat "$CVL_TEST_TMP/operator-account") || return
+    another=$(api --output json project --organisation "$org" create "outside-${project}" | jq -er .id) || return
+    create_project_member "$outsider" "$another" 'Other project member' || return
+    operator_sign_in "$session" || return
+    while read -r address _; do
+      slot=$((slot + 1))
+      ((slot <= 3)) || break
+      ((slot != 1)) || continue
+      port=$((CVL_PORT + 150 + slot))
+      "$CVL_SSH" "$address" --forward "$port" "$CVL_PORT" </dev/null >"$scratch/device-voter-$slot.log" 2>&1 &
+      pids+=("$!")
+      wait_for 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/"$1"' bash "$port" || return
+      voters+=("$port")
+    done <"$CVL_TEST_TMP/nodes.tsv"
+    [[ ${#voters[@]} == 3 ]] || return 1
+
+    "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$session" --output json \
+      connect --organisation "$org" --project "$project" "$sql" pg --listen "$listen" \
+      </dev/null >"$scratch/device-listener.json" 2>"$scratch/device-listener.log" &
+    local_tunnel=$!
+    pids+=("$local_tunnel")
+    connected_device() {
+      kill -0 "$local_tunnel" 2>/dev/null &&
+        jq -e --arg address "127.0.0.1:$listen" '.address == $address' "$scratch/device-listener.json" >/dev/null
+    }
+    wait_for 30 connected_device || return
+    jq -cn --arg org "$org" --arg project "$project" --arg service "$sql" --arg account "$account" \
+      --arg otherProject "$another" --arg session "$session" --arg admin "$CVL_SESSION" \
+      --arg otherProjectMember "$outsider" --arg member "$member" --argjson listen "$listen" --args \
+      '{org:$org, project:$project, service:$service, account:$account, otherProject:$otherProject,
+        session:$session, admin:$admin, member:$member, otherProjectMember:$otherProjectMember, listen:$listen,
+        voters:($ARGS.positional | map(tonumber))}' "${voters[@]}" >"$context" || return
+    node "$here/client-device.mjs" remove "$context"
+  }
+
+  check 'device removal closes a connection through another voter' live_device || true
+  if [[ -s $context.removed ]]; then
+    check 'all voters refuse the removed device' node "$here/client-device.mjs" refused "$context" "$scratch/device-listener.log" || true
+  else
+    skip_check 'all voters refuse the removed device' 'no voter confirmed device removal'
+  fi
+  if [[ ! -s $member || ! -s $member.account ]]; then
+    check 'connection history is private to the project and person' missing_history_member || true
+  elif [[ -s $context.removed ]]; then
+    check 'connection history is private to the project and person' node "$here/client-device.mjs" history "$context" || true
+  else
+    skip_check 'connection history is private to the project and person' 'no voter confirmed device removal'
+  fi
+  return "$status"
+)
+shown_app_visibility() {
+  local service refused session=$scratch/member-session.json
+  service=$(cli service show web | jq -er .id) || return
+  create_project_member "$session" "$project" 'Acceptance member' || return
 
   # Use the known ID and port so refusals come from the server's connect
   # endpoint and cannot be explained by hiding the service from discovery.
@@ -121,4 +202,5 @@ scenario() {
   fi
   check 'members reach only marked ports of shown apps' shown_app_visibility || true
   check 'concurrent PostgreSQL connections' postgres_connections || true
+  device_checks || status=1
 }

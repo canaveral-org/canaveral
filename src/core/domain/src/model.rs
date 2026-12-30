@@ -832,6 +832,22 @@ pub enum Mutation {
         expires_at: Timestamp,
     },
     SignOut,
+    BindClientDevice {
+        proof: crate::ClientDeviceProof,
+        name: String,
+        platform: String,
+        new_registration: bool,
+    },
+    UseClientDevice {
+        proof: crate::ClientDeviceProof,
+    },
+    RemoveClientDevice {
+        account_id: Option<Uuid>,
+        device_id: Uuid,
+    },
+    RecordClientHistory {
+        rows: Vec<crate::ClientHistoryRow>,
+    },
     SetEphemeralCeiling {
         organisation_id: Uuid,
         policy: EphemeralPolicy,

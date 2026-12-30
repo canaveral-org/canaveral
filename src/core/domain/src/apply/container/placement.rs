@@ -1643,6 +1643,15 @@ fn due_move(
                 trial.phase == HomeTrialPhase::Restoring
                     && !permanent::restart_blocked(reader, object, replica, generation(replica))?
                     && !fits_under(replica, Gate::Committed)?
+                    && !restoring_home_waits_for_network_cleanup(
+                        reader,
+                        holds,
+                        object,
+                        value,
+                        trial,
+                        clock,
+                        secret_files,
+                    )?
             };
             if interrupted {
                 // This stops only the rollout trial. Normal permit, lease
@@ -2188,7 +2197,12 @@ fn due_move(
         if reservation(slot)?.is_none() && !fits(slot)? && !fits_under(slot, Gate::Committed)? {
             let settings = permanent::slot_resource(reader, object, value, slot)?;
             if let Some(blocking) = in_the_way(&settings, slot)? {
-                if service_steps && generation(blocking) == value.generation {
+                // A wanted home can run the current settings under an older
+                // generation after rollback. Only a stand-in can be retired.
+                if service_steps
+                    && (blocking < value.spec.replica_count()
+                        || generation(blocking) == value.generation)
+                {
                     let step = match startup(blocking) {
                         None => ServiceMove::Trial { slot: blocking },
                         Some(trial) if clock < trial.until => continue,
@@ -2319,6 +2333,51 @@ fn fits_after_release(
         },
     )
     .is_ok())
+}
+
+/// A failed trial keeps its failure flag while its host can still finish
+/// releasing the project's network. The last receipt identifies that host
+/// even after the permit and reservation are gone.
+fn restoring_home_waits_for_network_cleanup(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    object: Object,
+    value: &PermanentResource,
+    trial: HomeTrial,
+    clock: Timestamp,
+    secret_files: bool,
+) -> Decision<bool> {
+    let Some(progress) = super::progress(&OwnerView::reader(reader), object, trial.replica)?
+        .filter(|progress| {
+            trial
+                .startup
+                .is_some_and(|startup| startup.generation == progress.work.generation())
+        })
+    else {
+        return Ok(false);
+    };
+    let host = match mutation::cluster_view::node_at(reader, progress.work.node()) {
+        Ok(host) => host,
+        Err(Failure::Rejected(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let settings = permanent::slot_resource(reader, object, value, trial.replica)?;
+    Ok(matches!(
+        host_request(
+            reader,
+            holds,
+            &host,
+            &settings,
+            permanent_assignment(object, trial.replica),
+            None,
+            clock,
+            Gate::Committed,
+            secret_files,
+        )?,
+        Err(HostVerdict::Refused(
+            PlacementBlockReason::ProjectNetworkCleanupPending
+        ))
+    ))
 }
 
 /// Whether the host of the copy in `slot` can also run one with the settings

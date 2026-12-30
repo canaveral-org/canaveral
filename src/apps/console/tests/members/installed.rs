@@ -105,7 +105,7 @@ async fn an_owner_invites_a_person_and_changes_their_project_and_organisation_ac
     // The people are in the settings below the project summary.
     common::click_far(cx, window, "toggle");
     shows(cx, window, "Invited person, Member");
-    click(cx, window, format!("grant-role-{}", added.id));
+    common::click_far(cx, window, format!("grant-role-{}", added.id));
     click(cx, window, "project-role-admin");
     click(cx, window, "submit");
     assert_eq!(grant().unwrap().role, ProjectRole::Admin);

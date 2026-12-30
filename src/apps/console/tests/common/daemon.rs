@@ -246,7 +246,10 @@ impl Installation {
         let anonymous =
             CanaveralClient::new(ClientOptions::new(origin.clone(), Credentials::anonymous()))
                 .unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        // Keep the HTTP connection tasks running while the UI test is idle.
+        // The daemon can then close an idle socket before the next fixture call.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_all()
             .build()
             .unwrap();

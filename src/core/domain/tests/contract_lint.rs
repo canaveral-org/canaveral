@@ -377,7 +377,14 @@ fn contract_lint() {
                 params.contains(&"#/components/parameters/IfMatch"),
                 method == "patch"
                     || (method == "delete"
-                        && !matches!(id, "signOut" | "hideApp" | "clearAppReport")
+                        && !matches!(
+                            id,
+                            "signOut"
+                                | "hideApp"
+                                | "clearAppReport"
+                                | "removeClientDevice"
+                                | "removeAccountClientDevice"
+                        )
                         && !ends_a_move)
                     || matches!(
                         id,

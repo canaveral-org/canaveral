@@ -5,9 +5,6 @@ use jiff::{tz::TimeZone, Timestamp};
 
 use super::logs::Gap;
 
-pub const VIEWS: &str = "Service views";
-pub const OVERVIEW: &str = "Overview";
-pub const LOGS: &str = "Logs";
 pub const SEARCH: &str = "Search logs";
 pub const LINES: &str = "Log lines";
 pub const COPY: &str = "Copy lines";

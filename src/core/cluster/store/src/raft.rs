@@ -1586,11 +1586,11 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 96 combines rolling replacements and paused microVM settings.
+    // Schema 98 combines rolling replacements and paused microVM settings.
     ServiceRollouts {
         service_rollouts: RuleCommand,
     },
-    // Schema 93 can replace service copies one at a time.
+    // The earlier rollout envelope keeps its original pause rules.
     ServiceSteps {
         service_steps: RuleCommand,
     },

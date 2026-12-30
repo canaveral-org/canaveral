@@ -212,8 +212,8 @@ pub fn volumes(service: &ServiceResource, read: Option<&[VolumeResource]>) -> Ve
 }
 
 /// Whether one of these volumes is full or almost, which stops what uses it.
-pub fn filling(volumes: &[Volume]) -> bool {
-    volumes.iter().any(|volume| volume.filling)
+pub fn filling(volumes: &[Volume]) -> Option<&Volume> {
+    volumes.iter().find(|volume| volume.filling)
 }
 
 #[cfg(test)]
@@ -425,7 +425,7 @@ mod tests {
         let mut full = volume(&["nearly_full"], Some(true));
         let fills = |volume: &VolumeResource| {
             let read = [volume.clone()];
-            filling(&volumes(&service, Some(&read)))
+            filling(&volumes(&service, Some(&read))).is_some()
         };
         assert!(!fills(&full));
         full.usage = Some(VolumeUsage {

@@ -976,6 +976,142 @@ fn a_correction_reaches_the_other_homes_after_losing_the_trial_host() {
     }
 }
 
+fn broken_trial_in_a_full_cluster() -> (Cluster, Version, ReportPermit) {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let service = cluster.service();
+    let good = rename(&mut cluster, "version-to-keep");
+    cluster.settle(3);
+    for host in HOSTS {
+        cluster.resize(host, 32);
+    }
+    cluster.failing_slots.insert(0, good);
+    for _ in 0..40 {
+        pass(&mut cluster, 2, "one proven home keeps crashing");
+    }
+    let broken = rename(&mut cluster, "does-not-start");
+    cluster.launches.insert(broken, Launch::Hang);
+    for _ in 0..96 {
+        cluster.tick(4);
+        cluster.control();
+        let state = container::rollout::rollout(&cluster.tx, service).unwrap();
+        if state.home_trial.is_some_and(|trial| trial.replica == 0) {
+            if let Some(permit) = cluster
+                .view(service, 0)
+                .permit
+                .filter(|p| p.generation == broken)
+            {
+                cluster.hosts();
+                return (cluster, good, permit);
+            }
+        }
+        cluster.hosts();
+    }
+    panic!("the failing home did not try the new settings");
+}
+
+#[test]
+fn a_good_edit_or_undo_recovers_a_broken_change_after_trial_host_removal() {
+    for undo in [false, true] {
+        let (mut cluster, good, trial) = broken_trial_in_a_full_cluster();
+        let service = cluster.service();
+        cluster.remove(trial.node);
+        for _ in 0..40 {
+            pass(&mut cluster, 2, "the failed trial lost its host");
+        }
+        assert_eq!(cluster.serving(service).len(), 2);
+
+        // Restore only the lost slot's capacity. The broken home uses it,
+        // so the edit or undo has to recover at exact capacity.
+        let survivor = HOSTS.into_iter().find(|&host| host != trial.node).unwrap();
+        cluster.resize(survivor, 64);
+        for _ in 0..40 {
+            if cluster.view(service, 0).permit.is_some() {
+                break;
+            }
+            pass(&mut cluster, 2, "the failed home reclaims one slot");
+        }
+        assert_eq!(
+            cluster.view(service, 0).permit.unwrap().generation,
+            trial.generation
+        );
+        assert_eq!(
+            HOSTS
+                .into_iter()
+                .map(|host| cluster.reserved(host))
+                .sum::<usize>(),
+            3
+        );
+        assert_eq!(cluster.serving(service).len(), 2);
+
+        let expected = if undo {
+            let version = permanent::row(&cluster.tx, service).ok().unwrap().version;
+            let applied = cluster.command(
+                cluster.owner,
+                Some(version),
+                Mutation::RollBackService {
+                    object: service,
+                    generation: good,
+                    manager: PermanentManager::Direct,
+                },
+            );
+            assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+            "version-to-keep"
+        } else {
+            rename(&mut cluster, "corrected-settings");
+            "corrected-settings"
+        };
+        for _ in 0..160 {
+            if cluster.serving(service).len() == 3 {
+                break;
+            }
+            pass(&mut cluster, 2, "recover the third home at exact capacity");
+        }
+        assert_eq!(cluster.serving(service).len(), 3, "undo={undo}");
+        assert_eq!(cluster.view(service, 0).resource.spec.name, expected);
+    }
+}
+
+#[test]
+fn restoring_a_trial_home_waits_for_its_network_cleanup() {
+    let (mut cluster, _, trial) = broken_trial_in_a_full_cluster();
+    let service = cluster.service();
+    cluster.pending_cleanup_hosts.insert(trial.node);
+    let waiting = (0..100).any(|_| {
+        pass(&mut cluster, 2, "the failed trial returns its room");
+        let state = container::rollout::rollout(&cluster.tx, service).unwrap();
+        state
+            .home_trial
+            .is_some_and(|trial| trial.phase == HomeTrialPhase::Restoring)
+            && cluster.view(service, 0).reservation.is_none()
+    });
+    assert!(waiting, "the earlier settings never began restoring");
+    for _ in 0..20 {
+        pass(
+            &mut cluster,
+            2,
+            "the trial host is still cleaning up its project network",
+        );
+        let state = container::rollout::rollout(&cluster.tx, service).unwrap();
+        assert!(state.in_place_failed);
+        assert!(state
+            .home_trial
+            .is_some_and(|trial| trial.phase == HomeTrialPhase::Restoring));
+        assert!(cluster.view(service, 0).reservation.is_none());
+    }
+    cluster.pending_cleanup_hosts.clear();
+    for _ in 0..20 {
+        pass(
+            &mut cluster,
+            2,
+            "the trial host cleaned up its project network",
+        );
+        if cluster.view(service, 0).permit.is_some() {
+            break;
+        }
+    }
+    assert_eq!(cluster.view(service, 0).permit.unwrap().node, trial.node);
+}
+
 #[test]
 fn continuously_failing_probes_allow_a_correction_at_capacity() {
     for replicas in [2, 3] {
@@ -2185,6 +2321,70 @@ fn a_broken_home_gives_room_to_the_drain_that_covers_the_other_home() {
             .iter()
             .any(|(slot, _)| { cluster.view(service, *slot).resource.generation == good }));
     }
+}
+
+#[test]
+fn an_unhealthy_home_kept_by_rollback_gives_room_to_a_drain() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    let draining = cluster.serving(service)[1].1;
+    for host in HOSTS {
+        cluster.resize(host, 32);
+    }
+    let earlier = rename(&mut cluster, "healthy-extra");
+    let (extra, extra_host) = serving_extra(&mut cluster);
+    let broken = rename(&mut cluster, "broken-home");
+    cluster.broken_from = broken;
+    for _ in 0..18 {
+        pass(&mut cluster, 2, "try the broken home");
+    }
+    assert_eq!(cluster.view(service, 0).resource.generation, broken);
+    assert!(cluster.view(service, 0).permit.is_some());
+
+    rename(&mut cluster, "overtaken");
+    let version = permanent::row(&cluster.tx, service).ok().unwrap().version;
+    let rolled_back = cluster.command(
+        cluster.owner,
+        Some(version),
+        Mutation::RollBackService {
+            object: service,
+            generation: broken,
+            manager: PermanentManager::Direct,
+        },
+    );
+    assert!(
+        matches!(rolled_back, Applied::Resource(_)),
+        "{rolled_back:?}"
+    );
+    let value = permanent::row(&cluster.tx, service).ok().unwrap();
+    let state = container::rollout::rollout(&cluster.tx, service).unwrap();
+    assert_eq!(state.kept.get(&0), Some(&broken));
+    assert!(value.generation > broken);
+    assert!(!container::rollout::outdated(&cluster.tx, service, &value, &state, 0).unwrap());
+    assert!(cluster.serving(service).contains(&(extra, extra_host)));
+    assert_eq!(cluster.view(service, extra).resource.generation, earlier);
+
+    cluster.drain(draining, true);
+    let mut yielded = false;
+    for _ in 0..150 {
+        if cluster.reserved(draining) == 0 {
+            break;
+        }
+        cluster.tick(4);
+        yielded |= matches!(
+            cluster.next_move(service),
+            Some(ServiceMove::MakeRoom { slot: 0, .. })
+        );
+        cluster.control();
+        assert!(cluster.serving(service).len() >= 2);
+        cluster.hosts();
+        assert!(cluster.serving(service).len() >= 2);
+    }
+    assert!(
+        yielded,
+        "the unhealthy home did not yield to the drain cover"
+    );
+    assert_eq!(cluster.reserved(draining), 0);
 }
 
 #[test]

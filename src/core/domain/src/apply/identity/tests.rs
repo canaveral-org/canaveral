@@ -2229,3 +2229,528 @@ fn identity_staged_writes_keep_their_order() {
         )
     );
 }
+
+fn device_proof(mark: u8) -> ClientDeviceProof {
+    ClientDeviceProof {
+        id: id(6000 + u128::from(mark)),
+        verifier: verifier(mark),
+    }
+}
+
+fn bind_device(proof: ClientDeviceProof, new_registration: bool) -> Mutation {
+    Mutation::BindClientDevice {
+        proof,
+        name: "Laptop".into(),
+        platform: "linux".into(),
+        new_registration,
+    }
+}
+
+fn device_command(world: &mut World, actor: Actor, mutation: Mutation, at: Timestamp) -> Applied {
+    let seq = world.next();
+    let mut command = command(actor, seq, None, mutation);
+    command.at = at;
+    run(&mut world.tx, command)
+}
+
+#[test]
+fn removing_a_device_is_exempt_from_the_accounts_receipt_budget() {
+    let mut world = world();
+    let member = world.actor(Who::Member);
+    let account = world.accounts[&Who::Member];
+    let other_session = world.sign_in(account, 64);
+    let device = device_proof(63);
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    assert_eq!(
+        device_command(&mut world, member, bind_device(device, true), AT),
+        Applied::Empty
+    );
+    let edit = |world: &mut World, version: u64| {
+        let mut change = command(
+            other_session,
+            world.next(),
+            Some(version),
+            Mutation::EditMe {
+                display_name: format!("Fixture account {version}"),
+            },
+        );
+        change.at = AT;
+        run(&mut world.tx, change)
+    };
+    let quota = u64::from(crate::RECEIPT_QUOTA);
+    // The setup fixture makes ordinary changes on this account already.
+    let mut filled = false;
+    for version in 1..=quota + 1 {
+        match edit(&mut world, version) {
+            Applied::Resource(Resource::Account(_)) => {}
+            Applied::Rejected(ErrorCode::ReceiptQuotaExceeded) if version > 1 => {
+                filled = true;
+                break;
+            }
+            outcome => panic!("edit at version {version}: {outcome:?}"),
+        }
+    }
+    assert!(
+        filled,
+        "the account must refuse ordinary changes at its quota"
+    );
+    assert_eq!(
+        device_command(
+            &mut world,
+            member,
+            Mutation::RemoveClientDevice {
+                account_id: None,
+                device_id: device.id,
+            },
+            AT
+        ),
+        Applied::Empty
+    );
+    assert!(matches!(
+        client_devices::check(&world.tx, member, device),
+        Err(Failure::Rejected(ErrorCode::ClientDeviceRevoked))
+    ));
+}
+
+#[test]
+fn a_recent_sign_in_enrols_one_device_and_removal_blocks_its_session() {
+    let mut world = world();
+    let member = world.actor(Who::Member);
+    let account = world.accounts[&Who::Member];
+    let operator = world.actor(Who::Operator);
+    let first = device_proof(60);
+    let second = device_proof(61);
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    assert_eq!(
+        device_command(&mut world, member, bind_device(first, true), AT),
+        Applied::Empty
+    );
+    assert_eq!(
+        device_command(&mut world, member, bind_device(second, true), AT),
+        Applied::Rejected(ErrorCode::ClientDeviceSignIn)
+    );
+    let View::ClientDevices(list) = read_as(&world.tx, member, QueryKind::ClientDevices).unwrap()
+    else {
+        panic!("device list");
+    };
+    assert_eq!(list.len(), 1);
+    assert_eq!((list[0].id, list[0].created_at), (first.id, AT));
+    let wrong = ClientDeviceProof {
+        id: first.id,
+        verifier: second.verifier,
+    };
+    assert!(matches!(
+        client_devices::check(&world.tx, member, wrong),
+        Err(Failure::Rejected(ErrorCode::ClientDeviceRevoked))
+    ));
+    let remove = Mutation::RemoveClientDevice {
+        account_id: Some(account),
+        device_id: first.id,
+    };
+    assert_eq!(
+        device_command(&mut world, operator, remove, AT),
+        Applied::Empty
+    );
+    assert!(matches!(
+        client_devices::check(&world.tx, member, first),
+        Err(Failure::Rejected(ErrorCode::ClientDeviceRevoked))
+    ));
+    assert_eq!(
+        device_command(&mut world, member, bind_device(first, true), AT),
+        Applied::Rejected(ErrorCode::ClientDeviceRevoked)
+    );
+    assert_eq!(
+        read_as(&world.tx, member, QueryKind::ClientDevices).unwrap(),
+        View::ClientDevices(vec![])
+    );
+}
+
+#[test]
+fn a_device_counts_daily_use_and_needs_a_new_sign_in_after_thirty_days() {
+    use crate::client_devices::{CLIENT_DEVICE_DAY, CLIENT_DEVICE_IDLE};
+    let mut world = world();
+    let account = world.accounts[&Who::Member];
+    let member = world.actor(Who::Member);
+    let proof = device_proof(60);
+    crate::apply::advance_fixture_clock(&mut world.tx, AT + 301).unwrap();
+    assert_eq!(
+        device_command(&mut world, member, bind_device(proof, true), AT + 301),
+        Applied::Rejected(ErrorCode::ClientDeviceSignIn),
+    );
+    let sign_in = |world: &mut World, mark: u8, at: Timestamp| {
+        assert!(matches!(
+            device_command(
+                world,
+                Actor::Internal,
+                Mutation::SignIn {
+                    account_id: account,
+                    checked_version: 1,
+                    session_id: id(5000 + u128::from(mark)),
+                    verifier: verifier(mark),
+                    expires_at: at + 10_000,
+                },
+                at
+            ),
+            Applied::Session(_)
+        ));
+        Actor::Session(verifier(mark))
+    };
+    let created = AT + 301;
+    let member = sign_in(&mut world, 100, created);
+    assert_eq!(
+        device_command(&mut world, member, bind_device(proof, true), created),
+        Applied::Empty
+    );
+    let active = created + CLIENT_DEVICE_DAY;
+    crate::apply::advance_fixture_clock(&mut world.tx, active).unwrap();
+    let member = sign_in(&mut world, 101, active);
+    assert_eq!(
+        device_command(&mut world, member, bind_device(proof, false), active),
+        Applied::Empty
+    );
+    assert!(matches!(
+        client_devices::check(&world.tx, member, proof),
+        Ok(true)
+    ));
+    assert_eq!(
+        device_command(
+            &mut world,
+            member,
+            Mutation::UseClientDevice { proof },
+            active
+        ),
+        Applied::Empty
+    );
+    assert!(matches!(
+        client_devices::check(&world.tx, member, proof),
+        Ok(false)
+    ));
+    assert_eq!(
+        device_command(
+            &mut world,
+            member,
+            Mutation::UseClientDevice { proof },
+            active
+        ),
+        Applied::Empty
+    );
+
+    let expiry = active + CLIENT_DEVICE_IDLE;
+    crate::apply::advance_fixture_clock(&mut world.tx, expiry - 1).unwrap();
+    let old = sign_in(&mut world, 102, expiry - 1);
+    assert_eq!(
+        device_command(&mut world, old, bind_device(proof, false), expiry - 1),
+        Applied::Empty
+    );
+    crate::apply::advance_fixture_clock(&mut world.tx, expiry).unwrap();
+    assert!(matches!(
+        client_devices::check(&world.tx, old, proof),
+        Err(Failure::Rejected(ErrorCode::ClientDeviceSignIn))
+    ));
+    assert_eq!(
+        device_command(&mut world, old, bind_device(proof, false), expiry),
+        Applied::Rejected(ErrorCode::ClientDeviceSignIn)
+    );
+    let fresh = sign_in(&mut world, 103, expiry);
+    assert_eq!(
+        device_command(&mut world, fresh, bind_device(proof, false), expiry),
+        Applied::Empty
+    );
+    assert!(matches!(
+        client_devices::check(&world.tx, fresh, proof),
+        Ok(false)
+    ));
+}
+
+#[test]
+fn connection_history_deduplicates_closes_and_hides_other_people() {
+    let mut world = world();
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    let member = world.actor(Who::Member);
+    let account = world.accounts[&Who::Member];
+    let row = ClientHistoryRow {
+        id: id(6060),
+        project: PROJECT,
+        principal: ClientHistoryPrincipal::Account(account),
+        device_id: Some(id(6070)),
+        service_id: id(6080),
+        port: "http".into(),
+        started_at: AT,
+        ended_at: None,
+        bytes_from_client: 0,
+        bytes_to_client: 0,
+        end_reason: None,
+        attempts: None,
+    };
+    let closed = ClientHistoryRow {
+        ended_at: Some(AT + 1),
+        bytes_from_client: 3,
+        bytes_to_client: 8,
+        end_reason: Some("completed".into()),
+        ..row.clone()
+    };
+    let second = ClientHistoryRow {
+        id: id(6061),
+        principal: ClientHistoryPrincipal::Account(world.accounts[&Who::Owner]),
+        ..row.clone()
+    };
+    let put = |world: &mut World, rows| {
+        device_command(
+            world,
+            Actor::Internal,
+            Mutation::RecordClientHistory { rows },
+            AT,
+        )
+    };
+    assert_eq!(
+        put(&mut world, vec![row.clone(), second.clone()]),
+        Applied::Empty
+    );
+    assert_eq!(put(&mut world, vec![closed.clone()]), Applied::Empty);
+    assert_eq!(put(&mut world, vec![row, closed.clone()]), Applied::Empty);
+    let query = |mine| QueryKind::ClientHistory {
+        project: PROJECT,
+        mine,
+        before: None,
+        limit: 10,
+    };
+    let View::ClientHistory(own) = read_as(&world.tx, member, query(true)).unwrap() else {
+        panic!("history page")
+    };
+    assert_eq!(own.items, vec![closed.clone()]);
+    assert!(read_as(&world.tx, member, query(false)).is_err());
+
+    let owner = world.actor(Who::Owner);
+    let View::ClientHistory(all) = read_as(&world.tx, owner, query(false)).unwrap() else {
+        panic!("history page")
+    };
+    assert_eq!(all.items, vec![second, closed]);
+    assert!(!all.history_truncated);
+}
+
+#[test]
+fn an_idle_projects_client_history_is_pruned_at_the_retention_limit() {
+    let mut world = world();
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    let id = Uuid::from_u128(6200);
+    let row = ClientHistoryRow {
+        id,
+        project: PROJECT,
+        principal: ClientHistoryPrincipal::ProjectKey(KEY),
+        device_id: None,
+        service_id: Uuid::from_u128(6201),
+        port: "sql".into(),
+        started_at: AT,
+        ended_at: Some(AT),
+        bytes_from_client: 1,
+        bytes_to_client: 2,
+        end_reason: Some("completed".into()),
+        attempts: None,
+    };
+    assert_eq!(
+        device_command(
+            &mut world,
+            Actor::Internal,
+            Mutation::RecordClientHistory { rows: vec![row] },
+            AT
+        ),
+        Applied::Empty,
+    );
+    let row_key = RecordKey::ClientHistoryRow(PROJECT, id);
+    assert!(matches!(
+        world.tx.get(&row_key),
+        Ok(Some(Record::ClientHistoryRow(_)))
+    ));
+    crate::apply::advance_fixture_clock(&mut world.tx, AT + CLIENT_HISTORY_DAYS).unwrap();
+    assert_eq!(world.tx.get(&row_key).unwrap(), None);
+    let Some(Record::ClientHistoryIndex(index)) = world
+        .tx
+        .get(&RecordKey::ClientHistoryIndex(PROJECT))
+        .unwrap()
+    else {
+        panic!("history retention marker")
+    };
+    assert!(index.positions.is_empty());
+    assert_eq!(
+        index.discarded_through,
+        Some(ClientHistoryPosition { at: AT, id })
+    );
+}
+
+#[test]
+fn the_client_history_limit_discards_from_the_largest_share() {
+    let mut world = world();
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    let principal = ClientHistoryPrincipal::Account(world.accounts[&Who::Member]);
+    let mut rows = (1..=CLIENT_HISTORY_CAP + 1)
+        .map(|id| ClientHistoryRow {
+            id: Uuid::from_u128(id as u128),
+            project: PROJECT,
+            principal,
+            device_id: Some(Uuid::from_u128(99)),
+            service_id: Uuid::from_u128(100),
+            port: "http".into(),
+            started_at: AT,
+            ended_at: Some(AT),
+            bytes_from_client: 0,
+            bytes_to_client: 0,
+            end_reason: Some("completed".into()),
+            attempts: None,
+        })
+        .collect::<Vec<_>>();
+    rows[0].principal = ClientHistoryPrincipal::Account(world.accounts[&Who::Owner]);
+    for batch in rows.chunks(CLIENT_HISTORY_BATCH) {
+        assert_eq!(
+            device_command(
+                &mut world,
+                Actor::Internal,
+                Mutation::RecordClientHistory {
+                    rows: batch.to_vec(),
+                },
+                AT
+            ),
+            Applied::Empty
+        );
+    }
+    let index = records::get(&world.tx, records::ClientHistoryIndexKey::new(PROJECT))
+        .unwrap()
+        .unwrap();
+    assert_eq!(index.positions.len(), CLIENT_HISTORY_CAP);
+    assert_eq!(index.discarded_through, None);
+    assert!(index.evicted.contains(&rows[1].position()));
+    assert_eq!(
+        index.positions[..2],
+        [rows[0].position(), rows[2].position()]
+    );
+    for (who, truncated) in [(Who::Member, true), (Who::Owner, false)] {
+        let query = QueryKind::ClientHistory {
+            project: PROJECT,
+            mine: true,
+            before: None,
+            limit: 1,
+        };
+        let View::ClientHistory(page) = read_as(&world.tx, world.actor(who), query).unwrap() else {
+            panic!("personal history");
+        };
+        assert_eq!(page.history_truncated, truncated);
+        if who == Who::Owner {
+            assert_eq!(page.items, vec![rows[0].clone()]);
+        }
+    }
+    assert!(index
+        .omitted_people
+        .contains_key(&world.accounts[&Who::Member]));
+
+    // A replay must not re-admit and evict this row again, which would
+    // refresh the personal omission marker as if new history was lost.
+    crate::apply::advance_fixture_clock(&mut world.tx, AT + 1).unwrap();
+    assert_eq!(
+        device_command(
+            &mut world,
+            Actor::Internal,
+            Mutation::RecordClientHistory {
+                rows: vec![rows[1].clone()]
+            },
+            AT + 1
+        ),
+        Applied::Empty
+    );
+    let after = records::get(&world.tx, records::ClientHistoryIndexKey::new(PROJECT))
+        .unwrap()
+        .unwrap();
+    assert_eq!(after, index);
+    assert_eq!(
+        records::get(
+            &world.tx,
+            records::ClientHistoryRowKey::new(PROJECT, rows[1].id)
+        )
+        .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn a_conflicting_attempt_does_not_discard_valid_history_in_the_same_batch() {
+    let mut world = world();
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    let attempt = ClientHistoryRow {
+        id: id(6062),
+        project: PROJECT,
+        principal: ClientHistoryPrincipal::Account(world.accounts[&Who::Member]),
+        device_id: None,
+        service_id: id(6080),
+        port: "http".into(),
+        started_at: 960,
+        ended_at: Some(961),
+        bytes_from_client: 0,
+        bytes_to_client: 0,
+        end_reason: Some("client_connection_refused".into()),
+        attempts: std::num::NonZeroU64::new(1),
+    };
+    let conflict = ClientHistoryRow {
+        attempts: std::num::NonZeroU64::new(2),
+        ..attempt.clone()
+    };
+    let valid = ClientHistoryRow {
+        id: id(6063),
+        ..attempt.clone()
+    };
+    let put = |world: &mut World, rows| {
+        device_command(
+            world,
+            Actor::Internal,
+            Mutation::RecordClientHistory { rows },
+            AT,
+        )
+    };
+    assert_eq!(put(&mut world, vec![attempt.clone()]), Applied::Empty);
+    assert_eq!(
+        put(&mut world, vec![conflict, valid.clone()]),
+        Applied::Empty
+    );
+    let load =
+        |id| records::get(&world.tx, records::ClientHistoryRowKey::new(PROJECT, id)).unwrap();
+    assert_eq!(load(attempt.id), Some(attempt));
+    assert_eq!(load(valid.id), Some(valid));
+}
+
+#[test]
+fn client_device_limit_asks_the_person_to_remove_a_device() {
+    let mut world = world();
+    let account = world.accounts[&Who::Member];
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    for number in 80..80 + MAX_CLIENT_DEVICES as u8 {
+        let session = world.sign_in(account, number);
+        assert_eq!(
+            device_command(
+                &mut world,
+                session,
+                bind_device(device_proof(number), true),
+                AT
+            ),
+            Applied::Empty
+        );
+    }
+    let session = world.sign_in(account, 120);
+    let bind = bind_device(device_proof(120), true);
+    assert_eq!(
+        device_command(&mut world, session, bind.clone(), AT),
+        Applied::Rejected(ErrorCode::ClientDeviceLimit)
+    );
+    assert_eq!(
+        device_command(
+            &mut world,
+            session,
+            Mutation::RemoveClientDevice {
+                account_id: None,
+                device_id: device_proof(80).id,
+            },
+            AT
+        ),
+        Applied::Empty
+    );
+    assert_eq!(
+        device_command(&mut world, session, bind, AT),
+        Applied::Empty
+    );
+}

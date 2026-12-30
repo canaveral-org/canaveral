@@ -210,6 +210,12 @@ pub enum RecordKey {
     OrganisationRevision(Uuid),
     Session(Verifier),
     SessionId(Uuid, Uuid),
+    ClientDevices(Uuid),
+    ClientDeviceBinding(Uuid, Uuid),
+    ClientHistoryIndex(ProjectScope),
+    ClientHistoryRow(ProjectScope, Uuid),
+    ClientHistoryMaintenance,
+    ClientHistoryPruneQueue(u64),
     /// The sign-ins of an account that a password change left valid.
     SessionCutoff(Uuid),
     BootstrapSetup,
@@ -527,6 +533,10 @@ pub enum Record {
         generation: u64,
     },
     SessionCutoff(SessionCutoff),
+    ClientDevices(Vec<crate::ClientDeviceRecord>),
+    ClientDeviceBinding(Uuid),
+    ClientHistoryIndex(crate::ClientHistoryIndex),
+    ClientHistoryRow(crate::ClientHistoryRow),
     Setup(SetupRecord),
     PendingSetup(Verifier),
     Receipt {
@@ -889,7 +899,7 @@ fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResu
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
             LeaseGeneration::Started { .. } | LeaseGeneration::Suspended { .. } => {
-                return Err(StoreError::Corrupt)
+                return Err(StoreError::Corrupt);
             }
         }
     }
@@ -1546,7 +1556,10 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
             // What other sessions of the account did today never keeps this one
             // from ending itself or them.
             principal: if let (
-                Mutation::SignOut | Mutation::ChangePassword { .. },
+                Mutation::SignOut
+                | Mutation::ChangePassword { .. }
+                | Mutation::BindClientDevice { .. }
+                | Mutation::RemoveClientDevice { .. },
                 Actor::Session(verifier),
             ) = (&command.mutation, command.actor)
             {
@@ -1775,6 +1788,12 @@ fn apply_command(
                     generation: *generation,
                 });
             }
+            (RecordKey::ClientHistoryIndex(project), Record::ClientHistoryIndex(index))
+                if !index.positions.is_empty()
+                    && !matches!(tx.get(&key)?, Some(Record::ClientHistoryIndex(old)) if !old.positions.is_empty() || !old.omitted_people.is_empty()) =>
+            {
+                prune_targets.push(PruneTarget::ClientHistory { project: *project });
+            }
             // Identity's setup credentials and sessions expire.
             (key, row) => prune_targets.extend(identity::prune_target(key, row)),
         }
@@ -1974,6 +1993,8 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         | QueryKind::ProjectCanvas(_)
         | QueryKind::LeaseKeyPrevious { .. }
         | QueryKind::Me
+        | QueryKind::ClientDevices
+        | QueryKind::ClientHistory { .. }
         | QueryKind::CheckSetup
         | QueryKind::Login { .. }
         | QueryKind::Session) => identity::read(reader, identity, query.actor, kind)?,
@@ -2287,6 +2308,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::ClientTarget { object, port } => View::ClientTarget(
             endpoint_projection::client_target(reader, identity, object, &port)?,
         ),
+        QueryKind::ClientDeviceTarget {
+            object,
+            port,
+            proof,
+        } => View::ClientDeviceTarget {
+            target: endpoint_projection::client_target(reader, identity, object, &port)?,
+            use_due: identity::client_devices::check(reader, query.actor, proof)?,
+        },
         QueryKind::VmTarget { object, door } => View::ClientTarget(endpoint_projection::vm_target(
             reader, identity, object, door,
         )?),
@@ -2861,7 +2890,7 @@ fn change_snapshot(reader: &impl Reader, scope: Scope, mut cursor: Cursor) -> De
                             records,
                             cursor,
                             more: true,
-                        })
+                        });
                     }
                     Ok(()) => {
                         if let Change::OwnerSetupCompleted { organisation } = record.change {

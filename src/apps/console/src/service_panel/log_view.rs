@@ -2,10 +2,10 @@
 
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
-    div, list, px, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
-    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment,
-    ListOffset, ListState, ParentElement, Render, Role, SharedString, StatefulInteractiveElement,
-    Styled, StyledText, TestSupportExt as _, UnderlineStyle, Window,
+    base::A11yDisabledExt as _, div, list, px, AnyElement, App, AppContext as _, Context, Entity,
+    EventEmitter, FollowMode, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, Role, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, TestSupportExt as _, UnderlineStyle, Window,
 };
 use jiff::tz::TimeZone;
 
@@ -351,11 +351,26 @@ impl LogView {
         cx.notify();
     }
 
+    /// Scrolls by about this much, so that a line starts at the top of the view.
+    fn step(&self, by: Pixels) {
+        if by > px(0.) && self.list.is_following_tail() {
+            return;
+        }
+        let from = self.list.logical_scroll_top();
+        self.list.scroll_by(by);
+        let to = self.list.logical_scroll_top();
+        if let Some(line) = self.list.bounds_for_item(to.item_ix) {
+            let view = self.list.viewport_bounds().size.height;
+            let rest = to_line_start(from, to, by, line.size.height, view);
+            self.list.scroll_by(rest);
+        }
+    }
+
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let page = (self.list.viewport_bounds().size.height - px(36.)).max(px(36.));
         match event.keystroke.key.as_str() {
-            "up" => self.list.scroll_by(-px(36.)),
-            "down" => self.list.scroll_by(px(36.)),
+            "up" => self.step(-px(36.)),
+            "down" => self.step(px(36.)),
             "pageup" => self.list.scroll_by(-page),
             "pagedown" => self.list.scroll_by(page),
             "home" => self.list.scroll_to(ListOffset::default()),
@@ -472,6 +487,14 @@ impl LogView {
                     StyledText::new(SharedString::from(line.text.as_ref())).with_highlights(marks);
                 row_element
                     .aria_label(label)
+                    .border_l_2()
+                    .border_color(if line.error {
+                        super::view::hsla(kit::palette(cx).danger)
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .pl(px(6.))
+                    .text_color(kit::colors(cx).ink)
                     .pr(px(14.))
                     .py(px(if self.compact { 2. } else { 4. }))
                     .child(
@@ -615,7 +638,7 @@ impl Render for LogView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .gap(px(if self.compact { 4. } else { 10. }))
+            .gap(px(if self.compact { 2. } else { 10. }))
             .text_size(kit::points(13.))
             .line_height(kit::points(if self.compact { 14. } else { 17. }));
         if !self.authorized(cx) {
@@ -763,7 +786,8 @@ impl Render for LogView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(kit::focus_frame(body, &self.focus, window, cx));
+            .child(kit::focus_frame(body, &self.focus, window, cx))
+            .a11y_disabled(false);
         let bar = div()
             .flex()
             .flex_wrap()
@@ -813,172 +837,94 @@ impl Render for LogView {
 }
 
 impl ServicePanel {
-    pub(super) fn logs_frame(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let (logs, _) = self.logs.as_ref().expect("showing logs");
-        let known = self.service.read(cx).known(cx);
-        let compact = kit::is_low(window, cx);
-        let status = known.as_ref().map(|(service, copies)| {
-            let (tone, text, _) =
-                crate::model::text::services::standing_with(service, copies.clone());
-            kit::status("log-health", tone, text, cx)
-                .wraps()
-                .text_size(kit::points(13.))
-        });
-        let name = known.as_ref().map_or_else(
-            || SharedString::from(crate::model::text::services::PANEL),
-            |(service, _)| service.spec.name.clone().into(),
-        );
-        let body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .px(px(16.))
-            .pb(px(8.))
-            .child(logs.clone());
-        let switch = |status| {
-            div()
-                .px(px(16.))
-                .pb(px(if compact { 4. } else { 8. }))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .child(self.log_switch(cx))
-                .children(status)
-        };
-        if self.beside.is_some() {
-            let head = if compact {
-                self.compact_log_head(name.clone(), status.map(IntoElement::into_any_element), cx)
-            } else {
-                self.head(
-                    known
-                        .as_ref()
-                        .map(|(service, copies)| (service, copies.as_slice())),
-                    false,
-                    cx,
-                )
-            };
-            return self
-                .beside_frame(name, cx)
-                .child(head)
-                .child(switch(None))
-                .child(body)
-                .into_any_element();
+    pub(super) fn start_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.logs.is_some() {
+            return;
         }
-        div()
-            .id("service-panel")
-            .test_support()
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .pt(px(4.))
-            .child(switch(status.map(IntoElement::into_any_element)))
-            .child(body)
-            .into_any_element()
+        let service = self.service.read(cx);
+        let Some(read) = service.shown(cx) else {
+            return;
+        };
+        let sources = Sources::new(&read.resource, service.nodes(cx));
+        let logs = cx.new(|cx| LogView::new(self.place, sources, self.beside.clone(), window, cx));
+        logs.update(cx, |logs, cx| {
+            logs.set_paused(self.change_unavailable.is_some(), cx)
+        });
+        let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
+            let service = this.service.read(cx).service().clone();
+            service.update(cx, |service, cx| service.reload(cx));
+        });
+        self.logs = Some((logs, observe));
+    }
+}
+
+/// How much further a step goes to end where a line starts: at the furthest
+/// start that it passed or, when it passed none, at the next one if that is
+/// near. In a low view with large text no line would be whole otherwise. A long
+/// line is read part by part. `line` is the height of the line at `to`.
+fn to_line_start(
+    from: ListOffset,
+    to: ListOffset,
+    by: Pixels,
+    line: Pixels,
+    view: Pixels,
+) -> Pixels {
+    let hidden = to.offset_in_item;
+    if hidden == px(0.) {
+        return hidden;
+    }
+    let up = by < px(0.);
+    let next = to.item_ix + 1;
+    let (passed, back, on) = if up {
+        let passed = next < from.item_ix || (next == from.item_ix && from.offset_in_item > px(0.));
+        (passed, line - hidden, -hidden)
+    } else {
+        (to.item_ix > from.item_ix, -hidden, line - hidden)
+    };
+    if passed {
+        back
+    } else if on.abs() < by.abs() && (by + on).abs() <= view {
+        on
+    } else {
+        px(0.)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a step ends in a list of lines that are all this high.
+    fn step(from: f32, by: f32, line: f32, view: f32) -> f32 {
+        let at = |place: f32| ListOffset {
+            item_ix: (place / line).floor() as usize,
+            offset_in_item: px(place.rem_euclid(line)),
+        };
+        let to = (from + by).max(0.);
+        to + f32::from(to_line_start(at(from), at(to), px(by), px(line), px(view)))
     }
 
-    fn compact_log_head(
-        &self,
-        name: SharedString,
-        status: Option<AnyElement>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        use super::model::text as panel_words;
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .px(px(16.))
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .id("name")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(name.clone())
-                            .truncate()
-                            .text_size(kit::points(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
-                    )
-                    .children(status),
-            )
-            .child(kit::icon_button_sized(
-                "own-screen",
-                kit::Icon::Maximize,
-                panel_words::OWN_SCREEN,
-                true,
-                &self.buttons[0],
-                true,
-                cx.listener(|this, _, window, cx| {
-                    let (org, project, id) = this.place;
-                    (this.navigate.clone())(
-                        crate::model::route::Route::Service(org, project, id),
-                        window,
-                        cx,
-                    );
-                }),
-            ))
-            .child(kit::icon_button_sized(
-                "close",
-                kit::Icon::Close,
-                panel_words::CLOSE,
-                true,
-                &self.buttons[1],
-                true,
-                cx.listener(|this, _, window, cx| this.close(window, cx)),
-            ))
-            .into_any_element()
+    #[test]
+    fn a_step_in_a_log_ends_where_a_line_starts() {
+        // Several short lines in a step: the furthest that it passes.
+        assert_eq!(step(100., -36., 20., 300.), 80.);
+        assert_eq!(step(100., 36., 20., 300.), 120.);
+        assert_eq!(step(110., -36., 20., 300.), 80.);
+        assert_eq!(step(100., -36., 18., 300.), 72.);
+        // Large text in a low view. The line that was cut off comes first.
+        assert_eq!(step(130.5, -36., 60., 109.5), 120.);
+        assert_eq!(step(120., -36., 60., 109.5), 60.);
+        assert_eq!(step(178.5, -36., 60., 61.5), 120.);
+        assert_eq!(step(60., 36., 60., 61.5), 120.);
+        assert_eq!(step(10., -36., 60., 61.5), 0.);
     }
 
-    pub(super) fn log_switch(&self, cx: &Context<Self>) -> impl IntoElement {
-        let panel = cx.weak_entity();
-        kit::views_sized(
-            "service-views",
-            words::VIEWS,
-            [words::OVERVIEW, words::LOGS],
-            usize::from(self.logs.is_some()),
-            kit::text_size::percent(cx) > 100,
-            move |index, window, cx| {
-                let _ = panel.update(cx, |this, cx| {
-                    match (*index, this.logs.is_some()) {
-                        (0, true) => this.logs = None,
-                        (1, false) => {
-                            let service = this.service.read(cx);
-                            let Some(read) = service.shown(cx) else {
-                                return;
-                            };
-                            let sources = Sources::new(&read.resource, service.nodes(cx));
-                            let logs = cx.new(|cx| {
-                                LogView::new(this.place, sources, this.beside.clone(), window, cx)
-                            });
-                            logs.update(cx, |logs, cx| {
-                                logs.set_paused(this.change_unavailable.is_some(), cx)
-                            });
-                            let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
-                                // The service read supplies the panel's usual missing-service state.
-                                let service = this.service.read(cx).service().clone();
-                                service.update(cx, |service, cx| service.reload(cx));
-                            });
-                            this.logs = Some((logs, observe));
-                        }
-                        _ => return,
-                    }
-                    cx.notify();
-                    window.refresh();
-                });
-            },
-        )
+    #[test]
+    fn a_step_never_skips_a_part_of_a_long_line() {
+        assert_eq!(step(500., -36., 400., 100.), 464.);
+        assert_eq!(step(500., 36., 400., 100.), 536.);
+        // Its start and its end are in reach again.
+        assert_eq!(step(450., -36., 400., 100.), 400.);
+        assert_eq!(step(740., 36., 400., 100.), 800.);
     }
 }

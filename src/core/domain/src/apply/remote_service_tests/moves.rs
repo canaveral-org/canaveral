@@ -142,14 +142,21 @@ impl Cluster {
 
     pub(super) fn step(&mut self, action: RemotePlacement) {
         let label = format!("{action:?}");
+        let attempted_move = match &action {
+            RemotePlacement::Move { object, next } => Some((*object, *next)),
+            _ => None,
+        };
         let applied = remote(&mut self.tx, CONTROL, action);
-        assert!(
-            !matches!(
-                applied,
-                Applied::Rejected(code) if code != ErrorCode::PermanentBusy
-            ),
-            "{label}: {applied:?}"
-        );
+        if let Applied::Rejected(code) = applied {
+            if let Some((object, next)) = attempted_move {
+                assert_ne!(
+                    self.next_move(object),
+                    Some(next),
+                    "the planner repeats a rejected move without a state change: {label}: {code:?}"
+                );
+            }
+            assert_eq!(code, ErrorCode::PermanentBusy, "{label}");
+        }
     }
 
     /// One controller pass over every service, as `PlacementReconciler`.
