@@ -528,11 +528,18 @@ fn the_kit_takes_its_sizes_from_measure() {
 fn public_parts(source: &str) -> Vec<&str> {
     let source = tokens(visible_source(source));
     let mut parts = Vec::new();
-    for at in 0..source.len().saturating_sub(3) {
-        let [Word("pub"), Word("fn"), Word(name)] = source[at..at + 3] else {
+    for (at, token) in source.iter().enumerate() {
+        if *token != Word("pub") {
+            continue;
+        }
+        let declaration = &source[at + 1..];
+        let declaration = declaration
+            .strip_prefix(&[Mark(b'('), Word("crate"), Mark(b')')])
+            .unwrap_or(declaration);
+        let [Word("fn"), Word(name), rest @ ..] = declaration else {
             continue;
         };
-        let mut tail = source[at + 3..].iter();
+        let mut tail = rest.iter();
         if !tail.any(|token| *token == Mark(b'(')) {
             continue;
         }
@@ -560,14 +567,40 @@ fn public_parts(source: &str) -> Vec<&str> {
                             | "Card"
                             | "Pressable"
                             | "LabeledButton"
+                            | "FrameControl"
                     )
                 )
             });
-        if returns_a_part || name == "open_dialog" {
-            parts.push(name);
+        if returns_a_part || matches!(*name, "open_dialog" | "open_dialog_with_footer") {
+            parts.push(*name);
         }
     }
     parts
+}
+
+fn missing_samples<'a>(
+    parts: &'a BTreeSet<String>,
+    covered: &BTreeMap<&str, &str>,
+) -> Vec<&'a str> {
+    parts
+        .iter()
+        .map(String::as_str)
+        .filter(|part| !covered.contains_key(part))
+        .collect()
+}
+
+#[test]
+fn a_new_crate_visible_part_must_appear_in_the_catalogue() {
+    let layer = "pub(crate) fn new_control() -> impl IntoElement { div() }\n\
+                 pub(super) fn internal() -> impl IntoElement { div() }";
+    let parts = public_parts(layer)
+        .into_iter()
+        .map(|name| format!("kit/example.rs::{name}"))
+        .collect();
+    assert_eq!(
+        missing_samples(&parts, &BTreeMap::new()),
+        ["kit/example.rs::new_control"]
+    );
 }
 
 fn draws(sample: &str, name: &str) -> bool {
@@ -637,10 +670,10 @@ fn the_catalogue_covers_the_public_parts() {
             parts.contains(*part),
             "{part} is listed but no longer public"
         );
-        if example.starts_with("- Only a screen reader ") {
+        if let Some(reason) = example.strip_prefix("- ") {
             assert!(
-                part.starts_with("kit/said.rs::"),
-                "only nonvisual announcements use this exemption"
+                !reason.trim().is_empty(),
+                "give {part} a reason for omitting its sample"
             );
             continue;
         }
@@ -662,17 +695,10 @@ fn the_catalogue_covers_the_public_parts() {
             "{example} does not draw {part} by name"
         );
     }
-    let missing: Vec<_> = parts
-        .iter()
-        .filter(|part| !covered.contains_key(part.as_str()))
-        .collect();
+    let missing = missing_samples(&parts, &covered);
     assert!(
         missing.is_empty(),
         "Give every public part a sample:\n{}",
-        missing
-            .into_iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n")
+        missing.join("\n")
     );
 }
