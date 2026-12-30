@@ -2421,7 +2421,7 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
         let other = random.next((index + 1) as u64) as usize;
         events.swap(index, other);
     }
-    if extended && seed % 5 == 0 {
+    if extended && seed.is_multiple_of(5) {
         let stop = random.next(events.len() as u64) as usize;
         events.insert(stop, Event::Stop);
         let start = stop + 1 + random.next((events.len() - stop) as u64) as usize;
@@ -2435,7 +2435,7 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
             events.insert(after_drain + 1, Event::FailCover);
         }
     }
-    let checked = extended && seed % 3 == 0;
+    let checked = extended && seed.is_multiple_of(3);
     let case = format!("seed {seed}, tight={tight}, checked={checked}, events={events:?}");
     let mut hosts = vec![HOST, SECOND, THIRD, FOUR, FIVE];
     let mut cluster = Cluster::new(&hosts, 2);
@@ -2472,10 +2472,18 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
             }
             Event::Lose => {
                 let lost = pick_host(&cluster, &hosts, &mut random);
+                let survivors = serving_permits_except(&cluster, lost);
                 let before = protected_copies(&cluster, None).len();
                 let after = protected_copies(&cluster, Some(lost)).len();
                 floor = floor.saturating_sub(before - after);
                 cluster.remove(lost);
+                let still_serving = serving_permits_except(&cluster, lost);
+                assert!(
+                    survivors
+                        .iter()
+                        .all(|permit| still_serving.contains(permit)),
+                    "{case}, losing {lost:?} interrupted a surviving copy at position {event}"
+                );
                 hosts.retain(|host| *host != lost);
                 if draining == Some(lost) {
                     draining = None;
@@ -2571,13 +2579,13 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
         "{case}: host still has a reservation"
     );
 
-    let persistently_failing = seed % 5 == 0
+    let persistently_failing = seed.is_multiple_of(5)
         && cluster
             .serving(service)
             .iter()
             .all(|(slot, _)| *slot < desired);
     let broken = random.next(2) == 0 && !persistently_failing;
-    let freeze_room = tight && !broken && (persistently_failing || seed % 2 == 0);
+    let freeze_room = tight && !broken && (persistently_failing || seed.is_multiple_of(2));
     let full_ending = freeze_room || (!broken && exact && !restored_room);
     if freeze_room {
         for &host in &hosts {
@@ -2594,7 +2602,7 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
         }
     }
     let last = rename(&mut cluster, "last-edit");
-    let mut recover_earlier = persistently_failing && seed % 2 == 0;
+    let mut recover_earlier = persistently_failing && seed.is_multiple_of(2);
     if persistently_failing {
         let failure = if extended {
             match seed % 4 {
@@ -2619,7 +2627,7 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
         cluster.launches.insert(confirmed, failure);
     }
     let launch = if broken {
-        if checked && seed % 2 == 0 {
+        if checked && seed.is_multiple_of(2) {
             Launch::Unhealthy
         } else if random.next(2) == 0 {
             Launch::Hang
@@ -2636,7 +2644,7 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
     // A long download can run on the extra copy and then on each home.
     let passes = if broken { 70 } else { 260 };
     let finishing = format!("{case}, finishing with {launch:?}");
-    let failure = if tight || seed % 2 == 0 {
+    let failure = if tight || seed.is_multiple_of(2) {
         OldCopyFailure::Exit
     } else {
         OldCopyFailure::RemoveHost
@@ -2745,6 +2753,16 @@ fn sample_pass(cluster: &mut Cluster, least: usize, when: &str) {
             cluster.moves()
         );
     }
+}
+
+fn serving_permits_except(cluster: &Cluster, except: NodeActor) -> Vec<(u16, Version)> {
+    let service = cluster.service();
+    cluster
+        .serving(service)
+        .into_iter()
+        .filter(|&(_, host)| host != except)
+        .map(|(slot, _)| (slot, cluster.view(service, slot).permit.unwrap().id))
+        .collect()
 }
 
 /// A drain cover and its home protect one copy. A change extra can protect
@@ -3014,6 +3032,41 @@ fn a_change_retries_its_extra_copy_after_forced_host_removal() {
     assert_eq!(cluster.reserved(extra.node), 0);
     assert_eq!(generations(&cluster, 2), [desired; 2]);
     assert_eq!(cluster.moves(), ServiceMoves::default());
+}
+
+#[test]
+fn surviving_copies_keep_their_permits_during_host_loss_with_a_broken_change() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let service = cluster.service();
+    let lost = cluster.serving(service)[0].1;
+    let survivors = serving_permits_except(&cluster, lost);
+    assert_eq!(survivors.len(), 2);
+    cluster.broken_from = copies(&cluster, 3)[0].0 + 1;
+    rename(&mut cluster, "broken-settings");
+    cluster.settle(3);
+
+    cluster.silent_hosts.insert(lost);
+    for pass in 0..50 {
+        // Outlast the lost copy's readiness before removing its host.
+        if pass == 40 {
+            assert!(cluster
+                .serving(service)
+                .iter()
+                .all(|&(_, host)| host != lost));
+            cluster.remove(lost);
+        }
+        cluster.tick(4);
+        for half in [Cluster::control as fn(&mut Cluster), Cluster::hosts] {
+            half(&mut cluster);
+            let serving = serving_permits_except(&cluster, lost);
+            assert!(
+                survivors.iter().all(|permit| serving.contains(permit)),
+                "pass {pass}: serving {serving:?}, needed {survivors:?}"
+            );
+        }
+    }
+    assert_eq!(cluster.reserved(lost), 0);
+    assert!(changing(&cluster).is_some());
 }
 
 /// The app never worked and its host drains. Somebody then corrects it.

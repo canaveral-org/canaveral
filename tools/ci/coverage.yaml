@@ -18083,6 +18083,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::mixed_rollout_events_recover_with_tight_and_spare_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_healthy_extra_copy_moves_while_a_later_change_is_stuck
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_retries_its_extra_copy_after_forced_host_removal
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::surviving_copies_keep_their_permits_during_host_loss_with_a_broken_change
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::an_extra_copy_of_a_change_waits_for_a_higher_priority_app
           - canaveral_store::tests::service_rollout_survives_snapshot_install
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_at_the_project_limit_still_empties_a_host
