@@ -729,6 +729,8 @@ async fn late_volume(cx: &mut TestAppContext, with_service: bool, unrelated_chan
     let name = shop.volumes[0]["spec"]["name"].as_str().unwrap().to_owned();
     let world = serve(&fixture, &shop);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    gpui_kit::VisualTestContext::from_window(window, cx)
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1058.), gpui_kit::px(690.)));
     select(cx, &fixture, window, &screen, volume);
     press(cx, window, &["l", "delete"]);
     if with_service {
@@ -738,6 +740,14 @@ async fn late_volume(cx: &mut TestAppContext, with_service: bool, unrelated_chan
     click(cx, window, "remove");
     type_name_to_remove(cx, window, &name);
     click(cx, window, "submit");
+    let draft = spoken(cx, window);
+    assert!(draft.contains("Waiting for you"), "{draft}");
+    let draft_bar = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("canvas-changes").bounds()
+        })
+        .unwrap();
     deploy_bar(cx, window);
     settle(cx);
     let first = if with_service {
@@ -751,6 +761,32 @@ async fn late_volume(cx: &mut TestAppContext, with_service: bool, unrelated_chan
         bar.contains(&format!("Waiting until the machine lets go of {name}.")),
         "{bar}"
     );
+    assert!(spoken(cx, window).contains("Waiting for machine"));
+    cx.update_window(window, |_, window, cx| {
+        use gpui_kit::px;
+
+        window.render_frame(cx);
+        let changes = window.find("canvas-changes").bounds();
+        let title = window.find("canvas-changes-title").bounds();
+        let pencil = window.find("canvas-change-icon").bounds();
+        let actions = window.find("canvas-actions").bounds();
+        let details = window.find("review").bounds();
+        assert!(
+            changes.size.width > draft_bar.size.width,
+            "{changes:?} did not grow from {draft_bar:?}"
+        );
+        assert!(
+            changes.right() <= actions.left() || changes.bottom() <= actions.top(),
+            "{changes:?} overlaps {actions:?}"
+        );
+        assert!(title.size.height <= px(40.5), "{title:?} exceeds two lines");
+        assert!(
+            (pencil.top() - title.top()).abs() <= px(4.),
+            "{pencil:?} does not align with {title:?}"
+        );
+        assert!((changes.center().y - details.center().y).abs() <= px(0.5));
+    })
+    .unwrap();
     {
         let mut world = world.lock().unwrap();
         let volume = &mut world.shop.volumes[0];
@@ -765,6 +801,7 @@ async fn late_volume(cx: &mut TestAppContext, with_service: bool, unrelated_chan
         assert_eq!(operations(&fixture), [first]);
         let bar = waiting_text(cx, window);
         assert!(bar.contains("Someone else changed this"), "{bar}");
+        assert!(spoken(cx, window).contains("Needs your choice"));
         assert!(!bar.contains("Waiting until the machine"), "{bar}");
     } else {
         assert_eq!(operations(&fixture), [first, "deleteVolume"]);

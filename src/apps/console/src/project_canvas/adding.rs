@@ -178,6 +178,23 @@ impl Adding {
         }
     }
 
+    pub(super) fn block_progress(
+        &self,
+    ) -> impl Iterator<Item = (Id, super::progress::BlockProgress)> + '_ {
+        use super::progress::BlockProgress;
+        self.planned
+            .iter()
+            .filter(|(_, planned)| planned.added)
+            .map(|(&id, planned)| {
+                let progress = match planned.stage {
+                    Stage::Draft => BlockProgress::Draft,
+                    Stage::Sending | Stage::Made { .. } => BlockProgress::Applying,
+                    Stage::Failed { .. } => BlockProgress::Failed,
+                };
+                (id, progress)
+            })
+    }
+
     pub fn failures(&self) -> impl Iterator<Item = &str> {
         let planned = self.planned.values();
         planned.filter_map(|planned| match &planned.stage {

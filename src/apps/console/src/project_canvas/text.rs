@@ -167,7 +167,6 @@ pub const DATABASE_REMOVAL: &str = "The database and its data will be removed.";
 pub const SERVICE_REMOVAL: &str = "The service and its copies will be removed.";
 pub const ADDRESS_REMOVAL: &str = "The public address will stop serving traffic.";
 pub const VM_REMOVAL: &str = "The virtual machine and its copies will be removed.";
-pub const DRAFT_REMOVAL: &str = "Will be removed.";
 pub const INTERNET_ALLOWED: &str = "Allow internet access";
 pub const INTERNET_BLOCKED: &str = "Block internet access";
 pub const SERVICE_STOPPED: &str = "Keep the service stopped";
@@ -252,7 +251,6 @@ pub fn removal_effect(thing: Thing) -> &'static str {
 pub const CHOOSE_ADDRESS_PORT: &str = "Choose where this address sends traffic";
 pub const ADDRESS_WAITS: &str = "The address keeps its current destination until you deploy.";
 pub const SERVICE_HAS_NO_PORT: &str = "This service has no port that the address can use.";
-pub const ADDRESS_CHANGE: &str = "Destination will change.";
 pub const CREATE_SERVICES_FIRST: &str =
     "Deploy the two services before setting how they find each other.";
 pub const USE_SERVICE_ADDRESS: &str = "Use this service’s address";
@@ -476,14 +474,6 @@ pub fn volume_used(share: f32) -> String {
 pub const SPACE_USED: &str = "Space used";
 pub const SPACE_UNKNOWN: &str = "Unknown";
 pub const DRAFT_NEW: &str = "New";
-
-pub fn draft_changes(changes: usize) -> String {
-    if changes == 1 {
-        "1 change. Restarts".into()
-    } else {
-        format!("{changes} changes. Restarts")
-    }
-}
 
 pub fn more_addresses(more: usize) -> String {
     format!("and {more} more")

@@ -488,7 +488,9 @@ impl CanvasView {
         if self.start_inset.is_some() {
             let free = self.free_area(viewport, None);
             let mut camera = self.camera.fitting(area, free);
-            if self.framing == Framing::First {
+            let roomy = viewport.x >= kit::measure::CANVAS_ROOMY_WIDTH
+                && viewport.y >= kit::measure::CANVAS_ROOMY_HEIGHT;
+            if self.framing == Framing::First && !roomy {
                 camera.zoom = camera.zoom.max(Self::FIRST_ZOOM);
                 self.align_first(area, &mut camera, free);
                 if let Some(map) = self.corner_map(camera) {

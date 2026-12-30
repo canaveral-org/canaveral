@@ -404,12 +404,17 @@ impl Parts {
                         "Apply 2 changes",
                         true,
                     ))))
+                    .children(kit::canvas_controls::over_panel(Some(make_bar(
+                        "Waiting until the machine lets go of web-data.",
+                        false,
+                    ))))
                     .child(
                         gpui_kit::div()
                             .h(px(224.))
                             .child(kit::canvas_controls::viewport(
-                                kit::column("canvas-sample", Gap::Small)
-                                    .child(kit::card_title("Project canvas"))
+                                gpui_kit::div()
+                                    .relative()
+                                    .size_full()
                                     .child(kit::canvas_controls::focus_outline(cx)),
                                 kit::canvas_controls::Actions {
                                     views: "Show as",
@@ -422,7 +427,7 @@ impl Parts {
                                     show_list: noop.clone(),
                                     add: noop.clone(),
                                 },
-                                Some(make_bar("Waiting to confirm web.", false)),
+                                None,
                                 vec![vec![kit::canvas_controls::Tool {
                                     id: "sample-fit",
                                     name: "Show all",

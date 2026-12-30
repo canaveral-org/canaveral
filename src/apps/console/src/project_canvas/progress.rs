@@ -166,6 +166,37 @@ pub(super) fn own_removal(place: (Id, Id), thing: Thing, cx: &App) -> bool {
     matches!(own_write(place, thing, cx), Some(ChangeReceipt::Removed))
 }
 
+/// One short status on a block. When several drafts concern the same block,
+/// a choice takes precedence over a wait, an active request, and a refusal.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum BlockProgress {
+    Draft,
+    Failed,
+    Applying,
+    Machine,
+    Choice,
+}
+
+impl BlockProgress {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Draft => "Waiting for you",
+            Self::Failed => "Could not be applied",
+            Self::Applying => "Being applied",
+            Self::Machine => "Waiting for machine",
+            Self::Choice => "Needs your choice",
+        }
+    }
+
+    pub fn reading(confirmed: Confirmation) -> Self {
+        if confirmed.expired {
+            Self::Failed
+        } else {
+            Self::Applying
+        }
+    }
+}
+
 pub(super) const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// The write operations authorized by a single press, consumed as they start.

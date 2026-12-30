@@ -6,15 +6,11 @@ access/screens/project.rs	2
 access/screens/project_logs.rs	1
 access/screens/secret_dialog.rs	1
 access/screens/start.rs	5
-canvas/arrange.rs	1
-canvas/geometry.rs	36
-canvas/map.rs	8
-canvas/menu.rs	3
+canvas/geometry.rs	4
+canvas/menu.rs	2
 canvas/outline.rs	8
 canvas/picture.rs	4
 canvas/provider.rs	1
-canvas/routing.rs	6
-canvas/scene.rs	6
 canvas/search.rs	30
 canvas/view.rs	47
 cluster/screens/installation.rs	3
@@ -43,7 +39,7 @@ service_panel/deployments.rs	28
 service_panel/log_view.rs	28
 service_panel/secrets.rs	16
 service_panel/variables.rs	19
-service_panel/view.rs	226
+service_panel/view.rs	224
 service_panel/volumes.rs	3
 shell.rs	10
 storage/screens/databases.rs	6

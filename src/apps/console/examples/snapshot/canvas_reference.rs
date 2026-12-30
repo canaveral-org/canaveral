@@ -83,7 +83,7 @@ pub(super) fn graph(web: BlockId) -> Canvas {
     ];
     let mut planned = block("api", "api.example.com", ("Healthy", Tone::Active), None);
     planned.decorate().change = Some(BlockChange {
-        label: "2 changes. Restarts".into(),
+        label: "Waiting for you".into(),
         icon: "icons/pencil.svg",
     });
     let mut registry = Registry::default();

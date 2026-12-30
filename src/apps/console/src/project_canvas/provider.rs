@@ -110,6 +110,7 @@ fn kind(thing: Thing) -> &'static str {
 struct Known {
     map: RefCell<Map>,
     drawing: RefCell<BTreeMap<Thing, BlockVisual>>,
+    progress: RefCell<BTreeMap<Thing, super::progress::BlockProgress>>,
     things: RefCell<BTreeMap<BlockId, Thing>>,
     parents: RefCell<BTreeMap<BlockId, BlockId>>,
     /// The connection to Canaveral is lost, so what shows may be old.
@@ -139,11 +140,24 @@ impl Provider for Things {
         let things = self.0.things.borrow();
         let map = self.0.map.borrow();
         let drawing = self.0.drawing.borrow();
-        things
-            .get(&block)
-            .and_then(|thing| drawing.get(thing).or_else(|| map.blocks.get(thing)))
+        let Some(thing) = things.get(&block) else {
+            return BlockVisual::default();
+        };
+        let mut visual = drawing
+            .get(thing)
+            .or_else(|| map.blocks.get(thing))
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(progress) = self.0.progress.borrow().get(thing) {
+            let icon = visual
+                .change()
+                .map_or("icons/pencil.svg", |change| change.icon);
+            visual.decorate().change = Some(crate::canvas::BlockChange {
+                label: progress.label().into(),
+                icon,
+            });
+        }
+        visual
     }
 
     fn parent(&self, block: BlockId) -> Option<BlockId> {
@@ -416,6 +430,18 @@ impl ProjectBlocks {
 
     pub(super) fn is_part(&self, block: BlockId) -> bool {
         self.known.parents.borrow().contains_key(&block)
+    }
+
+    pub(super) fn set_progress(
+        &self,
+        progress: BTreeMap<Thing, super::progress::BlockProgress>,
+    ) -> bool {
+        let mut before = self.known.progress.borrow_mut();
+        if *before == progress {
+            return false;
+        }
+        *before = progress;
+        true
     }
 
     /// Whether what shows may be old. Refresh the view after a change.

@@ -30,6 +30,8 @@ pub const SIDEBAR: Rems = scaled(208.);
 pub const PANEL: Rems = scaled(520.);
 pub const CANVAS_BLOCK: f32 = 208.;
 pub const CANVAS_GRID: f32 = 16.;
+pub const CANVAS_ROOMY_WIDTH: f32 = 1600.;
+pub const CANVAS_ROOMY_HEIGHT: f32 = 900.;
 pub const CANVAS_START: f32 = 4. * CANVAS_GRID;
 pub const CANVAS_HEAD: f32 = 56.;
 pub const CANVAS_STATE: f32 = 56.;
@@ -128,6 +130,14 @@ pub(super) const OUTLINE_HEIGHT: Rems = scaled(88.);
 pub(super) const OUTLINE_WIDTH: Rems = scaled(232.);
 
 pub(super) const CANVAS_CHANGE_BAR: Rems = scaled(320.);
+pub(super) const CANVAS_ACTION_LABEL_MIN: f32 = 200.;
+pub(super) const CANVAS_ACTION_LABEL_WITH_BAR_MIN: f32 = 720.;
+pub(super) const CANVAS_ACTION_BESIDE_BAR_MIN: f32 = 560.;
+pub(super) const CANVAS_ACTION_ICON_SPACE: Rems = scaled(136.);
+pub(super) const CANVAS_ACTION_LABEL_SPACE: Rems = scaled(192.);
+pub(super) const CANVAS_CHANGE_LINE: Rems = scaled(20.);
+pub(super) const CANVAS_CHANGE_LINES: usize = 2;
+pub(super) const CANVAS_CHANGE_ICON_INSET: Rems = scaled(2.);
 pub(super) const CANVAS_TOOL_COMPACT: Rems = scaled(22.);
 pub(super) const CANVAS_CHANGE_BUTTON: Rems = scaled(28.);
 pub(super) fn canvas_change_inset(text_scale: f32) -> Pixels {

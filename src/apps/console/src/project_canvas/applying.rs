@@ -22,7 +22,7 @@ use super::{
     details,
     links::{Bindings, State as BindingState},
     map::{Line, Map, Thing},
-    progress::{Attempt, Confirmation, Observation, Receipt, WAIT_LIMIT},
+    progress::{Attempt, BlockProgress, Confirmation, Observation, Receipt, WAIT_LIMIT},
     provider::{self, ProjectBlocks},
     removals::{Draft as RemovalDraft, Removal, State as RemovalState},
     screen::ProjectCanvas,
@@ -473,126 +473,66 @@ impl ProjectCanvas {
             || self.adding.added().next().is_some()
     }
 
-    pub(super) fn mark_waiting(&self, map: &mut Map) {
-        for id in self.waiting.changes.services() {
-            let waiting = self
-                .waiting
-                .changes
-                .of(id)
-                .into_iter()
-                .filter(|(volume, change)| {
-                    if self.waiting.changes.conflict((id, *volume)).is_some() {
-                        return true;
-                    }
-                    let attached = map.lines.contains(&provider::line((id, *volume)));
-                    attached != matches!(change, Change::Attach(_))
-                })
-                .count();
-            if waiting == 0 {
-                continue;
-            }
-            let Some(block) = map.blocks.get_mut(&Thing::Service(id)) else {
-                continue;
-            };
-            if self.waiting.sent.contains_key(&id) || self.waiting.landed.contains_key(&id) {
-                block.state = Some(crate::canvas::BlockState {
-                    tone: crate::canvas::Tone::Busy,
-                    text: words::APPLYING.into(),
-                });
-            } else {
-                block.decorate().change = Some(crate::canvas::BlockChange {
-                    label: if self
-                        .waiting
-                        .changes
-                        .lines(id)
-                        .into_iter()
-                        .any(|line| self.waiting.changes.conflict(line).is_some())
-                    {
-                        words::DRAFT_CONFLICT.into()
-                    } else {
-                        words::draft_changes(waiting)
-                    },
-                    icon: "icons/pencil.svg",
-                });
-            }
+    pub(super) fn block_progress(&self) -> BTreeMap<Thing, BlockProgress> {
+        use BlockProgress::{Applying, Choice, Draft, Failed, Machine};
+
+        let mut blocks = BTreeMap::new();
+        let mut mark = |thing: Thing, progress: BlockProgress| {
+            blocks
+                .entry(thing)
+                .and_modify(|previous| *previous = progress.max(*previous))
+                .or_insert(progress);
+        };
+        for (service, progress) in self
+            .waiting
+            .changes
+            .block_progress()
+            .chain(self.adding.block_progress())
+        {
+            mark(Thing::Service(service), progress);
         }
         for draft in self.waiting.bindings.drafts.values() {
-            let Some(block) = map.blocks.get_mut(&Thing::Database(draft.binding.database)) else {
-                continue;
+            let progress = match draft.state {
+                BindingState::Waiting => Draft,
+                BindingState::Sent(..) => Applying,
+                BindingState::Reading(read) => BlockProgress::reading(read),
+                BindingState::Failed(_) => Failed,
+                BindingState::Conflict(_) => Choice,
             };
-            if draft.busy() {
-                block.state = Some(crate::canvas::BlockState {
-                    tone: crate::canvas::Tone::Busy,
-                    text: words::APPLYING.into(),
-                });
-            } else {
-                let label = if matches!(draft.state, BindingState::Conflict(_)) {
-                    words::DRAFT_CONFLICT.into()
-                } else {
-                    words::draft_changes(1)
-                };
-                block.decorate().change = Some(crate::canvas::BlockChange {
-                    label,
-                    icon: "icons/pencil.svg",
-                });
-            }
+            mark(Thing::Database(draft.binding.database), progress);
         }
         for draft in self.waiting.service_edits.values() {
-            let Some(block) = map.blocks.get_mut(&Thing::Service(draft.edit.place.2)) else {
-                continue;
+            let progress = match draft.state {
+                EditState::Draft if draft.edit.incomplete() => Choice,
+                EditState::Draft => Draft,
+                EditState::Sent => Applying,
+                EditState::Reading(read) => BlockProgress::reading(read),
+                EditState::Failed(_) => Failed,
+                EditState::Conflict => Choice,
             };
-            if draft.busy() {
-                if self
-                    .known_things()
-                    .and_then(|things| things.specs.get(&draft.edit.place.2))
-                    .is_some_and(|spec| draft.edit.same(spec))
-                {
-                    continue;
-                }
-                block.state = Some(crate::canvas::BlockState {
-                    tone: crate::canvas::Tone::Busy,
-                    text: words::APPLYING.into(),
-                });
-            } else {
-                let label = if matches!(draft.state, EditState::Conflict) {
-                    words::DRAFT_CONFLICT
-                } else if draft.edit.describes_variables() {
-                    words::DRAFT_VARIABLES
-                } else {
-                    words::DRAFT_SETTINGS
-                };
-                block.decorate().change = Some(crate::canvas::BlockChange {
-                    label: label.into(),
-                    icon: "icons/pencil.svg",
-                });
-            }
+            mark(Thing::Service(draft.edit.place.2), progress);
         }
         for (&address, draft) in &self.waiting.addresses {
-            let thing = Thing::Route(address);
-            let Some(block) = map.blocks.get_mut(&thing) else {
-                continue;
+            let progress = match draft.state {
+                AddressState::Draft => Draft,
+                AddressState::Sent(..) => Applying,
+                AddressState::Reading(read) => BlockProgress::reading(read),
+                AddressState::Failed(_) => Failed,
+                AddressState::Conflict(_) => Choice,
             };
-            block.decorate().change = Some(crate::canvas::BlockChange {
-                label: if matches!(draft.state, AddressState::Conflict(_)) {
-                    words::DRAFT_CONFLICT.into()
-                } else {
-                    words::ADDRESS_CHANGE.into()
-                },
-                icon: "icons/pencil.svg",
-            });
+            mark(Thing::Route(address), progress);
         }
         for (&thing, draft) in &self.waiting.removals {
-            if let Some(block) = map.blocks.get_mut(&thing) {
-                block.decorate().change = Some(crate::canvas::BlockChange {
-                    label: if matches!(draft.state, RemovalState::Conflict) {
-                        words::DRAFT_CONFLICT.into()
-                    } else {
-                        words::DRAFT_REMOVAL.into()
-                    },
-                    icon: "icons/pencil.svg",
-                });
-            }
+            let progress = match draft.state {
+                RemovalState::Draft => Draft,
+                RemovalState::Sent(_) | RemovalState::Reading => Applying,
+                RemovalState::Held => Machine,
+                RemovalState::Failed(_) => Failed,
+                RemovalState::Conflict => Choice,
+            };
+            mark(thing, progress);
         }
+        blocks
     }
 
     /// Takes every change back that is not on its way.

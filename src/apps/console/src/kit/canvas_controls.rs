@@ -170,8 +170,13 @@ pub fn viewport(
         .gap(measure::SM)
         .children(groups);
     let room = actions_room(window, beside_panel, cx);
-    let icons = room < if changes.is_some() { 720. } else { 200. };
-    let below = changes.is_some() && room < 560.;
+    let icons = room
+        < if changes.is_some() {
+            measure::CANVAS_ACTION_LABEL_WITH_BAR_MIN
+        } else {
+            measure::CANVAS_ACTION_LABEL_MIN
+        };
+    let below = changes.is_some() && room < measure::CANVAS_ACTION_BESIDE_BAR_MIN;
     let beside = changes.is_some() && !below;
     let actions = div()
         .id("canvas-actions")
@@ -182,7 +187,21 @@ pub fn viewport(
         })
         .when(!beside, |actions| actions.mr(measure::LG))
         .child(actions.render(icons, cx));
-    let changes = changes.map(|changes| div().w_full().flex().justify_center().child(changes));
+    let reserved = if !beside {
+        measure::LG
+    } else if icons {
+        measure::CANVAS_ACTION_ICON_SPACE
+    } else {
+        measure::CANVAS_ACTION_LABEL_SPACE
+    };
+    let changes = changes.map(|changes| {
+        div()
+            .w_full()
+            .px(reserved)
+            .flex()
+            .justify_center()
+            .child(changes)
+    });
     let top = div()
         .absolute()
         .top(measure::LG)
@@ -211,7 +230,7 @@ pub fn viewport(
 pub fn changes(
     title: SharedString,
     (details, review, deploy): (&'static str, &'static str, &'static str),
-    (ready, wrap_title): (bool, bool),
+    (ready, grow): (bool, bool),
     on_details: OnSelect,
     on_deploy: OnSelect,
     cx: &App,
@@ -223,22 +242,23 @@ pub fn changes(
         .role(Role::Group)
         .aria_label(title.clone())
         .shadow_md()
-        .w(measure::CANVAS_CHANGE_BAR)
+        .when(!grow, |bar| bar.w(measure::CANVAS_CHANGE_BAR))
         .max_w_full()
         .min_h(measure::CONTROL_LARGE)
-        .when(wrap_title, |bar| bar.py(measure::XS))
+        .py(measure::XS)
         .pl(measure::canvas_change_inset(super::text_size::scale(cx)))
         .pr(measure::DENSE_INSET)
         .gap(measure::SM)
         .flex()
-        .flex_wrap()
+        .when(super::text_size::percent(cx) > 100, |bar| bar.flex_wrap())
         .items_center()
         .child(
             div()
                 .flex()
-                .flex_1()
+                .flex_shrink_1()
+                .when(!grow, |title| title.flex_1())
                 .min_w_0()
-                .items_center()
+                .items_start()
                 .gap(measure::XS)
                 .text_size(measure::BODY)
                 .font_semibold()
@@ -248,6 +268,7 @@ pub fn changes(
                         .id("canvas-change-icon")
                         .test_support()
                         .size(measure::ICON)
+                        .mt(measure::CANVAS_CHANGE_ICON_INSET)
                         .flex_none()
                         .text_color(hsla(palette(cx).change)),
                 )
@@ -255,10 +276,13 @@ pub fn changes(
                     div()
                         .id("canvas-changes-title")
                         .test_support()
-                        .when(wrap_title, |title| {
-                            title.min_w_0().flex_1().whitespace_normal()
+                        .min_w_0()
+                        .flex_shrink_1()
+                        .line_height(measure::CANVAS_CHANGE_LINE)
+                        .whitespace_normal()
+                        .when(super::text_size::percent(cx) == 100, |title| {
+                            title.line_clamp(measure::CANVAS_CHANGE_LINES)
                         })
-                        .when(!wrap_title, |title| title.truncate())
                         .child(title),
                 ),
         )

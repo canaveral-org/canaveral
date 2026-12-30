@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{Id, ServiceResource};
 
+use super::progress::BlockProgress;
 use crate::model::volume_use::PER_CONTAINER;
 
 /// Where a service finds a volume: the container by its name, because others
@@ -146,6 +147,18 @@ impl Changes {
         let all = self.0.iter();
         all.map(|(line, (change, _))| (*line, change.clone()))
             .collect()
+    }
+
+    pub(super) fn block_progress(&self) -> impl Iterator<Item = (Id, BlockProgress)> + '_ {
+        self.0.iter().map(|(&(service, _), (_, stage))| {
+            let progress = match stage {
+                Stage::Draft => BlockProgress::Draft,
+                Stage::Sending => BlockProgress::Applying,
+                Stage::Failed(_) => BlockProgress::Failed,
+                Stage::Conflict(_) => BlockProgress::Choice,
+            };
+            (service, progress)
+        })
     }
 
     /// The lines of this service that change.

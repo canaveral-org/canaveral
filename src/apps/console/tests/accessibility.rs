@@ -1344,6 +1344,12 @@ async fn the_service_panel_keeps_keyboard_focus_when_waiting_changes_come_and_go
                 };
                 window.dispatch_event(event.to_platform_input(), cx);
                 window.render_frame(cx);
+                window.click("review", cx);
+            })
+            .unwrap();
+            settle(cx);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
                 window.click("take-back", cx);
                 window.focus(&handle, cx);
             })

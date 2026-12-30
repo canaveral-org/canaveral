@@ -899,7 +899,6 @@ impl ProjectCanvas {
             map.planned.insert(Thing::Service(id));
         }
         map.mark_new(self.places.saved());
-        self.mark_waiting(&mut map);
         map
     }
 
@@ -1011,6 +1010,7 @@ impl ProjectCanvas {
                 self.select(Thing::Service(id), cx);
             }
         }
+        let progress = self.block_progress();
         let drawn = self.drawn.as_mut().expect("an empty canvas shows any map");
         drawn
             .blocks
@@ -1019,6 +1019,9 @@ impl ProjectCanvas {
         if drawn.appearance.replace(shown) != Some(shown) {
             let view = &drawn.view;
             view.update(cx, |view, cx| view.set_appearance(shown, cx));
+        }
+        if drawn.blocks.set_progress(progress) {
+            drawn.view.update(cx, |view, cx| view.refresh(cx));
         }
         drawn.view.clone()
     }
@@ -1408,16 +1411,28 @@ impl ProjectCanvas {
                         Some((id, _)) => format!("open-{id}"),
                         None => format!("row-{thing:?}"),
                     };
+                    let state = block.state.iter().map(|state| state.text.as_str());
+                    let spoken = state
+                        .chain(std::iter::once(detail.as_str()))
+                        .filter(|text| !text.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(". ");
+                    let spoken = format!("{}. {spoken}", block.label);
                     let description = kit::Description {
                         identity: kit::Identity::Symbol(details::symbol(*thing)),
                         name: block.label.clone(),
                         detail,
                         state: status,
                     };
-                    let row = kit::Item::described(row_id, description);
+                    let row = kit::Item::described(row_id, description).named(spoken);
                     if let Some((_, to)) = open {
                         let navigate = self.navigate.clone();
-                        row.open(Rc::new(move |window, cx| navigate(to, window, cx)))
+                        let label = if matches!(to, Route::Databases | Route::Database(..)) {
+                            format!("Open {} in Storage", block.label)
+                        } else {
+                            words::open(&block.label)
+                        };
+                        row.open_as(label, Rc::new(move |window, cx| navigate(to, window, cx)))
                     } else {
                         row
                     }

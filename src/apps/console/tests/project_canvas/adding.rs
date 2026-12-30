@@ -165,6 +165,74 @@ async fn a_hundred_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
     canvas_grid(cx, 100).await;
 }
 
+#[gpui_kit::test]
+async fn a_large_canvas_opens_centred_at_the_largest_text_size(cx: &mut TestAppContext) {
+    use canaveral_console::{
+        canvas::{DisplayNode, Zoom},
+        kit,
+    };
+    use gpui_kit::{point, px, size, Bounds, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(5);
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(2560.), px(1440.)));
+    settle(cx);
+    shop.answer(&fixture);
+    fixture.answer_projects();
+    fixture
+        .api
+        .reply("getProject", FakeResponse::new(200, project()));
+    fixture.api.reply("listProjectMembers", admin());
+    visit(cx, window, &shell, canvas_route());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let canvas = window.find("canvas").bounds();
+        let screen = shell
+            .read(cx)
+            .screens()
+            .project_canvas(parsed(LAB), parsed(PROJECT))
+            .unwrap()
+            .clone();
+        let view = screen.read(cx).view().unwrap();
+        let view = view.read(cx);
+        let cards = view
+            .canvas()
+            .display_nodes(Zoom::Normal)
+            .filter_map(|node| match node {
+                DisplayNode::Block { id, .. } => view.block_bounds(id),
+                _ => None,
+            });
+        let overview = cards
+            .reduce(|area, card| {
+                Bounds::from_corners(
+                    point(area.left().min(card.left()), area.top().min(card.top())),
+                    point(
+                        area.right().max(card.right()),
+                        area.bottom().max(card.bottom()),
+                    ),
+                )
+            })
+            .unwrap();
+        let offset = overview.center() - canvas.center();
+        assert!(
+            offset.x.abs() < px(144.) && offset.y.abs() < px(144.),
+            "{overview:?} is not centred in {canvas:?}"
+        );
+        assert_eq!(
+            view.block_bounds(canaveral_console::canvas::BlockId(0))
+                .unwrap()
+                .size
+                .width,
+            px(416.)
+        );
+    })
+    .unwrap();
+}
+
 async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
     use canaveral_console::kit;
 

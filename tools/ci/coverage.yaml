@@ -21206,6 +21206,7 @@ coverage:
           - project_canvas::an_empty_project_says_so
           - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
           - project_canvas::adding::canvas_blocks_controls_and_changes_share_the_window_grid
+          - project_canvas::adding::a_large_canvas_opens_centred_at_the_largest_text_size
           - project_canvas::adding::the_canvas_fills_a_short_window_at_the_largest_text_size
           - project_canvas::adding::another_service_does_not_move_a_held_block
           - project_canvas::adding::a_growing_block_does_not_move_the_block_held_below_it
