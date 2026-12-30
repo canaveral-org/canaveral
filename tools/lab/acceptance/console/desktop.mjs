@@ -10,6 +10,8 @@ import { command, ConsoleError, NotRun, tabTo, TrialError, typeVerified, until }
 export { command, ConsoleError, NotRun, TrialError, until };
 
 const displayName = ':77';
+const westonWidth = 1280;
+const westonHeight = 800;
 const ACC = 'org.a11y.atspi.Accessible';
 const REGISTRY = 'org.a11y.atspi.Registry';
 const ROOT = '/org/a11y/atspi/accessible/root';
@@ -90,7 +92,7 @@ export class Desktop {
       command('setxkbmap', ['-layout', 'us'], { env: this.xenv });
       const config = join(this.work, 'weston.ini');
       fs.writeFileSync(config, '[keyboard]\nkeymap_layout=us\nrepeat-rate=0\n');
-      this.start('weston', ['--backend=x11', '--renderer=pixman', '--width=1280', '--height=800',
+      this.start('weston', ['--backend=x11', '--renderer=pixman', `--width=${westonWidth}`, `--height=${westonHeight}`,
         '--socket=wl-trial', `--config=${config}`], this.xenv);
       await until('Weston did not create its Wayland socket',
         () => fs.existsSync(join(this.env.XDG_RUNTIME_DIR, 'wl-trial')), { ErrorType: TrialError });
@@ -143,9 +145,15 @@ export class Desktop {
       return null;
     }, { seconds: 30 });
     if (this.display === 'wayland') {
-      // There is no X11 window manager here. Moving inside Weston's output
-      // gives its nested seat keyboard focus even when the X window has no title.
-      this.xdo('mousemove', '1260', '760');
+      // The window can have no title. This isolated X server has one child
+      // of the size requested for Weston's output.
+      const output = new RegExp(`^\\s*(0x[\\da-f]+).*\\s${westonWidth}x${westonHeight}[+-]\\d+[+-]\\d+\\b`, 'im');
+      const window = await until('Weston did not map its nested output', () => {
+        const windows = command('xwininfo', ['-root', '-children'], { env: this.xenv });
+        return output.exec(windows)?.[1];
+      }, { seconds: 5, ErrorType: TrialError });
+      this.xdo('mousemove', '--window', window, String(westonWidth - 20), String(westonHeight - 40));
+      this.xdo('windowfocus', '--sync', window);
     } else {
       this.xdo('search', '--onlyvisible', '--name', 'Canaveral Console', 'windowactivate', '--sync');
     }
@@ -189,7 +197,8 @@ export class Desktop {
   }
 
   async key(...keys) {
-    this.xdo('key', '--clearmodifiers', ...keys);
+    const pace = this.display === 'wayland' ? ['--delay', '35'] : [];
+    this.xdo('key', '--clearmodifiers', ...pace, ...keys);
   }
 
   async focus(name, role = interaction) {
