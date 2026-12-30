@@ -7446,7 +7446,7 @@ coverage:
           - canaverald-bin::host_runtime::linux::tests::the_disk_for_images_has_a_journal
           - canaverald-bin::host_runtime::linux::tests::another_release_puts_its_runc_at_the_same_path
           - canaverald-bin::host_runtime::linux::tests::only_mounts_of_this_runtime_are_released
-          - canaverald-bin::host_runtime::linux::tests::a_replaced_setup_keeps_its_address_range
+          - canaverald-bin::host_runtime::linux::tests::a_replaced_setup_keeps_its_address_range_and_its_choice_about_routes
       - job: core/container
         tests:
           - canaveral_container::pinned::tests::a_runtime_is_downloaded_once_and_repaired_when_it_changed
