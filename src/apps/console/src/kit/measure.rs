@@ -85,6 +85,7 @@ pub(super) const STATUS_MARK: f32 = 8.;
 pub(super) const FIELD_NAME: Rems = scaled(128.);
 pub(super) const PARAGRAPH: Rems = scaled(512.);
 pub(super) const DIALOG_WIDTH: Rems = scaled(448.);
+pub(super) const REVIEW_SENTENCE: Rems = scaled(200.);
 pub(super) const INDEX_WINDOW: f32 = 720.;
 pub(super) const CHART_WIDTH: Rems = scaled(160.);
 pub(super) const CHART_LABEL_LINES: usize = 2;

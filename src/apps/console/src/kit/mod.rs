@@ -36,6 +36,7 @@ mod miniature;
 mod paint;
 pub mod panel_navigation;
 mod portrait;
+pub(crate) mod review;
 pub mod ring;
 mod said;
 pub mod screen;
