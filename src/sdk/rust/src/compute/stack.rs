@@ -5,12 +5,12 @@
 
 use crate::{
     collect_pages, ApiResponse, Body, Call, CanaveralClient, Error, ErrorCode,
-    InvalidResponseError, ListOptions, ListStackReleasesOptions,
+    InvalidResponseError, ListOptions, ListStackReleasesOptions, UncertainReason,
 };
 pub use canaveral_stack::*;
 use serde_json::{json, Value};
 use std::{fmt, time::Duration};
-use tokio::time::{sleep, Instant};
+use tokio::time::{sleep, timeout_at, Instant};
 use uuid::Uuid;
 
 /// How long a change waits for hosts to let go of what it needs.
@@ -1283,8 +1283,37 @@ impl Run<'_> {
         call: impl Fn(&Self, &Held) -> Call,
     ) -> Result<ApiResponse, ApplyFailure> {
         let end = Instant::now() + PATIENCE;
+        let busy = |code: &ErrorCode| {
+            matches!(
+                code,
+                ErrorCode::PermanentBusy
+                    | ErrorCode::VolumeReferenced
+                    | ErrorCode::VolumeWriterBusy
+            )
+        };
         loop {
-            let error = match call(self, held).send().await {
+            let result = call(self, held).send().await;
+            let result = match &result {
+                Err(Error::UncertainMutation(unknown))
+                    if unknown.reason == UncertainReason::Refused
+                        && unknown.operation_id.is_some()
+                        && unknown.can_retry()
+                        && unknown.cause.code().is_some_and(busy)
+                        && Instant::now() + PAUSE < end =>
+                {
+                    // Replay the original call to recover its receipt. If
+                    // the busy response is itself receipted, each replay
+                    // will return it. Keep the outcome unknown in that case.
+                    timeout_at(end, async {
+                        sleep(PAUSE).await;
+                        unknown.retry().await
+                    })
+                    .await
+                    .unwrap_or(result)
+                }
+                _ => result,
+            };
+            let error = match result {
                 Ok(response) => {
                     let body = response.json()["version"].as_u64();
                     held.version = response.version.or(body).unwrap_or(held.version);
@@ -1300,9 +1329,7 @@ impl Run<'_> {
                         return Err(ApplyFailure::StillInUse);
                     }
                 }
-                ErrorCode::PermanentBusy
-                | ErrorCode::VolumeReferenced
-                | ErrorCode::VolumeWriterBusy => {
+                ref code if busy(code) => {
                     if Instant::now() >= end {
                         return Err(ApplyFailure::StillInUse);
                     }

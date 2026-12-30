@@ -131,7 +131,7 @@ impl SqliteStore {
     pub async fn backup_preview(&self) -> Result<BackupImage, BackupError> {
         let marker = self.marker();
         self.database
-            .run(move |handle| Ok(describe(&handle.connection, marker)))
+            .read_connection(move |connection| Ok(describe(connection, marker)))
             .await?
     }
 }
