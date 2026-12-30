@@ -1166,6 +1166,43 @@ fn samples() -> Golden {
     let ephemeral_mutations = [
         (
             Actor::Node(node),
+            Mutation::SchedulePriorityPreemption {
+                offers: vec![canaveral_domain::EphemeralOffer {
+                    node,
+                    kind: spec.kind,
+                    workload_kind: spec.workload_kind,
+                    access: spec.access.clone(),
+                    largest: spec.resources,
+                    images: [canaveral_domain::EphemeralImage {
+                        project: Some(project),
+                        name: spec.image.clone(),
+                        architecture: spec.architecture.clone(),
+                    }]
+                    .into(),
+                }],
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::SchedulePermanentPreemption {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project,
+                        resource_kind: PermanentKind::Vm,
+                    },
+                    id,
+                },
+                replica: 0,
+                generation: 1,
+                time: canaveral_domain::PlacementTime {
+                    boot: id,
+                    elapsed_nanos: 100,
+                },
+                observed_at: at,
+            },
+        ),
+        (
+            Actor::Node(node),
             Mutation::NoticeEphemeralPreemption {
                 trigger: EphemeralPreemption::Failover {
                     node,
@@ -1362,6 +1399,7 @@ fn samples() -> Golden {
                 project,
                 request_id: id,
                 generation: 7,
+                offers: Vec::new(),
             },
         ),
         (
@@ -2620,6 +2658,7 @@ fn samples() -> Golden {
                     ended_as: match state { EphemeralState::Released | EphemeralState::Expired | EphemeralState::Preempted => Some(state), EphemeralState::Destroyed => Some(EphemeralState::Released), _ => None },
                     notice_from: None,
                     notice_hold: (state == EphemeralState::PreemptionNotice).then_some(id),
+                    priority_interrupted: state == EphemeralState::PreemptionNotice,
                     kept_until: (state == EphemeralState::Paused).then_some(at),
                     paused_since: None,
                     resumed_until: None,

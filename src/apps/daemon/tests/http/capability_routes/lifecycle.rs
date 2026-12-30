@@ -1149,42 +1149,7 @@ async fn lifecycle_daemon_crash_recovers_each_effect_boundary() {
 async fn lifecycle_refuses_an_ending_lease_during_preemption_notice() {
     let f = LifecycleFixture::new(true, false).await;
     let ad = f.ad().await;
-    let mut spec = ephemeral_spec();
-    spec.priority = 7;
-    proposal(
-        &f.fixture.s,
-        Actor::ProjectKey(verifier(CredentialKind::ProjectKey, &f.fixture.key)),
-        Mutation::SubmitEphemeral {
-            project: f.fixture.project,
-            request_id: id(1880),
-            spec,
-        },
-        None,
-        time(),
-    )
-    .await;
-    let generation = super::generation_body(&f.fixture, id(1880)).await["generation"]
-        .as_u64()
-        .unwrap();
-    let Applied::EphemeralHold(Some(EphemeralHoldGrant { notices, .. })) = proposal(
-        &f.fixture.s,
-        Actor::Node(f.lease.node),
-        Mutation::NoticeEphemeralPreemption {
-            trigger: EphemeralPreemption::HigherPriority {
-                project: f.fixture.project,
-                request_id: id(1880),
-                generation,
-            },
-        },
-        None,
-        time(),
-    )
-    .await
-    else {
-        panic!("no preemption notice")
-    };
-    assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].lease_id, f.lease.id);
+    notice_preemption(&f.fixture, &f.lease).await;
     // Ordinary capability authorization remains valid before the notice expires.
     f.server
         .send(

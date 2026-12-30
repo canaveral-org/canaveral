@@ -207,7 +207,7 @@ impl Request<'_> {
                 "diskBytes": run.disk_mib * MIB, "gpuMemoryBytes": 0,
             },
             "durationSeconds": run.seconds + START_SECONDS,
-            "access": [], "priority": 1, "preemptible": false,
+            "access": [], "preemptible": false,
         });
         let call = self.api.client.submit_ephemeral(
             self.organisation,
@@ -551,6 +551,9 @@ mod tests {
             "getEphemeral",
         ];
         assert_eq!(sent(&fake), expected);
+        let requests = fake.requests();
+        assert!(requests[0].body.get("priority").is_none());
+        assert!(requests[0].body.get("level").is_none());
     }
 
     #[tokio::test(start_paused = true)]

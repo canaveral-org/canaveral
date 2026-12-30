@@ -1,12 +1,12 @@
 use crate::{
-    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy,
-    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken,
-    KeyAction, LeaseScope, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeDefaults,
-    NodeInventory, NodeRoles, NodeTenancy, Operator, Organisation, OrganisationMember,
-    OrganisationRole, OrganisationState, PasswordHash, PermanentManager, PermanentResource,
-    PermanentSpec, PlacementHold, PlacementRequest, PriorityLevels, PriorityLevelsEdit, Project,
-    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
-    Session, SetupAudit, SetupGrant, Verifier,
+    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralOffer,
+    EphemeralPolicy, EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec,
+    Installation, JoinToken, KeyAction, LeaseScope, LevelId, LevelKind, Node, NodeActor,
+    NodeBudgets, NodeDefaults, NodeInventory, NodeRoles, NodeTenancy, Operator, Organisation,
+    OrganisationMember, OrganisationRole, OrganisationState, PasswordHash, PermanentManager,
+    PermanentResource, PermanentSpec, PlacementHold, PlacementRequest, PriorityLevels,
+    PriorityLevelsEdit, Project, ProjectKey, ProjectMember, ProjectRole, PublicControlCa,
+    PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
     committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
@@ -941,6 +941,9 @@ pub enum Mutation {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,
+        /// The other work its node can admit during a priority resumption.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offers: Vec<EphemeralOffer>,
     },
     /// Claims the lease key of `scope`. Like the other client lifecycle
     /// commands it names the request generation it acts on.
@@ -954,6 +957,17 @@ pub enum Mutation {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,
+    },
+    /// Makes room for the first eligible waiting request on the offered nodes.
+    SchedulePriorityPreemption {
+        offers: Vec<EphemeralOffer>,
+    },
+    SchedulePermanentPreemption {
+        object: Object,
+        replica: u16,
+        generation: Version,
+        time: crate::PlacementTime,
+        observed_at: Timestamp,
     },
     NoticeEphemeralPreemption {
         trigger: EphemeralPreemption,

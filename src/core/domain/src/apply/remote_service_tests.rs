@@ -10,6 +10,7 @@ const SAMPLE: PlacementTime = PlacementTime {
 };
 
 fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlacement) -> Applied {
+    // Replicated remote placement uses the fixed leader-command rules.
     let Outcome::V1(applied) = apply_under(
         tx,
         Command::V2(CommandV2 {

@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// Earlier supported snapshots through `CNVSNP87` share the current framing
+/// Earlier supported snapshots through `CNVSNP88` share the current framing
 /// and are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -747,6 +747,7 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP85"
             | b"CNVSNP86"
             | b"CNVSNP87"
+            | b"CNVSNP88"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1153,6 +1154,8 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP84",
         b"CNVSNP85",
         b"CNVSNP86",
+        b"CNVSNP87",
+        b"CNVSNP88",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1506,6 +1509,8 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP84",
         b"CNVSNP85",
         b"CNVSNP86",
+        b"CNVSNP87",
+        b"CNVSNP88",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -1530,9 +1535,9 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
         seed_ephemeral_queue,
     };
     use canaveral_domain::{
-        Actor, Applied, Collection, CredentialKind, EphemeralPolicy, EphemeralPreemption,
-        EphemeralScope, EphemeralState, LeaseScope, LeaseTarget, Mutation, Outcome, Query,
-        QueryKind, Store, View,
+        Actor, Applied, Collection, CommandRules, CredentialKind, EphemeralPolicy,
+        EphemeralPreemption, EphemeralScope, EphemeralState, LeaseScope, LeaseTarget, Mutation,
+        Outcome, Query, QueryKind, Store, View,
     };
 
     let directory = tempfile::tempdir().unwrap();
@@ -1652,10 +1657,24 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
     .into_iter()
     .enumerate()
     {
-        let Outcome::V1(outcome) = source
-            .propose(command(actor, index as u64 + 500, None, mutation))
-            .await
-            .unwrap();
+        let legacy = matches!(mutation, Mutation::NoticeEphemeralPreemption { .. });
+        let command = command(actor, index as u64 + 500, None, mutation);
+        let Outcome::V1(outcome) = if legacy {
+            // The snapshot includes a hold written under the preceding rules.
+            source
+                .raft
+                .client_write(crate::raft::Prepared::Command {
+                    command: Box::new(command),
+                    forwarded_by: None,
+                    rules: CommandRules::PausedSettings,
+                })
+                .await
+                .unwrap()
+                .data
+                .unwrap()
+        } else {
+            source.propose(command).await.unwrap()
+        };
         assert!(!matches!(outcome, Applied::Rejected(_)), "{outcome:?}");
     }
     let mut image = build(&source.database).await.unwrap();

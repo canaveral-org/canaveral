@@ -169,6 +169,11 @@ environment_key!(
     TriggerKey(request: Object) => EphemeralTrigger, HoldRef
 );
 
+environment_key!(
+    /// The hold a permanent slot triggered, by its assignment ID.
+    PlacementKey(workload: Uuid) => PriorityPlacement, HoldRef
+);
+
 /// The installation's queue counters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct QueueKey;

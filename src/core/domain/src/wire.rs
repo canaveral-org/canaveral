@@ -274,6 +274,7 @@ impl From<Object> for WireSubject {
                 unreachable!("internal row has no watch subject")
             }
             Collection::EphemeralHoldDeadline
+            | Collection::EphemeralNoticeDeadline
             | Collection::EphemeralTerminal
             | Collection::EphemeralRank { .. }
             | Collection::EphemeralShapes { .. }

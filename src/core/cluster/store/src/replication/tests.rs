@@ -4812,6 +4812,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::PausedSettings,
         ),
         (
+            serde_json::json!({"priority_preemption": {"command": bare}}),
+            None,
+            CommandRules::PriorityPreemption,
+        ),
+        (
+            serde_json::json!({"priority_preemption": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::PriorityPreemption,
+        ),
+        (
             serde_json::json!({"service_rollouts": {"command": bare}}),
             None,
             CommandRules::ServiceRollouts,
@@ -4863,7 +4873,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::FenceRemovedIngress, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::PriorityPreemption, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.

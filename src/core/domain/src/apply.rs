@@ -193,6 +193,9 @@ pub enum RecordKey {
     EphemeralGeneration(ProjectScope),
     EphemeralHold(Uuid),
     EphemeralTrigger(Object),
+    PriorityPlacement(Uuid),
+    PriorityStop(Object, u16),
+    PrioritySearchLimit(Object),
     /// Join defaults chosen before settings existed, until the next change.
     NodeDefaults,
     PriorityLevels,
@@ -464,6 +467,11 @@ pub enum Record {
     PermanentUsage(EphemeralCapacity),
     PermanentObject(Object),
     PermanentReservation(PermanentReservation),
+    PrioritySearchLimit,
+    PriorityStop {
+        revision: Version,
+        since: Timestamp,
+    },
     PermanentPermit(ReportPermit),
     PermanentRuns(Vec<PermanentRun>),
     VolumeCopy(Box<VolumeCopy>),
@@ -738,6 +746,7 @@ impl CollectionAccess for Collection {
             Self::Ephemeral { .. } => route(OperationId::GetEphemeral),
             Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
+            | Self::EphemeralNoticeDeadline
             | Self::EphemeralTerminal
             | Self::EphemeralRank { .. }
             | Self::EphemeralShapes { .. }
@@ -782,6 +791,7 @@ impl CollectionAccess for Collection {
             Self::Ephemeral { .. } => route(OperationId::ListEphemeral),
             Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
+            | Self::EphemeralNoticeDeadline
             | Self::EphemeralTerminal
             | Self::EphemeralRank { .. }
             | Self::EphemeralShapes { .. }
@@ -893,17 +903,16 @@ pub(crate) fn advance_fixture_clock(tx: &mut impl Transaction, at: Timestamp) ->
     network::maintain(tx, at)
 }
 
-/// Runs Environment's maintenance sweep and hands the lease generations it
-/// ended to Identity, which prunes their credentials in the same
-/// transaction. Maintenance never starts a generation.
+/// Runs Environment's maintenance sweep and hands suspended and ended lease
+/// generations to Identity in the same transaction. A suspension withdraws
+/// the key and keeps its owner recorded. Maintenance never starts a generation.
 fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResult<()> {
     let mut plan = Plan::new(Applied::Empty);
     for event in environment::maintain(tx, at)? {
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
-            LeaseGeneration::Started { .. } | LeaseGeneration::Suspended { .. } => {
-                return Err(StoreError::Corrupt);
-            }
+            LeaseGeneration::Suspended { object } => lease_key::withdraw(&mut plan, tx, object)?,
+            LeaseGeneration::Started { .. } => return Err(StoreError::Corrupt),
         }
     }
     for (key, row) in plan.writes {
@@ -980,26 +989,37 @@ pub enum CommandRules {
     ServiceRollouts,
     /// A removed host releases ingress once its grants expire.
     FenceRemovedIngress,
+    PriorityPreemption,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::FenceRemovedIngress;
+    pub const CURRENT: Self = Self::PriorityPreemption;
+
+    pub(crate) fn priority_preemption(self) -> bool {
+        self == Self::PriorityPreemption
+    }
 
     fn fence_removed_ingress(self) -> bool {
-        self == Self::FenceRemovedIngress
+        matches!(self, Self::FenceRemovedIngress | Self::PriorityPreemption)
     }
 
     fn service_steps(self) -> bool {
         matches!(
             self,
-            Self::ServiceSteps | Self::ServiceRollouts | Self::FenceRemovedIngress
+            Self::ServiceSteps
+                | Self::ServiceRollouts
+                | Self::FenceRemovedIngress
+                | Self::PriorityPreemption
         )
     }
 
     fn paused_settings(self) -> bool {
         matches!(
             self,
-            Self::PausedSettings | Self::ServiceRollouts | Self::FenceRemovedIngress
+            Self::PausedSettings
+                | Self::ServiceRollouts
+                | Self::FenceRemovedIngress
+                | Self::PriorityPreemption
         )
     }
 
@@ -1011,6 +1031,7 @@ impl CommandRules {
                 | Self::ServiceSteps
                 | Self::ServiceRollouts
                 | Self::FenceRemovedIngress
+                | Self::PriorityPreemption
         )
     }
 
@@ -1038,7 +1059,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1065,7 +1087,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1090,7 +1113,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1118,7 +1142,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1146,7 +1171,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1174,7 +1200,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1203,7 +1230,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1231,7 +1259,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1259,7 +1288,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1288,7 +1318,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::PausedSettings
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1316,7 +1347,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1344,7 +1376,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1372,7 +1405,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1400,7 +1434,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1428,7 +1463,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => true,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1455,7 +1491,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceSteps
             | Self::ServiceRollouts
-            | Self::FenceRemovedIngress => ProjectRules::AdminsBuild,
+            | Self::FenceRemovedIngress
+            | Self::PriorityPreemption => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -2495,6 +2532,32 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
         }
+        QueryKind::PlanPermanentPriorityPreemption {
+            object,
+            replica,
+            generation,
+            time,
+            observed_at,
+        } => View::PriorityPreemption(
+            compose::priority_preemption(
+                reader,
+                identity,
+                object,
+                replica,
+                generation,
+                time,
+                observed_at,
+            )?
+            .is_some(),
+        ),
+        QueryKind::PlanPriorityPreemption(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::PriorityPreemption(environment::plan_priority_preemption(reader, at, offers)?)
+        }
+        QueryKind::PlanOfferedResume(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralResume(environment::plan_offered_resume(reader, at, offers)?)
+        }
         QueryKind::EphemeralChoices {
             project,
             ref offers,
@@ -2753,6 +2816,7 @@ fn list(
         | Collection::Models
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
+        | Collection::EphemeralNoticeDeadline
         | Collection::EphemeralTerminal
         | Collection::Ephemeral { .. }
         | Collection::EphemeralRank { .. }

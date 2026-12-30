@@ -344,6 +344,16 @@ pub enum QueryKind {
     PlanEphemeralAdmission,
     /// The next request to admit among the nodes that made these offers.
     PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// The paused request that can start again under the current offers.
+    PlanOfferedResume(Vec<crate::EphemeralOffer>),
+    PlanPriorityPreemption(Vec<crate::EphemeralOffer>),
+    PlanPermanentPriorityPreemption {
+        object: Object,
+        replica: u16,
+        generation: Version,
+        time: crate::PlacementTime,
+        observed_at: Timestamp,
+    },
     /// What this project can ask for among the nodes that made these offers.
     EphemeralChoices {
         project: crate::ProjectScope,
@@ -633,6 +643,8 @@ pub enum View {
     EphemeralQueue(crate::EphemeralQueueSummary),
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
+    EphemeralResume(Option<EphemeralExpiryTarget>),
+    PriorityPreemption(bool),
     EphemeralExpiry(EphemeralExpiryPage),
     EphemeralChoices(Vec<crate::EphemeralChoice>),
     NodeEphemerals {

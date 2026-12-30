@@ -78,6 +78,15 @@ const DROP_COLLECT: Duration = Duration::from_millis(100);
 /// incarnation. At either bound new commands and terminals are refused.
 pub const MAX_UNRESOLVED: usize = 64;
 
+/// Keep command refusal evidence in the guest serial log without command
+/// arguments, paths or identities. The trial reads only these records.
+fn report_process_limit(id: u64, reason: &str, count: usize, limit: usize) {
+    let _ = writeln!(
+        io::stderr().lock(),
+        "canaveral-agent process limit {reason} mutation={id} count={count} limit={limit}"
+    );
+}
+
 /// A command or terminal by its API identifier.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Resource {
@@ -958,11 +967,26 @@ impl Processes {
     }
 
     /// Admit a new process only while unresolved cleanup is bounded.
-    fn admit_process(&self) -> Result<()> {
-        if self.unresolved.len() >= MAX_UNRESOLVED || self.retiring.len() >= MAX_UNRESOLVED {
-            return Err(Error::LimitExceeded);
+    fn admit_process(&self, id: u64) -> Result<()> {
+        for (reason, count) in [
+            ("unresolved_cleanup", self.unresolved.len()),
+            ("retiring_processes", self.retiring.len()),
+        ] {
+            if count >= MAX_UNRESOLVED {
+                report_process_limit(id, reason, count, MAX_UNRESOLVED);
+                return Err(Error::LimitExceeded);
+            }
         }
         Ok(())
+    }
+
+    pub(crate) fn report_command_limit(&self, id: u64, reason: &str, limits: &Limits) {
+        report_process_limit(
+            id,
+            reason,
+            self.commands.len(),
+            limits.concurrent_commands as usize,
+        );
     }
 
     /// Take a process out of the API. Its cleanup starts if needed and keeps
@@ -1075,18 +1099,23 @@ impl Processes {
     }
 
     pub fn run(&mut self, spec: Process, dir: File, limits: &Limits, id: u64) -> Result<CommandId> {
-        self.admit_process()?;
+        self.admit_process(id)?;
         if self.commands.len() >= limits.concurrent_commands as usize {
             if let Some((&retired, _)) = self.commands.iter().find(|(_, job)| job.drained()) {
                 if let Some(job) = self.commands.remove(&retired) {
                     self.retire(Resource::Command(retired), job.process);
                 }
             } else {
+                self.report_command_limit(id, "concurrent_commands", limits);
                 return Err(Error::LimitExceeded);
             }
         }
         let input = spec.stdin.as_slice().to_vec();
-        let process = Running::spawn(spec, dir, limits, None)?;
+        let process = Running::spawn(spec, dir, limits, None).inspect_err(|error| {
+            if *error == Error::LimitExceeded {
+                self.report_command_limit(id, "spawn_would_block", limits);
+            }
+        })?;
         // Tracked from here on: a setup failure retires the process, so its
         // cleanup is finished or recorded like any other.
         let mut job = Job {
@@ -1101,6 +1130,9 @@ impl Processes {
             input_offset: 0,
         };
         if let Err(error) = self.set_up(&mut job.process) {
+            if error == Error::LimitExceeded {
+                self.report_command_limit(id, "pipe_setup_would_block", limits);
+            }
             job.process.fail(error);
             self.retire(Resource::Command(id), job.process);
             return Err(error);
@@ -1187,7 +1219,7 @@ impl Processes {
         limits: &Limits,
         id: u64,
     ) -> Result<TerminalId> {
-        self.admit_process()?;
+        self.admit_process(id)?;
         if self.terminals.len() >= limits.concurrent_terminals as usize {
             return Err(Error::LimitExceeded);
         }

@@ -139,6 +139,7 @@ pub enum Admission {
     NoCandidate,
     NoOffer,
     CandidateChanged,
+    Noticed,
     Admitted,
     /// A paused environment starts again. New requests wait for the next step.
     Resumed,
@@ -158,7 +159,11 @@ impl Iteration {
     }
 
     pub fn notify_changes(&self, signal: &crate::watch::ChangeSignal) {
-        if self.admitted() || self.expired > 0 || self.retention_extended > 0 {
+        if self.admitted()
+            || self.admission == Admission::Noticed
+            || self.expired > 0
+            || self.retention_extended > 0
+        {
             signal.notify();
         }
     }
@@ -190,10 +195,10 @@ impl Scheduler {
         };
         let (expired, retention_extended) = expire(control, actor, &page.due).await?;
         self.expiry = page.next;
-        let admission = if resume(control, actor, &page.resuming).await? {
-            Admission::Resumed
-        } else {
-            admit(control, actor).await?
+        let offers = control.offers();
+        let admission = match resume(control, actor, &offers).await? {
+            Some(outcome) => outcome,
+            None => admit(control, actor, offers).await?,
         };
         Ok(Iteration {
             examined: page.examined,
@@ -230,6 +235,7 @@ async fn expire(
                     EphemeralState::DeadlinePassed
                         | EphemeralState::Expired
                         | EphemeralState::Pausing
+                        | EphemeralState::Preempted
                 ) =>
             {
                 expired += 1;
@@ -237,7 +243,7 @@ async fn expire(
             Applied::Resource(Resource::Ephemeral(request)) if request.state.paused() => {
                 retention_extended += 1;
             }
-            Applied::Rejected(ErrorCode::EphemeralTransition | ErrorCode::NotFound) => {}
+            Applied::Empty | Applied::Rejected(ErrorCode::EphemeralTransition | ErrorCode::NotFound) => {}
             Applied::Rejected(code) => return Err(Failure::Rejected(code)),
             _ => return Err(StoreError::Corrupt.into()),
         }
@@ -245,47 +251,82 @@ async fn expire(
     Ok((expired, retention_extended))
 }
 
-/// Starts the first of `targets` again whose node takes work now.
+/// Read the same eligibility rules as apply. A race after this read
+/// restarts the scheduling step before it can admit newer work.
 async fn resume(
     control: &impl Control,
     actor: Actor,
-    targets: &[(EphemeralExpiryTarget, NodeActor)],
-) -> Result<bool, Failure> {
-    if targets.is_empty() {
-        return Ok(false);
+    offers: &[EphemeralOffer],
+) -> Result<Option<Admission>, Failure> {
+    if offers.is_empty() {
+        return Ok(None);
     }
-    let offers = control.offers();
-    for (target, _) in targets
-        .iter()
-        .filter(|(_, node)| offers.iter().any(|offer| offer.node == *node))
-    {
-        let resumed = Mutation::AdmitResumedEphemeral {
-            project: target.project,
-            request_id: target.request_id,
-            generation: target.generation,
-        };
-        match commit(control, actor, resumed).await? {
-            Applied::Resource(Resource::Ephemeral(request))
-                if request.state == EphemeralState::Admitted =>
-            {
-                return Ok(true);
-            }
-            Applied::Rejected(
-                ErrorCode::EphemeralAdmissionChanged
-                | ErrorCode::EphemeralTransition
-                | ErrorCode::NotFound,
-            ) => {}
+    let View::EphemeralResume(target) = read(
+        control,
+        actor,
+        QueryKind::PlanOfferedResume(offers.to_vec()),
+    )
+    .await?
+    else {
+        return Err(StoreError::Corrupt.into());
+    };
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    let resumed = Mutation::AdmitResumedEphemeral {
+        project: target.project,
+        request_id: target.request_id,
+        generation: target.generation,
+        offers: offers.to_vec(),
+    };
+    match commit(control, actor, resumed).await? {
+        Applied::Resource(Resource::Ephemeral(request))
+            if request.state == EphemeralState::Admitted =>
+        {
+            Ok(Some(Admission::Resumed))
+        }
+        Applied::Rejected(
+            ErrorCode::EphemeralAdmissionChanged
+            | ErrorCode::EphemeralTransition
+            | ErrorCode::NotFound,
+        ) => Ok(Some(Admission::CandidateChanged)),
+        Applied::Rejected(code) => Err(Failure::Rejected(code)),
+        _ => Err(StoreError::Corrupt.into()),
+    }
+}
+
+async fn admit(
+    control: &impl Control,
+    actor: Actor,
+    offers: Vec<EphemeralOffer>,
+) -> Result<Admission, Failure> {
+    if offers.is_empty() {
+        return Ok(Admission::NoOffer);
+    }
+    let View::PriorityPreemption(preempt) = read(
+        control,
+        actor,
+        QueryKind::PlanPriorityPreemption(offers.clone()),
+    )
+    .await?
+    else {
+        return Err(StoreError::Corrupt.into());
+    };
+    if preempt {
+        match commit(
+            control,
+            actor,
+            Mutation::SchedulePriorityPreemption {
+                offers: offers.clone(),
+            },
+        )
+        .await?
+        {
+            Applied::EphemeralHold(Some(_)) => return Ok(Admission::Noticed),
+            Applied::EphemeralHold(None) => {}
             Applied::Rejected(code) => return Err(Failure::Rejected(code)),
             _ => return Err(StoreError::Corrupt.into()),
         }
-    }
-    Ok(false)
-}
-
-async fn admit(control: &impl Control, actor: Actor) -> Result<Admission, Failure> {
-    let offers = control.offers();
-    if offers.is_empty() {
-        return Ok(Admission::NoOffer);
     }
     let View::EphemeralAdmission(expected) =
         read(control, actor, QueryKind::PlanOfferedEphemeral(offers)).await?

@@ -436,9 +436,15 @@ impl LinuxMicroVm {
         if committed_now < lease.admitted_at || sampled_at > now {
             return Err(LeaseError::StaleRequest);
         }
-        let deadline = lease
-            .notice_deadline
-            .map_or(lease.deadline, |notice| notice.min(lease.deadline));
+        // This notice may be withdrawn. A priority pause needs the committed
+        // Pausing state, and the notice must never arm a destructive timeout.
+        let deadline = if lease.priority_interrupted {
+            lease.deadline
+        } else {
+            lease
+                .notice_deadline
+                .map_or(lease.deadline, |notice| notice.min(lease.deadline))
+        };
         let remaining = deadline.saturating_sub(committed_now);
         if lease.deadline > lease.max_deadline || lease.deadline < lease.admitted_at {
             return Err(LeaseError::StaleRequest);

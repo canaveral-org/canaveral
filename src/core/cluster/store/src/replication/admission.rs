@@ -162,6 +162,8 @@ mod tests {
             | "admit_offered_ephemeral"
             | "admit_resumed_ephemeral"
             | "expire_ephemeral"
+            | "schedule_priority_preemption"
+            | "schedule_permanent_preemption"
             | "notice_ephemeral_preemption"
             | "cancel_ephemeral_preemption"
             | "finish_ephemeral_preemption"
@@ -551,7 +553,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 163, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 165, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
