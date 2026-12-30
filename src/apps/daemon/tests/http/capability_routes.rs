@@ -227,6 +227,7 @@ async fn submit_lease(f: &Fixture, request_id: Uuid, cpu: u64) {
     let key = Actor::ProjectKey(verifier(CredentialKind::ProjectKey, &f.key));
     let mut spec = ephemeral_spec();
     spec.resources.cpu_millicores = cpu;
+    spec.priority = 0;
     proposal(
         &f.s,
         key,
@@ -1235,6 +1236,57 @@ async fn inflight_revocations(host: bool, ends: &[End]) {
 async fn notice_preemption(f: &Fixture, lease: &EphemeralLease) -> u64 {
     let mut spec = ephemeral_spec();
     spec.priority = 7;
+    spec.resources = Resources {
+        cpu_millicores: 1_000,
+        memory_bytes: 1 << 20,
+        disk_bytes: 512,
+        ..Default::default()
+    };
+    let View::Resource(Resource::Node(host)) =
+        f.s.read(Query {
+            actor: Actor::Internal,
+            at: time(),
+            kind: QueryKind::LocalNode { node_id: f.node },
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value
+    else {
+        panic!("missing local node")
+    };
+    // A real Linux offer needs whole cores, mebibytes and sectors.
+    // The existing lease uses some of the single offered core.
+    proposal(
+        &f.s,
+        f.operator,
+        Mutation::ConfigureNode {
+            node: lease.node,
+            name: None,
+            tenancy: None,
+            roles: None,
+            budgets: Some(NodeBudgets {
+                ephemeral: spec.resources,
+                ..host.cluster.budgets
+            }),
+        },
+        Some(host.version),
+        time(),
+    )
+    .await;
+    let offer = EphemeralOffer {
+        node: lease.node,
+        kind: spec.kind,
+        workload_kind: spec.workload_kind,
+        access: spec.access.clone(),
+        largest: spec.resources,
+        images: [EphemeralImage {
+            project: Some(f.project),
+            name: spec.image.clone(),
+            architecture: spec.architecture.clone(),
+        }]
+        .into(),
+    };
     let actor = Actor::ProjectKey(verifier(CredentialKind::ProjectKey, &f.key));
     proposal(
         &f.s,
@@ -1248,18 +1300,11 @@ async fn notice_preemption(f: &Fixture, lease: &EphemeralLease) -> u64 {
         time(),
     )
     .await;
-    let generation = generation_body(f, id(952)).await["generation"]
-        .as_u64()
-        .unwrap();
     let Applied::EphemeralHold(Some(EphemeralHoldGrant { notices, .. })) = proposal(
         &f.s,
         Actor::Node(lease.node),
-        Mutation::NoticeEphemeralPreemption {
-            trigger: EphemeralPreemption::HigherPriority {
-                project: f.project,
-                request_id: id(952),
-                generation,
-            },
+        Mutation::SchedulePriorityPreemption {
+            offers: vec![offer],
         },
         None,
         time(),

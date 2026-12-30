@@ -2416,7 +2416,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             time,
             observed_at,
         } => View::PriorityPreemption(
-            compose::work_queue::priority_preemption(
+            compose::priority_preemption(
                 reader,
                 identity,
                 object,

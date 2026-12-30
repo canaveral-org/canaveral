@@ -13,13 +13,21 @@ pub(in crate::apply) struct Scheduled {
     pub(super) stops: Vec<PermanentReservation>,
 }
 
+pub(super) struct Schedule {
+    pub(super) selected: Option<Scheduled>,
+    pub(super) search_limits: Vec<(Object, bool)>,
+}
+
 pub(super) fn schedule(
     reader: &impl Reader,
     at: Timestamp,
     offers: &[EphemeralOffer],
-) -> Decision<(Option<Scheduled>, Vec<(Object, bool)>)> {
+) -> Decision<Schedule> {
     if offers.is_empty() || waiting(reader)? == 0 {
-        return Ok((None, Vec::new()));
+        return Ok(Schedule {
+            selected: None,
+            search_limits: Vec::new(),
+        });
     }
     let direct = choose_offered(reader, at, offers)?;
     let levels = mutation::levels::levels(reader)?;
@@ -98,10 +106,16 @@ pub(super) fn schedule(
             continue;
         }
         if best.is_some() {
-            return Ok((best, notes));
+            return Ok(Schedule {
+                selected: best,
+                search_limits: notes,
+            });
         }
     }
-    Ok((None, notes))
+    Ok(Schedule {
+        selected: None,
+        search_limits: notes,
+    })
 }
 
 pub(in crate::apply) fn offered(
@@ -109,8 +123,8 @@ pub(in crate::apply) fn offered(
     at: Timestamp,
     offers: &[EphemeralOffer],
 ) -> Decision<bool> {
-    let (scheduled, notes) = schedule(reader, at, offers)?;
-    Ok(scheduled.is_some() || !notes.is_empty())
+    let schedule = schedule(reader, at, offers)?;
+    Ok(schedule.selected.is_some() || !schedule.search_limits.is_empty())
 }
 
 pub(in crate::apply) fn search_limited(
@@ -231,10 +245,10 @@ pub(super) fn still_needed(
             {
                 return Ok(false);
             }
-            if compose::work_queue::permanent_fits_elsewhere(reader, &value, *replica, at, node)? {
+            if compose::permanent_fits_elsewhere(reader, &value, *replica, at, node)? {
                 return Ok(false);
             }
-            let rank = crate::apply::compose::work_queue::Ranks::new(reader)?.permanent(&value)?;
+            let rank = crate::apply::compose::Ranks::new(reader)?.permanent(&value)?;
             (request.clone(), rank)
         }
         EphemeralPreemption::Failover { .. } => return Ok(false),
@@ -557,7 +571,7 @@ pub(in crate::apply) fn on_host(
     let notice_by = notice_deadline(at)?;
     let mut candidates = Vec::new();
     let mut arriving = host.ledger.clone();
-    let mut ranks = crate::apply::compose::work_queue::Ranks::new(reader)?;
+    let mut ranks = crate::apply::compose::Ranks::new(reader)?;
     for &id in host.ledger.reservations.keys() {
         let candidate = if let Some(value) = assigned(reader, id)? {
             let Some((kind, action)) = action(value.spec.kind) else {

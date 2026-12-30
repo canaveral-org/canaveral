@@ -888,11 +888,11 @@ pub(in crate::apply) fn prepare(
         | Mutation::SchedulePermanentPreemption { .. } => {
             let scheduled = match &command.mutation {
                 Mutation::SchedulePriorityPreemption { offers } if rules.priority_preemption() => {
-                    let (scheduled, notes) = priority_preemption::schedule(reader, at, offers)?;
-                    for (request, limited) in notes {
+                    let schedule = priority_preemption::schedule(reader, at, offers)?;
+                    for (request, limited) in schedule.search_limits {
                         priority_preemption::mark_search_limit(&mut plan, request, limited);
                     }
-                    scheduled
+                    schedule.selected
                 }
                 Mutation::SchedulePermanentPreemption {
                     object,
@@ -900,7 +900,7 @@ pub(in crate::apply) fn prepare(
                     generation,
                     time,
                     observed_at,
-                } if rules.priority_preemption() => compose::work_queue::priority_preemption(
+                } if rules.priority_preemption() => compose::priority_preemption(
                     reader,
                     identity,
                     *object,
