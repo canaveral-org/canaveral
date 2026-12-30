@@ -539,6 +539,20 @@ pub fn screen_inset(content: impl IntoElement, in_project: bool) -> Div {
         .child(content)
 }
 
+pub fn chart_inset(content: impl IntoElement) -> Div {
+    screen_inset(content, true).pt(points(8.))
+}
+
+pub fn log_inset(content: impl IntoElement) -> Div {
+    screen_inset(content, true)
+        .pt(points(8.))
+        .pb(points(8.))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+}
+
 pub fn screen_heading(
     name: String,
     place: Vec<AnyElement>,
@@ -706,6 +720,12 @@ pub fn side_bar(
     let stop = stop(&places, window);
     let walk = walk(&places, Orientation::Vertical);
     let chosen = hsla(palette(cx).selected);
+    let split = (!narrow && cluster.is_some()).then(|| {
+        places
+            .iter()
+            .take_while(|place| matches!(place.symbol, Some(Symbol::Projects | Symbol::Apps)))
+            .count()
+    });
     let places = places.into_iter().enumerate().map(|(index, place)| {
         let on_select = place.on_select;
         let size = points(if narrow {
@@ -772,7 +792,19 @@ pub fn side_bar(
                     .child(place.title),
             )
         });
-        button.a11y_disabled(false)
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .when(split == Some(index) && index != 0, |row| {
+                row.gap(points(INSET)).child(
+                    div()
+                        .w(points(WIDE_BAR))
+                        .h(px(1.))
+                        .bg(hsla(palette(cx).edge)),
+                )
+            })
+            .child(button.a11y_disabled(false))
     });
     let width = points(if narrow { BAR } else { WIDE_BAR });
     div()

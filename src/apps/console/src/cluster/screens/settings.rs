@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, Symbol},
     model::{
         errors::Wording,
         format,
@@ -307,7 +307,8 @@ impl SettingsScreen {
             |changes| {
                 let rows = changes
                     .iter()
-                    .map(|change| {
+                    .enumerate()
+                    .map(|(index, change)| {
                         let (main, beside) = match change {
                             Some(change) => (
                                 words::change(change, known),
@@ -315,16 +316,10 @@ impl SettingsScreen {
                             ),
                             None => (words::UNREADABLE_CHANGE.into(), String::new()),
                         };
-                        ListRow {
-                            name: format!("{main}, {beside}"),
-                            main,
-                            beside,
-                            current: false,
-                            actions: Vec::new(),
-                        }
+                        kit::Item::new(index, Symbol::Logs, main, beside)
                     })
                     .collect();
-                kit::rows("setting-changes", words::HISTORY, rows, cx).into_any_element()
+                kit::items("setting-changes", words::HISTORY, rows, cx).into_any_element()
             },
             cx,
         );

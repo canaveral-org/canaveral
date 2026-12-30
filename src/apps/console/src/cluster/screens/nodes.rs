@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Membership, Session},
-    kit::{self, ListRow},
+    kit::{self, Symbol},
     model::{
         errors,
         forms::{self, BudgetForm},
@@ -516,30 +516,29 @@ impl NodesScreen {
                     .into_iter()
                     .map(|token| {
                         let (id, revoked) = (token.id, token.clone());
-                        let actions = if token.state == JoinTokenState::Available {
-                            vec![kit::action(
-                                ElementId::Name(format!("revoke-{id}").into()),
-                                cluster::REVOKE,
-                                Some(cluster::revoke(token)),
-                                true,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.revoke(&revoked, window, cx)
+                        let screen = cx.weak_entity();
+                        let revoke =
+                            (token.state == JoinTokenState::Available).then(|| kit::RowAction {
+                                id: ElementId::Name(format!("revoke-{id}").into()),
+                                label: cluster::REVOKE,
+                                name: cluster::revoke(token),
+                                unavailable: None,
+                                invoke: Rc::new(move |window, cx| {
+                                    let _ = screen
+                                        .update(cx, |this, cx| this.revoke(&revoked, window, cx));
                                 }),
-                            )
-                            .into_any_element()]
-                        } else {
-                            Vec::new()
-                        };
-                        ListRow {
-                            main: cluster::token_name(token),
-                            beside: cluster::token_detail(token, &names),
-                            name: cluster::token_row_name(token, &names),
-                            current: false,
-                            actions,
-                        }
+                            });
+                        kit::Item::new(
+                            ElementId::Name(format!("token-{id}").into()),
+                            Symbol::Key,
+                            cluster::token_name(token),
+                            cluster::token_detail(token, &names),
+                        )
+                        .named(cluster::token_row_name(token, &names))
+                        .actions(revoke.into_iter().collect())
                     })
                     .collect();
-                kit::rows("tokens", cluster::TOKENS, rows, cx).into_any_element()
+                kit::items("tokens", cluster::TOKENS, rows, cx).into_any_element()
             },
             cx,
         );
@@ -618,29 +617,19 @@ impl NodesScreen {
                 let awaiting: Vec<_> = report
                     .awaiting_confirmation
                     .iter()
-                    .map(|item| {
+                    .enumerate()
+                    .map(|(index, item)| {
                         let (node, detail) = cluster::awaiting(item, &names);
-                        ListRow {
-                            name: format!("{node}, {detail}"),
-                            main: node,
-                            beside: detail,
-                            current: false,
-                            actions: Vec::new(),
-                        }
+                        kit::Item::new(index, Symbol::Cluster, node, detail)
                     })
                     .collect();
                 let progress: Vec<_> = report
                     .progress
                     .iter()
-                    .map(|item| {
+                    .enumerate()
+                    .map(|(index, item)| {
                         let (node, detail) = cluster::progress(item, report.current.leader, &names);
-                        ListRow {
-                            name: format!("{node}, {detail}"),
-                            main: node,
-                            beside: detail,
-                            current: false,
-                            actions: Vec::new(),
-                        }
+                        kit::Item::new(index, Symbol::Cluster, node, detail)
                     })
                     .collect();
                 div()
@@ -667,10 +656,10 @@ impl NodesScreen {
                         kit::paragraphs("awaiting", vec![cluster::NONE_AWAITING.into()], cx)
                             .into_any_element()
                     } else {
-                        kit::rows("awaiting", cluster::AWAITING, awaiting, cx).into_any_element()
+                        kit::items("awaiting", cluster::AWAITING, awaiting, cx).into_any_element()
                     })
                     .when(!progress.is_empty(), |this| {
-                        this.child(kit::rows("progress", cluster::PROGRESS, progress, cx))
+                        this.child(kit::items("progress", cluster::PROGRESS, progress, cx))
                     })
                     .into_any_element()
             },

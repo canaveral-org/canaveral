@@ -2,8 +2,7 @@ use super::*;
 use canaveral_console::api::Session;
 use common::{log_copy, log_line, log_page, log_run, NODE_ONE, NODE_TWO};
 use gpui_kit::{
-    div, test::TestQueryExt as _, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
-    Role, Styled as _, Window,
+    div, Context, Entity, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window,
 };
 
 const AT: u64 = 1_798_500_000_000;
@@ -228,29 +227,7 @@ async fn logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up(cx: &mut Te
 }
 
 fn first_visible_line(cx: &mut TestAppContext, window: AnyWindowHandle) -> (String, Pixels) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        let elements = window.elements();
-        let viewport = elements
-            .iter()
-            .find(|it| it.label() == Some("Log lines"))
-            .unwrap()
-            .bounds();
-        let row = elements
-            .iter()
-            .filter(|it| {
-                it.role() == Some(Role::ListItem)
-                    && it.bounds().top() >= viewport.top()
-                    && it.bounds().bottom() <= viewport.bottom()
-            })
-            .min_by_key(|it| it.bounds().top())
-            .expect("a full log row is visible");
-        (
-            row.label().unwrap().to_string(),
-            row.bounds().top() - viewport.top(),
-        )
-    })
-    .unwrap()
+    common::first_visible_log_line(cx, window, "log-lines")
 }
 
 #[gpui_kit::test]

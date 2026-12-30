@@ -13,6 +13,8 @@ mod colors;
 pub(crate) mod find;
 pub mod gauge;
 pub mod hue;
+mod list_row;
+pub mod log_view;
 mod look;
 pub mod machine;
 pub mod mark;
@@ -68,13 +70,16 @@ pub use app_tile::{open_button, star, AppTile};
 pub use arrows::between_cards;
 pub use bars::{tabs, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, columns, details, empty, facts, large_cards,
-    most_beside, named_technical, overview, person, person_head, quiet, quiet_name, side_panel,
-    side_panel_of, small_cards, spoken, technical, technical_in, ticks, uneven_cards,
+    card, card_head, card_text, card_title, cards, chart_head, columns, details, disclosure, empty,
+    facts, large_cards, most_beside, named_technical, overview, person, person_head,
+    project_picture, quiet, quiet_line, quiet_name, side_panel, side_panel_of, small_cards, spoken,
+    technical, technical_in, ticks, uneven_cards,
 };
 pub use charts::{copies, count, counted, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
+pub use list_row::{items, leading_items, Item};
 pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
+pub use menu::RowAction;
 pub use menu::{more, pick, pick_compact, pick_field, Pick};
 pub use miniature::{miniature, Picture};
 pub use said::{announce, announced, announcement, problem, Announced};
@@ -279,6 +284,76 @@ impl RenderOnce for Scrolling {
             ))
             .vertical_scrollbar(&handle)
     }
+}
+
+/// An index beside a scrollable settings page. In a narrow window the same
+/// controls wrap above the sections, in the same keyboard order.
+pub fn indexed_sections(
+    name: &'static str,
+    sections: Vec<(&'static str, AnyElement)>,
+    scroll: &ScrollHandle,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let narrow = in_points(window.viewport_size().width, cx) < 720.;
+    let buttons = sections
+        .iter()
+        .enumerate()
+        .map(|(index, (label, _))| {
+            let scroll = scroll.clone();
+            let id = ElementId::Name(format!("settings-section-{index}").into());
+            let scroll_index = index + usize::from(narrow);
+            Button::new(id)
+                .ghost()
+                .label(*label)
+                .on_click(move |_, window, _| {
+                    scroll.scroll_to_top_of_item(scroll_index);
+                    window.refresh();
+                })
+        })
+        .collect::<Vec<_>>();
+    let index = div()
+        .id("settings-index")
+        .role(Role::Navigation)
+        .aria_label(name)
+        .flex()
+        .flex_none()
+        .items_start()
+        .gap_1()
+        .when(narrow, |index| index.flex_wrap())
+        .when(!narrow, |index| index.flex_col().w(points(120.)))
+        .children(buttons);
+    let (above, beside) = if narrow {
+        (Some(index), None)
+    } else {
+        (None, Some(index))
+    };
+    div()
+        .flex()
+        .min_h_0()
+        .flex_1()
+        .gap_4()
+        .pt_4()
+        .px_4()
+        .children(beside)
+        .child(
+            div()
+                .id("scroll-area")
+                .test_support()
+                .track_scroll(scroll)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .gap_6()
+                .pr_4()
+                .pb_4()
+                .overflow_y_scroll()
+                .children(above)
+                .children(sections.into_iter().map(|(_, section)| section))
+                .vertical_scrollbar(scroll),
+        )
 }
 
 /// Gives a scrollable surface with its own offset a visible vertical thumb.
@@ -1090,13 +1165,13 @@ pub fn views_sized<const N: usize>(
 /// A box to tick, with its words as its name.
 pub fn check(
     id: impl Into<ElementId>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div().flex().child(
         Checkbox::new(id)
-            .label(label)
+            .label(label.into())
             // Its words wrap where they do not fit on one line.
             .min_w_0()
             .checked(checked)
@@ -1104,6 +1179,30 @@ pub fn check(
     )
 }
 
+pub fn choice_check(
+    id: impl Into<ElementId>,
+    label: String,
+    checked: bool,
+    unavailable: Option<&'static str>,
+    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let name = unavailable.map_or_else(|| label.clone(), |reason| format!("{label}. {reason}"));
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            Checkbox::new(id)
+                .label(label)
+                .accessibility_label(name)
+                .min_w_0()
+                .checked(checked)
+                .disabled(unavailable.is_some())
+                .on_click(on_change),
+        )
+        .children(unavailable.map(|reason| quiet(reason, cx)))
+}
 /// Controls side by side, such as the buttons of a form.
 pub fn row(id: impl Into<ElementId>, children: Vec<gpui_kit::AnyElement>) -> impl IntoElement {
     div()
@@ -1547,7 +1646,7 @@ pub fn indexed_scroll(area: impl ScrollableElement, handle: &ScrollHandle) -> Sc
 
 pub(crate) fn scrolling_gestures(
     id: impl Into<ElementId>,
-    handle: &ScrollHandle,
+    handle: &(impl ScrollbarHandle + Clone),
     area: impl IntoElement,
 ) -> ScrollBounce {
     ScrollBounce::new(id, handle, area)

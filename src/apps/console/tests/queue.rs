@@ -137,14 +137,15 @@ fn count(fixture: &Fixture, operation: &str) -> usize {
 #[gpui_kit::test]
 async fn an_operator_sees_the_installation_queue_and_the_ceiling(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let (window, _) = on_queue(cx, &fixture, true).await;
+    let (window, shell) = on_queue(cx, &fixture, true).await;
     assert_eq!(count(&fixture, "getEphemeralQueue"), 1);
     assert!(request(&fixture, "getOrganisationEphemeralCeiling")
         .path
         .contains(LAB));
+    assert!(spoken(cx, window).contains(&words::waiting(3)));
+    visit(cx, window, &shell, Route::Limits);
     let tree = spoken(cx, window);
     for expected in [
-        &words::waiting(3),
         words::CEILING,
         words::ORGANISATION_POLICY,
         words::PROJECT_POLICY,
@@ -166,7 +167,7 @@ async fn an_operator_sees_the_installation_queue_and_the_ceiling(cx: &mut TestAp
 #[gpui_kit::test]
 async fn a_project_lists_its_requests_and_its_policies(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let (window, _) = on_queue(cx, &fixture, false).await;
+    let (window, shell) = on_queue(cx, &fixture, false).await;
     // Someone who is not an operator reads neither the installation's queue
     // nor the ceiling, and is not shown a place for them.
     assert_eq!(count(&fixture, "getEphemeralQueue"), 0);
@@ -179,14 +180,16 @@ async fn a_project_lists_its_requests_and_its_policies(cx: &mut TestAppContext) 
         "Open request Linux sandbox example/ci, Waiting, Processor 1 CPU, Memory 2 GB, Waits until",
         "Open request Linux sandbox example/db, Ready",
         "Until 15 December 2025, 01:03 UTC",
-        words::PROJECT_POLICY,
-        // Ada Example owns Example Lab, so she reads its policy too.
-        words::ORGANISATION_POLICY,
-        "2 hours",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    assert!(!tree.contains(words::CEILING), "{tree}");
+    visit(cx, window, &shell, Route::Limits);
+    let limits = spoken(cx, window);
+    for policy in [words::PROJECT_POLICY, words::ORGANISATION_POLICY, "2 hours"] {
+        assert!(limits.contains(policy), "lacks {policy}: {limits}");
+    }
+    assert!(!limits.contains(words::CEILING), "{limits}");
+    visit(cx, window, &shell, Route::Queue);
 
     // A project without requests says so.
     fixture.api.reply(
@@ -232,7 +235,7 @@ async fn a_request_that_is_cleaned_up_is_not_over_yet(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_member_of_an_organisation_does_not_read_its_policy(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let (window, _) = on_queue(cx, &fixture, false).await;
+    let (window, shell) = on_queue(cx, &fixture, false).await;
     assert_eq!(count(&fixture, "getOrganisationEphemeralPolicy"), 1);
     fixture.api.reply(
         "listProjects",
@@ -260,6 +263,7 @@ async fn a_member_of_an_organisation_does_not_read_its_policy(cx: &mut TestAppCo
     common::choose(cx, window, "organisation-choice", "Example Works");
     settle(cx);
     assert_eq!(count(&fixture, "getOrganisationEphemeralPolicy"), 1);
+    visit(cx, window, &shell, Route::Limits);
     let tree = spoken(cx, window);
     assert!(!tree.contains(words::ORGANISATION_POLICY), "{tree}");
     assert!(
@@ -414,6 +418,7 @@ async fn a_queue_opened_without_a_connection_is_complete_once_it_is_back(cx: &mu
         .reply("getMe", FakeResponse::new(200, common::me()));
     advance(cx);
     assert!(matches!(common::state(cx), Session::SignedIn(_)));
+    visit(cx, window, &shell, Route::Limits);
     let tree = spoken(cx, window);
     for expected in [words::PROJECT_POLICY, words::ORGANISATION_POLICY] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");

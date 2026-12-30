@@ -18,6 +18,7 @@ async fn at_home(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle
     settle(cx);
     visit(cx, window, &shell, Route::Home);
     settle(cx);
+    assert_eq!(route(cx, &shell), Route::Projects);
     (window, shell)
 }
 
@@ -28,6 +29,7 @@ fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
 /// A cluster of five machines, for Home and for the cards on it.
 fn cluster() -> Fixture {
     let fixture = Fixture::signed_in();
+    fixture.answer_empty_project_extras();
     for _ in 0..2 {
         fixture.answer_cluster(5);
     }
@@ -49,6 +51,7 @@ fn cluster() -> Fixture {
 async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
     let fixture = cluster();
     let (window, shell) = at_home(cx, &fixture).await;
+    common::click_within(cx, window, "more-items", "toggle");
     let tree = spoken(cx, window);
     for expected in [
         "4 things need a look. 5 machines · 7 services",
@@ -57,8 +60,6 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
         "Maple, Machine, Away for 2 hours",
         "app.example.com, Example Website, Its service no longer",
         "render, Example Website, 0 of 2 healthy. No machine has enough room left",
-        "Open the cluster. Processor 42% in use together. ",
-        "3 of 5 machines measured. Birch. Runs the cluster",
         "Open project Example Website",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -77,7 +78,14 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
 async fn the_machines_and_the_projects_open_from_home(cx: &mut TestAppContext) {
     let fixture = cluster();
     let (window, shell) = at_home(cx, &fixture).await;
+    fixture
+        .api
+        .reply_by("getVm", |_| FakeResponse::new(200, common::builder()));
     fixture.answer_every_read(12);
+    visit(cx, window, &shell, Route::ClusterSummary);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Open the cluster. Processor"), "{tree}");
+    assert!(tree.contains("machines measured"), "{tree}");
     click(cx, window, "open-cluster");
     assert_eq!(route(cx, &shell), Route::Nodes);
     visit(cx, window, &shell, Route::Home);
@@ -92,6 +100,7 @@ async fn someone_without_machines_sees_only_what_they_run(cx: &mut TestAppContex
     fixture.answer_me();
     fixture.answer_home();
     let (window, _) = at_home(cx, &fixture).await;
+    common::click_within(cx, window, "project-health", "toggle");
     let tree = spoken(cx, window);
     // They cannot see inside every project of their organisations.
     assert!(tree.contains(words::NOTHING_SEEN), "{tree}");
@@ -120,6 +129,7 @@ async fn someone_without_machines_hears_that_their_app_is_healthy(cx: &mut TestA
     }
     fixture.answer_home();
     let (window, _) = at_home(cx, &fixture).await;
+    common::click_within(cx, window, "project-health", "toggle");
     let tree = spoken(cx, window);
     assert!(tree.contains(words::SEEN_HEALTHY), "{tree}");
     assert!(!tree.contains("unknown state"), "{tree}");

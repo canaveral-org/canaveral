@@ -154,14 +154,10 @@ impl ServicesScreen {
                     .map(|service| {
                         let navigate = navigate.clone();
                         let to = Route::Service(organisation, project, service.id);
-                        card(
-                            service,
-                            Rc::new(move |window, cx| navigate(to, window, cx)),
-                            cx,
-                        )
+                        card(service, Rc::new(move |window, cx| navigate(to, window, cx)))
                     })
                     .collect();
-                kit::cards("services", words::LIST, cards).into_any_element()
+                kit::items("services", words::LIST, cards, cx).into_any_element()
             },
             cx,
         );
@@ -169,40 +165,23 @@ impl ServicesScreen {
     }
 }
 
-/// A service by its name, how it does, and a square for each of its copies.
-fn card(service: &ServiceResource, open: OnSelect, cx: &App) -> AnyElement {
-    let (tone, state, copies) = words::standing(service);
-    let id = |part: &str| ElementId::Name(format!("{part}-{}", service.id).into());
+/// A service by its name, its addresses and how its copies do.
+fn card(service: &ServiceResource, open: OnSelect) -> kit::Item {
+    let (tone, state, _) = words::standing(service);
     let ports = words::ports_of(service).unwrap_or_else(|| look::Kind::Service.word().into());
-    kit::card(
-        id("open"),
-        format!("{}, {}", words::open(service), words::status(service)),
-        Some(open),
-        vec![
-            kit::card_head(
-                Symbol::Kind(look::Kind::Service),
-                service.spec.name.clone(),
-                ports,
-                cx,
-            )
-            .into_any_element(),
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(kit::status(id("state"), tone, state, cx))
-                .child(kit::copies(
-                    id("copies"),
-                    words::status(service),
-                    &copies,
-                    look::Kind::Service,
-                    cx,
-                ))
-                .into_any_element(),
-        ],
+    kit::Item::new(
+        ElementId::Name(format!("open-{}", service.id).into()),
+        Symbol::Kind(look::Kind::Service),
+        service.spec.name.clone(),
+        ports,
     )
-    .into_any_element()
+    .named(format!(
+        "{}, {}",
+        words::open(service),
+        words::status(service)
+    ))
+    .state(Some((tone, state)))
+    .open(open)
 }
 
 impl Render for ServicesScreen {

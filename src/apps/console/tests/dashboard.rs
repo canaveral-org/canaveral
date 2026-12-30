@@ -660,7 +660,7 @@ async fn as_project_admin(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle,
     fixture.answer_member([shown_apps(true), other_apps()]);
     answer_home(&fixture);
     let (window, shell) = launch(cx, &fixture).await;
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
     (fixture, window, shell)
 }
 
@@ -759,7 +759,7 @@ async fn a_lost_connection_moves_nobody(cx: &mut TestAppContext) {
     }
     answer_home(&fixture);
     click(cx, window, "back");
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
 }
 
 #[gpui_kit::test]
@@ -892,7 +892,7 @@ async fn a_first_read_that_fails_leads_on_once_it_works(cx: &mut TestAppContext)
     fixture.answer_apps([shown_apps(true), other_apps()]);
     answer_home(&fixture);
     click(cx, window, "reload");
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
 }
 
 /// It cannot say who only uses apps, so nobody loses a screen that they had.
@@ -913,7 +913,7 @@ async fn a_cluster_from_before_the_dashboard_keeps_every_screen(cx: &mut TestApp
         .reply("getOpenApi", ok(contract(known("listShownApps"))));
     answer_home(&fixture);
     let (window, shell) = launch(cx, &fixture).await;
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
     expect(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
     assert!(cx.update(|cx| Session::global(cx)
         .read(cx)
@@ -1059,7 +1059,7 @@ async fn an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other(
     answer_home(&fixture);
     let (window, shell) = launch(cx, &fixture).await;
     // Someone who builds starts where they build, once their projects say so.
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
     click(cx, window, "Apps");
     assert_eq!(route(cx, &shell), Route::Dashboard);
     let tree = spoken(cx, window);

@@ -3,7 +3,10 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use canaveral_sdk::{
-    types::{CanvasPlace, Id, RouteResource, ServiceResource, VmResource, VolumeResource},
+    types::{
+        CanvasPlace, DatabaseResource, Id, RouteResource, SecretResource, ServiceResource,
+        VmResource, VolumeResource,
+    },
     CanaveralClient, Error,
 };
 use gpui_kit::{App, AppContext as _, Entity};
@@ -22,6 +25,8 @@ pub struct ProjectLists {
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
     pub routes: Vec<RouteResource>,
+    pub databases: Vec<DatabaseResource>,
+    pub secrets: Vec<SecretResource>,
     /// Where people put them on the canvas of the project.
     pub places: Vec<CanvasPlace>,
 }
@@ -32,6 +37,8 @@ impl ProjectLists {
             && self.vms.is_empty()
             && self.volumes.is_empty()
             && self.routes.is_empty()
+            && self.databases.is_empty()
+            && self.secrets.is_empty()
     }
 }
 
@@ -45,9 +52,8 @@ pub enum Look {
     Failed,
 }
 
-/// What is in each of `projects`. A project takes five requests however much
-/// is in it, and four when it is empty. The projects are read one after the
-/// other, because this is repeated while their cards are on screen.
+/// What is in each of `projects`. The projects are read one after the other,
+/// because this is repeated while their cards are on screen.
 pub fn project_lists(
     organisation: Id,
     projects: Vec<Id>,
@@ -117,11 +123,31 @@ async fn lists(
         |value| serde_json::from_value(value).ok(),
     )
     .await?;
+    let api = client.clone();
+    let databases = visible(
+        all(
+            move |page| api.list_databases(organisation, project, page),
+            |value| serde_json::from_value(value).ok(),
+        )
+        .await,
+    )?
+    .unwrap_or_default();
+    let api = client.clone();
+    let secrets = visible(
+        all(
+            move |page| api.list_secrets(organisation, project, page),
+            |value| serde_json::from_value(value).ok(),
+        )
+        .await,
+    )?
+    .unwrap_or_default();
     let mut lists = ProjectLists {
         services,
         vms,
         volumes,
         routes,
+        databases,
+        secrets,
         places: Vec::new(),
     };
     if !lists.is_empty() {

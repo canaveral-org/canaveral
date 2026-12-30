@@ -17,7 +17,8 @@ use gpui_kit::{
 };
 
 use super::{
-    look::{hsla, palette, symbol_tile, Symbol},
+    look::{hsla, palette, symbol_tile, Status, Symbol},
+    miniature::{miniature, Picture},
     OnSelect,
 };
 use crate::model::text;
@@ -43,7 +44,7 @@ pub fn large_cards(
     name: &'static str,
     cards: Vec<AnyElement>,
 ) -> impl IntoElement {
-    grid(id, name, cards, 280., 520.)
+    grid(id, name, cards, 224., 400.)
 }
 
 /// The same for cards of very different heights, such as one with a form: each
@@ -120,7 +121,28 @@ pub fn card(
         on_open,
         children,
         ground: None,
+        preview: false,
     }
+}
+
+pub fn project_picture(
+    picture: Picture,
+    faded: bool,
+    state: Option<Status>,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .when(faded, |picture| {
+                    picture.opacity(super::system::faded(0.5, cx))
+                })
+                .child(miniature(picture, cx)),
+        )
+        .child(div().h_5().px_2().children(state))
 }
 
 #[derive(IntoElement)]
@@ -130,6 +152,7 @@ pub struct Card {
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
     ground: Option<Hsla>,
+    preview: bool,
 }
 
 impl Card {
@@ -138,6 +161,16 @@ impl Card {
     pub fn on_panel(self, cx: &App) -> Self {
         let ground = (!cx.theme().is_dark()).then(|| hsla(palette(cx).canvas));
         Self { ground, ..self }
+    }
+
+    pub fn project_preview(self, title: impl Into<SharedString>) -> Self {
+        let mut children = vec![div().px_2().child(card_title(title)).into_any_element()];
+        children.extend(self.children);
+        Self {
+            preview: true,
+            children,
+            ..self
+        }
     }
 }
 
@@ -151,6 +184,16 @@ impl RenderOnce for Card {
             .w_full()
             .min_w_0()
             .p_4()
+            .when(self.preview, |card| {
+                card.gap_3()
+                    .px_2()
+                    .pt_3()
+                    .pb_2()
+                    .shadow_none()
+                    .bg(hsla(palette(cx).raised))
+                    .border_1()
+                    .border_color(hsla(palette(cx).edge))
+            })
             .when_some(self.ground, |card, ground| card.bg(ground))
             .children(self.children);
         let Some(on_open) = self.on_open else {
@@ -223,6 +266,30 @@ pub fn card_head(
     head(symbol_tile(symbol, cx), title, detail, cx)
 }
 
+pub fn chart_head(
+    symbol: Symbol,
+    title: impl Into<SharedString>,
+    state: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .justify_between()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap_3()
+                .child(symbol_tile(symbol, cx))
+                .child(card_title(title)),
+        )
+        .child(state)
+}
+
 fn head(
     picture: impl IntoElement,
     title: Div,
@@ -266,6 +333,16 @@ pub fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .text_xs()
         .text_color(hsla(palette(cx).quiet))
         .child(text.into())
+}
+
+/// Quiet text that is read on its own, such as a filter result or an axis.
+pub fn quiet_line(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
+    let text = text.into();
+    spoken(id, text.clone(), quiet(text, cx))
 }
 
 /// A name of less weight, which is cut off where there is no room for it.
@@ -536,6 +613,28 @@ pub fn technical_in(
     content: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
+    disclosure_in(id, name, text::TECHNICAL, open, content, cx)
+}
+
+pub fn disclosure(
+    id: &'static str,
+    label: &'static str,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let open = window.use_keyed_state(id, cx, |_, _| false);
+    disclosure_in(id, label.to_owned(), label, open, content, cx)
+}
+
+fn disclosure_in(
+    id: &'static str,
+    name: String,
+    label: &'static str,
+    open: Entity<bool>,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
     let is_open = *open.read(cx);
     let chevron = if is_open {
         IconName::ChevronDown
@@ -558,7 +657,7 @@ pub fn technical_in(
         .text_color(cx.theme().muted_foreground)
         .hover(move |this| this.text_color(hovered))
         .child(Icon::new(chevron).size_4().flex_none())
-        .child(div().min_w_0().child(text::TECHNICAL));
+        .child(div().min_w_0().child(label));
     let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         open.update(cx, |open, cx| {
             *open = !*open;
@@ -571,11 +670,9 @@ pub fn technical_in(
         .flex_col()
         .gap_3()
         .child(
-            // The words, not the edge of the button, line up with the rest.
             div()
                 .flex()
                 .min_w_0()
-                .ml(px(-9.))
                 .child(super::pressable("toggle", name, surface, toggle).expanded(is_open)),
         )
         .when(is_open, |this| this.child(content))

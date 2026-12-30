@@ -12,6 +12,32 @@ pub const LOADING: &str = "Loading projects…";
 pub const EMPTY: &str = "This organisation has no project that you can see.";
 pub const EMPTY_TITLE: &str = "No projects yet";
 pub const EMPTY_THEN: &str = "Make the first one with New project.";
+pub const EMPTY_CANVAS: &str = "Add services, databases or virtual machines here.";
+pub const SORT: &str = "Sort projects";
+pub const SORT_RECENT: &str = "Selected project first";
+pub const SORT_NEW: &str = "Newest projects first";
+pub const SORT_NAME: &str = "Name";
+pub const FILTER: &str = "Filter projects";
+pub const CLEAR_FILTER: &str = "Clear filter";
+pub const PREVIOUS_PAGE: &str = "Previous projects";
+pub const NEXT_PAGE: &str = "Next projects";
+
+pub fn count(count: usize) -> String {
+    if count == 1 {
+        "1 project".into()
+    } else {
+        format!("{count} projects")
+    }
+}
+
+pub fn page(first: usize, last: usize, count: usize) -> String {
+    format!("{first}–{last} of {count}")
+}
+
+pub fn no_match(query: &str) -> String {
+    format!("No projects match “{query}”.")
+}
+
 /// On the card of a project that this person may not look into.
 pub const NOT_ADMIN: &str = "Only its admins see what is in it";
 pub const NOT_READ: &str = "Could not read what is in it";
@@ -39,6 +65,47 @@ pub const DELETE_TITLE: &str = "Delete project";
 pub const DELETE_INTRO: &str =
     "Deleting a project cannot be undone. The installation refuses while the project still holds anything.";
 pub const DELETE_SUBMIT: &str = "Delete project";
+pub const SETTINGS_INDEX: &str = "Project settings sections";
+pub const LIMITS: &str = "Limits";
+pub const DANGER: &str = "Danger";
+pub const SERVICE_LOADING: &str = "Reading services…";
+pub const SERVICE_EMPTY: &str =
+    "Add a service to this project to see what it uses or what it writes.";
+pub const USE_LOADING: &str = "Reading what this service uses…";
+pub const NO_MEASUREMENTS: &str = "No measurements in the last hour.";
+pub const LOGS_LOADING: &str = "Reading logs…";
+pub const LOGS_EMPTY: &str = "These services have no log lines yet.";
+pub const SERVICE_PICK: &str = "Choose services";
+pub const SERVICE_CAP: &str = "Choose up to eight services to read their logs.";
+pub const SERVICE_CAP_REACHED: &str = "Remove a service to choose another.";
+pub const NO_SERVICES_CHOSEN: &str = "No services chosen";
+pub const LOG_SEARCH: &str = "Search logs";
+pub const LOG_LIST: &str = "Project log lines";
+pub const FILTER_SERVICE: &str = "Filter by service";
+pub const ALL_CHOSEN_SERVICES: &str = "All chosen services";
+pub const COPY_LOGS: &str = "Copy shown logs";
+pub const LOGS_COPIED: &str = "Logs copied";
+pub const LOGS_REFUSED: &str = "Only project admins can read these logs.";
+pub const LOGS_MISSING: &str = "This service could not be found.";
+
+pub fn reading_services(names: &[String]) -> String {
+    format!("Showing logs for {}", names.join(", "))
+}
+
+pub fn no_logs_match(query: &str) -> String {
+    format!("No log lines match “{query}”.")
+}
+
+pub fn logs_delayed(at: u64) -> String {
+    format!(
+        "Could not read newer lines since {}. Trying again.",
+        format::moment(at)
+    )
+}
+
+pub fn log_line(service: &str, body: &str) -> String {
+    format!("{service}  {body}")
+}
 
 pub const PROJECT_LOADING: &str = "Loading the project…";
 pub const PROJECT_ID: &str = "Project ID";

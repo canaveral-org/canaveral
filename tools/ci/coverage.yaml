@@ -8862,7 +8862,7 @@ coverage:
           - canaveral_console::home::model::tests::an_address_counts_as_much_as_a_service
           - canaveral_console::home::model::tests::what_is_hidden_is_counted_under_the_headline
           - canaveral_console::home::model::tests::the_rings_say_of_how_many_machines_they_are
-          - canaveral_console::home::model::tests::the_last_project_comes_first
+          - canaveral_console::screens::projects::tests::projects_can_be_sorted_and_filtered_without_losing_the_selected_project
           - start::a_new_account_stays_where_its_id_is_shown
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
@@ -8899,6 +8899,7 @@ coverage:
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
           - accessibility::the_apps_stay_while_two_screens_read_them
           - accessibility::every_screen_works_with_the_largest_text
+          - accessibility::project_settings_and_invitation_menus_are_reachable_at_both_text_sizes
           - accessibility::every_signed_out_screen_works_with_the_largest_text
           - accessibility::every_dialog_and_menu_works_with_the_largest_text
           - accessibility::the_form_of_a_new_service_works_with_the_largest_text
@@ -9373,6 +9374,7 @@ coverage:
           - projects::installed::a_real_project_opens_and_follows_changes_until_it_is_deleted
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
           - projects::a_card_says_what_is_in_its_project
+          - projects::databases_and_secrets_make_a_project_preview_nonempty
           - projects::a_card_says_that_its_project_could_not_be_read
           - projects::a_card_without_the_places_of_its_blocks_says_so
           - projects::a_card_says_when_what_it_shows_is_old
@@ -9381,6 +9383,13 @@ coverage:
           - canaveral_console::project_canvas::tests::a_card_counts_virtual_machines
           - canaveral_console::project_canvas::tests::a_miniature_has_the_blocks_where_people_put_them
           - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small
+          - project_observability::project_logs_put_the_service_first_and_merge_by_time
+          - project_observability::a_trackpad_scrolls_the_project_log_at_a_large_text_size
+          - project_observability::more_than_eight_services_requires_a_choice_before_reading
+          - project_observability::refused_project_logs_say_who_can_read_them
+          - project_observability::project_charts_show_a_row_for_each_service_and_keep_refusals_local
+          - canaveral_console::model::usage::tests::project_charts_use_one_end_even_when_services_answer_at_different_times
+          - window::resource_lists_share_their_columns_and_the_title_at_both_text_sizes
           - projects::without_organisations_there_is_nothing_to_choose
           - projects::an_owner_creates_a_project
           - projects::a_project_opens_and_back_and_forward_work
@@ -9413,6 +9422,7 @@ coverage:
           - services::standalone_logs_show_the_service_name_once
           - service_panel::logs::logs_drain_pages_and_read_only_in_the_logs_view
           - service_panel::logs::logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up
+          - accessibility::a_trackpad_scrolls_service_logs_with_a_waiting_change
           - service_panel::logs::logs_filter_and_copy_the_shown_lines
           - service_panel::logs::logs_explain_each_copy_state_and_keep_lines_from_before
           - service_panel::logs::logs_resume_after_a_failed_read_with_the_same_cursor

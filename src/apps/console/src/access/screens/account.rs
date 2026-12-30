@@ -30,6 +30,7 @@ pub struct AccountScreen {
     session: Entity<Session>,
     organisations: Entity<Live<Vec<OrganisationListItem>>>,
     navigate: Navigate,
+    invitations: bool,
     /// The dialog this screen opened last, while it is open.
     dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: Vec<Subscription>,
@@ -47,6 +48,7 @@ impl AccountScreen {
             session,
             organisations,
             navigate,
+            invitations: false,
             dialog: None,
             _observing: observing,
         }
@@ -60,6 +62,24 @@ impl AccountScreen {
     /// The dialog this screen opened, while it is open.
     pub fn dialog(&self) -> Option<Entity<ChangeDialog>> {
         self.dialog.as_ref()?.upgrade()
+    }
+
+    pub fn show_invitations(&mut self, invitations: bool, cx: &mut Context<Self>) {
+        if self.invitations != invitations {
+            self.invitations = invitations;
+            cx.notify();
+        }
+    }
+
+    fn invitation_button(&self, cx: &Context<Self>) -> gpui_kit::AnyElement {
+        kit::action(
+            "accept-invitation",
+            text::account::ACCEPT_INVITATION,
+            None,
+            true,
+            cx.listener(|this, _, window, cx| this.accept_invitation(window, cx)),
+        )
+        .into_any_element()
     }
 
     /// Opens the dialog that changes the account's name.
@@ -121,6 +141,16 @@ impl Render for AccountScreen {
             let texts = text::account_unavailable(self.session.read(cx).state());
             return super::signed_out_saying(texts, &self.session, cx);
         };
+        if self.invitations {
+            return div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_4()
+                .child(kit::quiet(text::account::ACCEPT_INVITATION_INTRO, cx))
+                .child(self.invitation_button(cx))
+                .into_any_element();
+        }
         let account = &me.account;
         let about = text::account::about(account.operator, &format::date(account.created_at));
         let details = div()
@@ -153,14 +183,7 @@ impl Render for AccountScreen {
                         cx.listener(|this, _, window, cx| this.change_name(window, cx)),
                     )
                     .into_any_element(),
-                    kit::action(
-                        "accept-invitation",
-                        text::account::ACCEPT_INVITATION,
-                        None,
-                        true,
-                        cx.listener(|this, _, window, cx| this.accept_invitation(window, cx)),
-                    )
-                    .into_any_element(),
+                    self.invitation_button(cx),
                 ],
             ));
         let navigate = self.navigate.clone();
@@ -183,17 +206,16 @@ impl Render for AccountScreen {
                     .map(|row| {
                         let role = text::role(&row.role);
                         let (navigate, to) = (navigate.clone(), Route::Organisation(row.id));
-                        kit::card(
+                        kit::Item::new(
                             ElementId::Name(format!("open-{}", row.id).into()),
-                            format!("{}, {role}", row.organisation),
-                            Some(Rc::new(move |window, cx| navigate(to, window, cx))),
-                            vec![kit::card_head(Symbol::Projects, row.organisation, role, cx)
-                                .into_any_element()],
+                            Symbol::Organisation,
+                            row.organisation,
+                            role.to_owned(),
                         )
-                        .into_any_element()
+                        .open(Rc::new(move |window, cx| navigate(to, window, cx)))
                     })
                     .collect();
-                kit::cards("memberships", text::ORGANISATIONS_SECTION, cards).into_any_element()
+                kit::items("memberships", text::ORGANISATIONS_SECTION, cards, cx).into_any_element()
             },
             cx,
         );

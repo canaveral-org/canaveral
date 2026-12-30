@@ -174,8 +174,8 @@ async fn the_side_bar_works_from_the_keyboard(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
         // From the screen, walk past its tabs and the person menu to the rail.
         press(window, cx, &["shift-tab", "shift-tab", "shift-tab"]);
-        assert_eq!(focus(window), "Home");
-        press(window, cx, &["down", "down"]);
+        assert_eq!(focus(window), "Settings");
+        press(window, cx, &["home", "down", "down"]);
         assert_eq!(focus(window), "Cluster");
         assert_eq!(
             shell.read(cx).route(),
@@ -187,10 +187,10 @@ async fn the_side_bar_works_from_the_keyboard(cx: &mut TestAppContext) {
         press(window, cx, &["down", "space"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
         press(window, cx, &["home", "up", "enter"]);
-        assert_eq!(shell.read(cx).route(), Route::Home);
-        assert_eq!(focus(window), "Home", "the focus stays in place");
+        assert_eq!(shell.read(cx).route(), Route::Projects);
+        assert_eq!(focus(window), "Projects", "the focus stays in place");
         press(window, cx, &["end"]);
-        assert_eq!(focus(window), "Apps");
+        assert_eq!(focus(window), "Settings");
     })
     .await;
 }
@@ -206,7 +206,7 @@ async fn the_tabs_work_from_the_keyboard(cx: &mut TestAppContext) {
         press(window, cx, &["enter"]);
         assert_eq!(shell.read(cx).route(), Route::Appearance);
         press(window, cx, &["home", "space"]);
-        assert_eq!(shell.read(cx).route(), Route::Account);
+        assert_eq!(shell.read(cx).route(), Route::Settings);
         assert_eq!(focus(window), "Overview");
     })
     .await;
@@ -254,10 +254,10 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
         ];
         let cluster = window.find("cluster-menu").label().unwrap().to_owned();
         for expected in screen.iter().chain(MENUS).chain(&[
-            "Home",
+            "Projects",
             text::frame::FIND,
             &cluster,
-            "Home",
+            "Settings",
             "Account",
             "Connection",
             text::ACCOUNT_ID,
@@ -272,7 +272,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
         press(window, cx, &["secondary-4", "secondary-3", "secondary-["]);
         let bar = [text::GO_TO_SIGN_IN];
         for expected in bar.iter().chain(MENUS).chain(&[
-            "Home",
+            "Projects",
             text::BACK,
             text::FORWARD,
             text::frame::FIND,
@@ -289,7 +289,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
             text::frame::FIND,
             text::FORWARD,
             text::BACK,
-            "Home",
+            "Projects",
         ]
         .into_iter()
         .chain(MENUS.iter().rev().copied())
@@ -447,7 +447,7 @@ async fn a_screen_reader_gets_every_screen(cx: &mut TestAppContext) {
             assert!(cluster.label().unwrap().contains(text::frame::SIGNED_OUT));
             let heading = window.find("screen-title");
             assert_eq!(heading.role(), Some(Role::Heading));
-            assert_eq!(heading.label(), Some(route.area().title));
+            assert_eq!(heading.label(), Some(route.title()));
         });
     }
 }
@@ -466,7 +466,7 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
             text::SAVE_PROFILE,
             text::CANCEL,
         ];
-        for expected in form.iter().chain(MENUS).chain(&["Home"]) {
+        for expected in form.iter().chain(MENUS).chain(&["Projects"]) {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), *expected);
         }
@@ -540,7 +540,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
     use gpui_kit::{px, size, Bounds, Pixels};
 
     let fixture = Fixture::signed_in();
-    fixture.answer_every_read(12);
+    fixture.answer_every_read(36);
     let (window, shell) = common::open(cx, fixture.connection()).await;
     settle(cx);
     let project = Route::ProjectCanvas(
@@ -590,7 +590,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                             == Some(&gpui_kit::ElementId::Name("navigation-icon".into()))
                     })
                     .collect();
-                assert_eq!(icons.len(), if route == project { 2 } else { 5 });
+                assert_eq!(icons.len(), if route == project { 4 } else { 7 });
                 for icon in icons {
                     close(icon.bounds().center().x, centre, "rail icon centre line");
                     close(icon.bounds().size.width, px(16. * scale), "rail icon width");
@@ -627,13 +627,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                 );
                 if route == project {
                     let canvas_button = bounds(text::frame::CANVAS);
-                    let settings_button = bounds(
-                        Route::Project(
-                            common::LAB.parse().unwrap(),
-                            common::PROJECT.parse().unwrap(),
-                        )
-                        .title(),
-                    );
+                    let charts_button = bounds(text::frame::CHARTS);
                     close(
                         frame.left(),
                         bounds("project-divider").left(),
@@ -670,7 +664,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                         "rail button width",
                     );
                     close(
-                        settings_button.top() - canvas_button.bottom(),
+                        charts_button.top() - canvas_button.bottom(),
                         px(8. * scale),
                         "rail button gap",
                     );
@@ -702,7 +696,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                         .into_iter()
                         .filter(|element| element.path().last() == Some(&"navigation-label".into()))
                         .collect();
-                    assert_eq!(labels.len(), 5);
+                    assert_eq!(labels.len(), 7);
                     for label in labels {
                         close(
                             label.bounds().left(),
@@ -1155,7 +1149,7 @@ async fn a_late_project_list_cannot_reopen_a_closed_menu(cx: &mut TestAppContext
 async fn the_rail_tooltip_starts_clear_of_the_icon_and_focus_ring(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     let fixture = Fixture::signed_in();
-    fixture.answer_every_read(6);
+    fixture.answer_every_read(18);
     let (window, shell) = common::open(cx, fixture.connection()).await;
     settle(cx);
     common::visit(
@@ -2360,4 +2354,84 @@ async fn a_heading_action_stays_on_the_right_when_controls_wrap(cx: &mut TestApp
         assert_eq!(action.right(), main.right() - px(48.));
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn resource_lists_share_their_columns_and_the_title_at_both_text_sizes(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(20);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    for percent in [100, 200] {
+        let scale = f32::from(percent) / 100.;
+        cx.update(|cx| kit::text_size::set(percent, cx));
+        VisualTestContext::from_window(window, cx)
+            .simulate_resize(size(px(1058. * scale), px(690. * scale)));
+        for (route, list, action) in [
+            (Route::Projects, "concerns", Some("new-project")),
+            (Route::Services, "services", Some("new-service")),
+            (Route::VirtualMachines, "vms", Some("new-vm")),
+            (Route::Routes, "routes", Some("new-route")),
+            (Route::Databases, "databases", Some("new-database")),
+            (Route::Queue, "requests", None),
+            (
+                Route::Organisations,
+                "organisations",
+                Some("new-organisation"),
+            ),
+        ] {
+            common::visit(cx, window, &shell, route);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let left = window.find("screen-title").bounds().left();
+                let bounds = window.find(list).bounds();
+                assert_eq!(bounds.left(), left, "{route:?} at {percent}%");
+                let scope = gpui_kit::ElementId::from(list);
+                let elements = window.elements();
+                let column_bounds = |column| {
+                    let column = gpui_kit::ElementId::from(column);
+                    elements
+                        .iter()
+                        .filter(|element| {
+                            element.path().last() == Some(&column)
+                                && element.path().contains(&scope)
+                        })
+                        .map(|element| element.bounds())
+                        .collect::<Vec<_>>()
+                };
+                let icons = column_bounds("row-icon");
+                assert!(!icons.is_empty(), "{route:?} at {percent}%");
+                assert!(
+                    icons.iter().all(|icon| icon.left() == left),
+                    "{route:?} at {percent}%"
+                );
+                for column in ["row-state-column", "row-actions-column"] {
+                    let rows = column_bounds(column);
+                    assert!(!rows.is_empty(), "{route:?} at {percent}%");
+                    assert!(
+                        rows.windows(2)
+                            .all(|pair| pair[0].right() == pair[1].right()),
+                        "{route:?} at {percent}%: {rows:?}"
+                    );
+                }
+                assert!(
+                    column_bounds("row-actions-column")
+                        .iter()
+                        .all(|row| row.right() == bounds.right()),
+                    "{route:?} at {percent}%"
+                );
+                if let Some(action) = action {
+                    assert_eq!(
+                        window.find(action).bounds().right(),
+                        bounds.right(),
+                        "{route:?} at {percent}%"
+                    );
+                }
+            })
+            .unwrap();
+        }
+    }
 }

@@ -506,6 +506,55 @@ pub fn more(
         })
 }
 
+#[derive(Clone)]
+pub struct RowAction {
+    pub id: ElementId,
+    pub label: &'static str,
+    pub name: String,
+    pub unavailable: Option<&'static str>,
+    pub invoke: OnSelect,
+}
+
+pub(super) fn row_actions(
+    id: ElementId,
+    title: String,
+    entries: Vec<RowAction>,
+) -> impl IntoElement {
+    Button::new(id)
+        .ghost()
+        .icon(IconName::Ellipsis)
+        .accessibility_label(title.clone())
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
+            entries.iter().cloned().fold(
+                menu.accessibility_label(title.clone())
+                    .max_w(px(320.).min(window.viewport_size().width - px(16.)))
+                    .scrollable(true),
+                |menu, entry| {
+                    let name = entry.unavailable.map_or(entry.name.clone(), |reason| {
+                        format!("{}. {reason}", entry.name)
+                    });
+                    let invoke = entry.invoke;
+                    menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .id(entry.id.clone())
+                                .test_support()
+                                .flex()
+                                .flex_col()
+                                .child(entry.label)
+                                .children(entry.unavailable.map(|reason| {
+                                    div().text_xs().whitespace_normal().child(reason)
+                                }))
+                        })
+                        .accessibility_label(name)
+                        .disabled(entry.unavailable.is_some())
+                        .on_click(move |_, window, cx| invoke(window, cx)),
+                    )
+                },
+            )
+        })
+}
+
 /// One thing to choose in a [`pick`].
 pub struct Pick {
     pub label: String,

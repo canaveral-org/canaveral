@@ -22,6 +22,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
+  --theme <name>         neutral-light, neutral-dark, clay, harbour or moss
   --private-app <state>  Show one dashboard app, closed, connecting, open or failed
   --contrast <name>      usual or more [usual]
   --session <name>       signed-out, signed-in, member, project-admin,
@@ -125,6 +126,15 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     "dark" => Appearance::Dark,
                     _ => return Err(unknown().into()),
                 }
+            }
+            "--theme" => {
+                use canaveral_console::model::themes::BuiltIn;
+                let theme = BuiltIn::ALL
+                    .into_iter()
+                    .find(|theme| theme.key() == value)
+                    .ok_or_else(unknown)?;
+                snapshot.appearance = theme.theme().appearance();
+                snapshot.steps.push(Step::Theme(theme));
             }
             "--contrast" => {
                 snapshot.contrast = match value.as_str() {

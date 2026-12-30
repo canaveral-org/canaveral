@@ -1,5 +1,4 @@
-//! The first screen: how everything does, what needs a look, the machines and
-//! the last projects. Each of them opens where the person can do something.
+//! Health and attention shared by Projects and the cluster summary.
 
 use std::{
     collections::HashMap,
@@ -9,8 +8,8 @@ use std::{
 
 use canaveral_sdk::types::{Id, Node, NodeMetrics};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity, FontWeight,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use super::{
@@ -27,13 +26,8 @@ use crate::{
         route::Route,
         text::map as map_words,
     },
-    screens::{project_cards::ProjectCards, scope::ProjectChoice, signed_out, Navigate},
+    screens::{signed_out, Navigate},
 };
-
-/// The most projects and things to look at that are here. The rest is one step
-/// away.
-const PROJECTS: usize = 3;
-const CONCERNS: usize = 6;
 
 /// What only an operator can read.
 struct Machines {
@@ -42,42 +36,38 @@ struct Machines {
     _observing: [Subscription; 2],
 }
 
-pub struct HomeScreen {
+#[derive(Clone, Copy)]
+pub enum Summary {
+    Projects,
+    Cluster,
+}
+
+pub struct HealthScreen {
+    summary: Summary,
     session: Entity<Session>,
     navigate: Navigate,
     work: Entity<Live<Work>>,
     machines: Option<Machines>,
-    choice: Entity<ProjectChoice>,
-    cards: Entity<ProjectCards>,
-    _observing: [Subscription; 4],
+    _observing: [Subscription; 2],
 }
 
-impl HomeScreen {
-    pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
+impl HealthScreen {
+    pub fn new(summary: Summary, navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let work = api::all_work(cx);
-        let choice = ProjectChoice::shared(cx);
-        let cards = cx.new(|_| ProjectCards::new(navigate.clone()));
         let mut this = Self {
             _observing: [
-                cx.observe(&session, |this, session, cx| {
-                    // Someone else may see less.
-                    if session.read(cx).state().me().is_none() {
-                        this.cards.update(cx, |cards, _| cards.forget());
-                    }
+                cx.observe(&session, |this, _, cx| {
                     this.follow(cx);
                     cx.notify();
                 }),
                 cx.observe(&work, |_, _, cx| cx.notify()),
-                cx.observe(&choice, |_, _, cx| cx.notify()),
-                cx.observe(&cards, |_, _, cx| cx.notify()),
             ],
+            summary,
             session,
             navigate,
             work,
             machines: None,
-            choice,
-            cards,
         };
         this.follow(cx);
         this
@@ -103,11 +93,6 @@ impl HomeScreen {
         }
     }
 
-    /// Stops reading what only this screen shows while another one does.
-    pub fn rest(&self, cx: &mut App) {
-        self.cards.update(cx, |cards, _| cards.rest());
-    }
-
     fn map(&self, nodes: Option<&[Node]>, work: &Work, cx: &App) -> ClusterMap {
         let unmeasured = HashMap::new();
         let machines = self.machines.as_ref();
@@ -124,7 +109,7 @@ impl HomeScreen {
     }
 
     /// How everything does, once all of it is read.
-    fn everything(&self, cx: &Context<Self>) -> AnyElement {
+    fn everything(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let machines = self.machines.as_ref();
         if let Some(nodes) = machines.map(|machines| &machines.nodes) {
             // Without them nobody can say that everything is healthy.
@@ -134,15 +119,20 @@ impl HomeScreen {
         }
         let nodes = machines.and_then(|it| it.nodes.read(cx).state().loaded());
         let nodes = nodes.map(Vec::as_slice);
-        state_of(
-            "home-data",
-            &self.work,
-            |work| self.shown(&self.map(nodes, work, cx), work, cx),
-            cx,
-        )
+        let state = self.work.read(cx).state();
+        if let Some(work) = state.loaded().cloned() {
+            return self.shown(&self.map(nodes, &work, cx), &work, window, cx);
+        }
+        state_of("home-data", &self.work, |_| div().into_any_element(), cx)
     }
 
-    fn shown(&self, map: &ClusterMap, work: &Work, cx: &App) -> AnyElement {
+    fn shown(
+        &self,
+        map: &ClusterMap,
+        work: &Work,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let concerns = model::concerns(map, work);
         let (tone, says) = model::headline(map, work, &concerns);
         let amounts = model::amounts(map, work);
@@ -175,47 +165,65 @@ impl HomeScreen {
             .when(!amounts.is_empty(), |this| {
                 this.child(kit::quiet(amounts, cx))
             });
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
-            .child(kit::spoken("headline", said, headline))
-            .when(!concerns.is_empty(), |this| {
-                this.child(self.concerns(&concerns, cx))
-            })
-            .when(!map.machines.is_empty(), |this| {
-                this.child(self.cluster(map, cx))
-            })
-            .into_any_element()
+        let headline = kit::spoken("headline", said, headline);
+        match self.summary {
+            Summary::Projects if concerns.is_empty() => {
+                kit::disclosure("project-health", words::OVERVIEW, headline, window, cx)
+                    .into_any_element()
+            }
+            Summary::Projects => div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(headline)
+                .child(self.concerns(&concerns, window, cx))
+                .into_any_element(),
+            Summary::Cluster => div()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .child(headline)
+                .when(!map.machines.is_empty(), |this| {
+                    this.child(self.cluster(map, cx))
+                })
+                .into_any_element(),
+        }
     }
 
-    fn concerns(&self, concerns: &[Concern], cx: &App) -> impl IntoElement {
-        let shown = concerns.iter().take(CONCERNS);
-        let cards = shown.map(|concern| self.concern(concern, cx)).collect();
-        let more = concerns.len().saturating_sub(CONCERNS);
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(kit::cards("concerns", words::CONCERNS, cards))
-            .when(more > 0, |this| {
-                this.child(kit::card_text("more-concerns", words::more(more), cx))
-            });
-        kit::wide_section("needs-a-look", words::CONCERNS, content, cx)
+    fn concerns(
+        &self,
+        concerns: &[Concern],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        let rows = concerns
+            .iter()
+            .map(|concern| self.concern(concern))
+            .collect();
+        kit::leading_items(
+            "concerns",
+            words::CONCERNS,
+            words::MORE_CONCERNS,
+            rows,
+            2,
+            window,
+            cx,
+        )
     }
 
-    fn concern(&self, concern: &Concern, cx: &App) -> AnyElement {
+    fn concern(&self, concern: &Concern) -> kit::Item {
         let symbol = concern.kind.map_or(Symbol::Cluster, Symbol::Kind);
         let place = concern.place();
         let name = format!("{}, {place}, {}", concern.name, concern.what);
-        let id = |part: &str| ElementId::Name(format!("{part}-{}", concern.id).into());
-        let inside = vec![
-            kit::card_head(symbol, concern.name.clone(), place, cx).into_any_element(),
-            kit::status(id("what"), concern.tone, concern.what.clone(), cx)
-                .wraps()
-                .into_any_element(),
-        ];
-        kit::card(id("look-at"), name, Some(self.open(concern.opens)), inside).into_any_element()
+        kit::Item::new(
+            ElementId::Name(format!("look-at-{}", concern.id).into()),
+            symbol,
+            concern.name.clone(),
+            place,
+        )
+        .named(name)
+        .state(Some((concern.tone, concern.what.clone())))
+        .open(self.open(concern.opens))
     }
 
     /// The machines in small, and how full they are together.
@@ -271,61 +279,6 @@ impl HomeScreen {
             vec![inside],
         );
         kit::wide_section("machines", words::MACHINES, card, cx)
-    }
-
-    /// The last projects, each with a picture of what is in it.
-    fn projects(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let choice = self.choice.read(cx);
-        let (organisation, projects) = (choice.organisation()?, choice.projects()?);
-        let last = choice.chosen().map(|(_, project)| project);
-        let content = match projects.read(cx).state() {
-            LiveState::Loaded(projects) => {
-                let ids = projects.iter().map(|project| project.id).collect();
-                let ids = model::last_first(ids, last, PROJECTS);
-                let shown: Vec<_> = ids
-                    .iter()
-                    .filter_map(|id| projects.iter().find(|project| project.id == *id))
-                    .cloned()
-                    .collect();
-                let all = projects.len() > shown.len();
-                self.cards
-                    .update(cx, |cards, cx| cards.look_into(organisation, ids, cx));
-                let read = self.cards.read(cx);
-                let cards = shown.iter();
-                let cards = cards.map(|project| read.card(organisation, project, true, cx));
-                let unread = read.unread(shown.iter().map(|project| project.id));
-                let open = self.open(Route::Projects);
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(kit::large_cards(
-                        "last-projects",
-                        words::PROJECTS,
-                        cards.collect(),
-                    ))
-                    .children(unread)
-                    .when(all, |this| {
-                        this.child(kit::button(
-                            "all-projects",
-                            words::ALL_PROJECTS,
-                            move |_, window, cx| open(window, cx),
-                        ))
-                    })
-                    .into_any_element()
-            }
-            LiveState::Empty => kit::empty(
-                "no-projects",
-                Symbol::Projects,
-                words::NO_PROJECTS,
-                words::NO_PROJECTS_THEN,
-                None,
-                cx,
-            )
-            .into_any_element(),
-            _ => state_of("home-projects", projects, |_| div().into_any_element(), cx),
-        };
-        Some(kit::wide_section("projects", words::PROJECTS, content, cx).into_any_element())
     }
 }
 
@@ -387,8 +340,8 @@ fn machine(machine: &Machine, cx: &App) -> impl IntoElement {
         )
 }
 
-impl Render for HomeScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for HealthScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             return signed_out(&self.session, cx);
         }
@@ -396,13 +349,6 @@ impl Render for HomeScreen {
         if let Some(machines) = &self.machines {
             machines.metrics.update(cx, |live, cx| live.seen(cx));
         }
-        let projects = self.projects(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
-            .child(self.everything(cx))
-            .children(projects)
-            .into_any_element()
+        self.everything(window, cx)
     }
 }

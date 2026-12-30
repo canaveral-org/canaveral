@@ -31,8 +31,27 @@ pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {
 icon_assets!(
     Pictures,
     [
-        House, Rocket, Network, Settings, LayoutGrid, Server, Database, CircleUser, Box, HardDrive,
-        Monitor, Globe, Lock, AppWindow, Braces, Building2, Users, KeyRound, Mail
+        House,
+        Rocket,
+        Network,
+        Settings,
+        LayoutGrid,
+        Server,
+        Database,
+        CircleUser,
+        Box,
+        HardDrive,
+        Monitor,
+        Globe,
+        Lock,
+        AppWindow,
+        Braces,
+        Building2,
+        Users,
+        KeyRound,
+        Mail,
+        ChartNoAxesColumn,
+        List
     ]
 );
 
@@ -63,6 +82,8 @@ impl AssetSource for Assets {
 pub enum Symbol {
     Rocket,
     Canvas,
+    Charts,
+    Logs,
     Settings,
     Home,
     Projects,
@@ -92,6 +113,8 @@ impl Symbol {
         let name = match self {
             Symbol::Rocket => IconName::Rocket,
             Symbol::Canvas => IconName::Network,
+            Symbol::Charts => IconName::ChartNoAxesColumn,
+            Symbol::Logs => IconName::List,
             Symbol::Settings => IconName::Settings,
             Symbol::Home => IconName::House,
             Symbol::Projects => IconName::LayoutGrid,
@@ -156,6 +179,7 @@ pub fn status(
         id: id.into(),
         tone,
         word: word.into(),
+        detail: None,
         color: hsla(tone.text(palette(cx))),
         size: points(12.),
         wraps: false,
@@ -167,12 +191,21 @@ pub struct Status {
     id: ElementId,
     tone: Tone,
     word: SharedString,
+    detail: Option<SharedString>,
     color: Hsla,
     size: Rems,
     wraps: bool,
 }
 
 impl Status {
+    /// Keep a short detail such as a count visible beside long status words.
+    pub fn with_detail(self, detail: Option<String>) -> Self {
+        Self {
+            detail: detail.map(Into::into),
+            ..self
+        }
+    }
+
     /// The words go on below each other, with the mark beside the first line.
     pub fn wraps(self) -> Self {
         Self {
@@ -196,11 +229,29 @@ impl RenderOnce for Status {
             .items_center()
             .child(mark(self.tone, 8.))
             .child(line);
+        let name = self.detail.as_ref().map_or_else(
+            || self.word.clone(),
+            |detail| format!("{}, {detail}", self.word).into(),
+        );
+        let words = div()
+            .min_w_0()
+            .when(!self.wraps, |words| words.truncate())
+            .child(self.word);
+        let words = if let Some(detail) = self.detail {
+            div()
+                .flex()
+                .min_w_0()
+                .gap_1()
+                .child(words)
+                .child(div().max_w_full().flex_none().truncate().child(detail))
+        } else {
+            words
+        };
         div()
             .id(self.id)
             .test_support()
             .role(Role::Label)
-            .aria_label(self.word.clone())
+            .aria_label(name)
             .flex()
             .items_start()
             .gap_2()
@@ -208,12 +259,7 @@ impl RenderOnce for Status {
             .text_size(self.size)
             .text_color(self.color)
             .child(mark)
-            .child(
-                div()
-                    .min_w_0()
-                    .when(!self.wraps, |words| words.truncate())
-                    .child(self.word),
-            )
+            .child(words)
     }
 }
 
@@ -223,11 +269,31 @@ mod tests {
 
     #[test]
     fn every_symbol_has_a_picture() {
-        use Symbol::{Account, Apps, Cluster, Home, Json, Locked, Projects, Secret, Storage};
+        use Symbol::*;
         let others = [
-            Home, Projects, Cluster, Storage, Apps, Account, Locked, Json, Secret,
+            Rocket,
+            Canvas,
+            Charts,
+            Logs,
+            Settings,
+            Home,
+            Projects,
+            Cluster,
+            Storage,
+            Apps,
+            Account,
+            Organisation,
+            People,
+            Locked,
+            Key,
+            Invitation,
+            Json,
+            Secret,
         ];
-        for symbol in others.into_iter().chain(Kind::ALL.map(Symbol::Kind)) {
+        for symbol in others
+            .into_iter()
+            .chain(crate::model::look::Kind::ALL.map(Symbol::Kind))
+        {
             assert!(symbol.svg().starts_with(b"<svg"), "{symbol:?}");
         }
     }

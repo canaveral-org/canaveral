@@ -15,6 +15,8 @@ pub const DATABASE_GONE: &str = "This database is no longer listed in the projec
 pub const EMPTY: &str = "Nothing is stored here yet";
 pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
 pub const REFRESH_NAME: &str = "Read the databases, volumes and services again";
+pub const WRITE_REFUSED: &str = "Only project admins can change this database.";
+pub const SERVICE_REQUIRED: &str = "A service must be available before you can connect it.";
 
 /// What to do about a disk that is nearly full.
 pub const NEARLY_FULL: &str = "The disk is nearly full. Remove data you do not need: a database with a full disk stops accepting changes.";

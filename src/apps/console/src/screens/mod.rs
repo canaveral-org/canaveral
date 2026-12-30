@@ -46,6 +46,10 @@ pub mod placement;
 pub mod project;
 #[path = "../access/screens/project_cards.rs"]
 pub mod project_cards;
+#[path = "../access/screens/project_charts.rs"]
+mod project_charts;
+#[path = "../access/screens/project_logs.rs"]
+mod project_logs;
 #[path = "../access/screens/projects.rs"]
 pub mod projects;
 #[path = "../compute/screens/queue.rs"]
@@ -90,7 +94,7 @@ use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as
 
 use crate::{
     api::Session,
-    home::screen::HomeScreen,
+    home::screen::{HealthScreen, Summary},
     kit::{self, MainAction},
     model::{route::Route, settings::SettingsPlace, text},
     project_canvas::screen::ProjectCanvas,
@@ -103,10 +107,10 @@ use self::{
     databases::DatabasesScreen, ephemeral::EphemeralScreen, installation::InstallationScreen,
     new_service::NewServiceScreen, node::NodeScreen, nodes::NodesScreen,
     organisation::OrganisationScreen, organisations::OrganisationsScreen,
-    placement::PlacementScreen, project::ProjectScreen, projects::ProjectsScreen,
-    queue::QueueScreen, route::RouteScreen, routes::RoutesScreen, scope::ProjectChoice,
-    service::ServiceScreen, services::ServicesScreen, settings::SettingsScreen, vm::VmScreen,
-    vms::VmsScreen,
+    placement::PlacementScreen, project::ProjectScreen, project_charts::ProjectCharts,
+    project_logs::ProjectLogs, projects::ProjectsScreen, queue::QueueScreen, route::RouteScreen,
+    routes::RoutesScreen, scope::ProjectChoice, service::ServiceScreen, services::ServicesScreen,
+    settings::SettingsScreen, vm::VmScreen, vms::VmsScreen,
 };
 
 /// Goes to a screen, as the navigation does.
@@ -123,7 +127,7 @@ struct OneService {
 /// The screens that are built, each made on its first visit.
 pub struct Screens {
     navigate: Navigate,
-    home: Option<Entity<HomeScreen>>,
+    cluster_summary: Option<Entity<HealthScreen>>,
     connection: Entity<ConnectionScreen>,
     account: Option<Entity<AccountScreen>>,
     appearance: Option<Entity<appearance::AppearanceScreen>>,
@@ -140,6 +144,8 @@ pub struct Screens {
     projects: Option<Entity<ProjectsScreen>>,
     /// The last project visited, with its organisation.
     project: Option<((Id, Id), Entity<ProjectScreen>)>,
+    charts: Option<((Id, Id), Entity<ProjectCharts>)>,
+    logs: Option<((Id, Id), Entity<ProjectLogs>)>,
     /// The canvas of the last project visited, with its organisation.
     canvas: Option<((Id, Id), Entity<ProjectCanvas>)>,
     services: Option<Entity<ServicesScreen>>,
@@ -165,7 +171,7 @@ impl Screens {
     pub fn new<V: 'static>(navigate: Navigate, window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
             navigate,
-            home: None,
+            cluster_summary: None,
             connection: cx.new(|cx| ConnectionScreen::new(window, cx)),
             account: None,
             appearance: None,
@@ -179,6 +185,8 @@ impl Screens {
             settings: None,
             projects: None,
             project: None,
+            charts: None,
+            logs: None,
             canvas: None,
             services: None,
             service: None,
@@ -201,6 +209,12 @@ impl Screens {
 
     /// The screen of `route`, made now if this is its first visit.
     pub fn content(&mut self, route: Route, window: &mut Window, cx: &mut App) -> AnyElement {
+        if !matches!(route, Route::ProjectCharts(..)) {
+            self.charts = None;
+        }
+        if !matches!(route, Route::ProjectLogs(..)) {
+            self.logs = None;
+        }
         let showing_appearance = route == Route::Appearance;
         if self.showing_appearance && !showing_appearance {
             kit::theme::dismiss_notice(cx);
@@ -235,27 +249,25 @@ impl Screens {
             }
         }
         match route {
-            Route::Home => {
-                let navigate = self.navigate.clone();
-                self.home
-                    .get_or_insert_with(|| cx.new(|cx| HomeScreen::new(navigate, cx)))
-                    .clone()
-                    .into_any_element()
-            }
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Dashboard => self
                 .dashboard
                 .get_or_insert_with(|| cx.new(DashboardScreen::new))
                 .clone()
                 .into_any_element(),
-            Route::Account => self
-                .account
-                .get_or_insert_with(|| {
-                    let navigate = self.navigate.clone();
-                    cx.new(|cx| AccountScreen::new(navigate, cx))
-                })
-                .clone()
-                .into_any_element(),
+            Route::Account | Route::Invitations => {
+                let screen = self
+                    .account
+                    .get_or_insert_with(|| {
+                        let navigate = self.navigate.clone();
+                        cx.new(|cx| AccountScreen::new(navigate, cx))
+                    })
+                    .clone();
+                screen.update(cx, |screen, cx| {
+                    screen.show_invitations(route == Route::Invitations, cx)
+                });
+                screen.into_any_element()
+            }
             Route::Appearance => self
                 .appearance
                 .get_or_insert_with(|| cx.new(|_| appearance::AppearanceScreen))
@@ -287,6 +299,15 @@ impl Screens {
                 screen.clone().into_any_element()
             }
             Route::Nodes => self.map(None, cx),
+            Route::ClusterSummary => {
+                let navigate = self.navigate.clone();
+                self.cluster_summary
+                    .get_or_insert_with(|| {
+                        cx.new(|cx| HealthScreen::new(Summary::Cluster, navigate, cx))
+                    })
+                    .clone()
+                    .into_any_element()
+            }
             Route::Node(id) => {
                 // Another node replaces the one kept, which stops reading.
                 if self.node.as_ref().is_none_or(|(kept, _)| *kept != id) {
@@ -306,10 +327,34 @@ impl Screens {
                 .get_or_insert_with(|| cx.new(|cx| SettingsScreen::new(SettingsPlace::Cluster, cx)))
                 .clone()
                 .into_any_element(),
-            Route::Projects => {
+            Route::Projects | Route::Home => {
                 let navigate = self.navigate.clone();
                 self.projects
                     .get_or_insert_with(|| cx.new(|cx| ProjectsScreen::new(navigate, cx)))
+                    .clone()
+                    .into_any_element()
+            }
+            Route::ProjectCharts(organisation, project) => {
+                let place = (organisation, project);
+                if self.charts.as_ref().is_none_or(|(kept, _)| *kept != place) {
+                    self.charts = Some((place, cx.new(|cx| ProjectCharts::new(place, cx))));
+                }
+                self.charts
+                    .as_ref()
+                    .expect("opened charts")
+                    .1
+                    .clone()
+                    .into_any_element()
+            }
+            Route::ProjectLogs(organisation, project) => {
+                let place = (organisation, project);
+                if self.logs.as_ref().is_none_or(|(kept, _)| *kept != place) {
+                    self.logs = Some((place, cx.new(|cx| ProjectLogs::new(place, window, cx))));
+                }
+                self.logs
+                    .as_ref()
+                    .expect("opened logs")
+                    .1
                     .clone()
                     .into_any_element()
             }
@@ -386,12 +431,16 @@ impl Screens {
                 let (_, screen) = self.vm.as_ref().expect("just kept");
                 screen.clone().into_any_element()
             }
-            Route::Queue => {
+            Route::Queue | Route::Limits => {
                 let navigate = self.navigate.clone();
-                self.queue
+                let screen = self
+                    .queue
                     .get_or_insert_with(|| cx.new(|cx| QueueScreen::new(navigate, cx)))
-                    .clone()
-                    .into_any_element()
+                    .clone();
+                screen.update(cx, |screen, cx| {
+                    screen.show_limits(route == Route::Limits, cx)
+                });
+                screen.into_any_element()
             }
             Route::Ephemeral(organisation, project, id) => {
                 // Another request replaces the one kept.
@@ -607,9 +656,6 @@ impl Screens {
 
     /// Lets a screen that `route` leaves behind stop what only its cards need.
     pub fn left_for(&self, route: Route, cx: &mut App) {
-        if let Some(home) = self.home.as_ref().filter(|_| route != Route::Home) {
-            home.update(cx, |screen, cx| screen.rest(cx));
-        }
         if let Some(projects) = self.projects().filter(|_| route != Route::Projects) {
             projects.update(cx, |screen, cx| screen.rest(cx));
         }
@@ -658,7 +704,7 @@ impl Screens {
             Route::Projects => self.projects().map(|screen| screen.read(cx).choice()),
             Route::Services => self.services().map(|screen| screen.read(cx).choice()),
             Route::VirtualMachines => self.vms().map(|screen| screen.read(cx).choice()),
-            Route::Queue => self.queue().map(|screen| screen.read(cx).choice()),
+            Route::Queue | Route::Limits => self.queue().map(|screen| screen.read(cx).choice()),
             Route::Routes => self.routes().map(|screen| screen.read(cx).choice()),
             Route::Databases => self.databases().map(|screen| screen.read(cx).choice()),
             _ => None,
