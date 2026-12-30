@@ -23,12 +23,16 @@ pub const CLOSE: f64 = 0.8;
 pub enum Measure {
     Processor,
     Memory,
+    Received,
+    Sent,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Point {
     processor: Option<u64>,
     memory: Option<u64>,
+    received: Option<u64>,
+    sent: Option<u64>,
 }
 
 impl Point {
@@ -36,6 +40,8 @@ impl Point {
         match measure {
             Measure::Processor => self.processor,
             Measure::Memory => self.memory,
+            Measure::Received => self.received,
+            Measure::Sent => self.sent,
         }
     }
 }
@@ -68,11 +74,25 @@ impl History {
         self.current = state == MetricsState::Current;
         if let Some(new) = points {
             let step = new.step_seconds.max(1);
-            let measured = new.cpu_millicores.iter().zip(&new.memory_bytes);
-            let points = (0..).zip(measured).map(|(index, (processor, memory))| {
-                let at = new.start.saturating_add(step.saturating_mul(index));
-                let (processor, memory) = (*processor, *memory);
-                (at, Point { processor, memory })
+            let length = [
+                new.cpu_millicores.len(),
+                new.memory_bytes.len(),
+                new.network_receive_bytes_per_second.len(),
+                new.network_send_bytes_per_second.len(),
+            ]
+            .into_iter()
+            .max()
+            .unwrap_or_default();
+            let at = |values: &[Option<u64>], index| values.get(index).copied().flatten();
+            let points = (0..length).map(|index| {
+                let time = new.start.saturating_add(step.saturating_mul(index as u64));
+                let point = Point {
+                    processor: at(&new.cpu_millicores, index),
+                    memory: at(&new.memory_bytes, index),
+                    received: at(&new.network_receive_bytes_per_second, index),
+                    sent: at(&new.network_send_bytes_per_second, index),
+                };
+                (time, point)
             });
             self.points.extend(points);
         }
@@ -95,6 +115,8 @@ impl History {
         let value = match measure {
             Measure::Processor => latest.cpu_millicores,
             Measure::Memory => latest.memory_bytes,
+            Measure::Received => latest.network_receive_bytes_per_second,
+            Measure::Sent => latest.network_send_bytes_per_second,
         };
         Some((value?, self.current))
     }
@@ -162,6 +184,7 @@ impl MachineHour {
         match measure {
             Measure::Processor => self.processor,
             Measure::Memory => self.memory,
+            Measure::Received | Measure::Sent => 0,
         }
     }
 
@@ -259,6 +282,10 @@ impl Usage {
     /// Whether anything was measured of any copy.
     pub fn is_known(&self) -> bool {
         self.copies.iter().any(|copy| copy.history.is_known())
+    }
+
+    pub fn by_copy(&self) -> impl Iterator<Item = (u64, &History)> {
+        self.copies.iter().map(|copy| (copy.replica, &copy.history))
     }
 
     /// The copy that uses the most, of those whose numbers are of now, or of

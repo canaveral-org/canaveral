@@ -194,13 +194,18 @@ async fn keys_still_work_when_a_sign_in_hides_the_place_with_the_focus(cx: &mut 
         .api
         .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
     let (window, shell) = launch(cx, fixture.connection()).await;
-    click(cx, window, "Account");
-    press(cx, window, &["up", "up", "up"]);
+    press(
+        cx,
+        window,
+        &["shift-tab", "shift-tab", "shift-tab", "down", "down"],
+    );
     assert_eq!(common::focused(cx, window), "Cluster");
 
     sign_in_again(cx, &fixture);
     let tree = spoken(cx, window);
     assert!(!tree.contains(r#""label": "Cluster""#), "{tree}");
+    fixture.answer_projects();
+    fixture.answer_empty_projects();
     press(cx, window, &["secondary-2"]);
     assert_eq!(route(cx, &shell), Route::Projects);
 }

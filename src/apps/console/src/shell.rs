@@ -2,6 +2,11 @@
 
 use std::rc::Rc;
 
+#[path = "shell_find.rs"]
+mod find;
+#[path = "shell_frame.rs"]
+mod frame;
+
 use canaveral_sdk::types::Id;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
@@ -12,7 +17,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, Live, Session},
-    kit::{self, app_menu::AppMenus, Icon, Place, Symbol},
+    kit::{self, app_menu::AppMenus, bars, Icon, Place, Symbol},
     model::{
         apps::{self, ProjectApps},
         history::History,
@@ -32,6 +37,7 @@ gpui_kit::actions!(
     [
         GoBack,
         GoForward,
+        FindOrDo,
         LargerText,
         OpenMenus,
         Quit,
@@ -59,6 +65,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &UsualText, cx| set_text(100, cx));
     let mut keys = vec![
         ("secondary-q".into(), Quit.boxed_clone(), None),
+        ("secondary-k".into(), FindOrDo.boxed_clone(), Some(CONTEXT)),
         ("f10".into(), OpenMenus.boxed_clone(), Some(CONTEXT)),
         ("secondary-[".into(), GoBack.boxed_clone(), Some(CONTEXT)),
         ("secondary-]".into(), GoForward.boxed_clone(), Some(CONTEXT)),
@@ -136,6 +143,8 @@ fn menus(audience: Audience, back: bool, forward: bool) -> Vec<Menu> {
             .chain(deeper),
         ),
         Menu::new(text::VIEW_MENU).items([
+            MenuItem::action(text::frame::FIND, FindOrDo),
+            MenuItem::separator(),
             MenuItem::action(text::LARGER_TEXT, LargerText),
             MenuItem::action(text::SMALLER_TEXT, SmallerText),
             MenuItem::action(text::USUAL_TEXT, UsualText),
@@ -151,6 +160,17 @@ pub struct Shell {
     back: FocusHandle,
     forward: FocusHandle,
     content: FocusHandle,
+    rocket: FocusHandle,
+    cluster: FocusHandle,
+    person_menu: FocusHandle,
+    project_menu: FocusHandle,
+    project_places: [FocusHandle; 2],
+    find_button: FocusHandle,
+    frame_menu: Option<Entity<kit::menu::FrameMenu>>,
+    frame_menu_from: Option<FocusHandle>,
+    menu_refresh: Option<Subscription>,
+    find_volume: Option<Subscription>,
+    find_cache: Option<find::FindCache>,
     /// One for each place in the side bar.
     places: Vec<FocusHandle>,
     /// One for each screen that a tab leads to, in the order of the places.
@@ -222,6 +242,17 @@ impl Shell {
             back: cx.focus_handle(),
             forward: cx.focus_handle(),
             content,
+            rocket: cx.focus_handle(),
+            cluster: cx.focus_handle(),
+            person_menu: cx.focus_handle(),
+            project_menu: cx.focus_handle(),
+            project_places: std::array::from_fn(|_| cx.focus_handle()),
+            find_button: cx.focus_handle(),
+            frame_menu: None,
+            frame_menu_from: None,
+            menu_refresh: None,
+            find_volume: None,
+            find_cache: None,
             places: AREAS.iter().map(|_| cx.focus_handle()).collect(),
             tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             leads_home: home,
@@ -458,14 +489,15 @@ impl Shell {
         }
         // The workload screens open on the project someone came from, each
         // time they come from it.
-        if let Route::ProjectCanvas(organisation, project) | Route::Project(organisation, project) =
-            self.route()
-        {
+        if let Some((organisation, project)) = self.route().project_scope() {
             ProjectChoice::shared(cx).update(cx, |choice, cx| {
                 choice.choose_organisation(organisation, cx);
                 choice.choose_project(project, cx);
             });
         }
+        self.find_volume = None;
+        self.frame_menu = None;
+        self.menu_refresh = None;
         self.screens.reopened(self.route(), cx);
         self.screens.left_for(self.route(), cx);
         // Where they work is not where they are only for now.
@@ -490,10 +522,11 @@ impl Shell {
 
     /// Whether the focus is on something that is still there on this screen.
     fn keeps_focus(&self, window: &Window) -> bool {
-        let mut bars = [&self.back, &self.forward]
+        let mut bars = [&self.back, &self.forward, &self.find_button]
             .into_iter()
             .chain(&self.places)
-            .chain(&self.tabs);
+            .chain(&self.tabs)
+            .chain(&self.project_places);
         bars.any(|focus| focus.is_focused(window)) && !self.on_hidden_place(window)
     }
 
@@ -502,9 +535,16 @@ impl Shell {
         let shown = self.tab_routes();
         let mut tabs = Route::all().zip(&self.tabs);
         let mut places = AREAS.iter().zip(&self.places);
-        tabs.any(|(tab, focus)| focus.is_focused(window) && !shown.contains(&tab))
-            || places
-                .any(|(area, focus)| focus.is_focused(window) && self.place_route(area).is_none())
+        (self.route().project_scope().is_none()
+            && self
+                .project_places
+                .iter()
+                .any(|focus| focus.is_focused(window)))
+            || tabs.any(|(tab, focus)| focus.is_focused(window) && !shown.contains(&tab))
+            || places.any(|(area, focus)| {
+                focus.is_focused(window)
+                    && (self.route().project_scope().is_some() || self.place_route(area).is_none())
+            })
     }
 
     /// Where a place in the side bar leads. A place that this person is not
@@ -537,20 +577,59 @@ impl Shell {
         }
     }
 
-    fn navigation(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let current = self.route().area();
-        let places = AREAS
-            .iter()
-            .zip(&self.places)
-            .filter_map(|(area, focus)| {
-                let symbol = Some(symbol(area));
-                let route = self.place_route(area)?;
-                Some(self.place(area.title, symbol, route, area == current, focus, cx))
+    fn navigation(
+        &self,
+        narrow: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let route = self.route();
+        let places = if let Some((organisation, project)) = route.project_scope() {
+            let canvas = Route::ProjectCanvas(organisation, project);
+            let settings = Route::Project(organisation, project);
+            [
+                (canvas, Symbol::Canvas, text::frame::CANVAS),
+                (settings, Symbol::Settings, settings.title()),
+            ]
+            .into_iter()
+            .zip(&self.project_places)
+            .filter(|((route, _, _), _)| self.audience.may_visit(*route))
+            .map(|((target, symbol, title), focus)| {
+                self.place(title, Some(symbol), target, target == route, focus, cx)
             })
-            .collect();
-        let session = self.session.read(cx);
-        let status = text::session_status(session.state(), session.profile());
-        kit::side_bar(text::NAVIGATION, places, status, window, cx)
+            .collect()
+        } else {
+            AREAS
+                .iter()
+                .zip(&self.places)
+                .filter(|(area, _)| area.main() != Route::Account)
+                .filter_map(|(area, focus)| {
+                    let entrance = self.place_route(area)?;
+                    Some(self.place(
+                        area.title,
+                        Some(symbol(area)),
+                        entrance,
+                        area == route.area(),
+                        focus,
+                        cx,
+                    ))
+                })
+                .collect()
+        };
+        let cluster = route
+            .project_scope()
+            .is_none()
+            .then(|| self.cluster(narrow, window, cx).into_any_element());
+        let account = self.person_button(narrow, window, cx).into_any_element();
+        bars::side_bar(
+            text::NAVIGATION,
+            places,
+            cluster,
+            account,
+            narrow,
+            window,
+            cx,
+        )
     }
 
     /// The screens beside this one in its place. A screen of one thing has
@@ -558,7 +637,7 @@ impl Shell {
     fn tab_routes(&self) -> Vec<Route> {
         let current = self.route();
         let routes = current.area().routes;
-        if !routes.contains(&current) {
+        if current.project_scope().is_some() || !routes.contains(&current) {
             return Vec::new();
         }
         // The current screen keeps its tab, so it is clear where one is.
@@ -599,17 +678,15 @@ impl Shell {
         })
     }
 
-    /// How the connection is doing, while that needs attention.
-    fn notice(&self, cx: &App) -> Option<AnyElement> {
-        let session = self.session.read(cx);
-        let tone = match session.state() {
-            State::SignedIn(_) => return None,
-            State::Connecting => Tone::Busy,
-            State::SignedOut(_) => Tone::Idle,
-            State::Expired => Tone::Warning,
-            State::ConnectionLost(_) => Tone::Danger,
-        };
-        Some(kit::status("session", tone, self.session_status(cx), cx).into_any_element())
+    fn connection_mark(&self, cx: &App) -> (Tone, &'static str) {
+        use text::frame;
+        match self.session.read(cx).state() {
+            State::SignedIn(_) => (Tone::Active, frame::CONNECTED),
+            State::Connecting => (Tone::Busy, text::CONNECTING),
+            State::SignedOut(_) => (Tone::Idle, frame::SIGNED_OUT),
+            State::Expired => (Tone::Warning, frame::SESSION_ENDED),
+            State::ConnectionLost(_) => (Tone::Danger, frame::CONNECTION_LOST),
+        }
     }
 
     fn session_status(&self, cx: &App) -> String {
@@ -617,37 +694,70 @@ impl Shell {
         text::session_status(session.state(), session.profile())
     }
 
-    fn top_bar(&self, compact_logs: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let back = kit::icon_button(
+    fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = bars::narrow_bar(window, cx);
+        let in_project = self.route().project_scope().is_some();
+        let may_choose_projects = self.audience.may_visit(Route::Projects);
+        let destination = if !may_choose_projects {
+            Route::Dashboard
+        } else if in_project {
+            Route::Projects
+        } else {
+            Route::Home
+        };
+        let name = if destination == Route::Projects {
+            text::frame::ALL_PROJECTS
+        } else {
+            destination.title()
+        };
+        let (tone, status) = self.connection_mark(cx);
+        let shows_status = self.route().project_scope().is_some() && tone != Tone::Active;
+        let rocket = bars::rocket_button(
+            name,
+            shows_status.then_some((tone, status)),
+            &self.rocket,
+            window,
+            cx.listener(move |shell, _, window, cx| shell.go_to(destination, window, cx)),
+            cx,
+        );
+        let back = bars::history_button(
             "back",
-            Icon::ChevronLeft,
-            text::BACK,
+            (Icon::ChevronLeft, text::BACK),
             self.history.can_go_back(),
             &self.back,
+            window,
             cx.listener(|shell, _, window, cx| shell.go_back(window, cx)),
+            cx,
         );
-        let forward = kit::icon_button(
+        let forward = bars::history_button(
             "forward",
-            Icon::ChevronRight,
-            text::FORWARD,
+            (Icon::ChevronRight, text::FORWARD),
             self.history.can_go_forward(),
             &self.forward,
+            window,
             cx.listener(|shell, _, window, cx| shell.go_forward(window, cx)),
+            cx,
         );
-        kit::top_bar(
+        let project = self.route().project_scope().map(|(organisation, project)| {
+            self.project_button(organisation, project, window, cx)
+                .into_any_element()
+        });
+        let find = bars::find_button(
+            compact,
+            &self.find_button,
+            window,
+            cx.listener(|shell, _, window, cx| {
+                window.focus(&shell.find_button, cx);
+                shell.open_find(window, cx);
+            }),
+            cx,
+        );
+
+        bars::top_bar(
+            rocket.into_any_element(),
+            project,
             vec![back.into_any_element(), forward.into_any_element()],
-            self.title(cx),
-            self.screens.place(self.route(), cx),
-            (!compact_logs).then(|| self.notice(cx)).flatten(),
-            if compact_logs {
-                (None, None)
-            } else {
-                (
-                    self.screens.tools(self.route(), cx),
-                    self.screens.main_action(self.route(), cx),
-                )
-            },
-            compact_logs,
+            bars::reveal_control(find).into_any_element(),
             cx,
         )
     }
@@ -658,6 +768,7 @@ impl Shell {
         let content = self.content(route, window, cx);
         let service_logs = self.screens.showing_service_logs(route, cx);
         let low = kit::is_low(window, cx);
+        let in_project = route.project_scope().is_some();
         // A canvas reaches the edges and moves by itself. The form keeps its
         // buttons in sight below what moves. The map and the panel beside it
         // each scroll by themselves.
@@ -666,10 +777,30 @@ impl Shell {
                 route,
                 Route::ProjectCanvas(..) | Route::NewService(..) | Route::Nodes | Route::Node(_)
             );
-        let bars = div()
-            .flex_none()
-            .child(self.top_bar(low && service_logs, cx))
-            .children(self.tabs(window, cx).map(|tabs| div().px_6().child(tabs)));
+        let is_canvas = matches!(route, Route::ProjectCanvas(..));
+        let compact_heading = low && service_logs;
+        let heading = (!is_canvas).then(|| {
+            bars::screen_heading(
+                self.title(cx),
+                self.screens.place(route, cx),
+                if service_logs {
+                    (None, None)
+                } else {
+                    (
+                        self.screens.tools(route, cx),
+                        self.screens.main_action(route, cx),
+                    )
+                },
+                (!compact_heading).then(|| self.tabs(window, cx)).flatten(),
+                in_project,
+                compact_heading,
+            )
+        });
+        let session = self.session.read(cx);
+        let keeps_canvas = session.state().me().is_some() || session.is_reconnecting();
+        let below = (is_canvas && !service_logs && keeps_canvas)
+            .then(|| self.screens.tools(route, cx))
+            .flatten();
         let around = div()
             .id("content")
             .test_support()
@@ -684,21 +815,29 @@ impl Shell {
             // No bar stays in its place. A screen that scrolls by itself keeps
             // most of the window, which the keyboard brings into view.
             let around = around.child(match route {
-                _ if scrolls => div().p_6().child(content),
+                _ if scrolls => bars::screen_inset(content, in_project),
                 Route::NewService(..) => div().child(content),
-                _ => div().h(window.viewport_size().height * 0.75).child(content),
+                _ => div().h(kit::height(window, cx) * 0.75).child(content),
             });
-            kit::scrolling(place, div().child(bars).child(around)).into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .children(heading)
+                .child(around)
+                .into_any_element()
         } else {
             let around = around.flex_1().min_h_0().map(|this| {
                 if scrolls {
-                    this.child(kit::scrolling(place, div().p_6().child(content)))
+                    this.child(kit::scrolling(
+                        place,
+                        bars::screen_inset(content, in_project),
+                    ))
                 } else {
                     this.child(content)
                 }
             });
             let whole = div().flex().flex_col().flex_1().min_h_0();
-            whole.child(bars).child(around).into_any_element()
+            whole.children(heading).child(around).into_any_element()
         };
         div()
             .id("main")
@@ -707,10 +846,12 @@ impl Shell {
             .aria_label(route.title())
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
+            .when(!low || service_logs, |main| main.h_full())
             .flex()
             .flex_col()
             .child(screen)
+            .children(below.map(|tools| div().flex_none().px_4().pb_2().child(tools)))
             .child(kit::announcement("screen", route.title()))
             .child(kit::announcement("session-said", self.session_status(cx)))
             .child(kit::announced(cx))
@@ -731,6 +872,31 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let screen = self.screen(window, cx).into_any_element();
+        let top = self.top_bar(window, cx);
+        let narrow = self.route().project_scope().is_some() || bars::narrow_bar(window, cx);
+        let small_height = kit::is_low(window, cx);
+        let compact_logs = small_height && self.screens.showing_service_logs(self.route(), cx);
+        let low = small_height && !compact_logs;
+        let body = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .when(low, |body| body.flex_none().min_h(kit::height(window, cx)))
+            .pr(kit::points(bars::INSET))
+            .child(self.navigation(narrow, window, cx))
+            .child(bars::frame(screen, !compact_logs, cx));
+        let surround = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .bg(bars::chrome(cx));
+        let surround = if low {
+            surround.child(kit::scrolling("whole-frame", div().child(top).child(body)))
+        } else {
+            surround.child(top).child(body)
+        };
         div()
             .size_full()
             .flex()
@@ -766,14 +932,9 @@ impl Render for Shell {
                 }))
                 .child(self.menus.clone())
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.navigation(window, cx))
-                    .child(self.screen(window, cx)),
-            )
+            .on_action(cx.listener(|shell, _: &FindOrDo, window, cx| shell.open_find(window, cx)))
+            .child(surround)
+            .children(self.frame_menu.clone())
     }
 }
 

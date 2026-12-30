@@ -275,6 +275,21 @@ impl Route {
         }
     }
 
+    /// The project a detail screen belongs to.
+    pub fn project_scope(self) -> Option<(Id, Id)> {
+        match self {
+            Self::ProjectCanvas(organisation, project)
+            | Self::Project(organisation, project)
+            | Self::NewService(organisation, project)
+            | Self::Service(organisation, project, _)
+            | Self::Vm(organisation, project, _)
+            | Self::Ephemeral(organisation, project, _)
+            | Self::RouteDetail(organisation, project, _)
+            | Self::Database(organisation, project, _) => Some((organisation, project)),
+            _ => None,
+        }
+    }
+
     /// The screen that this one is reached from, or itself when a bar leads to it.
     pub fn parent(self) -> Route {
         match self {
