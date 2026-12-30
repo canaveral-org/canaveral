@@ -990,12 +990,21 @@ async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) 
     let mut running = common::served_orders("running", "running", Some(SERVICE));
     running["status"]["disk"] =
         json!({ "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true });
-    let (window, _) = on_database(cx, &fixture, running).await;
+    let (window, shell) = on_database(cx, &fixture, running).await;
     let tree = spoken(cx, window);
     let shown = "Connected to Example API, 19 GB of disk used, 1 GB free. ";
-    for expected in [shown, words::NEARLY_FULL] {
+    for expected in [shown, words::DISK_NEARLY_FULL] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    click(cx, window, format!("database-{ORDERS}"));
+    let expected = Route::Database(
+        LAB.parse().unwrap(),
+        PROJECT.parse().unwrap(),
+        ORDERS.parse().unwrap(),
+    );
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), expected);
+    let details = spoken(cx, window);
+    assert!(details.contains(words::NEARLY_FULL), "{details}");
 }
 
 #[cfg(feature = "daemon-integration")]

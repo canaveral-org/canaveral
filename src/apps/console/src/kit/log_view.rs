@@ -247,3 +247,31 @@ impl Line {
             .into_any_element()
     }
 }
+
+/// A gap, restart or read notice in the same list as the output.
+pub fn notice(
+    id: impl Into<ElementId>,
+    text: String,
+    label: Option<String>,
+    divider: bool,
+    cx: &App,
+) -> AnyElement {
+    let edge = super::look::hsla(super::palette(cx).edge);
+    let line = || div().h(px(1.)).bg(edge);
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(label.unwrap_or_else(|| text.clone()))
+        .flex()
+        .items_center()
+        .min_w_0()
+        .gap(points(8.))
+        .py(px(4.))
+        .pr(px(14.))
+        .text_color(colors(cx).quiet)
+        .children(divider.then(|| line().w(px(10.)).flex_none()))
+        .child(div().min_w_0().child(text))
+        .children(divider.then(|| line().flex_1().min_w(px(12.))))
+        .into_any_element()
+}

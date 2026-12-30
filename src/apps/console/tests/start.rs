@@ -434,3 +434,17 @@ async fn only_the_window_of_the_application_keeps_the_place(cx: &mut TestAppCont
         assert_eq!(read(&fixture, file), None);
     }
 }
+
+#[gpui_kit::test]
+async fn a_remembered_home_opens_projects(cx: &mut TestAppContext) {
+    assert_eq!(Route::kept("Home", None), Some(Route::Projects));
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_home();
+    left_at(&fixture, ADA, "Home", PROJECT);
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    settle(cx);
+    assert_eq!(route(cx, &shell), Route::Projects);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Open project Example Website"), "{tree}");
+}

@@ -8870,6 +8870,7 @@ coverage:
           - start::a_remembered_project_with_lost_access_starts_at_apps
           - start::where_someone_else_was_is_no_place_to_start
           - start::a_last_place_that_is_gone_is_a_start_at_home
+          - start::a_remembered_home_opens_projects
           - start::only_the_window_of_the_application_keeps_the_place
           - start::installed::an_operator_starts_in_an_organisation_of_their_own
   - capabilities:
@@ -9388,6 +9389,11 @@ coverage:
           - project_observability::more_than_eight_services_requires_a_choice_before_reading
           - project_observability::refused_project_logs_say_who_can_read_them
           - project_observability::project_charts_show_a_row_for_each_service_and_keep_refusals_local
+          - project_observability::searching_the_project_log_hides_nonmatches_and_keeps_trailing_space_out_of_highlights
+          - project_observability::incomplete_project_logs_explain_the_gap_restart_and_unreachable_machine
+          - project_observability::paused_project_logs_count_new_lines_until_following_resumes
+          - project_observability::a_failed_services_refresh_keeps_project_logs_and_charts
+          - project_observability::the_worst_project_chart_is_first_and_only_visible_rows_are_read
           - canaveral_console::model::usage::tests::project_charts_use_one_end_even_when_services_answer_at_different_times
           - window::resource_lists_share_their_columns_and_the_title_at_both_text_sizes
           - projects::without_organisations_there_is_nothing_to_choose

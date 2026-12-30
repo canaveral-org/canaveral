@@ -1,15 +1,14 @@
-//! A chronological stream of the lines that the selected services wrote.
+//! A chronological stream of what the selected services wrote.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    sync::Arc,
-};
+#[path = "project_logs/index.rs"]
+mod index;
 
-use canaveral_sdk::types::{Id, ServiceResource};
+use std::collections::{BTreeMap, BTreeSet};
+
+use canaveral_sdk::types::{Id, ServiceReplicaLogsState, ServiceResource};
 use gpui_kit::{
     div, px, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FollowMode,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Render, Styled as _, Subscription,
+    IntoElement, ListAlignment, ListState, ParentElement as _, Render, SharedString, Subscription,
     Window,
 };
 
@@ -23,25 +22,33 @@ use crate::{
         self, log_view,
         search::{SearchField, SearchKey},
     },
-    model::{format, live::LiveState, text::projects as words},
-    service_panel::model::logs::{Entry, Filter, Key, Row},
+    model::{live::LiveState, text::projects as words},
+    service_panel::model::{
+        log_words,
+        logs::{Entry, Filter, Row},
+    },
 };
 
-const MAX_READERS: usize = 8;
-type LineKey = (Id, Key);
+use index::{Index, LineKey};
 
+use super::project_services::ProjectServices;
+
+const MAX_READERS: usize = 8;
 type Project = (Id, Id);
 
 pub struct ProjectLogs {
     project: Project,
     session: Entity<Session>,
     services: Entity<Live<Vec<ServiceResource>>>,
-    chosen: BTreeSet<Id>,
-    filter: Option<Id>,
+    last_services: ProjectServices,
+    chosen: Option<BTreeSet<Id>>,
     search: SearchField,
+    service_search: SearchField,
+    query: String,
+    matches: Filter,
     list: ListState,
     focus: FocusHandle,
-    keys: Vec<LineKey>,
+    index: Index,
     zone: jiff::tz::TimeZone,
     readers: BTreeMap<Id, Reader>,
     _observing: [Subscription; 2],
@@ -49,6 +56,8 @@ pub struct ProjectLogs {
 
 struct Reader {
     reader: Entity<LogReader>,
+    name: SharedString,
+    revision: u64,
     _observing: Subscription,
 }
 
@@ -56,199 +65,319 @@ impl ProjectLogs {
     pub fn new(project: Project, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let services = live::service_resources(project.0, project.1, cx);
+        let mut last_services = ProjectServices::default();
+        last_services.update(services.read(cx), session.read(cx), cx);
         let search = SearchField::new(
             words::LOG_SEARCH,
             words::LOG_SEARCH,
             |this: &mut Self, cx| {
-                this.list.set_follow_mode(FollowMode::Tail);
+                let query = this.search.value(cx).trim().to_lowercase();
+                if query != this.query {
+                    this.query = query;
+                    this.matches.search(&this.query);
+                    this.list.set_follow_mode(FollowMode::Tail);
+                    this.rebuild(cx);
+                }
                 cx.notify();
             },
             window,
             cx,
         );
+        let mut service_search = SearchField::new(
+            words::SEARCH_SERVICES,
+            words::SEARCH_SERVICES,
+            |_, cx: &mut Context<Self>| cx.notify(),
+            window,
+            cx,
+        );
+        service_search.set_compact(true);
         let list = ListState::new(0, ListAlignment::Top, px(280.));
         list.set_follow_mode(FollowMode::Tail);
         let owner = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
-            let _ = owner.update(cx, |_, cx| cx.notify());
+            let _ = owner.update(cx, |this, cx| {
+                if this.list.is_following_tail() {
+                    this.index.mark_seen();
+                }
+                cx.notify();
+            });
         });
         Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| {
+                    let before = this.readers.len();
                     this.readers
                         .retain(|_, reader| reader.reader.read(cx).authorized(cx));
-                    if this.session.read(cx).confirmed_sign_in().is_none() {
-                        this.chosen.clear();
-                        this.filter = None;
+                    if this.last_services.list(this.session.read(cx)).is_none() {
+                        this.chosen = None;
+                    }
+                    this.last_services
+                        .update(this.services.read(cx), this.session.read(cx), cx);
+                    if this.readers.len() != before {
+                        this.rebuild(cx);
                     }
                     cx.notify();
                 }),
-                cx.observe(&services, |_, _, cx| cx.notify()),
+                cx.observe(&services, |this, entity, cx| {
+                    this.last_services
+                        .update(entity.read(cx), this.session.read(cx), cx);
+                    cx.notify();
+                }),
             ],
             project,
             session,
             services,
+            last_services,
             search,
-            chosen: BTreeSet::new(),
-            filter: None,
+            service_search,
+            query: String::new(),
+            matches: Filter::default(),
+            chosen: None,
             list,
             focus: cx.focus_handle().tab_stop(true),
-            keys: Vec::new(),
+            index: Index::default(),
             zone: jiff::tz::TimeZone::system(),
             readers: BTreeMap::new(),
         }
     }
 
+    fn selected(&self, services: &[ServiceResource]) -> BTreeSet<Id> {
+        match &self.chosen {
+            None if services.len() <= MAX_READERS => services.iter().map(|item| item.id).collect(),
+            None => BTreeSet::new(),
+            Some(chosen) => chosen.clone(),
+        }
+    }
+
     fn follow(&mut self, services: &[ServiceResource], cx: &mut Context<Self>) {
         let ids: BTreeSet<_> = services.iter().map(|service| service.id).collect();
-        self.chosen.retain(|id| ids.contains(id));
-        let wanted = if ids.len() <= MAX_READERS {
-            &ids
-        } else {
-            &self.chosen
-        };
-        self.readers.retain(|id, _| wanted.contains(id));
-        if self.filter.is_some_and(|id| !wanted.contains(&id)) {
-            self.filter = None;
-            self.list.set_follow_mode(FollowMode::Tail);
+        if let Some(chosen) = &mut self.chosen {
+            chosen.retain(|id| ids.contains(id));
         }
-        if self.session.read(cx).confirmed_sign_in().is_none() {
+        let wanted = self.selected(services);
+        let before = self.readers.len();
+        self.readers.retain(|id, _| wanted.contains(id));
+        let mut rebuild = before != self.readers.len();
+        if self.session.read(cx).confirmed_sign_in().is_some() {
+            for service in services
+                .iter()
+                .filter(|service| wanted.contains(&service.id))
+            {
+                let id = service.id;
+                let entry = self.readers.entry(id).or_insert_with(|| {
+                    let (organisation, project) = self.project;
+                    let reader = cx.new(|cx| LogReader::new((organisation, project, id), cx));
+                    let observing = cx.observe(&reader, move |this, entity, cx| {
+                        this.page(id, &entity, cx);
+                    });
+                    Reader {
+                        reader,
+                        name: service.spec.name.clone().into(),
+                        revision: 0,
+                        _observing: observing,
+                    }
+                });
+                if entry.name.as_ref() != service.spec.name {
+                    entry.name = service.spec.name.clone().into();
+                    rebuild |= !self.query.is_empty();
+                }
+                entry.reader.update(cx, |reader, cx| reader.seen(cx));
+            }
+        }
+        if rebuild {
+            self.rebuild(cx);
+        }
+    }
+
+    fn page(&mut self, service: Id, entity: &Entity<LogReader>, cx: &mut Context<Self>) {
+        let Some(read) = self.readers.get_mut(&service) else {
+            return;
+        };
+        let reader = entity.read(cx);
+        let previous = read.revision;
+        read.revision = reader.revision;
+        if reader.revision == previous {
+            cx.notify();
             return;
         }
-        for &id in wanted {
-            let reader = self.readers.entry(id).or_insert_with(|| {
-                let (organisation, project) = self.project;
-                let reader = cx.new(|cx| LogReader::new((organisation, project, id), cx));
-                let observing = cx.observe(&reader, |_, _, cx| cx.notify());
-                Reader {
-                    reader,
-                    _observing: observing,
-                }
-            });
-            reader.reader.update(cx, |reader, cx| reader.seen(cx));
+        if !readable(reader, cx) || reader.revision != previous + 1 {
+            self.rebuild(cx);
+        } else {
+            let name_matches = read.name.to_lowercase().contains(&self.query);
+            let query = &self.query;
+            self.index.add_page(
+                service,
+                &reader.history,
+                &reader.changes,
+                |row| shows(row, name_matches, query),
+                &self.list,
+            );
         }
+        if reader.changes.provenance_changed {
+            self.list.remeasure();
+        }
+        cx.notify();
+    }
+
+    fn rebuild(&mut self, cx: &App) {
+        let mut keys = Vec::new();
+        for (&service, read) in &self.readers {
+            let reader = read.reader.read(cx);
+            if !readable(reader, cx) {
+                continue;
+            }
+            let name_matches = read.name.to_lowercase().contains(&self.query);
+            keys.extend(reader.history.rows.iter().filter_map(|(&key, row)| {
+                shows(row, name_matches, &self.query).then_some(LineKey::new(service, key))
+            }));
+        }
+        self.index.replace(keys, &self.list);
     }
 
     fn choices(
         &self,
         services: &[ServiceResource],
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        compact: bool,
+        cx: &Context<Self>,
     ) -> AnyElement {
+        let selected = self.selected(services);
+        let title = if !services.is_empty() && selected.len() == services.len() {
+            words::ALL_SERVICES.into()
+        } else {
+            words::selected_services(selected.len())
+        };
+        let mut services: Vec<_> = services.iter().collect();
+        services.sort_by(|a, b| a.spec.name.cmp(&b.spec.name).then(a.id.cmp(&b.id)));
+        let names: Vec<_> = services
+            .iter()
+            .filter(|service| selected.contains(&service.id))
+            .map(|service| service.spec.name.clone())
+            .collect();
+        let search = self.service_search.value(cx);
+        let search = search.trim().to_lowercase();
         let choices = services
             .iter()
+            .filter(|service| service.spec.name.to_lowercase().contains(&search))
             .map(|service| {
                 let id = service.id;
-                let checked = self.chosen.contains(&id);
-                let can_add = self.chosen.len() < MAX_READERS;
-                let unavailable = (!checked && !can_add).then_some(words::SERVICE_CAP_REACHED);
+                let checked = selected.contains(&id);
+                let unavailable = (!checked && selected.len() >= MAX_READERS)
+                    .then_some(words::SERVICE_CAP_REACHED);
                 kit::choice_check(
                     ElementId::Name(format!("read-logs-{id}").into()),
                     service.spec.name.clone(),
                     checked,
                     unavailable,
-                    cx.listener(move |this, _, _, cx| {
-                        if !this.chosen.remove(&id) && this.chosen.len() < MAX_READERS {
-                            this.chosen.insert(id);
+                    cx.listener(move |this, value, _, cx| {
+                        let mut chosen = this
+                            .last_services
+                            .list(this.session.read(cx))
+                            .map(|services| this.selected(services))
+                            .unwrap_or_default();
+                        if *value {
+                            if chosen.len() < MAX_READERS {
+                                chosen.insert(id);
+                            }
+                        } else {
+                            chosen.remove(&id);
                         }
+                        this.chosen = Some(chosen);
                         this.list.set_follow_mode(FollowMode::Tail);
                         cx.notify();
                     }),
                     cx,
                 )
+                .into_any_element()
             })
-            .collect::<Vec<_>>();
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(kit::quiet_line("stream-limit", words::SERVICE_CAP, cx))
-            .child(div().flex().flex_wrap().gap_3().children(choices));
-        kit::disclosure(
-            "choose-project-log-services",
-            words::SERVICE_PICK,
-            content,
-            window,
-            cx,
-        )
-        .into_any_element()
+            .collect();
+        let search = (services.len() > MAX_READERS).then(|| {
+            self.service_search
+                .render(
+                    |this, key, window, cx| {
+                        if key == SearchKey::Close && this.service_search.has_text(cx) {
+                            this.service_search.clear(window, cx);
+                        } else {
+                            cx.propagate();
+                        }
+                    },
+                    cx,
+                )
+                .into_any_element()
+        });
+        let name = if names.is_empty() {
+            words::SERVICE_PICK.into()
+        } else {
+            words::reading_services(&names)
+        };
+        kit::menu::checklist(title, name, words::SERVICE_PICK, search, choices, compact)
+            .into_any_element()
+    }
+
+    fn notices(&self, cx: &App) -> Vec<String> {
+        let mut notes = Vec::new();
+        for read in self.readers.values() {
+            let reader = read.reader.read(cx);
+            if !reader.authorized(cx) {
+                continue;
+            }
+            let note = match reader.state {
+                ReadState::Loading | ReadState::Current => None,
+                ReadState::Behind(at) => Some(words::logs_delayed(at)),
+                ReadState::Refused => Some(words::LOGS_REFUSED.into()),
+                ReadState::Missing => Some(words::LOGS_MISSING.into()),
+            };
+            notes.extend(note.map(|note| words::log_line(&read.name, &note)));
+            for (&number, copy) in &reader.history.copies {
+                if let Some(state) = copy
+                    .state
+                    .as_ref()
+                    .filter(|state| **state != ServiceReplicaLogsState::Available)
+                {
+                    notes.push(words::log_line(
+                        &read.name,
+                        &log_words::state(number, state, None),
+                    ));
+                }
+            }
+            if reader.history.trimmed {
+                notes.push(words::log_line(&read.name, log_words::TRIMMED));
+            }
+        }
+        notes
+    }
+
+    fn footer_text(&self, cx: &App) -> Option<String> {
+        if self.readers.is_empty() {
+            return Some(words::NO_SERVICES_CHOSEN.into());
+        }
+        if !self.index.keys.is_empty() || !self.index.notices.is_empty() {
+            return None;
+        }
+        if self
+            .readers
+            .values()
+            .any(|read| read.reader.read(cx).state == ReadState::Loading)
+        {
+            Some(words::LOGS_LOADING.into())
+        } else if self.query.is_empty() {
+            Some(words::LOGS_EMPTY.into())
+        } else {
+            Some(words::no_logs_match(self.search.value(cx).trim()))
+        }
     }
 
     fn stream(
         &mut self,
         services: &[ServiceResource],
+        warning: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.follow(services, cx);
-        let choices = (services.len() > MAX_READERS).then(|| self.choices(services, window, cx));
-        let mut services: Vec<_> = services
-            .iter()
-            .filter(|service| self.readers.contains_key(&service.id))
-            .collect();
-        services.sort_by(|a, b| a.spec.name.cmp(&b.spec.name).then(a.id.cmp(&b.id)));
-        if services.is_empty() {
-            return div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .children(choices)
-                .child(kit::quiet_line("no-streams", words::NO_SERVICES_CHOSEN, cx))
-                .into_any_element();
+        if self.list.is_following_tail() {
+            self.index.mark_seen();
         }
-        let wanted = services
-            .iter()
-            .filter(|service| self.filter.is_none_or(|id| id == service.id));
-        let names: Vec<_> = wanted
-            .clone()
-            .map(|service| service.spec.name.clone())
-            .collect();
-        let search = self.search.value(cx);
-        let query = search.trim().to_lowercase();
-        let mut matches = Filter::default();
-        matches.search(&search);
-        let mut log = Vec::new();
-        let mut states = Vec::new();
-        let mut loading = false;
-        let mut answered = false;
-        for service in wanted {
-            let reader = self.readers[&service.id].reader.read(cx);
-            if !reader.authorized(cx) {
-                continue;
-            }
-            let name = &service.spec.name;
-            let state = match reader.state {
-                ReadState::Loading => {
-                    loading = true;
-                    None
-                }
-                ReadState::Current => {
-                    answered = true;
-                    None
-                }
-                ReadState::Behind(at) => Some(words::logs_delayed(at)),
-                ReadState::Refused => Some(words::LOGS_REFUSED.into()),
-                ReadState::Missing => Some(words::LOGS_MISSING.into()),
-            };
-            states.extend(state.map(|state| words::log_line(name, &state)));
-            let name_matches = !query.is_empty() && name.to_lowercase().contains(&query);
-            log.extend(reader.history.rows.iter().filter_map(|(&key, row)| {
-                let Entry::Line(line) = &row.entry else {
-                    return None;
-                };
-                (query.is_empty() || name_matches || line.text.to_lowercase().contains(&query))
-                    .then(|| LogLine {
-                        key,
-                        service: service.id,
-                        name: name.clone().into(),
-                        row: row.clone(),
-                    })
-            }));
-        }
-        log.sort_unstable_by_key(|line| (line.key.0, line.service, line.key.1, line.key.2));
-        self.sync_lines(&log);
-        let zone = self.zone.clone();
-        let log: Rc<[_]> = log.into();
+        self.index.notices(self.notices(cx), &self.list);
         let compact = kit::is_low(window, cx);
         self.search.set_compact(compact);
         let search = self.search.render(
@@ -261,7 +390,6 @@ impl ProjectLogs {
             },
             cx,
         );
-        let filtered = log.clone();
         let copy = kit::action_sized(
             "copy-project-logs",
             if compact {
@@ -270,87 +398,65 @@ impl ProjectLogs {
                 words::COPY_LOGS
             },
             Some(words::COPY_LOGS.into()),
-            !log.is_empty(),
+            !self.index.keys.is_empty(),
             compact,
-            move |_, _, cx| {
-                let text = filtered
+            cx.listener(|this, _, _, cx| {
+                let entries = this
+                    .index
+                    .keys
                     .iter()
-                    .map(LogLine::text)
+                    .filter_map(|&key| this.entry(key, cx))
+                    .map(|(name, key, row)| words::log_line(name, &this.entry_text(key, row)));
+                let text = this
+                    .index
+                    .notices
+                    .iter()
+                    .cloned()
+                    .chain(entries)
                     .collect::<Vec<_>>()
                     .join("\n");
                 kit::copy(&text, cx);
                 kit::announce(words::LOGS_COPIED, cx);
-            },
+            }),
         );
-        let empty = log.is_empty().then(|| {
-            if loading {
-                return kit::quiet_line("reading-logs", words::LOGS_LOADING, cx).into_any_element();
-            }
-            if !answered && states.is_empty() {
-                return div().into_any_element();
-            }
-            if answered && !query.is_empty() {
-                return div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap_3()
-                    .child(kit::quiet_line(
-                        "no-matching-lines",
-                        words::no_logs_match(&self.search.value(cx)),
-                        cx,
-                    ))
-                    .child(kit::button(
-                        "clear-project-log-search",
-                        words::CLEAR_FILTER,
-                        cx.listener(|this, _, window, cx| {
-                            this.search.clear(window, cx);
-                            this.search.focus(window, cx);
-                        }),
-                    ))
-                    .into_any_element();
-            }
-            div()
-                .children(
-                    answered.then(|| kit::quiet_line("empty-log-lines", words::LOGS_EMPTY, cx)),
-                )
-                .into_any_element()
+        let owner = cx.weak_entity();
+        let empty = self.footer_text(cx);
+        let paused = (!self.list.is_following_tail() && self.index.new_lines() > 0).then(|| {
+            kit::quiet_line(
+                "new-project-log-lines",
+                log_words::new_lines(self.index.new_lines()),
+                cx,
+            )
         });
         log_view::frame(compact)
-            .children(choices)
-            .child(kit::quiet_line(
-                "shown-services",
-                words::reading_services(&names),
-                cx,
-            ))
+            .children(warning)
             .child(log_view::toolbar(
                 compact,
                 search,
                 [
                     copy.into_any_element(),
                     log_view::follow(&self.list, compact).into_any_element(),
+                    self.choices(services, compact, cx),
                 ],
-                [self.service_filter(&services, compact, cx)],
+                [],
             ))
-            .children(
-                states
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, state)| kit::quiet_line(index, state, cx)),
-            )
-            .children(empty)
+            .children(paused)
+            .children(empty.map(|text| kit::quiet_line("project-log-empty", text, cx)))
             .child(log_view::lines(
                 ("project-log-lines", words::LOG_LIST),
                 &self.list,
                 &self.focus,
                 move |index, _, cx| {
-                    log.get(index).map_or_else(
+                    owner.upgrade().map_or_else(
                         || div().into_any_element(),
-                        |line| line.element(compact, &matches, &zone, cx),
+                        |view| view.read(cx).row(index, compact, cx),
                     )
                 },
                 cx.listener(|this, event, _, cx| {
                     if log_view::scroll_key(&this.list, event) {
+                        if this.list.is_following_tail() {
+                            this.index.mark_seen();
+                        }
                         cx.stop_propagation();
                         cx.notify();
                     }
@@ -361,129 +467,84 @@ impl ProjectLogs {
             .into_any_element()
     }
 
-    fn sync_lines(&mut self, log: &[LogLine]) {
-        let keys: Vec<_> = log.iter().map(|line| (line.service, line.key)).collect();
-        if keys == self.keys {
-            return;
+    fn entry<'a>(
+        &'a self,
+        key: LineKey,
+        cx: &'a App,
+    ) -> Option<(&'a SharedString, LineKey, &'a Row)> {
+        let read = self.readers.get(&key.1)?;
+        let reader = read.reader.read(cx);
+        if !readable(reader, cx) {
+            return None;
         }
-        let common = keys
-            .iter()
-            .zip(&self.keys)
-            .take_while(|(a, b)| a == b)
-            .count();
-        let following = self.list.is_following_tail();
-        let anchor = self.list.logical_scroll_top();
-        let position = self
+        Some((&read.name, key, reader.history.rows.get(&key.source())?))
+    }
+
+    fn entry_text(&self, key: LineKey, row: &Row) -> String {
+        match &row.entry {
+            Entry::Line(line) => line.text.to_string(),
+            Entry::Restart => log_words::restart(key.source().1, row.millis, &self.zone, false),
+            Entry::Gap(gap) => log_words::gap(key.source().1, *gap),
+        }
+    }
+
+    fn row(&self, index: usize, compact: bool, cx: &App) -> AnyElement {
+        if let Some(note) = self.index.notices.get(index) {
+            return log_view::notice(("log-note", index), note.clone(), None, false, cx);
+        }
+        let Some((name, key, row)) = self
+            .index
             .keys
-            .get(anchor.item_ix)
-            .and_then(|key| keys.iter().position(|candidate| candidate == key));
-        self.list
-            .splice(common..self.keys.len(), keys.len() - common);
-        if following {
-            self.list.set_follow_mode(FollowMode::Tail);
-        } else if let Some(item_ix) = position {
-            self.list
-                .scroll_to(gpui_kit::ListOffset { item_ix, ..anchor });
-        }
-        self.keys = keys;
-    }
-
-    fn service_filter(
-        &self,
-        services: &[&ServiceResource],
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let mut ids = vec![None];
-        let mut options = vec![kit::Pick {
-            label: words::ALL_CHOSEN_SERVICES.into(),
-            refused: None,
-        }];
-        for service in services {
-            ids.push(Some(service.id));
-            options.push(kit::Pick {
-                label: service.spec.name.clone(),
-                refused: None,
-            });
-        }
-        let selected = ids.iter().position(|id| *id == self.filter);
-        let owner = cx.weak_entity();
-        let choose = move |index: usize, _: &mut Window, cx: &mut App| {
-            let _ = owner.update(cx, |this, cx| {
-                this.filter = ids[index];
-                this.list.set_follow_mode(FollowMode::Tail);
-                cx.notify();
-            });
+            .get(index - self.index.notices.len())
+            .and_then(|&key| self.entry(key, cx))
+        else {
+            return div().into_any_element();
         };
-        if compact {
-            kit::pick_compact(
-                "filter-project-logs",
-                words::FILTER_SERVICE,
-                options,
-                selected,
-                choose,
-            )
-            .into_any_element()
-        } else {
-            kit::pick(
-                "filter-project-logs",
-                words::FILTER_SERVICE,
-                options,
-                selected,
-                choose,
-            )
-            .into_any_element()
-        }
-    }
-}
-
-struct LogLine {
-    key: Key,
-    service: Id,
-    name: gpui_kit::SharedString,
-    row: Arc<Row>,
-}
-
-impl LogLine {
-    fn text(&self) -> String {
-        let Entry::Line(line) = &self.row.entry else {
-            unreachable!("only lines are collected");
+        let (time, copy, sequence) = key.source();
+        let id = ElementId::Name(format!("{}-{time}-{copy}-{sequence}", key.1).into());
+        let Entry::Line(line) = &row.entry else {
+            return log_view::notice(
+                id,
+                words::log_line(name, &self.entry_text(key, row)),
+                None,
+                true,
+                cx,
+            );
         };
-        words::log_line(&self.name, &line.text)
-    }
-
-    fn element(
-        &self,
-        compact: bool,
-        matches: &Filter,
-        zone: &jiff::tz::TimeZone,
-        cx: &App,
-    ) -> AnyElement {
-        let time = self.row.millis.map(|millis| format::moment(millis / 1000));
-        let text = self.text();
-        let label = time
-            .as_ref()
-            .map_or_else(|| text.clone(), |time| format!("{time}, {text}"));
-        let Entry::Line(line) = &self.row.entry else {
-            unreachable!("only lines are collected");
-        };
+        let time = log_view::clock(row.millis, &self.zone);
+        let before = self.readers[&key.1]
+            .reader
+            .read(cx)
+            .history
+            .copies
+            .get(&copy)
+            .is_some_and(|copy| copy.from_before(row));
+        let source = before
+            .then(|| log_words::BEFORE.into())
+            .into_iter()
+            .collect();
         log_view::Line {
-            id: ElementId::Name(
-                format!(
-                    "{}-{}-{}-{}",
-                    self.service, self.key.0, self.key.1, self.key.2
-                )
-                .into(),
-            ),
-            label,
-            time: log_view::clock(self.row.millis, zone),
-            service: Some(self.name.clone()),
-            source: Vec::new(),
+            id,
+            label: format!("{time}, {}", words::log_line(name, &line.text)),
+            time,
+            service: Some(name.clone()),
+            source,
             text: line.text.as_ref().into(),
-            matches: matches.highlights(&line.text),
+            matches: self.matches.highlights(&line.text),
             error: line.error,
         }
         .render(compact, cx)
+    }
+}
+
+fn readable(reader: &LogReader, cx: &App) -> bool {
+    reader.authorized(cx) && !matches!(reader.state, ReadState::Refused | ReadState::Missing)
+}
+
+fn shows(row: &Row, name_matches: bool, query: &str) -> bool {
+    match &row.entry {
+        Entry::Line(line) => name_matches || line.text.to_lowercase().contains(query),
+        Entry::Gap(_) | Entry::Restart => true,
     }
 }
 
@@ -491,27 +552,37 @@ impl Render for ProjectLogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             self.readers.clear();
+            self.rebuild(cx);
             return super::signed_out(&self.session, cx);
         }
         let services = self.services.clone();
-        let state = services.read(cx).state().clone();
-        if state.loaded().is_none() {
-            self.readers.clear();
-        }
-        if let LiveState::Loaded(list) = &state {
-            return kit::bars::log_inset(self.stream(list, window, cx)).into_any_element();
-        }
-        kit::live(
+        let live = services.read(cx);
+        let list = self
+            .last_services
+            .list(self.session.read(cx))
+            .filter(|list| !list.is_empty() && live.for_current_session(cx) && !live.refused());
+        let reading = kit::live(
             "project-logs",
-            &state,
+            live.state(),
             kit::LiveText {
                 loading: words::SERVICE_LOADING,
                 empty: vec![words::SERVICE_EMPTY.into()],
             },
             move |_, _, cx| services.update(cx, |live, cx| live.reload(cx)),
-            |_| unreachable!("loaded services are shown above"),
+            |_| div().into_any_element(),
             cx,
         )
-        .into_any_element()
+        .into_any_element();
+        if let Some(list) = list.map(<[ServiceResource]>::to_vec) {
+            let warning =
+                matches!(self.services.read(cx).state(), LiveState::Failed(_)).then_some(reading);
+            return kit::bars::log_inset(self.stream(&list, warning, window, cx))
+                .into_any_element();
+        }
+        self.readers.clear();
+        if !self.index.keys.is_empty() {
+            self.rebuild(cx);
+        }
+        reading
     }
 }

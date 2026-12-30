@@ -76,13 +76,20 @@ pub const NO_MEASUREMENTS: &str = "No measurements in the last hour.";
 pub const LOGS_LOADING: &str = "Reading logs…";
 pub const LOGS_EMPTY: &str = "These services have no log lines yet.";
 pub const SERVICE_PICK: &str = "Choose services";
-pub const SERVICE_CAP: &str = "Choose up to eight services to read their logs.";
+pub const ALL_SERVICES: &str = "All services";
+pub const SEARCH_SERVICES: &str = "Find services";
+
+pub fn selected_services(count: usize) -> String {
+    match count {
+        0 => "Choose services".into(),
+        1 => "1 service".into(),
+        count => format!("{count} services"),
+    }
+}
 pub const SERVICE_CAP_REACHED: &str = "Remove a service to choose another.";
 pub const NO_SERVICES_CHOSEN: &str = "No services chosen";
 pub const LOG_SEARCH: &str = "Search logs";
 pub const LOG_LIST: &str = "Project log lines";
-pub const FILTER_SERVICE: &str = "Filter by service";
-pub const ALL_CHOSEN_SERVICES: &str = "All chosen services";
 pub const COPY_LOGS: &str = "Copy shown logs";
 pub const LOGS_COPIED: &str = "Logs copied";
 pub const LOGS_REFUSED: &str = "Only project admins can read these logs.";

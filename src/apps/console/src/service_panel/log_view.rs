@@ -4,8 +4,7 @@ use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
     div, px, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
-    ParentElement, Pixels, Render, Role, StatefulInteractiveElement, Styled, TestSupportExt as _,
-    Window,
+    ParentElement, Pixels, Render, Styled, TestSupportExt as _, Window,
 };
 use jiff::tz::TimeZone;
 
@@ -426,25 +425,16 @@ impl LogView {
         else {
             return div().into_any_element();
         };
-        let row_element = div()
-            .id(("log-row", key.2 as usize))
-            .test_support()
-            .role(Role::ListItem)
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .w_full();
+        let id = ("log-row", key.2 as usize);
         match &row.entry {
-            Entry::Restart => divider(
-                row_element,
+            Entry::Restart => log_view::notice(
+                id,
                 words::restart(key.1, row.millis, &self.zone, false),
-                words::restart(key.1, row.millis, &self.zone, true),
+                Some(words::restart(key.1, row.millis, &self.zone, true)),
+                true,
                 cx,
             ),
-            Entry::Gap(gap) => {
-                let text = words::gap(key.1, *gap);
-                divider(row_element, text.clone(), text, cx)
-            }
+            Entry::Gap(gap) => log_view::notice(id, words::gap(key.1, *gap), None, true, cx),
             Entry::Line(line) => {
                 let (copies, containers) = self.layout_sources;
                 let before = reader
@@ -517,30 +507,6 @@ impl LogView {
         }
         self.notice_rows = notes;
     }
-}
-
-fn divider(
-    row: impl StatefulInteractiveElement + ParentElement + Styled + IntoElement,
-    text: String,
-    label: String,
-    cx: &App,
-) -> AnyElement {
-    let edge = gpui_kit::rgb(kit::palette(cx).edge.0);
-    row.aria_label(label)
-        .pr(px(14.))
-        .py(px(4.))
-        .text_color(kit::colors(cx).quiet)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().w(px(10.)).h(px(1.)).bg(edge).flex_none())
-                .child(div().min_w_0().child(text))
-                .child(div().flex_1().min_w(px(12.)).h(px(1.)).bg(edge)),
-        )
-        .into_any_element()
 }
 
 fn pick<T: Clone + PartialEq + 'static>(

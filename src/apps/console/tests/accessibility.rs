@@ -20,7 +20,7 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    nginx, open, press, settle,
+    click, nginx, open, press, settle,
     shop::Shop,
     visit,
     walk::{self, Node, Tree},

@@ -14,7 +14,20 @@ pub fn difference(compatibility: &Compatibility) -> Vec<String> {
             "Update the Console to see all of it.".into(),
         ];
     }
-    let screens: Vec<_> = compatibility.missing_screens().map(Route::title).collect();
+    let missing: Vec<_> = compatibility.missing_screens().collect();
+    let mut screens = Vec::new();
+    for route in &missing {
+        let area = route.area();
+        let same_place = missing.iter().filter(|other| other.area() == area).count();
+        let name = if same_place > 1 {
+            area.title
+        } else {
+            route.title()
+        };
+        if !screens.contains(&name) {
+            screens.push(name);
+        }
+    }
     vec![
         if compatibility.older() {
             "This installation is older than the Console.".into()

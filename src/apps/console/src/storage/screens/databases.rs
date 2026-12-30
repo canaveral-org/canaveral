@@ -23,9 +23,11 @@ use crate::{
         errors,
         live::LiveState,
         look::{Kind, Tone},
+        route::Route,
         text::{databases as words, volumes as volume_words},
         volumes::{volume_rows, VolumeRow},
     },
+    screens::Navigate,
 };
 
 use super::{
@@ -51,6 +53,7 @@ pub struct DatabasesScreen {
     chosen: Option<Chosen>,
     canvas: Option<((Id, Id), MayChange)>,
     target: Option<api::Place>,
+    navigate: Option<Navigate>,
     dialog: Option<WeakEntity<ChangeDialog>>,
     refresh_focus: FocusHandle,
     _observing: [Subscription; 2],
@@ -65,8 +68,8 @@ fn reload_databases(organisation: Id, project: Id) -> Reload {
 }
 
 impl DatabasesScreen {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::with_project(None, cx)
+    pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
+        Self::with_project(None, Some(navigate), cx)
     }
 
     pub(crate) fn beside_canvas(
@@ -74,10 +77,14 @@ impl DatabasesScreen {
         may_change: MayChange,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.new(|cx| Self::with_project(Some((key, may_change)), cx))
+        cx.new(|cx| Self::with_project(Some((key, may_change)), None, cx))
     }
 
-    fn with_project(canvas: Option<((Id, Id), MayChange)>, cx: &mut Context<Self>) -> Self {
+    fn with_project(
+        canvas: Option<((Id, Id), MayChange)>,
+        navigate: Option<Navigate>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let session = Session::global(cx);
         let choice = ProjectChoice::shared(cx);
         let mut this = Self {
@@ -90,6 +97,7 @@ impl DatabasesScreen {
             chosen: None,
             canvas,
             target: None,
+            navigate,
             dialog: None,
             refresh_focus: cx.focus_handle(),
         };
@@ -584,7 +592,16 @@ impl DatabasesScreen {
                 }
                 let cards: Vec<_> = databases
                     .iter()
-                    .map(|database| database_row(database, names.as_deref(), can_connect, &this))
+                    .map(|database| {
+                        let row = database_row(database, names.as_deref(), can_connect, &this);
+                        if let Some(navigate) = self.navigate.clone() {
+                            let (organisation, project) = chosen.key;
+                            let route = Route::Database(organisation, project, database.id);
+                            row.open(Rc::new(move |window, cx| navigate(route, window, cx)))
+                        } else {
+                            row
+                        }
+                    })
                     .collect();
                 kit::items("databases", words::LIST, cards, cx).into_any_element()
             },
@@ -692,10 +709,13 @@ fn database_row(
     can_connect: bool,
     this: &WeakEntity<DatabasesScreen>,
 ) -> kit::Item {
-    let disk = words::disk(database);
-    let usage = match disk {
-        Some(words::Disk::Roomy(used) | words::Disk::NearlyFull(used)) => Some(used),
-        None => None,
+    let (usage, state) = match words::disk(database) {
+        Some(words::Disk::NearlyFull(used)) => (
+            Some(used),
+            Some((Tone::Warning, words::DISK_NEARLY_FULL.into())),
+        ),
+        Some(words::Disk::Roomy(used)) => (Some(used), words::server(database)),
+        None => (None, words::server(database)),
     };
     let detail = [
         words::version(database),
@@ -712,7 +732,7 @@ fn database_row(
         detail,
     )
     .named(words::row_name(database, services))
-    .state(words::server(database))
+    .state(state)
     .actions(database_actions(database, true, can_connect, this))
 }
 

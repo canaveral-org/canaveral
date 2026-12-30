@@ -50,6 +50,8 @@ pub mod project_cards;
 mod project_charts;
 #[path = "../access/screens/project_logs.rs"]
 mod project_logs;
+#[path = "../access/screens/project_services.rs"]
+mod project_services;
 #[path = "../access/screens/projects.rs"]
 pub mod projects;
 #[path = "../compute/screens/queue.rs"]
@@ -472,9 +474,10 @@ impl Screens {
                 screen.clone().into_any_element()
             }
             Route::Databases | Route::Database(..) => {
+                let navigate = self.navigate.clone();
                 let screen = self
                     .databases
-                    .get_or_insert_with(|| cx.new(DatabasesScreen::new));
+                    .get_or_insert_with(|| cx.new(|cx| DatabasesScreen::new(navigate, cx)));
                 let target = match route {
                     Route::Database(organisation, project, id) => Some((organisation, project, id)),
                     _ => None,

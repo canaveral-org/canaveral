@@ -19,6 +19,7 @@ pub const WRITE_REFUSED: &str = "Only project admins can change this database.";
 pub const SERVICE_REQUIRED: &str = "A service must be available before you can connect it.";
 
 /// What to do about a disk that is nearly full.
+pub const DISK_NEARLY_FULL: &str = "Nearly full";
 pub const NEARLY_FULL: &str = "The disk is nearly full. Remove data you do not need: a database with a full disk stops accepting changes.";
 
 pub const SERVICES_LOADING: &str = "Loading the project's services…";

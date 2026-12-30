@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::{
     anchored,
+    base::ElementExt as _,
     component::{
         button::{Button, ButtonVariants as _},
         label::Label,
@@ -691,4 +692,83 @@ fn pick_with(
         .min_w_0()
         .max_w_64()
         .child(menu)
+}
+
+/// A scrollable menu of checkboxes. Toggling a choice keeps the menu open.
+pub fn checklist(
+    title: String,
+    name: String,
+    heading: &'static str,
+    search: Option<gpui_kit::AnyElement>,
+    choices: Vec<gpui_kit::AnyElement>,
+    compact: bool,
+) -> impl IntoElement {
+    let trigger = Button::new("log-service-choices")
+        .label(title)
+        .accessibility_label(name)
+        .outline();
+    let trigger = if compact { trigger.small() } else { trigger };
+    gpui_kit::base::Popover::new("checklist")
+        .trigger(trigger)
+        .offset(px(4.))
+        .content(move |_, window, cx| {
+            let maximum = window.viewport_size().height * 0.44;
+            let width = super::points(280.)
+                .to_pixels(window.rem_size())
+                .min(window.viewport_size().width - px(16.));
+            let scroll = window
+                .use_keyed_state("checklist-scroll", cx, |_, _| gpui_kit::ScrollHandle::new())
+                .read(cx)
+                .clone();
+            let rows = choices.into_iter().enumerate().map(|(index, choice)| {
+                let focus = window
+                    .use_keyed_state(("checklist-row", index), cx, |_, cx| {
+                        cx.focus_handle().tab_stop(false)
+                    })
+                    .read(cx)
+                    .clone();
+                let scroll = scroll.clone();
+                div()
+                    .id(("checklist-row", index))
+                    .relative()
+                    .flex_none()
+                    .track_focus(&focus)
+                    .child(choice)
+                    .on_prepaint(move |bounds, window, cx| {
+                        let viewport = scroll.bounds();
+                        if focus.contains_focused(window, cx)
+                            && window.last_input_was_keyboard()
+                            && (bounds.top() < viewport.top()
+                                || bounds.bottom() > viewport.bottom())
+                        {
+                            window.defer(cx, move |window, _| {
+                                scroll.scroll_to_item(index);
+                                window.refresh();
+                            });
+                        }
+                    })
+            });
+            let list = div()
+                .id("checklist-options")
+                .test_support()
+                .role(Role::List)
+                .gap(super::points(4.))
+                .children(rows);
+            div()
+                .id("checklist-contents")
+                .test_support()
+                .role(Role::Menu)
+                .aria_label(heading)
+                .w(width)
+                .flex()
+                .flex_col()
+                .gap(super::points(8.))
+                .p(super::points(8.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover)
+                .children(search)
+                .child(scroll_rows(list, maximum, &scroll))
+        })
 }

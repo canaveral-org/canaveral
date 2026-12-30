@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    base::ElementExt as _, div, AnyElement, App, Context, ElementId, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window,
 };
 
 use crate::{
@@ -21,12 +22,15 @@ use crate::{
     service_panel::model::text as chart_words,
 };
 
+use super::project_services::ProjectServices;
+
 type Project = (Id, Id);
 
 pub struct ProjectCharts {
     project: Project,
     session: Entity<Session>,
     services: Entity<Live<Vec<ServiceResource>>>,
+    last_services: ProjectServices,
     reads: BTreeMap<Id, Read>,
     _observing: [Subscription; 2],
 }
@@ -41,49 +45,70 @@ impl ProjectCharts {
     pub fn new(project: Project, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let services = live::service_resources(project.0, project.1, cx);
+        let mut last_services = ProjectServices::default();
+        last_services.update(services.read(cx), session.read(cx), cx);
         Self {
             _observing: [
-                cx.observe(&session, |_, _, cx| cx.notify()),
-                cx.observe(&services, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, _, cx| {
+                    if this.last_services.list(this.session.read(cx)).is_none() {
+                        this.reads.clear();
+                    }
+                    this.last_services
+                        .update(this.services.read(cx), this.session.read(cx), cx);
+                    cx.notify();
+                }),
+                cx.observe(&services, |this, entity, cx| {
+                    this.last_services
+                        .update(entity.read(cx), this.session.read(cx), cx);
+                    cx.notify();
+                }),
             ],
             project,
             session,
             services,
+            last_services,
             reads: BTreeMap::new(),
         }
     }
 
-    fn follow(&mut self, services: &[ServiceResource], cx: &mut Context<Self>) {
-        self.reads
-            .retain(|id, _| services.iter().any(|service| service.id == *id));
-        for service in services {
-            let read = self.reads.entry(service.id).or_insert_with(|| {
-                let (organisation, project) = self.project;
-                let id = service.id;
-                let usage = live::service_usage(organisation, project, id, cx);
-                let observing = cx.observe(&usage, move |this, live, cx| {
-                    if let Some(read) = this.reads.get_mut(&id) {
-                        let live = live.read(cx);
-                        if live.refused() || !live.for_current_session(cx) {
-                            read.last = None;
-                        } else if let Some(usage) = live.state().loaded() {
-                            read.last = Some(usage.clone());
-                        }
-                    }
-                    cx.notify();
-                });
-                Read {
-                    usage,
-                    last: None,
-                    _observing: observing,
-                }
-            });
-            read.usage.update(cx, |usage, cx| usage.seen(cx));
+    fn seen(&mut self, id: Id, cx: &mut Context<Self>) {
+        if self.session.read(cx).confirmed_sign_in().is_none()
+            || !self
+                .last_services
+                .list(self.session.read(cx))
+                .is_some_and(|items| items.iter().any(|service| service.id == id))
+        {
+            return;
         }
+        let read = self.reads.entry(id).or_insert_with(|| {
+            let (organisation, project) = self.project;
+            let usage = live::service_usage(organisation, project, id, cx);
+            let last = usage.read(cx).state().loaded().cloned();
+            let subscription = cx.observe(&usage, move |this, entity, cx| {
+                let Some(read) = this.reads.get_mut(&id) else {
+                    return;
+                };
+                let live = entity.read(cx);
+                if live.refused() || !live.for_current_session(cx) {
+                    read.last = None;
+                } else if let Some(usage) = live.state().loaded() {
+                    read.last = Some(usage.clone());
+                }
+                cx.notify();
+            });
+            cx.notify();
+            Read {
+                usage,
+                last,
+                _observing: subscription,
+            }
+        });
+        read.usage.update(cx, |usage, cx| usage.seen(cx));
     }
 
     fn rows(&mut self, services: &[ServiceResource], cx: &mut Context<Self>) -> AnyElement {
-        self.follow(services, cx);
+        self.reads
+            .retain(|id, _| services.iter().any(|service| service.id == *id));
         let usage = |read: &Read| read.last.as_ref().map(Usage::as_of);
         let end = self.reads.values().filter_map(usage).max().unwrap_or(0);
         let mut services: Vec<_> = services
@@ -104,8 +129,23 @@ impl ProjectCharts {
             .collect();
         services
             .sort_by_key(|(service, tone, _)| (severity(*tone), &service.spec.name, service.id));
+        let owner = cx.weak_entity();
         let rows = services.into_iter().map(|(service, tone, state)| {
-            self.row(service, tone, state, &self.reads[&service.id], end, cx)
+            let id = service.id;
+            let owner = owner.clone();
+            div()
+                .relative()
+                .child(self.row(service, tone, state, self.reads.get(&id), end, cx))
+                .on_prepaint(move |bounds, window, cx| {
+                    let visible = bounds.intersect(&window.content_mask().bounds);
+                    if visible.size.width > gpui_kit::px(0.)
+                        && visible.size.height > gpui_kit::px(0.)
+                    {
+                        window.defer(cx, move |_, cx| {
+                            let _ = owner.update(cx, |view, cx| view.seen(id, cx));
+                        });
+                    }
+                })
         });
         div()
             .flex()
@@ -120,15 +160,20 @@ impl ProjectCharts {
         service: &ServiceResource,
         tone: Tone,
         state: String,
-        read: &Read,
+        read: Option<&Read>,
         end: u64,
         cx: &App,
     ) -> AnyElement {
-        let live = read.usage.read(cx);
-        let old = read
-            .last
-            .as_ref()
-            .filter(|_| !live.refused() && live.for_current_session(cx));
+        let old = read.and_then(|read| {
+            let live = read.usage.read(cx);
+            matches!(live.state(), LiveState::Failed(_))
+                .then(|| {
+                    read.last
+                        .as_ref()
+                        .filter(|_| !live.refused() && live.for_current_session(cx))
+                })
+                .flatten()
+        });
         let content = |usage: &Usage| {
             if !usage.is_known() {
                 return kit::quiet_line("empty-metrics", words::NO_MEASUREMENTS, cx)
@@ -153,18 +198,23 @@ impl ProjectCharts {
                 .children(measures.map(|(measure, limit)| chart(usage, measure, limit, end, cx)))
                 .into_any_element()
         };
-        let reload = read.usage.clone();
-        let failure = matches!(live.state(), LiveState::Failed(_));
-        let details = kit::live(
-            "project-usage",
-            live.state(),
-            kit::LiveText {
-                loading: words::USE_LOADING,
-                empty: vec![words::NO_MEASUREMENTS.into()],
+        let details = read.map_or_else(
+            || kit::quiet_line("unread-metrics", words::USE_LOADING, cx).into_any_element(),
+            |read| {
+                let reload = read.usage.clone();
+                kit::live(
+                    "project-usage",
+                    read.usage.read(cx).state(),
+                    kit::LiveText {
+                        loading: words::USE_LOADING,
+                        empty: vec![words::NO_MEASUREMENTS.into()],
+                    },
+                    move |_, _, cx| reload.update(cx, |usage, cx| usage.reload(cx)),
+                    content,
+                    cx,
+                )
+                .into_any_element()
             },
-            move |_, _, cx| reload.update(cx, |usage, cx| usage.reload(cx)),
-            content,
-            cx,
         );
         let name = &service.spec.name;
         kit::card(
@@ -179,12 +229,12 @@ impl ProjectCharts {
                     cx,
                 )
                 .into_any_element(),
-                details.into_any_element(),
+                details,
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .children(old.filter(|_| failure).map(|usage| {
+                    .children(old.map(|usage| {
                         div()
                             .child(kit::quiet(
                                 chart_words::no_newer(&crate::model::format::moment(usage.as_of())),
@@ -290,19 +340,39 @@ impl Render for ProjectCharts {
             return super::signed_out(&self.session, cx);
         }
         let services = self.services.clone();
-        let state = services.read(cx).state().clone();
-        let rows = state.loaded().map(|services| self.rows(services, cx));
-        kit::live(
+        let state = services.read(cx).state();
+        let list = self
+            .last_services
+            .list(self.session.read(cx))
+            .filter(|list| !list.is_empty() && !services.read(cx).refused())
+            .map(<[ServiceResource]>::to_vec);
+        let failed = matches!(state, LiveState::Failed(_));
+        let reading = kit::live(
             "project-charts",
-            &state,
+            state,
             kit::LiveText {
                 loading: words::SERVICE_LOADING,
                 empty: vec![words::SERVICE_EMPTY.into()],
             },
-            move |_, _, cx| services.update(cx, |live, cx| live.reload(cx)),
-            |_| rows.expect("a row for each service"),
+            {
+                let services = services.clone();
+                move |_, _, cx| services.update(cx, |live, cx| live.reload(cx))
+            },
+            |_| div().into_any_element(),
             cx,
         )
-        .into_any_element()
+        .into_any_element();
+        if let Some(list) = list {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children(failed.then_some(reading))
+                .child(self.rows(&list, cx))
+                .into_any_element()
+        } else {
+            self.reads.clear();
+            reading
+        }
     }
 }
