@@ -33,7 +33,10 @@ pub fn plan_visit(
     placement: Option<&VisitPlacement>,
     replica: u16,
 ) -> VisitAction {
-    owner::plan_visit(&slot(view), placement, replica)
+    match owner::plan_visit(&slot(view), placement, replica) {
+        VisitAction::StartOffer { .. } if view.runtime_missing => VisitAction::Done,
+        action => action,
+    }
 }
 
 pub fn plan_lost(view: &PermanentExecution, lost: &LostPermit, replica: u16) -> LostAction {

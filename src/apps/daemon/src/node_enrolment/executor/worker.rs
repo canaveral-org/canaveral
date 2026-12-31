@@ -374,7 +374,8 @@ struct Host {
     source: Arc<RuntimeSource>,
     /// Empty until this host could open its container runtime.
     containers: Arc<OnceLock<ContainerHost>>,
-    keeper: Option<Arc<containers::keeper::Client>>,
+    /// Empty until the keeper has answered. Only containers need it.
+    keeper: Arc<OnceLock<Option<Arc<containers::keeper::Client>>>>,
     contained: Arc<Mutex<Contained>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
     /// Empty while this host cannot run virtual machines.
@@ -813,7 +814,11 @@ impl Worker {
             cutoffs: settings.contain(&left)?,
             at: boot_time(),
         };
-        let keeper = keeper?;
+        // Virtual machines do not need the keeper, so this goes on without it.
+        let answered = OnceLock::new();
+        if let Ok(keeper) = keeper {
+            let _ = answered.set(keeper);
+        }
 
         let state = self.state_dir.clone();
         let identity = match daemon {
@@ -920,7 +925,7 @@ impl Worker {
             io,
             source: Arc::new(source),
             containers: Arc::default(),
-            keeper,
+            keeper: Arc::new(answered),
             contained: Arc::new(Mutex::new(contained)),
             machines: Arc::default(),
             dns,
@@ -1262,13 +1267,9 @@ impl Host {
             .transpose()?;
         // Again, because a runtime can have changed since, and so that a
         // failure is noted and the next look repeats it.
-        match offers.publish(None) {
-            Err(error) if door.is_none() => return Err(error),
-            Err(error) => {
-                tracing::warn!(condition = "host_executor_features_unpublished", %error,
-                    "executor could not tell its daemon which features it has");
-            }
-            Ok(()) => {}
+        if let Err(error) = offers.publish(None) {
+            tracing::warn!(condition = "host_executor_features_unpublished", %error,
+                "executor could not tell its daemon which features it has");
         }
         Ok(Open {
             offers: Arc::clone(offers),
@@ -1346,13 +1347,24 @@ impl Host {
         self.io
             .block_on(host.health.check())
             .map_err(|error| broken(&format!("containerd: {error}")))?;
+        if let Some(keeper) = self.keeper.get().and_then(Option::as_ref) {
+            keeper
+                .list()
+                .map_err(|failure| broken(&format!("the keeper: {failure:?}")))?;
+        }
         Ok(true)
     }
 
     fn open_containers(&self, bundle: Option<PathBuf>) -> Result<ContainerHost, Failure> {
         let settings = &self.settings;
+        let keeper = if let Some(keeper) = self.keeper.get() {
+            keeper
+        } else {
+            let answered = settings.keeper()?;
+            self.keeper.get_or_init(|| answered)
+        };
         // The keeper can have ended some since this executor started.
-        let left = match &self.keeper {
+        let left = match keeper {
             Some(keeper) => takeover::left(keeper, boot_time()),
             None => Vec::new(),
         };
@@ -1379,8 +1391,7 @@ impl Host {
             .map_err(engine_unavailable)?;
         let mut takeovers = takeover::Takeovers::new();
         let mut kept = Vec::new();
-        if let (Some(keeper), Some((boot, _)), false) = (&self.keeper, boot_time(), left.is_empty())
-        {
+        if let (Some(keeper), Some((boot, _)), false) = (keeper, boot_time(), left.is_empty()) {
             let mut networks = self.networks()?;
             let records = takeover::Records {
                 boot,
@@ -2395,7 +2406,8 @@ impl Host {
         let RemoteDispatch {
             work, spec, images, ..
         } = &intent.dispatch;
-        self.keeper.clone().map(|keeper| driver::Kept {
+        let keeper = self.keeper.get()?.clone()?;
+        Some(driver::Kept {
             keeper,
             service: work.object.id,
             launch: container_launch_digest(spec, images).bytes(),

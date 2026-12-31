@@ -2683,8 +2683,8 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             generation,
             time,
             observed_at,
-        } => View::PriorityPreemption(
-            compose::priority_preemption(
+        } => {
+            let scheduled = compose::priority_preemption(
                 reader,
                 identity,
                 object,
@@ -2692,9 +2692,16 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 generation,
                 time,
                 observed_at,
-            )?
-            .is_some(),
-        ),
+            )?;
+            View::PriorityPreemption(match scheduled {
+                // Nothing makes room for work that then cannot start there.
+                Some(scheduled) => {
+                    let value = permanent::row(reader, object)?;
+                    !container::placement::lacks_runtime(reader, scheduled.node, &value.spec)?
+                }
+                None => false,
+            })
+        }
         QueryKind::PlanPriorityPreemption(ref offers) => {
             scheduler_control(reader, identity)?;
             View::PriorityPreemption(environment::plan_priority_preemption(reader, at, offers)?)

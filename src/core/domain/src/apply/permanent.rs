@@ -2443,6 +2443,13 @@ pub(super) fn execution(
             &visible_runs,
         )?,
         retiring_replica: retiring_replica(reader, object, &resource)?,
+        runtime_missing: match slot.reservation {
+            // Only control offers a start, and only without a permit.
+            Some(held) if control && permit.is_none() => {
+                container::placement::lacks_runtime(reader, held.node.node_id, &resource.spec)?
+            }
+            _ => false,
+        },
         standin: moved.standin,
         withdrawn: moved.withdrawn,
         drained: match permit {

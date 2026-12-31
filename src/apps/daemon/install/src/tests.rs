@@ -3749,9 +3749,9 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
         );
     }
     let definition = text("/etc/systemd/system/canaveral-executor.service");
-    assert!(definition.contains("\nRequires=canaveral-network.service canaveral-keeper.service\n"));
-    // It also works on a machine without the container runtime.
-    assert!(definition.contains("\nWants=canaveral-containerd.service\n"));
+    assert!(definition.contains("\nRequires=canaveral-network.service\n"));
+    // It also works on a machine where containers do not.
+    assert!(definition.contains("\nWants=canaveral-keeper.service canaveral-containerd.service\n"));
     assert!(
         text("/etc/systemd/system/canaveral-containerd.service")
             .contains("\nExecCondition=/usr/lib/canaveral-core/canaverald host-runtime provided\n")

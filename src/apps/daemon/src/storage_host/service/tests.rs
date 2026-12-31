@@ -193,6 +193,7 @@ impl Fixture {
             },
             restart_due: false,
             drained: false,
+            runtime_missing: false,
             granted_volumes: state
                 .copy
                 .attachment

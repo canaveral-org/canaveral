@@ -3866,6 +3866,35 @@ fn container_runtime_loss_prevents_new_placement_but_keeps_accepted_work() {
         steps(&tx, owner, object),
         [blocked(PlacementBlockReason::RoleMissing)]
     );
+    // The room stays promised, and control offers a start once it can.
+    let next = |tx: &MemoryTransaction| {
+        let View::PermanentExecution(view) = read_as(
+            tx,
+            Actor::Node(CONTROL),
+            QueryKind::PermanentExecution { object, replica: 0 },
+        )
+        .unwrap() else {
+            panic!("not an execution");
+        };
+        let View::ServicePlacement {
+            images_pinned,
+            registry_allowed,
+            decision,
+        } = placement(tx, object, 0)
+        else {
+            panic!("not a placement");
+        };
+        let facts = VisitPlacement {
+            images_pinned,
+            registry_allowed,
+            decision,
+        };
+        plan_visit(&view, Some(&facts), 0)
+    };
+    assert_eq!(next(&tx), VisitAction::Done);
+    let mut repaired = tx.clone();
+    report_features(&mut repaired, HOST, &[VM_RUNTIME_ABSENT]);
+    assert_eq!(next(&repaired), VisitAction::StartOffer { node });
     let offer = RemotePlacement::Offer {
         object,
         replica: 0,

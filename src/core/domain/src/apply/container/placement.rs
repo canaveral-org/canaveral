@@ -43,6 +43,18 @@ fn runtime_missing(node: &Node, spec: &PermanentSpec) -> bool {
         .any(|name| node.inventory.features.contains(*name))
 }
 
+/// Whether this host says that it lacks the runtime. One that was removed says
+/// nothing any more.
+pub(in crate::apply) fn lacks_runtime(
+    reader: &impl Reader,
+    node: Uuid,
+    spec: &PermanentSpec,
+) -> StorageResult<bool> {
+    Ok(nodes(reader)?
+        .iter()
+        .any(|host| host.id == node && runtime_missing(host, spec)))
+}
+
 /// Whether the host that the placement rules choose lacks the runtime. Only a
 /// service that asks for no feature gets that far. Earlier control nodes
 /// apply those rules too, so they stay as they are, and control does not

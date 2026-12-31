@@ -349,6 +349,9 @@ pub struct PermanentExecution {
     pub retiring_replica: Option<u16>,
     /// This slot is an extra copy, outside the desired slots.
     pub standin: bool,
+    /// The host of the reservation says that it lacks a working runtime for
+    /// this, so control offers it no start. An in-process view only.
+    pub runtime_missing: bool,
     /// Control told this slot's copy to stop and give up its reservation.
     pub withdrawn: bool,
     /// The permit is one of a VM that its node had to end for a drain. The
