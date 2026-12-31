@@ -163,7 +163,7 @@ impl Sweep {
                 let result = host.io.block_on(disk.worker_step(
                     host.writers.as_deref(),
                     host.containers.get().map(|host| &*host.runtime),
-                    host.machines.get().is_some(),
+                    &|| host.machine_ends().is_ok(),
                     async |request| {
                         step = match &request {
                             Request::Floors { .. } => "floors",

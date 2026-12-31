@@ -380,6 +380,8 @@ struct Host {
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
     /// Empty while this host cannot run virtual machines.
     machines: Arc<OnceLock<machine::Machines>>,
+    /// Empty until this host opened its machines, or had one to end.
+    machine_ends: Arc<Mutex<Option<Arc<machine::Ends>>>>,
     /// Executions cleaned up since the volume worker last looked.
     containers_ended: Arc<AtomicUsize>,
     network: Arc<Mutex<Networks>>,
@@ -399,7 +401,10 @@ struct Host {
 }
 
 /// What ended because an earlier executor left it, and when that was done.
+#[derive(Default)]
 struct Contained {
+    /// Whether nothing is left that no keeper holds.
+    confirmed: bool,
     cutoffs: containers::ExitCutoffs,
     at: Option<(Uuid, Instant)>,
 }
@@ -810,11 +815,20 @@ impl Worker {
             Ok(Some(keeper)) => takeover::left(keeper, boot_time()),
             _ => Vec::new(),
         };
-        let contained = Contained {
-            cutoffs: settings.contain(&left)?,
-            at: boot_time(),
-        };
-        // Virtual machines do not need the keeper, so this goes on without it.
+        // Virtual machines do not need this, nor the keeper, so the host goes on
+        // without either. Containers wait for both.
+        let contained = settings.contain(&left).map_or_else(
+            |error| {
+                tracing::error!(condition = "host_executor_containment_pending", %error,
+                    "containers of the last executor may still run; none starts until they ended");
+                Contained::default()
+            },
+            |cutoffs| Contained {
+                confirmed: true,
+                cutoffs,
+                at: boot_time(),
+            },
+        );
         let answered = OnceLock::new();
         if let Ok(keeper) = keeper {
             let _ = answered.set(keeper);
@@ -928,6 +942,7 @@ impl Worker {
             keeper: Arc::new(answered),
             contained: Arc::new(Mutex::new(contained)),
             machines: Arc::default(),
+            machine_ends: Arc::default(),
             dns,
             publications: Arc::default(),
             project_reads: Arc::default(),
@@ -1333,13 +1348,16 @@ impl Host {
             .source
             .bundle("containers")
             .map_err(|error| broken(&error))?;
+        self.contain_left().map_err(|error| broken(&error))?;
         if matches!(*self.source, RuntimeSource::Provided(_)) && bundle.is_none() {
             return Ok(false);
         }
-        let Some(host) = self.containers.get() else {
+        let host = if let Some(host) = self.containers.get() {
+            host
+        } else {
             // Only one caller at a time opens them.
-            let _ = self.containers.set(self.open_containers(bundle)?);
-            return Ok(true);
+            let opened = self.open_containers(bundle.clone())?;
+            self.containers.get_or_init(|| opened)
         };
         if host.bundle != bundle {
             return Err(broken(&"its files changed while this executor ran"));
@@ -1353,6 +1371,21 @@ impl Host {
                 .map_err(|failure| broken(&format!("the keeper: {failure:?}")))?;
         }
         Ok(true)
+    }
+
+    /// Ends what an earlier executor left, when that failed at the start.
+    fn contain_left(&self) -> Result<(), Failure> {
+        let mut contained = self.contained.lock().map_err(engine_unavailable)?;
+        if !contained.confirmed {
+            let left = match self.keeper.get().and_then(Option::as_ref) {
+                Some(keeper) => takeover::left(keeper, boot_time()),
+                None => Vec::new(),
+            };
+            contained.cutoffs.extend(self.settings.contain(&left)?);
+            contained.at = boot_time();
+            contained.confirmed = true;
+        }
+        Ok(())
     }
 
     fn open_containers(&self, bundle: Option<PathBuf>) -> Result<ContainerHost, Failure> {
@@ -1448,19 +1481,11 @@ impl Host {
                 Ok(false)
             };
         }
-        let cgroups = self.settings.cgroups();
-        // containerd's service makes this group where there is one.
-        if !cgroups.parent.is_dir() {
-            crate::host_runtime::prepare_cgroups(&cgroups.parent)
-                .map_err(|error| broken(&format!("control group: {error}")))?;
-        }
-        cgroups
-            .prepare()
-            .map_err(|error| broken(&format!("control group: {error}")))?;
+        let ends = self.machine_ends()?;
         let machines = settings.open(
             self.queue.subject.installation_id,
-            &cgroups.parent,
-            self.io.handle(),
+            &self.settings.cgroups().parent,
+            ends,
             &self.source,
             get,
         )?;
@@ -1468,12 +1493,45 @@ impl Host {
         Ok(true)
     }
 
-    /// Whether this host once opened the runtime of this work, and so can end
-    /// what it started.
+    /// What ends the machines of this host, with or without QEMU.
+    fn machine_ends(&self) -> Result<Arc<machine::Ends>, Failure> {
+        let broken =
+            |error: &dyn std::fmt::Display| Failure::Startup(format!("control group: {error}"));
+        let settings = self
+            .settings
+            .virtual_machines
+            .as_ref()
+            .ok_or_else(|| local("host_executor_workload_unsupported"))?;
+        let mut opened = self.machine_ends.lock().map_err(engine_unavailable)?;
+        if let Some(ends) = &*opened {
+            return Ok(Arc::clone(ends));
+        }
+        let cgroups = self.settings.cgroups();
+        // containerd's service makes this group where there is one.
+        if !cgroups.parent.is_dir() {
+            crate::host_runtime::prepare_cgroups(&cgroups.parent)
+                .map_err(|error| broken(&error))?;
+        }
+        cgroups.prepare().map_err(|error| broken(&error))?;
+        let ends = Arc::new(settings.open_to_end(
+            self.queue.subject.installation_id,
+            &cgroups.parent,
+            self.io.handle(),
+        )?);
+        *opened = Some(Arc::clone(&ends));
+        Ok(ends)
+    }
+
+    /// Whether this host can end what an earlier executor started for this
+    /// work. Containers need their runtime for that, and machines do not.
     fn can_end(&self, intent: &Intent, cut: &Cut) -> bool {
         if is_machine(intent) {
-            // A host without the engine never made one.
-            self.machines.get().is_some() || !cut.may_have_started
+            // A host that cannot open them never made one.
+            let ends = self.machine_ends().inspect_err(|error| {
+                tracing::debug!(condition = "host_executor_machine_held", %error,
+                    "a virtual machine of the last executor cannot be ended yet");
+            });
+            ends.is_ok() || !cut.may_have_started
         } else {
             self.containers.get().is_some()
         }
@@ -3709,13 +3767,6 @@ fn is_machine(intent: &Intent) -> bool {
 }
 
 impl Cleanup<'_> {
-    fn machines(&self) -> Result<&machine::Machines, Failure> {
-        self.host
-            .machines
-            .get()
-            .ok_or_else(|| local("host_executor_workload_unsupported"))
-    }
-
     fn op(&self, offset: u64) -> NonZeroU64 {
         NonZeroU64::new(self.intent.dispatch.work.permit.id * 32 + offset).expect("positive op")
     }
@@ -3727,7 +3778,8 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             writers.let_go(self.intent.dispatch.work);
         }
         if is_machine(self.intent) {
-            self.machines()?
+            self.host
+                .machine_ends()?
                 .end(self.intent.generation, self.recovering)?;
             // Nothing here tells whether the guest ran before it ended.
             return Ok(false);
@@ -3800,14 +3852,14 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
 
     fn remove_tasks(&mut self, may_have_started: bool) -> Result<(), Failure> {
         if is_machine(self.intent) {
-            return match self.host.machines.get() {
-                // A host without the engine never made one.
-                None if !may_have_started => Ok(()),
-                _ => {
-                    let machines = self.machines()?;
-                    machines.let_go(self.intent);
-                    machines.remove(self.intent.generation)
+            return match self.host.machine_ends() {
+                Ok(ends) => {
+                    ends.let_go(self.intent);
+                    ends.remove(self.intent.generation)
                 }
+                // A host that cannot open them never made one.
+                Err(_) if !may_have_started => Ok(()),
+                Err(error) => Err(error),
             };
         }
         let request = |offset| containers::Request {

@@ -449,7 +449,7 @@ fn why_blocked(reason: &str) -> String {
         NoEligibleHost => "no node can take it",
         TenancyNotDedicated => "it needs a node of its own, and none is dedicated",
         PlatformUnsupported => "no node runs its platform",
-        RoleMissing => "no node has the host role it needs",
+        RoleMissing => "no node has the host role and the working runtime it needs",
         HostOutdated => "the node runs an earlier version that cannot run it",
         HostJoining => "the node is still joining",
         HostRemoved => "the node was removed",

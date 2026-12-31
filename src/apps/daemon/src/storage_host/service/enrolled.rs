@@ -231,7 +231,7 @@ impl ServiceWriters {
         &self,
         driver: &LocalVolumeDriver,
         runtime: Option<&Mutex<Runtime>>,
-        machines: bool,
+        ends_machines: &dyn Fn() -> bool,
         job: &WriterJob,
     ) -> Result<WriterReceipt, ErrorCode> {
         let receipt = job.receipt()?;
@@ -252,9 +252,16 @@ impl ServiceWriters {
                 }
             )
         };
-        // A missing engine cannot say its previous writer stopped. VM
+        // Whoever cannot end the previous writer cannot say it stopped. VM
         // writers have no pins in the container journal.
-        if (service(work) && runtime.is_none()) || (!service(work) && !machines) {
+        let ends = |work| {
+            if service(work) {
+                runtime.is_some()
+            } else {
+                ends_machines()
+            }
+        };
+        if !ends(work) {
             return Err(HELD);
         }
         let release_pins = |work| {
@@ -264,7 +271,7 @@ impl ServiceWriters {
                     .lock()
                     .map_err(|_| VolumeFault::Closed)?;
                 unpin(&mut runtime, work)?;
-            } else if !machines {
+            } else if !ends_machines() {
                 return Err(VolumeFault::Closed);
             }
             Ok(())

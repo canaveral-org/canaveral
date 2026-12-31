@@ -15852,7 +15852,7 @@ coverage:
     checks:
       - job: core/container
         tests:
-          - canaveral_container::runtime::tests::a_missing_task_can_be_contained_only_after_a_reboot
+          - canaveral_container::runtime::tests::a_missing_task_can_be_contained_only_after_something_ended_it
           - canaveral_container::runtime::tests::a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed
   - capabilities:
       - feature:container-look-on-one-engine-connection

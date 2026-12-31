@@ -3906,8 +3906,12 @@ fn container_runtime_loss_prevents_new_placement_but_keeps_accepted_work() {
         Applied::PermanentPermit(_)
     ));
     let accepted = dispatch(&tx, HOST, None).0.unwrap().work;
-    assert_eq!(steps(&tx, owner, object), [placed(node)]);
+    assert_eq!(
+        steps(&tx, owner, object),
+        [blocked(PlacementBlockReason::RoleMissing)]
+    );
     stop::report(&mut tx, accepted, 1, RemoteResult::Accepted);
+    assert_eq!(steps(&tx, owner, object), [placed(node)]);
     assert_eq!(dispatch(&tx, HOST, None).0.unwrap().work, accepted);
     assert_eq!(assigned(&tx, object, 0), Some(HOST.node_id));
 }

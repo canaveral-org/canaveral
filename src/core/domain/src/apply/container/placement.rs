@@ -1060,10 +1060,11 @@ pub(in crate::apply) fn replica_steps(
         };
         let reservation = value_reservation(reader, permanent_assignment(object, replica))?;
         let remote_placement = match reservation {
-            // It waits for the runtime of the host that it was promised to.
+            // It waits for the runtime of the host that it was promised to,
+            // which takes no permit that control sent before it knew.
             Some(held)
                 if held.generation == value.generation
-                    && permanent::report_permit(reader, object, replica)?.is_none()
+                    && !taken(reader, object, replica)?
                     && nodes.iter().any(|node| {
                         node.id == held.node.node_id && runtime_missing(node, &value.spec)
                     }) =>
@@ -3010,6 +3011,19 @@ fn progress(reader: &impl Reader, work: PermanentWork) -> StorageResult<Option<R
         super::progress(&OwnerView::reader(reader), work.object, work.replica)?
             .filter(|progress| progress.work == work),
     )
+}
+
+/// Whether the host has said anything about the permit of this slot.
+fn taken(reader: &impl Reader, object: Object, replica: u16) -> StorageResult<bool> {
+    let Some(permit) = permanent::report_permit(reader, object, replica)? else {
+        return Ok(false);
+    };
+    let work = PermanentWork {
+        object,
+        replica,
+        permit,
+    };
+    Ok(progress(reader, work)?.is_some())
 }
 
 pub(in crate::apply) fn committed_container_work(

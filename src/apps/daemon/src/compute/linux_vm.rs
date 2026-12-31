@@ -115,9 +115,37 @@ impl Hypervisor {
         Ok(())
     }
 
-    /// Opens the hypervisor and asks every guest that an earlier executor
-    /// left behind to shut down.
+    /// Opens the hypervisor to run guests.
     pub fn open(settings: Settings) -> Result<Arc<Self>> {
+        let hypervisor = Self::new(settings)?;
+        hypervisor.check()?;
+        Ok(Arc::new(hypervisor))
+    }
+
+    /// Asks every guest that an earlier executor left behind to shut down.
+    /// What this opens can end and remove a guest and start none, so it needs
+    /// no QEMU: a guest is a process with records that this program wrote.
+    pub fn open_to_end(
+        installation: Uuid,
+        root: PathBuf,
+        helper: PathBuf,
+        cgroup: PathBuf,
+    ) -> Result<Self> {
+        let hypervisor = Self::new(Settings {
+            installation,
+            root,
+            qemu: helper.clone(),
+            bundle: None,
+            firmware_code: helper.clone(),
+            firmware_variables: helper.clone(),
+            helper,
+            cgroup,
+        })?;
+        hypervisor.ask_left_to_shut_down();
+        Ok(hypervisor)
+    }
+
+    fn new(settings: Settings) -> Result<Self> {
         let driver = QemuDriver::new(Config {
             installation: settings.installation,
             root: settings.root,
@@ -137,13 +165,10 @@ impl Hypervisor {
                 variables_template: settings.firmware_variables,
             }),
         })?;
-        let hypervisor = Arc::new(Self {
+        Ok(Self {
             driver,
             opened: Instant::now(),
-        });
-        hypervisor.check()?;
-        hypervisor.ask_left_to_shut_down();
-        Ok(hypervisor)
+        })
     }
 
     /// The machine whose disk is in `folder`.
@@ -426,6 +451,30 @@ fn fitting_disk(length: u64, taken: u64, free: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing here is a QEMU, and no process has to answer for one that is
+    /// gone.
+    #[test]
+    fn a_host_without_qemu_can_end_and_remove_but_not_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let open = |cgroup: &str| {
+            Hypervisor::open_to_end(
+                Uuid::from_u128(1),
+                root.path().to_owned(),
+                root.path().join("no-such-program"),
+                cgroup.into(),
+            )
+        };
+        let hypervisor = open("/sys/fs/cgroup").unwrap();
+        for recovering in [true, false] {
+            hypervisor.end(Uuid::from_u128(2), recovering).unwrap();
+        }
+        hypervisor.remove(Uuid::from_u128(2)).unwrap();
+        assert!(hypervisor.check().is_err());
+        assert!(open("/proc").is_err());
+    }
 
     #[test]
     fn a_disk_fills_its_volume_and_never_shrinks() {

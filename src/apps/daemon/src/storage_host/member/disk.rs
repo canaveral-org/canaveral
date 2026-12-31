@@ -267,7 +267,7 @@ impl MemberDisk {
         &mut self,
         writers: Option<&super::ServiceWriters>,
         runtime: Option<&std::sync::Mutex<canaveral_container::Runtime>>,
-        machines: bool,
+        ends_machines: &(dyn Fn() -> bool + Sync),
         mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<(), ErrorCode> {
         let Some(writers) = writers else {
@@ -313,7 +313,7 @@ impl MemberDisk {
         }
         loop {
             let found = self
-                .writer(writers, runtime, machines, &mut exchange)
+                .writer(writers, runtime, ends_machines, &mut exchange)
                 .await?;
             if !found && self.haste.active(Instant::now()) {
                 tokio::time::sleep(EXTRA_PAUSE).await;
@@ -331,10 +331,10 @@ impl MemberDisk {
         &mut self,
         writers: &super::ServiceWriters,
         runtime: Option<&std::sync::Mutex<canaveral_container::Runtime>>,
-        machines: bool,
+        ends_machines: &(dyn Fn() -> bool + Sync),
         exchange: &mut impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<bool, ErrorCode> {
-        let apply = |driver: &_, job: &_| writers.apply(driver, runtime, machines, job);
+        let apply = |driver: &_, job: &_| writers.apply(driver, runtime, ends_machines, job);
         let Some(job) = self.writer_turn(apply, exchange).await? else {
             return Ok(self.writer_after.is_some());
         };

@@ -1209,7 +1209,10 @@ impl Native {
                                         container.labels.get(PHASE).map(String::as_str),
                                         target
                                             .network
-                                            .is_some_and(AttachedNetwork::predates_this_boot),
+                                            .is_some_and(AttachedNetwork::predates_this_boot)
+                                            || self
+                                                .cgroups
+                                                .contained(target.root, target.execution)?,
                                     ),
                                     _ => Unknown,
                                 };

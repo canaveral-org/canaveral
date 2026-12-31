@@ -13,7 +13,7 @@ use canaveral_image_cache::{
         node::{NodeImages, Packing, Source, Sources, project_scope},
     },
 };
-use canaverald::compute::engine::Engine;
+use canaverald::compute::engine::{Engine, FileStamp};
 use canaverald::compute::linux_vm::{self, Guest, Hypervisor, Link, Machine, Refusal};
 
 /// The images leave this much of the host's disk alone.
@@ -32,13 +32,21 @@ pub(super) struct Settings {
 /// How to come by the QEMU in a folder.
 pub(super) type GetEngine = fn(&Path) -> std::io::Result<Engine>;
 
+/// What this host needs to end machines. It works without QEMU, so a host
+/// that lost it still ends what an earlier executor left.
+pub(super) struct Ends {
+    hypervisor: Hypervisor,
+    images: NodeImages,
+    own: OwnImages,
+}
+
 /// What this host needs to run machines.
 pub(super) struct Machines {
     hypervisor: Arc<Hypervisor>,
-    images: NodeImages,
-    own: OwnImages,
-    firmware: [PathBuf; 2],
-    engine_directory: PathBuf,
+    ends: Arc<Ends>,
+    engine: Engine,
+    /// The files of QEMU as they were when all of them were last right.
+    verified: Mutex<Option<Vec<FileStamp>>>,
 }
 
 /// The images that projects added, by scope and image, as control sent them
@@ -93,21 +101,18 @@ fn own_source(scope: Uuid, image: &OwnImageSpec) -> Option<Source> {
     })
 }
 
+fn unavailable(step: &'static str) -> impl Fn(&dyn std::fmt::Display) -> Failure {
+    move |error| Failure::Startup(format!("{step}: {error}"))
+}
+
 impl Settings {
-    pub(super) fn open(
+    /// Asks the machines that an earlier executor left to shut down.
+    pub(super) fn open_to_end(
         &self,
         installation: Uuid,
         cgroups: &Path,
         io: &tokio::runtime::Handle,
-        source: &RuntimeSource,
-        get: GetEngine,
-    ) -> Result<Machines, Failure> {
-        let unavailable = |step: &'static str| {
-            move |error: &dyn std::fmt::Display| Failure::Startup(format!("{step}: {error}"))
-        };
-        let engine = source
-            .qemu(&self.engine_root, get)
-            .map_err(|error| unavailable("QEMU")(&error))?;
+    ) -> Result<Ends, Failure> {
         private_file::private_state_dir(&self.root)
             .map_err(|error| unavailable("state folder")(&error))?;
         let subtree = cgroups.join("vm");
@@ -117,16 +122,12 @@ impl Settings {
             }
             _ => {}
         }
-        let hypervisor = Hypervisor::open(linux_vm::Settings {
+        let hypervisor = Hypervisor::open_to_end(
             installation,
-            root: self.root.clone(),
-            qemu: engine.program().0,
-            bundle: Some(engine.directory.clone()),
-            firmware_code: engine.firmware_code(),
-            firmware_variables: engine.firmware_variables(),
-            helper: helper().map_err(|error| unavailable("helper")(&error))?,
-            cgroup: subtree,
-        })
+            self.root.clone(),
+            helper().map_err(|error| unavailable("helper")(&error))?,
+            subtree,
+        )
         .map_err(|error| unavailable("hypervisor")(&error))?;
         let own = OwnImages::default();
         let images = NodeImages::open(
@@ -145,6 +146,35 @@ impl Settings {
             io.clone(),
         )
         .map_err(|error| unavailable("images")(&error))?;
+        Ok(Ends {
+            hypervisor,
+            images,
+            own,
+        })
+    }
+
+    pub(super) fn open(
+        &self,
+        installation: Uuid,
+        cgroups: &Path,
+        ends: Arc<Ends>,
+        source: &RuntimeSource,
+        get: GetEngine,
+    ) -> Result<Machines, Failure> {
+        let engine = source
+            .qemu(&self.engine_root, get)
+            .map_err(|error| unavailable("QEMU")(&error))?;
+        let hypervisor = Hypervisor::open(linux_vm::Settings {
+            installation,
+            root: self.root.clone(),
+            qemu: engine.program().0,
+            bundle: Some(engine.directory.clone()),
+            firmware_code: engine.firmware_code(),
+            firmware_variables: engine.firmware_variables(),
+            helper: helper().map_err(|error| unavailable("helper")(&error))?,
+            cgroup: cgroups.join("vm"),
+        })
+        .map_err(|error| unavailable("hypervisor")(&error))?;
         // This only clears away sets that nothing uses any more.
         if matches!(source, RuntimeSource::Managed) {
             let _ = engine.use_now().inspect_err(|error| {
@@ -153,10 +183,9 @@ impl Settings {
         }
         Ok(Machines {
             hypervisor,
-            images,
-            own,
-            firmware: [engine.firmware_code(), engine.firmware_variables()],
-            engine_directory: engine.directory,
+            ends,
+            engine,
+            verified: Mutex::default(),
         })
     }
 }
@@ -165,14 +194,14 @@ impl Machines {
     /// Whether machines can still start here, from the same files.
     pub(super) fn check(&self, provided: Option<&Path>) -> Result<(), Failure> {
         let broken = |error: &dyn std::fmt::Display| Failure::Startup(format!("QEMU: {error}"));
-        if provided.is_some_and(|bundle| bundle != self.engine_directory) {
+        if provided.is_some_and(|bundle| bundle != self.engine.directory) {
             return Err(broken(&"its files changed while this executor ran"));
         }
         self.hypervisor.check().map_err(|error| broken(&error))?;
-        for file in &self.firmware {
-            fs::metadata(file).map_err(|error| broken(&error))?;
-        }
-        Ok(())
+        let mut verified = self.verified.lock().map_err(engine_unavailable)?;
+        self.engine
+            .check(&mut verified)
+            .map_err(|error| broken(&error))
     }
 }
 
@@ -186,7 +215,7 @@ fn helper() -> std::io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-impl Machines {
+impl Ends {
     /// Ends an execution that may still run. `recovering` gives a guest that
     /// an earlier executor left the rest of its time to shut down.
     pub(super) fn end(&self, execution: Uuid, recovering: bool) -> Result<(), Failure> {
@@ -338,7 +367,8 @@ impl Host {
             .ok_or_else(|| local("host_executor_workload_unsupported"))?;
         let (scope, image) =
             system_image(intent).ok_or_else(|| local("host_executor_workload_unsupported"))?;
-        machines.own.learn(intent);
+        let ends = &machines.ends;
+        ends.own.learn(intent);
         let [volume] = spec.volumes.as_slice() else {
             return Err(local("host_executor_workload_unsupported"));
         };
@@ -351,7 +381,7 @@ impl Host {
         let machine = machines.hypervisor.machine(directory);
         let mut fence_read = std::time::Instant::now();
         loop {
-            while !machine.has_disk() && !machines.image_ready(scope, image)? {
+            while !machine.has_disk() && !ends.image_ready(scope, image)? {
                 if fence_read.elapsed() >= Duration::from_secs(10) {
                     fence_read = std::time::Instant::now();
                     // Without an answer the download goes on.
@@ -367,7 +397,7 @@ impl Host {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            if machines.provision(&machine, scope, image, intent.generation)? {
+            if ends.provision(&machine, scope, image, intent.generation)? {
                 break;
             }
         }

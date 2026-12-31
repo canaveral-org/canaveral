@@ -354,6 +354,14 @@ impl Cgroups {
         open(&self.parent, &Self::replica(root, execution))?.map_or(Ok(true), |group| empty(&group))
     }
 
+    /// Whether something ended this replica on purpose: its group is still
+    /// there, holds nothing, and lets nothing run.
+    pub(super) fn contained(&self, root: Uuid, execution: Execution) -> Result<bool, Error> {
+        self.verify()?;
+        open(&self.parent, &Self::replica(root, execution))?
+            .map_or(Ok(false), |group| frozen_and_empty(&group))
+    }
+
     pub(super) fn containment_confirmed(
         &self,
         root: Uuid,

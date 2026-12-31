@@ -11,7 +11,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Read},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -61,6 +61,9 @@ struct PinnedFile {
     program: bool,
 }
 
+/// Device, inode, length and time of the last change.
+pub type FileStamp = (u64, u64, u64, i64, i64);
+
 /// A verified set, ready to run.
 #[derive(Debug)]
 pub struct Engine {
@@ -80,6 +83,13 @@ impl Engine {
 
     pub fn firmware_variables(&self) -> PathBuf {
         self.directory.join("firmware/variables.fd")
+    }
+
+    /// Whether every file is still as it was tested. Reading them whole takes
+    /// long, so that is only for a set in which one changed since `verified`.
+    pub fn check(&self, verified: &mut Option<Vec<FileStamp>>) -> io::Result<()> {
+        let set = serde_json::from_str::<Pins>(PINS)?.set()?;
+        set.check(&self.directory, verified)
     }
 
     /// Call this once this set is the one that runs. A machine that still
@@ -151,6 +161,31 @@ impl Set {
             all.update(format!("{name}\n").as_bytes());
         }
         format!("{version}-{}", &hex(all.finish())[..16])
+    }
+
+    fn check(&self, directory: &Path, verified: &mut Option<Vec<FileStamp>>) -> io::Result<()> {
+        let absent = self.absent.iter().map(|name| absent(directory, name));
+        let found = self
+            .files()
+            .map(|file| directory.join(&file.to))
+            .chain(absent)
+            .map(|path| {
+                let file = fs::metadata(path)?;
+                Ok((
+                    file.dev(),
+                    file.ino(),
+                    file.len(),
+                    file.ctime(),
+                    file.ctime_nsec(),
+                ))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        if verified.as_ref() != Some(&found) {
+            self.verified(directory.to_owned())
+                .ok_or_else(|| io::Error::other("a file of QEMU changed"))?;
+            *verified = Some(found);
+        }
+        Ok(())
     }
 
     /// The set in `directory`, if every file is as it was tested.
@@ -436,8 +471,13 @@ mod tests {
 
         install_set(root.path(), &set(), fetch).unwrap();
         assert_eq!(fetches.load(Relaxed), 2, "a complete set needs no network");
+        let mut verified = None;
         for damaged in [program, engine.directory.join("modules/ui-gtk.so")] {
+            set().check(&engine.directory, &mut verified).unwrap();
+            // A look that finds nothing new does not read the files.
+            assert!(verified.is_some());
             fs::write(&damaged, "changed").unwrap();
+            assert!(set().check(&engine.directory, &mut verified).is_err());
             install_set(root.path(), &set(), fetch).unwrap();
             assert_ne!(fs::read(&damaged).unwrap(), b"changed");
         }

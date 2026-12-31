@@ -110,6 +110,41 @@ mod linux {
         Failure::Startup(format!("container runtime: {error}"))
     }
 
+    /// Its programs run as root and its receipt lies next to them, so nobody
+    /// else may be able to change either, or put another folder in its place.
+    fn only_ours(bundle: &Path) -> io::Result<()> {
+        let refuse = |path: &Path| {
+            Err(io::Error::other(format!(
+                "others can change {}",
+                path.display()
+            )))
+        };
+        let ours = |file: &std::fs::Metadata| {
+            [0, rustix::process::geteuid().as_raw()].contains(&file.uid())
+        };
+        for path in bundle.ancestors().skip(1) {
+            let folder = path.symlink_metadata()?;
+            // Nobody can rename what is not theirs in a folder such as /tmp.
+            if !ours(&folder) || (folder.mode() & 0o022 != 0 && folder.mode() & 0o1000 == 0) {
+                return refuse(path);
+            }
+        }
+        let mut left = vec![bundle.to_owned()];
+        while let Some(path) = left.pop() {
+            let entry = path.symlink_metadata()?;
+            // A link could lead to a file that somebody else can change.
+            if entry.is_symlink() || !ours(&entry) || entry.mode() & 0o022 != 0 {
+                return refuse(&path);
+            }
+            if entry.is_dir() {
+                for entry in path.read_dir()? {
+                    left.push(entry?.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Where the programs of the container and VM runtimes come from.
     #[derive(Clone, Debug)]
     pub(crate) enum RuntimeSource {
@@ -140,7 +175,11 @@ mod linux {
             };
             let bundle = root.join(name);
             match bundle.symlink_metadata() {
-                Ok(_) if bundle.metadata()?.is_dir() => bundle.canonicalize().map(Some),
+                Ok(_) if bundle.metadata()?.is_dir() => {
+                    let bundle = bundle.canonicalize()?;
+                    only_ours(&bundle)?;
+                    Ok(Some(bundle))
+                }
                 Ok(_) => Err(io::Error::other("runtime bundle is not a directory")),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(error),
@@ -1120,6 +1159,35 @@ mod linux {
             assert!(source.bundle("containers").is_err());
             assert!(!source.lacks_containers());
             assert!(!managed.exists());
+        }
+
+        #[test]
+        fn a_provided_runtime_that_others_can_change_does_not_run() {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let bundle = root.join("containers");
+            let program = bundle.join("bin/containerd");
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(&program, "").unwrap();
+            let mode = |path: &Path, mode| {
+                std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode))
+                    .unwrap();
+            };
+            mode(&program, 0o755);
+            for folder in [&root, &bundle, &bundle.join("bin")] {
+                mode(folder, 0o755);
+            }
+            let source = RuntimeSource::Provided(root.clone());
+            assert_eq!(source.bundle("containers").unwrap().as_ref(), Some(&bundle));
+            for path in [&root, &bundle, &program] {
+                mode(path, 0o775);
+                let error = source.bundle("containers").unwrap_err().to_string();
+                assert!(error.contains("others can change"), "{error}");
+                assert!(!source.lacks_containers());
+                mode(path, 0o755);
+            }
+            std::os::unix::fs::symlink(&program, bundle.join("bin/runc")).unwrap();
+            assert!(source.bundle("containers").is_err());
         }
     }
 }
