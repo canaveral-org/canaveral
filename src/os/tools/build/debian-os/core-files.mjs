@@ -220,6 +220,11 @@ const rules = [
     'update',
     'Keep the boot loader current',
   ],
+  [
+    program('find', 'tar', 'mktemp', 'readlink', 'chmod'),
+    'install-runtimes',
+    'Check and stage runtime extensions',
+  ],
   [program('systemd-sysext'), 'install-runtimes', 'Activate runtime and driver add-ons'],
 
   // The scripts of the system. Nothing connects this shell to a person.
