@@ -307,11 +307,10 @@ damaged() {
   ' "$image" "$releases/1/canaveral-memory-net_1.efi" "$releases/1/damaged.efi" "$block"
   network_start damaged.efi
   damage='canaveral-health: FAIL: the system partition is damaged or was changed'
-  _end=$(($(date +%s) + boot_limit))
-  while :; do
+  said='' _end=$(($(date +%s) + boot_limit))
+  while [ "$(date +%s)" -lt "$_end" ]; do
     said=$(joined_log)
     if printf '%s\n' "$said" | grep -a -q -e "$damage" -e 'canaveral-health: OK'; then break; fi
-    [ "$(date +%s)" -lt "$_end" ] || break
     sleep 2
   done
   rm "$releases/1/damaged.efi"
