@@ -10,7 +10,9 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -114,7 +116,9 @@ export async function pinnedTool(name, { cache, download = fetch, table = pins }
   const cached = lstatSync(program, { throwIfNoEntry: false });
   if (cached?.isFile() && digestOf(readFileSync(program)) === expected) {
     // Only when needed, because a shared cache can be read-only.
-    if ((cached.mode & 0o111) !== 0o111) {
+    try {
+      accessSync(program, constants.X_OK);
+    } catch {
       chmodSync(program, 0o755);
     }
     return program;

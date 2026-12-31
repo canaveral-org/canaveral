@@ -147,9 +147,9 @@ test('a cached program runs only while it is the pinned file itself', async (t) 
   assert.equal(requests, 1);
 
   // A mode that is good already stays, so a read-only cache works.
-  chmodSync(program, 0o555);
+  chmodSync(program, 0o500);
   await pinnedTool('tool', { cache, download, table });
-  assert.equal(statSync(program).mode & 0o777, 0o555);
+  assert.equal(statSync(program).mode & 0o777, 0o500);
 
   chmodSync(program, 0o644);
   await pinnedTool('tool', { cache, download, table });
