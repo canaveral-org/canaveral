@@ -91,9 +91,9 @@ sed '1d; s/^/[GNUPG:] /' "$before"
 `,
     0o755,
   );
-  for (const name of ['flock', 'sync']) {
-    write(`bin/${name}`, '#!/bin/sh\n', 0o755);
-  }
+  write('bin/flock', '#!/bin/sh\n', 0o755);
+  // Fails while "sync-fails" is there, or from the moment that a command in it says.
+  write('bin/sync', `#!/bin/sh\n[ ! -e ${dir}/sync-fails ] || ! sh ${dir}/sync-fails\n`, 0o755);
   write('bin/uname', '#!/bin/sh\necho x86_64\n', 0o755);
   write('bin/timeout', '#!/bin/sh\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n', 0o755);
   write(
@@ -324,14 +324,15 @@ test('a new runtime that stops the machine is left out at the third start', (t) 
   box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
   box.choose('a', 'b');
   box.fetch('1');
+  assert.deepEqual(
+    [box.start('1'), box.start('1')],
+    [
+      ['a', 'b'],
+      ['a', 'b'],
+    ],
+  );
+  // Release 2, which waits, then goes without it from its first start.
   for (const version of ['1', '2']) {
-    assert.deepEqual(
-      [box.start(version), box.start(version)],
-      [
-        ['a', 'b'],
-        ['a', 'b'],
-      ],
-    );
     const { offered, result, states } = box.boot(version, 'trial');
     assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
     assert.match(states.b, /set aside/);
@@ -352,9 +353,8 @@ test('a release on trial only goes for a runtime that worked before', (t) => {
   assert.equal(box.boot('2', 'trial').result, 10);
   let next = box.boot('2');
   assert.deepEqual([next.offered, next.result, next.states.a], [['a'], 0, 'active']);
-  // Going back to 1, which has a good set and the new choice.
+  // Going back to 1, which has a good set and the new choice, and does not try b.
   breaks(box, 'b', '1');
-  assert.equal(box.boot('1', 'trial').result, 10);
   next = box.boot('1', 'trial');
   assert.deepEqual([next.offered, next.result], [['a'], 0]);
   // The one that worked does count.
@@ -405,6 +405,138 @@ test('a runtime that was set aside stays aside on the next release, until somebo
   box.fetch('2');
   assert.deepEqual(box.boot('2').offered, ['a', 'b']);
 });
+
+test('a runtime that is no longer chosen does not start, also before a download', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.boot('1');
+  const before = box.set('1', 'good');
+  box.choose('a');
+  assert.deepEqual(box.boot('1'), {
+    offered: ['a'],
+    result: 0,
+    states: { a: 'active', b: 'available' },
+  });
+  assert.match(box.read('asked-systemd'), /start --no-block canaveral-os-runtimes.service/);
+  assert.equal(box.set('1', 'good'), before);
+  // A file that nobody can read takes nothing away.
+  box.choose('a', 'b', 'NOT AN ID');
+  assert.deepEqual(box.boot('1').offered, ['a', 'b']);
+});
+
+test('a release on trial goes when its set is gone and a runtime worked before', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  box.fetch('1');
+  rmSync(join(box.store, '2'), { recursive: true });
+  assert.equal(box.boot('2', 'trial').result, 1);
+  // One that never worked is no reason to go.
+  box.choose('b');
+  assert.equal(box.boot('2', 'trial').result, 0);
+});
+
+test('only the runtime that stopped the machine is set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b', 'c'] });
+  box.choose('a', 'b', 'c');
+  box.fetch('1');
+  // The machine stops in the check of b, after a worked and before c began.
+  for (let time = 0; time < 2; time++) {
+    assert.deepEqual(box.start('1'), ['a', 'b', 'c']);
+    const check = 'usr/lib/canaveral-runtimes/b/check';
+    box.write(check, '#!/bin/sh\nkill -9 "$PPID"\n', 0o755);
+    box.run('1', '--health', 'working');
+  }
+  let { offered, result, states } = box.boot('1');
+  assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+  assert.match(states.b, /set aside/);
+  assert.match(states.c, /tried at the next restart/);
+  ({ offered, result, states } = box.boot('1'));
+  assert.deepEqual([offered, result, states.c], [['a', 'c'], 0, 'active']);
+  assert.match(states.b, /set aside/);
+  assert.equal(box.set('1', 'good'), box.set('1', 'next'));
+});
+
+test('another release that waits does not try a runtime that was set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  box.choose('a', 'b');
+  box.fetch('1');
+  breaks(box, 'b', '1');
+  assert.equal(box.boot('1').result, 10);
+  const { offered, result, states } = box.boot('2', 'trial');
+  assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+  assert.match(states.b, /set aside/);
+  // Whoever chooses again tries it again, on both.
+  box.fetch('1');
+  assert.deepEqual(
+    [box.start('1'), box.start('2')],
+    [
+      ['a', 'b'],
+      ['a', 'b'],
+    ],
+  );
+});
+
+test('a disk that fails at any moment leaves a whole set', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  const old = box.set('1', 'good');
+  const next = join(box.store, '1/next');
+  box.choose('a', 'b');
+  // The set itself does not reach the disk.
+  box.write('sync-fails', 'exit 0\n');
+  assert.equal(box.run('1').status, 1);
+  assert.equal(box.set('1', 'next'), old);
+  // The link changed, and only then the disk failed: both sets stay.
+  box.write('sync-fails', `[ "$(readlink ${next})" != "${readlinkSync(next)}" ]\n`);
+  assert.equal(box.run('1').status, 1);
+  const made = box.set('1', 'next');
+  assert.notEqual(made, old);
+  assert.ok(existsSync(join(made, 'ids')) && existsSync(join(old, 'ids')));
+  // Nothing goes before the disk works again.
+  assert.equal(box.run('1').status, 1);
+  assert.ok(existsSync(join(old, 'ids')));
+  rmSync(join(box.dir, 'sync-fails'));
+  box.fetch('1');
+  assert.deepEqual(box.boot('1').offered, ['a', 'b']);
+});
+
+test(
+  'a set without its notes about new runtimes is not used',
+  { skip: process.getuid() === 0 },
+  (t) => {
+    const box = machine(t);
+    box.publish({ 1: ['a', 'b'] });
+    box.choose('a');
+    box.fetch('1');
+    box.boot('1');
+    const old = box.set('1', 'next');
+    box.choose('a', 'b');
+    // The notes cannot be written, although everything before them could.
+    box.write(
+      'swap',
+      `for set in ${box.store}/1/set.*; do [ -e "$set/ids" ] || mkdir -p "$set/untested"; done\n`,
+    );
+    const { status, stderr } = box.run('1');
+    assert.equal(status, 1);
+    assert.match(stderr, /cannot write the runtimes to its disk/);
+    assert.equal(box.set('1', 'next'), old);
+  },
+);
 
 test('a choice that changes during the download counts', (t) => {
   const box = machine(t);
