@@ -15,6 +15,8 @@ core/foundation:
     - run: cargo build -p canaveral-agent --features unverified-workspace --bin canaveral-agent-unverified-test --locked
     - run: cargo build -p canaveral-cli --locked
     - run: cargo test -p canaverald -p canaveral-domain-access -p canaveral-cli --locked
+    - run: cargo build -p canaverald --locked
+    - run: node tools/lab/local-cluster.mjs -- node tools/lab/local-cluster-failover.mjs
     - platform: Linux
       run: |-
         (

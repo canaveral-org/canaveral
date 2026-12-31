@@ -555,6 +555,12 @@
       ],
       "reason": "Runs the local arrays probe (ip netns exec ... ping) and command (ip netns exec ... timeout ... tcpdump). Its one Cargo command is read and is on canaveral-mesh."
     },
+    "tools/lab/local-cluster.mjs": {
+      "areas": [
+        "foundation"
+      ],
+      "reason": "Starts canaverald and canaveral from the target directory, the command given after --, and an inline shell watcher that ends those daemons and removes their temporary directory. It starts no Cargo command."
+    },
     "tools/lab/lab.test.mjs": {
       "areas": [
         "lab"

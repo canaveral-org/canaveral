@@ -477,6 +477,26 @@ coverage:
       - job: core/mcp
         tests:
           - http::capability_routes::ssh::mcp_ssh_discovers_and_enforces_reduced_operations
+  # Three daemon processes on the machine itself form a cluster and lose their
+  # leader. Containers, the mesh, KVM and systemd still need a lab guest.
+  - capabilities:
+      - feature:local-process-cluster
+    checks:
+      - job: core/foundation
+        localCommands:
+          - node tools/lab/local-cluster.mjs -- node tools/lab/local-cluster-failover.mjs
+      - job: core/lab-linux
+        tests:
+          - "lab::local cluster arguments are checked before anything starts"
+          - "lab::local cluster repeats only refusals that can pass"
+          - "lab::local cluster leaves no node or file behind after SIGTERM"
+          - "lab::local cluster leaves no node or file behind after SIGKILL"
+      - job: core/lab-macos
+        tests:
+          - "lab::local cluster arguments are checked before anything starts"
+          - "lab::local cluster repeats only refusals that can pass"
+          - "lab::local cluster leaves no node or file behind after SIGTERM"
+          - "lab::local cluster leaves no node or file behind after SIGKILL"
   # Lab harness tests drive tools/lab/lab against a stubbed limactl. They
   # prove the harness checks and the commands it dispatches, not Lima or a guest.
   - capabilities:
