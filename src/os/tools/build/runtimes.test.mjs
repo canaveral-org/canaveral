@@ -986,6 +986,25 @@ test('a runtime that works has to work after an update, also without its note', 
   assert.equal(box.boot('2', 'trial').result, 1);
 });
 
+test('a check that cannot note its result ends', { skip: process.getuid() === 0 }, (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.boot('1');
+  box.start('1');
+  // From the second check of b on, nothing in this folder can be replaced.
+  const [again, live] = ['again', 'run/canaveral-os/runtimes'].map((name) => join(box.dir, name));
+  box.write(
+    'usr/lib/canaveral-runtimes/b/check',
+    `#!/bin/sh\n[ -e ${again} ] || exec touch ${again}\nchmod 500 ${live}\nexit 1\n`,
+    0o755,
+  );
+  const result = box.health('1');
+  chmodSync(live, 0o700);
+  assert.equal(result, 1);
+});
+
 test('only the runtime that stops the machine in its second check is set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'] });

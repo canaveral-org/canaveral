@@ -21,7 +21,7 @@ own=/usr/lib/canaveral-runtimes
 fetch='systemctl start canaveral-os-runtimes.service'
 
 file() { echo "canaveral-dev_$1.runtime-$2-$lab_arch.raw"; } # VERSION ID
-write_choice() { run "printf '%s\n' $* > $state/runtimes.conf" >/dev/null || die "cannot write the choice"; }
+write_choice() { run "cd $state && printf '%s\n' $* > runtimes.new && sync runtimes.new && mv runtimes.new runtimes.conf && sync ." >/dev/null || die "cannot write the choice"; }
 choose() {
   write_choice "$@"
   run "$fetch" 180 || die "cannot fetch: $*"

@@ -509,7 +509,12 @@ stop() { # ID. Waits a moment, because the end of one can end another one too.
     timeout 20 systemctl stop "canaveral-runtime-$1.service" || :
 }
 still_active() { for id in "$@"; do ! has "$id" "$live/active" || printf ' %s' "$id"; done; } # ID...
-inactive() { sed -i "/^$1\$/d" "$live/active"; }                                              # ID
+# Who asks again until nothing falls would never end when this does not work.
+inactive() { # ID
+  sed -i "/^$1\$/d" "$live/active" || {
+    say "cannot note that $1 does not work"; exit 1
+  }
+}
 # Takes out what is active and does not pass LOOK. Whether there was one: its end
 # can end another one too.
 fell() { # check|up

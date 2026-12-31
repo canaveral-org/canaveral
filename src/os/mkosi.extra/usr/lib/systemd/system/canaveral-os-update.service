@@ -1,6 +1,8 @@
 [Unit]
 Description=Look for a newer Canaveral OS release and install it when the settings allow
-After=network-online.target boot-complete.target systemd-bless-boot.service canaveral-os-update-status.service time-sync.target
+# The check of this start says which runtimes work. boot-complete.target only
+# waits for it when a release is on trial.
+After=network-online.target canaveral-health.service boot-complete.target systemd-bless-boot.service canaveral-os-update-status.service time-sync.target
 Wants=network-online.target
 RequiresMountsFor=/var /efi
 
