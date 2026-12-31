@@ -53,6 +53,12 @@ changes into separate pull requests.
    Review its complete diff. Use a draft if unfinished work must be saved.
    Keep issue status, evidence and remaining acceptance checks in Linear.
 
+Test how control nodes join, vote and fail over with
+`tools/lab/local-cluster.mjs`. It runs three daemon processes on the machine
+itself and removes them when it ends. Start a lab VM only for what needs one,
+such as containers, the mesh, KVM or systemd, and destroy that VM before you
+end the task (the owner, 31 December 2026).
+
 Run ordinary test suites locally during development. Since 28 December 2026 (the
 owner) the full suites may also run on GitHub's standard hosted machines, which
 are free for a public repository, as one shared round for approved pull requests:

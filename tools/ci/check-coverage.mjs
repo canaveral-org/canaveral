@@ -337,7 +337,8 @@ export function triggerIssues(workflows) {
     for (const event of events.filter(event => untrustedTriggers.includes(event))) {
       issues.push(`Workflow ${file} must not run on ${event}`);
     }
-    if (events.includes('schedule')) issues.push(`Workflow ${file} must not run on a schedule`);
+    // Not a check: this moves the newest dev build of the OS to the nightly track.
+    if (events.includes('schedule') && file !== 'os-nightly-build.yaml') issues.push(`Workflow ${file} must not run on a schedule`);
     if (file === 'validate.yaml' && events.includes('push')) {
       issues.push('validate.yaml must receive main pushes through the verification workflow');
     }

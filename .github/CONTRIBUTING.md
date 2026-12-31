@@ -40,10 +40,12 @@ The list is advisory. Only the commands printed with a result were executed.
 | `src/core/compute/backends/vm/providers/apple/helper/` | `swift test --package-path src/core/compute/backends/vm/providers/apple/helper` |
 | `tools/build/*.mjs`, the hook or boundary tools, or `tools/release/` | `npm run test:tools` |
 | `tools/lab/` | `node --test tools/lab/lab.test.mjs` |
+| How control nodes join, vote or fail over | `cargo build --locked -p canaverald -p canaveral-cli`, then `node tools/lab/local-cluster.mjs -- node tools/lab/local-cluster-failover.mjs` |
 | `tools/ci/` or `.github/workflows/` | `npm --prefix tools/ci ci`, `node --test tools/ci/*.test.mjs`, `node tools/ci/check-coverage.mjs --sources` and `actionlint -shellcheck=shellcheck` |
 | `tools/build/linux-guest-builder/` | `node --test tools/build/linux-guest-builder/*.test.mjs` |
 | Other shell tooling under `tools/` | No automated check exists; `bash -n` and `shellcheck` on the changed scripts are optional |
 | `src/apps/console/` | In that directory: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `cargo deny check` |
+| `src/os/` | In that directory: `./dev check`, and for a Rust program there `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` |
 | `src/core/cluster/models/lease/` | `src/core/cluster/models/lease/check.sh fast` (needs Java) |
 | A Markdown file | `node tools/ci/check-links.mjs` |
 
