@@ -3,7 +3,7 @@
 //! the same on every distribution, and the host's own QEMU stays alone.
 //! `tools/build/update-vm-engine.mjs` writes the pins.
 
-use canaveral_container::{fetch_pinned, use_set};
+use canaveral_container::{can_run, fetch_pinned, use_set};
 use lzma_rust2::XzReader;
 use ring::digest::{Context, SHA256};
 use serde::Deserialize;
@@ -85,10 +85,18 @@ impl Engine {
         self.directory.join("firmware/variables.fd")
     }
 
+    /// Whether its programs can run. A provided set can be on a file system
+    /// that forbids it.
+    pub fn runs(&self) -> io::Result<()> {
+        let set = serde_json::from_str::<Pins>(PINS)?.set()?;
+        set.runs(&self.directory)
+    }
+
     /// Whether every file is still as it was tested. Reading them whole takes
     /// long, so that is only for a set in which one changed since `verified`.
     pub fn check(&self, verified: &mut Option<Vec<FileStamp>>) -> io::Result<()> {
         let set = serde_json::from_str::<Pins>(PINS)?.set()?;
+        set.runs(&self.directory)?;
         set.check(&self.directory, verified)
     }
 
@@ -161,6 +169,12 @@ impl Set {
             all.update(format!("{name}\n").as_bytes());
         }
         format!("{version}-{}", &hex(all.finish())[..16])
+    }
+
+    fn runs(&self, directory: &Path) -> io::Result<()> {
+        self.files()
+            .filter(|file| file.program)
+            .try_for_each(|file| can_run(&directory.join(&file.to)))
     }
 
     fn check(&self, directory: &Path, verified: &mut Option<Vec<FileStamp>>) -> io::Result<()> {
@@ -370,7 +384,7 @@ mod tests {
     use lzma_rust2::{XzOptions, XzWriter};
     use std::{
         io::Write,
-        os::unix::fs::MetadataExt,
+        os::unix::fs::PermissionsExt,
         sync::atomic::{AtomicUsize, Ordering::Relaxed},
     };
 
@@ -471,6 +485,12 @@ mod tests {
 
         install_set(root.path(), &set(), fetch).unwrap();
         assert_eq!(fetches.load(Relaxed), 2, "a complete set needs no network");
+        for program in [&program, &engine.directory.join("loader")] {
+            set().runs(&engine.directory).unwrap();
+            fs::set_permissions(program, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(set().runs(&engine.directory).is_err());
+            fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let mut verified = None;
         for damaged in [program, engine.directory.join("modules/ui-gtk.so")] {
             set().check(&engine.directory, &mut verified).unwrap();

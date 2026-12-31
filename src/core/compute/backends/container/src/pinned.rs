@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -48,9 +48,14 @@ impl PinnedRuntime {
     /// Open a set from the node's trusted runtime provider without using the
     /// network or writing a usage marker into its directory.
     pub fn provided(directory: &Path) -> io::Result<Self> {
-        Self::verified(directory.to_owned()).ok_or_else(|| {
+        let runtime = Self::verified(directory.to_owned()).ok_or_else(|| {
             io::Error::other("provided container runtime has invalid programs or receipt")
-        })
+        })?;
+        // Say it before containerd starts, and not at the first container.
+        for name in runtime.receipt.programs.keys() {
+            can_run(&directory.join("bin").join(name))?;
+        }
+        Ok(runtime)
     }
 
     /// The version `containerd` reports.
@@ -88,6 +93,19 @@ impl PinnedRuntime {
             })
             .then_some(runtime)
     }
+}
+
+/// Whether this program can run: its mode says so, and its file system does not
+/// forbid it.
+pub fn can_run(program: &Path) -> io::Result<()> {
+    let runs = fs::metadata(program)?.mode() & 0o100 != 0;
+    if runs && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "{} cannot run here",
+        program.display()
+    )))
 }
 
 /// The pinned runtime under `root`, a directory only root can change. It is
@@ -320,7 +338,7 @@ fn download(pin: &Pin) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::cell::Cell;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::PermissionsExt;
 
     fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
@@ -394,6 +412,15 @@ mod tests {
 
         install(root.path(), &engine_pin, &runc_pin, fetch).unwrap();
         assert_eq!(fetches.get(), 2, "a complete set needs no network");
+        PinnedRuntime::provided(&runtime.directory).unwrap();
+        for name in ["ctr", "containerd-shim-runc-v2"] {
+            let path = runtime.program(name).unwrap().0;
+            let mode = |mode| fs::Permissions::from_mode(mode);
+            fs::set_permissions(&path, mode(0o644)).unwrap();
+            let error = PinnedRuntime::provided(&runtime.directory).unwrap_err();
+            assert!(error.to_string().contains("cannot run here"), "{error}");
+            fs::set_permissions(&path, mode(0o755)).unwrap();
+        }
         fs::write(runtime.program("runc").unwrap().0, "changed").unwrap();
         let repaired = install(root.path(), &engine_pin, &runc_pin, fetch).unwrap();
         assert_eq!(fetches.get(), 4);

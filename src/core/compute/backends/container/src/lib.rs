@@ -56,7 +56,7 @@ pub use output::{
 };
 #[cfg(any(target_os = "linux", test))]
 pub use pinned::{
-    PinnedRuntime, fetch_pinned, install_pinned_runtime, installed_pinned_runtime, use_set,
+    PinnedRuntime, can_run, fetch_pinned, install_pinned_runtime, installed_pinned_runtime, use_set,
 };
 #[cfg(any(target_os = "linux", test))]
 pub use runtime::{ImagePreparer, Runtime, UnusedImages};

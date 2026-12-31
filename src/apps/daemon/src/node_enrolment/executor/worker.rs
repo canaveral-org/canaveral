@@ -31,7 +31,7 @@ use driver::{Engine, ExecutionDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
 use socket::Served;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -382,7 +382,7 @@ struct Host {
     /// Empty while this host cannot run virtual machines.
     machines: Arc<OnceLock<machine::Machines>>,
     /// Empty until this host opened its machines, or had one to end.
-    machine_ends: Arc<Mutex<Option<Arc<machine::Ends>>>>,
+    machine_ends: Arc<MachineEnds>,
     /// Executions cleaned up since the volume worker last looked.
     containers_ended: Arc<AtomicUsize>,
     network: Arc<Mutex<Networks>>,
@@ -998,6 +998,27 @@ fn serving(
 
 type Settling = std::thread::JoinHandle<Option<Result<usize, Failure>>>;
 
+/// What ends the machines of this host. To open it can wait for guests that do
+/// not answer.
+#[derive(Default)]
+struct MachineEnds {
+    opened: OnceLock<Arc<machine::Ends>>,
+    opening: Mutex<()>,
+    /// Somebody who cannot wait asked for it.
+    wanted: AtomicBool,
+}
+
+impl MachineEnds {
+    /// Never waits. While they are closed, it asks to have them opened.
+    fn is_open(&self) -> bool {
+        let open = self.opened.get().is_some();
+        if !open {
+            self.wanted.store(true, Ordering::Relaxed);
+        }
+        open
+    }
+}
+
 /// Ends what an earlier executor left of one runtime, one execution at a time.
 /// Each runtime has its own, so guests that do not answer hold up no container.
 #[derive(Default)]
@@ -1563,8 +1584,12 @@ impl Host {
             .virtual_machines
             .as_ref()
             .ok_or_else(|| local("host_executor_workload_unsupported"))?;
-        let mut opened = self.machine_ends.lock().map_err(engine_unavailable)?;
-        if let Some(ends) = &*opened {
+        let _opening = self
+            .machine_ends
+            .opening
+            .lock()
+            .map_err(engine_unavailable)?;
+        if let Some(ends) = self.machine_ends.opened.get() {
             return Ok(Arc::clone(ends));
         }
         let cgroups = self.settings.cgroups();
@@ -1579,8 +1604,7 @@ impl Host {
             &cgroups.parent,
             self.io.handle(),
         )?);
-        *opened = Some(Arc::clone(&ends));
-        Ok(ends)
+        Ok(Arc::clone(self.machine_ends.opened.get_or_init(|| ends)))
     }
 
     /// Whether this host can end what an earlier executor started for this
@@ -4177,7 +4201,17 @@ mod rate_limit_tests {
 
 #[cfg(test)]
 mod recovery_tests {
-    use super::Recovery;
+    use super::{MachineEnds, Recovery};
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_disk_never_waits_until_what_ends_machines_is_open() {
+        let ends = MachineEnds::default();
+        // Another thread opens them now, and waits for a guest.
+        let _opening = ends.opening.lock().unwrap();
+        assert!(!ends.is_open());
+        assert!(ends.wanted.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn guests_that_do_not_answer_hold_up_no_container() {

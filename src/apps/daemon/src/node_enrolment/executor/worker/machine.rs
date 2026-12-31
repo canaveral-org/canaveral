@@ -192,6 +192,7 @@ impl Settings {
     ) -> Result<Machines, Failure> {
         let engine = source
             .qemu(&self.engine_root, get)
+            .and_then(|engine| engine.runs().map(|()| engine))
             .map_err(|error| unavailable("QEMU")(&error))?;
         ends.images.get()?;
         let hypervisor = Hypervisor::open(linux_vm::Settings {
