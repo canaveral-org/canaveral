@@ -163,7 +163,12 @@ impl Sweep {
                 let result = host.io.block_on(disk.worker_step(
                     host.writers.as_deref(),
                     host.containers.get().map(|host| &*host.runtime),
-                    &|| host.machine_ends().is_ok(),
+                    // Without QEMU a disk can still leave its machine.
+                    &|operation| match operation {
+                        VolumeOperation::Detach => host.machine_ends().is_ok(),
+                        VolumeOperation::Grow => host.machines.get().is_some(),
+                        _ => host.machines.get().is_some() && host.offers.admit(true).is_ok(),
+                    },
                     async |request| {
                         step = match &request {
                             Request::Floors { .. } => "floors",

@@ -3284,7 +3284,7 @@ pub(in crate::apply) fn volume_work(
         {
             continue;
         }
-        if let Some(step) = volume_step(reader, quota, work, &view)? {
+        if let Some(step) = volume_step(reader, quota, &node, work, &view)? {
             return Ok(View::RemoteVolumeWork {
                 step: Some(Box::new(step)),
                 next_after: last,
@@ -3300,6 +3300,7 @@ pub(in crate::apply) fn volume_work(
 fn volume_step(
     reader: &impl Reader,
     quota: &impl TenantQuota,
+    node: &Node,
     work: PermanentWork,
     view: &PermanentExecution,
 ) -> Decision<Option<RemoteVolumeWork>> {
@@ -3329,6 +3330,8 @@ fn volume_step(
         || run.first_dispatch.is_some()
         || run.sample.is_some()
         || progress(reader, work)?.is_some()
+        // A host without the runtime could only hold on to the disk.
+        || runtime_missing(node, &view.resource.spec)
         || !source_allowed(reader, quota, &view.resource)?
         || launch_images(reader, work.object, &view.resource.spec, work.generation())?.is_none()
     {

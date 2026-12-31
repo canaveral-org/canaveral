@@ -110,9 +110,12 @@ mod linux {
         Failure::Startup(format!("container runtime: {error}"))
     }
 
-    /// Its programs run as root and its receipt lies next to them, so nobody
-    /// else may be able to change either, or put another folder in its place.
-    fn only_ours(bundle: &Path) -> io::Result<()> {
+    /// Where a provided folder really is. Its programs run as root and its
+    /// receipt lies next to them, so nobody else may be able to change either,
+    /// or to put another folder in its place: not in it, and not in any folder
+    /// or link on the way to it.
+    fn only_ours(bundle: &Path) -> io::Result<PathBuf> {
+        use std::path::Component;
         let refuse = |path: &Path| {
             Err(io::Error::other(format!(
                 "others can change {}",
@@ -122,14 +125,34 @@ mod linux {
         let ours = |file: &std::fs::Metadata| {
             [0, rustix::process::geteuid().as_raw()].contains(&file.uid())
         };
-        for path in bundle.ancestors().skip(1) {
-            let folder = path.symlink_metadata()?;
+        let steps = |path: &Path| -> Vec<PathBuf> {
+            let steps = path.components().rev();
+            steps.map(|step| PathBuf::from(step.as_os_str())).collect()
+        };
+        let (mut bundle, mut left, mut links) = (PathBuf::new(), steps(bundle), 0);
+        while let Some(step) = left.pop() {
+            if step.components().next() == Some(Component::ParentDir) {
+                bundle.pop();
+                continue;
+            }
+            let path = bundle.join(step);
+            let entry = path.symlink_metadata()?;
             // Nobody can rename what is not theirs in a folder such as /tmp.
-            if !ours(&folder) || (folder.mode() & 0o022 != 0 && folder.mode() & 0o1000 == 0) {
-                return refuse(path);
+            let shared = entry.mode() & 0o022 != 0 && entry.mode() & 0o1000 == 0;
+            if !ours(&entry) || (shared && !entry.is_symlink()) {
+                return refuse(&path);
+            }
+            if entry.is_symlink() {
+                links += 1;
+                if links > 40 {
+                    return Err(io::Error::other("too many links"));
+                }
+                left.extend(steps(&path.read_link()?));
+            } else {
+                bundle = path;
             }
         }
-        let mut left = vec![bundle.to_owned()];
+        let mut left = vec![bundle.clone()];
         while let Some(path) = left.pop() {
             let entry = path.symlink_metadata()?;
             // A link could lead to a file that somebody else can change.
@@ -142,7 +165,7 @@ mod linux {
                 }
             }
         }
-        Ok(())
+        Ok(bundle)
     }
 
     /// Where the programs of the container and VM runtimes come from.
@@ -175,11 +198,7 @@ mod linux {
             };
             let bundle = root.join(name);
             match bundle.symlink_metadata() {
-                Ok(_) if bundle.metadata()?.is_dir() => {
-                    let bundle = bundle.canonicalize()?;
-                    only_ours(&bundle)?;
-                    Ok(Some(bundle))
-                }
+                Ok(_) if bundle.metadata()?.is_dir() => only_ours(&bundle).map(Some),
                 Ok(_) => Err(io::Error::other("runtime bundle is not a directory")),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(error),
@@ -1186,6 +1205,17 @@ mod linux {
                 assert!(!source.lacks_containers());
                 mode(path, 0o755);
             }
+            // A link counts like the folder that it is in.
+            let links = root.join("links");
+            std::fs::create_dir(&links).unwrap();
+            mode(&links, 0o755);
+            std::os::unix::fs::symlink("../containers", links.join("containers")).unwrap();
+            std::os::unix::fs::symlink("links", root.join("chosen")).unwrap();
+            let linked = RuntimeSource::Provided(root.join("chosen"));
+            assert_eq!(linked.bundle("containers").unwrap().as_ref(), Some(&bundle));
+            mode(&links, 0o775);
+            assert!(linked.bundle("containers").is_err());
+            assert!(source.bundle("containers").is_ok());
             std::os::unix::fs::symlink(&program, bundle.join("bin/runc")).unwrap();
             assert!(source.bundle("containers").is_err());
         }

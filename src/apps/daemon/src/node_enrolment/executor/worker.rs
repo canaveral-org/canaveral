@@ -1396,9 +1396,10 @@ impl Host {
             let answered = settings.keeper()?;
             self.keeper.get_or_init(|| answered)
         };
-        // The keeper can have ended some since this executor started.
+        // The keeper can have ended some since this executor started. Until it
+        // answers it still ends each one in time, so the next look asks again.
         let left = match keeper {
-            Some(keeper) => takeover::left(keeper, boot_time()),
+            Some(keeper) => takeover::held(keeper, boot_time())?,
             None => Vec::new(),
         };
         let (mut runtime, output, health) = containers::Runtime::open_monitored(

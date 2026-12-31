@@ -10,7 +10,9 @@ use super::{
 };
 #[cfg(target_os = "linux")]
 use super::{WriterJob, WriterReceipt};
-use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor, VolumeEvent, VolumeRefusal};
+use canaveral_domain::{
+    ErrorCode, Version, VolumeEngineFloor, VolumeEvent, VolumeOperation, VolumeRefusal,
+};
 use canaveral_volume::snapshot::{SnapshotError, Target};
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
@@ -267,7 +269,7 @@ impl MemberDisk {
         &mut self,
         writers: Option<&super::ServiceWriters>,
         runtime: Option<&std::sync::Mutex<canaveral_container::Runtime>>,
-        ends_machines: &(dyn Fn() -> bool + Sync),
+        machines: &(dyn Fn(VolumeOperation) -> bool + Sync),
         mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<(), ErrorCode> {
         let Some(writers) = writers else {
@@ -313,7 +315,7 @@ impl MemberDisk {
         }
         loop {
             let found = self
-                .writer(writers, runtime, ends_machines, &mut exchange)
+                .writer(writers, runtime, machines, &mut exchange)
                 .await?;
             if !found && self.haste.active(Instant::now()) {
                 tokio::time::sleep(EXTRA_PAUSE).await;
@@ -331,10 +333,10 @@ impl MemberDisk {
         &mut self,
         writers: &super::ServiceWriters,
         runtime: Option<&std::sync::Mutex<canaveral_container::Runtime>>,
-        ends_machines: &(dyn Fn() -> bool + Sync),
+        machines: &(dyn Fn(VolumeOperation) -> bool + Sync),
         exchange: &mut impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<bool, ErrorCode> {
-        let apply = |driver: &_, job: &_| writers.apply(driver, runtime, ends_machines, job);
+        let apply = |driver: &_, job: &_| writers.apply(driver, runtime, machines, job);
         let Some(job) = self.writer_turn(apply, exchange).await? else {
             return Ok(self.writer_after.is_some());
         };

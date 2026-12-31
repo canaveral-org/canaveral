@@ -121,6 +121,14 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
     assert_eq!(steps(&f.tx, f.owner, vm), [placed(SECOND)]);
     // The disk comes before the start.
     assert!(dispatch(&f.tx, SECOND, None).0.is_none());
+    // A host that lost its runtime since does not get to hold it.
+    report_features(&mut f.tx, SECOND, &[VM_RUNTIME_BROKEN]);
+    assert_eq!(f.volume_work(), None);
+    assert_eq!(
+        steps(&f.tx, f.owner, vm),
+        [blocked(PlacementBlockReason::RoleMissing)]
+    );
+    report_features(&mut f.tx, SECOND, &[LINUX_VM_FEATURE]);
     assert_eq!(f.volume_work(), Some(RemoteVolumeWork::Grant { work }));
     f.attach_to(work);
     let offered = dispatch(&f.tx, SECOND, None).0.unwrap();

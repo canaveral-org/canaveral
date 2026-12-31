@@ -36,8 +36,45 @@ pub(super) type GetEngine = fn(&Path) -> std::io::Result<Engine>;
 /// that lost it still ends what an earlier executor left.
 pub(super) struct Ends {
     hypervisor: Hypervisor,
-    images: NodeImages,
+    images: Images,
     own: OwnImages,
+}
+
+/// The images of this host. A damaged cache starts no machine, and does not
+/// keep one from ending.
+struct Images {
+    root: PathBuf,
+    bytes: u64,
+    own: OwnImages,
+    io: tokio::runtime::Handle,
+    opened: Mutex<Option<NodeImages>>,
+}
+
+impl Images {
+    fn get(&self) -> Result<NodeImages, Failure> {
+        let mut opened = self.opened.lock().map_err(engine_unavailable)?;
+        if let Some(images) = &*opened {
+            return Ok(images.clone());
+        }
+        let images = NodeImages::open(
+            &self.root,
+            Limits {
+                total_bytes: self.bytes,
+                // The listed images count as those of one project.
+                per_project: ProjectLimits {
+                    total_bytes: self.bytes,
+                    ..ProjectLimits::default()
+                },
+                ..Limits::default()
+            },
+            IMAGES_KEEP_FREE,
+            self.own.clone(),
+            self.io.clone(),
+        )
+        .map_err(|error| unavailable("images")(&error))?;
+        *opened = Some(images.clone());
+        Ok(images)
+    }
 }
 
 /// What this host needs to run machines.
@@ -130,25 +167,15 @@ impl Settings {
         )
         .map_err(|error| unavailable("hypervisor")(&error))?;
         let own = OwnImages::default();
-        let images = NodeImages::open(
-            &self.image_root,
-            Limits {
-                total_bytes: self.image_cache_bytes,
-                // The listed images count as those of one project.
-                per_project: ProjectLimits {
-                    total_bytes: self.image_cache_bytes,
-                    ..ProjectLimits::default()
-                },
-                ..Limits::default()
-            },
-            IMAGES_KEEP_FREE,
-            own.clone(),
-            io.clone(),
-        )
-        .map_err(|error| unavailable("images")(&error))?;
         Ok(Ends {
             hypervisor,
-            images,
+            images: Images {
+                root: self.image_root.clone(),
+                bytes: self.image_cache_bytes,
+                own: own.clone(),
+                io: io.clone(),
+                opened: Mutex::default(),
+            },
             own,
         })
     }
@@ -164,6 +191,7 @@ impl Settings {
         let engine = source
             .qemu(&self.engine_root, get)
             .map_err(|error| unavailable("QEMU")(&error))?;
+        ends.images.get()?;
         let hypervisor = Hypervisor::open(linux_vm::Settings {
             installation,
             root: self.root.clone(),
@@ -237,7 +265,7 @@ impl Ends {
 
     /// One look at an image, which also starts getting it.
     fn image_ready(&self, scope: Uuid, image: Uuid) -> Result<bool, Failure> {
-        match self.images.prepare(scope, image, MediaKind::RawDisk) {
+        match self.images.get()?.prepare(scope, image, MediaKind::RawDisk) {
             ImageState::Ready => Ok(true),
             ImageState::Failed(problem) => {
                 let condition = image_condition(problem);
@@ -257,8 +285,16 @@ impl Ends {
     }
 
     fn let_go_of(&self, scope: Uuid, image: Uuid, user: Uuid) {
-        if let Err(problem) = self.images.release(scope, image, user) {
-            tracing::debug!(%image, %problem, "the system image stays held");
+        match self
+            .images
+            .get()
+            .map(|images| images.release(scope, image, user))
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(problem)) => {
+                tracing::debug!(%image, %problem, "the system image stays held");
+            }
+            Err(error) => tracing::debug!(%image, %error, "the system image stays held"),
         }
     }
 
@@ -275,13 +311,13 @@ impl Ends {
         const TOO_SMALL: &str = "host_executor_machine_disk_too_small";
         let mut refusal = None;
         let mut gone = false;
+        let images = self.images.get()?;
         let bytes = machine.disk_bytes().map_err(disk_unavailable)?;
         if bytes == 0 {
             return Err(local(TOO_SMALL));
         }
         let result = machine.provision(bytes, || {
-            let opened = self
-                .images
+            let opened = images
                 .open(scope, image, MediaKind::RawDisk, user)
                 .map_err(|problem| {
                     // Another image may have taken its room since.
