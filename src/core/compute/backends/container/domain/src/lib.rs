@@ -17,6 +17,7 @@ use canaveral_domain_foundation::{
 mod database;
 mod folder;
 mod image;
+pub mod output;
 mod readiness;
 mod remote;
 mod visit;

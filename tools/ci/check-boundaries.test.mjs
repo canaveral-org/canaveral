@@ -1011,7 +1011,7 @@ const orderEdges = {
     'canaveral-domain-environment', 'canaveral-domain-foundation', 'canaveral-domain-identity',
   ],
   'canaveral-domain': ['canaveral-domain-environment', 'canaveral-domain-foundation'],
-  'canaveral-container': ['canaveral-domain'],
+  'canaveral-container': ['canaveral-domain-cluster', 'canaveral-domain-container', 'canaveral-domain-foundation'],
   'canaveral-capability': [],
   'canaveral-agent-protocol': ['canaveral-capability'],
   'canaveral-plugin': [],
@@ -1088,10 +1088,12 @@ test('a stale ownerCrates entry fails', () => {
 });
 
 test('an adapter depending on the coordinator fails unless excepted, and the exception only shrinks', () => {
-  const registry = orderRegistry();
-  assert.deepEqual(ownerOrderViolations(orderMetadata(), { ...registry, adapterExceptions: {} }), [
+  const reaching = orderMetadata({ 'canaveral-container': ['canaveral-domain'] });
+  assert.deepEqual(ownerOrderViolations(reaching, orderRegistry()), [
     'canaveral-container (container adapter) depends on canaveral-domain, the coordinator',
   ]);
+  const registry = { ...orderRegistry(), adapterExceptions: { 'canaveral-container': 'CVRL-98' } };
+  assert.deepEqual(ownerOrderViolations(reaching, registry), []);
   assert.deepEqual(ownerOrderViolations(orderMetadata({
     'canaveral-container': ['canaveral-domain-environment'],
   }), registry), [

@@ -12,11 +12,15 @@ sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
 
 # The pinned PostgreSQL image, by the digests in the recipe. The fixture's own
 # registry serves it, because the cases run without a way out.
-recipe=src/core/compute/backends/container/domain/src/postgresql.rs
+recipe=src/plugins/postgresql/src/lib.rs
 pin() {
-  sed -n "s/^const $1: &str = \"sha256:\([0-9a-f]\{64\}\)\";\$/\1/p" "$recipe"
+  local digest
+  digest=$(sed -n "/^ *$1: Blob {\$/,/}/s/^ *digest: \"sha256:\([0-9a-f]\{64\}\)\",\$/\1/p" "$recipe")
+  [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "No single $1 digest in $recipe" >&2; return 1; }
+  printf "%s\n" "$digest"
 }
-case $(uname -m) in aarch64) image=$(pin ARM64) ;; x86_64) image=$(pin AMD64) ;; esac
+index=$(pin index)
+case $(uname -m) in aarch64) image=$(pin arm64) ;; x86_64) image=$(pin amd64) ;; esac
 # A mirror, because Docker Hub counts what one address downloads.
 mirror=https://mirror.gcr.io/v2/library/postgres
 mkdir -- "$downloads/postgresql"
@@ -26,7 +30,7 @@ fetch_image() {
     --output "$downloads/postgresql/$1-$3" "$mirror/$2/sha256:$3"
   printf '%s  %s\n' "$3" "$downloads/postgresql/$1-$3" | sha256sum --check --quiet
 }
-fetch_image index manifests "$(pin INDEX)"
+fetch_image index manifests "$index"
 fetch_image manifest manifests "$image"
 for blob in $(jq -er '.config.digest, .layers[].digest' "$downloads/postgresql/manifest-$image"); do
   fetch_image blob blobs "${blob#sha256:}"

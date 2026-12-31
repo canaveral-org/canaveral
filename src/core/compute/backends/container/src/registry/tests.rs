@@ -404,7 +404,7 @@ fn nginx_unprivileged_linux_config_preserves_the_exact_argument_vector() {
     // the entrypoint and drops Cmd.
     let service = |command: Option<&[&str]>, args: Option<&[&str]>| {
         let owned = |items: &[&str]| items.iter().map(|item| (*item).to_owned()).collect();
-        canaveral_domain::ServiceContainer {
+        canaveral_domain_container::ServiceContainer {
             command: command.map(owned),
             args: args.map(owned),
             ..serde_json::from_value(json!({
@@ -425,7 +425,7 @@ fn nginx_unprivileged_linux_config_preserves_the_exact_argument_vector() {
         service(Some(&["/usr/sbin/nginx"]), None),
         ["/usr/sbin/nginx"]
     );
-    assert!(canaveral_domain::start_arguments_valid(&service(
+    assert!(canaveral_domain_container::start_arguments_valid(&service(
         None, None
     )));
     assert_eq!(
@@ -631,7 +631,7 @@ fn every_problem_is_listed_and_the_launch_rule_agrees() {
             "ports": [], "healthCheck": null, "restartPolicy": "always", "volumes": [], "secrets": [],
         });
         change(&mut member);
-        serde_json::from_value::<canaveral_domain::ServiceContainer>(member).unwrap()
+        serde_json::from_value::<canaveral_domain_container::ServiceContainer>(member).unwrap()
     };
     let config = |config: Value| {
         ImageConfig(serde_json::to_vec(&json!({"os": "linux", "config": config})).unwrap())
@@ -1669,7 +1669,7 @@ fn resolved_images_convert_to_and_from_committed_pins_field_by_field() {
             manifest: blob("b", MANIFEST, 200),
             platform,
         };
-        let pin = canaveral_domain::RegistryImageDescriptor::from(&image);
+        let pin = canaveral_domain_container::RegistryImageDescriptor::from(&image);
         // The same record the JSON form of either type carries.
         assert_eq!(
             serde_json::to_value(&pin).unwrap(),

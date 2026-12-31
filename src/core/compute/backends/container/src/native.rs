@@ -9,7 +9,7 @@ use crate::oci;
 use crate::registry::local::{self, Checks, Importer};
 use crate::registry::unused;
 use crate::registry::{Archive, LocalImage, PulledImage, RegistryProject, ResolvedImage};
-use canaveral_domain::ProjectImage;
+use canaveral_domain_container::ProjectImage;
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
 pub(crate) mod keeper;
@@ -115,7 +115,7 @@ pub struct ContainerdConfig {
     pub runc: VerifiedTool,
     /// The system calls that a plugin asks for. The runtime gives only those
     /// that [`may_give`] allows.
-    pub system_calls: fn(&canaveral_domain::PluginName) -> &'static [&'static str],
+    pub system_calls: fn(&canaveral_domain_container::PluginName) -> &'static [&'static str],
 }
 
 pub use oci::may_give;

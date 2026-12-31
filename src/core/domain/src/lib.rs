@@ -206,4 +206,4 @@ pub use store::{
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub mod container_output;
+pub use canaveral_domain_container::output as container_output;

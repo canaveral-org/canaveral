@@ -4,7 +4,7 @@ use super::linux::{ctr, require_started};
 use super::native_registry;
 use canaveral_container::registry::{LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use canaveral_container::*;
-use canaveral_domain::ProjectImage;
+use canaveral_domain_container::ProjectImage;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
