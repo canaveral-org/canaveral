@@ -82,7 +82,16 @@ test('a builder without keys gets new ones from the root key, and machines still
     assert.match(stderr, /not the boot-root\.key that machines trust/);
     assert.equal(existsSync(at('new')), false);
   }
-  const { status, stderr } = run(root, 'renew', 'old', 'new');
+  // A step that fails halfway leaves nothing, neither a key nor a folder in the way.
+  mkdirSync(at('bin'));
+  writeFileSync(at('bin/gpg'), `#!/bin/sh\ncase "$*" in *--quick-gen-key*stable*) exit 1 ;; esac\nPATH=\${PATH#*:} exec gpg "$@"\n`, { mode: 0o755 });
+  const names = readdirSync(dir).sort();
+  const half = spawnSync('sh', [fileURLToPath(new URL('make-keys.sh', import.meta.url)), 'renew', 'old', 'new'],
+    { cwd: dir, encoding: 'utf8', input: root, env: { ...process.env, PATH: `${at('bin')}:${process.env.PATH}` } });
+  assert.notEqual(half.status, 0);
+  assert.deepEqual(readdirSync(dir).sort(), names);
+  // As a password manager can give it.
+  const { status, stderr } = run(root.trimEnd().replaceAll('\n', '\r\n'), 'renew', 'old', 'new');
   assert.equal(status, 0, stderr);
   assert.deepEqual(readdirSync(at('new')).sort(), ['boot.crt', 'boot.key', 'image', 'list-dev.gpg', 'list-dev.key', 'list-stable.gpg', 'list-stable.key']);
   const [certificate, before] = ['new', 'old'].map(set => new X509Certificate(readFileSync(at(set, 'boot.crt'))));

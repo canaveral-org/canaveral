@@ -6,7 +6,7 @@
 #   make-keys.sh replace dev|stable DIRECTORY   a new key for that update list
 #   make-keys.sh renew PUBLIC DIRECTORY   new keys for a builder that has none
 #
-# `renew` reads boot-root.key from its input and keeps no copy. PUBLIC is the
+# `renew` reads boot-root.key from a pipe and never writes it to a file. PUBLIC is the
 # folder signing/ of this repository, which has the public parts of the offline
 # keys. Machines trust the new boot key at once, because the root stays. They trust
 # the new list keys after an update to an image that holds DIRECTORY/image.
@@ -39,11 +39,12 @@ dir=$1
 tracks=$dir/image/usr/lib/canaveral-os/tracks
 GNUPGHOME=$(mktemp -d)
 export GNUPGHOME
-trap 'gpgconf --kill all 2>/dev/null || true; rm -rf "$GNUPGHOME"' EXIT
+unfinished=
+trap 'gpgconf --kill all 2>/dev/null || true; rm -rf "$GNUPGHOME" ${unfinished:+"$unfinished"}' EXIT
 trap 'exit 130' INT TERM
 
 # Firmware checks neither dates nor names. RSA with 2048 bits is what all of it reads.
-boot_key() { # ROOT_CERTIFICATE ROOT_KEY
+boot_key() { # ROOT_CERTIFICATE ROOT_KEY, which can be /dev/stdin
   openssl req -quiet -newkey rsa:2048 -sha256 -noenc -subj '/CN=Canaveral OS boot' \
     -keyout "$dir/boot.key" -x509 -days 3650 -addext basicConstraints=critical,CA:FALSE \
     -CA "$1" -CAkey "$2" -out "$dir/boot.crt"
@@ -81,11 +82,14 @@ make:)
     "$dir/image/efi/loader/keys/auto" ;;
 renew:)
   if [ -e "$dir" ]; then echo "$dir already exists" >&2; exit 1; fi
-  # This folder disappears with the script, and the root key with it.
+  if [ -t 0 ]; then echo "Give boot-root.key through a pipe, or the screen would show it. On a Mac: pbpaste | $0 renew ..." >&2; exit 2; fi
+  # Only this shell and openssl hold the root key. A pipe passes it on, because a
+  # file could stay behind when somebody kills this.
+  root_key=$(cat)
+  give_root() { printf '%s\n' "$root_key"; }
   root=$GNUPGHOME/boot-root
-  cat > "$root.key"
   node "$(dirname "$0")/root-certificate.mjs" "$public/image/efi/loader/keys/auto/db.auth" > "$root.crt"
-  if ! openssl pkey -in "$root.key" -passin pass: -pubout -out "$root.given" 2>/dev/null ||
+  if ! give_root | openssl pkey -in /dev/stdin -passin pass: -pubout -out "$root.given" 2>/dev/null ||
     ! openssl x509 -in "$root.crt" -noout -pubkey | cmp -s - "$root.given"; then
     echo "The input is not the boot-root.key that machines trust. Nothing was made." >&2; exit 1
   fi
@@ -95,9 +99,15 @@ renew:)
   [ -s "$spare" ] || { echo "$public has no public key of list-spare. Nothing was made." >&2; exit 1; }
   # Otherwise the names of the replaced list keys would be there twice.
   gpg --batch --quiet --yes --delete-keys '=Canaveral OS stable update list'
+  # The folder gets its name when everything in it is there.
+  finished=$dir
+  unfinished=$(mktemp -d "$dir.XXXXXX")
+  dir=$unfinished
+  tracks=$dir/image/usr/lib/canaveral-os/tracks
   mkdir -p "$dir/image"
   cp -R "$public/image/efi" "$dir/image/efi"
-  boot_key "$root.crt" "$root.key"
+  give_root | boot_key "$root.crt" /dev/stdin
+  root_key=
   list_key 'dev update list' "$dir/list-dev"
   list_key 'stable update list' "$dir/list-stable"
   track dev dev 1; track nightly dev 1; track stable stable 1 ;;
@@ -115,3 +125,4 @@ replace:stable)
 esac
 # The image is public, and its files belong to everyone.
 chmod -R u=rwX,go=rX "$dir/image"
+[ -z "$unfinished" ] || mv "$unfinished" "$finished"

@@ -56,14 +56,13 @@ The files are in the standing releases `dev-1`, `nightly-1` and `stable-1` on Gi
 
 The three workflows do nothing until the repository variable `CANAVERAL_OS_PUBLISHING` is `enabled`, and they refuse to run while the environments are open to more than `main`. Only the owner does this:
 
-1. Turn off immutable releases in the settings of the repository. A track is one standing release whose files change with every build. Releases that were published before stay locked.
-2. Make the keys, outside this checkout. `tools/signing/make-keys.sh make FOLDER` makes the first set; keep its `offline/` off every computer. When `signing/` already has public keys and only the offline ones are left, `make-keys.sh renew signing FOLDER` makes new working keys. It reads `boot-root.key` from its input and keeps no copy.
-3. Make the environments `os-dev` and `os-stable`. Limit both to the branch `main` by name, and make yourself the only required reviewer of `os-stable`. Turn off there that administrators can bypass the rules. As a reviewer of `os-dev` you also approve the first builds there. Remove that when dev may go on by itself.
-4. Store `boot.key` as `BOOT_KEY` and `list-dev.key` as `LIST_KEY` in `os-dev`, and `list-stable.key` as `LIST_KEY` in `os-stable`. Then delete the three files.
-5. Put `boot.crt` and the folder `image` in `signing/` with a pull request.
-6. Set `CANAVERAL_OS_PUBLISHING` to `enabled`. **The next merge that can reach a machine starts the first dev build.** Start `os-dev-build.yaml` by hand to have it sooner.
-
-Then open a pull request from a fork with a job that asks for `os-dev`, and see that GitHub refuses it. `tools/release/workflows.test.mjs` checks the workflows for the same in every pull request.
+1. Make the environments `os-dev` and `os-stable`. Limit both to the branch `main` by name, and make yourself the only required reviewer of `os-stable`. Leave "Prevent self-review" off, or you cannot approve a run that you started. Turn off there that administrators can bypass the rules. As a reviewer of `os-dev` you also approve the first builds there. Remove that when dev may go on by itself.
+2. Open a pull request from a fork with a job that asks for `os-dev`, and see that GitHub refuses it. There is no key to lose yet. `tools/release/workflows.test.mjs` checks the workflows for the same in every pull request.
+3. Turn off immutable releases in the settings of the repository. A track is one standing release whose files change with every build. **This counts for every release here:** later ones of the daemon and the Console lose the lock on their files and the attestation that GitHub adds to a locked release. Their own signatures and the protection of `v*` tags stay, and so does the lock on what was published before.
+4. Make the keys, outside this checkout. `tools/signing/make-keys.sh make FOLDER` makes the first set; keep its `offline/` off every computer. When `signing/` already has public keys and only the offline ones are left, `make-keys.sh renew signing FOLDER` makes new working keys. Give it `boot-root.key` through a pipe, on a Mac with `pbpaste |`. It does not write that key to a file.
+5. Store `boot.key` as `BOOT_KEY` and `list-dev.key` as `LIST_KEY` in `os-dev`, and `list-stable.key` as `LIST_KEY` in `os-stable`. Then delete the three files.
+6. Put `boot.crt` and the folder `image` in `signing/` with a pull request.
+7. Set `CANAVERAL_OS_PUBLISHING` to `enabled`. **The next merge that can reach a machine starts the first dev build.** Start `os-dev-build.yaml` by hand to have it sooner. The first nightly build needs two dev builds, because it tries an update, and stable needs a nightly one.
 
 `lab/publish-scenario.sh` does all of this in a VM, with keys of its own and a folder instead of GitHub.
 
