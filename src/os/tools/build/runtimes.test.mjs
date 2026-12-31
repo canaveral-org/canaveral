@@ -98,7 +98,16 @@ sed '1d; s/^/[GNUPG:] /' "$before"
   write('bin/timeout', '#!/bin/sh\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n', 0o755);
   write(
     'bin/systemctl',
-    `#!/bin/sh\n[ "$1" != -q ] || exec test -e "${dir}/failed-$3"\necho "$*" >> ${dir}/asked-systemd\n`,
+    // A file says what became of a service: failed, stopped, or done when it runs once.
+    `#!/bin/sh
+for unit; do :; done
+case "$1 $2" in
+  '-q is-active') [ ! -e "${dir}/state-$unit" ] ;;
+  'show -p') cat "${dir}/state-$unit" ;;
+  '-q '*) exit 1 ;;
+  *) echo "$*" >> ${dir}/asked-systemd ;;
+esac
+`,
     0o755,
   );
   write(
@@ -179,6 +188,13 @@ sed '1d; s/^/[GNUPG:] /' "$before"
     }
     return offered.toSorted();
   };
+  // Give ID a service, and say what a command has to do to end it.
+  const service = (id) => {
+    const unit = `canaveral-runtime-${id}.service`;
+    write(`usr/lib/systemd/system/${unit}`);
+    return (state, type = 'simple') =>
+      `printf '%s\\n' ActiveState=${state} Result=${state === 'failed' ? 'exit-code' : 'success'} RemainAfterExit=no Type=${type} > ${dir}/state-${unit}\n`;
+  };
   const health = (version, when = 'working') => run(version, '--health', when).status;
   const boot = (version, when) => ({
     offered: start(version),
@@ -207,6 +223,7 @@ sed '1d; s/^/[GNUPG:] /' "$before"
     fetch,
     start,
     health,
+    service,
     boot,
     states,
     set,
@@ -790,12 +807,12 @@ test('a runtime that comes back next to another one has to work with it', (t) =>
   assert.deepEqual(box.start('1'), ['a', 'b']);
   // Neither has a check, and the service of a fails once b started.
   rmSync(join(box.dir, 'usr/lib/canaveral-runtimes/a/check'));
-  const failed = join(box.dir, 'failed-canaveral-runtime-a.service');
-  box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n: > ${failed}\n`, 0o755);
+  const ends = box.service('a');
+  box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n${ends('failed')}`, 0o755);
   assert.equal(box.health('1'), 10);
-  assert.match(box.states().a, /service failed/);
+  assert.match(box.states().a, /service failed or stopped/);
   assert.match(box.states().b, /Runtime a does not work together/);
-  rmSync(failed);
+  rmSync(join(box.dir, 'state-canaveral-runtime-a.service'));
   const { offered, states } = box.boot('1');
   assert.deepEqual([offered, states.a], [['a'], 'active']);
 });
@@ -809,13 +826,128 @@ test('a runtime that a failed one stopped is not shown as active', (t) => {
   box.choose('a', 'b');
   box.fetch('1');
   box.start('1');
-  const failed = join(box.dir, 'failed-canaveral-runtime-a.service');
-  box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n: > ${failed}\nexit 1\n`, 0o755);
+  const ends = box.service('a');
+  box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n${ends('failed')}exit 1\n`, 0o755);
   assert.equal(box.health('1'), 10);
-  assert.match(box.states().a, /service failed/);
-  rmSync(failed);
+  assert.match(box.states().a, /service failed or stopped/);
+  rmSync(join(box.dir, 'state-canaveral-runtime-a.service'));
   assert.equal(box.boot('1').states.a, 'active');
 });
+
+test('a service that another runtime stops is not active, unless it runs once', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  const ends = box.service('a');
+  const both = (...how) => {
+    box.choose('a', 'b');
+    box.fetch('1');
+    assert.deepEqual(box.start('1'), ['a', 'b']);
+    box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n${ends(...how)}`, 0o755);
+    const result = box.health('1');
+    rmSync(join(box.dir, 'state-canaveral-runtime-a.service'));
+    return result;
+  };
+  assert.equal(both('inactive'), 10);
+  assert.match(box.states().a, /service failed or stopped/);
+  assert.equal(box.boot('1').states.a, 'active');
+  assert.equal(both('inactive', 'oneshot'), 0);
+  assert.deepEqual(box.states(), { a: 'active', b: 'active' });
+});
+
+test('a runtime that another one stops never counts as one that works', (t) => {
+  // The service of a fails once b started.
+  const late = (box, version, when) => {
+    assert.deepEqual(box.start(version), ['a', 'b']);
+    const ends = box.service('a')('failed');
+    box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n${ends}`, 0o755);
+    const result = box.health(version, when);
+    rmSync(join(box.dir, 'state-canaveral-runtime-a.service'));
+    return result;
+  };
+  // Both are new.
+  let box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  assert.equal(late(box, '1'), 10);
+  assert.match(box.states().a, /service failed or stopped/);
+  assert.equal(box.states().b, 'active');
+  const { offered, result, states } = box.boot('1');
+  assert.deepEqual([offered, result, states.b], [['b'], 0, 'active']);
+  // Both worked on the release before.
+  box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.boot('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  assert.equal(late(box, '2', 'trial'), 1);
+  assert.equal(box.set('2', 'good'), null);
+});
+
+test('a runtime that comes back is new for a release that an update brings too', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  for (const id of ['b', 'a']) {
+    box.choose(id);
+    box.fetch('1');
+    box.boot('1');
+  }
+  box.choose('a', 'b');
+  // The update comes before the running release fetches the choice.
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  breaks(box, 'b', '2');
+  assert.equal(box.boot('2', 'trial').result, 10);
+  const { offered, result, states } = box.boot('2', 'trial');
+  assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+  assert.match(states.b, /set aside/);
+});
+
+test('a fetch that fails changes nothing of what worked', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  for (const id of ['b', 'a']) {
+    box.choose(id);
+    box.fetch('1');
+    box.boot('1');
+  }
+  const worked = box.read('var/lib/canaveral-os/runtimes/1/worked');
+  assert.equal(worked, 'a\nb\n');
+  box.choose('a', 'b');
+  // The disk fails once the notes of the new set are there.
+  box.write('sync-fails', `grep -q . ${box.store}/1/set.*/untested\n`);
+  assert.equal(box.run('1').status, 1);
+  assert.equal(box.read('var/lib/canaveral-os/runtimes/1/worked'), worked);
+  rmSync(join(box.dir, 'sync-fails'));
+  // It has to show again that it works, and then it counts as before.
+  box.fetch('1');
+  assert.deepEqual(box.boot('1').states, { a: 'active', b: 'active' });
+  breaks(box, 'b', '1');
+  assert.equal(box.boot('1').result, 0);
+});
+
+test(
+  'a disk that cannot be written keeps the old runtime instead of its replacement',
+  { skip: process.getuid() === 0 },
+  (t) => {
+    const box = machine(t);
+    box.publish({ 1: ['a', 'b'] });
+    box.choose('a');
+    box.fetch('1');
+    box.boot('1');
+    box.choose('b');
+    box.fetch('1');
+    box.writable(false);
+    const { offered, result, states } = box.boot('1');
+    assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+    assert.match(states.b, /cannot write to its disk/);
+    box.writable(true);
+    assert.deepEqual(box.boot('1').offered, ['b']);
+  },
+);
 
 test('a runtime stays until the one that replaces it is there', (t) => {
   const box = machine(t);

@@ -12,9 +12,10 @@
 # /var/lib/canaveral-os/runtimes.conf holds the chosen ids, one on each line.
 # /var/lib/canaveral-os/runtimes/VERSION holds sets. A set is a folder with the
 # signed list, the files, and the ids they were fetched for. "untested" has those
-# that did not work here before. "starts" counts the starts with those, and
-# "tried" says which of them began and ended. The link "next" names the set for
-# the next start, and "good" the last one that worked. A set is on the disk before
+# that still have to show that they work, also when they did in another set.
+# "starts" counts the starts with those, and "tried" says which of them began and
+# ended. The link "next" names the set for the next start, and "good" the last one
+# that worked. A set is on the disk before
 # a link names it, and a link changes in one step, so a power cut leaves the old
 # set or the new one.
 # /var/lib/canaveral-os/runtimes/aside has the untested ones that did not work.
@@ -226,7 +227,7 @@ stage() {
   # What is set aside stays chosen, and an update does not depend on it.
   needed=
   for id in $chosen; do
-    [ "$again" = false ] && has "$id" "$store/aside" && ! works_on "$base" "$id" || needed="$needed $id"
+    [ "$again" = false ] && has "$id" "$store/aside" && ! proven "$base" "$id" || needed="$needed $id"
   done
   followed=$(setting track)
   why="This machine cannot write the runtimes to its disk."
@@ -236,9 +237,8 @@ stage() {
   bad=
   why="This machine cannot write the runtimes to its disk."
   printf '%s\n' "$chosen" >"$new/ids" || return 1
-  [ "$version" != "$running" ] || forget_returning || return 1
   for id in $chosen; do
-    works_on "$base" "$id" || echo "$id" >>"$new/untested" || return 1
+    proven "$base" "$id" || proven "$version" "$id" || echo "$id" >>"$new/untested" || return 1
   done
   sync -f "$new" || return 1
   # Whoever changes a choice holds this lock.
@@ -297,8 +297,17 @@ report() { # the chosen ids
 }
 
 # Each release has a list of the runtimes that worked with it once. A set only
-# counts as good when all of it works, and says nothing about the others.
-works_on() { has "$2" "$store/$1/worked"; } # RELEASE ID
+# counts as good when all of it works, and says nothing about the others. The
+# next set can ask one to show it again.
+works_on() { has "$2" "$store/$1/worked" && ! has "$2" "$store/$1/next/untested"; } # RELEASE ID
+within() { has "$2" "$1/ids" && ! has "$2" "$1/untested"; }                         # SET ID
+# One that worked, but is in no set any more, comes back next to others than
+# before. So it has to show again that it works.
+proven() { # RELEASE ID
+  works_on "$1" "$2" || return 1
+  within "$store/$1/next" "$2" || within "$store/$1/good" "$2" ||
+    { [ "$1" = "$running" ] && has "$2" "$live/active"; }
+}
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
 # Only this makes a release on trial fail. Someone who goes back to an older
 # release needs that one, whatever the runtimes do there. A release that this
@@ -307,11 +316,10 @@ worked_before() { # ID
   known=$(installed)
   for old in "$store"/*/worked; do
     old=${old%/worked}
-    has "$1" "$old/next/ids" || has "$1" "$old/good/ids" || continue
     old=${old##*/}
     # Without its own boot file in sight, it cannot tell which ones are there.
     ! printf '%s\n' "$known" | grep -Fqx "$running" || printf '%s\n' "$known" | grep -Fqx "$old" || continue
-    if older "$old" "$running" && works_on "$old" "$1"; then return 0; fi
+    if older "$old" "$running" && proven "$old" "$1"; then return 0; fi
   done
   return 1
 }
@@ -322,19 +330,7 @@ untested() {
   [ -z "$latest" ] || { [ "$latest" != "$good" ] && has "$1" "$at/$latest/untested"; }
 }
 sidelined() { # ID SET. A set that is good keeps those that did not work with it
-  has "$1" "$at/$2/untested" && ! works_on "$running" "$1" && { [ "$2" = "$good" ] || has "$1" "$store/aside"; }
-}
-# One that comes back next to others than before has to show again that it works.
-forget_returning() {
-  together=$(named good)
-  back=
-  for id in $chosen; do
-    ! works_on "$running" "$id" || has "$id" "$at/$together/ids" || has "$id" "$live/active" || back="$back $id"
-  done
-  [ -n "$back" ] || return 0
-  for id in $(ids "$at/worked"); do
-    case " $back " in *" $id "*) ;; *) echo "$id" ;; esac
-  done | rewrite "$at/worked"
+  has "$1" "$at/$2/untested" && { [ "$2" = "$good" ] || { has "$1" "$store/aside" && ! works_on "$running" "$1"; }; }
 }
 rewrite() { # FILE, with the lines that come in, on the disk and in one step
   sort -u >"$1.new" && sync -f "$1.new" && mv "$1.new" "$1" && sync -f "$1"
@@ -346,7 +342,8 @@ set_aside() { # ID...
     printf '%s\n' "$@"
   } | rewrite "$store/aside"
 }
-# These work here. A newer release that waits has to work with them too.
+# These work here, in the set of this start. A newer release that waits has to
+# work with them too.
 remember() { # ID...
   {
     cat "$at/worked" 2>/dev/null || :
@@ -355,16 +352,11 @@ remember() { # ID...
   for other in "$store"/*/next; do
     [ -s "$other/untested" ] || continue
     release=${other%/next} release=${release##*/}
-    older "$running" "$release" || continue
+    [ "$release" = "$running" ] || older "$running" "$release" || continue
     for id in $(ids "$other/untested"); do
-      works_on "$running" "$id" || echo "$id"
+      case " $* " in *" $id "*) ;; *) echo "$id" ;; esac
     done | rewrite "$other/untested" || return 1
   done
-}
-bless() { # What is active is good, and what is set aside is not a part of it.
-  for id in $(ids "$at/$selected/untested"); do
-    works_on "$running" "$id" || echo "$id"
-  done | rewrite "$at/$selected/untested" && point good "$selected"
 }
 # Whether a try of ID began and never ended, so the machine stopped in it.
 stopped_in() { [ "$(sed -n "s/ $1\$//p" "$at/$latest/tried" 2>/dev/null | tail -n 1)" = start ]; }
@@ -390,6 +382,8 @@ offer() {                                                                # Offer
       problem "$id" "It did not work at its first start, so it is set aside."
     elif has "$id" "$live/left-out"; then
       problem "$id" "It is new, and this machine cannot write to its disk to try it safely."
+      # It can replace one of the last set that worked.
+      whole=false
     elif has "$id" "$live/later"; then
       problem "$id" "Another new runtime stopped this machine, so this one is tried at the next restart."
     elif ! checked "$at/$1" "${raw##*/}"; then
@@ -453,9 +447,23 @@ prepare() {
   echo "$selected" >"$live/selected"
 }
 
+# Whether the service UNIT is up, or did its work when it is made to run once. One
+# that starts again gets a moment.
+runs() {
+  [ -e "/usr/lib/systemd/system/$1" ] || return 0
+  for _ in 1 2 3 4 5; do
+    ! systemctl -q is-active "$1" || return 0
+    case $(systemctl show -p ActiveState -p RemainAfterExit -p Result -p Type "$1" | sort | tr '\n' ' ') in
+      'ActiveState=inactive RemainAfterExit=no Result=success Type=oneshot ') return 0 ;;
+      'ActiveState=activating '*) sleep 1 ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
+}
 check() { # ID. Fails with the reason in $why.
-  why="Its service failed."
-  ! systemctl -q is-failed "canaveral-runtime-$1.service" || return 1
+  why="Its service failed or stopped."
+  runs "canaveral-runtime-$1.service" || return 1
   why="Its check failed."
   [ ! -e "/usr/lib/canaveral-runtimes/$1/check" ] || timeout -k 2 30 "/usr/lib/canaveral-runtimes/$1/check" >&2
 }
@@ -477,7 +485,12 @@ broken() { # ID
   failing="$failing $1"
   if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
 }
-inactive() { sed -i "/^$1\$/d" "$live/active"; } # ID
+stop() { # ID
+  [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$1.service" ] ||
+    systemctl stop --no-block "canaveral-runtime-$1.service" || :
+}
+still_active() { for id in "$@"; do ! has "$id" "$live/active" || printf ' %s' "$id"; done; } # ID...
+inactive() { sed -i "/^$1\$/d" "$live/active"; }                                              # ID
 # Fails when this release is on trial and has to go. 10 means that a new runtime
 # does not work and is gone after the next start. The shell itself ends with 2
 # when it cannot write.
@@ -502,7 +515,7 @@ health() { # trial or working
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
   [ ! -e "$2" ] || systemctl daemon-reload
-  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried_new=false
+  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -520,7 +533,7 @@ health() { # trial or working
     elif [ "$new_one" = true ] && ! tries start "$id"; then
       problem "$id" "It is new, and this machine cannot write to its disk to try it safely."
       whole=false
-    elif { [ "$new_one" = false ] || tried_new=true; } && try "$id"; then
+    elif tried=$((tried + 1)) && try "$id"; then
       echo "$id" >>"$live/active"
       if [ "$new_one" = true ]; then added="$added $id"; else works_on "$running" "$id" || fine="$fine $id"; fi
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
@@ -528,32 +541,37 @@ health() { # trial or working
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
       if untested "$id"; then
         problem "$id" "$why"
-        [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$id.service" ] ||
-          systemctl stop --no-block "canaveral-runtime-$id.service" || :
+        stop "$id"
         gone="$gone $id"
       else
         broken "$id"
       fi
     fi
   done
-  # A new one can take what another one needs, such as a port. Those before it
-  # were checked too early to notice.
-  if [ "$tried_new" = true ]; then
+  # One can take what another one needs, such as a port. Those before it were
+  # checked too early to notice.
+  if [ "$tried" -gt 1 ]; then
     for id in $(ids "$live/active"); do
-      case " $added " in *" $id "*) continue ;; esac
-      check "$id" || {
-        inactive "$id"
-        broken "$id"
-      }
+      ! check "$id" || continue
+      inactive "$id"
+      case " $added " in
+        *" $id "*)
+          problem "$id" "$why"
+          stop "$id"
+          gone="$gone $id"
+          ;;
+        *) broken "$id" ;;
+      esac
     done
+    # shellcheck disable=SC2086 # one word for each id
+    added=$(still_active $added) fine=$(still_active $fine)
   fi
   # It goes, unless the other one did not work at the last start either.
   if [ -n "$broke" ] && [ -n "$added$gone" ]; then
     failing=$still
     for id in $added; do
       problem "$id" "Runtime $broke does not work together with it, so it is set aside."
-      [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$id.service" ] ||
-        systemctl stop --no-block "canaveral-runtime-$id.service" || :
+      stop "$id"
       inactive "$id"
     done
     gone="$gone$added"
@@ -592,7 +610,8 @@ health() { # trial or working
       whole=false gone=
     fi
     if [ "$works:$whole:$chosen" = "true:true:$fetched" ] && [ "$selected" = "$next" ] && [ "$selected" != "$good" ]; then
-      bless || say "cannot note that these runtimes work"
+      # What is set aside stays in it as untested.
+      point good "$selected" || say "cannot note that these runtimes work"
     fi
     rm -f "${at:?}/$selected/starts" "${at:?}/$selected/tried" || :
     tidy || :
