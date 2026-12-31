@@ -7,7 +7,7 @@
 use std::{
     ffi::{c_int, c_void},
     io,
-    mem::{size_of, MaybeUninit},
+    mem::{MaybeUninit, size_of},
     os::{
         fd::{AsFd, AsRawFd},
         unix::ffi::OsStringExt,

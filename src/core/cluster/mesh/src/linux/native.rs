@@ -5,8 +5,8 @@ use super::{context, netlink, program, wire};
 use crate::file_lock::FileLock;
 use crate::{
     Adapter, AdapterCapabilities, AppliedRevision, ContinuousClock, Enforcement, Gate,
-    InterfaceConfig, Mesh, NodeId, Pair, Path, PeerIdentity, PeerStats, PublicKey, RelayDatagram,
-    RevisionStore, Scope, Tick, MAX_REGISTRATIONS,
+    InterfaceConfig, MAX_REGISTRATIONS, Mesh, NodeId, Pair, Path, PeerIdentity, PeerStats,
+    PublicKey, RelayDatagram, RevisionStore, Scope, Tick,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -298,7 +298,9 @@ impl LinuxAdapter {
                 &wire::link_request(inside.index, Some(false)),
             )?;
             if !state_exists {
-                return Err(invalid("mesh veth was up without pinned admission state; reprovision with both ends down"));
+                return Err(invalid(
+                    "mesh veth was up without pinned admission state; reprovision with both ends down",
+                ));
             }
         }
         let mut gate = context(
@@ -497,7 +499,7 @@ impl LinuxAdapter {
             _ => {
                 return Err(invalid(
                     "refuse to uninstall a changed Linux mesh veth pair",
-                ))
+                ));
             }
         }
         Ok(())
@@ -1553,7 +1555,7 @@ fn check_routes(underlay: Option<u32>, overlay: Option<u32>) -> io::Result<()> {
                 9 | 30 => {
                     return Err(invalid(
                         "mesh namespace has a multipath or indirect next hop",
-                    ))
+                    ));
                 }
                 _ => {}
             }

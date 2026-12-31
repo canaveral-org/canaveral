@@ -11,12 +11,12 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{DatabaseResource, Id, Node, Plugin, VolumeResource};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Render, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, IntoElement,
+    ParentElement as _, Render, Subscription, WeakEntity, Window, div,
 };
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{self, ButtonKind, ButtonState, MainAction, Symbol},
     model::{
         databases::{self, ServiceName},
@@ -25,7 +25,7 @@ use crate::{
         look::{Kind, Tone},
         route::Route,
         text::{databases as words, volumes as volume_words},
-        volumes::{volume_rows, VolumeRow},
+        volumes::{VolumeRow, volume_rows},
     },
     screens::Navigate,
 };
@@ -904,13 +904,15 @@ fn card(
         let id = ElementId::Name(format!("database-state-{id}").into());
         kit::status(id, tone, words, cx).wraps().into_any_element()
     });
-    let mut parts = vec![kit::card_head(
-        Symbol::Kind(Kind::Database),
-        database.spec.name.clone(),
-        words::version(database, plugins),
-        cx,
-    )
-    .into_any_element()];
+    let mut parts = vec![
+        kit::card_head(
+            Symbol::Kind(Kind::Database),
+            database.spec.name.clone(),
+            words::version(database, plugins),
+            cx,
+        )
+        .into_any_element(),
+    ];
     parts.extend(state);
     match words::disk(database) {
         None => {}

@@ -1191,9 +1191,11 @@ fn pending_project_does_not_block_another_projects_fence() {
         run(&mut driver, 5, Command::Fence(b, handle.assignment)),
         Outcome::Fenced
     );
-    assert!(driver
-        .lookup(b, &"web".to_owned().try_into().unwrap(), now(1))
-        .is_empty());
+    assert!(
+        driver
+            .lookup(b, &"web".to_owned().try_into().unwrap(), now(1))
+            .is_empty()
+    );
 }
 
 #[test]
@@ -1234,12 +1236,16 @@ fn fence_tightens_held_project_and_recovery_cannot_reopen_it() {
         run(&mut driver, 5, Command::Fence(network, handle.assignment)),
         Outcome::Fenced
     );
-    assert!(engine.0.lock().unwrap().projects[&network]
-        .endpoints
-        .is_empty());
-    assert!(driver
-        .lookup(network, &"web".to_owned().try_into().unwrap(), now(1))
-        .is_empty());
+    assert!(
+        engine.0.lock().unwrap().projects[&network]
+            .endpoints
+            .is_empty()
+    );
+    assert!(
+        driver
+            .lookup(network, &"web".to_owned().try_into().unwrap(), now(1))
+            .is_empty()
+    );
     engine.0.lock().unwrap().fail_project = None;
     run(&mut driver, 6, Command::Recover);
     assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
@@ -1295,9 +1301,11 @@ fn vanished_port_can_be_detached_from_a_held_inventory() {
     };
     assert!(inventory[0].held);
     assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
-    assert!(driver
-        .lookup(network, &"web".to_owned().try_into().unwrap(), now(1))
-        .is_empty());
+    assert!(
+        driver
+            .lookup(network, &"web".to_owned().try_into().unwrap(), now(1))
+            .is_empty()
+    );
     assert_eq!(attach(&mut driver, 6, spec(network, 12)).1, address);
 }
 
@@ -1771,9 +1779,11 @@ fn a_lost_network_never_fences_an_assignment_that_is_live_elsewhere() {
         Outcome::Refused(Refusal::Stale)
     );
     assert!(driver.state.fenced.is_empty());
-    assert!(!driver
-        .attachment_absent(lost, live.assignment, &floors)
-        .unwrap());
+    assert!(
+        !driver
+            .attachment_absent(lost, live.assignment, &floors)
+            .unwrap()
+    );
 }
 
 /// The sweep and a newer generation both end the permission to restore the
@@ -1800,9 +1810,11 @@ fn cleanup_finishes_after_the_slice_was_swept_and_replaced() {
         ));
     }
     // The port is there, so an owner that lost its handle may not skip it.
-    assert!(!driver
-        .attachment_absent(net, first.assignment, &floors)
-        .unwrap());
+    assert!(
+        !driver
+            .attachment_absent(net, first.assignment, &floors)
+            .unwrap()
+    );
     drop(driver);
     lose_bridges_on_reboot(&engine);
     let mut driver = opened(&dir, &engine, &floors);
@@ -1811,9 +1823,11 @@ fn cleanup_finishes_after_the_slice_was_swept_and_replaced() {
         run(&mut driver, 4, Command::Fence(net, first.assignment)),
         Outcome::Fenced
     );
-    assert!(driver
-        .attachment_absent(net, first.assignment, &floors)
-        .unwrap());
+    assert!(
+        driver
+            .attachment_absent(net, first.assignment, &floors)
+            .unwrap()
+    );
     assert_eq!(
         run(
             &mut driver,
@@ -1832,14 +1846,18 @@ fn cleanup_finishes_after_the_slice_was_swept_and_replaced() {
         Outcome::Fenced
     );
     for old in [&second, &never] {
-        assert!(driver
-            .attachment_absent(net, old.assignment, &floors)
-            .unwrap());
+        assert!(
+            driver
+                .attachment_absent(net, old.assignment, &floors)
+                .unwrap()
+        );
     }
     // A generation this host never had proves nothing.
-    assert!(!driver
-        .attachment_absent(generation(1, 5), first.assignment, &floors)
-        .unwrap());
+    assert!(
+        !driver
+            .attachment_absent(generation(1, 5), first.assignment, &floors)
+            .unwrap()
+    );
 }
 
 /// The engine proves the loss itself, so cleanup does not wait for a reboot.
@@ -1861,9 +1879,11 @@ fn cleanup_settles_a_network_proven_gone_on_the_same_boot() {
         run(&mut driver, 3, fence.clone()),
         Outcome::Refused(Refusal::Held)
     );
-    assert!(!driver
-        .attachment_absent(net, old.assignment, &floors)
-        .unwrap());
+    assert!(
+        !driver
+            .attachment_absent(net, old.assignment, &floors)
+            .unwrap()
+    );
     drop(driver);
     engine.0.lock().unwrap().unavailable = false;
     engine.0.lock().unwrap().projects.clear();
@@ -1921,13 +1941,17 @@ fn a_lost_handle_is_settled_after_the_network_was_restored() {
         run(&mut driver, 4, Command::Fence(net, old.assignment)),
         Outcome::Fenced
     );
-    assert!(driver
-        .attachment_absent(net, old.assignment, &floors)
-        .unwrap());
+    assert!(
+        driver
+            .attachment_absent(net, old.assignment, &floors)
+            .unwrap()
+    );
     driver.journal.set_healthy(false);
-    assert!(driver
-        .attachment_absent(net, old.assignment, &floors)
-        .is_err());
+    assert!(
+        driver
+            .attachment_absent(net, old.assignment, &floors)
+            .is_err()
+    );
     driver.journal.set_healthy(true);
     // An inventory saved without this network is read again too.
     run(&mut driver, 7, Command::Recover);
@@ -1948,9 +1972,11 @@ fn a_lost_handle_is_settled_after_the_network_was_restored() {
     assert!(read(&mut driver));
     engine.0.lock().unwrap().unavailable = false;
     assert!(!read(&mut driver));
-    assert!(!driver
-        .attachment_absent(net, next.assignment, &floors)
-        .unwrap());
+    assert!(
+        !driver
+            .attachment_absent(net, next.assignment, &floors)
+            .unwrap()
+    );
 }
 
 #[test]
@@ -2111,9 +2137,11 @@ fn ingress_restores_its_slice_after_a_reboot() {
         let mut driver = opened(&dir, &engine, &floors);
         // The attachment that the reboot took stays retired.
         if !interrupted {
-            assert!(driver
-                .ingress_operation(net, &assigned(&old, Some(subnet)), None, &floors)
-                .is_err());
+            assert!(
+                driver
+                    .ingress_operation(net, &assigned(&old, Some(subnet)), None, &floors)
+                    .is_err()
+            );
         }
         assert_eq!(
             driver
@@ -3296,9 +3324,11 @@ fn member_fences_and_operations_silence_only_their_member() {
     a_silent(&driver);
     run(&mut driver, 14, Command::Recover);
     assert!(driver.state.pending.is_empty());
-    assert!(!driver.state.projects[&project.project]
-        .endpoints
-        .contains_key(&a.attachment));
+    assert!(
+        !driver.state.projects[&project.project]
+            .endpoints
+            .contains_key(&a.attachment)
+    );
     b_resolves(&driver);
     a_silent(&driver);
 
@@ -3713,7 +3743,7 @@ fn project_dns_answers_by_querier_zone_and_name() {
 /// local resolver, `poll_dns`, still answers NXDOMAIN for any empty name.
 #[test]
 fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() {
-    use crate::resolver::{resolve_tcp, Rotation, NAMES_PER_CLIENT};
+    use crate::resolver::{NAMES_PER_CLIENT, Rotation, resolve_tcp};
     use std::cell::RefCell;
     let dir = directory();
     let engine = Fake::default();
@@ -4084,9 +4114,11 @@ fn a_drained_host_switches_mode_and_takes_the_same_project_again() {
     assert!(!local.routed());
     // Control retires slice 5; the journal maps it to the local network.
     let five = slice([10, 128, 0, 64]);
-    assert!(driver
-        .cleanup_slice(first, five, Some(Ipv4Addr::new(10, 128, 0, 70)), &floors)
-        .unwrap());
+    assert!(
+        driver
+            .cleanup_slice(first, five, Some(Ipv4Addr::new(10, 128, 0, 70)), &floors)
+            .unwrap()
+    );
     assert!(
         engine.0.lock().unwrap().drained.is_empty(),
         "a routed address never backed a local network"
@@ -4141,9 +4173,11 @@ fn a_local_removal_is_acknowledged_after_a_switch_to_routed() {
     ));
 
     engine.0.lock().unwrap().fail_project = Some(network);
-    assert!(!driver
-        .cleanup_slice(network, retired, None, &floors)
-        .unwrap());
+    assert!(
+        !driver
+            .cleanup_slice(network, retired, None, &floors)
+            .unwrap()
+    );
     drop(driver);
     engine.0.lock().unwrap().routed = true;
     let reopen = || {
@@ -4160,24 +4194,30 @@ fn a_local_removal_is_acknowledged_after_a_switch_to_routed() {
     engine.0.lock().unwrap().fail_project = None;
     let mut driver = opened(&dir, &engine, &floors);
     run(&mut driver, 2, Command::Recover);
-    assert!(driver
-        .cleanup_slice(network, retired, None, &floors)
-        .unwrap());
+    assert!(
+        driver
+            .cleanup_slice(network, retired, None, &floors)
+            .unwrap()
+    );
     drop(driver);
 
     engine.0.lock().unwrap().routed = true;
     let mut driver = reopen().unwrap();
-    assert!(driver
-        .cleanup_slice(network, retired, None, &floors)
-        .unwrap());
-    assert!(driver
-        .cleanup_slice(
-            network,
-            retired,
-            Some(Ipv4Addr::new(10, 128, 0, 70)),
-            &floors
-        )
-        .unwrap());
+    assert!(
+        driver
+            .cleanup_slice(network, retired, None, &floors)
+            .unwrap()
+    );
+    assert!(
+        driver
+            .cleanup_slice(
+                network,
+                retired,
+                Some(Ipv4Addr::new(10, 128, 0, 70)),
+                &floors
+            )
+            .unwrap()
+    );
     // An older generation the journal has replaced is gone as well.
     let next = generation(1, 6);
     let six = slice([10, 128, 0, 128]);
@@ -4185,9 +4225,11 @@ fn a_local_removal_is_acknowledged_after_a_switch_to_routed() {
         run(&mut driver, 3, Command::EnsureRouted(next, six)),
         Outcome::Ensured(six)
     );
-    assert!(driver
-        .cleanup_slice(generation(1, 4), retired, None, &floors)
-        .unwrap());
+    assert!(
+        driver
+            .cleanup_slice(generation(1, 4), retired, None, &floors)
+            .unwrap()
+    );
 }
 
 #[test]

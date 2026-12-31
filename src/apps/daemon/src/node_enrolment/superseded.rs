@@ -8,9 +8,9 @@
 //! theirs, because the lost one still knows the address they share.
 
 use super::{
+    DEADLINE, Failure, PublicControlCa, REPLY_LIMIT, REQUEST_LIMIT, Reply, Request,
     control::Authority, crypto_error, key_from_base64, member::connect, now, private_file,
-    read_frame, write_frame, Failure, PublicControlCa, Reply, Request, DEADLINE, REPLY_LIMIT,
-    REQUEST_LIMIT,
+    read_frame, write_frame,
 };
 use canaveral_store::SqliteStore;
 use canaverald::control_proof::{self, Checkpoint, Proof};

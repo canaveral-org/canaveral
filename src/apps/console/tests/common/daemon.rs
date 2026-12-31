@@ -8,17 +8,17 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use canaveral_sdk::{
+    CanaveralClient, Secret, Uuid,
     types::{
         Account, Id, OrganisationPut, SessionCreated, SessionPut, SessionPutDelivery, SetupRedeem,
         SetupRedeemNewAccount,
     },
-    CanaveralClient, Secret, Uuid,
 };
 use serde_json::Value;
 
@@ -238,7 +238,7 @@ impl Installation {
 
     fn start(args: &[&str]) -> Self {
         use canaveral_console::api::{Connection, Settings};
-        use canaveral_sdk::{stored::SessionStore, ApiOrigin, ClientOptions, Credentials};
+        use canaveral_sdk::{ApiOrigin, ClientOptions, Credentials, stored::SessionStore};
 
         let work = super::private_folder();
         let (daemon, address) = Daemon::start_with(work.path(), args);

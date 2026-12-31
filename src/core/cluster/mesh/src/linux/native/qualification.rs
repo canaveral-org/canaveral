@@ -73,7 +73,9 @@ fn linux_kernel_preflight() {
             passed &= preflight("remove preflight BPF pins and links", gate.remove()).is_some();
         }
         None => {
-            println!("PREFLIGHT TCX permit ordering and BPF boot-time helper unavailable for testing without pinned maps");
+            println!(
+                "PREFLIGHT TCX permit ordering and BPF boot-time helper unavailable for testing without pinned maps"
+            );
             passed = false;
         }
     }
@@ -396,26 +398,30 @@ fn linux_wire_fixture() {
                 let listener = SocketAddr::from(([198, 18, 123, node], 4505));
                 let destination = SocketAddr::from(([198, 18, 123, 2], 4506));
                 mesh.adapter.bind_relay(listener).unwrap();
-                assert!(mesh
-                    .adapter
-                    .send_relay(RelayDatagram {
-                        registration: Registration {
-                            scope,
-                            relay: id,
-                            revision: stamp.revision,
-                            pair,
-                            sequence: 1,
-                            listener,
-                            endpoints: [destination, SocketAddr::from(([198, 18, 123, 3], 4506))],
-                            deadline: clock.now() + Duration::from_millis(ttl.parse().unwrap()),
-                        },
-                        enforced: stamp,
-                        gate,
-                        direction: crate::Direction::SecondToFirst,
-                        destination,
-                        payload: b"canaveral opaque wire fixture",
-                    })
-                    .unwrap());
+                assert!(
+                    mesh.adapter
+                        .send_relay(RelayDatagram {
+                            registration: Registration {
+                                scope,
+                                relay: id,
+                                revision: stamp.revision,
+                                pair,
+                                sequence: 1,
+                                listener,
+                                endpoints: [
+                                    destination,
+                                    SocketAddr::from(([198, 18, 123, 3], 4506))
+                                ],
+                                deadline: clock.now() + Duration::from_millis(ttl.parse().unwrap()),
+                            },
+                            enforced: stamp,
+                            gate,
+                            direction: crate::Direction::SecondToFirst,
+                            destination,
+                            payload: b"canaveral opaque wire fixture",
+                        })
+                        .unwrap()
+                );
                 println!("OK relay");
             }
             ["close"] => {

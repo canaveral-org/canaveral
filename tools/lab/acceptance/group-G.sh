@@ -72,13 +72,13 @@ scenario() {
     version=$(retry_read api --output json node show "$lost_node" | jq -er .version) || return
     remove_at=$(now_ms)
     api --output json node remove "$lost_node" --version "$version" --force >/dev/null || return
-    for ((attempt=0;attempt<220;attempt++)); do
+    for ((attempt = 0; attempt < 220; attempt++)); do
       now=$(now_ms)
       if ((seen_high == 0)) && replaced_elsewhere "$high_app"; then seen_high=$now; fi
       if ((seen_low == 0)) && replaced_elsewhere "$low_app"; then seen_low=$now; fi
       if ((seen_high > 0 && seen_low > 0)); then
         restored=$(now_ms)
-        printf 'after_force_remove_ms=%d replicas=6' "$((restored-remove_at))"
+        printf 'after_force_remove_ms=%d replicas=6' "$((restored - remove_at))"
         return
       fi
       sleep 1
@@ -99,8 +99,8 @@ scenario() {
     # depends on how fast each one starts.
     local high_reserved low_reserved
     high_reserved=$(first_reserved "$high" "$power_at") && low_reserved=$(first_reserved "$low" "$power_at") || return 1
-    printf 'high_ahead_ms=%d high_ready_ms=%d low_ready_ms=%d' "$((low_reserved-high_reserved))" \
-      "$((seen_high-remove_at))" "$((seen_low-remove_at))"
+    printf 'high_ahead_ms=%d high_ready_ms=%d low_ready_ms=%d' "$((low_reserved - high_reserved))" \
+      "$((seen_high - remove_at))" "$((seen_low - remove_at))"
     ((high_reserved < low_reserved))
   }
   # The executor is the program that could start an old copy again.

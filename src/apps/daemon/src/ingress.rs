@@ -2,10 +2,10 @@
 //! The caller prepares packet-gated sockets outside the forwarding reactor.
 
 use canaveral_domain::{
-    committed_seconds, Collection, IngressBackend, IngressProjection, IngressPublication,
-    IngressRetirement, IngressRuntimeState, NodeActor, Object, PermanentKind, ProjectScope,
-    INGRESS_ACTIVATION_MARGIN_SECONDS, INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION,
-    MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
+    Collection, INGRESS_ACTIVATION_MARGIN_SECONDS, INGRESS_GRANT_SECONDS,
+    INGRESS_PROJECTION_VERSION, IngressBackend, IngressProjection, IngressPublication,
+    IngressRetirement, IngressRuntimeState, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
+    NodeActor, Object, PermanentKind, ProjectScope, committed_seconds,
 };
 use canaveral_supervisor::BootClock;
 use std::{
@@ -15,8 +15,8 @@ use std::{
     net::SocketAddr,
     pin::Pin,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };

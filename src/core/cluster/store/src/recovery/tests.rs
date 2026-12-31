@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
+    OpenOptions, SqliteStore,
     database::save_raft_state,
     replication::{
         MembershipStep, MemoryNetwork, PeerIdentity, ReplicationOptions, Revision, TokioClock,
     },
-    OpenOptions, SqliteStore,
 };
 use openraft::vote::RaftLeaderId;
 use rusqlite::params;
@@ -1141,11 +1141,13 @@ async fn seeded_self_pledge_refuses_conversion() {
 
     let mut prepared = prepared_fixture(&local.path, local.local).await;
     assert_eq!(prepared.journal(clock_sample(1, 100)).await.unwrap(), None);
-    assert!(prepared
-        .journal(clock_sample(1, 110))
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        prepared
+            .journal(clock_sample(1, 110))
+            .await
+            .unwrap()
+            .is_some()
+    );
 
     // Isolate the seed guard from the separate guard for a collected receipt.
     local

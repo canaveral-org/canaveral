@@ -3,9 +3,10 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_executor_slots, before_hostname_backends, before_service_inputs,
+    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN, before_client_ports,
+    before_executor_slots, before_hostname_backends, before_service_inputs,
     before_service_rollouts, before_service_stop, before_startup, before_volume_destinations,
-    before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_volume_names,
 };
 use std::io::{Read, Seek};
 
@@ -400,7 +401,7 @@ async fn raw_edit_replays(
 async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
     use super::project_roles::{copy_closed, keep_only_the_log, logged, seed_project, set_schema};
     use canaveral_domain::{
-        default_volume_name, volume_object, PermanentManager, VolumePlacement, VolumeSpec,
+        PermanentManager, VolumePlacement, VolumeSpec, default_volume_name, volume_object,
     };
 
     const VOLUME: u128 = 851;

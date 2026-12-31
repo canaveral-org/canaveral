@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-pub use crate::generated::operations::{operation, OperationId, OPERATIONS};
+pub use crate::generated::operations::{OPERATIONS, OperationId, operation};
 
 /// The HTTP method of an operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

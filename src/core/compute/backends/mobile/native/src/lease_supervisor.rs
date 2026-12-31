@@ -36,9 +36,9 @@
 //! result is recorded as `treeAbsent` beside `groupAbsent`. A tree that was never
 //! observed is reported as unproven. Native acceptance of that proof is open.
 use crate::simulator_tree::{
-    bounded, inventory, inventory_naming, is_root, signal, Halt, Process, Tree, INVENTORY_LIMIT,
+    Halt, INVENTORY_LIMIT, Process, Tree, bounded, inventory, inventory_naming, is_root, signal,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
@@ -1864,9 +1864,9 @@ fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::OnceLock;
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc;
-    use std::sync::OnceLock;
 
     #[derive(Debug)]
     pub(super) enum WatchProgress {
@@ -2240,12 +2240,14 @@ mod tests {
         let mut both = launch(&dir, ("leaseId", LEASE));
         both["warmId"] = json!(HOLD);
         assert!(prepare(dir.to_str().unwrap(), &both, clock).is_err());
-        assert!(prepare(
-            dir.to_str().unwrap(),
-            &launch(&dir, ("warmId", HOLD)),
-            clock
-        )
-        .is_err());
+        assert!(
+            prepare(
+                dir.to_str().unwrap(),
+                &launch(&dir, ("warmId", HOLD)),
+                clock
+            )
+            .is_err()
+        );
         assert!(!dir.join(SUPERVISOR).exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2515,7 +2517,10 @@ esac
             Err(error) => {
                 request(&stand.dir, 5000.0, true);
                 worker.join().unwrap();
-                panic!("the supervisor did not observe the booted simulator tree: {error}; stop receipt: {:?}", read_bounded(&stand.dir, STOPPED));
+                panic!(
+                    "the supervisor did not observe the booted simulator tree: {error}; stop receipt: {:?}",
+                    read_bounded(&stand.dir, STOPPED)
+                );
             }
         }
     }
@@ -2887,9 +2892,11 @@ esac
                         .and_then(|value| value.trim().parse::<i32>().ok());
                         if let (Some(child), Some(paused)) = (child, paused.lock().unwrap().take())
                         {
-                            assert!(processes
-                                .iter()
-                                .any(|p| { p.pid == child && !p.zombie && Some(p.ppid) == root }));
+                            assert!(
+                                processes.iter().any(|p| {
+                                    p.pid == child && !p.zombie && Some(p.ppid) == root
+                                })
+                            );
                             entered.send(())?;
                             paused.recv_timeout(WATCHDOG)?;
                         }
@@ -3246,9 +3253,11 @@ esac
         assert!(!stand.dir.join(STOPPED).exists());
         let mut snapshot = sampled.lock().unwrap();
         assert!(snapshot.failure.is_none());
-        assert!(snapshot
-            .progress
-            .is_some_and(|progress| progress.elapsed() < SAMPLE_STALE));
+        assert!(
+            snapshot
+                .progress
+                .is_some_and(|progress| progress.elapsed() < SAMPLE_STALE)
+        );
         snapshot.progress = Some(Instant::now() - SAMPLE_STALE);
         drop(snapshot);
         await_group_stop(&stand, group_gone).send(()).unwrap();
@@ -3657,11 +3666,13 @@ wait
         let prior = record(&stand.dir, TREE);
         let companion = record(&stand.dir, SUPERVISOR)["childPid"].as_i64().unwrap() as i32;
         assert_eq!(prior["observed"], true);
-        assert!(prior["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|member| member[0] == parent));
+        assert!(
+            prior["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|member| member[0] == parent)
+        );
 
         std::fs::write(stand.dir.join("spawn-orphan"), []).unwrap();
         let orphan = number(stand.dir.join("orphan-pid"));

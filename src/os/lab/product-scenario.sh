@@ -42,19 +42,25 @@ no_shell "the medium"
 
 step "2. install it, and let it join a cluster"
 for _ in $(seq 30); do
-  os machines > "$dir/machines.json" && [ "$(jq '.items | length' "$dir/machines.json")" = 1 ] && break
+  os machines >"$dir/machines.json" && [ "$(jq '.items | length' "$dir/machines.json")" = 1 ] && break
   sleep 2
 done
 approval=$(jq -r '.items[0].disks[] | select(.id | contains("TARGET")) | .approval' "$dir/machines.json")
 cluster_start || die "the test cluster does not start"
-cluster_cli join-token create --name node-1 > "$dir/code.json" || die "no join code"
+cluster_cli join-token create --name node-1 >"$dir/code.json" || die "no join code"
 off=$(log_size "$node")
 jq -r .joinString "$dir/code.json" | os install "$approval" --name node-1 --join-code-file - || die "the installation failed"
 boot_probe 1 "$off"
-for _ in $(seq 60); do [ "$(cluster_node node-1)" != active ] || break; sleep 1; done
+for _ in $(seq 60); do
+  [ "$(cluster_node node-1)" != active ] || break
+  sleep 1
+done
 expect "the machine joined the cluster" "$(cluster_node node-1)" '^active$'
 health() { cluster_cli node list | jq -c '.items[] | select(.name == "node-1") | .inventory.health'; }
-for _ in $(seq 60); do [ "$(health | jq .healthy)" != true ] || break; sleep 1; done
+for _ in $(seq 60); do
+  [ "$(health | jq .healthy)" != true ] || break
+  sleep 1
+done
 expect "the cluster finds it healthy" "$(health)" '"healthy":true'
 no_shell "the installed machine"
 

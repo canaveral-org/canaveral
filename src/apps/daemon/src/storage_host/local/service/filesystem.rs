@@ -28,7 +28,7 @@ pub(super) fn prepare_ext4(
         Filesystem::Uncertain => {
             return Err(invalid(
                 "service volume filesystem initialization is uncertain",
-            ))
+            ));
         }
     }
     // A missing marker on a previously written disk cannot authorize formatting.

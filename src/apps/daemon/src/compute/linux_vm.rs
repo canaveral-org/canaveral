@@ -3,10 +3,10 @@
 //! of an execution. This module gives them to QEMU and ends what runs.
 
 use canaveral_vm::{
-    first_boot::FirstBoot,
-    qemu::{Config, Firmware, QemuDriver},
     Boot, BootDisk, ContinuousInstant, Driver, DriverError, ErrorCode, InstanceHandle, LastingBoot,
     Limits, NamespaceLink, Network, Result, RunRef, StopOutcome, VmState,
+    first_boot::FirstBoot,
+    qemu::{Config, Firmware, QemuDriver},
 };
 use std::{
     fs::File,

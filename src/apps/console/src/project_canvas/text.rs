@@ -403,11 +403,9 @@ pub const MACHINE_NOT_SEEN: &str =
     "Only an operator can see whether the service can run on the machine that has it.";
 
 /// Of the last volume of a service, for someone who may not see the machines.
-pub const MAY_STRAY: &str =
-    "Without a volume it may start on another machine. Then only an operator can give this one back.";
+pub const MAY_STRAY: &str = "Without a volume it may start on another machine. Then only an operator can give this one back.";
 
-pub const TWO_MACHINES: &str =
-    "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
+pub const TWO_MACHINES: &str = "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
 
 /// What the canvas refuses, as what the API refuses is worded.
 pub fn refused(why: &Refusal) -> Wording {
@@ -562,7 +560,7 @@ pub fn port_state(status: Option<&IngressStatus>, stopped: bool) -> BlockState {
         IngressStatusState::Withdrawing => return state(Tone::Busy, "Being closed"),
         // It also serves while it is full, and then turns people away.
         IngressStatusState::Serving if matches!(status.reason, Serving) => {
-            return state(Tone::Active, "Published")
+            return state(Tone::Active, "Published");
         }
         IngressStatusState::Serving
         | IngressStatusState::Inert
@@ -640,8 +638,7 @@ pub const NOT_SAVED: &str = "Where you put the blocks is not saved yet.";
 pub const NOT_KEPT: &str = "This cluster is too old to keep where you put the blocks, so they go back when you leave. Upgrade it to keep them.";
 pub const READING_AGAIN: &str = "Trying again…";
 pub const EMPTY: &str = "This project is empty.";
-pub const EMPTY_THEN: &str =
-    "Services, virtual machines, volumes, secrets and public addresses show up here as soon as someone makes them.";
+pub const EMPTY_THEN: &str = "Services, virtual machines, volumes, secrets and public addresses show up here as soon as someone makes them.";
 pub const ADDRESSES: &str = "Public addresses";
 pub const SERVICES: &str = "Services";
 pub const VMS: &str = "Virtual machines";
@@ -676,7 +673,7 @@ pub fn hostname_state(claim: Option<&HostnameStatus>, stopped: bool) -> BlockSta
         HostnameState::Withdrawing => return state(Tone::Busy, "Being closed"),
         HostnameState::Released => return state(Tone::Idle, NOT_PUBLISHED),
         HostnameState::Unknown(other) => {
-            return state(Tone::Idle, format!("Other state ({other})"))
+            return state(Tone::Idle, format!("Other state ({other})"));
         }
         HostnameState::Verified | HostnameState::Active => {}
     }

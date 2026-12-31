@@ -792,11 +792,7 @@ fn integer(schema: &Value) -> Ty {
         .get("minimum")
         .and_then(Value::as_f64)
         .is_some_and(|minimum| minimum >= 0.0);
-    if non_negative {
-        Ty::U64
-    } else {
-        Ty::I64
-    }
+    if non_negative { Ty::U64 } else { Ty::I64 }
 }
 
 fn render_alias(out: &mut String, name: &str, ty: &Ty) {

@@ -8,6 +8,7 @@ struct Reference: Codable, Equatable, Sendable {
         let installation: UUID
         let ownership: UUID
     }
+
     let instance: Instance
     let generation: UUID
 }
@@ -38,9 +39,11 @@ struct Request: Codable {
             }
         }
     }
+
     enum Kind: String, Codable, CaseIterable {
         case hello, attach, configure, arm, start, install, pause, resume, stop, observe, unknown
     }
+
     struct Body: Codable {
         let versions: [UInt16]?
         let run: Reference?
@@ -52,6 +55,7 @@ struct Request: Codable {
         let ticket: UUID?
         let parent_pid: Int32?
     }
+
     struct Instant: Codable {
         let secs: UInt64
         let nanos: UInt64
@@ -88,6 +92,7 @@ struct Reply: Codable {
                 }
             }
         }
+
         struct Version: Codable { let version: UInt16 }
         struct Attachment: Codable { let session: String }
         struct Observation: Codable { let state: String; let generation: String }
@@ -115,11 +120,11 @@ struct Reply: Codable {
             var fields = encoder.container(keyedBy: CodingKeys.self)
             try fields.encode(body.kind, forKey: .kind)
             switch body {
-            case .hello(let value): try fields.encode(value, forKey: .body)
-            case .attached(let value): try fields.encode(value, forKey: .body)
-            case .observed(let value): try fields.encode(value, forKey: .body)
-            case .stopped(let value): try fields.encode(value, forKey: .body)
-            case .error(let value): try fields.encode(value, forKey: .body)
+            case let .hello(value): try fields.encode(value, forKey: .body)
+            case let .attached(value): try fields.encode(value, forKey: .body)
+            case let .observed(value): try fields.encode(value, forKey: .body)
+            case let .stopped(value): try fields.encode(value, forKey: .body)
+            case let .error(value): try fields.encode(value, forKey: .body)
             case .ack, .unknown: break
             }
         }
@@ -190,8 +195,13 @@ struct FIFOWire: ControlWire {
             && identities[1].matches(output, path: directory.appendingPathComponent("attach.out").path)
     }
 
-    private func transfer(_ fd: Int32, events: Int16, buffer: UnsafeMutableRawBufferPointer,
-                  allowIdle: Bool, operation: (UnsafeMutableRawPointer, Int) -> Int) throws {
+    private func transfer(
+        _ fd: Int32,
+        events: Int16,
+        buffer: UnsafeMutableRawBufferPointer,
+        allowIdle: Bool,
+        operation: (UnsafeMutableRawPointer, Int) -> Int
+    ) throws {
         var bound: UInt64? = allowIdle ? nil : continuousNanoseconds() + 1_000_000_000
         var offset = 0
         while offset < buffer.count {
@@ -201,7 +211,7 @@ struct FIFOWire: ControlWire {
             if ready == 0 || (ready < 0 && errno == EINTR) { continue }
             guard ready > 0 else { throw WireError.invalid }
             let count = operation(buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
-            if count < 0 && (errno == EAGAIN || errno == EINTR) { continue }
+            if count < 0, errno == EAGAIN || errno == EINTR { continue }
             guard count > 0 else { throw WireError.truncated }
             offset += count
             if bound == nil { bound = continuousNanoseconds() + 1_000_000_000 }
@@ -241,7 +251,7 @@ struct FIFOWire: ControlWire {
 
     func drain() {
         var junk = [UInt8](repeating: 0, count: 4096)
-        for _ in 0..<256 {
+        for _ in 0 ..< 256 {
             if !valid || Darwin.read(input, &junk, junk.count) <= 0 { break }
         }
     }
@@ -263,4 +273,3 @@ func serveFIFO(_ service: Service, wire: some ControlWire) async {
     }
     await service.rejectBrokenAttachment()
 }
-

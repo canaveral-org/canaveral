@@ -1,7 +1,7 @@
+import { once } from 'node:events';
 // Streamed to each guest alongside move-guest.mjs. Carry explicit half-closes
 // over Lima so a supervisor can report a halt long after its grants end.
 import { createConnection, createServer } from 'node:net';
-import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 function send(message) {
@@ -40,7 +40,7 @@ async function challenge(socket, control, label) {
   const reply = 'checked ' + label;
   if (control) socket.end(request);
   let bytes = '';
-  socket.on('data', chunk => {
+  socket.on('data', (chunk) => {
     bytes += chunk;
     if (bytes.length > 128) socket.destroy(new Error('Oversized check'));
   });
@@ -55,11 +55,11 @@ export async function moveChannel({ role, run }, directory, launch, input) {
   const links = new Map();
   const checks = new Map();
   let localPeer;
-  const path = slot => directory + '/' + slot + '.sock';
+  const path = (slot) => directory + '/' + slot + '.sock';
   function attach(slot, socket) {
     const link = { socket, ended: false, closed: once(socket, 'close') };
     links.set(slot, link);
-    socket.on('data', bytes => send({ slot, data: bytes.toString('base64') }));
+    socket.on('data', (bytes) => send({ slot, data: bytes.toString('base64') }));
     socket.on('end', () => send({ slot, data: null }));
   }
   for (const slot of slots) {
@@ -88,19 +88,25 @@ export async function moveChannel({ role, run }, directory, launch, input) {
     while ((newline = buffer.indexOf('\n')) >= 0) {
       const frame = JSON.parse(buffer.slice(0, newline));
       buffer = buffer.slice(newline + 1);
-      if (['clock-settings', 'clock'].includes(frame.command) && ['checked', 'running', 'done'].includes(phase)) {
-        if (frame.command === 'clock-settings') send({ state: 'clock-settings', discipline: phase1ClockDiscipline() });
+      if (
+        ['clock-settings', 'clock'].includes(frame.command) &&
+        ['checked', 'running', 'done'].includes(phase)
+      ) {
+        if (frame.command === 'clock-settings')
+          send({ state: 'clock-settings', discipline: phase1ClockDiscipline() });
         else send({ state: 'clock', sample: phase1ClockSample() });
       } else if (frame.command === 'check' && phase === 'ready') {
         phase = 'checking';
-        Promise.all(slots.map(async slot => {
-          await challenge(checks.get(slot), control, run + '/' + slot);
-          await links.get(slot).closed;
-          links.delete(slot);
-          if (!control) {
-            localPeer = (await listen(path(slot))).accepted;
-          }
-        })).then(() => {
+        Promise.all(
+          slots.map(async (slot) => {
+            await challenge(checks.get(slot), control, run + '/' + slot);
+            await links.get(slot).closed;
+            links.delete(slot);
+            if (!control) {
+              localPeer = (await listen(path(slot))).accepted;
+            }
+          }),
+        ).then(() => {
           phase = 'checked';
           send({ state: phase });
         });
@@ -109,30 +115,35 @@ export async function moveChannel({ role, run }, directory, launch, input) {
         const execution = launch();
         // A failed launch cannot provide a socket. Observe it immediately.
         const started = Promise.race([
-          control ? Promise.all(slots.map(async slot => attach(slot, await connect(path(slot)))))
-            : localPeer.then(socket => attach(role, socket)),
-          execution.then(() => { throw new Error('Test exited before connecting'); }),
+          control
+            ? Promise.all(slots.map(async (slot) => attach(slot, await connect(path(slot)))))
+            : localPeer.then((socket) => attach(role, socket)),
+          execution.then(() => {
+            throw new Error('Test exited before connecting');
+          }),
         ]);
         await started;
         if (control) {
           send({ state: 'bound' });
         }
         // Do not publish the receipt until every local stream has drained.
-        execution.then(async receipt => {
+        execution.then(async (receipt) => {
           if (links.size !== slots.length) throw new Error('Missing local peer');
-          await Promise.all([...links.values()].map(l => l.closed));
+          await Promise.all([...links.values()].map((l) => l.closed));
           phase = 'done';
           send({ state: phase, receipt });
         });
       } else {
         const link = links.get(frame.slot);
-        if (!link || link.ended || !['checking', 'running'].includes(phase)) throw new Error('Unexpected relay data');
+        if (!link || link.ended || !['checking', 'running'].includes(phase))
+          throw new Error('Unexpected relay data');
         if (frame.data === null) {
           link.ended = true;
           link.socket.end();
         } else {
           const data = Buffer.from(frame.data, 'base64');
-          if (!data.length || data.toString('base64') !== frame.data) throw new Error('Invalid relay data');
+          if (!data.length || data.toString('base64') !== frame.data)
+            throw new Error('Invalid relay data');
           if (!link.socket.write(data)) await once(link.socket, 'drain');
         }
       }

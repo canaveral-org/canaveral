@@ -1,11 +1,11 @@
 //! Giving every block a new place at once.
 
-use gpui_kit::{point, test::TestWindowExt as _, TestAppContext};
+use gpui_kit::{TestAppContext, point, test::TestWindowExt as _};
 
 use super::{
     super::{
         arrange::arrange,
-        geometry::{Place, Rect, GRID},
+        geometry::{GRID, Place, Rect},
         view::CanvasEvent,
     },
     view::{keys, stage},

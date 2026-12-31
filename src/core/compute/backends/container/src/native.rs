@@ -23,12 +23,12 @@ mod wire;
 pub use stop_watchdog::StopWatchdog;
 
 use crate::runtime::{
-    retain_member_exit, without_task, Engine, EngineMember, ExclusionInventory, PrepareImages,
-    Probe, PruneResult, Target, UnusedImages,
+    Engine, EngineMember, ExclusionInventory, PrepareImages, Probe, PruneResult, Target,
+    UnusedImages, retain_member_exit, without_task,
 };
 use crate::{
-    spec, AttachedNetwork, AuthorityFloors, ContainerSpec, Effect, Error, Id, MemberName,
-    PruneFailure, Runtime,
+    AttachedNetwork, AuthorityFloors, ContainerSpec, Effect, Error, Id, MemberName, PruneFailure,
+    Runtime, spec,
 };
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -504,7 +504,7 @@ impl Engine for Native {
                         ErrorKind::ConnectionRefused | ErrorKind::NotFound
                     ) =>
                 {
-                    return Ok(ExclusionInventory::Unreachable)
+                    return Ok(ExclusionInventory::Unreachable);
                 }
                 Ok(Err(err)) => return Err(err.into()),
                 Err(_) => return Err(Error::EngineUnavailable),

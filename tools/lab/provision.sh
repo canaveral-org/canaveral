@@ -15,7 +15,7 @@ fi
 if [[ $profile == phase1 ]]; then
   # Phase 1 uses prebuilt binaries. Leave compilers and SDKs off the small disks.
   packages=(ca-certificates curl jq iproute2 iputils-ping kmod nftables wireguard-tools
-            qemu-system-arm qemu-utils busybox-static cpio e2fsprogs util-linux nodejs adjtimex procps)
+    qemu-system-arm qemu-utils busybox-static cpio e2fsprogs util-linux nodejs adjtimex procps)
 fi
 
 # A systemd-networkd restart, for example by unattended upgrades, can drop
@@ -25,7 +25,9 @@ fi
 # restart still dropped the address and routes. Never reload or restart
 # networking here: the files apply when networkd next starts.
 if [[ $profile == phase1 ]]; then
-  die() { printf 'lab provisioning: %s\n' "$*" >&2; exit 1; }
+  die() {
+    printf 'lab provisioning: %s\n' "$*" >&2; exit 1
+  }
   network="/run/systemd/network/10-netplan-eth0.network"
   active=$(LC_ALL=C networkctl status eth0 --no-pager | sed -n 's/^ *Network File: //p') ||
     die 'cannot inspect the eth0 network file'

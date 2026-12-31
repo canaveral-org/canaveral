@@ -2,7 +2,7 @@ use super::linux::{ctr, require_started};
 use super::native_registry;
 use canaveral_container::registry::{ImageProcessRefusal, RegistryProject};
 use canaveral_container::*;
-use rustix::fs::{chown, Gid, Uid};
+use rustix::fs::{Gid, Uid, chown};
 use serde_json::json;
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
@@ -313,9 +313,11 @@ pub fn recover(
     let task = ctr(root, &["containers", "list", "--quiet"]);
     let id = task.trim();
     assert_eq!(task.lines().count(), 1);
-    assert!(ctr(root, &["tasks", "list", "--quiet"])
-        .lines()
-        .any(|task| task == id));
+    assert!(
+        ctr(root, &["tasks", "list", "--quiet"])
+            .lines()
+            .any(|task| task == id)
+    );
 
     fs::rename(&source, sources.join("original")).unwrap();
     let observation = runtime.observe_current(execution, floors).unwrap();
@@ -379,9 +381,11 @@ pub fn recover(
     assert!(matches!(observation.replica, Lifecycle::Absent { .. }));
     assert!(ctr(root, &["containers", "list", "--quiet"]).is_empty());
     assert!(ctr(root, &["tasks", "list", "--quiet"]).is_empty());
-    assert!(!ctr(root, &["snapshots", "list"])
-        .lines()
-        .any(|row| row.split_ascii_whitespace().next() == Some(id)));
+    assert!(
+        !ctr(root, &["snapshots", "list"])
+            .lines()
+            .any(|row| row.split_ascii_whitespace().next() == Some(id))
+    );
     assert_eq!(
         runtime
             .prune_cached_image(request(6), image, floors)

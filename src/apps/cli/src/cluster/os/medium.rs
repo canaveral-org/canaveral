@@ -5,12 +5,13 @@
 //! shows who may tell that machine what to do.
 
 use super::{
+    Failure, SUDO,
     disks::{self, Disk},
-    hex, private_file, problem, save_private, Failure, SUDO,
+    hex, private_file, problem, save_private,
 };
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -483,9 +484,11 @@ mod tests {
         assert_eq!(medium.len(), original.len());
         assert!(medium[..start] == original[..start] && medium[end..] == original[end..]);
         let text = medium[start..end].split(|&byte| byte == 0).next().unwrap();
-        assert!(medium[start + text.len()..end]
-            .iter()
-            .all(|&byte| byte == 0));
+        assert!(
+            medium[start + text.len()..end]
+                .iter()
+                .all(|&byte| byte == 0)
+        );
         let settings: Value = serde_json::from_slice(text).unwrap();
 
         let file = PathBuf::from(said["keyFile"].as_str().unwrap());

@@ -165,11 +165,13 @@ pub(super) async fn stage_loss_pin(
         LossPinSummary::default()
     );
     for store in stores {
-        assert!(store
-            .recorded_protected_host_loss(affected)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .recorded_protected_host_loss(affected)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
     submit
 }
@@ -308,10 +310,12 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
     let node = hosts[0].1.subject.actor();
     let suspect = make_suspect(&leader, authority, node).await;
     let declare = loss(&suspect);
-    assert!(leader
-        .propose_leader_command(authority, declare.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, declare.clone())
+            .await
+            .is_err()
+    );
     // A lapsed lease refuses that attempt too, and then nothing is anchored.
     // The clocks stand still, so a repeat anchors at the same reading.
     tokio::time::timeout(SETTLE_LIMIT, async {
@@ -429,18 +433,22 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
         stores[b].loss_pin_summary().await.unwrap(),
         LossPinSummary::default()
     );
-    assert!(stores[b]
-        .historical_loss_pins(index)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(!proposal.is_finished());
-    for store in &stores {
-        assert!(store
-            .recorded_protected_host_loss(node)
+    assert!(
+        stores[b]
+            .historical_loss_pins(index)
             .await
             .unwrap()
-            .is_none());
+            .is_empty()
+    );
+    assert!(!proposal.is_finished());
+    for store in &stores {
+        assert!(
+            store
+                .recorded_protected_host_loss(node)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     // Second cut, both hosts reaching only A. A refuses its pinned target

@@ -252,9 +252,11 @@ impl World {
             }
             if let Some(at) = inventory.stop_completed() {
                 assert!(guest.halt.is_some_and(|halt| halt <= at));
-                assert!(inventory
-                    .dispatched_at()
-                    .is_none_or(|dispatch| dispatch <= at));
+                assert!(
+                    inventory
+                        .dispatched_at()
+                        .is_none_or(|dispatch| dispatch <= at)
+                );
             }
             if let Some(at) = inventory.paused_at() {
                 assert!(guest.pauses.contains(&at), "pause belongs to another run");
@@ -1001,12 +1003,14 @@ fn unknown_emergency_result_keeps_the_unproved_named_generation() {
     scenario.apply(Action::EmergencyUnknown);
     assert_eq!(scenario.machine.report().inventory.generation(), a);
     scenario.event(Action::Restart);
-    assert!(scenario
-        .machine
-        .report()
-        .superseded
-        .iter()
-        .any(|entry| entry.generation() == a));
+    assert!(
+        scenario
+            .machine
+            .report()
+            .superseded
+            .iter()
+            .any(|entry| entry.generation() == a)
+    );
 }
 
 #[test]

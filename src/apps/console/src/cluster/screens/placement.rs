@@ -4,12 +4,12 @@
 
 use canaveral_sdk::types::{HostRoleV1, Id, Node, OrganisationListItem, PlacementExplanation};
 use gpui_kit::{
-    prelude::FluentBuilder as _, AnyElement, Context, Entity, IntoElement, ParentElement as _,
-    Render, Subscription, Window,
+    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Subscription, Window,
+    prelude::FluentBuilder as _,
 };
 
 use crate::{
-    api::{live, Live, Session},
+    api::{Live, Session, live},
     kit::{self, ButtonKind, ButtonState, Field, Pick, Symbol},
     model::{
         errors::Wording,

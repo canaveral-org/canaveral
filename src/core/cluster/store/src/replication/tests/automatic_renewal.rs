@@ -535,10 +535,12 @@ async fn a_parked_witness_probe_yields_to_each_callers_deadline() {
     automatic(&group);
     let leader = group.node(0);
     let authority = leader.leader_command_authority().await.unwrap();
-    assert!(leader
-        .automatic_ordinary_renewal_ready(authority)
-        .await
-        .unwrap());
+    assert!(
+        leader
+            .automatic_ordinary_renewal_ready(authority)
+            .await
+            .unwrap()
+    );
     let before = leader.health().await.unwrap().last_applied;
     let second = group.node(1).database.lock_renewal_witness().await;
     let third = group.node(2).database.lock_renewal_witness().await;
@@ -568,12 +570,16 @@ async fn a_parked_witness_probe_yields_to_each_callers_deadline() {
     assert_eq!(client_elapsed, Duration::from_millis(25));
     assert_eq!(probes.joiners(authority), 0);
     drop((second, third));
-    assert!(leader
-        .automatic_ordinary_renewal_ready(authority)
-        .await
-        .unwrap());
+    assert!(
+        leader
+            .automatic_ordinary_renewal_ready(authority)
+            .await
+            .unwrap()
+    );
     assert_eq!(leader.health().await.unwrap().last_applied, before);
-    eprintln!("parked renewal witness: one shared probe, client {client_elapsed:?}, server {server_elapsed:?}, zero applied entries");
+    eprintln!(
+        "parked renewal witness: one shared probe, client {client_elapsed:?}, server {server_elapsed:?}, zero applied entries"
+    );
     group.close().await;
 }
 
@@ -583,10 +589,11 @@ async fn shared_readiness_is_refused_when_the_leader_changes_during_the_probe() 
     automatic(&group);
     let old = group.node(0);
     let authority = old.leader_command_authority().await.unwrap();
-    assert!(old
-        .automatic_ordinary_renewal_ready(authority)
-        .await
-        .unwrap());
+    assert!(
+        old.automatic_ordinary_renewal_ready(authority)
+            .await
+            .unwrap()
+    );
 
     // Both remote mode replies need their local witness lock. Pausing them
     // leaves time for callers to join and a different voter to win an election.
@@ -634,10 +641,12 @@ async fn concurrent_readiness_keeps_the_enabled_majority_with_one_voter_off() {
     automatic(&group);
     let leader = group.node(0);
     let authority = leader.leader_command_authority().await.unwrap();
-    assert!(leader
-        .automatic_ordinary_renewal_ready(authority)
-        .await
-        .unwrap());
+    assert!(
+        leader
+            .automatic_ordinary_renewal_ready(authority)
+            .await
+            .unwrap()
+    );
     group.gates[2].renewal_off.store(true, Ordering::Release);
     group
         .network

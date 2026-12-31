@@ -9,9 +9,9 @@
 use super::{VolumeCall, VolumeDriver, VolumeEffect, VolumeFault};
 use canaveral_domain::{VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeRefusal};
 use canaveral_volume::{
-    snapshot::{SnapshotError, Snapshots, Source, Target},
     ConsumerId, CopyFloor, CopyId, CopySource, CopyTarget, Error, Floors, Identity, Limits,
     LocalVolumes, Outcome, Pass, Refusal, Request, VolumeId, VolumeState,
+    snapshot::{SnapshotError, Snapshots, Source, Target},
 };
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ pub(super) mod content;
 #[cfg(any(target_os = "linux", test))]
 pub mod service;
 #[cfg(target_os = "linux")]
-pub(super) use service::{unpin, MountedAt, ServiceMount, ServiceVolume};
+pub(super) use service::{MountedAt, ServiceMount, ServiceVolume, unpin};
 
 pub struct LocalVolumeDriver {
     root: PathBuf,

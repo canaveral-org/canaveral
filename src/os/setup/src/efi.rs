@@ -26,7 +26,9 @@ fn guid(text: &str) -> Option<[u8; 16]> {
 fn variable(directory: &Path, name: &str) -> io::Result<Vec<u8>> {
     let mut value = fs::read(directory.join(format!("{name}-{GLOBAL}")))?;
     if value.len() < 4 {
-        return Err(io::Error::other(format!("the firmware's {name} is damaged")));
+        return Err(io::Error::other(format!(
+            "the firmware's {name} is damaged"
+        )));
     }
     value.drain(..4);
     Ok(value)
@@ -65,13 +67,25 @@ mod tests {
             let value = [&ATTRIBUTES[..], value].concat();
             fs::write(directory.path().join(format!("{name}-{GLOBAL}")), value).unwrap();
         };
-        let (old, new) = ("00112233-4455-6677-8899-aabbccddeeff", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b");
+        let (old, new) = (
+            "00112233-4455-6677-8899-aabbccddeeff",
+            "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+        );
         write("BootOrder", &[2, 0, 0x1a, 0]);
-        write("Boot0002", &[&[1, 0, 0, 0][..], &guid(old).unwrap(), &[9]].concat());
+        write(
+            "Boot0002",
+            &[&[1, 0, 0, 0][..], &guid(old).unwrap(), &[9]].concat(),
+        );
         assert!(entry(directory.path(), new).is_err());
-        write("Boot001A", &[&[1, 0, 0, 0][..], &guid(new).unwrap(), &[9]].concat());
+        write(
+            "Boot001A",
+            &[&[1, 0, 0, 0][..], &guid(new).unwrap(), &[9]].concat(),
+        );
         assert_eq!(entry(directory.path(), new).unwrap(), 0x1a);
-        assert_eq!(guid(new).unwrap()[..8], [0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11]);
+        assert_eq!(
+            guid(new).unwrap()[..8],
+            [0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11]
+        );
         assert!(entry(directory.path(), "").is_err());
     }
 }

@@ -7,8 +7,8 @@ use std::{
 };
 
 use canaveral_sdk::{
-    types::{Id, PermanentRouteConfigBackend, ServiceResource},
     Error, ErrorCode,
+    types::{Id, PermanentRouteConfigBackend, ServiceResource},
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
@@ -1793,7 +1793,7 @@ impl ProjectCanvas {
             }
             Release::Database(id) => match self.waiting.bindings.drafts.get(&id) {
                 Some(draft) if draft.busy() || self.waiting.bindings.armed(id) => {
-                    return ReleaseState::Waiting
+                    return ReleaseState::Waiting;
                 }
                 Some(draft) => match &draft.state {
                     BindingState::Failed(why) => Some(why.as_str()),
@@ -1818,7 +1818,7 @@ impl ProjectCanvas {
                             .as_ref()
                             .is_some_and(|deploy| deploy.removals.contains_key(&thing)) =>
                 {
-                    return ReleaseState::Waiting
+                    return ReleaseState::Waiting;
                 }
                 Some(draft) => match &draft.state {
                     RemovalState::Failed(why) => Some(why.as_str()),

@@ -3,8 +3,8 @@
 //! rule, forwarding or a firewall rule. It says that something changed, never
 //! what: the check reads everything anew.
 
-use rustix::event::{poll, PollFd, PollFlags, Timespec};
-use rustix::net::{self, netlink, AddressFamily, RecvFlags, SocketFlags, SocketType};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::net::{self, AddressFamily, RecvFlags, SocketFlags, SocketType, netlink};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::time::Duration;

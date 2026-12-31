@@ -1,13 +1,12 @@
 use super::{
-    plugins,
+    Api, Failure, plugins,
     render::{self, Cell, Listing, Tone},
     resources::Page,
-    Api, Failure,
 };
 use crate::local;
 use canaveral_sdk::{
-    types::{DatabaseBinding, DatabaseRunning, DatabaseServer, DatabaseSpec, Plugin},
     Call, CanaveralClient,
+    types::{DatabaseBinding, DatabaseRunning, DatabaseServer, DatabaseSpec, Plugin},
 };
 use clap::{Args, Subcommand};
 use serde_json::Value;
@@ -190,7 +189,7 @@ impl Command {
                         Err(Failure::Api(refusal)) if refusal.status == 404 => {
                             return Err(local(
                                 "this installation is older and does not say what is usual, so give --disk-mib, --memory-mib and --cpu-millicores",
-                            ))
+                            ));
                         }
                         found => found?,
                     };

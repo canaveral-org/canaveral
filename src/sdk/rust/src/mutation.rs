@@ -17,17 +17,17 @@
 //! retry says nothing about the earlier dispatch.
 
 use crate::{
-    backoff::{after, retry_after_delay, retry_delay, wait_until},
-    client::{interpret, Call},
-    transport::Request,
     ApiError, ApiResponse, CanaveralClient, Credentials, Error, ErrorCode, InvalidResponseError,
     TransportError,
+    backoff::{after, retry_after_delay, retry_delay, wait_until},
+    client::{Call, interpret},
+    transport::Request,
 };
 use std::{
     fmt,
     time::{Duration, SystemTime},
 };
-use tokio::time::{sleep, timeout_at, Instant};
+use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 /// The daemon keeps operation receipts for 24 hours. The SDK replays only
@@ -283,7 +283,7 @@ async fn exchange(client: &CanaveralClient, request: &Request) -> Answer {
             match interpret(response) {
                 Ok(response) => return Answer::Success(response),
                 Err(Error::Api(error)) if refused_before_change(&error) => {
-                    return Answer::Refused(error)
+                    return Answer::Refused(error);
                 }
                 Err(error) => {
                     let retry_after = error.retry_after_header().map(str::to_owned);
@@ -490,8 +490,8 @@ fn uncertain(call: &Call, progress: &Progress) -> Error {
 mod tests {
     use super::*;
     use crate::{
-        testing::{FakeApi, FakeResponse},
         CertificateProblem,
+        testing::{FakeApi, FakeResponse},
     };
     use serde_json::json;
 

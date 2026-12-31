@@ -14,9 +14,9 @@ use canaveral_console::{
     screens::{change_dialog::Stage, node::NodeScreen},
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse};
 use common::{
-    click, dialog_open, open, operations, press, retype, settle, spoken, visit, Fixture, NODE_ONE,
+    Fixture, NODE_ONE, click, dialog_open, open, operations, press, retype, settle, spoken, visit,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;
@@ -241,9 +241,8 @@ async fn an_edit_sends_only_what_changed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_machine_form_reveals_its_problem_and_actions_at_large_text(cx: &mut TestAppContext) {
     use gpui_kit::{
-        px, size,
+        AppContext as _, VisualTestContext, px, size,
         test::{TestQueryExt as _, TestWindowExt as _},
-        AppContext as _, VisualTestContext,
     };
 
     let fixture = Fixture::signed_in();
@@ -289,7 +288,7 @@ async fn a_machine_form_reveals_its_problem_and_actions_at_large_text(cx: &mut T
 
 #[gpui_kit::test]
 async fn a_refusal_of_a_machine_leaves_the_focus_in_its_field(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, AppContext as _, VisualTestContext};
+    use gpui_kit::{AppContext as _, VisualTestContext, px, size};
 
     let fixture = Fixture::signed_in();
     let (window, shell) = on_node_one(cx, &fixture).await;

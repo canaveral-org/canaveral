@@ -42,10 +42,14 @@ elif [[ ${1:-} == maintenance ]]; then
       test_options=(--nocapture --ignored)
       runtime_limit=420s
       ;;
-    *) printf 'lab maintenance-probe: unknown case\n' >&2; exit 1 ;;
+    *)
+      printf 'lab maintenance-probe: unknown case\n' >&2; exit 1
+      ;;
   esac
 fi
-die() { printf 'lab %s-probe: %s\n' "$mode" "$1" >&2; exit 1; }
+die() {
+  printf 'lab %s-probe: %s\n' "$mode" "$1" >&2; exit 1
+}
 
 [[ $# == 8 && $1 =~ ^[0-9a-f]{32}$ && $6 =~ ^CANAVERAL_PHASE1_BOOT_[0-9a-f]{64}$ ]] ||
   die 'bad run identifier or marker'
@@ -53,9 +57,9 @@ for pin in "$2" "$3" "$4" "$5"; do
   [[ $pin =~ ^[0-9a-f]{64}$ ]] || die 'invalid digest'
 done
 [[ $7 =~ ^[1-9][0-9]{0,8}$ && $8 =~ ^[1-9][0-9]{0,8}$ ]] || die 'invalid media length'
-(( $7 <= 134217728 && $8 <= 17825792 )) || die 'invalid media length'
+(($7 <= 134217728 && $8 <= 17825792)) || die 'invalid media length'
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $(id -u) != 0 &&
-   $(stat -c %u:%a /etc/canaveral-lab-guest) == 0:600 ]] || die 'requires a provisioned ARM64 guest and non-root worker'
+  $(stat -c %u:%a /etc/canaveral-lab-guest) == 0:600 ]] || die 'requires a provisioned ARM64 guest and non-root worker'
 
 runtime=$PWD/runtimes/$2
 for path in "$PWD/runtimes" "$runtime"; do
@@ -102,15 +106,15 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 receive() {
-  dd bs=64K iflag=fullblock,count_bytes count="$2" status=none > "$media/$1"
+  dd bs=64K iflag=fullblock,count_bytes count="$2" status=none >"$media/$1"
   [[ $(stat -c %s "$media/$1") == "$2" ]] || die "truncated $1"
   verify "$media/$1" "$3"
 }
 receive Image "$7" "$3"
 receive initrd "$8" "$4"
-dd bs=1 count=1 status=none > "$media/trailing"
+dd bs=1 count=1 status=none >"$media/trailing"
 [[ ! -s $media/trailing ]] || die 'unexpected bytes after initrd'
-head -c 1048576 /dev/zero > "$media/base.raw"
+head -c 1048576 /dev/zero >"$media/base.raw"
 verify "$media/base.raw" "$5"
 chmod 0400 "$media/"{base.raw,Image,initrd}
 
@@ -139,7 +143,7 @@ run_probe() {
     "$runtime/$executable" "${test_options[@]}" --exact "$test_name" --test-threads=1 --color never
 }
 pending=true
-if ! run_probe "$@" </dev/null > "$media/report" 2> "$media/diagnostics"; then
+if ! run_probe "$@" </dev/null >"$media/report" 2>"$media/diagnostics"; then
   tail -30 "$media/diagnostics" >&2
   tail -30 "$media/report" >&2
   die 'KVM lifecycle failed'
@@ -151,9 +155,9 @@ passes=$(grep -Ec '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$media/re
 extra='{}'
 if [[ $mode == renewal ]]; then
   if [[ $passes != 2 || $(grep -c '^test result:' "$media/report") != 2 ]] ||
-     ! grep -Fxq "test $test_name ... " "$media/report" ||
-     ! grep -Fxq "test $test_name ... ok" "$media/report" ||
-     ! grep -Fxq 'ok' "$media/report"; then
+    ! grep -Fxq "test $test_name ... " "$media/report" ||
+    ! grep -Fxq "test $test_name ... ok" "$media/report" ||
+    ! grep -Fxq 'ok' "$media/report"; then
     die 'expected passing supervisor child and parent tests'
   fi
   # Only forward the four observations from the pinned test. The Mac
@@ -168,7 +172,7 @@ elif [[ $mode == maintenance && $case_name == session ]]; then
   # One live session in this process. A printed observation alone cannot
   # establish that the worker stopped and the private slot was cleaned up.
   if [[ $passes != 1 || $(grep -c '^test result:' "$media/report") != 1 ]] ||
-     ! grep -Fxq -- "test $test_name ... ok" "$media/report"; then
+    ! grep -Fxq -- "test $test_name ... ok" "$media/report"; then
     die 'expected one passing live session test'
   fi
   extra=$(jq -ce --rawfile diagnostics "$media/diagnostics" --rawfile report "$media/report" '
@@ -189,8 +193,8 @@ elif [[ $mode == maintenance ]]; then
   starts=$(grep -Fo -- "$start" "$media/report" | wc -l || true)
   finished=$(grep -Fo -- "${start}ok" "$media/report" | wc -l || true)
   if [[ $passes != 2 || $(grep -c '^test result:' "$media/report") != 2 ||
-        $((starts)) != 3 || $((finished)) != 1 || $(grep -cx 'ok' "$media/report") != 1 ]] ||
-     ! grep -Fxq -- "$start" "$media/report"; then
+    $((starts)) != 3 || $((finished)) != 1 || $(grep -cx 'ok' "$media/report") != 1 ]] ||
+    ! grep -Fxq -- "$start" "$media/report"; then
     die 'expected passing supervisor child and Control tests'
   fi
   # Forward the four observations and the libtest lines. The Mac matches

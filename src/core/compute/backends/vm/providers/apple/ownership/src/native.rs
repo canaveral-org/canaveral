@@ -4,7 +4,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 use std::{
     env,
-    ffi::{c_char, CStr, CString, OsStr},
+    ffi::{CStr, CString, OsStr, c_char},
     fs::{File, OpenOptions},
     io::{self, Read},
     os::{

@@ -1,9 +1,9 @@
 //! A service port on this computer: what a local program sees of it.
 
 use canaveral_sdk::{
-    testing::{FakeApi, FakeNetworkStream, FakeResponse},
     Credentials, Error, ErrorCode, LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress,
     TargetPortAddress, Uuid,
+    testing::{FakeApi, FakeNetworkStream, FakeResponse},
 };
 use serde_json::json;
 use std::{io::ErrorKind, sync::Arc, time::Duration};

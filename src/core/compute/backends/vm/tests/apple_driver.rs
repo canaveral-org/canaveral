@@ -1,19 +1,19 @@
 #![cfg(feature = "testing")]
 
 use canaveral_vm::{
-    apple::{self, AppleDriver, Backend, Channel, Recovery},
-    apple_protocol::{self, Frame, Reply, Request},
-    testing::{driver_conformance, verify_supervisor, Fixture, LaunchCut, RecoveryCut, StopCut},
     Architecture, Boot, BootDisk, ContinuousInstant, Driver, DriverError, ErrorCode,
     InstanceHandle, Limits, Network, Observation, Probe, ReservedRun, Result, RunRef, StopOutcome,
     SupervisorToken, VmSpec, VmState,
+    apple::{self, AppleDriver, Backend, Channel, Recovery},
+    apple_protocol::{self, Frame, Reply, Request},
+    testing::{Fixture, LaunchCut, RecoveryCut, StopCut, driver_conformance, verify_supervisor},
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::Path,
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 use uuid::Uuid;
@@ -1525,7 +1525,7 @@ fn macos_stop_waits_for_a_late_generation_proof() {
 
 #[test]
 fn macos_recovers_the_gap_between_owner_and_run_writes() {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     for (owner_first, first_launch) in [(true, true), (true, false), (false, true), (false, false)]
     {

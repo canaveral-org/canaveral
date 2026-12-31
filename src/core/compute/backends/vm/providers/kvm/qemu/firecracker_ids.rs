@@ -1,10 +1,10 @@
 use super::{
-    disk, owned_dir, read_optional, BootInstant, QemuDriver, Record, FIRECRACKER_REAP,
-    FIRECRACKER_STAGE, LOCK_TIMEOUT,
+    BootInstant, FIRECRACKER_REAP, FIRECRACKER_STAGE, LOCK_TIMEOUT, QemuDriver, Record, disk,
+    owned_dir, read_optional,
 };
 use crate::{
-    authorize_supervisor, firecracker::Runtime, qemu_owner::OwnedDirectory, DriverError, ErrorCode,
-    InstanceHandle, Result, SupervisorToken,
+    DriverError, ErrorCode, InstanceHandle, Result, SupervisorToken, authorize_supervisor,
+    firecracker::Runtime, qemu_owner::OwnedDirectory,
 };
 use serde::{Deserialize, Serialize};
 use std::{

@@ -11,9 +11,9 @@
 
 use super::*;
 use crate::{
+    INITIAL_EPOCH, MeshFences, MeshRevision, MeshRevocation,
     apply::compose::{RejoinCertificate, RejoinCleanup, RejoinRequest},
     persistence::{installation_epoch, mesh_fences},
-    MeshFences, MeshRevision, MeshRevocation, INITIAL_EPOCH,
 };
 
 /// What `Join` decided.

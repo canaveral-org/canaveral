@@ -9,26 +9,26 @@ mod frame;
 
 use canaveral_sdk::types::Id;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
-    Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    Action as _, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
-    api::{self, displayed, followers::Scope, Live, Session},
-    kit::{self, app_menu::AppMenus, bars, Icon, Place, Symbol},
+    api::{self, Live, Session, displayed, followers::Scope},
+    kit::{self, Icon, Place, Symbol, app_menu::AppMenus, bars},
     model::{
         apps::{self, ProjectApps},
         history::History,
         live::LiveState,
         look::Tone,
-        route::{Area, Audience, Route, AREAS},
+        route::{AREAS, Area, Audience, Route},
         session::Session as State,
         text,
     },
     screens::{
-        account::AccountScreen, connection::ConnectionScreen, scope::ProjectChoice, Screens,
+        Screens, account::AccountScreen, connection::ConnectionScreen, scope::ProjectChoice,
     },
 };
 
@@ -684,11 +684,7 @@ impl Shell {
         // The current screen keeps its tab, so it is clear where one is.
         let offered = |route: &Route| *route == current || route.is_offered(self.audience);
         let shown: Vec<_> = routes.iter().copied().filter(offered).collect();
-        if shown.len() > 1 {
-            shown
-        } else {
-            Vec::new()
-        }
+        if shown.len() > 1 { shown } else { Vec::new() }
     }
 
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {

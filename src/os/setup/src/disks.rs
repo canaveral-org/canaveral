@@ -109,7 +109,11 @@ impl System {
 
     /// Waits until udev has described what was plugged in a moment ago.
     fn settle(&self) -> io::Result<()> {
-        if self.root == Path::new("/") && !Command::new("udevadm").args(["settle", "--timeout=10"]).status()?.success()
+        if self.root == Path::new("/")
+            && !Command::new("udevadm")
+                .args(["settle", "--timeout=10"])
+                .status()?
+                .success()
         {
             return Err(io::Error::other("its devices keep changing"));
         }
@@ -127,7 +131,11 @@ impl System {
         let open = File::open(self.path(&format!("dev/{}", disk.name)))?;
         self.settle()?;
         let same = !disk.sequence.is_empty() && self.disks()?.contains(disk);
-        Ok(same.then_some(Held { system: self, disk, _open: open }))
+        Ok(same.then_some(Held {
+            system: self,
+            disk,
+            _open: open,
+        }))
     }
 
     /// What udev found out about a block device.
@@ -156,9 +164,18 @@ impl System {
                 self.below(&text(device.join("slaves").join(part).join("dev")), found);
             }
         } else if device.join("partition").exists() {
-            found.extend(device.parent().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()));
+            found.extend(
+                device
+                    .parent()
+                    .and_then(Path::file_name)
+                    .map(|name| name.to_string_lossy().into_owned()),
+            );
         } else {
-            found.extend(device.file_name().map(|name| name.to_string_lossy().into_owned()));
+            found.extend(
+                device
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned()),
+            );
         }
     }
 
@@ -172,8 +189,15 @@ impl System {
             }
         }
         for line in fs::read_to_string(self.path("proc/swaps"))?.lines().skip(1) {
-            if let Some(name) = line.split_whitespace().next().and_then(|path| path.strip_prefix("/dev/")) {
-                self.below(&text(self.path(&format!("sys/class/block/{name}/dev"))), &mut found);
+            if let Some(name) = line
+                .split_whitespace()
+                .next()
+                .and_then(|path| path.strip_prefix("/dev/"))
+            {
+                self.below(
+                    &text(self.path(&format!("sys/class/block/{name}/dev"))),
+                    &mut found,
+                );
             }
         }
         Ok(found)
@@ -184,12 +208,16 @@ impl System {
         let mut found = BTreeSet::new();
         for line in fs::read_to_string(self.path("proc/self/mountinfo"))?.lines() {
             let mut fields = line.split(' ').skip(2);
-            if let (Some(number), Some(_), Some("/")) = (fields.next(), fields.next(), fields.next()) {
+            if let (Some(number), Some(_), Some("/")) =
+                (fields.next(), fields.next(), fields.next())
+            {
                 self.below(number, &mut found);
             }
         }
         if found.is_empty() {
-            return Err(io::Error::other("cannot tell which disk is the install medium"));
+            return Err(io::Error::other(
+                "cannot tell which disk is the install medium",
+            ));
         }
         Ok(found)
     }
@@ -224,7 +252,10 @@ impl System {
             });
             let (contents, unreadable) = match self.contents(&name, bytes, &about) {
                 Ok(contents) => (contents, None),
-                Err(error) => (Contents::default(), Some(format!("it cannot be read: {error}"))),
+                Err(error) => (
+                    Contents::default(),
+                    Some(format!("it cannot be read: {error}")),
+                ),
             };
             let state = self.state(&name);
             let refused = if medium.contains(&name) {
@@ -257,7 +288,9 @@ impl System {
         for index in 0..disks.len() {
             let id = disks[index].id.clone();
             if !id.is_empty() && disks.iter().filter(|disk| disk.id == id).count() > 1 {
-                disks[index].refused.get_or_insert("another disk has the same serial number".to_owned());
+                disks[index]
+                    .refused
+                    .get_or_insert("another disk has the same serial number".to_owned());
             }
         }
         Ok(disks)
@@ -282,17 +315,26 @@ impl System {
                         "ext4" => false,
                         _ => return None,
                     };
-                    state = Some(State { partition: part, encrypted });
+                    state = Some(State {
+                        partition: part,
+                        encrypted,
+                    });
                 }
                 "esp" | "_empty" => {}
-                name if name.starts_with("canaveral_") || name.starts_with("canaveral-verity_") => {}
+                name if name.starts_with("canaveral_") || name.starts_with("canaveral-verity_") => {
+                }
                 _ => return None,
             }
         }
         state
     }
 
-    fn contents(&self, name: &str, bytes: u64, about: &BTreeMap<String, String>) -> io::Result<Contents> {
+    fn contents(
+        &self,
+        name: &str,
+        bytes: u64,
+        about: &BTreeMap<String, String>,
+    ) -> io::Result<Contents> {
         let mut disk = File::open(self.path(&format!("dev/{name}")))?;
         let edge = EDGE.min(bytes);
         let mut edges = vec![0; 2 * edge as usize];
@@ -316,7 +358,14 @@ impl System {
                     name => name,
                 };
                 let bytes = text(part.join("size")).parse::<u64>().unwrap_or(0) * 512;
-                Some((number, Partition { name, bytes, filesystem: property("ID_FS_TYPE") }))
+                Some((
+                    number,
+                    Partition {
+                        name,
+                        bytes,
+                        filesystem: property("ID_FS_TYPE"),
+                    },
+                ))
             })
             .collect();
         partitions.sort_by_key(|(number, _)| *number);
@@ -325,7 +374,10 @@ impl System {
             blank: empty && partitions.is_empty() && filesystem.is_empty(),
             digest: keys::digest(&edges),
             filesystem,
-            partitions: partitions.into_iter().map(|(_, partition)| partition).collect(),
+            partitions: partitions
+                .into_iter()
+                .map(|(_, partition)| partition)
+                .collect(),
         })
     }
 }
@@ -337,7 +389,12 @@ fn is_zero(bytes: &[u8]) -> bool {
 /// Somebody can have erased only the partition table of a full disk.
 fn is_empty_inside(disk: &mut File, bytes: u64) -> io::Result<bool> {
     let whole = (0, START.min(bytes));
-    let pieces = (1..=PIECES).map(|index| (bytes / (PIECES + 1) * index, PIECE.min(bytes / (PIECES + 1))));
+    let pieces = (1..=PIECES).map(|index| {
+        (
+            bytes / (PIECES + 1) * index,
+            PIECE.min(bytes / (PIECES + 1)),
+        )
+    });
     for (start, length) in std::iter::once(whole).chain(pieces) {
         let mut piece = vec![0; length as usize];
         disk.seek(SeekFrom::Start(start))?;
@@ -373,9 +430,17 @@ fn printable(value: &str) -> String {
             .flatten()
             .and_then(|digits| u8::from_str_radix(digits, 16).ok());
         bytes.push(escaped.unwrap_or(byte));
-        rest = if escaped.is_some() { &after[3..] } else { after };
+        rest = if escaped.is_some() {
+            &after[3..]
+        } else {
+            after
+        };
     }
-    String::from_utf8_lossy(&bytes).trim().chars().filter(|c| !c.is_control()).collect()
+    String::from_utf8_lossy(&bytes)
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
 }
 
 /// The name of the driver that runs a device.

@@ -13,8 +13,8 @@ mod socket_owner;
 use std::{io::Write, process::ExitCode};
 #[cfg(unix)]
 mod unix {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    use serde_json::{json, Value};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde_json::{Value, json};
     use std::collections::{BTreeSet, HashMap};
     use std::ffi::{CStr, CString};
     use std::fs::{File, Metadata};

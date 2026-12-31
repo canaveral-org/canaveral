@@ -653,11 +653,13 @@ async fn api_conformance(host: bool) {
     h.change_socket().await;
     timeout(WAIT, server.stop()).await.unwrap();
     for _ in 0..3 {
-        assert!(timeout(WAIT, exits.recv())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            timeout(WAIT, exits.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
     }
 }
 
@@ -910,11 +912,13 @@ async fn interrupted_transfer_and_terminal_resume_and_restart() {
     }
     let reconnect: cap::TerminalOutput =
         h.invoke(TerminalReconnect, Some(5), &cursor).await.unwrap();
-    assert!(reconnect
-        .output
-        .data
-        .as_slice()
-        .starts_with(proof.as_slice()));
+    assert!(
+        reconnect
+            .output
+            .data
+            .as_slice()
+            .starts_with(proof.as_slice())
+    );
     assert_eq!(
         h.invoke(TerminalReconnect, Some(5), &cursor).await,
         Ok(reconnect)
@@ -977,11 +981,13 @@ async fn interrupted_transfer_and_terminal_resume_and_restart() {
 
     let old_channel = h.ad.channel;
     timeout(WAIT, server.stop()).await.unwrap();
-    assert!(timeout(WAIT, exits.recv())
-        .await
-        .unwrap()
-        .unwrap()
-        .success());
+    assert!(
+        timeout(WAIT, exits.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
     let restarted = start(f.s.clone(), f.node, connector, ChangeSignal::default()).await;
     let ad = target(&restarted, &path, &key).await;
     assert_ne!(ad.channel, old_channel);
@@ -1007,11 +1013,13 @@ async fn interrupted_transfer_and_terminal_resume_and_restart() {
         .await
         .code(ErrorCode::CapabilityChannelLost);
     timeout(WAIT, restarted.stop()).await.unwrap();
-    assert!(timeout(WAIT, exits.recv())
-        .await
-        .unwrap()
-        .unwrap()
-        .success());
+    assert!(
+        timeout(WAIT, exits.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
 }
 
 struct FixturePeer {
@@ -2270,11 +2278,13 @@ async fn network_websockets_route_duplex_and_isolate_tickets() {
     drop(reverse);
     timeout(WAIT, server.stop()).await.unwrap();
     for _ in 0..2 {
-        assert!(timeout(WAIT, exits.recv())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            timeout(WAIT, exits.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
     }
 }
 
@@ -2317,11 +2327,13 @@ async fn network_shutdown_closes_socket_and_guest_connections() {
         timeout(WAIT, peer.read(&mut byte)).await.unwrap().unwrap(),
         0
     );
-    assert!(timeout(WAIT, exits.recv())
-        .await
-        .unwrap()
-        .unwrap()
-        .success());
+    assert!(
+        timeout(WAIT, exits.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
     timeout(WAIT, shutdown).await.unwrap().unwrap();
 }
 
@@ -2522,11 +2534,13 @@ async fn network_channel_loss_is_explicit_and_closes_the_socket() {
     .await;
     network_problem(&mut stale, ErrorCode::CapabilityChannelLost, 4412).await;
     timeout(WAIT, server.stop()).await.unwrap();
-    assert!(timeout(WAIT, exits.recv())
-        .await
-        .unwrap()
-        .unwrap()
-        .success());
+    assert!(
+        timeout(WAIT, exits.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
 }
 
 fn claim_key(reply: &Reply) -> Auth {

@@ -38,7 +38,7 @@ mod range;
 mod resolver;
 
 pub use resolver::{
-    resolve, DnsAction, DnsQuestion, ProjectAnswer, ProjectName, LEGACY_PROJECT_ZONE, PROJECT_ZONE,
+    DnsAction, DnsQuestion, LEGACY_PROJECT_ZONE, PROJECT_ZONE, ProjectAnswer, ProjectName, resolve,
 };
 
 use serde::{Deserialize, Serialize};
@@ -452,7 +452,7 @@ pub trait Engine {
     /// Confirm the generation has no ports, routes, rules or reuse-sensitive state.
     fn gone(&mut self, root: Uuid, inventories: &[Inventory]) -> Result<bool, Error>;
     fn check_range(&self, root: Uuid, range: Range, inventories: &[Inventory])
-        -> Result<(), Error>;
+    -> Result<(), Error>;
     fn check_routed_range(
         &self,
         _root: Uuid,
@@ -732,7 +732,7 @@ impl<E: Engine> ProjectNetworks<E> {
                 Some(self.engine.target_identity(target)?)
             }
             (Command::Attach(_) | Command::AttachRouted(..), None) | (_, Some(_)) => {
-                return Ok(Outcome::Refused(Refusal::InvalidTarget))
+                return Ok(Outcome::Refused(Refusal::InvalidTarget));
             }
             _ => None,
         };
@@ -2105,7 +2105,7 @@ impl<E: Engine> ProjectNetworks<E> {
         match command {
             Command::Ensure(network) => return self.plan_ensure(*network, None, false),
             Command::EnsureRouted(network, subnet) => {
-                return self.plan_ensure(*network, Some(*subnet), false)
+                return self.plan_ensure(*network, Some(*subnet), false);
             }
             Command::EnsureAssigned {
                 network,

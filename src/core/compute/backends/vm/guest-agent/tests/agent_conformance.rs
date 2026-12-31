@@ -760,11 +760,13 @@ async fn file_symlink_race_and_path_types() {
             Err(Error::InvalidPath)
         );
     }
-    assert!(std::process::Command::new("mkfifo")
-        .arg(root.path().join("socket"))
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(root.path().join("socket"))
+            .status()
+            .unwrap()
+            .success()
+    );
     conformance::other_files(&mut client, ["escape", "hard", "socket"]).await;
     // The local macOS filesystem can reject invalid UTF-8 before readdir.
     let skipped = {
@@ -1276,7 +1278,7 @@ impl BrokerHarness {
     }
 
     async fn offer(&mut self) -> tokio::net::UnixStream {
-        use rustix::net::{sendmsg, SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
         use std::io::IoSlice;
         use std::mem::MaybeUninit;
         use std::os::fd::AsFd;
@@ -1326,11 +1328,13 @@ impl BrokerHarness {
     async fn stop(mut self) {
         drop(self.client.take());
         drop(self.control);
-        assert!(tokio::time::timeout(OBSERVE, self.child.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            tokio::time::timeout(OBSERVE, self.child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
     }
 }
 
@@ -2188,7 +2192,7 @@ fn shipped_binary_has_no_workspace_opt_out() {
 /// open file description, until a write of even one byte would block. The
 /// description's mode is left as it was. Returns the number of bytes.
 fn fill_pipe(filler: &std::io::PipeWriter) -> usize {
-    use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     use std::io::Write;
     let flags = fcntl_getfl(filler).unwrap();
     fcntl_setfl(filler, flags | OFlags::NONBLOCK).unwrap();

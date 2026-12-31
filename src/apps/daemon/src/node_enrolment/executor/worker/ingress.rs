@@ -1,9 +1,9 @@
 use super::*;
 use canaverald::ingress::{
-    bind_public, same_backend, BoundAddress, BoundPort, Connector, GateWindow, Horizon, Platform,
-    PreparedPorts, MAX_SNAPSHOT_AGE,
+    BoundAddress, BoundPort, Connector, GateWindow, Horizon, MAX_SNAPSHOT_AGE, Platform,
+    PreparedPorts, bind_public, same_backend,
 };
-use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
+use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{SocketAddr, SocketAddrV4, TcpStream};

@@ -228,11 +228,7 @@ pub fn open(route: &RouteResource) -> String {
 
 pub fn detail_title(route: &RouteResource) -> String {
     let (name, detail) = address(route);
-    if is_https(route) {
-        name
-    } else {
-        detail
-    }
+    if is_https(route) { name } else { detail }
 }
 
 pub fn technical(route: &RouteResource, services: &Names) -> Vec<(&'static str, String)> {
@@ -310,11 +306,7 @@ fn certificate(state: &HostnameCertificateStatusState) -> String {
 
 fn nodes(nodes: &[Id]) -> String {
     let list = specs::id_list(nodes.iter().copied());
-    if list.is_empty() {
-        NONE.into()
-    } else {
-        list
-    }
+    if list.is_empty() { NONE.into() } else { list }
 }
 
 /// The most recent check, if it has been run.
@@ -334,7 +326,7 @@ pub fn hostname_notice(status: &HostnameStatus, works: bool) -> Vec<String> {
     let certificate = &status.certificate.state;
     let summary = match (&status.state, certificate) {
         (HostnameState::Active, Ready) if works => {
-            return vec!["The certificate renews itself.".into()]
+            return vec!["The certificate renews itself.".into()];
         }
         (HostnameState::Active, Ready) => return Vec::new(),
         (_, NotRequested) => None,

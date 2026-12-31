@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::types::{json_schema, pascal, ref_name, snake};
-use crate::{constant, error, resolve, GenError, Operation, HEADER};
+use crate::{GenError, HEADER, Operation, constant, error, resolve};
 
 /// The shared pagination parameters, by their references to
 /// `components/parameters`.

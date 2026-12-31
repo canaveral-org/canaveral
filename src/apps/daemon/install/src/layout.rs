@@ -1,4 +1,4 @@
-use crate::{deployment::Runtime, Deployment, Error, Result};
+use crate::{Deployment, Error, Result, deployment::Runtime};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Platform {
@@ -337,7 +337,7 @@ impl Layout {
                     ""
                 };
                 format!(
-                "[Unit]\nDescription=Canaveral Core\n{network}\n{tmpfiles}\n\
+                    "[Unit]\nDescription=Canaveral Core\n{network}\n{tmpfiles}\n\
                  [Service]\nType=exec\nUser={}\n{environment}ExecStart={}\nRestart=on-failure\nRestartSec=2s\n\
                  UMask=0077\nStateDirectory=canaveral-core\nStateDirectoryMode=0700\n\
                  RuntimeDirectory=canaveral-core\nRuntimeDirectoryMode=0700\nReadWritePaths=-/run/canaveral-tunnel/origin\n\
@@ -347,8 +347,8 @@ impl Layout {
                  RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n\
                  CapabilityBoundingSet=\nAmbientCapabilities=\n\n\
                  [Install]\nWantedBy=multi-user.target\n",
-                self.account,
-                self.serve_args(default_network).join(" "),
+                    self.account,
+                    self.serve_args(default_network).join(" "),
                 )
             }
             Platform::MacOs => {

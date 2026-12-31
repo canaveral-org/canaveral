@@ -3,15 +3,15 @@ use canaveral_domain::network::MAX_HOST_PROJECT_NETWORKS;
 #[cfg(any(target_os = "linux", test))]
 use canaveral_supervisor::renewal::ConfigurationInput;
 use canaveral_supervisor::{
-    renewal::{Heartbeat, Message, VerifiedEnvelope, HEARTBEAT_INTERVAL},
     BootClock, Outcome as SupervisorOutcome,
+    renewal::{HEARTBEAT_INTERVAL, Heartbeat, Message, VerifiedEnvelope},
 };
-#[cfg(test)]
-use canaverald::control_renewal::roster_from_verified_checkpoint;
 #[cfg(any(target_os = "linux", test))]
 use canaverald::control_renewal::HostRenewalTrust;
+#[cfg(test)]
+use canaverald::control_renewal::roster_from_verified_checkpoint;
 use canaverald::control_renewal::{
-    renewal_roster_from_verified_checkpoint, AuthorityEpoch, HostHeartbeats, RosterHandoff,
+    AuthorityEpoch, HostHeartbeats, RosterHandoff, renewal_roster_from_verified_checkpoint,
 };
 use clap::Args;
 use rustls::pki_types::ServerName;
@@ -22,10 +22,8 @@ const CONTROL_ENDPOINT_UNREACHABLE: &str =
     "control_endpoint_unreachable: no control endpoint reachable";
 const CONTROL_TLS_INCOMPLETE: &str =
     "control_tls_incomplete: could not complete TLS with a control endpoint";
-const CONTROL_AUTHENTICATION_FAILED: &str =
-    "control_authentication_failed: could not authenticate a control node with the configured trust bundle";
-const CONTROL_CERTIFICATE_TIME: &str =
-    "control_authentication_failed: node TLS certificate is outside its validity interval; check clock synchronisation";
+const CONTROL_AUTHENTICATION_FAILED: &str = "control_authentication_failed: could not authenticate a control node with the configured trust bundle";
+const CONTROL_CERTIFICATE_TIME: &str = "control_authentication_failed: node TLS certificate is outside its validity interval; check clock synchronisation";
 
 pub(super) fn control_contact_condition(error: &Failure) -> Option<&'static str> {
     match error {
@@ -926,7 +924,7 @@ pub(super) async fn first_voter<'a, V, T, F>(
 where
     F: std::future::Future<Output = Result<T, Failure>>,
 {
-    use futures_util::{stream::FuturesUnordered, StreamExt};
+    use futures_util::{StreamExt, stream::FuturesUnordered};
 
     let mut waiting = voters.iter();
     let mut asked = FuturesUnordered::new();
@@ -2281,7 +2279,7 @@ fn pinned_voter(
     authorities: &[PublicControlCa],
     checkpoint: Option<&Checkpoint>,
 ) -> Result<NodeActor, Failure> {
-    use rustls::client::{danger::ServerCertVerifier, WebPkiServerVerifier};
+    use rustls::client::{WebPkiServerVerifier, danger::ServerCertVerifier};
     use x509_parser::{extensions::GeneralName, parse_x509_certificate};
 
     let (leaf, intermediates) = stream
@@ -2554,7 +2552,7 @@ pub(super) async fn serve_output(
     read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
     expire: impl Fn(Vec<canaverald::container_output::Slot>),
 ) -> Result<OutputPolled, Failure> {
-    use canaverald::container_output::{Tail, FRAME_BYTES};
+    use canaverald::container_output::{FRAME_BYTES, Tail};
     let request = if session {
         Request::OutputPollV2 {
             retained: retained.clone(),
@@ -3602,7 +3600,7 @@ mod tests {
     /// legacy placement server check refuses before anything is sent.
     #[test]
     fn protected_vm_reports_verify_a_roster_voter_in_every_build() {
-        use crate::node_enrolment::supervisor::sessions::{tests::fixture, State};
+        use crate::node_enrolment::supervisor::sessions::{State, tests::fixture};
 
         let exact = fixture(1, Uuid::new_v4(), State::Running).exact;
         let work = exact.key.work;
@@ -4143,7 +4141,7 @@ mod tests {
 
     #[tokio::test]
     async fn heartbeat_worker_retries_at_five_seconds_with_the_original_request() {
-        use super::super::control::renewal_tests::{heartbeat_tls, HeartbeatTls};
+        use super::super::control::renewal_tests::{HeartbeatTls, heartbeat_tls};
         use canaveral_supervisor::renewal::{LogId, RenewalGrant};
         let HeartbeatTls {
             listener,
@@ -4300,7 +4298,7 @@ mod tests {
 
     #[tokio::test]
     async fn endpoint_reply_for_another_recipient_is_rejected() {
-        use super::super::control::renewal_tests::{heartbeat_tls, HeartbeatTls};
+        use super::super::control::renewal_tests::{HeartbeatTls, heartbeat_tls};
         let HeartbeatTls {
             listener,
             acceptor,
@@ -4573,9 +4571,11 @@ mod tests {
             endpoints: vec![endpoint],
             checkpoint: Some(checkpoint),
         };
-        assert!(!state
-            .update_trust(proposal(checkpoint.clone()), None)
-            .unwrap());
+        assert!(
+            !state
+                .update_trust(proposal(checkpoint.clone()), None)
+                .unwrap()
+        );
         assert_eq!(state.endpoints, vec![endpoint]);
         assert!(state.checkpoint.is_none());
         checkpoint.endpoints.insert(voter, vec![endpoint]);

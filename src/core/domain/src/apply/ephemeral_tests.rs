@@ -2064,18 +2064,24 @@ fn ephemeral_preemption_is_scoped_minimal_and_cancellable() {
             expected
         );
     }
-    assert!(!environment::Holds
-        .allows(&tx, HOST.node_id, 10, id(99), &placement_request())
-        .unwrap());
+    assert!(
+        !environment::Holds
+            .allows(&tx, HOST.node_id, 10, id(99), &placement_request())
+            .unwrap()
+    );
     let mut overdue = tx.clone();
     maintain_environment(&mut overdue, 79, true).unwrap();
-    assert!(!environment::Holds
-        .allows(&overdue, HOST.node_id, 79, id(99), &placement_request())
-        .unwrap());
+    assert!(
+        !environment::Holds
+            .allows(&overdue, HOST.node_id, 79, id(99), &placement_request())
+            .unwrap()
+    );
     maintain_environment(&mut overdue, 80, true).unwrap();
-    assert!(environment::Holds
-        .allows(&overdue, HOST.node_id, 80, id(99), &placement_request())
-        .unwrap());
+    assert!(
+        environment::Holds
+            .allows(&overdue, HOST.node_id, 80, id(99), &placement_request())
+            .unwrap()
+    );
 
     state(
         send(
@@ -2091,9 +2097,11 @@ fn ephemeral_preemption_is_scoped_minimal_and_cancellable() {
         ),
         EphemeralState::Cancelled,
     );
-    assert!(environment::Holds
-        .allows(&tx, HOST.node_id, 11, id(99), &placement_request())
-        .unwrap());
+    assert!(
+        environment::Holds
+            .allows(&tx, HOST.node_id, 11, id(99), &placement_request())
+            .unwrap()
+    );
     assert!(matches!(read_ephemeral(&tx, owner, PROJECT, id(3)),
         Ok(View::Resource(Resource::Ephemeral(value))) if value.state == EphemeralState::Admitted));
 }
@@ -4000,10 +4008,11 @@ fn ephemeral_expired_hold_sweep_keeps_a_replacement_index() {
     assert_eq!(holds(&tx), 33);
     tick(&mut tx, 79, 1, 79);
     assert_eq!(holds(&tx), 1);
-    assert!(tx
-        .get(&RecordKey::EphemeralHold(first.node.node_id))
-        .unwrap()
-        .is_some());
+    assert!(
+        tx.get(&RecordKey::EphemeralHold(first.node.node_id))
+            .unwrap()
+            .is_some()
+    );
 
     // Before the next tick the request takes a replacement hold on the
     // other host it may preempt.
@@ -4166,9 +4175,11 @@ fn ephemeral_delayed_failover_cancel_leaves_a_replacement_hold() {
     let value = request_state(&tx, PROJECT, id(1));
     assert_eq!(value.state, EphemeralState::PreemptionNotice);
     assert_eq!(value.lease.unwrap().notice_hold, Some(second.hold_id));
-    assert!(!environment::Holds
-        .allows(&tx, HOST.node_id, at, id(99), &placement_request())
-        .unwrap());
+    assert!(
+        !environment::Holds
+            .allows(&tx, HOST.node_id, at, id(99), &placement_request())
+            .unwrap()
+    );
 
     // B's own ID withdraws B.
     assert_eq!(
@@ -4615,12 +4626,16 @@ fn ephemeral_expired_unswept_hold_is_gone_for_hold_commands() {
     // expiry and not from that second.
     let (tx, _, hold) = failover();
     let other = placement_request();
-    assert!(!environment::Holds
-        .allows(&tx, HOST.node_id, hold.expires_at - 1, id(99), &other)
-        .unwrap());
-    assert!(environment::Holds
-        .allows(&tx, HOST.node_id, hold.expires_at, id(99), &other)
-        .unwrap());
+    assert!(
+        !environment::Holds
+            .allows(&tx, HOST.node_id, hold.expires_at - 1, id(99), &other)
+            .unwrap()
+    );
+    assert!(
+        environment::Holds
+            .allows(&tx, HOST.node_id, hold.expires_at, id(99), &other)
+            .unwrap()
+    );
 
     // Cancelling a waiting trigger at its hold's expiry ends the request and
     // leaves the hold to the sweep, which restores the notice.
@@ -6015,10 +6030,12 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
             generation: 1,
         }]
     );
-    assert!(!plan
-        .writes
-        .iter()
-        .any(|(key, _)| matches!(key, RecordKey::LeaseCredential(_))));
+    assert!(
+        !plan
+            .writes
+            .iter()
+            .any(|(key, _)| matches!(key, RecordKey::LeaseCredential(_)))
+    );
     state(
         send(&mut tx, actor, 1, 10, submit(PROJECT, first, spec(10))),
         EphemeralState::Waiting,

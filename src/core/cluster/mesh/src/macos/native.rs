@@ -1,18 +1,18 @@
 use super::{
+    Admission, OverlayPrefix,
     filter::{
         EnforcementState, PacketFilter, PacketFilterStatus, Pfctl, ProvisionedFile, Provisioning,
         Sentinel, SystemPfctl,
     },
     invalid, read_back, routes,
     system::{self, Owned, RouteMonitor, RoutingSocket, RuntimeDirectory, Tunnel},
-    wire::{Output, Wire, MTU, TIMER_PERIOD, WIRE_LIMIT},
-    Admission, OverlayPrefix,
+    wire::{MTU, Output, TIMER_PERIOD, WIRE_LIMIT, Wire},
 };
 use crate::file_lock::FileLock;
 use crate::{
-    Adapter, AdapterCapabilities, ContinuousClock, Enforcement, Gate, InterfaceConfig, NodeId,
-    PacketDriver, Pair, Path, PeerIdentity, PeerStats, PublicKey, RelayDatagram, Scope, Tick,
-    MAX_DATAGRAM_BYTES, MAX_REGISTRATIONS,
+    Adapter, AdapterCapabilities, ContinuousClock, Enforcement, Gate, InterfaceConfig,
+    MAX_DATAGRAM_BYTES, MAX_REGISTRATIONS, NodeId, PacketDriver, Pair, Path, PeerIdentity,
+    PeerStats, PublicKey, RelayDatagram, Scope, Tick,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,7 +23,7 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -1584,8 +1584,8 @@ impl Adapter for MacosAdapter {
         }
         let unwatched = || {
             io::Error::other(
-            "the macOS packet filter watcher is not running or has not verified pf since a stall",
-        )
+                "the macOS packet filter watcher is not running or has not verified pf since a stall",
+            )
         };
         let (filter, utun, held) = {
             let mut devices = shared.devices()?;
@@ -1883,7 +1883,7 @@ mod qualification;
 mod tests {
     use super::*;
     use crate::macos::filter::tests::{Model, ModelPf};
-    use crate::macos::filter::{block_rules, pass_rules, FilterRefusal, BLOCK_ANCHOR};
+    use crate::macos::filter::{BLOCK_ANCHOR, FilterRefusal, block_rules, pass_rules};
 
     fn modelled_filter(model: &Arc<Model>) -> PacketFilter {
         PacketFilter::new(
@@ -2100,20 +2100,24 @@ mod tests {
         assert!(!adapter.send_relay(datagram()).unwrap());
         assert!(adapter.set_gate(Some(gate)).is_err());
         assert!(adapter.set_gate(None).is_ok());
-        assert!(adapter
-            .packet_driver()
-            .err()
-            .expect("no driver after a failure")
-            .to_string()
-            .contains("uninstall and configure"));
+        assert!(
+            adapter
+                .packet_driver()
+                .err()
+                .expect("no driver after a failure")
+                .to_string()
+                .contains("uninstall and configure")
+        );
         let ended = driver.stop().unwrap_err();
         assert!(ended.to_string().contains("panicked"), "{ended}");
         // The panic poisoned the packet state. Teardown still completes.
         adapter.uninstall().unwrap();
         second.set_nonblocking(true).unwrap();
-        assert!(nonblocking(second.recv_from(&mut buffer))
-            .unwrap()
-            .is_none());
+        assert!(
+            nonblocking(second.recv_from(&mut buffer))
+                .unwrap()
+                .is_none()
+        );
     }
 
     use crate::PrivateKey;
@@ -2674,7 +2678,7 @@ mod tests {
                         if error.kind() == io::ErrorKind::WouldBlock
                             || error.raw_os_error() == Some(libc::ENOBUFS) =>
                     {
-                        break
+                        break;
                     }
                     Err(error) => panic!("feeding the utun: {error}"),
                 };
@@ -2866,9 +2870,11 @@ mod tests {
 
         case.second.set_nonblocking(true).unwrap();
         let mut buffer = [0; 64];
-        assert!(nonblocking(case.second.recv_from(&mut buffer))
-            .unwrap()
-            .is_none());
+        assert!(
+            nonblocking(case.second.recv_from(&mut buffer))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -3262,13 +3268,15 @@ mod tests {
         let mut adapter = with_sentinel(runtime.path(), &model);
         model.pf().hang = true;
         assert!(adapter.uninstall().is_err());
-        assert!(adapter
-            .shared
-            .devices
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|devices| devices.sentinel.is_some()));
+        assert!(
+            adapter
+                .shared
+                .devices
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|devices| devices.sentinel.is_some())
+        );
         // At drop it fails again: the sentinel is abandoned with the utun and
         // empties the anchor itself before either can go to another owner.
         drop(adapter);
@@ -3306,9 +3314,11 @@ mod tests {
         assert!(!adapter.send_relay(case.datagram(payload)).unwrap());
         let mut buffer = [0; 64];
         case.second.set_nonblocking(true).unwrap();
-        assert!(nonblocking(case.second.recv_from(&mut buffer))
-            .unwrap()
-            .is_none());
+        assert!(
+            nonblocking(case.second.recv_from(&mut buffer))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -3624,16 +3634,18 @@ mod tests {
         let routes = plane.shared.sync_routes();
         let gate = plane.gate(60_000);
         let mut admission = plane.shared.admission.lock().unwrap();
-        assert!(admit(
-            &plane.shared,
-            &mut plane.devices,
-            &BTreeMap::new(),
-            &mut admission,
-            gate,
-            routes,
-            stale,
-        )
-        .is_err());
+        assert!(
+            admit(
+                &plane.shared,
+                &mut plane.devices,
+                &BTreeMap::new(),
+                &mut admission,
+                gate,
+                routes,
+                stale,
+            )
+            .is_err()
+        );
         drop(admission);
         assert!(!plane.shared.admits());
     }
@@ -3696,11 +3708,13 @@ mod tests {
         assert!(error.to_string().contains("configure again"), "{error}");
         // Nothing is left to release at uninstall.
         adapter.uninstall().unwrap();
-        assert!(!model
-            .pf()
-            .log
-            .iter()
-            .any(|run| run.starts_with("sentinel release")));
+        assert!(
+            !model
+                .pf()
+                .log
+                .iter()
+                .any(|run| run.starts_with("sentinel release"))
+        );
 
         // A grant that comes before the watcher's next pass sees it too.
         let runtime = private_runtime();
@@ -3852,16 +3866,18 @@ mod tests {
         let routes = shared.sync_routes();
         let gate = plane.gate(60_000);
         let mut admission = shared.admission().unwrap();
-        assert!(admit(
-            &shared,
-            &mut plane.devices,
-            &BTreeMap::new(),
-            &mut admission,
-            gate,
-            routes,
-            epoch
-        )
-        .is_err());
+        assert!(
+            admit(
+                &shared,
+                &mut plane.devices,
+                &BTreeMap::new(),
+                &mut admission,
+                gate,
+                routes,
+                epoch
+            )
+            .is_err()
+        );
     }
 
     #[test]

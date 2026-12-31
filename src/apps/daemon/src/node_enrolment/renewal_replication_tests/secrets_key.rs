@@ -5,8 +5,8 @@ use super::*;
 use crate::service_secrets::Custody;
 use canaveral_domain::{ProjectScope, Query, QueryKind, SecretsKeyChange, SecretsKeyId, View};
 use canaverald::{
-    control_membership::{execute, SharedKey},
     ControlMembershipRequest, SecretCustody, SecretIntent,
+    control_membership::{SharedKey, execute},
 };
 use std::path::{Path, PathBuf};
 

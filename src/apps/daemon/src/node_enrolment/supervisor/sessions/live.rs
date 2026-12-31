@@ -59,21 +59,21 @@ mod sleep_rehearsal {
 
     use uuid::Uuid;
 }
+use crate::node_enrolment::supervisor::SignedRenewal;
 #[cfg(target_os = "linux")]
 use crate::node_enrolment::supervisor::linux::generation_scope_empty;
-use crate::node_enrolment::supervisor::SignedRenewal;
 #[cfg(all(test, not(target_os = "linux")))]
 fn generation_scope_empty(_: Uuid) -> io::Result<bool> {
     Err(io::ErrorKind::Unsupported.into())
 }
 use canaveral_domain::{
-    permanent_assignment, Collection, LeaseBinding, NodeActor, ProjectScope, VmBoot,
-    LEASE_DURATION_NS,
+    Collection, LEASE_DURATION_NS, LeaseBinding, NodeActor, ProjectScope, VmBoot,
+    permanent_assignment,
 };
 use canaveral_supervisor::{
-    renewal::{Message, Roster, VerifiedEnvelope},
     Admission, AppliedPlacement, BootClock, Config as Supervision, Event, Placement, Target,
     Timing, TimingLimits,
+    renewal::{Message, Roster, VerifiedEnvelope},
 };
 use canaverald::{
     compute::media::MediaRefusal,
@@ -84,7 +84,7 @@ use canaverald::{
     control_renewal::{AuthorityEpoch, HostRenewalTrust},
 };
 use std::{
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 use tokio::sync::oneshot;

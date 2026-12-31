@@ -5,7 +5,7 @@
 //! receives it seals it before it proposes anything.
 
 use crate::{Object, ProjectScope, Version};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use uuid::Uuid;

@@ -24,7 +24,9 @@ bad_usage() {
   exit 2
 }
 
-if [[ $# == 1 && $1 == --help ]]; then usage; exit 0; fi
+if [[ $# == 1 && $1 == --help ]]; then
+  usage; exit 0
+fi
 [[ $# == 3 || $# == 4 ]] || bad_usage 'expected GUEST OUTPUT_DIRECTORY SERVER_PROJECT_IPV4 [SECONDS]'
 guest=$1
 output=$2
@@ -32,7 +34,7 @@ address=$3
 seconds=${4:-120}
 octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
 [[ $address =~ ^$octet\.$octet\.$octet\.$octet$ ]] || bad_usage 'invalid IPv4 address'
-if [[ ! $seconds =~ ^[1-9][0-9]{1,2}$ ]] || (( seconds < 10 || seconds > 600 )); then
+if [[ ! $seconds =~ ^[1-9][0-9]{1,2}$ ]] || ((seconds < 10 || seconds > 600)); then
   bad_usage 'SECONDS must be 10-600'
 fi
 [[ -n $output ]] || bad_usage 'empty output directory'
@@ -71,7 +73,7 @@ grep -aFq '.53 > ' "$decoded" || missing+=('DNS answer')
 grep -aFq 'GET / HTTP/' "$decoded" || missing+=('GET')
 grep -aFq 'HTTP/1.1 200 OK' "$decoded" || missing+=('HTTP/1.1 200 OK')
 grep -aE '\.53: |\.53 > |GET / HTTP/|HTTP/1\.1 200 OK' "$decoded" || true
-if (( ${#missing[@]} )); then
+if ((${#missing[@]})); then
   printf 'capture-http: capture lacks: %s\n' "${missing[*]}" >&2
   exit 1
 fi

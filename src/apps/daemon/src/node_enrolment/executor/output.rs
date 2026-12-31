@@ -1,5 +1,5 @@
 use super::*;
-use canaveral_container::{read_runs, MemberOutput, RunLog};
+use canaveral_container::{MemberOutput, RunLog, read_runs};
 use canaverald::container_output::{LogRead, Slot, Tail};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -354,16 +354,20 @@ mod tests {
         let stale = slot(1, 3);
         let list = || vec![stale];
         assert_eq!(sweep.retained(start, list), [stale]);
-        assert!(sweep
-            .retained(start + Duration::from_millis(29_999), list)
-            .is_empty());
+        assert!(
+            sweep
+                .retained(start + Duration::from_millis(29_999), list)
+                .is_empty()
+        );
         assert_eq!(
             sweep.retained(start + Duration::from_secs(30), list),
             [stale]
         );
-        assert!(sweep
-            .retained(start + Duration::from_secs(59), list)
-            .is_empty());
+        assert!(
+            sweep
+                .retained(start + Duration::from_secs(59), list)
+                .is_empty()
+        );
         assert_eq!(
             sweep.retained(start + Duration::from_secs(60), list),
             [stale]
@@ -483,24 +487,30 @@ mod tests {
         };
         assert_eq!(members[0].stderr.text, "known stderr line");
         assert!(retained.read(slot(2, 3)).is_none());
-        assert!(retained
-            .read(Slot {
-                generation: 2,
-                ..correct
-            })
-            .is_none());
-        assert!(retained
-            .read(Slot {
-                replica: 1,
-                ..correct
-            })
-            .is_none());
-        assert!(retained
-            .read(Slot {
-                reservation_revision: 2,
-                ..correct
-            })
-            .is_none());
+        assert!(
+            retained
+                .read(Slot {
+                    generation: 2,
+                    ..correct
+                })
+                .is_none()
+        );
+        assert!(
+            retained
+                .read(Slot {
+                    replica: 1,
+                    ..correct
+                })
+                .is_none()
+        );
+        assert!(
+            retained
+                .read(Slot {
+                    reservation_revision: 2,
+                    ..correct
+                })
+                .is_none()
+        );
         for id in 0..RETAINED_SLOTS as u128 {
             let other = slot(1, id + 20);
             retained.stage(other, Uuid::from_u128(id + 100), vec![member.clone()], None);
@@ -512,7 +522,7 @@ mod tests {
 
     #[test]
     fn lines_follow_a_crash_from_the_live_run_through_cleanup() {
-        use canaveral_domain::container_output::{LogPosition, LogStream, LOG_PAGE_BYTES};
+        use canaveral_domain::container_output::{LOG_PAGE_BYTES, LogPosition, LogStream};
         let correct = slot(1, 3);
         let tail = || StreamTail {
             text: String::new(),

@@ -2,7 +2,7 @@
 
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{Context, Window};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
     map::{Line, Thing},

@@ -6,12 +6,12 @@
 use std::time::SystemTime;
 
 use canaveral_sdk::{
-    stored::{moved_by, ProfileStore},
     ApiOrigin, ConnectionLink, Error,
+    stored::{ProfileStore, moved_by},
 };
 use gpui_kit::Context;
 
-use super::{sign_in::blocking, Clients, Session, Source};
+use super::{Clients, Session, Source, sign_in::blocking};
 use crate::{
     bridge,
     model::{

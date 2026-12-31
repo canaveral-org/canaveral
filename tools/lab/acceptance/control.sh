@@ -29,7 +29,8 @@ settled_control_term() {
   for address in $CVL_NODES; do
     term=$(control_report "$address" |
       jq -cer 'select(.status == "known" and .nodeId != null and .term != null) | [.nodeId,.term]') || return 1
-    if [[ -z $expected ]]; then expected=$term
+    if [[ -z $expected ]]; then
+      expected=$term
     elif [[ $term != "$expected" ]]; then return 1; fi
     index=$((index + 1))
     ((index < 3)) || break
@@ -83,7 +84,7 @@ first_reserved() { # SERVICE SINCE
 retry_read() {
   local attempt result=1 error output
   error=$(mktemp "$scratch/management-read.XXXXXXXX") || return
-  for ((attempt=1; attempt<=12; attempt++)); do
+  for ((attempt = 1; attempt <= 12; attempt++)); do
     if output=$("$@" 2>"$error"); then
       rm -f -- "$error"
       printf '%s\n' "$output"

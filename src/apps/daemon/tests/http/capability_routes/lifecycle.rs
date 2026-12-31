@@ -421,11 +421,13 @@ impl LifecycleFixture {
     }
 
     async fn child_exited(&mut self) {
-        assert!(timeout(WAIT, self.exits.recv())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            timeout(WAIT, self.exits.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
     }
 }
 
@@ -867,9 +869,11 @@ impl LifecycleDriver for CrashDriver {
                 LifecyclePower::Running { agent: None }
             };
             let mut effects = self.effects();
-            assert!(effects
-                .iter()
-                .all(|effect| effect.attempt.operation_id != attempt.operation_id));
+            assert!(
+                effects
+                    .iter()
+                    .all(|effect| effect.attempt.operation_id != attempt.operation_id)
+            );
             effects.push(CrashEffect {
                 attempt,
                 power,

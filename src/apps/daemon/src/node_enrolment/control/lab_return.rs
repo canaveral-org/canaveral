@@ -79,8 +79,8 @@ use std::{
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, BufReader},
     net::{
-        unix::{OwnedReadHalf, OwnedWriteHalf},
         UnixListener,
+        unix::{OwnedReadHalf, OwnedWriteHalf},
     },
     time::{timeout, timeout_at},
 };
@@ -1375,14 +1375,16 @@ mod tests {
         assert!(verify_bound(&enrolment, &exporter, LABEL_CLEANUP, &message, &proof).is_ok());
         assert!(verify_bound(&enrolment, &[8; 32], LABEL_CLEANUP, &message, &proof).is_err());
         assert!(verify_bound(&enrolment, &exporter, LABEL_CONFIRMATION, &message, &proof).is_err());
-        assert!(verify_bound(
-            &enrolment,
-            &exporter,
-            LABEL_CLEANUP,
-            &("challenge", 4u64),
-            &proof
-        )
-        .is_err());
+        assert!(
+            verify_bound(
+                &enrolment,
+                &exporter,
+                LABEL_CLEANUP,
+                &("challenge", 4u64),
+                &proof
+            )
+            .is_err()
+        );
         let other = public_key(&self::key().unwrap());
         assert!(verify_bound(&other, &exporter, LABEL_CLEANUP, &message, &proof).is_err());
     }

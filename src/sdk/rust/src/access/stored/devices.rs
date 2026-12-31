@@ -1,5 +1,5 @@
 use super::*;
-use crate::{generate_credential, ClientDeviceCredential, Uuid};
+use crate::{ClientDeviceCredential, Uuid, generate_credential};
 use sha2::{Digest, Sha256};
 
 #[derive(Serialize, Deserialize)]

@@ -5,11 +5,19 @@ set -euo pipefail
 usage='usage: build.sh OUTPUT.qcow2 AGENT'
 out=${1:?$usage}
 agent=${2:?$usage}
-[[ ! -e "$out" && $(uname -sm) == 'Linux aarch64' ]] || { echo 'Requires ARM64 Linux and a new output path' >&2; exit 1; }
-[[ -f $agent && -x $agent ]] || { echo "Not an executable agent: $agent" >&2; exit 1; }
-[[ $EUID == 0 ]] || { echo 'Requires root on a disposable runner' >&2; exit 1; }
+[[ ! -e "$out" && $(uname -sm) == 'Linux aarch64' ]] || {
+  echo 'Requires ARM64 Linux and a new output path' >&2; exit 1
+}
+[[ -f $agent && -x $agent ]] || {
+  echo "Not an executable agent: $agent" >&2; exit 1
+}
+[[ $EUID == 0 ]] || {
+  echo 'Requires root on a disposable runner' >&2; exit 1
+}
 for tool in qemu-img curl sha512sum sha256sum losetup growpart sfdisk udevadm e2fsck resize2fs unshare systemd-nspawn mount umount blkid; do
-  command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null || {
+    echo "Missing build tool: $tool" >&2; exit 1
+  }
 done
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d "$(dirname "$out")/.browser-image.XXXXXXXX")

@@ -17,22 +17,22 @@
 //! the committed qualified timing profile at apply.
 
 use super::{
-    admission, control_state, mesh_fencing, replacement, timeout, LeaderCommandAuthority,
-    LogPosition, RenewalInstant, Revision,
+    LeaderCommandAuthority, LogPosition, RenewalInstant, Revision, admission, control_state,
+    mesh_fencing, replacement, timeout,
 };
 use crate::{
-    database::{raft_state, sql_error},
-    raft::{LogId, Membership, MEMBERSHIP},
-    records::Rows,
     SqliteStore, StoreMarker,
+    database::{raft_state, sql_error},
+    raft::{LogId, MEMBERSHIP, Membership},
+    records::Rows,
 };
 use canaveral_domain::{
+    Actor, Applied, ErrorCode, INITIAL_EPOCH, MeshFences, NodeActor, Outcome, Query, QueryKind,
+    StorageResult, StoreError, View,
     persistence::{
-        installation_epoch, installation_row, mesh_fences, promote_rejoined_node, rejoin_node,
-        RejoinCertificate, RejoinCleanup, RejoinRequest,
+        RejoinCertificate, RejoinCleanup, RejoinRequest, installation_epoch, installation_row,
+        mesh_fences, promote_rejoined_node, rejoin_node,
     },
-    Actor, Applied, ErrorCode, MeshFences, NodeActor, Outcome, Query, QueryKind, StorageResult,
-    StoreError, View, INITIAL_EPOCH,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

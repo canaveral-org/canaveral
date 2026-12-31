@@ -1,7 +1,7 @@
 use crate::{
-    account, account_hash, hash, host::scratch_path, is_hash, limit, parent, Entry, Error, Host,
-    Installer, Kind, Manifest, Operation, Platform, Release, Result, DOCUMENT_LIMIT, MAX_BINARY,
-    ROOT, SCHEMA, STATE_BACKUP,
+    DOCUMENT_LIMIT, Entry, Error, Host, Installer, Kind, MAX_BINARY, Manifest, Operation, Platform,
+    ROOT, Release, Result, SCHEMA, STATE_BACKUP, account, account_hash, hash, host::scratch_path,
+    is_hash, limit, parent,
 };
 
 const OWNER_TAG: &str = "canaveral-core-installer-v1";

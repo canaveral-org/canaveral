@@ -8,7 +8,14 @@ export function summary(visits, from, to) {
   const visitors = {};
   for (const visit of visits) {
     if (visit.at < from || visit.at >= to) continue;
-    const row = visitors[visit.visitor] ??= { requests: 0, failed: 0, longestGapMs: 0, slowestMs: 0, answers: [], errors: {} };
+    const row = (visitors[visit.visitor] ??= {
+      requests: 0,
+      failed: 0,
+      longestGapMs: 0,
+      slowestMs: 0,
+      answers: [],
+      errors: {},
+    });
     row.requests += 1;
     if (visit.ok) {
       row.answers.push(visit.at + visit.ms);

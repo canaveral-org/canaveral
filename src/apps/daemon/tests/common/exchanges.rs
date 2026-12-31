@@ -12,7 +12,7 @@
 use futures_util::StreamExt;
 use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
@@ -20,9 +20,8 @@ use std::{
 };
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-    MaybeTlsStream, WebSocketStream,
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
 };
 use uuid::Uuid;
 
@@ -476,7 +475,7 @@ pub async fn next_frame(watch: &mut Watch) -> Value {
         match message {
             Message::Text(text) => return serde_json::from_str(&text).unwrap(),
             Message::Close(frame) => {
-                return json!({"close": frame.map(|frame| u16::from(frame.code))})
+                return json!({"close": frame.map(|frame| u16::from(frame.code))});
             }
             Message::Ping(_) | Message::Pong(_) => continue,
             other => panic!("unexpected watch message {other:?}"),

@@ -1,27 +1,27 @@
 use super::*;
 use canaveral_domain::{
-    LeaseAdmission, LeasePosition, LeaseRenewal, ProtectedExecution, LEASE_DURATION_NS,
+    LEASE_DURATION_NS, LeaseAdmission, LeasePosition, LeaseRenewal, ProtectedExecution,
 };
 use canaveral_store::{
+    SqliteStore,
     replication::{
         Configuration, LeaderCommandAuthority, LeaderCommandError, MembershipView,
         RenewalCommitEvidence, RenewalError, Revision,
     },
-    SqliteStore,
 };
 use canaveral_supervisor::{
-    renewal::{
-        Execution, Heartbeat, LeaseDuration, LogId, Message, RenewalGrant, RenewalPolicy, Roster,
-        HEARTBEAT_INTERVAL,
-    },
     ClockOrigin, Instant as LeaseInstant, Placement, Request as LeaseRequest,
     Target as LeaseTarget,
+    renewal::{
+        Execution, HEARTBEAT_INTERVAL, Heartbeat, LeaseDuration, LogId, Message, RenewalGrant,
+        RenewalPolicy, Roster,
+    },
 };
 use canaverald::{
     control_features::OrdinaryRenewal,
     control_proof::CheckpointEvidence,
     control_renewal::{
-        renewal_roster_from_verified_checkpoint, roster_from_verified_checkpoint, AuthorityEpoch,
+        AuthorityEpoch, renewal_roster_from_verified_checkpoint, roster_from_verified_checkpoint,
     },
 };
 

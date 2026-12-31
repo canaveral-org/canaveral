@@ -1,9 +1,9 @@
 //! Transient requests for output held by the container executor.
 use canaveral_container::MemberOutput;
 use canaveral_domain::{
-    container_output::{LogPage, LogPosition, LOG_PAGE_BYTES},
-    Collection, NodeActor, Object, PermanentKind, Version, MAX_SERVICE_CONTAINERS,
-    MAX_SERVICE_REPLICAS,
+    Collection, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, NodeActor, Object, PermanentKind,
+    Version,
+    container_output::{LOG_PAGE_BYTES, LogPage, LogPosition},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{oneshot, Notify, Semaphore},
+    sync::{Notify, Semaphore, oneshot},
     time::Instant,
 };
 

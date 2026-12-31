@@ -1,6 +1,6 @@
 use super::*;
 use crate::{EphemeralHoldGrant, LevelKind, PriorityLevels};
-use canaveral_domain_cluster::{WaitReason, CRITICAL, HIGH, LOW, NORMAL};
+use canaveral_domain_cluster::{CRITICAL, HIGH, LOW, NORMAL, WaitReason};
 
 const IMAGE: &str = "priority:1";
 
@@ -972,7 +972,7 @@ fn the_highest_level_gets_search_time_before_a_lower_backlog() {
 
 #[test]
 fn priority_notice_respects_the_paused_disk_budget() {
-    use crate::settings::{edit, SettingsPlace, PAUSED_MICROVM_DISK_BUDGET};
+    use crate::settings::{PAUSED_MICROVM_DISK_BUDGET, SettingsPlace, edit};
 
     let (mut tx, operator, owner, _) = world();
     let mut node = fixture_node(&tx, HOST);

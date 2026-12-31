@@ -1,10 +1,10 @@
 //! HTTP and WebSocket over the network. This is the only module that knows
 //! the libraries for them, and `tools/ci/check-boundaries.mjs` keeps it that way.
 
-use super::{invalid_frame, Failure, Frame, Request, Response, Upgrade};
+use super::{Failure, Frame, Request, Response, Upgrade, invalid_frame};
 use crate::{ApiOrigin, CertificateProblem, ConfigError, Error, TransportError};
 use futures_util::{SinkExt, StreamExt};
-use reqwest::{header, Method, RequestBuilder, StatusCode};
+use reqwest::{Method, RequestBuilder, StatusCode, header};
 use rustls::CertificateError;
 use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -12,12 +12,12 @@ use std::{
     time::Duration,
 };
 use tokio_tungstenite::{
+    WebSocketStream,
     tungstenite::{
+        Error as WsError,
         handshake::{client::generate_key, derive_accept_key},
         protocol::{Message, Role, WebSocketConfig},
-        Error as WsError,
     },
-    WebSocketStream,
 };
 use url::form_urlencoded;
 
@@ -304,9 +304,10 @@ mod tests {
         let origin = |text: &str| ApiOrigin::new(text.parse().unwrap()).unwrap();
         let pins = loopback_pins(&origin("http://localhost:8080"));
         assert_eq!(pins.len(), 2);
-        assert!(pins
-            .iter()
-            .all(|pin| pin.ip().is_loopback() && pin.port() == 8080));
+        assert!(
+            pins.iter()
+                .all(|pin| pin.ip().is_loopback() && pin.port() == 8080)
+        );
         assert_eq!(
             loopback_pins(&origin("http://localhost"))
                 .first()

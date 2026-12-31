@@ -7,14 +7,17 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 node=${1:-node-1}
 . "$(dirname "$0")/steps.sh"
-[ -n "${CANAVERAL_OS_DAEMON:-}" ] && [ -x "${CANAVERAL_OS_CLI:-}" ] || { echo "set CANAVERAL_OS_DAEMON and CANAVERAL_OS_CLI" >&2; exit 2; }
+[ -n "${CANAVERAL_OS_DAEMON:-}" ] && [ -x "${CANAVERAL_OS_CLI:-}" ] || {
+  echo "set CANAVERAL_OS_DAEMON and CANAVERAL_OS_CLI" >&2; exit 2
+}
 dir=$(node_dir "$node")
 mirror=$work/mirror-$node mirror_port=8092
 trap 'node_stop "$node"; mirror_stop' EXIT
 trap 'exit 130' INT TERM
 
 node_stop "$node"
-rm -rf "$dir" "$mirror"; mkdir -p "$dir/tools"
+rm -rf "$dir" "$mirror"
+mkdir -p "$dir/tools"
 mirror_start
 publish 1
 node_install "$node"
@@ -39,7 +42,8 @@ id=$(cvl node list | grep -o '"id":"[0-9a-f-]*"' | head -n 1 | cut -d '"' -f 4)
 system() { # system "description" "pattern", until it holds
   _k=0
   until out=$(cvl "node system $id") && printf '%s\n' "$out" | grep -q -- "$2"; do
-    _k=$((_k + 1)); [ "$_k" -lt 40 ] || die "$1: $out"
+    _k=$((_k + 1))
+    [ "$_k" -lt 40 ] || die "$1: $out"
     sleep 3
   done
   echo "ok: $1"
@@ -87,14 +91,18 @@ accept "looking again" node update-settings "$id" --track dev --install approval
 system "release 2 waits for approval" '"pendingVersion":"2"'
 expect "it was not installed" "$out" '"version":"1"'
 # The download hangs until the server lets go of it.
-echo "stall root-$lab_arch.raw 30" > "$mirror/.fault"
+echo "stall root-$lab_arch.raw 30" >"$mirror/.fault"
 accept "installing at once" node update-settings "$id" --track dev --install at-once
-for _ in $(seq 60); do grep -q "stall .*root-$lab_arch.raw" "$mirror.log" && break; sleep 1; done
+for _ in $(seq 60); do
+  grep -q "stall .*root-$lab_arch.raw" "$mirror.log" && break
+  sleep 1
+done
 grep -q "stall .*root-$lab_arch.raw" "$mirror.log" || die "the download did not start"
 accept "waiting for approval, in the middle of the download" node update-settings "$id" --track dev --install approval
 rm "$mirror/.fault"
 # The machine gives up a download that hangs after a while. This ends it now.
-mirror_stop; mirror_start
+mirror_stop
+mirror_start
 # It may look again just while the server is away, and then waits for its timer.
 sleep 5
 accept "looking once more" node update-settings "$id" --track dev --install approval
@@ -168,7 +176,8 @@ refuse "a start of canaverald that is over" changed node restart-service "$id" c
 accept "the restart of canaverald" node restart-service "$id" canaveral-core.service --start-id "$core"
 _k=0
 until out=$(cvl "node services $id") && printf '%s\n' "$out" | grep -q '"name":"canaveral-core.service"' && ! printf '%s\n' "$out" | grep -q "$core"; do
-  _k=$((_k + 1)); [ "$_k" -lt 40 ] || die "canaverald did not restart: $out"
+  _k=$((_k + 1))
+  [ "$_k" -lt 40 ] || die "canaverald did not restart: $out"
   sleep 3
 done
 echo "ok: canaverald runs again"
@@ -245,14 +254,18 @@ echo "ok: it does not answer while the keys are gone"
 run "mv /var/lib/canaveral-os/keys-away /var/lib/canaveral-os/operator-keys" || die "cannot put the keys back"
 _k=0
 until out=$(cvl "$direct system $machine 2>&1"); do
-  _k=$((_k + 1)); [ "$_k" -lt 30 ] || die "it does not answer when the keys are back: $out"
+  _k=$((_k + 1))
+  [ "$_k" -lt 30 ] || die "it does not answer when the keys are back: $out"
   sleep 3
 done
 echo "ok: it answers again when the keys are back"
 
 step "12. shut it down"
 accept "the shutdown" node shut-down "$id" --boot-id "$third"
-for _ in $(seq 120); do [ -f "$dir/qemu.pid" ] || break; sleep 1; done
+for _ in $(seq 120); do
+  [ -f "$dir/qemu.pid" ] || break
+  sleep 1
+done
 [ ! -f "$dir/qemu.pid" ] || die "the machine does not turn off"
 echo "ok: the machine is off"
 printf '\nALL STEPS PASSED\n'

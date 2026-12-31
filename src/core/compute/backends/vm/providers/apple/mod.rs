@@ -2,18 +2,18 @@
 //! The lifecycle and wire layer can be exercised with a portable backend.
 
 use crate::{
-    apple_protocol::{Frame, Reply, Request, VERSION},
     Boot, ContinuousInstant, Driver, DriverError, ErrorCode, InstanceHandle, Observation, Prepared,
     Probe, ReservedRun, Result, RunRef, StopOutcome, VmSpec, VmState,
+    apple_protocol::{Frame, Reply, Request, VERSION},
 };
-use crate::{authorize_supervisor, OwnerFile, SupervisorToken};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use crate::{OwnerFile, SupervisorToken, authorize_supervisor};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -978,7 +978,7 @@ impl<B: Backend> AppleDriver<B> {
                 VmState::ExitedUnverified => {
                     return Err(DriverError::Refused(
                         ErrorCode::ProcessExitedWithoutConfirmedVcpuHalt,
-                    ))
+                    ));
                 }
                 VmState::Running | VmState::Paused | VmState::Installing | VmState::Installed
                     if run.supervised != supervised =>
@@ -994,7 +994,7 @@ impl<B: Backend> AppleDriver<B> {
                     return Ok(run.reference);
                 }
                 VmState::Running | VmState::Paused | VmState::Installing | VmState::Installed => {
-                    return Ok(run.reference)
+                    return Ok(run.reference);
                 }
                 _ => return Err(unknown()),
             }
@@ -1380,13 +1380,13 @@ impl<B: Backend> Driver for AppleDriver<B> {
         let (_lock, directory, owner) = match self.lock_owned(instance) {
             Ok(owned) => owned,
             Err(DriverError::Refused(ErrorCode::InstanceNotOwned)) => {
-                return Ok(Observation::new(VmState::NotOwned, None))
+                return Ok(Observation::new(VmState::NotOwned, None));
             }
             Err(error) => return Err(error),
         };
         let run = match load_run(&directory, &owner) {
             Err(_) if owner.spec.boot.is_macos() => {
-                return Ok(Observation::new(VmState::Unknown, owner.macos_generation))
+                return Ok(Observation::new(VmState::Unknown, owner.macos_generation));
             }
             result => result?,
         };

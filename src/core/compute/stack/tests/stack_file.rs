@@ -1,6 +1,6 @@
 //! Reading a stack file: what it means, and what it says about mistakes.
 
-use canaveral_stack::{read, write, Audience, Bytes, Cpu, Listener, Restart};
+use canaveral_stack::{Audience, Bytes, Cpu, Listener, Restart, read, write};
 
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -90,9 +90,11 @@ fn a_whole_app_is_read_with_its_defaults() {
     assert_eq!((worker.replicas, worker.internet), (2, true));
     assert_eq!(worker.containers["worker"].cpu, Cpu(250));
     assert_eq!(worker.containers["worker"].restart, Restart::OnFailure);
-    assert!(worker.containers["worker"]
-        .secrets
-        .contains("mail-password"));
+    assert!(
+        worker.containers["worker"]
+            .secrets
+            .contains("mail-password")
+    );
 
     let site = &stack.routes["site"];
     assert_eq!(site.listener, Listener::Tcp(8443));
@@ -318,7 +320,9 @@ fn limits_of_the_api_are_checked_before_anything_is_sent() {
         .replace("secrets: [mail-password]", "volumes: { uploads: /data }");
     assert_eq!(
         problems(&shared),
-        ["27: volume \"uploads\" is already used by service \"web\". Only one container can use a volume"]
+        [
+            "27: volume \"uploads\" is already used by service \"web\". Only one container can use a volume"
+        ]
     );
 }
 

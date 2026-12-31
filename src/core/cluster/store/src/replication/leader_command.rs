@@ -1,11 +1,11 @@
 use super::{
-    bounded_command, refused, timeout, unavailable, GateEntry, LogPosition, PeerIdentity,
-    Replication, Revision,
+    GateEntry, LogPosition, PeerIdentity, Replication, Revision, bounded_command, refused, timeout,
+    unavailable,
 };
 use crate::{
-    database::{raft_state, save_raft_state},
-    raft::{LogId, Membership, Prepared, MEMBERSHIP},
     SqliteStore,
+    database::{raft_state, save_raft_state},
+    raft::{LogId, MEMBERSHIP, Membership, Prepared},
 };
 use canaveral_domain::{Actor, Applied, Command, ErrorCode, Outcome, StorageResult, StoreError};
 use futures_util::StreamExt;

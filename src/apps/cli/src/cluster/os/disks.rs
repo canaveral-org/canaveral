@@ -652,19 +652,22 @@ mod tests {
             ..stick()
         };
         let disks = judge(vec![stick(), other.clone()]);
-        assert!(disks.iter().all(|disk| disk
-            .refused
-            .as_ref()
-            .unwrap()
-            .contains("looks exactly like it")));
+        assert!(disks.iter().all(|disk| {
+            disk.refused
+                .as_ref()
+                .unwrap()
+                .contains("looks exactly like it")
+        }));
 
         let known = Facts {
             serial: "0002".into(),
             ..other
         };
-        assert!(judge(vec![stick(), known])
-            .iter()
-            .all(|disk| disk.refused.is_none()));
+        assert!(
+            judge(vec![stick(), known])
+                .iter()
+                .all(|disk| disk.refused.is_none())
+        );
     }
 
     #[test]

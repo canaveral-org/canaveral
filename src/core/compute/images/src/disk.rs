@@ -1,7 +1,7 @@
 use crate::{Digest, Error};
 use rustix::fs::{self, AtFlags, FileType, FlockOperation, Mode, OFlags, RenameFlags, XattrFlags};
 use rustix::io::Errno;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::io::{Read, Write};
@@ -261,7 +261,7 @@ impl Disk {
                     initialization.root
                 }
                 Some(initialization) if initialization.directory == id => {
-                    return Err(Error::JournalBehind)
+                    return Err(Error::JournalBehind);
                 }
                 Some(_) => return Err(Error::PrivateRoot),
                 None if !create => return Err(Error::JournalBehind),

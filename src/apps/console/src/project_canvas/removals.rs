@@ -5,7 +5,7 @@ use gpui_kit::{App, Context, Window};
 
 use super::{applying::Send, map::Thing, screen::ProjectCanvas, text};
 use crate::{
-    api::{self, live, MutationId, MutationState, Mutations, Revision},
+    api::{self, MutationId, MutationState, Mutations, Revision, live},
     canvas::Refusal,
     kit,
     model::{

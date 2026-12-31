@@ -6,9 +6,9 @@ use std::collections::HashMap;
 
 use canaveral_sdk::types::{AppState, Id};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Subscription,
-    Window,
+    Window, div,
 };
 
 use super::{change_dialog::ChangeDialog, sending::Sending, show_app::TileEditor};

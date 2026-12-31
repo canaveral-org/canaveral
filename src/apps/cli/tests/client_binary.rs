@@ -1,10 +1,10 @@
 use axum::{
-    http::{header, HeaderMap, StatusCode},
+    Router,
+    http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
     routing::get,
-    Router,
 };
-use canaveral_sdk::{generate_credential, stored::SessionStore, ApiOrigin, CredentialKind};
+use canaveral_sdk::{ApiOrigin, CredentialKind, generate_credential, stored::SessionStore};
 use serde_json::Value;
 use std::{
     path::Path,
@@ -249,8 +249,10 @@ async fn node_drain_and_undrain_send_the_versioned_placement_put() {
         String::from_utf8_lossy(&output.stderr)
     );
     let seen = seen.lock().unwrap().clone();
-    let [(drained, drain_headers, drain), (undrained, undrain_headers, undrain)] =
-        <[_; 2]>::try_from(seen).unwrap();
+    let [
+        (drained, drain_headers, drain),
+        (undrained, undrain_headers, undrain),
+    ] = <[_; 2]>::try_from(seen).unwrap();
     assert_eq!((drained.as_str(), undrained.as_str()), (node, node));
     assert_eq!(
         drain_headers,
@@ -268,7 +270,7 @@ async fn node_drain_and_undrain_send_the_versioned_placement_put() {
 #[cfg(unix)]
 #[test]
 fn recovery_key_approve_signs_offline() {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use std::os::unix::fs::PermissionsExt;
     use uuid::Uuid;
 
@@ -417,7 +419,7 @@ async fn a_run_whose_terminal_closed_withdraws_its_request() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_withdrawal_reports_how_to_cancel_the_request() {
-    use axum::{extract::Path as Parameter, routing::put, Json};
+    use axum::{Json, extract::Path as Parameter, routing::put};
     use std::sync::{Arc, Mutex};
 
     let id = "00000000-0000-4000-8000-000000000001";

@@ -9,8 +9,8 @@ use canaveral_console::model::{
     route::Route,
 };
 use render::{
-    render, render_parts, render_pieces, DetailRead, FakeApp, FakeService, FakeSession, Snapshot,
-    Step,
+    DetailRead, FakeApp, FakeService, FakeSession, Snapshot, Step, render, render_parts,
+    render_pieces,
 };
 
 const USAGE: &str = "\

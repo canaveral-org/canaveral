@@ -32,7 +32,7 @@ mod generated {
 
 pub use generated::calls::*;
 pub use generated::types::*;
-pub use operation::{operation, Operation, OperationId, OPERATIONS};
+pub use operation::{OPERATIONS, Operation, OperationId, operation};
 pub use validate::{Invalid, Validate};
 
 use serde::de::DeserializeOwned;

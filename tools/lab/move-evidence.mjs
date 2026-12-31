@@ -11,17 +11,31 @@ const appleBound = 3_200_000_000n;
 const maximumBracket = 1_000_000_000n;
 const roles = ['source', 'destination'];
 const positions = [
-  'source_grant', 'after_source_retirement', 'after_destination_permit',
-  'destination_grant', 'after_destination_release',
+  'source_grant',
+  'after_source_retirement',
+  'after_destination_permit',
+  'destination_grant',
+  'after_destination_release',
 ];
 const identities = [
-  'run', 'workload', 'source', 'destination', 'source_boot', 'destination_boot',
-  'source_run', 'destination_run',
+  'run',
+  'workload',
+  'source',
+  'destination',
+  'source_boot',
+  'destination_boot',
+  'source_run',
+  'destination_run',
 ];
 const permits = ['source_permit', 'destination_permit'];
 const ownerTimes = [
-  'first_sent_ns', 'first_due_ns', 'marker_ns', 'renewed_sent_ns',
-  'renewed_due_ns', 'complete_by_ns', 'confirmed_ns',
+  'first_sent_ns',
+  'first_due_ns',
+  'marker_ns',
+  'renewed_sent_ns',
+  'renewed_due_ns',
+  'complete_by_ns',
+  'confirmed_ns',
 ];
 const haltTimes = ['running_ns', 'halt_record_ns', 'stopped_ns'];
 
@@ -30,12 +44,19 @@ function requireEvidence(condition, field) {
 }
 
 function isUuid(value) {
-  return typeof value === 'string' && value.length === 36 && uuidPattern.test(value) && value !== nil;
+  return (
+    typeof value === 'string' && value.length === 36 && uuidPattern.test(value) && value !== nil
+  );
 }
 
 function hasFields(value, fields) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.hasOwn(value, field))
+  );
 }
 
 function parseReceipt(raw, role) {
@@ -56,8 +77,12 @@ function parseReceipt(raw, role) {
 }
 
 function checkMedia(bytes, pin, field) {
-  requireEvidence(Array.isArray(bytes) && bytes.length === 32 &&
-    bytes.every((byte, i) => byte === BigInt(parseInt(pin.slice(i * 2, i * 2 + 2), 16))), field);
+  requireEvidence(
+    Array.isArray(bytes) &&
+      bytes.length === 32 &&
+      bytes.every((byte, i) => byte === BigInt(parseInt(pin.slice(i * 2, i * 2 + 2), 16))),
+    field,
+  );
   return bytes.map(Number);
 }
 
@@ -67,38 +92,86 @@ function checkPositions(control) {
     const position = control[field];
     requireEvidence(hasFields(position, ['term', 'leader', 'index']), field);
     const { term, leader, index } = position;
-    requireEvidence(typeof term === 'bigint' && term > 0n && isUuid(leader) &&
-      typeof index === 'bigint' && index > 0n, field);
-    requireEvidence(!previous || (index > previous.index &&
-      (term > previous.term || (term === previous.term && leader === previous.leader))), field);
+    requireEvidence(
+      typeof term === 'bigint' &&
+        term > 0n &&
+        isUuid(leader) &&
+        typeof index === 'bigint' &&
+        index > 0n,
+      field,
+    );
+    requireEvidence(
+      !previous ||
+        (index > previous.index &&
+          (term > previous.term || (term === previous.term && leader === previous.leader))),
+      field,
+    );
     previous = { term, leader, index };
-    const exact = value => value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : String(value);
+    const exact = (value) =>
+      value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : String(value);
     control[field] = { term: exact(term), leader, index: exact(index) };
   }
 }
 
 function checkOwner(owner, role, control, media, grace) {
-  requireEvidence(hasFields(owner, [
-    'session', 'host', 'boot', 'workload', 'execution', 'permit', 'native_halt', ...ownerTimes,
-  ]), role);
+  requireEvidence(
+    hasFields(owner, [
+      'session',
+      'host',
+      'boot',
+      'workload',
+      'execution',
+      'permit',
+      'native_halt',
+      ...ownerTimes,
+    ]),
+    role,
+  );
   const { session, native_halt: halt } = owner;
-  requireEvidence(hasFields(session, ['run', 'slot', 'media']) &&
-    session.run === control.run && session.slot === role, `${role} session`);
+  requireEvidence(
+    hasFields(session, ['run', 'slot', 'media']) &&
+      session.run === control.run &&
+      session.slot === role,
+    `${role} session`,
+  );
   session.media = checkMedia(session.media, media, `${role} media`);
-  requireEvidence(owner.host === control[role] && owner.boot === control[`${role}_boot`] &&
-    owner.workload === control.workload && owner.execution === control[`${role}_run`] &&
-    owner.permit === control[`${role}_permit`], `${role} identity`);
+  requireEvidence(
+    owner.host === control[role] &&
+      owner.boot === control[`${role}_boot`] &&
+      owner.workload === control.workload &&
+      owner.execution === control[`${role}_run`] &&
+      owner.permit === control[`${role}_permit`],
+    `${role} identity`,
+  );
 
-  requireEvidence(hasFields(halt, haltTimes) &&
-    ownerTimes.every(field => typeof owner[field] === 'bigint') &&
-    haltTimes.every(field => typeof halt[field] === 'bigint'), `${role} timestamps`);
-  const [start, first, marker, sent, due, bound, confirmed] = ownerTimes.map(field => owner[field]);
-  const [running, recorded, stopped] = haltTimes.map(field => halt[field]);
-  requireEvidence(first === start + lease && marker >= start && marker < start + 30_000_000_000n &&
-    sent >= marker && sent >= start + 12_000_000_000n && sent < first &&
-    due === sent + lease && bound === due + grace &&
-    running > first && running < due && recorded >= due && recorded <= stopped &&
-    stopped <= bound && confirmed >= due && confirmed <= bound, `${role} timing`);
+  requireEvidence(
+    hasFields(halt, haltTimes) &&
+      ownerTimes.every((field) => typeof owner[field] === 'bigint') &&
+      haltTimes.every((field) => typeof halt[field] === 'bigint'),
+    `${role} timestamps`,
+  );
+  const [start, first, marker, sent, due, bound, confirmed] = ownerTimes.map(
+    (field) => owner[field],
+  );
+  const [running, recorded, stopped] = haltTimes.map((field) => halt[field]);
+  requireEvidence(
+    first === start + lease &&
+      marker >= start &&
+      marker < start + 30_000_000_000n &&
+      sent >= marker &&
+      sent >= start + 12_000_000_000n &&
+      sent < first &&
+      due === sent + lease &&
+      bound === due + grace &&
+      running > first &&
+      running < due &&
+      recorded >= due &&
+      recorded <= stopped &&
+      stopped <= bound &&
+      confirmed >= due &&
+      confirmed <= bound,
+    `${role} timing`,
+  );
 
   for (const field of ownerTimes) owner[field] = String(owner[field]);
   for (const field of haltTimes) halt[field] = String(halt[field]);
@@ -107,21 +180,38 @@ function checkOwner(owner, role, control, media, grace) {
 
 function grade({ run, media, receipts }, graces) {
   requireEvidence(isUuid(run), 'run');
-  requireEvidence(typeof media === 'string' && media.length === 64 && /^[0-9a-f]+$/.test(media), 'media pin');
+  requireEvidence(
+    typeof media === 'string' && media.length === 64 && /^[0-9a-f]+$/.test(media),
+    'media pin',
+  );
   requireEvidence(hasFields(receipts, ['control', ...roles]), 'receipts');
 
   const control = parseReceipt(receipts.control, 'control');
-  requireEvidence(hasFields(control, ['media', ...identities, ...permits, ...positions]), 'control');
-  const ids = identities.map(field => control[field]);
-  requireEvidence(control.run === run && ids.every(isUuid) &&
-    new Set(ids).size === ids.length, 'control identities');
-  requireEvidence(permits.every(key => typeof control[key] === 'bigint' && control[key] > 0n) &&
-    control.source_permit !== control.destination_permit, 'control permits');
+  requireEvidence(
+    hasFields(control, ['media', ...identities, ...permits, ...positions]),
+    'control',
+  );
+  const ids = identities.map((field) => control[field]);
+  requireEvidence(
+    control.run === run && ids.every(isUuid) && new Set(ids).size === ids.length,
+    'control identities',
+  );
+  requireEvidence(
+    permits.every((key) => typeof control[key] === 'bigint' && control[key] > 0n) &&
+      control.source_permit !== control.destination_permit,
+    'control permits',
+  );
   control.media = checkMedia(control.media, media, 'control media');
   checkPositions(control);
   const owners = {};
   for (const role of roles) {
-    owners[role] = checkOwner(parseReceipt(receipts[role], role), role, control, media, graces[role]);
+    owners[role] = checkOwner(
+      parseReceipt(receipts[role], role),
+      role,
+      control,
+      media,
+      graces[role],
+    );
   }
   for (const [role, receipt] of Object.entries(owners)) {
     control[`${role}_permit`] = receipt.permit = String(receipt.permit);
@@ -141,10 +231,13 @@ export function moveEvidence(options) {
 export function mixedMoveEvidence(options) {
   const { run, media, receipts, apple } = options ?? {};
   requireEvidence(roles.includes(apple), 'apple role');
-  return grade({ run, media, receipts }, {
-    source: apple === 'source' ? appleBound : kvmBound,
-    destination: apple === 'destination' ? appleBound : kvmBound,
-  });
+  return grade(
+    { run, media, receipts },
+    {
+      source: apple === 'source' ? appleBound : kvmBound,
+      destination: apple === 'destination' ? appleBound : kvmBound,
+    },
+  );
 }
 
 // The Apple owner's BootClock is already on the Mac's continuous timeline.
@@ -155,27 +248,36 @@ export function mixedMoveOrdering(options, calibrations) {
   const { apple } = options;
   const { mac, linux } = calibrations ?? {};
   const native = evidence[apple];
-  const timestamp = ns => typeof ns === 'string' &&
-    /^[1-9][0-9]{0,19}$/.test(ns) && BigInt(ns) <= maxU64;
+  const timestamp = (ns) =>
+    typeof ns === 'string' && /^[1-9][0-9]{0,19}$/.test(ns) && BigInt(ns) <= maxU64;
   for (const sample of [mac?.before, mac?.after]) {
     requireEvidence(sample?.boot === native.boot && timestamp(sample.ns), 'Apple clock sample');
   }
   for (const sample of [linux?.before, linux?.permit, linux?.after]) {
-    requireEvidence(timestamp(sample?.mac_sent_ns) && timestamp(sample.mac_received_ns) &&
-      BigInt(sample.mac_sent_ns) <= BigInt(sample.mac_received_ns), 'Linux clock bracket');
+    requireEvidence(
+      timestamp(sample?.mac_sent_ns) &&
+        timestamp(sample.mac_received_ns) &&
+        BigInt(sample.mac_sent_ns) <= BigInt(sample.mac_received_ns),
+      'Linux clock bracket',
+    );
   }
   const start = BigInt(mac.before.ns);
   const end = BigInt(mac.after.ns);
-  requireEvidence(start <= BigInt(native.first_sent_ns) &&
-    end >= BigInt(native.confirmed_ns) && end >= BigInt(native.native_halt.stopped_ns),
-    'Apple clock window');
+  requireEvidence(
+    start <= BigInt(native.first_sent_ns) &&
+      end >= BigInt(native.confirmed_ns) &&
+      end >= BigInt(native.native_halt.stopped_ns),
+    'Apple clock window',
+  );
   // The Mac samples immediately enclose the Linux calibration sequence.
   // Even a small offset between the two samplers could turn overlap into
   // apparent separation. Charge the full possible offset in each direction.
   const leading = BigInt(linux.before.mac_sent_ns) - start;
   const trailing = end - BigInt(linux.after.mac_received_ns);
-  requireEvidence([leading, trailing].every(n => n >= 0n && n <= maximumBracket),
-    'Mac samples must closely bracket Linux calibration');
+  requireEvidence(
+    [leading, trailing].every((n) => n >= 0n && n <= maximumBracket),
+    'Mac samples must closely bracket Linux calibration',
+  );
   const guest = phase1ClockMapping(linux);
   const onHost = (role, ns) => {
     if (role === apple) return { earliest_ns: ns, latest_ns: ns };
@@ -185,8 +287,14 @@ export function mixedMoveOrdering(options, calibrations) {
       latest_ns: String(BigInt(mapped.latest_ns) + trailing),
     };
   };
-  const { confirmed_ns, native_halt: { stopped_ns } } = evidence.source;
-  const source = onHost('source', BigInt(confirmed_ns) > BigInt(stopped_ns) ? confirmed_ns : stopped_ns);
+  const {
+    confirmed_ns,
+    native_halt: { stopped_ns },
+  } = evidence.source;
+  const source = onHost(
+    'source',
+    BigInt(confirmed_ns) > BigInt(stopped_ns) ? confirmed_ns : stopped_ns,
+  );
   const destination = onHost('destination', evidence.destination.first_sent_ns);
   return {
     ...phase1Ordering(source, destination),

@@ -6,7 +6,7 @@
 //! nobody else can change it, unless its sticky bit stops others from
 //! replacing a file they do not own, as on `/tmp`.
 
-use super::{acl, StoreError};
+use super::{StoreError, acl};
 use std::{
     fmt,
     fs::{DirBuilder, File, Metadata, OpenOptions, TryLockError},

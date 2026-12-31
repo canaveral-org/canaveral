@@ -449,11 +449,13 @@ async fn network_window_stalls_only_the_uncredited_stream() {
     client.progress().await;
     drop(client);
     task.await.unwrap();
-    assert!(tokio::time::timeout(OBSERVE, fast_writer)
-        .await
-        .unwrap()
-        .unwrap()
-        .is_err());
+    assert!(
+        tokio::time::timeout(OBSERVE, fast_writer)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
 }
 
 #[tokio::test]

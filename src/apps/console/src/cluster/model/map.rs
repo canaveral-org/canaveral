@@ -964,7 +964,7 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -1150,7 +1150,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_machine_that_only_runs_the_cluster_is_not_measured() {
-        use crate::model::text::map::{summary, NO_ATTENTION};
+        use crate::model::text::map::{NO_ATTENTION, summary};
         let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
         assert!(!draw(&nodes, None, 1_100).machines[0].only_control);
         // As the first machine is: a role for work, and nothing to do it with.

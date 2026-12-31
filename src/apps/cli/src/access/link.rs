@@ -1,14 +1,14 @@
 //! Connection links: making one for someone else, and connecting with one.
 
-use super::{local, Api, Failure, Signing};
+use super::{Api, Failure, Signing, local};
 use canaveral_sdk::{
-    stored::{Connected, ProfileStore},
     ApiOrigin, CanaveralClient, CertificateProblem, ClientOptions, ConfigError, ConnectionLink,
     LinkError, Url,
+    stored::{Connected, ProfileStore},
 };
 use clap::{Args, Subcommand};
 use futures_util::StreamExt;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
@@ -144,7 +144,7 @@ impl Link {
                     return Err(local(
                         "an address has a certificate of another authority; name the PEM file of \
                          that authority with --ca-cert",
-                    ))
+                    ));
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -202,10 +202,9 @@ impl From<LinkError> for Failure {
 mod tests {
     use super::*;
     use canaveral_sdk::{
-        generate_credential,
+        CredentialKind, Credentials, generate_credential,
         stored::{Profile, ProfileName},
         testing::{FakeApi, FakeResponse},
-        CredentialKind, Credentials,
     };
 
     const HOME: &str = "https://192.0.2.1:8443";

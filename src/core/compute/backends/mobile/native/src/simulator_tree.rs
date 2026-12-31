@@ -453,9 +453,11 @@ mod tests {
         assert_eq!(processes.len(), 3);
         assert_eq!(processes[0].started, "Sat Nov 1 09:00:00 2026");
         assert_eq!(processes[1].pgid, 812);
-        assert!(processes[1]
-            .command
-            .starts_with("launchd_sim /s/device-set/AB/"));
+        assert!(
+            processes[1]
+                .command
+                .starts_with("launchd_sim /s/device-set/AB/")
+        );
         assert!(processes[2].zombie && !processes[1].zombie);
         assert!(parse("812 1 812 S Sat Nov 21\n").is_err());
         assert!(parse("abc 1 812 S Sat Nov 21 10:15:30 2026 x\n").is_err());

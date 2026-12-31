@@ -1,9 +1,9 @@
 use super::{HostResult, StorageHost, VolumeAuthority, VolumeDriver, VolumeFault, VolumeHold};
 use canaveral_domain::{
-    volume_object, Applied, Collection, ErrorCode, Mutation, NodeActor, Object, PermanentKind,
-    PermanentWork, QueryKind, ServiceVolumeCopy, Store, StoreError, Version, View, VolumeAccess,
-    VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure, VolumeOperation,
-    VolumeReport, VolumeState,
+    Applied, Collection, ErrorCode, Mutation, NodeActor, Object, PermanentKind, PermanentWork,
+    QueryKind, ServiceVolumeCopy, Store, StoreError, Version, View, VolumeAccess, VolumeCopy,
+    VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure, VolumeOperation, VolumeReport,
+    VolumeState, volume_object,
 };
 use uuid::Uuid;
 
@@ -449,7 +449,7 @@ impl VolumeAuthority {
                 copy
             }
             Ok(View::VolumeCopy { .. }) | Err(ErrorCode::NotFound) => {
-                return Ok(Held(VolumeHold::Stale))
+                return Ok(Held(VolumeHold::Stale));
             }
             Ok(_) => return Err(StoreError::Corrupt.into()),
             Err(code) => return Ok(Rejected(code)),

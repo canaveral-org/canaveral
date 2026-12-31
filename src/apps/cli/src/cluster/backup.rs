@@ -2,13 +2,13 @@
 //! machine that has the recovery key. It gives a code for one backup, so the
 //! key itself never goes near the machine that is being restored.
 
-use super::{recovery_key::open_key_file, Failure};
+use super::{Failure, recovery_key::open_key_file};
 use crate::local;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use ed25519_dalek::SigningKey;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
@@ -73,7 +73,7 @@ fn unlock(key: &SigningKey, request: &str) -> Result<String, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use canaveral_domain::{encode_backup_unlock, BackupKeyRequest};
+    use canaveral_domain::{BackupKeyRequest, encode_backup_unlock};
     use uuid::Uuid;
 
     #[test]

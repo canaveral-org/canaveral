@@ -121,9 +121,11 @@ pub(in crate::node_enrolment) async fn run(
 
     // The other equally capable peer cannot acquire this pin, and neither
     // worker can select a tenant different from its enrolled configuration.
-    assert!(rpc(1, Uuid::new_v4(), Request::Floors { after: None })
-        .await
-        .is_err());
+    assert!(
+        rpc(1, Uuid::new_v4(), Request::Floors { after: None })
+            .await
+            .is_err()
+    );
     for _ in 0..3 {
         assert!(matches!(
             rpc(0, tenant, Request::Next { after: None }).await.unwrap(),
@@ -541,13 +543,15 @@ pub(in crate::node_enrolment) async fn writer(
     assert!(rpc(1, tenant, step(Some(attach))).await.is_err());
     let mut changed = serde_json::to_value(detach).unwrap();
     changed["proof"] = serde_json::json!(Uuid::new_v4());
-    assert!(rpc(
-        1,
-        tenant,
-        step(Some(serde_json::from_value(changed).unwrap()))
-    )
-    .await
-    .is_err());
+    assert!(
+        rpc(
+            1,
+            tenant,
+            step(Some(serde_json::from_value(changed).unwrap()))
+        )
+        .await
+        .is_err()
+    );
     assert_eq!(next().await, Some(detach));
     assert_eq!(execution().await.granted_volumes.len(), 1);
     let reply = rpc(1, tenant, step(Some(detach))).await;

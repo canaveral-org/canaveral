@@ -211,7 +211,7 @@ scenario() {
   rollout_at=$(date +%s%3N)
   start_upgrade
   for slot in 0 1 2; do
-    step="upgrade control node $((slot+1))"
+    step="upgrade control node $((slot + 1))"
     wait_for 90 install_ready "$slot"
     installed_count=$(nodes_on_new)
     [[ $installed_count == "$slot" ]]
@@ -222,7 +222,7 @@ scenario() {
   check 'insufficient capacity pause and resume' capacity_pause || true
   check 'stop and resume' resume_upgrade || true
   for slot in 3 4 5; do
-    step="upgrade container host $((slot-2))"
+    step="upgrade container host $((slot - 2))"
     wait_for 90 install_ready "$slot"
     installed_count=$(nodes_on_new)
     [[ $installed_count == "$slot" ]]

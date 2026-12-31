@@ -1,8 +1,8 @@
 //! What is known of the thing selected, beside the canvas.
 
 use gpui_kit::{
-    div, AnyElement, App, IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _,
-    Styled as _,
+    AnyElement, App, IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _,
+    Styled as _, div,
 };
 
 use super::{

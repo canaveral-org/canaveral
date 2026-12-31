@@ -2,13 +2,13 @@
 //! connection is one connection to a healthy copy, through the API.
 
 use super::{
-    completion,
-    context::{describe, Place, Scope},
-    read_credential, Api, Failure, Output,
+    Api, Failure, Output, completion,
+    context::{Place, Scope, describe},
+    read_credential,
 };
 use canaveral_sdk::{
-    collect_pages, types::ServiceResource, CanaveralClient, Credentials, ListOptions, LocalPort,
-    LocalPortError, LocalPortEvent, ServicePortAddress,
+    CanaveralClient, Credentials, ListOptions, LocalPort, LocalPortError, LocalPortEvent,
+    ServicePortAddress, collect_pages, types::ServiceResource,
 };
 use clap::Args;
 use serde_json::json;

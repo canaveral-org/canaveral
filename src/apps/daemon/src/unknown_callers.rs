@@ -6,7 +6,7 @@
 //! and programs behind the same address that are signed in. This only decides
 //! what is worth a read: every request still settles its caller as before.
 
-use crate::{api::State, auth::Prefix, ApiError, ApiResult};
+use crate::{ApiError, ApiResult, api::State, auth::Prefix};
 use canaveral_domain::{Actor, ErrorCode, QueryKind, Store, Verifier};
 use std::{
     collections::BTreeMap,

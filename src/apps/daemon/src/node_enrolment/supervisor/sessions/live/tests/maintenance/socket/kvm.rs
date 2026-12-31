@@ -28,7 +28,7 @@ use super::*;
 use crate::node_enrolment::control::renewal_tests::vm_placement_tests::process::kvm::{
     session_driver, session_media,
 };
-use canaveral_vm::{qemu::QemuDriver, Observation, RunRef, StopOutcome};
+use canaveral_vm::{Observation, RunRef, StopOutcome, qemu::QemuDriver};
 
 /// The fixture extension of the separate supervisor tests: 30 seconds past
 /// the 90-second ordinary lease, measured from the maintenance request.

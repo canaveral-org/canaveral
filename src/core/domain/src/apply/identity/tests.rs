@@ -2637,9 +2637,11 @@ fn the_client_history_limit_discards_from_the_largest_share() {
             assert_eq!(page.items, vec![rows[0].clone()]);
         }
     }
-    assert!(index
-        .omitted_people
-        .contains_key(&world.accounts[&Who::Member]));
+    assert!(
+        index
+            .omitted_people
+            .contains_key(&world.accounts[&Who::Member])
+    );
 
     // A replay must not re-admit and evict this row again, which would
     // refresh the personal omission marker as if new history was lost.

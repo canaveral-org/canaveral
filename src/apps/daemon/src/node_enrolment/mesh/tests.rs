@@ -1,8 +1,8 @@
 use super::*;
 use crate::node_enrolment::control::mesh_members as members;
 use canaveral_mesh::{
-    memory::{Fault, MemoryAdapter, MemoryHandle, OverlayPacket},
     FileRevisionStore, InterfaceConfig, RevisionState,
+    memory::{Fault, MemoryAdapter, MemoryHandle, OverlayPacket},
 };
 use std::{cell::Cell, io, os::unix::fs::MetadataExt, rc::Rc};
 
@@ -913,15 +913,17 @@ fn durable_mesh_identity_rotates_without_disclosing_the_private_key() {
     let restored = IdentityFile::open_or_create(&directory, local, None).unwrap();
     assert_eq!(restored.key.previous_public, Some(public));
     assert!(restored.key.first_use && restored.key.pending);
-    assert!(IdentityFile::open_or_create(
-        &directory,
-        SubjectId {
-            incarnation: 2,
-            ..local
-        },
-        None
-    )
-    .is_err());
+    assert!(
+        IdentityFile::open_or_create(
+            &directory,
+            SubjectId {
+                incarnation: 2,
+                ..local
+            },
+            None
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::*;
 use crate::node_enrolment::control::renewal_replication_tests::{
-    elected, three_fixed_voters, TestVoter, CLUSTER,
+    CLUSTER, TestVoter, elected, three_fixed_voters,
 };
 use canaveral_domain::{
     Actor, LeaseAdmission, LossTimingProvenance, Query, QueryKind, Store, View,

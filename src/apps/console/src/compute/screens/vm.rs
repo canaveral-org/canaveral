@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Kind, Live, Session, WithSpec},
+    api::{self, Kind, Live, Session, WithSpec, live},
     kit::{self, ButtonKind, ButtonState, Gap, OnSelect},
     model::{
         look::Kind as LookKind,
@@ -22,10 +22,10 @@ use crate::{
 };
 
 use super::{
+    Navigate,
     change_dialog::{self, Change, ChangeDialog, Done, Form},
     permanent::{self, Reload},
-    vms::{vm_choices, vm_fields, vm_form, VmText},
-    Navigate,
+    vms::{VmText, vm_choices, vm_fields, vm_form},
 };
 
 pub struct VmScreen {

@@ -1,12 +1,12 @@
 //! The worker owns the root and never opens a store. A partial or mixed
 //! floor snapshot cannot authorize a disk call.
 use super::super::{
-    local::{LocalVolumeDriver, LIMITS},
-    VolumeCall, VolumeDriver, VolumeEffect, VolumeFault, FLOOR_PAGE,
+    FLOOR_PAGE, VolumeCall, VolumeDriver, VolumeEffect, VolumeFault,
+    local::{LIMITS, LocalVolumeDriver},
 };
 use super::{
-    copies::{Copies, Filling},
     Moves, Reply, Request, Work,
+    copies::{Copies, Filling},
 };
 #[cfg(target_os = "linux")]
 use super::{WriterJob, WriterReceipt};

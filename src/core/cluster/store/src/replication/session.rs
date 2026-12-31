@@ -1,17 +1,16 @@
 use super::{
-    mix, refused,
-    transport::{deadline, Channel},
+    DIAL_TIMEOUT, FRAME_TIMEOUT, MAX_IN_FLIGHT, MAX_PEERS, Peer, PeerIdentity, RPC_TIMEOUT,
+    Replication, SNAPSHOT_TIMEOUT, mix, refused,
+    transport::{Channel, deadline},
     unavailable,
     wire::{Envelope, Request, Response},
-    Peer, PeerIdentity, Replication, DIAL_TIMEOUT, FRAME_TIMEOUT, MAX_IN_FLIGHT, MAX_PEERS,
-    RPC_TIMEOUT, SNAPSHOT_TIMEOUT,
 };
 use std::{
     collections::HashMap,
     io,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -595,10 +594,12 @@ async fn pending_requests_are_bounded_and_cancel_releases_capacity() {
         pending.push(call);
     }
     outgoing.recv().await.unwrap();
-    assert!(session
-        .call(lane, Request::Progress, RPC_TIMEOUT)
-        .await
-        .is_err());
+    assert!(
+        session
+            .call(lane, Request::Progress, RPC_TIMEOUT)
+            .await
+            .is_err()
+    );
     drop(pending.pop());
     let mut call = Box::pin(session.call(lane, Request::Progress, RPC_TIMEOUT));
     assert!(matches!(poll!(&mut call), Poll::Pending));
@@ -612,11 +613,11 @@ async fn pending_requests_are_bounded_and_cancel_releases_capacity() {
 #[tokio::test(start_paused = true)]
 async fn legacy_channels_cannot_send_feature_entries_or_activated_snapshots() {
     use super::{
-        tests::vm_dispatch::clustered_create, MemoryNetwork, ReplicationOptions, TokioClock,
+        MemoryNetwork, ReplicationOptions, TokioClock, tests::vm_dispatch::clustered_create,
     };
     use crate::{
-        raft::{Entry, LogId, Payload, Prepared, Vote},
         OpenOptions, SqliteStore,
+        raft::{Entry, LogId, Payload, Prepared, Vote},
     };
     use openraft::{raft::AppendEntriesRequest, vote::RaftLeaderId};
 

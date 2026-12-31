@@ -15,18 +15,18 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
-    testing::{FakeRequest, FakeResponse},
     ErrorCode,
+    testing::{FakeRequest, FakeResponse},
 };
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, CACHE, LAB,
-    ORDERS, PROJECT, SERVICE, UPLOADS, WORKER,
+    CACHE, Fixture, LAB, ORDERS, PROJECT, SERVICE, UPLOADS, WORKER, click, dialog_open, open,
+    operations, retype, settle, spoken, visit,
 };
 use gpui_kit::{
-    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
-    VisualTestContext,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
+    test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Ada Example, signed in, on the Databases screen of Example Website, which
 /// reads what `answer` queues.
@@ -558,10 +558,11 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
     // Disconnecting needs no service list.
     common::open_row_menu(cx, window, &format!("database-{ORDERS}"));
     let menu = common::walk::Tree::read(cx, window);
-    assert!(menu
-        .nodes
-        .iter()
-        .any(|node| node.name == "Disconnect orders" && node.is_enabled()));
+    assert!(
+        menu.nodes
+            .iter()
+            .any(|node| node.name == "Disconnect orders" && node.is_enabled())
+    );
 }
 
 #[gpui_kit::test]

@@ -2,9 +2,9 @@
 
 use super::measure;
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, fill, point, prelude::FluentBuilder as _, px, quad,
-    size, App, BorderStyle, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
-    Styled as _, Window,
+    App, BorderStyle, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
+    Styled as _, Window, canvas, component::ActiveTheme as _, div, fill, point,
+    prelude::FluentBuilder as _, px, quad, size,
 };
 
 use super::hue;

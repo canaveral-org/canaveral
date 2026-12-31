@@ -1,6 +1,6 @@
 use crate::Error;
 use http_body_util::{BodyExt, Full};
-use hyper::{body::Bytes, client::conn::http2, Request};
+use hyper::{Request, body::Bytes, client::conn::http2};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use prost::Message;
 use std::os::unix::fs::MetadataExt;
@@ -302,7 +302,7 @@ async fn decode<T: Message + Default>(
 mod tests {
     use super::*;
     use crate::native::wire as w;
-    use hyper::{body::Incoming, service::service_fn, Response};
+    use hyper::{Response, body::Incoming, service::service_fn};
     use std::convert::Infallible;
     use std::sync::{Arc, Mutex};
 

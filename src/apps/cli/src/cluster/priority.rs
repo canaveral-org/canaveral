@@ -4,7 +4,7 @@ use super::{Api, Failure};
 use crate::local;
 use canaveral_sdk::Body;
 use clap::{Args, Subcommand};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use uuid::Uuid;
 

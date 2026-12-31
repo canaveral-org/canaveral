@@ -2,27 +2,41 @@
 // receipts. No host, VM or helper runs here.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import { mixedMoveEvidence, mixedMoveOrdering, moveEvidence } from './move-evidence.mjs';
 
 const media = 'ab'.repeat(32);
-const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const run = uuid(1);
 const second = 1_000_000_000n;
 const kvm = 2_200_000_000n;
 const apple = 3_200_000_000n;
 // u64 values are written as bare tokens, as the Rust receipts write them.
-const json = value => JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? `@${v}@` : v))
-  .replace(/"@(\d+)@"/g, '$1');
+const json = (value) =>
+  JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? `@${v}@` : v)).replace(
+    /"@(\d+)@"/g,
+    '$1',
+  );
 const bytes = Array.from({ length: 32 }, () => 0xab);
 const position = (index, leader = uuid(50)) => ({ term: 1n, leader, index });
 
 function control() {
   return {
-    media: bytes, run, workload: uuid(2), source: uuid(3), destination: uuid(4),
-    source_boot: uuid(5), destination_boot: uuid(6), source_run: uuid(7), destination_run: uuid(8),
-    source_permit: 11n, destination_permit: 12n,
-    source_grant: position(10n), after_source_retirement: position(20n),
-    after_destination_permit: position(30n), destination_grant: position(40n),
+    media: bytes,
+    run,
+    workload: uuid(2),
+    source: uuid(3),
+    destination: uuid(4),
+    source_boot: uuid(5),
+    destination_boot: uuid(6),
+    source_run: uuid(7),
+    destination_run: uuid(8),
+    source_permit: 11n,
+    destination_permit: 12n,
+    source_grant: position(10n),
+    after_source_retirement: position(20n),
+    after_destination_permit: position(30n),
+    destination_grant: position(40n),
     after_destination_release: position(50n),
   };
 }
@@ -34,12 +48,23 @@ function owner(role, start, grace, change = {}) {
   const bound = due + grace;
   return {
     session: { run, slot: role, media: bytes },
-    host: uuid(role === 'source' ? 3 : 4), boot: uuid(role === 'source' ? 5 : 6),
-    workload: uuid(2), execution: uuid(role === 'source' ? 7 : 8),
+    host: uuid(role === 'source' ? 3 : 4),
+    boot: uuid(role === 'source' ? 5 : 6),
+    workload: uuid(2),
+    execution: uuid(role === 'source' ? 7 : 8),
     permit: role === 'source' ? 11n : 12n,
-    first_sent_ns: start, first_due_ns: start + 90n * second, marker_ns: start + 5n * second,
-    renewed_sent_ns: sent, renewed_due_ns: due, complete_by_ns: bound, confirmed_ns: due + second,
-    native_halt: { running_ns: start + 91n * second, halt_record_ns: due + second / 2n, stopped_ns: due + second },
+    first_sent_ns: start,
+    first_due_ns: start + 90n * second,
+    marker_ns: start + 5n * second,
+    renewed_sent_ns: sent,
+    renewed_due_ns: due,
+    complete_by_ns: bound,
+    confirmed_ns: due + second,
+    native_halt: {
+      running_ns: start + 91n * second,
+      halt_record_ns: due + second / 2n,
+      stopped_ns: due + second,
+    },
     ...change,
   };
 }
@@ -60,11 +85,15 @@ const refuse = (call, pattern) => assert.throws(call, pattern);
 function clocks(side, offset, { start = 9800n, middle, end = 10600n } = {}) {
   const macBoot = side === 'source' ? uuid(5) : uuid(6);
   const boot = side === 'source' ? uuid(6) : uuid(5);
-  const anchor = seconds => {
+  const anchor = (seconds) => {
     const time = seconds * second;
     return {
-      boot, boottime_ns: String(time), monotonic_ns: String(time), monotonic_after_ns: String(time + 1n),
-      mac_sent_ns: String(time + offset), mac_received_ns: String(time + offset + 1_000_000n),
+      boot,
+      boottime_ns: String(time),
+      monotonic_ns: String(time),
+      monotonic_after_ns: String(time + 1n),
+      mac_sent_ns: String(time + offset),
+      mac_received_ns: String(time + offset + 1_000_000n),
     };
   };
   const before = anchor(start);
@@ -78,15 +107,23 @@ function clocks(side, offset, { start = 9800n, middle, end = 10600n } = {}) {
   };
 }
 
-const trial = (side, change) => ({ apple: side, run, media, receipts: receipts({ [side]: apple, change }) });
+const trial = (side, change) => ({
+  apple: side,
+  run,
+  media,
+  receipts: receipts({ [side]: apple, change }),
+});
 
 test('mixed move ordering projects only the KVM owner onto the continuous Mac clock', () => {
   for (const side of ['source', 'destination']) {
     const times = clocks(side, (side === 'source' ? -295n : 295n) * second);
     const result = mixedMoveOrdering(trial(side), times);
     assert.equal(result.status, 'pass');
-    assert.ok(BigInt(result.minimum_gap_ns) > 980_000_000n && BigInt(result.minimum_gap_ns) < second);
-    const native = side === 'source' ? result.source_last_execution_by : result.destination_start_not_before;
+    assert.ok(
+      BigInt(result.minimum_gap_ns) > 980_000_000n && BigInt(result.minimum_gap_ns) < second,
+    );
+    const native =
+      side === 'source' ? result.source_last_execution_by : result.destination_start_not_before;
     assert.equal(native.earliest_ns, native.latest_ns);
     assert.equal(native.earliest_ns, String((side === 'source' ? 10104n : 10400n) * second));
     // The local timestamps look far apart. The measured intervals now overlap.
@@ -138,10 +175,7 @@ test('mixed move ordering checks the complete Apple run and takes the later sour
   const last = start + 104n * second;
   const later = last + 2_000_000n;
   const halt = owner('source', start, apple).native_halt;
-  for (const source of [
-    { confirmed_ns: later },
-    { native_halt: { ...halt, stopped_ns: later } },
-  ]) {
+  for (const source of [{ confirmed_ns: later }, { native_halt: { ...halt, stopped_ns: later } }]) {
     const input = trial('source', { source });
     const result = mixedMoveOrdering(input, times);
     assert.equal(result.source_last_execution_by.latest_ns, String(later));
@@ -177,7 +211,10 @@ test('mixed move ordering requires canonical samples and the actual calibrated K
 test('mixed move grade accepts an Apple source and a KVM destination', () => {
   const result = grade('source', { source: apple });
   assert.equal(BigInt(result.source.complete_by_ns) - BigInt(result.source.renewed_due_ns), apple);
-  assert.equal(BigInt(result.destination.complete_by_ns) - BigInt(result.destination.renewed_due_ns), kvm);
+  assert.equal(
+    BigInt(result.destination.complete_by_ns) - BigInt(result.destination.renewed_due_ns),
+    kvm,
+  );
   assert.deepEqual(Object.keys(result), ['control', 'source', 'destination']);
   assert.equal(result.control.source_permit, '11');
   assert.equal(result.source.permit, '11');
@@ -187,7 +224,10 @@ test('mixed move grade accepts an Apple source and a KVM destination', () => {
 test('mixed move grade accepts a KVM source and an Apple destination', () => {
   const result = grade('destination', { destination: apple });
   assert.equal(BigInt(result.source.complete_by_ns) - BigInt(result.source.renewed_due_ns), kvm);
-  assert.equal(BigInt(result.destination.complete_by_ns) - BigInt(result.destination.renewed_due_ns), apple);
+  assert.equal(
+    BigInt(result.destination.complete_by_ns) - BigInt(result.destination.renewed_due_ns),
+    apple,
+  );
 });
 
 test('mixed move grade refuses swapped roles in both directions', () => {
@@ -198,7 +238,10 @@ test('mixed move grade refuses swapped roles in both directions', () => {
 });
 
 test('mixed move grade refuses a bound that is not exact for either side', () => {
-  for (const [side, field] of [['source', 'source'], ['destination', 'destination']]) {
+  for (const [side, field] of [
+    ['source', 'source'],
+    ['destination', 'destination'],
+  ]) {
     for (const wrong of [kvm, apple - 1n, apple + 1n, apple + second, 4n * second]) {
       refuse(() => grade(side, { source: kvm, destination: kvm, [field]: wrong }), /timing/);
     }
@@ -212,7 +255,20 @@ test('mixed move grade refuses a bound that is not exact for either side', () =>
 
 test('mixed move grade refuses a missing or bogus Apple role', () => {
   const parts = receipts({ source: apple });
-  for (const bad of [undefined, null, '', 'Source', 'both', 'control', 'kvm', 0, 1, true, ['source'], { toString: () => 'source' }]) {
+  for (const bad of [
+    undefined,
+    null,
+    '',
+    'Source',
+    'both',
+    'control',
+    'kvm',
+    0,
+    1,
+    true,
+    ['source'],
+    { toString: () => 'source' },
+  ]) {
     refuse(() => mixedMoveEvidence({ run, media, receipts: parts, apple: bad }), /apple role/);
   }
   refuse(() => mixedMoveEvidence({ run, media, receipts: parts }), /apple role/);
@@ -222,32 +278,118 @@ test('mixed move grade refuses a missing or bogus Apple role', () => {
 
 test('mixed move grade shares the identity, position, timing and media checks', () => {
   grade('source', { source: apple });
-  const ctl = (mutate) => { const c = control(); mutate(c); return { source: apple, ctl: c }; };
+  const ctl = (mutate) => {
+    const c = control();
+    mutate(c);
+    return { source: apple, ctl: c };
+  };
   const cases = [
     [{ source: apple, change: { source: { host: uuid(99) } } }, /source identity/],
     [{ source: apple, change: { destination: { workload: uuid(99) } } }, /destination identity/],
     [{ source: apple, change: { source: { permit: 13n } } }, /source identity/],
-    [{ source: apple, change: { source: { session: { run: uuid(99), slot: 'source', media: bytes } } } }, /source session/],
-    [{ source: apple, change: { destination: { session: { run, slot: 'source', media: bytes } } } }, /destination session/],
-    [{ source: apple, change: { source: { session: { run, slot: 'source', media: bytes.map(() => 0) } } } }, /source media/],
+    [
+      {
+        source: apple,
+        change: { source: { session: { run: uuid(99), slot: 'source', media: bytes } } },
+      },
+      /source session/,
+    ],
+    [
+      {
+        source: apple,
+        change: { destination: { session: { run, slot: 'source', media: bytes } } },
+      },
+      /destination session/,
+    ],
+    [
+      {
+        source: apple,
+        change: { source: { session: { run, slot: 'source', media: bytes.map(() => 0) } } },
+      },
+      /source media/,
+    ],
     [{ source: apple, change: { source: { native_halt: null } } }, /source timestamps/],
     [{ source: apple, change: { source: { first_due_ns: 1n } } }, /source timing/],
     [{ source: apple, change: { source: { renewed_due_ns: 1n } } }, /source timing/],
     [{ source: apple, change: { source: { confirmed_ns: 1n } } }, /source timing/],
     [{ source: apple, change: { destination: { marker_ns: 1n } } }, /destination timing/],
-    [ctl(c => { c.after_destination_release.index = 5n; }), /after_destination_release/],
-    [ctl(c => { c.destination_grant.leader = uuid(51); }), /destination_grant/],
-    [ctl(c => { c.media = bytes.map(() => 0); }), /control media/],
-    [ctl(c => { c.destination = c.source; }), /control identities/],
-    [ctl(c => { c.destination_permit = c.source_permit; }), /control permits/],
+    [
+      ctl((c) => {
+        c.after_destination_release.index = 5n;
+      }),
+      /after_destination_release/,
+    ],
+    [
+      ctl((c) => {
+        c.destination_grant.leader = uuid(51);
+      }),
+      /destination_grant/,
+    ],
+    [
+      ctl((c) => {
+        c.media = bytes.map(() => 0);
+      }),
+      /control media/,
+    ],
+    [
+      ctl((c) => {
+        c.destination = c.source;
+      }),
+      /control identities/,
+    ],
+    [
+      ctl((c) => {
+        c.destination_permit = c.source_permit;
+      }),
+      /control permits/,
+    ],
   ];
   for (const [parts, pattern] of cases) refuse(() => grade('source', parts), pattern);
-  refuse(() => mixedMoveEvidence({ run: uuid(9), media, receipts: receipts({ source: apple }), apple: 'source' }), /control identities/);
-  refuse(() => mixedMoveEvidence({ run, media: 'cd'.repeat(32), receipts: receipts({ source: apple }), apple: 'source' }), /control media/);
-  refuse(() => mixedMoveEvidence({ run, media: 'xyz', receipts: receipts({ source: apple }), apple: 'source' }), /media pin/);
-  refuse(() => mixedMoveEvidence({ run: 'nope', media, receipts: receipts({ source: apple }), apple: 'source' }), /run/);
+  refuse(
+    () =>
+      mixedMoveEvidence({
+        run: uuid(9),
+        media,
+        receipts: receipts({ source: apple }),
+        apple: 'source',
+      }),
+    /control identities/,
+  );
+  refuse(
+    () =>
+      mixedMoveEvidence({
+        run,
+        media: 'cd'.repeat(32),
+        receipts: receipts({ source: apple }),
+        apple: 'source',
+      }),
+    /control media/,
+  );
+  refuse(
+    () =>
+      mixedMoveEvidence({
+        run,
+        media: 'xyz',
+        receipts: receipts({ source: apple }),
+        apple: 'source',
+      }),
+    /media pin/,
+  );
+  refuse(
+    () =>
+      mixedMoveEvidence({
+        run: 'nope',
+        media,
+        receipts: receipts({ source: apple }),
+        apple: 'source',
+      }),
+    /run/,
+  );
   const { control: c, source } = receipts({ source: apple });
-  refuse(() => mixedMoveEvidence({ run, media, receipts: { control: c, source }, apple: 'source' }), /receipts/);
+  refuse(
+    () => mixedMoveEvidence({ run, media, receipts: { control: c, source }, apple: 'source' }),
+    /receipts/,
+  );
   const u64 = receipts({ source: apple });
   u64.source = u64.source.replace(/"permit":11/, '"permit":18446744073709551616');
   refuse(() => mixedMoveEvidence({ run, media, receipts: u64, apple: 'source' }), /source JSON/);
@@ -256,12 +398,32 @@ test('mixed move grade shares the identity, position, timing and media checks', 
 test('plain move grade stays KVM on both sides whatever else it is given', () => {
   const plain = moveEvidence({ run, media, receipts: receipts() });
   assert.equal(BigInt(plain.source.complete_by_ns) - BigInt(plain.source.renewed_due_ns), kvm);
-  for (const extra of [{ apple: 'source' }, { apple: 'destination' }, { apple: 'bogus' }, { apple: true }]) {
+  for (const extra of [
+    { apple: 'source' },
+    { apple: 'destination' },
+    { apple: 'bogus' },
+    { apple: true },
+  ]) {
     moveEvidence({ run, media, receipts: receipts(), ...extra });
-    refuse(() => moveEvidence({ run, media, receipts: receipts({ source: apple }), ...extra }), /source timing/);
-    refuse(() => moveEvidence({ run, media, receipts: receipts({ destination: apple }), ...extra }), /destination timing/);
+    refuse(
+      () => moveEvidence({ run, media, receipts: receipts({ source: apple }), ...extra }),
+      /source timing/,
+    );
+    refuse(
+      () => moveEvidence({ run, media, receipts: receipts({ destination: apple }), ...extra }),
+      /destination timing/,
+    );
   }
-  refuse(() => moveEvidence({ run, media, receipts: receipts({ source: apple, destination: apple }), apple: 'source' }), /timing/);
+  refuse(
+    () =>
+      moveEvidence({
+        run,
+        media,
+        receipts: receipts({ source: apple, destination: apple }),
+        apple: 'source',
+      }),
+    /timing/,
+  );
   refuse(() => moveEvidence(), /run/);
 });
 

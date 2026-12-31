@@ -1,9 +1,9 @@
 use super::*;
 use crate::tests::{command, operator};
 use canaveral_domain::{
-    testing::compute::{vm_object, VmExecutionFixture, VmExecutionPlan},
     Actor, Applied, ControlCaIssuer, CredentialKind, HostRole, Mutation, NodeActor, NodeBudgets,
     NodeRoles, ProjectScope, Query, QueryKind, Resource, Resources, View,
+    testing::compute::{VmExecutionFixture, VmExecutionPlan, vm_object},
 };
 
 /// Place three VM replicas on the same host enrolled after the voter roster is pinned.

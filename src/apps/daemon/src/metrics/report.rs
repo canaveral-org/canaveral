@@ -1,7 +1,7 @@
 //! The answers of the metrics reads.
 
-use super::{Hub, Ring, Sample, EVERY, IDLE, WINDOW};
-use crate::{container_output::Slot, ApiResult};
+use super::{EVERY, Hub, IDLE, Ring, Sample, WINDOW};
+use crate::{ApiResult, container_output::Slot};
 use canaveral_domain::{Ability, ErrorCode, Node, NodeActor};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

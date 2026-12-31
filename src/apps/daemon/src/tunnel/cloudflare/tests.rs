@@ -1,10 +1,10 @@
 use super::*;
 use axum::{
-    body::{to_bytes, Body},
+    Json, Router,
+    body::{Body, to_bytes},
     extract::State,
     http::Request,
     response::IntoResponse,
-    Json, Router,
 };
 use hyper::StatusCode;
 use std::sync::{Arc, Mutex};
@@ -146,13 +146,15 @@ async fn simulate(
         } else if path == format!("/zones/{ZONE}") {
             json!({ "name": "example.com", "account": { "id": ACCOUNT } })
         } else if path == tunnels && method == Method::GET {
-            json!(state
-                .tunnel
-                .iter()
-                .filter(|row| {
-                    !query.contains("name=") || query.contains(row["name"].as_str().unwrap())
-                })
-                .collect::<Vec<_>>())
+            json!(
+                state
+                    .tunnel
+                    .iter()
+                    .filter(|row| {
+                        !query.contains("name=") || query.contains(row["name"].as_str().unwrap())
+                    })
+                    .collect::<Vec<_>>()
+            )
         } else if path == tunnels && method == Method::POST && state.tunnel.is_none() {
             assert_eq!(body["config_src"], "cloudflare");
             state.tunnel =
@@ -228,11 +230,12 @@ async fn simulate(
                 })
                 .collect();
             return ok(
-                json!(rows
-                    .iter()
-                    .skip((page - 1) * per_page)
-                    .take(per_page)
-                    .collect::<Vec<_>>()),
+                json!(
+                    rows.iter()
+                        .skip((page - 1) * per_page)
+                        .take(per_page)
+                        .collect::<Vec<_>>()
+                ),
                 rows.len().div_ceil(per_page),
             );
         } else if path == records && method == Method::POST && state.record.is_none() {
@@ -461,10 +464,12 @@ async fn zone_owns_the_apex_and_its_subdomains_only() {
     let provider = &fixture.provider;
     provider.check_key().await.unwrap();
     fixture.change(|state| {
-        assert!(state
-            .calls
-            .iter()
-            .any(|call| call.starts_with(&format!("GET /zones/{ZONE}?"))))
+        assert!(
+            state
+                .calls
+                .iter()
+                .any(|call| call.starts_with(&format!("GET /zones/{ZONE}?")))
+        )
     });
     let mut tunnel = intent();
     tunnel.id = Some(provider.ensure_tunnel(&tunnel).await.unwrap());
@@ -482,10 +487,12 @@ async fn zone_owns_the_apex_and_its_subdomains_only() {
             Err(Error::InvalidConfiguration)
         );
     }
-    assert!(provider
-        .ensure_dns(&tunnel, &intent(), "example.com")
-        .await
-        .is_ok());
+    assert!(
+        provider
+            .ensure_dns(&tunnel, &intent(), "example.com")
+            .await
+            .is_ok()
+    );
     fixture.change(|state| assert_eq!(state.created, 2));
 }
 

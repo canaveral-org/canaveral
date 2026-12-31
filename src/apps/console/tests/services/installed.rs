@@ -3,10 +3,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use canaveral_sdk::{types::RemotePlacementStep, ErrorCode, ListOptions};
+use canaveral_sdk::{ErrorCode, ListOptions, types::RemotePlacementStep};
 
-use super::{change, click, common, retype, scroll_settings_to, visit, Route, TestAppContext};
-use common::daemon::{leaves, next_poll, shows, Installation};
+use super::{Route, TestAppContext, change, click, common, retype, scroll_settings_to, visit};
+use common::daemon::{Installation, leaves, next_poll, shows};
 
 #[gpui_kit::test]
 async fn the_console_can_read_after_an_idle_connection(cx: &mut TestAppContext) {
@@ -33,10 +33,11 @@ async fn the_console_can_read_after_an_idle_connection(cx: &mut TestAppContext) 
     common::settle(cx);
     cx.update(|cx| {
         let list = list.read(cx);
-        assert!(list
-            .state()
-            .loaded()
-            .is_some_and(|services| services.iter().any(|entry| entry.id == service)));
+        assert!(
+            list.state()
+                .loaded()
+                .is_some_and(|services| services.iter().any(|entry| entry.id == service))
+        );
     });
 }
 

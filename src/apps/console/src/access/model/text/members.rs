@@ -14,13 +14,11 @@ pub const OWNERS_ONLY: &str =
     "Only an owner of this organisation sees its members and invitations.";
 
 pub const ADD: &str = "Add a member";
-pub const ADD_INTRO: &str =
-    "The new member gets a setup credential, which is shown once. Give it to them: with it they set up an account or, signed in, accept the invitation.";
+pub const ADD_INTRO: &str = "The new member gets a setup credential, which is shown once. Give it to them: with it they set up an account or, signed in, accept the invitation.";
 pub const ADD_SUBMIT: &str = "Add member";
 pub const ROLE: &str = "Role";
 pub const CHANGE_ROLE: &str = "Change role";
-pub const CHANGE_ROLE_INTRO: &str =
-    "An owner manages the organisation, its members and its projects. A member uses the projects they are given access to.";
+pub const CHANGE_ROLE_INTRO: &str = "An owner manages the organisation, its members and its projects. A member uses the projects they are given access to.";
 pub const SAVE: &str = "Save";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove member";
@@ -30,11 +28,9 @@ pub const REMOVE_LAST_OWNER: &str = "An owner cannot be removed while they are t
 pub const REMOVE_SUBMIT: &str = "Remove member";
 
 pub const NEW_SETUP: &str = "New setup credential";
-pub const NEW_SETUP_INTRO: &str =
-    "A new setup credential replaces one that was not used yet, which then stops working. It is shown once.";
+pub const NEW_SETUP_INTRO: &str = "A new setup credential replaces one that was not used yet, which then stops working. It is shown once.";
 pub const FIRST_OWNER_SETUP: &str = "First owner setup";
-pub const FIRST_OWNER_SETUP_INTRO: &str =
-    "This organisation has no owner yet. A setup credential for its first owner replaces any earlier one, which then stops working. It is shown once.";
+pub const FIRST_OWNER_SETUP_INTRO: &str = "This organisation has no owner yet. A setup credential for its first owner replaces any earlier one, which then stops working. It is shown once.";
 pub const ISSUE: &str = "Issue credential";
 /// The title of the dialog that shows a setup credential once.
 pub const SETUP_CREDENTIAL: &str = "Setup credential";

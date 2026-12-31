@@ -76,7 +76,12 @@ jobs:
       matrix:
         include:
           # Hosted arm64 runners have no KVM, so QEMU imitates the processor.
-          - { arch: arm64, runner: ubuntu-24.04-arm, emulate: 1, qemu: qemu-system-arm qemu-efi-aarch64 }
+          - {
+              arch: arm64,
+              runner: ubuntu-24.04-arm,
+              emulate: 1,
+              qemu: qemu-system-arm qemu-efi-aarch64,
+            }
           - { arch: x86-64, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf }
     name: trial (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}

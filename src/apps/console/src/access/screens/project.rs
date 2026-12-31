@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{self, ButtonKind, ButtonState, Symbol},
     model::{
         errors::{self, Wording},
@@ -26,11 +26,11 @@ use crate::{
 };
 
 use super::{
+    Navigate,
     change_dialog::{
         self, Change, ChangeDialog, CheckSpec, ChoiceSpec, Done, FieldSpec, Form, Values,
     },
     settings::SettingsScreen,
-    Navigate,
 };
 
 pub struct ProjectScreen {
@@ -509,18 +509,20 @@ impl ProjectScreen {
             |project| {
                 let made = text::made(project.created_at);
                 let about = vec![
-                    kit::spoken("made", made.clone(), kit::quiet(made, cx)).into_any_element()
+                    kit::spoken("made", made.clone(), kit::quiet(made, cx)).into_any_element(),
                 ];
                 let counts = counts.into_iter();
                 let counts = counts.filter_map(|(name, count)| Some((name, count?.to_string())));
-                let actions = vec![kit::button_of(
-                    "rename-project",
-                    words::RENAME,
-                    ButtonKind::Usual,
-                    ButtonState::Ready,
-                    cx.listener(|this, _, window, cx| this.rename(window, cx)),
-                )
-                .into_any_element()];
+                let actions = vec![
+                    kit::button_of(
+                        "rename-project",
+                        words::RENAME,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
+                        cx.listener(|this, _, window, cx| this.rename(window, cx)),
+                    )
+                    .into_any_element(),
+                ];
                 kit::overview(
                     "project",
                     Symbol::Projects,

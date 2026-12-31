@@ -13,10 +13,10 @@ use canaveral_sdk::types::{
     CanvasPlace, DatabaseResource, Id, Node, Plugin, Project, ProjectMember, ProjectRole, ShownApps,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
-    ElementId, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, TestSupportExt as _, WeakEntity, Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{
@@ -24,16 +24,15 @@ use super::{
     applying::Waiting,
     details::{self, Joined},
     layout::covers,
-    map::{uses_volume, Answers, Map, Thing},
+    map::{Answers, Map, Thing, uses_volume},
     places::Places,
-    provider::{ProjectBlocks, COPY},
+    provider::{COPY, ProjectBlocks},
     text as words,
 };
 use crate::{
     api::{
-        self,
+        self, Live, MutationId, MutationState, Mutations, Session,
         live::{self, ProjectThings},
-        Live, MutationId, MutationState, Mutations, Session,
     },
     canvas::{BlockPosition, BlockRow, CanvasEvent, CanvasView, Command, Refusal, Tone},
     kit::{self, bars},
@@ -49,9 +48,8 @@ use crate::{
         volumes,
     },
     screens::{
-        self,
+        self, Navigate,
         new_service::{NewServiceScreen, Plan},
-        Navigate,
     },
     service_panel::{self, ServicePanel, Tab},
 };

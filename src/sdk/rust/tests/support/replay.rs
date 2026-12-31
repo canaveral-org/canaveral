@@ -8,12 +8,12 @@
 #![allow(dead_code)]
 
 use axum::{
+    Router,
     body::{Body, Bytes},
     http::{HeaderMap, Method, StatusCode, Uri},
     response::Response,
-    Router,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::net::TcpListener;
 

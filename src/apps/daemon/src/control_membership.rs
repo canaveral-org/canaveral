@@ -1,21 +1,21 @@
 use crate::host::CONTROL_CHANGE_FEATURE;
 use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
-    control_relay_allows, eligible_control_learner, remove_control_authority, Ability, Actor,
-    Collection, Command, ErrorCode, Node, NodeActor, PermanentKind, PermanentProtection,
-    PermanentReconcileItem, PublicControlCa, Query, QueryKind, StorageResult, Store, View,
-    CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE,
+    Ability, Actor, CONTROL_ROLE_EFFECT_VERSION, Collection, Command, DEFAULT_PAGE_SIZE, ErrorCode,
+    Node, NodeActor, PermanentKind, PermanentProtection, PermanentReconcileItem, PublicControlCa,
+    Query, QueryKind, StorageResult, Store, View, control_relay_allows, eligible_control_learner,
+    remove_control_authority,
 };
 use canaveral_store::{
+    SqliteStore,
     replication::{
         Configuration, ConsensusGate, LeaderBarrier, LeaderBarrierError, LogPosition,
         MembershipChange, MembershipDomainEffect, MembershipError, MembershipIntent, Peer,
         PeerIdentity, PeerProgress, PromotionBlocker, Revision, TrustCheckpointArchive,
     },
-    SqliteStore,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::net::SocketAddr;

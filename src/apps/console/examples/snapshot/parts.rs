@@ -11,8 +11,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::types::AppIcon;
 use gpui_kit::{
-    px, App, AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Render, Styled as _, Window,
+    App, AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState,
+    ParentElement as _, Render, Styled as _, Window, px,
 };
 
 #[derive(Clone, Copy)]
@@ -168,13 +168,15 @@ impl Parts {
                 group = group.child(
                     app.with(
                         "app",
-                        vec![kit::open_button(
-                            "open-app",
-                            "Open",
-                            "Open Library".into(),
-                            |_, _, _| {},
-                        )
-                        .into_any_element()],
+                        vec![
+                            kit::open_button(
+                                "open-app",
+                                "Open",
+                                "Open Library".into(),
+                                |_, _, _| {},
+                            )
+                            .into_any_element(),
+                        ],
                         Some(
                             kit::star(
                                 "favourite",
@@ -293,8 +295,10 @@ impl Parts {
                         "project-preview",
                         "Example Website",
                         None,
-                        vec![kit::project_picture(kit::Picture::Locked, false, None, cx)
-                            .into_any_element()],
+                        vec![
+                            kit::project_picture(kit::Picture::Locked, false, None, cx)
+                                .into_any_element(),
+                        ],
                     )
                     .project_preview("Example Website"),
                 );
@@ -459,14 +463,16 @@ impl Parts {
                     0,
                     vec!["Changes the image.".into()],
                     None,
-                    vec![kit::review::quiet_button(
-                        "sample-take-back",
-                        "Take back",
-                        None,
-                        true,
-                        |_, _, _| {},
-                    )
-                    .into_any_element()],
+                    vec![
+                        kit::review::quiet_button(
+                            "sample-take-back",
+                            "Take back",
+                            None,
+                            true,
+                            |_, _, _| {},
+                        )
+                        .into_any_element(),
+                    ],
                     cx,
                 );
                 group = group
@@ -905,18 +911,20 @@ impl Parts {
                 group = group
                     .child(kit::machine::rollup(
                         kit::ring::ring(Some(0.42), 42., meter_colour, cx),
-                        vec![kit::machine::summary(
-                            "machine",
-                            canaveral_console::model::map::Shape::SmallPc,
-                            Description::machine(
-                                "Birch",
-                                "8 CPUs · 16 GB",
-                                (Tone::Active, "Healthy".into()),
-                            ),
-                            false,
-                            cx,
-                        )
-                        .into_any_element()],
+                        vec![
+                            kit::machine::summary(
+                                "machine",
+                                canaveral_console::model::map::Shape::SmallPc,
+                                Description::machine(
+                                    "Birch",
+                                    "8 CPUs · 16 GB",
+                                    (Tone::Active, "Healthy".into()),
+                                ),
+                                false,
+                                cx,
+                            )
+                            .into_any_element(),
+                        ],
                     ))
                     .child(kit::machine::machine(
                         canaveral_console::model::map::Shape::Server,
@@ -942,14 +950,16 @@ impl Parts {
                     Kind::Vm,
                     "Builder",
                     Some((Tone::Active, "Running".into())),
-                    vec![kit::button_of(
-                        "edit-builder",
-                        "Edit",
-                        ButtonKind::Usual,
-                        ButtonState::Ready,
-                        |_, _, _| {},
-                    )
-                    .into_any_element()],
+                    vec![
+                        kit::button_of(
+                            "edit-builder",
+                            "Edit",
+                            ButtonKind::Usual,
+                            ButtonState::Ready,
+                            |_, _, _| {},
+                        )
+                        .into_any_element(),
+                    ],
                     cx,
                 ));
             }
@@ -972,12 +982,14 @@ impl Parts {
                         "note-card",
                         "Volume details",
                         None,
-                        vec![kit::note_in_card(
-                            "note",
-                            vec!["The files stay in the volume.".into()],
-                            cx,
-                        )
-                        .into_any_element()],
+                        vec![
+                            kit::note_in_card(
+                                "note",
+                                vec!["The files stay in the volume.".into()],
+                                cx,
+                            )
+                            .into_any_element(),
+                        ],
                     ));
                 group = group
                     .child(kit::quiet_line(

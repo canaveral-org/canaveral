@@ -1,6 +1,6 @@
 //! A person's colours and the text they can share with someone else.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::palette::{Appearance, Rgb};
 

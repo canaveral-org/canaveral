@@ -1549,10 +1549,11 @@ fn final_engine_refusals_end_dispatch_without_releasing_ownership() {
     );
     let late = f.report(volume, VolumeEvent::Provisioned { size_bytes: 4096 });
     f.complete(volume, refused(VolumeRefusal::Missing));
-    assert!(f
-        .volume(volume)
-        .conditions
-        .contains(&VolumeCondition::EngineRefused));
+    assert!(
+        f.volume(volume)
+            .conditions
+            .contains(&VolumeCondition::EngineRefused)
+    );
     assert!(f.copy(volume).dispatch.is_none());
     assert_eq!(f.ledger(HOST).volume_copies.get(&copy_id), Some(&4096));
     let Applied::VolumeDispatch(retry) = f.begin(volume, VolumeOperation::Provision) else {
@@ -1623,10 +1624,11 @@ fn final_engine_refusals_end_dispatch_without_releasing_ownership() {
         f.complete(volume, refused(reason));
         assert!(f.copy(volume).dispatch.is_none());
         assert!(f.copy(volume).ownership_uncertain);
-        assert!(f
-            .volume(volume)
-            .conditions
-            .contains(&VolumeCondition::EngineRefused));
+        assert!(
+            f.volume(volume)
+                .conditions
+                .contains(&VolumeCondition::EngineRefused)
+        );
         assert_eq!(f.ledger(HOST).volume_copies.get(&copy_id), Some(&8192));
     }
     assert!(matches!(
@@ -1741,10 +1743,11 @@ fn removed_copies_hold_their_bytes_until_audited_discard() {
         Applied::Empty
     );
     assert!(f.copy(volume).stale);
-    assert!(f
-        .volume(volume)
-        .conditions
-        .contains(&VolumeCondition::StaleCopy));
+    assert!(
+        f.volume(volume)
+            .conditions
+            .contains(&VolumeCondition::StaleCopy)
+    );
     assert_eq!(f.ledger(HOST).volume_copies.get(&copy_id), Some(&4096));
     let next = NodeActor {
         incarnation: HOST.incarnation + 1,
@@ -1809,10 +1812,11 @@ fn removed_copies_hold_their_bytes_until_audited_discard() {
         ),
         Applied::Resource(_)
     ));
-    assert!(f
-        .volume(volume)
-        .conditions
-        .contains(&VolumeCondition::StaleCopy));
+    assert!(
+        f.volume(volume)
+            .conditions
+            .contains(&VolumeCondition::StaleCopy)
+    );
 
     let discard = |epoch| Mutation::DiscardVolumeCopy {
         object: volume,

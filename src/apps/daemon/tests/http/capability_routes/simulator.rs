@@ -384,9 +384,11 @@ async fn an_agent_controls_the_simulator_that_another_mac_lends_it() {
         ["files.upload finish", "apps.install"]
     );
     // The Mac does not learn where the app was.
-    assert!(steps
-        .iter()
-        .all(|step| !step.2.to_string().contains("Hello")));
+    assert!(
+        steps
+            .iter()
+            .all(|step| !step.2.to_string().contains("Hello"))
+    );
 
     let launch = with(Some(next), json!({"app": APP}));
     agent.success("apps_launch", launch).await;

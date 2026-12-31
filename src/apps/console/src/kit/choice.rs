@@ -3,14 +3,15 @@
 use super::measure;
 use super::quiet;
 use gpui_kit::{
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
     component::{
+        ActiveTheme as _, Disableable as _,
         checkbox::Checkbox,
         label::Label,
         radio::{Radio, RadioGroup},
-        ActiveTheme as _, Disableable as _,
     },
-    div, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div,
 };
 
 /// More options than this stand side by side.

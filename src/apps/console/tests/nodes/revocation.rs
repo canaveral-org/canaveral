@@ -15,7 +15,7 @@ use canaveral_console::{
     screens::nodes::NodesScreen,
 };
 use canaveral_sdk::{
-    stored::SessionStore, ApiOrigin, CanaveralClient, ClientOptions, ErrorCode, ListOptions,
+    ApiOrigin, CanaveralClient, ClientOptions, ErrorCode, ListOptions, stored::SessionStore,
 };
 use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::Value;
@@ -188,11 +188,13 @@ async fn a_real_session_revocation_clears_the_nodes_screen(cx: &mut TestAppConte
     assert_eq!(super::common::state(cx), session::Session::Expired);
     cx.update(|cx| {
         assert_eq!(nodes.read(cx).state(), &LiveState::SignedOut);
-        assert!(screen.read(cx).nodes().is_none_or(|current| current
-            .read(cx)
-            .state()
-            .loaded()
-            .is_none()));
+        assert!(
+            screen.read(cx).nodes().is_none_or(|current| current
+                .read(cx)
+                .state()
+                .loaded()
+                .is_none())
+        );
     });
 
     drop(daemon);

@@ -1,7 +1,7 @@
 //! Install the pinned Firecracker release. The engine never comes from the
 //! distribution or from a search path.
 use super::engine_pin;
-use crate::{engine_store, Architecture};
+use crate::{Architecture, engine_store};
 use flate2::bufread::GzDecoder;
 use std::{
     fs::{self, File, OpenOptions},

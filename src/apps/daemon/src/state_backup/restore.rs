@@ -1,23 +1,23 @@
 //! Turn a backup into the state of a new machine.
 
 use super::{
-    missing_key, sealed, secrets_query, Contents, Part, IDENTITY, OPTIONAL, PREVIOUS_SECRETS_KEY,
-    SECRETS_KEY, STORE, WRAPPING_KEYS,
+    Contents, IDENTITY, OPTIONAL, PREVIOUS_SECRETS_KEY, Part, SECRETS_KEY, STORE, WRAPPING_KEYS,
+    missing_key, sealed, secrets_query,
 };
 use crate::{
     config, local,
     local_cli::Failure,
-    node_enrolment::{self, lock_directory, mesh, BootstrapReplica},
+    node_enrolment::{self, BootstrapReplica, lock_directory, mesh},
     private_file,
 };
 use canaveral_domain::{
-    parse_backup_unlock, recovery_key_fingerprint, Actor, CredentialKind, Query, QueryKind, View,
+    Actor, CredentialKind, Query, QueryKind, View, parse_backup_unlock, recovery_key_fingerprint,
 };
 use canaveral_store::{
+    STATE_FORMAT_VERSION, StoreMarker,
     backup::{read_stopped, restore_backup_image},
-    StoreMarker, STATE_FORMAT_VERSION,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Write},
@@ -421,8 +421,8 @@ mod tests {
     use super::*;
     use crate::{service_secrets::Custody, state_backup::Settings};
     use canaveral_domain::{
-        secret_object, testing::journal, Applied, Command, CommandV2, Fingerprint, Mutation,
-        Operation, Outcome, ProjectScope, SealedServiceSecret, ServiceSecrets, Store,
+        Applied, Command, CommandV2, Fingerprint, Mutation, Operation, Outcome, ProjectScope,
+        SealedServiceSecret, ServiceSecrets, Store, secret_object, testing::journal,
     };
     use canaveral_store::{SnapshotLimits, SqliteStore};
     use canaverald::{SecretCustody, SecretIntent};

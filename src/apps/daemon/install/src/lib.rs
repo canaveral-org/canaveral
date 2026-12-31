@@ -29,20 +29,20 @@ mod ledger;
 mod service;
 mod state_format;
 
-pub use adopt::{Takeover, KEPT_SETTINGS};
+pub use adopt::{KEPT_SETTINGS, Takeover};
 pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network, Runtime};
 #[cfg(unix)]
 pub use host::NativeHost;
 pub use host::{Entry, Host, Kind, Output};
-pub use layout::{Layout, Platform, SETUP_FILE};
 use layout::{KEEPER_UNIT, NETWORK_UNIT};
+pub use layout::{Layout, Platform, SETUP_FILE};
 #[cfg(unix)]
 pub use ledger::installation_pending;
 pub use semver::Version;
 pub use state_format::StateFormat;
 
 use account::Account;
-use host::{command, parent, MAX_BINARY, ROOT};
+use host::{MAX_BINARY, ROOT, command, parent};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, io, path::PathBuf};

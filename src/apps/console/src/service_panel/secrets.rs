@@ -8,14 +8,13 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Window,
 };
 
-use super::{model::text as panel, view::Reload, ServicePanel};
+use super::{ServicePanel, model::text as panel, view::Reload};
 use crate::{
     api::live,
     kit::{
-        self,
+        self, Symbol,
         detail_panel::{self, VariableValue},
         menu::MenuEntry,
-        Symbol,
     },
     model::{
         live::LiveState,

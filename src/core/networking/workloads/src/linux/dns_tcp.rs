@@ -1,5 +1,5 @@
-use crate::forwarder::{Pending, FORWARD_WINDOW};
-use crate::{resolver::MAX_QUERY, AttachmentHandle};
+use crate::forwarder::{FORWARD_WINDOW, Pending};
+use crate::{AttachmentHandle, resolver::MAX_QUERY};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -215,10 +215,12 @@ mod tests {
         }
         // The connection over the client's share was closed unanswered.
         let mut extra = [0; 1];
-        assert!(streams
-            .next()
-            .unwrap()
-            .read(&mut extra)
-            .map_or(true, |read| read == 0));
+        assert!(
+            streams
+                .next()
+                .unwrap()
+                .read(&mut extra)
+                .map_or(true, |read| read == 0)
+        );
     }
 }

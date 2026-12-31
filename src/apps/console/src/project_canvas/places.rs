@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use canaveral_sdk::types::{CanvasKind, CanvasPlace};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::map::Thing;
 use crate::canvas::BlockPosition;

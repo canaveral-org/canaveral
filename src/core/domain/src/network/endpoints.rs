@@ -98,7 +98,7 @@ pub(crate) fn endpoint_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::testing::{candidate, NetworkBuilder};
+    use crate::network::testing::{NetworkBuilder, candidate};
 
     fn actor(id: u128, incarnation: u64) -> NodeActor {
         NodeActor {
@@ -188,9 +188,11 @@ mod tests {
     #[test]
     fn a_consumer_outside_the_network_has_no_address() {
         let network = network();
-        assert!(network
-            .consumer_address(actor(10, 1), Uuid::from_u128(100))
-            .is_some());
+        assert!(
+            network
+                .consumer_address(actor(10, 1), Uuid::from_u128(100))
+                .is_some()
+        );
         assert_eq!(
             network.consumer_address(actor(10, 2), Uuid::from_u128(100)),
             None

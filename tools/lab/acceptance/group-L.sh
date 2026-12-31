@@ -59,7 +59,7 @@ watch_release_visitors() {
   local answer
   while :; do
     if answer=$(visit / 2>/dev/null); then
-      case "$answer" in v1|v2) ;; *) answer=unexpected ;; esac
+      case "$answer" in v1 | v2) ;; *) answer=unexpected ;; esac
     else
       answer=failed
     fi
@@ -98,7 +98,7 @@ release_cli() {
 with_release_history() {
   local status=0
   "$@" || status=$?
-  if (( status != 0 )); then
+  if ((status != 0)); then
     printf '\nStack release history at failure (JSON):\n' >&2
     timeout 15 "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" \
       --output json stack --organisation "$org" --project "$project" releases "${release_diagnostic_stack:-releases}" |
@@ -144,7 +144,7 @@ observe_release() {
   record_updater=''
   record_visitor=''
   release_measurements "$phase" || measurement_status=$?
-  (( command_status == 0 && measurement_status == 0 ))
+  ((command_status == 0 && measurement_status == 0))
 }
 
 release_started() {
@@ -163,7 +163,7 @@ release_install_v2() {
   cp "$CVL_REGISTRY/release-v2-digest" "$CVL_REGISTRY/next-tag" || return
   mv "$CVL_REGISTRY/next-tag" "$CVL_REGISTRY/release-tag" || return
   [[ $(release_digest) == "$digest_v2" ]] || return 1
-  "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION"     --output table stack --organisation "$org" --project "$project" apply "$scratch/v2.json" --yes     >"$scratch/interrupted-release.log" 2>&1 &
+  "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" --output table stack --organisation "$org" --project "$project" apply "$scratch/v2.json" --yes >"$scratch/interrupted-release.log" 2>&1 &
   installer=$!
   if ! wait_for 45 release_started 2; then
     kill "$installer" 2>/dev/null || true
@@ -187,7 +187,7 @@ release_install_broken() {
   generation=$(cli service show worker | jq -er .generation) || return
   release_cli apply "$scratch/broken.json" --yes \
     >"$scratch/broken.json.out" 2>"$scratch/broken.log" || code=$?
-  (( code > 0 && code < 124 )) || return 1
+  ((code > 0 && code < 124)) || return 1
   result=$(cli stack releases releases) || return
   reason=$(jq -er '.[0] | select(.number == 3 and .result.state == "stopped" and .result.service == "web" and
     (.result.recoveryError | not) and all(.steps[]; .service != "worker")) | .result.reason | select(. == "release_service_unready")' <<<"$result") || return
@@ -429,7 +429,7 @@ release_does_not_restore_rejected_version() {
   connect web && wait_for 25 release_answer v1 || return
   before=$(release_cli releases releases | jq -cS .) || return
   release_cli rollback releases --yes >"$scratch/second-rollback.json" 2>"$scratch/second-rollback.log" || status=$?
-  (( status == 4 )) || return 1
+  ((status == 4)) || return 1
   jq -Rrse 'split("\n") | map(fromjson? | objects | (.cause.code // .apiCode // .code) | strings) |
     last == "not_found"' "$scratch/second-rollback.log" >/dev/null || return
   after=$(release_cli releases releases | jq -cS .) || return
@@ -442,7 +442,7 @@ release_does_not_restore_rejected_version() {
 witness_new_leader() { # SURVIVING_VOTER OLD_SLOT OLD_TERM
   local known slot term
   read -r known slot term <<<"$(witness_leader_state "$1")"
-  [[ $known == known && $slot == guest-* && $slot != "$2" && $term =~ ^[0-9]+$ ]] && (( term > $3 )) || return 1
+  [[ $known == known && $slot == guest-* && $slot != "$2" && $term =~ ^[0-9]+$ ]] && ((term > $3)) || return 1
   printf '%s %s %s\n' "$known" "$slot" "$term"
 }
 
@@ -512,7 +512,7 @@ release_replace_leader() {
   touch "$scratch/restart-probes-ended"
   wait "$probe"
   awk '$1 != "ok" {printf "restart_api_failure(at_ms=%s,exit=%s,code=%s,status=%s) ",$2,$4,$6,$7}' "$scratch/restart-api-probe"
-  (( status == 0 )) || return 1
+  ((status == 0)) || return 1
   wait "$installer" || return 1
   jq -e '.complete and .release.number == 5 and .release.result.state == "installed"' "$scratch/restart-release.json" >/dev/null || return
   after=$(witness_daemon_starts) || return
@@ -560,7 +560,7 @@ release_rolls_back_after_second_service_fails() {
     jq -e '.complete and .release.number == 2' >/dev/null || return
   release_cli apply "$scratch/partial-broken.json" --yes \
     >"$scratch/partial-broken.out" 2>"$scratch/partial-broken.log" || status=$?
-  (( status == 5 )) || return 1
+  ((status == 5)) || return 1
   release_cli releases partial | jq -e '
     .[0] | .number == 3 and .result.state == "stopped" and
       .result.service == "partial-worker" and .result.reason == "release_service_unready" and
@@ -589,7 +589,7 @@ release_replaces_an_install_with_rollback() {
   wait_for 25 partial_release_started || return
   result=$(release_cli rollback partial --yes) || return
   wait "$installer" || status=$?
-  (( status == 5 )) || return 1
+  ((status == 5)) || return 1
   jq -e '.number == 6 and .restoredFrom == 2 and .result.state == "installed"' <<<"$result" >/dev/null || return
   release_cli releases partial | jq -e '
     .[1] | .number == 5 and .result.state == "replaced" and .result.number == 6 and
@@ -739,7 +739,7 @@ scenario() {
   volume_measurement() {
     printf 'before=%d after_update=%d after_failure=%d after_rollback=%d matched_bytes=%d warning_before_confirmation=%d' \
       "$before" "$after_update" "$after_failure" "$after_restore" "$((after_restore * ${#volume_value} / 2))" "$warned"
-    (( before && after_update && after_failure && after_restore && warned ))
+    ((before && after_update && after_failure && after_restore && warned))
   }
   check 'the same volume keeps its data across the releases and rollback' volume_measurement || true
   touch "$scratch/stop-witness"

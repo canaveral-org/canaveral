@@ -1,5 +1,5 @@
 use super::*;
-use crate::{fixtures::MemoryOrigin, tests::fixture, Classification, Floors, Limits};
+use crate::{Classification, Floors, Limits, fixtures::MemoryOrigin, tests::fixture};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Seek, SeekFrom};

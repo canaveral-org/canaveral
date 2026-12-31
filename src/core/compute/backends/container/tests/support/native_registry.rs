@@ -1,13 +1,13 @@
 #[path = "tar_framing.rs"]
 mod tar_framing;
 
-use super::registry_fixture::{reply, request, Registry};
+use super::registry_fixture::{Registry, reply, request};
 use canaveral_container::registry::{
     PullError, PullLimits, PulledImage, RegistryClient, RegistryCredentials, RegistryLogin,
     RegistryProject, RegistryReference, ResolvedImage,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;

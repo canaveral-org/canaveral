@@ -1,11 +1,10 @@
 //! The half that runs as root. It answers the requests of the screen, one line
 //! of JSON each, and starts the machine with the settings that were saved.
 use crate::{
-    change,
+    Answer, Request, change,
     settings::{self, Settings},
     status::{self, Adapter, RUN, STATE},
-    wifi::{self, Control, CONTROL},
-    Answer, Request,
+    wifi::{self, CONTROL, Control},
 };
 use nix::fcntl::{Flock, FlockArg};
 use std::{
@@ -30,11 +29,17 @@ pub fn serve(from: impl Read, mut to: impl Write) -> io::Result<()> {
     let mut from = io::BufReader::new(from);
     loop {
         let mut line = Vec::new();
-        if from.by_ref().take(LONGEST_REQUEST).read_until(b'\n', &mut line)? == 0 {
+        if from
+            .by_ref()
+            .take(LONGEST_REQUEST)
+            .read_until(b'\n', &mut line)?
+            == 0
+        {
             return Ok(());
         }
         // The screen sends nothing else, so this is not the screen.
-        let request = serde_json::from_slice(&line).map_err(|_| io::Error::other("this is not a request"))?;
+        let request =
+            serde_json::from_slice(&line).map_err(|_| io::Error::other("this is not a request"))?;
         let mut said = serde_json::to_vec(&answer(&request))?;
         said.push(b'\n');
         to.write_all(&said)?;
@@ -43,7 +48,10 @@ pub fn serve(from: impl Read, mut to: impl Write) -> io::Result<()> {
 }
 
 fn answer(request: &Request) -> Answer {
-    let wrong = |error: io::Error| Answer::Problem { text: format!("This did not work: {error}"), may_keep: false };
+    let wrong = |error: io::Error| Answer::Problem {
+        text: format!("This did not work: {error}"),
+        may_keep: false,
+    };
     match request {
         Request::Look {} => Answer::Status(status::look()),
         Request::Scan { adapter } => match scan(adapter) {
@@ -62,7 +70,10 @@ fn answer(request: &Request) -> Answer {
 }
 
 fn find(id: &str) -> Option<Adapter> {
-    status::look().adapters.into_iter().find(|adapter| adapter.id == id)
+    status::look()
+        .adapters
+        .into_iter()
+        .find(|adapter| adapter.id == id)
 }
 
 fn scan(id: &str) -> io::Result<Vec<wifi::Network>> {
@@ -138,7 +149,8 @@ fn connect(settings: &Settings, keep: bool) -> Result<(), Failed> {
 /// Uses settings, and finds out whether they work. `settle` is for an address
 /// that is still there from before.
 pub(crate) fn try_out(settings: &Settings, settle: Duration) -> Result<(), Failed> {
-    let adapter = find(&settings.adapter).ok_or(Failed("That network adapter is gone.".into(), false))?;
+    let adapter =
+        find(&settings.adapter).ok_or(Failed("That network adapter is gone.".into(), false))?;
     if adapter.wifi != settings.wifi.is_some() {
         return Err(Failed(
             if adapter.wifi {
@@ -166,11 +178,19 @@ pub(crate) fn try_out(settings: &Settings, settle: Duration) -> Result<(), Faile
 pub(crate) fn try_automatic(settle: Duration) -> Result<(), Failed> {
     put(None).map_err(broken)?;
     sleep(settle);
-    let ready = || status::look().adapters.iter().any(|adapter| adapter.link && !adapter.addresses.is_empty());
+    let ready = || {
+        status::look()
+            .adapters
+            .iter()
+            .any(|adapter| adapter.link && !adapter.addresses.is_empty())
+    };
     if wait_until(38, ready) {
         return Ok(());
     }
-    Err(Failed("No network gives this machine an address.".into(), true))
+    Err(Failed(
+        "No network gives this machine an address.".into(),
+        true,
+    ))
 }
 
 fn wait_until(seconds: u64, mut ready: impl FnMut() -> bool) -> bool {
@@ -213,24 +233,44 @@ fn attempt(settings: &Settings, adapter: &Adapter, events: Option<&Control>) -> 
             return Err(Failed(why.into(), true));
         }
     } else if !wait_until(8, || look().link) {
-        return Err(Failed(format!("No cable is connected to {}.", adapter.name), true));
+        return Err(Failed(
+            format!("No cable is connected to {}.", adapter.name),
+            true,
+        ));
     }
 
-    let wanted = settings.fixed.as_ref().map(|fixed| fixed.address.to_string());
+    let wanted = settings
+        .fixed
+        .as_ref()
+        .map(|fixed| fixed.address.to_string());
     let addressed = wait_until(30, || {
         let addresses = look().addresses;
-        wanted.as_ref().map_or(!addresses.is_empty(), |wanted| addresses.contains(wanted))
+        wanted
+            .as_ref()
+            .map_or(!addresses.is_empty(), |wanted| addresses.contains(wanted))
     });
     if !addressed {
         return Err(match wanted {
-            Some(wanted) => Failed(format!("This machine could not take the address {wanted}."), true),
-            None => Failed("The network gives this machine no address. Enter one yourself.".into(), true),
+            Some(wanted) => Failed(
+                format!("This machine could not take the address {wanted}."),
+                true,
+            ),
+            None => Failed(
+                "The network gives this machine no address. Enter one yourself.".into(),
+                true,
+            ),
         });
     }
-    let router = settings.fixed.as_ref().map_or(last.router, |fixed| fixed.router);
+    let router = settings
+        .fixed
+        .as_ref()
+        .map_or(last.router, |fixed| fixed.router);
     match router {
         Some(IpAddr::V4(router)) if !wait_until(8, || answers(router.into(), &adapter.name)) => {
-            Err(Failed(format!("The router {router} does not answer."), true))
+            Err(Failed(
+                format!("The router {router} does not answer."),
+                true,
+            ))
         }
         _ => Ok(()),
     }
@@ -242,10 +282,18 @@ fn answers(router: IpAddr, adapter: &str) -> bool {
     if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
         // Another adapter can be in the same network.
         #[cfg(target_os = "linux")]
-        let _ = nix::sys::socket::setsockopt(&socket, nix::sys::socket::sockopt::BindToDevice, &adapter.into());
+        let _ = nix::sys::socket::setsockopt(
+            &socket,
+            nix::sys::socket::sockopt::BindToDevice,
+            &adapter.into(),
+        );
         let _ = socket.send_to(&[], (router, 9));
     }
-    knows(&fs::read_to_string("/proc/net/arp").unwrap_or_default(), &router.to_string(), adapter)
+    knows(
+        &fs::read_to_string("/proc/net/arp").unwrap_or_default(),
+        &router.to_string(),
+        adapter,
+    )
 }
 
 pub(crate) fn knows(table: &str, router: &str, adapter: &str) -> bool {
@@ -274,10 +322,15 @@ pub(crate) fn put_back(settings: Option<&Settings>) -> io::Result<()> {
 }
 
 pub(crate) fn all_followed(late: Vec<(String, io::Error)>) -> io::Result<()> {
-    late.into_iter().next().map_or(Ok(()), |(_, error)| Err(error))
+    late.into_iter()
+        .next()
+        .map_or(Ok(()), |(_, error)| Err(error))
 }
 
-pub(crate) fn own_followed(settings: Option<&Settings>, mut late: Vec<(String, io::Error)>) -> io::Result<()> {
+pub(crate) fn own_followed(
+    settings: Option<&Settings>,
+    mut late: Vec<(String, io::Error)>,
+) -> io::Result<()> {
     late.retain(|(adapter, _)| settings.is_some_and(|settings| settings.adapter == *adapter));
     all_followed(late)
 }
@@ -286,12 +339,20 @@ pub(crate) fn own_followed(settings: Option<&Settings>, mut late: Vec<(String, i
 fn use_now(settings: Option<&Settings>) -> io::Result<Vec<(String, io::Error)>> {
     write(settings)?;
     let mut late = Vec::new();
-    for adapter in status::adapters(Path::new("/")).into_iter().filter(|adapter| adapter.wifi) {
+    for adapter in status::adapters(Path::new("/"))
+        .into_iter()
+        .filter(|adapter| adapter.wifi)
+    {
         // Without the driver pack nothing listens here.
-        let Ok(control) = Control::open(Path::new(CONTROL), &adapter.name) else { continue };
+        let Ok(control) = Control::open(Path::new(CONTROL), &adapter.name) else {
+            continue;
+        };
         if let Err(error) = control.tell("RECONFIGURE") {
             eprintln!("canaveral-connection: {}: {error}", adapter.name);
-            let why = format!("the Wi-Fi adapter {} does not take new settings", adapter.name);
+            let why = format!(
+                "the Wi-Fi adapter {} does not take new settings",
+                adapter.name
+            );
             late.push((adapter.id, io::Error::other(why)));
         }
     }
@@ -312,7 +373,10 @@ fn write(settings: Option<&Settings>) -> io::Result<()> {
             settings::remove(&used)?;
         }
     }
-    for adapter in status::adapters(Path::new("/")).iter().filter(|adapter| adapter.wifi) {
+    for adapter in status::adapters(Path::new("/"))
+        .iter()
+        .filter(|adapter| adapter.wifi)
+    {
         write_wifi(adapter, settings)?;
     }
     Ok(())
@@ -320,14 +384,24 @@ fn write(settings: Option<&Settings>) -> io::Result<()> {
 
 fn write_wifi(adapter: &Adapter, settings: Option<&Settings>) -> io::Result<()> {
     let own = settings.filter(|settings| settings.adapter == adapter.id);
-    settings::replace(&file_for(&adapter.name), &settings::wifi_file(own.and_then(|own| own.wifi.as_ref())), 0o600)
+    settings::replace(
+        &file_for(&adapter.name),
+        &settings::wifi_file(own.and_then(|own| own.wifi.as_ref())),
+        0o600,
+    )
 }
 
 fn folders() -> io::Result<()> {
     fs::create_dir_all("/run/systemd/network")?;
     let private = Path::new(RUN).join("wifi");
-    fs::DirBuilder::new().recursive(true).mode(0o755).create(RUN)?;
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(private)
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o755)
+        .create(RUN)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(private)
 }
 
 /// Keeps the settings for the next start. The install medium does not: people
@@ -359,12 +433,18 @@ pub fn wifi(name: &str) -> io::Result<()> {
     folders()?;
     let adapters = status::adapters(Path::new("/"));
     // Somebody can take a USB adapter out while this starts.
-    let Some(adapter) = adapters.iter().find(|adapter| adapter.name == name && adapter.wifi) else {
+    let Some(adapter) = adapters
+        .iter()
+        .find(|adapter| adapter.name == name && adapter.wifi)
+    else {
         eprintln!("canaveral-connection: the Wi-Fi adapter {name} is gone");
         return Ok(());
     };
     write_wifi(adapter, status::current().as_ref())?;
-    Err(Command::new(PROGRAM).args(["-D", "nl80211", "-i", name, "-c"]).arg(file_for(name)).exec())
+    Err(Command::new(PROGRAM)
+        .args(["-D", "nl80211", "-i", name, "-c"])
+        .arg(file_for(name))
+        .exec())
 }
 
 fn run(command: &mut Command) -> io::Result<()> {
@@ -373,5 +453,7 @@ fn run(command: &mut Command) -> io::Result<()> {
         return Ok(());
     }
     let said = String::from_utf8_lossy(&output.stderr);
-    Err(io::Error::other(crate::clean(said.lines().last().unwrap_or("networkctl failed"))))
+    Err(io::Error::other(crate::clean(
+        said.lines().last().unwrap_or("networkctl failed"),
+    )))
 }

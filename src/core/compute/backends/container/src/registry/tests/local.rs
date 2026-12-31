@@ -1,8 +1,8 @@
 //! Starts from the image a machine already has, against a registry that
 //! counts what it is asked and an engine that keeps its layers in a folder.
 use super::*;
-use crate::registry::local::{find, import, Checks, Importer, Layer, Registered, Store};
 use crate::Error;
+use crate::registry::local::{Checks, Importer, Layer, Registered, Store, find, import};
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;

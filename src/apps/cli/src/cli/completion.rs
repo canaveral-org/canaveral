@@ -2,12 +2,13 @@
 //! loads asks this program again for each Tab, so names come from the cluster.
 
 use super::{
+    Api, Args, Failure,
     context::{self, Place},
     permanent::Kind,
-    reference, render, Api, Args, Failure,
+    reference, render,
 };
 use canaveral_sdk::Url;
-use clap::{builder::StyledStr, ArgMatches, Command, CommandFactory, ValueEnum};
+use clap::{ArgMatches, Command, CommandFactory, ValueEnum, builder::StyledStr};
 use clap_complete::{
     engine::{ArgValueCandidates, CompletionCandidate},
     env::{CompleteEnv, Shells},
@@ -17,7 +18,7 @@ use std::{
     ffi::OsString,
     io::Write,
     path::PathBuf,
-    sync::{mpsc, OnceLock},
+    sync::{OnceLock, mpsc},
     time::Duration,
 };
 use uuid::Uuid;
@@ -308,7 +309,7 @@ mod tests {
     use super::*;
     use crate::cli::context::Reference;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     fn words(line: &str) -> Vec<OsString> {
         line.split(' ').map(OsString::from).collect()

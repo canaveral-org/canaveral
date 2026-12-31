@@ -25,10 +25,11 @@ boot_console 1
 expect "the medium closes the chip too" "$(run "cat /sys/class/tpm/tpm0/pcr-sha256/15")" '[1-9A-F]'
 registers() { run "cd /sys/class/tpm/tpm0/pcr-sha256 && grep . 7 12 13 15"; }
 registers
-plan TARGET; refused no_recovery_key "a machine with a chip but without encryption"
+plan TARGET
+refused no_recovery_key "a machine with a chip but without encryption"
 
 step "2. install it"
-recovery_key > "$dir/recovery-key"
+recovery_key >"$dir/recovery-key"
 # Nobody has the private halves of these two.
 first="ed25519 $(printf '%042d' 1)A= first" second="ed25519 $(printf '%042d' 2)A= second"
 plan TARGET ".data.new.operatorKeys = [\"$first\"]"
@@ -98,9 +99,11 @@ partition=$(sfdisk -J "$dir/target.raw" | jq -c '.partitiontable.partitions[] | 
 loop=$(losetup --find --show --read-only --offset "$(($(echo "$partition" | jq .start) * 512))" \
   --sizelimit "$(($(echo "$partition" | jq .size) * 512))" "$dir/target.raw")
 opens() { cryptsetup open --readonly --test-passphrase --key-file "$1" "$loop"; }
-recovery_key > "$dir/wrong-key"
-right=0; opens "$dir/recovery-key" || right=$?
-wrong=0; opens "$dir/wrong-key" 2>/dev/null || wrong=$?
+recovery_key >"$dir/wrong-key"
+right=0
+opens "$dir/recovery-key" || right=$?
+wrong=0
+opens "$dir/wrong-key" 2>/dev/null || wrong=$?
 losetup --detach "$loop"
 [ "$right" = 0 ] || die "the recovery key does not open the data"
 [ "$wrong" != 0 ] || die "any key opens the data"
@@ -113,13 +116,16 @@ machine_start
 wait_for_medium "$off"
 expect "the medium recognises the data" "$(jq -c '.disks[] | select(.id | contains("TARGET")) | .state.encrypted' "$dir/seen.json")" '^true$'
 before=$(digest "$dir/target.raw")
-keep OTHER; refused nothing_to_keep "keeping the data of a blank disk"
-keep TARGET; refused no_recovery_key "keeping encrypted data without a key"
-keep TARGET "$(cat "$dir/wrong-key")"; refused wrong_recovery_key "a wrong recovery key"
+keep OTHER
+refused nothing_to_keep "keeping the data of a blank disk"
+keep TARGET
+refused no_recovery_key "keeping encrypted data without a key"
+keep TARGET "$(cat "$dir/wrong-key")"
+refused wrong_recovery_key "a wrong recovery key"
 [ "$before" = "$(digest "$dir/target.raw")" ] || die "a refused order changed the disk"
 echo "ok: the disk is unchanged"
 keep TARGET "$(cat "$dir/wrong-key")" "$(cat "$dir/recovery-key")"
-jq --arg key "$second" '.data.keep.operatorKeys = [$key]' "$dir/plan.json" > "$dir/plan.new"
+jq --arg key "$second" '.data.keep.operatorKeys = [$key]' "$dir/plan.json" >"$dir/plan.new"
 mv "$dir/plan.new" "$dir/plan.json"
 off=$(log_size "$node")
 carry_out
@@ -136,7 +142,8 @@ echo "ok: it is the same machine with a new system"
 turn_off
 rm "$dir/stick.raw"
 off=$(log_size "$node")
-machine_start; booted 1 "$off"
+machine_start
+booted 1 "$off"
 encrypted
 run "! systemctl --failed --no-legend --plain | grep ." ||
   die "a service failed: $(run "journalctl -b -o cat --no-pager -p warning | tail -n 30")"

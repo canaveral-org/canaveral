@@ -7,7 +7,9 @@
 # lab-acme-authority, with canaveral beside it)
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-[[ $# == 1 && -x $1 && -x $(dirname "$1")/canaveral ]] || { echo 'usage: test-host-loss.sh CANAVERALD' >&2; exit 2; }
+[[ $# == 1 && -x $1 && -x $(dirname "$1")/canaveral ]] || {
+  echo 'usage: test-host-loss.sh CANAVERALD' >&2; exit 2
+}
 if [[ $EUID != 0 ]]; then exec sudo -n --preserve-env=CNV_HTTPS_RUNTIME,CNV_HTTPS_LOG_LINES,CNV_LOSS_SECONDS bash "$0" "$1"; fi
 # Clean-up kills every process it can see, so go on only as process 1.
 if [[ ${CNV_HTTPS_INSIDE:-} != 1 || $$ != 1 ]]; then
@@ -307,9 +309,12 @@ others_answer() { # INDEX of the machine without power
   jq -e --arg lost "$(address "$1")" '
     all(del(.[$lost])[]; .longestGapMs < 10000 and .failed * 5 < .requests)' <<<"$seen" >/dev/null
 }
-ready_copies() { { copies "$web"; copies "$backend"; } | jq -s '[.[][] | select(.state == "ready")] | length'; }
+ready_copies() { {
+  copies "$web"
+  copies "$backend"
+} | jq -s '[.[][] | select(.state == "ready")] | length'; }
 copies_on() { grep -c "^host$1 " "$scratch/running" || true; } # INDEX, in the last list of running containers
-lose() { # INDEX NAME
+lose() {                                                       # INDEX NAME
   local since dark back held
   running >"$scratch/running"
   held=$(copies_on "$1")

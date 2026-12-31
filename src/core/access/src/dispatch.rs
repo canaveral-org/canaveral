@@ -4,10 +4,10 @@
 use super::authority::LeaseAuthority;
 use super::session::{Pending, SessionState};
 use super::{
-    contract, contract_error, network, ActiveProviders, CapabilityCall, CapabilityFuture,
-    CapabilityProvider, CapabilityResult, LifecycleAuthority, LifecycleProvider,
-    LocalCapabilityHop, ProviderBindings, Receipts, Route, TargetConnector, TargetGrant,
-    CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL, CAPABILITY_SESSION_IDLE,
+    ActiveProviders, CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL,
+    CAPABILITY_SESSION_IDLE, CapabilityCall, CapabilityFuture, CapabilityProvider,
+    CapabilityResult, LifecycleAuthority, LifecycleProvider, LocalCapabilityHop, ProviderBindings,
+    Receipts, Route, TargetConnector, TargetGrant, contract, contract_error, network,
 };
 use canaveral_agent_protocol::{
     self as wire, Binding, Deadlines, DriverEvent, Message, NodeDriver, StreamBinding,
@@ -18,12 +18,12 @@ use canaveral_domain_foundation::ErrorCode;
 use std::future::pending;
 use std::num::NonZeroU64;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{mpsc, oneshot, watch, Notify};
-use tokio::time::{timeout, Instant};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 impl LocalCapabilityHop {

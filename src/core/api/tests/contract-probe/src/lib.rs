@@ -96,14 +96,14 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{Query, RawPathParams};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
-use axum::routing::{on, MethodFilter};
-use axum::Router;
+use axum::routing::{MethodFilter, on};
 
-pub use canaveral_api::{from_value, validate, Error, Invalid, Validate};
+pub use canaveral_api::{Error, Invalid, Validate, from_value, validate};
 
 #[path = "../../../src/operation.rs"]
 pub mod operation;
@@ -117,7 +117,7 @@ mod generated {
 
 pub use generated::calls::*;
 pub use generated::types::*;
-pub use operation::{operation, Operation, OperationId, OPERATIONS};
+pub use operation::{OPERATIONS, Operation, OperationId, operation};
 
 use server::{BoxedCall, Context, RawRequest, RawResponse, Registrar};
 

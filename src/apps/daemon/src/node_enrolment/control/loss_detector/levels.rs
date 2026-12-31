@@ -233,9 +233,11 @@ async fn moves_of_several_lost_hosts_stop_at_the_budget_and_go_on() {
     let pass = 2 * (PROGRESS_BUDGET + 1);
     detector.advance_replacements(&store).await;
     assert_eq!(store.moved().len(), pass);
-    assert!(store.moved()[..15]
-        .iter()
-        .all(|moved| *moved == (SECOND, 0)));
+    assert!(
+        store.moved()[..15]
+            .iter()
+            .all(|moved| *moved == (SECOND, 0))
+    );
     assert_eq!(due_in(&detector, FIRST), MESH_READBACK);
     // The second host is done, so the first one goes on alone.
     for moved in [pass + PROGRESS_BUDGET + 1, 30] {

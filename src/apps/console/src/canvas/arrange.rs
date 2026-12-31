@@ -4,13 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui_kit::{point, Context};
+use gpui_kit::{Context, point};
 
 use super::{
-    geometry::{Place, Rect, GRID},
-    scene::{count, Scene},
-    view::{CanvasEvent, CanvasView},
     Action, BlockId, BlockPosition, Direction, Refusal,
+    geometry::{GRID, Place, Rect},
+    scene::{Scene, count},
+    view::{CanvasEvent, CanvasView},
 };
 
 /// Between two blocks that a line joins, side by side.

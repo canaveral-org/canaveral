@@ -1,8 +1,8 @@
 use crate::server::Frames;
 use canaveral_agent_protocol::{
-    Fault, Message, Session, Side, StreamBinding, StreamEvent, CONTROL_EVENT_CREDIT,
+    CONTROL_EVENT_CREDIT, Fault, Message, Session, Side, StreamBinding, StreamEvent,
 };
-use canaveral_capability::{Bytes, Error, NetworkLimits, CHUNK_BYTES};
+use canaveral_capability::{Bytes, CHUNK_BYTES, Error, NetworkLimits};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::task::JoinHandle;
-use tokio::time::{timeout, Instant};
+use tokio::time::{Instant, timeout};
 
 type Result<T> = canaveral_agent_protocol::Result<T>;
 

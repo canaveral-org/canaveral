@@ -3,16 +3,16 @@
 
 use crate::MachineKeys;
 use rustls::{
+    ClientConfig, DigitallySignedStruct, Error, SignatureScheme,
     client::{
-        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
         AlwaysResolvesClientRawPublicKeys,
+        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
-    crypto::{ring as provider, verify_tls13_signature_with_raw_key, CryptoProvider},
+    crypto::{CryptoProvider, ring as provider, verify_tls13_signature_with_raw_key},
     pki_types::{
         CertificateDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime,
     },
     sign::CertifiedKey,
-    ClientConfig, DigitallySignedStruct, Error, SignatureScheme,
 };
 use std::sync::Arc;
 use zeroize::Zeroizing;

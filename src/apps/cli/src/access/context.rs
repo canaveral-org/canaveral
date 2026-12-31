@@ -1,15 +1,14 @@
 //! The organisation and project that commands use when none is named, which
 //! `canaveral use` remembers per profile, and finding either by its name.
 
-use super::{completion, render, Api, Failure};
+use super::{Api, Failure, completion, render};
 use canaveral_sdk::{
-    collect_pages,
+    ApiOrigin, ListOptions, collect_pages,
     stored::{ProfileName, ProfileStore},
-    ApiOrigin, ListOptions,
 };
 use clap::Args;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     io::{self, Write},

@@ -19,7 +19,10 @@ say() {
     "$run" "$stage" "$1" "$boot" "$instance" "$device" "${2-}"
 }
 hold() {
-  while sleep 3600 & wait $!; do :; done
+  while
+    sleep 3600 &
+    wait $!
+  do :; done
   exit "$1"
 }
 refuse() {

@@ -1,8 +1,8 @@
 //! Verification over signed control checkpoints.
 use canaveral_domain::PublicControlCa;
 use canaveral_store::{
-    replication::{CommittedTrustEvidence, LogPosition, MembershipError, Peer, Revision},
     SqliteStore,
+    replication::{CommittedTrustEvidence, LogPosition, MembershipError, Peer, Revision},
 };
 use rcgen::{KeyPair, PublicKeyData, SigningKey};
 use ring::{digest, signature};
@@ -600,7 +600,7 @@ pub fn follow(trusted: &Checkpoint, chain: &[Proof]) -> Result<Checkpoint, Refus
 }
 
 pub(crate) fn ca_public_key(ca: &PublicControlCa) -> Result<Vec<u8>, Refusal> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     let der = STANDARD
         .decode(ca.certificate())
         .map_err(|_| Refusal::Invalid)?;
@@ -659,7 +659,7 @@ mod tests {
             .insert(voter, "0.0.0.0:8082".parse().unwrap());
         assert_eq!(proof.verify(&anchor), Err(Refusal::Invalid));
     }
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use rcgen::{KeyPair, SigningKey};
 
     #[test]
@@ -741,18 +741,22 @@ mod tests {
         checkpoint
             .voter_sets
             .push(BTreeSet::from([Uuid::from_u128(4)]));
-        assert!(crate::control_renewal::roster_from_verified_checkpoint(
-            &checkpoint,
-            crate::control_renewal::AuthorityEpoch::BOOTSTRAP
-        )
-        .is_none());
+        assert!(
+            crate::control_renewal::roster_from_verified_checkpoint(
+                &checkpoint,
+                crate::control_renewal::AuthorityEpoch::BOOTSTRAP
+            )
+            .is_none()
+        );
         checkpoint.voter_sets.pop();
         checkpoint.epoch += 1;
-        assert!(HostRenewalTrust::from_verified_checkpoint(
-            &checkpoint,
-            crate::control_renewal::AuthorityEpoch::BOOTSTRAP
-        )
-        .is_none());
+        assert!(
+            HostRenewalTrust::from_verified_checkpoint(
+                &checkpoint,
+                crate::control_renewal::AuthorityEpoch::BOOTSTRAP
+            )
+            .is_none()
+        );
         // The same checkpoint projects only under its own exact epoch.
         let recovered = crate::control_renewal::AuthorityEpoch::new(2).unwrap();
         let trust = HostRenewalTrust::from_verified_checkpoint(&checkpoint, recovered).unwrap();
@@ -810,9 +814,11 @@ mod tests {
                 signed(finalized.clone(), &keys, &[3, 4]),
             ],
         };
-        assert!(handoff
-            .verify(crate::control_renewal::AuthorityEpoch::BOOTSTRAP)
-            .is_ok());
+        assert!(
+            handoff
+                .verify(crate::control_renewal::AuthorityEpoch::BOOTSTRAP)
+                .is_ok()
+        );
         // A host in another epoch refuses the same authentic handoff.
         for epoch in [2, 3] {
             let epoch = crate::control_renewal::AuthorityEpoch::new(epoch).unwrap();

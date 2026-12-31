@@ -1,4 +1,4 @@
-use super::super::tests::{attach_as, fixture_with, id, req, LIMITS, NO};
+use super::super::tests::{LIMITS, NO, attach_as, fixture_with, id, req};
 use super::*;
 use crate::local::VolumeId;
 use crate::{Attachment, Confinement, Exposure, Outcome, Pass, Request};

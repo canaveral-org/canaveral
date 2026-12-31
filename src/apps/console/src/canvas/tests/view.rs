@@ -3,9 +3,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
-    point, px, size, test::TestWindowExt as _, App, AppContext as _, Entity, Focusable as _,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext, Window,
+    App, AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, Window, point, px, size, test::TestWindowExt as _,
 };
 
 use super::{

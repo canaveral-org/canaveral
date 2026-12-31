@@ -1,20 +1,20 @@
 //! Snapshots and restores on the worker. They can take minutes, so one at a
 //! time runs beside the volume work, which only opens the volume for it.
-use super::super::local::{snapshots, LocalVolumeDriver};
-use super::{snapshots::before, Reply, Request, SnapshotTask, SnapshotWork};
+use super::super::local::{LocalVolumeDriver, snapshots};
+use super::{Reply, Request, SnapshotTask, SnapshotWork, snapshots::before};
 use canaveral_domain::{
-    ErrorCode, VolumeEngineFloor, VolumeSnapshotFailure, VolumeSnapshotReport,
-    VolumeSnapshotResult, MAX_SNAPSHOT_PAUSE_SECONDS,
+    ErrorCode, MAX_SNAPSHOT_PAUSE_SECONDS, VolumeEngineFloor, VolumeSnapshotFailure,
+    VolumeSnapshotReport, VolumeSnapshotResult,
 };
 use canaveral_volume::{
-    snapshot::{Freeze, Snapshot, SnapshotError, SnapshotId, Target},
     Error, Refusal,
+    snapshot::{Freeze, Snapshot, SnapshotError, SnapshotId, Target},
 };
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},

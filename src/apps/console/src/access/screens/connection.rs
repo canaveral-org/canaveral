@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window, prelude::FluentBuilder as _,
 };
 
 use crate::{

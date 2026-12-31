@@ -5,8 +5,8 @@ use super::{
 };
 use canaveral_container::MemberName;
 use canaveral_domain::{
-    service_volume_destination_valid, volume_object, ErrorCode, Object, PermanentConfig,
-    PermanentWork, QueryKind, ReportPermit, Store, StoreError, View, VolumeAccess,
+    ErrorCode, Object, PermanentConfig, PermanentWork, QueryKind, ReportPermit, Store, StoreError,
+    View, VolumeAccess, service_volume_destination_valid, volume_object,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;

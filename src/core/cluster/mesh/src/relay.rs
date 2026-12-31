@@ -1,6 +1,6 @@
 use crate::{
-    admits, valid_endpoint, Adapter, AppliedRevision, ContinuousClock, Gate, Mesh, MeshError,
-    NodeId, PeerIdentity, RevisionStore, Scope, Tick, MAX_PEERS,
+    Adapter, AppliedRevision, ContinuousClock, Gate, MAX_PEERS, Mesh, MeshError, NodeId,
+    PeerIdentity, RevisionStore, Scope, Tick, admits, valid_endpoint,
 };
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -253,7 +253,7 @@ impl<T: RelayAuthority> Relay<T> {
             Some(Some(old)) if old.sequence < registration.sequence => Some(old),
             Some(_) => return Err(RelayError::StaleRegistration),
             None if self.registrations.len() >= self.limits.registrations => {
-                return Err(RelayError::Capacity)
+                return Err(RelayError::Capacity);
             }
             None => None,
         };

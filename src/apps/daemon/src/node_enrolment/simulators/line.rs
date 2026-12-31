@@ -4,7 +4,7 @@
 use super::*;
 use canaveral_capability::{Advertisement, Operation, Reply as Outcome, Request as Call};
 use canaveral_mobile_control::SimulatorControl;
-use canaverald::capability_lines::{contract_error, Answer, Ask, Carrier, DISPLAY_FRAME_BYTES};
+use canaverald::capability_lines::{Answer, Ask, Carrier, DISPLAY_FRAME_BYTES, contract_error};
 use std::{
     collections::BTreeSet,
     future::Future,
@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::{
     io::split,
-    sync::{mpsc, oneshot, Semaphore},
+    sync::{Semaphore, mpsc, oneshot},
     time::{sleep, timeout},
 };
 

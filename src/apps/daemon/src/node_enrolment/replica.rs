@@ -1,10 +1,10 @@
 use super::*;
 use canaveral_store::{
+    OpenError, OpenOptions, SnapshotLimits, StoreMarker,
     replication::{
         Configuration, EnrolledPeers, MembershipChange, Peer, ReplicationOptions, Revision,
         TlsTransport,
     },
-    OpenError, OpenOptions, SnapshotLimits, StoreMarker,
 };
 use std::io::ErrorKind;
 use tokio::net::TcpListener;
@@ -430,7 +430,7 @@ impl BootstrapReplica {
             Some(_) => {
                 return Err(local(
                     "control authority belongs to a different incarnation",
-                ))
+                ));
             }
             None => {
                 let authority = Authority::generate(subject.actor(), subject.installation_id)?;
@@ -662,7 +662,7 @@ impl BootstrapReplica {
             _ => {
                 return Err(local(
                     "replica control CA does not match local provisioning",
-                ))
+                ));
             }
         };
         Ok(Some(Self {
@@ -1113,11 +1113,13 @@ mod tests {
             .await
             .unwrap();
         assert!(store.applied_control_snapshot().await.unwrap().is_none());
-        assert!(store
-            .applied_trust()
-            .borrow()
-            .issuers
-            .contains_key(&store.identity().node_id));
+        assert!(
+            store
+                .applied_trust()
+                .borrow()
+                .issuers
+                .contains_key(&store.identity().node_id)
+        );
         let ca_file = path.join(CA_FILE);
         assert!(ca_file.is_file());
         retire_untrusted_authority(&store, path, true, TrustBasis::Fresh).await;

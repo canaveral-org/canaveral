@@ -72,11 +72,11 @@
 //! never an identity, path, key, receipt or approval.
 
 use super::deployed_copy::rejoin_stage::lab_bridge;
-use super::intake::{approval, sign, NOW};
+use super::intake::{NOW, approval, sign};
 use super::*;
 use crate::recovery::peer_exchange::{
-    enrolled_transport, leaf_key, marker, Endpoint, ExchangeError, Reply, ReplyFate, Request,
-    Served,
+    Endpoint, ExchangeError, Reply, ReplyFate, Request, Served, enrolled_transport, leaf_key,
+    marker,
 };
 use crate::replication::{Peer, PeerIdentity};
 use base64::Engine as _;

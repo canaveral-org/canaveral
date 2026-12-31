@@ -5,20 +5,25 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+
 import { exactEntry, gradeRenewal, recordLine, renewalCase } from './apple-renewal.mjs';
 // The maintenance mode's grader and script tests run with these.
 import './apple-maintenance.test.mjs';
 
 const path = `canaverald::node_enrolment::renewal_tests::vm_placement_tests::process::${renewalCase}`;
 const start = `test ${path} ... `;
-const summary = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 120.00s';
-const record = 'APPLE_RENEWAL first_due_ns=1000000000000 renewed_due_ns=1013000000000 echo_ns=1005000000000 ' +
+const summary =
+  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 120.00s';
+const record =
+  'APPLE_RENEWAL first_due_ns=1000000000000 renewed_due_ns=1013000000000 echo_ns=1005000000000 ' +
   'proof_seen_ns=1013100000000 complete_by_ns=1015200000000 stopped_seen_ns=1013200000000';
 // Both processes write one stream: the parent's start, the child's start with
 // its output, the child's ok and summary, then the parent's ok and summary.
-const body = (...middle) => [start + start + 'Apple run x ready', ...middle, 'ok', summary, 'ok', summary].join('\n');
+const body = (...middle) =>
+  [start + start + 'Apple run x ready', ...middle, 'ok', summary, 'ok', summary].join('\n');
 const valid = body(record) + '\n';
-const refuse = (text, pattern = /Apple renewal:/) => assert.throws(() => gradeRenewal(path, text), pattern);
+const refuse = (text, pattern = /Apple renewal:/) =>
+  assert.throws(() => gradeRenewal(path, text), pattern);
 
 test('Apple renewal lists exactly one libtest entry', () => {
   const list = `a::b::other: test\n${path}: test\n\n2 tests\n`;
@@ -46,7 +51,7 @@ test('Apple renewal refuses a run that is not exact success', () => {
   refuse(valid.replace(record, 'no timing'));
   refuse(valid.replace('\nok\n', `\n${start}FAILED\n`));
   refuse(valid.replace('\nok\n', '\nfailed\n'));
-    refuse(valid.replace('\nok\n', '\n'));
+  refuse(valid.replace('\nok\n', '\n'));
   refuse(valid.replace(summary, summary.replace('1 passed', '0 passed')));
   refuse(valid.replace(summary, summary.replace('0 failed', '1 failed')));
   refuse(valid.replace(summary, summary.replace('0 ignored', '1 ignored')));
@@ -77,15 +82,29 @@ test('Apple renewal needs one well-formed record with decimal counters', () => {
   refuse(lines(record + ' extra=1'));
   refuse(lines(record.replace('first_due_ns', 'FIRST_due_ns')));
   refuse(lines('prefix ' + record));
-  refuse(lines(record.replace(' echo_ns=1005000000000 proof_seen_ns=1013100000000',
-    ' proof_seen_ns=1013100000000 echo_ns=1005000000000')));
+  refuse(
+    lines(
+      record.replace(
+        ' echo_ns=1005000000000 proof_seen_ns=1013100000000',
+        ' proof_seen_ns=1013100000000 echo_ns=1005000000000',
+      ),
+    ),
+  );
 });
 
 test('Apple renewal checks the lease and stop relations', () => {
-  const lines = text => body(text);
+  const lines = (text) => body(text);
   const patch = (key, value) => record.replace(new RegExp(`${key}=\\d+`), `${key}=${value}`);
   gradeRenewal(path, lines(patch('proof_seen_ns', '1013000000000')));
-  gradeRenewal(path, lines(patch('proof_seen_ns', '1015200000000').replace('stopped_seen_ns=1013200000000', 'stopped_seen_ns=1015200000000')));
+  gradeRenewal(
+    path,
+    lines(
+      patch('proof_seen_ns', '1015200000000').replace(
+        'stopped_seen_ns=1013200000000',
+        'stopped_seen_ns=1015200000000',
+      ),
+    ),
+  );
   // The echo must follow the first lease and precede the renewed due.
   refuse(lines(patch('echo_ns', '1000000000000')));
   refuse(lines(patch('echo_ns', '999999999999')));
@@ -112,9 +131,17 @@ test('Apple renewal command checks a list and a log without running anything', (
 test('tools/lab/apple opts in to renewal as a separate case and keeps the four relay cases', () => {
   const script = readFileSync(new URL('./apple', import.meta.url), 'utf8');
   assert.ok(script.includes('all) modes=(exchange half-close late-close control) ;;'));
-  assert.ok(script.includes('exchange|half-close|late-close|control|renewal|macos) modes=("${4:-exchange}") ;;'));
+  assert.ok(
+    script.includes(
+      'exchange|half-close|late-close|control|renewal|macos) modes=("${4:-exchange}") ;;',
+    ),
+  );
   assert.ok(script.includes(`${renewalCase}`));
-  assert.ok(script.includes('cargo test --locked -p canaverald --features native-host-fixture --bin canaverald --no-run'));
+  assert.ok(
+    script.includes(
+      'cargo test --locked -p canaverald --features native-host-fixture --bin canaverald --no-run',
+    ),
+  );
   assert.ok(script.includes('CNV_APPLE_DRIVER_RENEWAL=1'));
   assert.ok(script.indexOf('keep_work=true') > 0);
   assert.ok(script.indexOf('keep_work=true') < script.indexOf('CNV_APPLE_DRIVER_RENEWAL=1'));
@@ -125,7 +152,12 @@ test('Apple renewal cleanup waits for two quiet observations and refuses uncerta
   const script = readFileSync(new URL('./apple', import.meta.url), 'utf8');
   const guard = script.match(/^renewal_quiet\(\) \{[\s\S]*?^\}/m)?.[0];
   assert.ok(guard);
-  const observe = list => spawnSync('bash', ['-euc', `
+  const observe = (list) =>
+    spawnSync(
+      'bash',
+      [
+        '-euc',
+        `
     set -o pipefail
     helper="/tmp/cvl trial (one)/helper"
     runner="/tmp/cvl trial (one)/runner"
@@ -135,11 +167,19 @@ test('Apple renewal cleanup waits for two quiet observations and refuses uncerta
     ${guard}
     renewal_quiet
     echo "$step"
-  `], { encoding: 'utf8' });
+  `,
+      ],
+      { encoding: 'utf8' },
+    );
   const linger = observe('echo unrelated; if ((step == 1)); then echo "$runner --exact"; fi');
   assert.equal(linger.status, 0, linger.stderr);
   assert.equal(linger.stdout.trim(), '3');
-  for (const list of ['echo "$helper"', 'echo "$runner --exact"', 'return 0', 'echo unrelated; return 2']) {
+  for (const list of [
+    'echo "$helper"',
+    'echo "$runner --exact"',
+    'return 0',
+    'echo unrelated; return 2',
+  ]) {
     assert.equal(observe(list).status, 1, list);
   }
   assert.equal(observe('echo "$helper-other"').status, 0);
@@ -148,10 +188,16 @@ test('Apple renewal cleanup waits for two quiet observations and refuses uncerta
 test('tools/lab/apple renewal takes no extra arguments and still needs development signing first', () => {
   const apple = fileURLToPath(new URL('./apple', import.meta.url));
   const env = { ...process.env, CNV_APPLE_SIGN_IDENTITY: '' };
-  const missing = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'renewal'], { env, encoding: 'utf8' });
+  const missing = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'renewal'], {
+    env,
+    encoding: 'utf8',
+  });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /CNV_APPLE_SIGN_IDENTITY is required/);
-  const extra = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'renewal', 'x'], { env, encoding: 'utf8' });
+  const extra = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'renewal', 'x'], {
+    env,
+    encoding: 'utf8',
+  });
   assert.equal(extra.status, 2);
   assert.match(extra.stderr, /Usage:/);
 });

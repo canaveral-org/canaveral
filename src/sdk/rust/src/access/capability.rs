@@ -1,13 +1,13 @@
 use crate::{
+    ApiError, CanaveralClient, Credentials, Error, ErrorCode, EventStream, TransportError,
     client::{Call, Identity},
     generated::routes::{INVOKE_CAPABILITY, STREAM_CAPABILITIES},
-    transport::{invalid_frame, Frame, Socket},
-    ApiError, CanaveralClient, Credentials, Error, ErrorCode, EventStream, TransportError,
+    transport::{Frame, Socket, invalid_frame},
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::stream;
 use serde::{Deserialize, Deserializer};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{future::Future, time::Duration};
 use uuid::Uuid;

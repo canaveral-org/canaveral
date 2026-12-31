@@ -4,22 +4,22 @@
 const LEADER_COMMAND_RULES: CommandRules = CommandRules::OwnersBuild;
 
 use crate::{
-    database::{decode, encode, raft_state, save_raft_state, sql_error, Database},
+    database::{Database, decode, encode, raft_state, save_raft_state, sql_error},
     records::Rows,
     snapshot::{self, SNAPSHOT_META},
 };
 use canaveral_domain::{
-    apply_under_with_executor_slots, Applied, Command, CommandRules, ErrorCode, Outcome,
-    StorageResult, StoreError,
+    Applied, Command, CommandRules, ErrorCode, Outcome, StorageResult, StoreError,
+    apply_under_with_executor_slots,
 };
 use futures_util::{Stream, TryStreamExt};
 use openraft::{
+    Config, Instant, Raft, RaftLogReader, RaftSnapshotBuilder, SnapshotPolicy,
     async_runtime::WatchReceiver,
     storage::{EntryResponder, IOFlushed, LogState, RaftLogStorage, RaftStateMachine},
     type_config::alias::{EntryOf, LogIdOf, SnapshotMetaOf, StoredMembershipOf, VoteOf},
-    Config, Instant, Raft, RaftLogReader, RaftSnapshotBuilder, SnapshotPolicy,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::BTreeMap,
     fmt::Debug,

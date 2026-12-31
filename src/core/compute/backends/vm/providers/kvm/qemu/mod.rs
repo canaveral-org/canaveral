@@ -1,11 +1,10 @@
 //! Linux QEMU/KVM driver. The caller supplies host-owned paths and a private
 //! per-installation state directory on a local filesystem.
-use crate::{
-    authorize_supervisor,
-    qemu_owner::{OwnedDirectory, Record, TpmState},
-    OwnerFile, SupervisorToken,
-};
 use crate::{ContinuousInstant, ErrorCode, Prepared, RunRef, StopOutcome, VmState};
+use crate::{
+    OwnerFile, SupervisorToken, authorize_supervisor,
+    qemu_owner::{OwnedDirectory, Record, TpmState},
+};
 
 mod args;
 mod disk;
@@ -13,8 +12,8 @@ mod firecracker_adapter;
 mod firecracker_ids;
 mod lasting;
 mod owned_dir;
-use firecracker_ids::path_present;
 pub(crate) use firecracker_ids::FirecrackerPool;
+use firecracker_ids::path_present;
 pub use lasting::LastingDisk;
 mod process;
 mod serial;
@@ -910,7 +909,7 @@ impl QemuDriver {
         instance: &InstanceHandle,
         deadline: BootInstant,
     ) -> io::Result<UnixStream> {
-        use rustix::fs::{fstat, openat2, FileType, Mode, OFlags, ResolveFlags};
+        use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, openat2};
         let (_lock, dir, owner) = self.lock_owned(instance).map_err(io::Error::other)?;
         let refused = |code| io::Error::other(DriverError::Refused(code));
         let runtime = owner
@@ -987,7 +986,7 @@ impl QemuDriver {
             Err(_) => {
                 return Err(DriverError::Refused(
                     ErrorCode::InstanceDirectoryIsNotPrivate,
-                ))
+                ));
             }
         }
         read_owner(&dir.join(RECORD))
@@ -1278,7 +1277,7 @@ impl QemuDriver {
                         VmState::ExitedUnverified => {
                             return Err(DriverError::Refused(
                                 ErrorCode::ProcessExitedWithoutConfirmedVcpuHalt,
-                            ))
+                            ));
                         }
                         _ if reserved => {
                             return Err(DriverError::OutcomeUnknown(ErrorCode::LaunchPending));
@@ -1536,7 +1535,7 @@ impl QemuDriver {
                     }
                     match absent_state(&dir, handle.id, &run, self.boot)? {
                         VmState::Stopped => {
-                            return Err(DriverError::Failed(ErrorCode::LaunchWasCancelled))
+                            return Err(DriverError::Failed(ErrorCode::LaunchWasCancelled));
                         }
                         VmState::ExitedUnverified => {
                             #[cfg(feature = "testing")]
@@ -1676,7 +1675,7 @@ impl QemuDriver {
                     Err(_) => {
                         return Err(DriverError::OutcomeUnknown(
                             ErrorCode::CannotConfirmDurableInstanceDirectory,
-                        ))
+                        ));
                     }
                 }
             }
@@ -2581,7 +2580,7 @@ impl Driver for QemuDriver {
                     Err(_) => {
                         return Err(DriverError::OutcomeUnknown(
                             ErrorCode::CannotObserveHypervisorState,
-                        ))
+                        ));
                     }
                 }
             }

@@ -758,11 +758,7 @@ fn note(first: &mut Option<Error>, result: Result<()>) {
 }
 
 fn positive_pid(raw: libc::pid_t) -> Option<Pid> {
-    if raw > 0 {
-        Pid::from_raw(raw)
-    } else {
-        None
-    }
+    if raw > 0 { Pid::from_raw(raw) } else { None }
 }
 
 /// Signal the group whose ID is the unreaped leader's process ID. Only
@@ -840,7 +836,7 @@ impl Buffer {
                     io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                 ) =>
             {
-                return Ok(())
+                return Ok(());
             }
             // Linux PTYs report EIO on final slave close.
             Err(error) if replay && error.raw_os_error() == Some(libc::EIO) => {
@@ -1510,9 +1506,11 @@ mod tests {
             rows: 24,
             cols: 80,
         };
-        assert!(processes
-            .open_terminal(open.clone(), directory(), &limits, 1)
-            .is_err());
+        assert!(
+            processes
+                .open_terminal(open.clone(), directory(), &limits, 1)
+                .is_err()
+        );
         assert!(processes.terminals.is_empty());
         open.process = fixture("/bin/cat", &[]);
         let terminal = processes

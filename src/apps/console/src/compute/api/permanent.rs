@@ -5,6 +5,7 @@
 //! JSON is sent as it is, in [`Body::raw`].
 
 use canaveral_sdk::{
+    Body, Call, CanaveralClient, Uuid,
     types::{
         Id, ImageRef, PermanentContainer, PermanentHealthCheck, PermanentManagement,
         PermanentResourceAmounts, PermanentRestartPolicy, PermanentRouteConfig,
@@ -17,19 +18,18 @@ use canaveral_sdk::{
         RouteWrite, SecretRef, ServiceImage, ServiceSpec, ServiceSpecWorkload, ServiceWrite,
         VmSpec, VmSpecWorkload, VmWrite, VolumeRef,
     },
-    Body, Call, CanaveralClient, Uuid,
 };
 use gpui_kit::App;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
-    changes::{client, reads_again, send, send_reading, send_versioned, send_versioned_reading},
     MutationId, MutationState, Revision,
+    changes::{client, reads_again, send, send_reading, send_versioned, send_versioned_reading},
 };
 use crate::model::{
     errors::{self, Wording},
     service_create::{ServiceEntry, SizeEntry},
-    service_forms::{label, CheckEntry, ContainerEntry, DEFAULT_SUCCESSES},
+    service_forms::{CheckEntry, ContainerEntry, DEFAULT_SUCCESSES, label},
     specs::{Backend, Listener, Manager, Platform, RouteEntry, VmEntry},
 };
 

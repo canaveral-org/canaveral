@@ -17,7 +17,7 @@ use tokio::{
     net::TcpListener,
     task::JoinHandle,
 };
-use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
 
 const APP: &str = "app.example.com";
@@ -63,8 +63,8 @@ impl Connector for Loopback {
 }
 
 use canaveral_domain::{
-    Collection, IngressBackend, IngressProjection, IngressPublication, NodeActor, Object,
-    PermanentKind, ProjectScope, INGRESS_PROJECTION_VERSION,
+    Collection, INGRESS_PROJECTION_VERSION, IngressBackend, IngressProjection, IngressPublication,
+    NodeActor, Object, PermanentKind, ProjectScope,
 };
 
 /// A replica that describes what it was asked.
@@ -605,9 +605,11 @@ async fn https_explains_what_it_refuses() {
     let answer = fixture.client().await.get("/").await;
     assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(answer.headers()["retry-after"], "5");
-    assert!(body(answer)
-        .await
-        .contains("No copy of this service is ready"));
+    assert!(
+        body(answer)
+            .await
+            .contains("No copy of this service is ready")
+    );
 }
 
 #[tokio::test]
@@ -791,10 +793,12 @@ async fn https_renews_without_an_interruption_and_refuses_a_wrong_delivery() {
     fixture.projection.hostname_https[0].certificate.attempt_id = Uuid::from_u128(60);
     let grant = fixture.projection.hostname_https[0].clone();
     for bad in [&wrong_name, &foreign_key] {
-        assert!(fixture
-            .certificates
-            .deliver(&grant, &bad.chain, &bad.key)
-            .is_err());
+        assert!(
+            fixture
+                .certificates
+                .deliver(&grant, &bad.chain, &bad.key)
+                .is_err()
+        );
     }
     // Until the new certificate arrives, the old one serves.
     assert!(!fixture.certificates.holds(&grant));
@@ -904,10 +908,12 @@ async fn direct_https_and_tunnel_hostnames_share_the_project_connection_limit() 
 
     let mut direct = fixture.socket().await;
     let mut excess = tokio::net::UnixStream::connect(&path).await.unwrap();
-    assert!(tokio::time::timeout(LIMIT, excess.read_u8())
-        .await
-        .unwrap()
-        .is_err());
+    assert!(
+        tokio::time::timeout(LIMIT, excess.read_u8())
+            .await
+            .unwrap()
+            .is_err()
+    );
     direct.send(Message::text("still open")).await.unwrap();
     assert_eq!(
         direct.next().await.unwrap().unwrap(),

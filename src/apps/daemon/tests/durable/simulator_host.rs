@@ -6,7 +6,7 @@
 //! `cargo test -p canaverald --test durable simulator_host -- --ignored --nocapture`
 
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 

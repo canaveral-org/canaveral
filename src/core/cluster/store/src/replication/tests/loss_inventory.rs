@@ -1,7 +1,7 @@
 use super::*;
 use canaveral_domain::{
-    testing::ProtectedSequence, Actor, Applied, LeasePosition, Query, QueryKind, View,
-    LEASE_DURATION_NS,
+    Actor, Applied, LEASE_DURATION_NS, LeasePosition, Query, QueryKind, View,
+    testing::ProtectedSequence,
 };
 mod host;
 mod promises;
@@ -59,10 +59,12 @@ fn loss_wait_rounds_once_and_rejects_unqualified_limits() {
 
 pub(super) async fn refused(store: &SqliteStore, authority: LeaderCommandAuthority) {
     let before = store.health().await.unwrap().last_applied;
-    assert!(store
-        .propose_leader_command(authority, leader_test_command())
-        .await
-        .is_err());
+    assert!(
+        store
+            .propose_leader_command(authority, leader_test_command())
+            .await
+            .is_err()
+    );
     assert_eq!(store.health().await.unwrap().last_applied, before);
     assert_eq!(store.oldest_historical_loss_pin().await.unwrap(), None);
     assert_eq!(
@@ -334,10 +336,12 @@ async fn loss_flush_rechecks_the_bounds_after_confirmation_preflight() {
     loss_clock(gate, 100, 10 + LEASE_DURATION_NS + 7);
     gate.withdraw_bound_after_preflight
         .store(true, Ordering::Release);
-    assert!(leader
-        .propose_leader_command(authority, leader_test_command())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, leader_test_command())
+            .await
+            .is_err()
+    );
     // The intent applied, but OpenRaft must stop on the failed durable write.
     leader
         .raft

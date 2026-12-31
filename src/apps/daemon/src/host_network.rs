@@ -1,8 +1,8 @@
 //! What root gives a Linux host once per boot, so that its mesh worker and
 //! its project networks need no root and nothing written by hand.
+use crate::Failure;
 #[cfg(target_os = "linux")]
 use crate::node_enrolment::mesh::link_owner;
-use crate::Failure;
 use clap::{Args, ValueEnum};
 use std::path::PathBuf;
 

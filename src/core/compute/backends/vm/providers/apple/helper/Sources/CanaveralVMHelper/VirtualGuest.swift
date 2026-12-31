@@ -36,6 +36,7 @@ struct Spec: Codable, Sendable {
             try fields.encode(command_line, forKey: .command_line)
         }
     }
+
     struct RestoreBoot: Codable, Sendable {
         struct Image: Codable, Sendable {
             enum StagingPolicy: String, Codable, CaseIterable, Sendable {
@@ -49,8 +50,10 @@ struct Spec: Codable, Sendable {
 
             var stagingPolicy: StagingPolicy { staging_policy ?? .copyFallback }
         }
+
         let restore: Image
     }
+
     enum Boot: Codable, Sendable {
         case kernel(Kernel), efi, macOS, macOSRestore(RestoreBoot), unknown
         private enum Tag: String, CodingKey { case Kernel, MacOsRestore }
@@ -70,12 +73,13 @@ struct Spec: Codable, Sendable {
                 }
             }
         }
+
         func encode(to encoder: Encoder) throws {
             switch self {
-            case .kernel(let boot):
+            case let .kernel(boot):
                 var fields = encoder.container(keyedBy: Tag.self)
                 try fields.encode(boot, forKey: .Kernel)
-            case .macOSRestore(let boot):
+            case let .macOSRestore(boot):
                 var fields = encoder.container(keyedBy: Tag.self)
                 try fields.encode(boot, forKey: .MacOsRestore)
             case .efi, .macOS, .unknown:
@@ -88,6 +92,7 @@ struct Spec: Codable, Sendable {
             }
         }
     }
+
     enum Network: Codable, Sendable {
         case none, named(String), unknown
         private enum Tag: String, CodingKey { case NamedAttachment }
@@ -99,9 +104,10 @@ struct Spec: Codable, Sendable {
                 self = try fields.decodeIfPresent(String.self, forKey: .NamedAttachment).map(Self.named) ?? .unknown
             }
         }
+
         func encode(to encoder: Encoder) throws {
             switch self {
-            case .named(let name):
+            case let .named(name):
                 var fields = encoder.container(keyedBy: Tag.self)
                 try fields.encode(name, forKey: .NamedAttachment)
             case .none, .unknown:
@@ -111,11 +117,13 @@ struct Spec: Codable, Sendable {
             }
         }
     }
+
     var isKnown: Bool {
         if case .unknown = boot { return false }
         if case .unknown = network { return false }
         return architecture == "x86_64" || architecture == "aarch64"
     }
+
     let architecture: String
     let vcpus: Int
     let memory_mib: UInt64
@@ -127,7 +135,7 @@ struct Spec: Codable, Sendable {
     let additional_devices: [String]?
 
     var macOSRestore: RestoreBoot.Image? {
-        if case .macOSRestore(let boot) = boot { return boot.restore }
+        if case let .macOSRestore(boot) = boot { return boot.restore }
         return nil
     }
 }
@@ -204,7 +212,10 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
     try destination.seek(toOffset: 0)
     try destination.synchronize()
     let identity = DiskIdentity(try checkedFile(destination, readOnly: false), base: disk.sha256)
-    try JSONEncoder().encode(identity).write(to: directory.appendingPathComponent("disk-identity.json"), options: .atomic)
+    try JSONEncoder().encode(identity).write(
+        to: directory.appendingPathComponent("disk-identity.json"),
+        options: .atomic
+    )
     guard rename(scratch.path, path.path) == 0 else { throw ConfigurationError.invalidBase }
     return destination
 }
@@ -216,16 +227,16 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
     private var started = false
     private var agent: AgentRelay?
     #if arch(arm64)
-    private let macMedia: MacGuestMaterial?
+        private let macMedia: MacGuestMaterial?
 
-    private var installed: Bool
+        private var installed: Bool
     #endif
 
     init(spec: Spec, directory: URL, preparedDisk: FileHandle, macMedia: MacGuestMaterial? = nil) throws {
         #if arch(arm64)
-        let nativeArchitecture = "aarch64"
+            let nativeArchitecture = "aarch64"
         #else
-        let nativeArchitecture = "x86_64"
+            let nativeArchitecture = "x86_64"
         #endif
         guard spec.architecture == nativeArchitecture,
               spec.vcpus > 0, spec.memory_mib <= UInt64.max / 1_048_576,
@@ -235,11 +246,11 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
         config.memorySize = spec.memory_mib * 1_048_576
         config.platform = VZGenericPlatformConfiguration()
         #if arch(arm64)
-        self.macMedia = macMedia
-        installed = macMedia?.image == nil
+            self.macMedia = macMedia
+            installed = macMedia?.image == nil
         #endif
         switch spec.boot {
-        case .kernel(let boot):
+        case let .kernel(boot):
             guard boot.kernel.hasPrefix("/"), boot.initrd?.hasPrefix("/") ?? true else {
                 throw ConfigurationError.invalidSpec
             }
@@ -261,14 +272,18 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
             config.graphicsDevices = [display]
         case .macOSRestore:
             #if arch(arm64)
-            guard let macMedia else { throw ConfigurationError.restoreRequired }
-            config.platform = macMedia.platform
-            config.bootLoader = VZMacOSBootLoader()
-            let graphics = VZMacGraphicsDeviceConfiguration()
-            graphics.displays = [VZMacGraphicsDisplayConfiguration(widthInPixels: 1024, heightInPixels: 768, pixelsPerInch: 110)]
-            config.graphicsDevices = [graphics]
+                guard let macMedia else { throw ConfigurationError.restoreRequired }
+                config.platform = macMedia.platform
+                config.bootLoader = VZMacOSBootLoader()
+                let graphics = VZMacGraphicsDeviceConfiguration()
+                graphics.displays = [VZMacGraphicsDisplayConfiguration(
+                    widthInPixels: 1024,
+                    heightInPixels: 768,
+                    pixelsPerInch: 110
+                )]
+                config.graphicsDevices = [graphics]
             #else
-            throw ConfigurationError.wrongOS
+                throw ConfigurationError.wrongOS
             #endif
         case .macOS, .unknown:
             throw ConfigurationError.unsupportedBoot
@@ -276,8 +291,12 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
         disk = preparedDisk
         diskPath = directory.appendingPathComponent("disk.raw")
         try Self.verifyDisk(path: diskPath, against: disk)
-        let attachment = try VZDiskImageStorageDeviceAttachment(url: diskPath, readOnly: false,
-                                                                cachingMode: .uncached, synchronizationMode: .full)
+        let attachment = try VZDiskImageStorageDeviceAttachment(
+            url: diskPath,
+            readOnly: false,
+            cachingMode: .uncached,
+            synchronizationMode: .full
+        )
         try Self.verifyDisk(path: diskPath, against: disk)
         config.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: attachment)]
         if spec.serial_log {
@@ -287,8 +306,9 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
             config.serialPorts = [port]
         }
         if spec.agent_channel { config.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
-        if case .named(let name) = spec.network {
-            guard let interface = VZBridgedNetworkInterface.networkInterfaces.first(where: { $0.identifier == name }) else {
+        if case let .named(name) = spec.network {
+            guard let interface = VZBridgedNetworkInterface.networkInterfaces.first(where: { $0.identifier == name })
+            else {
                 throw ConfigurationError.invalidSpec
             }
             let device = VZVirtioNetworkDeviceConfiguration()
@@ -299,7 +319,8 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
         try config.validate()
         vm = VZVirtualMachine(configuration: config)
         if spec.agent_channel {
-            guard let socket = vm.socketDevices.first as? VZVirtioSocketDevice else { throw ConfigurationError.invalidSpec }
+            guard let socket = vm.socketDevices.first as? VZVirtioSocketDevice
+            else { throw ConfigurationError.invalidSpec }
             agent = try AgentRelay(path: directory.appendingPathComponent("agent.sock").path, device: socket)
         }
     }
@@ -313,6 +334,7 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
         default: .unknown
         }
     }
+
     private static func verifyDisk(path: URL, against disk: FileHandle) throws {
         let pinned = try checkedFile(disk, readOnly: false)
         var named = stat()
@@ -330,11 +352,13 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
         }
         agent?.resume()
     }
+
     func pause() async throws { try await vm.pause() }
     func resume() async throws {
         try await vm.resume()
         agent?.resume()
     }
+
     func disconnectRelay() { agent?.suspend() }
     func stop() async throws {
         agent?.suspend()
@@ -347,41 +371,43 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
 
     var requiresInstallation: Bool {
         #if arch(arm64)
-        !installed
+            !installed
         #else
-        false
+            false
         #endif
     }
 
     func install() async throws {
         #if arch(arm64)
-        guard let macMedia, let image = macMedia.image, !installed else { return }
-        try Self.verifyDisk(path: diskPath, against: disk)
-        let installer = try image.withVerifiedURL {
-            VZMacOSInstaller(virtualMachine: vm, restoringFromImageAt: $0)
-        }
-        let observation = MacInstallVMObservation(vm)
-        defer { withExtendedLifetime(observation) {} }
-        do {
-            try await installOperation.run(installer) {
-                installLog.notice("checking for install halt; framework state=\(self.vm.state.rawValue, privacy: .public)")
-                return await observation.stop.wait()
+            guard let macMedia, let image = macMedia.image, !installed else { return }
+            try Self.verifyDisk(path: diskPath, against: disk)
+            let installer = try image.withVerifiedURL {
+                VZMacOSInstaller(virtualMachine: vm, restoringFromImageAt: $0)
             }
-        }
-        catch let error as VZError where error.code == .virtualMachineLimitExceeded {
-            throw PolicyError.guestLimit
-        }
+            let observation = MacInstallVMObservation(vm)
+            defer { withExtendedLifetime(observation) {} }
+            do {
+                try await installOperation.run(installer) {
+                    installLog
+                        .notice(
+                            "checking for install halt; framework state=\(self.vm.state.rawValue, privacy: .public)"
+                        )
+                    return await observation.stop.wait()
+                }
+            } catch let error as VZError where error.code == .virtualMachineLimitExceeded {
+                throw PolicyError.guestLimit
+            }
         #else
-        throw ConfigurationError.wrongOS
+            throw ConfigurationError.wrongOS
         #endif
     }
 
     func recordInstallation(_ phase: InstallPhase, reason: PolicyError?) throws {
         #if arch(arm64)
-        guard let macMedia else { throw ConfigurationError.wrongOS }
-        if phase == .installed { try disk.synchronize() }
-        try macMedia.recordInstallation(phase, reason: reason)
-        if phase == .installed { installed = true }
+            guard let macMedia else { throw ConfigurationError.wrongOS }
+            if phase == .installed { try disk.synchronize() }
+            try macMedia.recordInstallation(phase, reason: reason)
+            if phase == .installed { installed = true }
         #endif
     }
 }
@@ -401,7 +427,7 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
     func wait(for budget: Duration = .seconds(2)) async -> Bool {
         if isStopped() { return true }
         let deadline = ContinuousClock.now + budget
-        let changed = self.changed
+        let changed = changed
         let timeout = Task {
             do {
                 try await ContinuousClock().sleep(until: deadline)
@@ -423,38 +449,38 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
 }
 
 #if arch(arm64)
-@MainActor private final class MacInstallVMObservation: NSObject, VZVirtualMachineDelegate {
-    let stop: MacInstallStopWait
-    private nonisolated let changed: AsyncStream<Void>.Continuation
-    private var observation: NSKeyValueObservation?
+    @MainActor private final class MacInstallVMObservation: NSObject, VZVirtualMachineDelegate {
+        let stop: MacInstallStopWait
+        private nonisolated let changed: AsyncStream<Void>.Continuation
+        private var observation: NSKeyValueObservation?
 
-    init(_ vm: VZVirtualMachine) {
-        let stop = MacInstallStopWait { vm.state == .stopped }
-        self.stop = stop
-        let changed = stop.changed
-        self.changed = changed
-        super.init()
-        vm.delegate = self
-        // Explicit framework stops may have a state notification without a
-        // guest-initiated stop delegate event.
-        observation = vm.observe(\.state, options: [.new]) { _, change in
-            if let state = change.newValue {
-                installLog.notice("install framework state=\(state.rawValue, privacy: .public)")
+        init(_ vm: VZVirtualMachine) {
+            let stop = MacInstallStopWait { vm.state == .stopped }
+            self.stop = stop
+            let changed = stop.changed
+            self.changed = changed
+            super.init()
+            vm.delegate = self
+            // Explicit framework stops may have a state notification without a
+            // guest-initiated stop delegate event.
+            observation = vm.observe(\.state, options: [.new]) { _, change in
+                if let state = change.newValue {
+                    installLog.notice("install framework state=\(state.rawValue, privacy: .public)")
+                }
+                changed.yield(())
             }
+        }
+
+        nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
+            installLog.notice("install guest-stop delegate called")
+            changed.yield(())
+        }
+
+        nonisolated func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: any Error) {
+            installLog.error("install error-stop delegate called; code=\((error as NSError).code, privacy: .public)")
             changed.yield(())
         }
     }
-
-    nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
-        installLog.notice("install guest-stop delegate called")
-        changed.yield(())
-    }
-
-    nonisolated func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: any Error) {
-        installLog.error("install error-stop delegate called; code=\((error as NSError).code, privacy: .public)")
-        changed.yield(())
-    }
-}
 #endif
 
 @MainActor protocol MacInstaller {
@@ -463,25 +489,31 @@ func diskHandle(_ disk: Spec.Disk, directory: URL) throws -> FileHandle {
 }
 
 #if arch(arm64)
-extension VZMacOSInstaller: MacInstaller {
-    func beginInstallation(_ completion: @escaping MacInstallerOperation.Completion) {
-        let report: @MainActor @Sendable (Result<Void, Error>) -> Void = { result in
-            let state = self.virtualMachine.state.rawValue
-            let progress = self.progress.fractionCompleted
-            switch result {
-            case .success:
-                installLog.notice("installer callback succeeded; state=\(state, privacy: .public) progress=\(progress, privacy: .public)")
-            case .failure(let error):
-                installLog.error("installer callback failed; state=\(state, privacy: .public) progress=\(progress, privacy: .public) code=\((error as NSError).code, privacy: .public)")
+    extension VZMacOSInstaller: MacInstaller {
+        func beginInstallation(_ completion: @escaping MacInstallerOperation.Completion) {
+            let report: @MainActor @Sendable (Result<Void, Error>) -> Void = { result in
+                let state = self.virtualMachine.state.rawValue
+                let progress = self.progress.fractionCompleted
+                switch result {
+                case .success:
+                    installLog
+                        .notice(
+                            "installer callback succeeded; state=\(state, privacy: .public) progress=\(progress, privacy: .public)"
+                        )
+                case let .failure(error):
+                    installLog
+                        .error(
+                            "installer callback failed; state=\(state, privacy: .public) progress=\(progress, privacy: .public) code=\((error as NSError).code, privacy: .public)"
+                        )
+                }
+            }
+            install { result in
+                // Virtualization invokes this callback on the VM's main queue.
+                MainActor.assumeIsolated { report(result) }
+                completion(result)
             }
         }
-        install { result in
-            // Virtualization invokes this callback on the VM's main queue.
-            MainActor.assumeIsolated { report(result) }
-            completion(result)
-        }
     }
-}
 #endif
 
 @MainActor final class MacInstallerOperation {

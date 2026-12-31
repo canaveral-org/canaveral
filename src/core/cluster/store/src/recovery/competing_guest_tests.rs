@@ -226,9 +226,11 @@ async fn only_the_cold_worker_exports_seed_and_return_the_other_survivor() {
         .await
         .unwrap();
     assert_eq!(published.target, publication_target(&paths[0]).unwrap());
-    assert!(originals
-        .iter()
-        .all(|path| !publication_target(path).unwrap().exists()));
+    assert!(
+        originals
+            .iter()
+            .all(|path| !publication_target(path).unwrap().exists())
+    );
     let expected = Expected::of(&cut, taken.candidate, &published.receipt).unwrap();
     let survivor = returning_survivor(&published, &cut, taken.candidate).unwrap();
     assert!(!cut.lost.contains(&survivor.node.previous.node_id));
@@ -265,25 +267,29 @@ async fn a_missing_swapped_or_changed_worker_export_never_reaches_publication() 
         mut exports,
     } = pair().await;
     let mut report = Report::default();
-    assert!(accept_exports(
-        &mut cut,
-        approvals.clone(),
-        NOW,
-        vec![exports[0].clone()],
-        &mut report
-    )
-    .await
-    .is_err());
+    assert!(
+        accept_exports(
+            &mut cut,
+            approvals.clone(),
+            NOW,
+            vec![exports[0].clone()],
+            &mut report
+        )
+        .await
+        .is_err()
+    );
     exports.reverse();
-    assert!(accept_exports(
-        &mut cut,
-        approvals.clone(),
-        NOW,
-        exports.clone(),
-        &mut report
-    )
-    .await
-    .is_err());
+    assert!(
+        accept_exports(
+            &mut cut,
+            approvals.clone(),
+            NOW,
+            exports.clone(),
+            &mut report
+        )
+        .await
+        .is_err()
+    );
     exports.reverse();
     let old = cut.survivors[0].copy.path.clone();
     let db = Connection::open(&exports[1].path).unwrap();

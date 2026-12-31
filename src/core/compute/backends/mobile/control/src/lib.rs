@@ -6,11 +6,11 @@
 //! belongs to Access, like the agent inside a virtual machine that answers the same ones.
 #![cfg(unix)]
 
-use crate::companion::{wire as w, Companion, Fault};
+use crate::companion::{Companion, Fault, wire as w};
 use canaveral_capability::{
     AccessibilityAct, AccessibilityNode, AccessibilityQuery, AccessibilityTree, Advertisement,
     AppId, AppInstall, AppList, Empty, Error, GesturePoint, Gestures, Keys, Limits, Operation,
-    Page, Pointer, Reply, Request, Result, Text, TransferPosition, Upload, Verifier, VERSION,
+    Page, Pointer, Reply, Request, Result, Text, TransferPosition, Upload, VERSION, Verifier,
 };
 use canaveral_mobile::{SimulatorTarget, SimulatorTools};
 use serde::Deserialize;

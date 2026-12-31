@@ -7,13 +7,23 @@ set -euo pipefail
 usage='usage: build.sh OUTPUT_DIRECTORY AGENT'
 out=${1:?$usage}
 agent=${2:?$usage}
-[[ ! -e $out ]] || { echo 'Choose a new output directory' >&2; exit 1; }
-[[ -f $agent && -x $agent ]] || { echo "Not an executable agent: $agent" >&2; exit 1; }
-[[ $EUID == 0 ]] || { echo 'Requires root to keep file owners' >&2; exit 1; }
+[[ ! -e $out ]] || {
+  echo 'Choose a new output directory' >&2; exit 1
+}
+[[ -f $agent && -x $agent ]] || {
+  echo "Not an executable agent: $agent" >&2; exit 1
+}
+[[ $EUID == 0 ]] || {
+  echo 'Requires root to keep file owners' >&2; exit 1
+}
 for tool in curl sha256sum tar mkfs.ext4 readelf; do
-  command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null || {
+    echo "Missing build tool: $tool" >&2; exit 1
+  }
 done
-if readelf -l "$agent" | grep -q INTERP; then echo 'The agent must be a static build' >&2; exit 1; fi
+if readelf -l "$agent" | grep -q INTERP; then
+  echo 'The agent must be a static build' >&2; exit 1
+fi
 
 arch=$(uname -m)
 alpine=3.25.1
@@ -26,7 +36,9 @@ case $arch in
     kernel_sha=ca8c4e93815bc02680665030779fb5c99da46e90bc5bce90a7e9a4f759f3b509
     root_sha=ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964
     ;;
-  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+  *)
+    echo "Unsupported architecture: $arch" >&2; exit 1
+    ;;
 esac
 
 work=$(mktemp -d)
@@ -53,5 +65,5 @@ install -d -m 0755 "$out"
 install -m 0444 "$work/kernel" "$work/root.ext4" "$out/"
 digest() { sha256sum "$out/$1" | cut -d' ' -f1; }
 printf '{"architecture":"%s","kernel":{"path":"kernel","sha256":"%s"},"disk":{"path":"root.ext4","sha256":"%s"}}\n' \
-  "$arch" "$(digest kernel)" "$(digest root.ext4)" > "$out/image.json"
+  "$arch" "$(digest kernel)" "$(digest root.ext4)" >"$out/image.json"
 cat "$out/image.json"

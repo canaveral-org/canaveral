@@ -1,11 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use canaveral_vm::{
-    first_boot::FirstBoot,
-    qemu::{Config, Firmware, LastingDisk, QemuDriver},
     Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle, LastingBoot,
     Limits, NamespaceLink, Network, Observation, ReservedRun, RunRef, StopOutcome, SupervisorToken,
     VmSpec, VmState,
+    first_boot::FirstBoot,
+    qemu::{Config, Firmware, LastingDisk, QemuDriver},
 };
 use sha2::{Digest, Sha256};
 use std::{

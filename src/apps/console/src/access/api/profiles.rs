@@ -6,12 +6,12 @@
 use std::path::Path;
 
 use canaveral_sdk::{
-    stored::{read_ca_certificate, Profile, ProfileName, ProfileStore, StoreError},
     ApiOrigin, CanaveralClient, ClientOptions, ConfigError, Credentials, Url,
+    stored::{Profile, ProfileName, ProfileStore, StoreError, read_ca_certificate},
 };
 use gpui_kit::Context;
 
-use super::{client_options, sign_in, Clients, Session};
+use super::{Clients, Session, client_options, sign_in};
 use crate::{
     bridge,
     model::{

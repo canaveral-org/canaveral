@@ -5,16 +5,16 @@
 //! zooming never shapes text again.
 
 use gpui_kit::{
-    fill, point, px, quad, rgb, App, BorderStyle, Bounds, ContentMask, Corners, FontWeight, Hsla,
-    PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
+    App, BorderStyle, Bounds, ContentMask, Corners, FontWeight, Hsla, PathBuilder, Pixels, Rgba,
+    ShapedLine, SharedString, TransformationMatrix, Window, fill, point, px, quad, rgb,
 };
 
 use super::{
-    geometry::{runs, Camera, Guide, Place, Rect, Route, GRID},
-    map::Map,
-    scene::{row_height, Item, Node, Scene, Tip, FOOT, HEAD, LABEL, PAD, WIDTH},
-    view::{CanvasView, Gesture},
     BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
+    geometry::{Camera, GRID, Guide, Place, Rect, Route, runs},
+    map::Map,
+    scene::{FOOT, HEAD, Item, LABEL, Node, PAD, Scene, Tip, WIDTH, row_height},
+    view::{CanvasView, Gesture},
 };
 use crate::{
     kit::{self, card::RADIUS, mark, measure},

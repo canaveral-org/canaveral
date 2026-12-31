@@ -32,20 +32,29 @@ check_lab() {
   done
 }
 in_lab() { limactl shell "$lab" -- "$@"; }
-lab_dev() { check_lab; in_lab sh /src/lab/dev.sh "$@"; }
+lab_dev() {
+  check_lab
+  in_lab sh /src/lab/dev.sh "$@"
+}
 
-cmd=${1:-restart}; [ $# -eq 0 ] || shift
+cmd=${1:-restart}
+[ $# -eq 0 ] || shift
 case $cmd in
-check)
-  cd "$here"
-  sh tools/ci/check-syntax.sh
-  exec node --test tools/build/*.test.mjs tools/ci/*.test.mjs tools/signing/*.test.mjs tools/release/*.test.mjs ;;
-restart|build|os|up|down|reset|status|cli|logs|image|sh|vm) lab_dev "$cmd" "$@" ;;
-lab)
-  if limactl list -q 2>/dev/null | grep -qx "$lab"; then
-    check_lab; "$here/lab/lab-vm.sh" provision
-  else
-    "$here/lab/lab-vm.sh" create
-  fi ;;
-*) sed -n '2,15p' "$0" >&2; exit 2 ;;
+  check)
+    cd "$here"
+    sh tools/ci/check-syntax.sh
+    exec node --test tools/build/*.test.mjs tools/ci/*.test.mjs tools/signing/*.test.mjs tools/release/*.test.mjs
+    ;;
+  restart | build | os | up | down | reset | status | cli | logs | image | sh | vm) lab_dev "$cmd" "$@" ;;
+  lab)
+    if limactl list -q 2>/dev/null | grep -qx "$lab"; then
+      check_lab
+      "$here/lab/lab-vm.sh" provision
+    else
+      "$here/lab/lab-vm.sh" create
+    fi
+    ;;
+  *)
+    sed -n '2,15p' "$0" >&2; exit 2
+    ;;
 esac

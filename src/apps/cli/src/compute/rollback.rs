@@ -2,8 +2,8 @@
 
 use super::{Api, Failure};
 use canaveral_sdk::{
-    types::{ServiceResource, ServiceRollback, ServiceSpec, ServiceVersion, ServiceVersions},
     GetServiceOptions,
+    types::{ServiceResource, ServiceRollback, ServiceSpec, ServiceVersion, ServiceVersions},
 };
 use clap::Args;
 use serde_json::Value;

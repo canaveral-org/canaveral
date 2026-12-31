@@ -308,10 +308,11 @@ mod tests {
         assert!(!containers(&["uninstall"], Some(Runtime::Containers)));
         // A record that cannot be read stops the upgrade before it starts.
         let args = Grammar::try_parse_from(["canaverald", "install"]).unwrap();
-        assert!(args
-            .command
-            .runs_containers(|| Err(Error::Unhealthy))
-            .is_err());
+        assert!(
+            args.command
+                .runs_containers(|| Err(Error::Unhealthy))
+                .is_err()
+        );
     }
 
     #[cfg(feature = "installer")]

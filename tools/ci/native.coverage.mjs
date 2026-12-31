@@ -1,12 +1,14 @@
 // Native helpers without a derived capability surface.
 const unix = ['ubuntu-24.04', 'macos-15'];
-export const rustRuns = [{
-  job: 'core/mobile-native',
-  command: "cargo test -p 'canaveral-mobile*' --locked",
-  inventoryCommand: 'cargo test -p canaveral-mobile -p canaveral-mobile-control --locked',
-  targets: ['canaveral_mobile', 'canaveral_mobile_control', 'android', 'ios'],
-  platformJob: true,
-}];
+export const rustRuns = [
+  {
+    job: 'core/mobile-native',
+    command: "cargo test -p 'canaveral-mobile*' --locked",
+    inventoryCommand: 'cargo test -p canaveral-mobile -p canaveral-mobile-control --locked',
+    targets: ['canaveral_mobile', 'canaveral_mobile_control', 'android', 'ios'],
+    platformJob: true,
+  },
+];
 
 export const runners = {
   'core/boot-bundle': unix,

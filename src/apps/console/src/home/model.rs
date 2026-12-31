@@ -325,8 +325,8 @@ mod tests {
 
     use super::*;
     use crate::model::map::{
-        tests::{api, draw, node, on, volume, ONE, TWO},
         Condition, Share,
+        tests::{ONE, TWO, api, draw, node, on, volume},
     };
 
     const DATA: &str = "7a000000-0000-4000-8000-000000000001";

@@ -6,20 +6,21 @@
 //! response shaping; this module decodes Identity's reads and commands.
 
 use super::{
-    body, bounded_body, input::name, input::timed, input::Decoded, page_size, required, source,
-    Binding, Endpoint, Ids, Read, State,
+    Binding, Endpoint, Ids, Read, State, body, bounded_body, input::Decoded, input::name,
+    input::timed, page_size, required, source,
 };
 use crate::{
-    auth::{self, token_verifier, Credentials},
+    ApiResult,
+    auth::{self, Credentials, token_verifier},
     cursor::Position,
-    now, ApiResult,
+    now,
 };
 use axum::{
+    Json,
     body::Body,
     extract::Request,
-    http::{request::Parts, Method, StatusCode},
+    http::{Method, StatusCode, request::Parts},
     response::{IntoResponse, Response},
-    Json,
 };
 use canaveral_api::OperationId;
 use canaveral_domain::*;

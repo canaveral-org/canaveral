@@ -1,11 +1,11 @@
 use canaveral_console::model::text;
 use canaveral_sdk::{
-    types::{HostRoleV1, NodePatch, PlacementDecision, PlacementDecisionBlockedReason},
     ExplainPlacementBucket, ExplainPlacementOptions, ListOptions,
+    types::{HostRoleV1, NodePatch, PlacementDecision, PlacementDecisionBlockedReason},
 };
 
-use super::{common, fill, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use super::{Route, TestAppContext, common, fill, visit};
+use common::daemon::{Installation, next_poll, shows};
 
 #[gpui_kit::test]
 async fn placement_explains_that_a_control_only_installation_cannot_run_a_vm(

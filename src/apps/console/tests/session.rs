@@ -8,8 +8,8 @@ use std::{
     future,
     rc::Rc,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Duration,
@@ -28,16 +28,16 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
+    ApiOrigin, Body, ClientOptions, CredentialKind, Credentials, Error, ErrorCode,
     generate_credential,
     stored::{Profile, ProfileName, SessionStore},
     testing::FakeResponse,
     types::OrganisationListItem,
-    ApiOrigin, Body, ClientOptions, CredentialKind, Credentials, Error, ErrorCode,
 };
-use common::{open, settle, Fixture};
+use common::{Fixture, open, settle};
 use gpui_kit::{
-    div, test::TestWindowExt as _, AppContext as _, Context, Entity, IntoElement, Render,
-    TestAppContext, VisualTestContext, Window,
+    AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext,
+    Window, div, test::TestWindowExt as _,
 };
 use serde_json::json;
 

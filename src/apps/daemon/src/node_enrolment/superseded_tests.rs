@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::node_enrolment::{lock_state, superseded::Fence};
-use canaverald::control_proof::{attest, CheckpointEvidence, Position, Refusal};
+use canaverald::control_proof::{CheckpointEvidence, Position, Refusal, attest};
 use std::future::Future;
 
 struct Committed(Checkpoint);

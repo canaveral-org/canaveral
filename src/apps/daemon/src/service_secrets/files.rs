@@ -3,9 +3,9 @@
 //! A key whose identifier is not committed yet lies next to the key file, so
 //! an attempt that never finished cannot replace a key that is in use.
 
-use super::{invalid_key, KeyBytes, WrappingKey, KEY_FILE_PREFIX, KEY_LEN};
+use super::{KEY_FILE_PREFIX, KEY_LEN, KeyBytes, WrappingKey, invalid_key};
 use crate::private_file;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use canaveral_domain::SecretsKeyId;
 use std::{
     fs, io,

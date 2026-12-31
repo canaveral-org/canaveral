@@ -534,49 +534,57 @@ fn relay_binds_pair_revision_and_source_and_drops_on_lease_expiry() {
     relay
         .register(&mut mesh, registration, &registration)
         .unwrap();
-    assert!(!relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(3),
-        address(4),
-        b"unverified"
-    )
-    .unwrap());
+    assert!(
+        !relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(3),
+            address(4),
+            b"unverified"
+        )
+        .unwrap()
+    );
     let spoof = SocketAddr::new(address(1).ip(), 6000);
     assert!(!relayed(&mut relay, &mut mesh, &wire, address(3), spoof, b"spoofed").unwrap());
     assert!(wire.take_relay().is_none());
-    assert!(!relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(4),
-        address(1),
-        b"wrong listener"
-    )
-    .unwrap());
+    assert!(
+        !relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(4),
+            address(1),
+            b"wrong listener"
+        )
+        .unwrap()
+    );
     for payload in [&[][..], &[0; MAX_DATAGRAM_BYTES + 1][..]] {
-        assert!(!relayed(
+        assert!(
+            !relayed(
+                &mut relay,
+                &mut mesh,
+                &wire,
+                address(3),
+                address(1),
+                payload
+            )
+            .unwrap()
+        );
+    }
+    assert!(wire.take_relay().is_none());
+    let maximum = [0; MAX_DATAGRAM_BYTES];
+    assert!(
+        relayed(
             &mut relay,
             &mut mesh,
             &wire,
             address(3),
             address(1),
-            payload
+            &maximum
         )
-        .unwrap());
-    }
-    assert!(wire.take_relay().is_none());
-    let maximum = [0; MAX_DATAGRAM_BYTES];
-    assert!(relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(3),
-        address(1),
-        &maximum
-    )
-    .unwrap());
+        .unwrap()
+    );
     assert_eq!(wire.take_relay().unwrap().payload, maximum);
     let data = b"ciphertext";
     assert!(relayed(&mut relay, &mut mesh, &wire, address(3), address(1), data).unwrap());
@@ -666,68 +674,82 @@ fn relay_enforces_pair_packets_source_bytes_registration_expiry_and_revoke() {
         ),
         Err(RelayError::Capacity)
     ));
-    assert!(relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(4),
-        address(1),
-        &[0; 5]
-    )
-    .unwrap());
-    assert!(!relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(4),
-        address(2),
-        &[0; 1]
-    )
-    .unwrap());
-    assert!(!relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(5),
-        other_port,
-        &[0; 4]
-    )
-    .unwrap());
-    assert!(relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(5),
-        other_port,
-        &[0; 3]
-    )
-    .unwrap());
+    assert!(
+        relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(4),
+            address(1),
+            &[0; 5]
+        )
+        .unwrap()
+    );
+    assert!(
+        !relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(4),
+            address(2),
+            &[0; 1]
+        )
+        .unwrap()
+    );
+    assert!(
+        !relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(5),
+            other_port,
+            &[0; 4]
+        )
+        .unwrap()
+    );
+    assert!(
+        relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(5),
+            other_port,
+            &[0; 3]
+        )
+        .unwrap()
+    );
     assert_eq!(wire.take_relay().unwrap().payload.len(), 3);
     clock.set(seconds(1));
-    assert!(relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(5),
-        other_port,
-        &[0; 8]
-    )
-    .unwrap());
-    assert!(relay
-        .revoke(&mut mesh, right.pair, &(id(4), scope(), 2, right.pair))
-        .is_err());
+    assert!(
+        relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(5),
+            other_port,
+            &[0; 8]
+        )
+        .unwrap()
+    );
+    assert!(
+        relay
+            .revoke(&mut mesh, right.pair, &(id(4), scope(), 2, right.pair))
+            .is_err()
+    );
     relay
         .revoke(&mut mesh, right.pair, &(id(4), scope(), 1, right.pair))
         .unwrap();
-    assert!(!relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(5),
-        other_port,
-        b"test"
-    )
-    .unwrap());
+    assert!(
+        !relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(5),
+            other_port,
+            b"test"
+        )
+        .unwrap()
+    );
     let renewed = Registration {
         sequence: 2,
         ..right
@@ -737,15 +759,17 @@ fn relay_enforces_pair_packets_source_bytes_registration_expiry_and_revoke() {
         Err(RelayError::StaleRegistration)
     ));
     clock.set(seconds(3));
-    assert!(!relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(4),
-        address(1),
-        b"expired"
-    )
-    .unwrap());
+    assert!(
+        !relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(4),
+            address(1),
+            b"expired"
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -786,25 +810,29 @@ fn rejects_local_listeners_in_both_registration_orders_and_own_interface() {
                 Err(RelayError::InvalidRegistration)
             ));
         }
-        assert!(relayed(
-            &mut relay,
-            &mut mesh,
-            &wire,
-            first.listener,
-            first.endpoints[0],
-            b"one datagram"
-        )
-        .unwrap());
+        assert!(
+            relayed(
+                &mut relay,
+                &mut mesh,
+                &wire,
+                first.listener,
+                first.endpoints[0],
+                b"one datagram"
+            )
+            .unwrap()
+        );
         let emitted = wire.take_relay().unwrap();
-        assert!(!relayed(
-            &mut relay,
-            &mut mesh,
-            &wire,
-            emitted.destination,
-            emitted.listener,
-            &emitted.payload
-        )
-        .unwrap());
+        assert!(
+            !relayed(
+                &mut relay,
+                &mut mesh,
+                &wire,
+                emitted.destination,
+                emitted.listener,
+                &emitted.payload
+            )
+            .unwrap()
+        );
         assert!(wire.take_relay().is_none());
     }
 }
@@ -856,15 +884,17 @@ fn zero_limits_drop_and_a_failed_revocation_fences_the_revision() {
         relay
             .register(&mut mesh, registration, &registration)
             .unwrap();
-        assert!(!relayed(
-            &mut relay,
-            &mut mesh,
-            &wire,
-            address(3),
-            address(1),
-            b"opaque"
-        )
-        .unwrap());
+        assert!(
+            !relayed(
+                &mut relay,
+                &mut mesh,
+                &wire,
+                address(3),
+                address(1),
+                b"opaque"
+            )
+            .unwrap()
+        );
         assert!(wire.take_relay().is_none());
     }
 
@@ -884,15 +914,17 @@ fn zero_limits_drop_and_a_failed_revocation_fences_the_revision() {
     mesh.set_gate(Some(gate(1, 100))).unwrap();
     assert_eq!(mesh.enforced(), None);
     assert!(!wire.release_overlay(packet(a.identity, 1)));
-    assert!(!relayed(
-        &mut relay,
-        &mut mesh,
-        &wire,
-        address(3),
-        address(1),
-        b"opaque"
-    )
-    .unwrap());
+    assert!(
+        !relayed(
+            &mut relay,
+            &mut mesh,
+            &wire,
+            address(3),
+            address(1),
+            b"opaque"
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -960,15 +992,17 @@ fn relay_registration_cannot_skip_a_removal_or_key_change() {
         relay
             .register(&mut mesh, registration, &registration)
             .unwrap();
-        assert!(relayed(
-            &mut relay,
-            &mut mesh,
-            &wire,
-            address(3),
-            address(1),
-            b"before"
-        )
-        .unwrap());
+        assert!(
+            relayed(
+                &mut relay,
+                &mut mesh,
+                &wire,
+                address(3),
+                address(1),
+                b"before"
+            )
+            .unwrap()
+        );
         wire.take_relay().unwrap();
         if rekey {
             let mut other = b.clone();
@@ -979,15 +1013,17 @@ fn relay_registration_cannot_skip_a_removal_or_key_change() {
         }
         // Deliberately skip all calls to the relay until the identity returns.
         mesh.apply(plan(3, [a, b])).unwrap();
-        assert!(!relayed(
-            &mut relay,
-            &mut mesh,
-            &wire,
-            address(3),
-            address(1),
-            b"old authorization"
-        )
-        .unwrap());
+        assert!(
+            !relayed(
+                &mut relay,
+                &mut mesh,
+                &wire,
+                address(3),
+                address(1),
+                b"old authorization"
+            )
+            .unwrap()
+        );
         assert!(wire.take_relay().is_none());
         let registration = Registration {
             revision: 3,
@@ -996,14 +1032,16 @@ fn relay_registration_cannot_skip_a_removal_or_key_change() {
         relay
             .register(&mut mesh, registration, &registration)
             .unwrap();
-        assert!(relayed(
-            &mut relay,
-            &mut mesh,
-            &wire,
-            address(3),
-            address(1),
-            b"new authorization"
-        )
-        .unwrap());
+        assert!(
+            relayed(
+                &mut relay,
+                &mut mesh,
+                &wire,
+                address(3),
+                address(1),
+                b"new authorization"
+            )
+            .unwrap()
+        );
     }
 }

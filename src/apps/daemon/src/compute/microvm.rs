@@ -1,14 +1,14 @@
 //! Local execution of committed Linux sandbox leases.
 
-use super::{journal, spec, MediaRefusal, ResolvedBoot};
+use super::{MediaRefusal, ResolvedBoot, journal, spec};
 use canaveral_agent_protocol::boot::sandbox_command_line;
 use canaveral_domain::{
     EphemeralImage, EphemeralKind, EphemeralRequest, EphemeralState, Fingerprint, ImageSource,
     NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
 };
 use canaveral_vm::{
-    firecracker::SandboxRemains, Architecture, Boot, Driver, DriverError, ErrorCode,
-    InstanceHandle, Network, Probe, RunRef, StopOutcome, SupervisorToken, VmSpec, VmState,
+    Architecture, Boot, Driver, DriverError, ErrorCode, InstanceHandle, Network, Probe, RunRef,
+    StopOutcome, SupervisorToken, VmSpec, VmState, firecracker::SandboxRemains,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -124,7 +124,7 @@ trait Provider: Send + Sync {
     fn remains(&self, id: Uuid) -> canaveral_vm::Result<SandboxRemains>;
     /// Open the private channel to the guest's agent.
     fn connect_agent(&self, instance: &InstanceHandle, timeout: Duration)
-        -> io::Result<UnixStream>;
+    -> io::Result<UnixStream>;
 }
 
 #[cfg(target_os = "linux")]

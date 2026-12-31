@@ -1,4 +1,4 @@
-use crate::{auth, now, ApiResult, ChangeSignal};
+use crate::{ApiResult, ChangeSignal, auth, now};
 use canaveral_domain::*;
 use canaveral_store::{Identity, SqliteStore};
 use std::{

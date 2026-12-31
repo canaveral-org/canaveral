@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{SettingsPlace, PAUSED_MICROVM_DISK_BUDGET, PAUSED_MICROVM_RETENTION};
+use crate::settings::{PAUSED_MICROVM_DISK_BUDGET, PAUSED_MICROVM_RETENTION, SettingsPlace};
 use std::collections::BTreeMap;
 
 pub(super) const HOLD_SECONDS: u64 = 60;

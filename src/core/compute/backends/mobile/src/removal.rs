@@ -13,8 +13,8 @@
 use crate::assignment::Ended;
 use crate::error::refuse;
 use crate::store::{
-    identity_of, inspect_at, open_directory_at, read_at, remove_tree_at, rename_held_at,
-    root_directory, save_at, stat_identity, sync_at, Binding, Directory, Layout,
+    Binding, Directory, Layout, identity_of, inspect_at, open_directory_at, read_at,
+    remove_tree_at, rename_held_at, root_directory, save_at, stat_identity, sync_at,
 };
 use crate::{Code, MobileError, Result};
 use rustix::fs::{self as fd, AtFlags, FileType};

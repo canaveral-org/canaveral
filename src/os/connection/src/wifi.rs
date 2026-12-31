@@ -52,17 +52,25 @@ impl Control {
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         let own = directory.with_file_name(format!("answer-{}-{number}", std::process::id()));
         let _ = fs::remove_file(&own);
-        let control = Self { socket: UnixDatagram::bind(&own)?, own };
+        let control = Self {
+            socket: UnixDatagram::bind(&own)?,
+            own,
+        };
         control.socket.connect(directory.join(adapter))?;
         Ok(control)
     }
 
     fn receive(&self, end: Instant) -> io::Result<String> {
-        let left = end.checked_duration_since(Instant::now()).filter(|left| !left.is_zero());
-        self.socket.set_read_timeout(Some(left.ok_or(io::ErrorKind::TimedOut)?))?;
+        let left = end
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero());
+        self.socket
+            .set_read_timeout(Some(left.ok_or(io::ErrorKind::TimedOut)?))?;
         let mut said = vec![0; 8192];
         let length = self.socket.recv(&mut said)?;
-        Ok(String::from_utf8_lossy(&said[..length]).trim_end().to_owned())
+        Ok(String::from_utf8_lossy(&said[..length])
+            .trim_end()
+            .to_owned())
     }
 
     pub fn ask(&self, question: &str) -> io::Result<String> {
@@ -80,7 +88,9 @@ impl Control {
     pub fn tell(&self, order: &str) -> io::Result<()> {
         match self.ask(order)?.as_str() {
             "OK" => Ok(()),
-            said => Err(io::Error::other(format!("wpa_supplicant said {said} to {order}"))),
+            said => Err(io::Error::other(format!(
+                "wpa_supplicant said {said} to {order}"
+            ))),
         }
     }
 
@@ -88,7 +98,12 @@ impl Control {
     pub fn event(&self, patience: Duration) -> Option<String> {
         let end = Instant::now() + patience;
         loop {
-            if let Some((_, event)) = self.receive(end).ok()?.strip_prefix('<').and_then(|said| said.split_once('>')) {
+            if let Some((_, event)) = self
+                .receive(end)
+                .ok()?
+                .strip_prefix('<')
+                .and_then(|said| said.split_once('>'))
+            {
                 return Some(event.to_owned());
             }
         }
@@ -127,7 +142,8 @@ impl Control {
     fn adapter(&self) -> io::Result<String> {
         let peer = self.socket.peer_addr()?;
         let name = peer.as_pathname().and_then(Path::file_name);
-        name.map(|name| name.to_string_lossy().into_owned()).ok_or_else(|| io::ErrorKind::NotFound.into())
+        name.map(|name| name.to_string_lossy().into_owned())
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 }
 
@@ -182,7 +198,10 @@ fn networks(found: &[BTreeMap<String, String>]) -> Vec<Network> {
         let flags = one.get("flags").map(String::as_str).unwrap_or_default();
         let security = if flags.contains("PSK") || flags.contains("SAE") {
             Security::Password
-        } else if ["WPA", "RSN", "WEP", "OWE", "OSEN"].iter().any(|kind| flags.contains(kind)) {
+        } else if ["WPA", "RSN", "WEP", "OWE", "OSEN"]
+            .iter()
+            .any(|kind| flags.contains(kind))
+        {
             Security::Unsupported
         } else {
             Security::Open
@@ -191,7 +210,10 @@ fn networks(found: &[BTreeMap<String, String>]) -> Vec<Network> {
             id: hex(&bytes),
             name: crate::clean(&String::from_utf8_lossy(&bytes)),
             security,
-            signal: one.get("level").and_then(|level| level.parse().ok()).unwrap_or(-100),
+            signal: one
+                .get("level")
+                .and_then(|level| level.parse().ok())
+                .unwrap_or(-100),
         };
         best.entry(network.id.clone())
             .and_modify(|known| {
@@ -228,7 +250,8 @@ pub fn failure(event: &str) -> Option<&'static str> {
 
 /// Whether the event shows that the network is there.
 pub fn reached(event: &str) -> bool {
-    event.starts_with("SME: Trying to authenticate with") || event.starts_with("Trying to associate with")
+    event.starts_with("SME: Trying to authenticate with")
+        || event.starts_with("Trying to associate with")
 }
 
 #[cfg(test)]
@@ -237,7 +260,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_name_can_hold_any_byte() {
-        assert_eq!(name("caf\\xc3\\xa9 \\\\ \\\"x\\\""), b"caf\xc3\xa9 \\ \"x\"");
+        assert_eq!(
+            name("caf\\xc3\\xa9 \\\\ \\\"x\\\""),
+            b"caf\xc3\xa9 \\ \"x\""
+        );
         assert_eq!(name(r"\e[2J\n"), b"\x1b[2J\n");
         assert_eq!(name(r"\x4"), b"x4");
         assert_eq!(shown(r#"Lab \"5 GHz\" \e"#), "Lab \"5 GHz\" ?");
@@ -246,7 +272,9 @@ pub(crate) mod tests {
     #[test]
     fn each_network_shows_once_and_without_control_characters() {
         let one = |ssid: &str, level: &str, flags: &str| {
-            fields(&format!("id=1\nlevel={level}\nflags={flags}\nssid={ssid}\n"))
+            fields(&format!(
+                "id=1\nlevel={level}\nflags={flags}\nssid={ssid}\n"
+            ))
         };
         let networks = networks(&[
             one("Home", "-70", "[WPA2-PSK-CCMP][ESS]"),
@@ -257,7 +285,10 @@ pub(crate) mod tests {
             one("Work", "-80", "[WPA2-EAP-CCMP][ESS]"),
             one(r"\e[2J", "-90", "[WEP][ESS]"),
         ]);
-        let shown: Vec<_> = networks.iter().map(|one| (one.name.as_str(), one.security, one.signal)).collect();
+        let shown: Vec<_> = networks
+            .iter()
+            .map(|one| (one.name.as_str(), one.security, one.signal))
+            .collect();
         assert_eq!(
             shown,
             [
@@ -273,13 +304,27 @@ pub(crate) mod tests {
     #[test]
     fn only_a_refusal_ends_an_attempt() {
         assert_eq!(failure("CTRL-EVENT-SCAN-STARTED "), None);
-        let rejected = "CTRL-EVENT-AUTH-REJECT 02:00:00:00:01:00 auth_type=3 auth_transaction=2 status_code=1";
-        assert_eq!(failure(&format!("{rejected}5")), Some("The password is wrong."));
+        let rejected =
+            "CTRL-EVENT-AUTH-REJECT 02:00:00:00:01:00 auth_type=3 auth_transaction=2 status_code=1";
+        assert_eq!(
+            failure(&format!("{rejected}5")),
+            Some("The password is wrong.")
+        );
         assert_eq!(failure(&format!("{rejected}7")), None);
-        assert!(reached("SME: Trying to authenticate with 02:00:00:00:01:00 (SSID='x' freq=2412 MHz)"));
+        assert!(reached(
+            "SME: Trying to authenticate with 02:00:00:00:01:00 (SSID='x' freq=2412 MHz)"
+        ));
         assert!(!reached("CTRL-EVENT-NETWORK-NOT-FOUND "));
-        let refused = "CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"x\" auth_failures=1 duration=10 reason=";
-        assert_eq!(failure(&format!("{refused}WRONG_KEY")), Some("The password is wrong."));
-        assert!(failure(&format!("{refused}CONN_FAILED")).unwrap().contains("may be wrong"));
+        let refused =
+            "CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"x\" auth_failures=1 duration=10 reason=";
+        assert_eq!(
+            failure(&format!("{refused}WRONG_KEY")),
+            Some("The password is wrong.")
+        );
+        assert!(
+            failure(&format!("{refused}CONN_FAILED"))
+                .unwrap()
+                .contains("may be wrong")
+        );
     }
 }

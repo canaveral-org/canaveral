@@ -17,18 +17,17 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
-    generate_credential,
+    CredentialKind, ErrorCode, generate_credential,
     testing::{FakeResponse, FakeStream},
     types::{EphemeralRequest, Id},
-    CredentialKind, ErrorCode,
 };
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, LAB, LEASED,
-    PROJECT, WAITING,
+    Fixture, LAB, LEASED, PROJECT, WAITING, click, dialog_open, open, operations, retype, settle,
+    spoken, visit,
 };
 use gpui_kit::{
-    point, px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity,
-    InputEvent as _, MouseButton, MouseDownEvent, ScrollDelta, TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, InputEvent as _, MouseButton, MouseDownEvent,
+    ScrollDelta, TestAppContext, point, px, size, test::TestWindowExt as _,
 };
 use serde_json::json;
 
@@ -158,9 +157,11 @@ async fn an_operator_sees_the_installation_queue_and_the_ceiling(cx: &mut TestAp
     let fixture = Fixture::signed_in();
     let (window, shell) = on_queue(cx, &fixture, true).await;
     assert_eq!(count(&fixture, "getEphemeralQueue"), 1);
-    assert!(request(&fixture, "getOrganisationEphemeralCeiling")
-        .path
-        .contains(LAB));
+    assert!(
+        request(&fixture, "getOrganisationEphemeralCeiling")
+            .path
+            .contains(LAB)
+    );
     assert!(spoken(cx, window).contains(&words::waiting(3)));
     visit(cx, window, &shell, Route::Limits);
     let tree = spoken(cx, window);

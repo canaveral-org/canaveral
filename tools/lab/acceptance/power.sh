@@ -16,7 +16,10 @@ case $1 in
     if [[ -f $guest/qemu.pid ]] && kill -0 "$(cat "$guest/qemu.pid")" 2>/dev/null; then exit 2; fi
     memory=3072
     cpus=${CVL_HOST_CPUS:?}
-    if ((slot <= 3)); then memory=1400; cpus=1; fi
+    if ((slot <= 3)); then
+      memory=1400
+      cpus=1
+    fi
     printf -v mac '52:54:00:57:00:%02x' "$slot"
     qemu-system-x86_64 -enable-kvm -cpu host -smp "$cpus" -m "$memory" -display none -monitor none -serial "file:$guest/serial.log" \
       -drive "file=$guest/root.qcow2,if=virtio,format=qcow2,discard=unmap,cache=writeback" \

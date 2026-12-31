@@ -6,9 +6,9 @@
 //! retry, a reconnecting watch, and the time limit of a capability request.
 
 use crate::{
-    transport::{Failure, Frame, Request, Response, Upgrade},
     ApiOrigin, CanaveralClient, CertificateProblem, ClientOptions, Credentials, Error,
     TransportError,
+    transport::{Failure, Frame, Request, Response, Upgrade},
 };
 use serde_json::Value;
 use std::{
@@ -18,7 +18,7 @@ use std::{
     task::{Context, Poll},
 };
 use tokio::sync::{
-    mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
+    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     oneshot,
 };
 use uuid::Uuid;

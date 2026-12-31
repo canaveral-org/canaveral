@@ -1,14 +1,14 @@
 use canaveral_domain::{
-    loss_detector_operation, Actor, Applied, Command, CommandV2, ErrorCode, LossTimingProfile,
-    LossTimingProvenance, Mutation, NodeActor, Outcome,
+    Actor, Applied, Command, CommandV2, ErrorCode, LossTimingProfile, LossTimingProvenance,
+    Mutation, NodeActor, Outcome, loss_detector_operation,
 };
 use canaveral_store::{
+    SqliteStore,
     replication::{
         LeaderCommandAuthority, ProtectedHostObservation, ReplacementObservation, ReplacementStep,
     },
-    SqliteStore,
 };
-use canaveral_supervisor::{renewal::HEARTBEAT_INTERVAL, BootClock, Instant};
+use canaveral_supervisor::{BootClock, Instant, renewal::HEARTBEAT_INTERVAL};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tokio::time::Instant as Due;

@@ -12,9 +12,9 @@ pub(super) use super::compose::cluster::{
 };
 use super::identity::setup::put_bootstrap_setup;
 pub(super) use cluster::{
-    assignment_reserved, assignment_target, bump_ledger, cluster_guard, grow_reservation,
-    lease_revision, newly_fences, remove_node, reserve, set_placement_hold, shrink_reservation,
-    unassign, NodeRemoval, PlacementHolds,
+    NodeRemoval, PlacementHolds, assignment_reserved, assignment_target, bump_ledger,
+    cluster_guard, grow_reservation, lease_revision, newly_fences, remove_node, reserve,
+    set_placement_hold, shrink_reservation, unassign,
 };
 pub(super) use settings::node_defaults;
 // Cluster's typed view: peers read nodes and ledgers through it.
@@ -170,7 +170,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 target: Target::Public,
                 method: None,
                 path: String::new(),
-            })
+            });
         }
         SetHostnameLimits { .. } => (
             route(OperationId::SetHostnameLimits),
@@ -189,10 +189,10 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         | VerifyHostname { .. }
         | WithdrawHostname { .. } => return Err(StoreError::Corrupt.into()),
         AuthorizeHostnameServing { route, .. } => {
-            return permanent::internal_path(route, "hostname-serving")
+            return permanent::internal_path(route, "hostname-serving");
         }
         ObserveHostnameNode { route, .. } => {
-            return permanent::internal_path(route, "hostname-observe")
+            return permanent::internal_path(route, "hostname-observe");
         }
         CheckHostnameWrappingKey { .. }
         | SetCertificateClock { .. }
@@ -215,7 +215,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             });
         }
         FinishHostnameOrder { route, .. } => {
-            return permanent::internal_path(route, "hostname-finish-order")
+            return permanent::internal_path(route, "hostname-finish-order");
         }
         SetIngressLimits { .. } => (
             route(OperationId::SetIngressLimits),
@@ -233,10 +233,10 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             &[project.organisation_id, project.project_id],
         ),
         SetIngressPermission { .. } | PublishIngress { .. } | WithdrawIngress { .. } => {
-            return Err(StoreError::Corrupt.into())
+            return Err(StoreError::Corrupt.into());
         }
         ConfirmIngressWithdrawal { route, .. } => {
-            return permanent::internal_path(route, "ingress-withdrawn")
+            return permanent::internal_path(route, "ingress-withdrawn");
         }
         RemotePlacement { .. } => {
             return Ok(Access {
@@ -244,7 +244,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 target: Target::Public,
                 method: None,
                 path: String::new(),
-            })
+            });
         }
         ShowApp { .. }
         | HideApp { .. }
@@ -252,16 +252,16 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         | ReportApp { .. }
         | ClearAppReport { .. } => return apps::access(mutation),
         CreateDatabase { object, .. } => {
-            return database::access(object, route(OperationId::CreateDatabase), true)
+            return database::access(object, route(OperationId::CreateDatabase), true);
         }
         SetDatabaseRunning { object, .. } => {
-            return database::access(object, route(OperationId::SetDatabaseRunning), false)
+            return database::access(object, route(OperationId::SetDatabaseRunning), false);
         }
         DeleteDatabase { object } => {
-            return database::access(object, route(OperationId::DeleteDatabase), false)
+            return database::access(object, route(OperationId::DeleteDatabase), false);
         }
         BindDatabase { object, .. } => {
-            return database::access(object, route(OperationId::BindDatabase), false)
+            return database::access(object, route(OperationId::BindDatabase), false);
         }
         RegisterSecretsKey { .. } | ChangeSecretsKey { .. } => {
             return Ok(Access {
@@ -269,34 +269,34 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 target: Target::Public,
                 method: None,
                 path: String::new(),
-            })
+            });
         }
         CreateSecret { object, .. } => {
-            return secrets::access(object, route(OperationId::CreateSecret), true)
+            return secrets::access(object, route(OperationId::CreateSecret), true);
         }
         ReplaceSecret { object, .. } => {
-            return secrets::access(object, route(OperationId::ReplaceSecret), false)
+            return secrets::access(object, route(OperationId::ReplaceSecret), false);
         }
         AddOwnImage { object, .. } => {
-            return own_images::access(object, route(OperationId::AddSystemImage), true)
+            return own_images::access(object, route(OperationId::AddSystemImage), true);
         }
         RemoveOwnImage { object } => {
-            return own_images::access(object, route(OperationId::RemoveSystemImage), false)
+            return own_images::access(object, route(OperationId::RemoveSystemImage), false);
         }
         DeleteSecret { object } => {
-            return secrets::access(object, route(OperationId::DeleteSecret), false)
+            return secrets::access(object, route(OperationId::DeleteSecret), false);
         }
         CreateVolume { object, .. } => {
-            return storage::access(object, route(OperationId::CreateVolume), true)
+            return storage::access(object, route(OperationId::CreateVolume), true);
         }
         GrowVolume { object, .. } | EditVolume { object, .. } => {
-            return storage::access(object, route(OperationId::EditVolume), false)
+            return storage::access(object, route(OperationId::EditVolume), false);
         }
         ManageVolume { object, .. } => {
-            return storage::access(object, route(OperationId::ManageVolume), false)
+            return storage::access(object, route(OperationId::ManageVolume), false);
         }
         DeleteVolume { object } => {
-            return storage::access(object, route(OperationId::DeleteVolume), false)
+            return storage::access(object, route(OperationId::DeleteVolume), false);
         }
         CreateVolumeSnapshot { object, .. } => {
             let route = route(OperationId::CreateVolumeSnapshot);
@@ -315,42 +315,42 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             return storage::access(object, route(operation), false);
         }
         RunVolumeSnapshotSchedule { object, .. } => {
-            return storage::internal_access(object, "scheduled-snapshot")
+            return storage::internal_access(object, "scheduled-snapshot");
         }
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
         ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
         BeginVolumeOperation { object, .. } => return storage::internal_access(object, "dispatch"),
         ClearVolumeHold { object, .. } => {
-            return storage::access(object, route(OperationId::ClearVolumeHold), false)
+            return storage::access(object, route(OperationId::ClearVolumeHold), false);
         }
         DiscardVolumeCopy { object, .. } => {
-            return storage::access(object, route(OperationId::DiscardVolumeCopy), false)
+            return storage::access(object, route(OperationId::DiscardVolumeCopy), false);
         }
         StartVolumeMove { object, id, .. } => {
-            return storage::move_access(object, "PUT", &format!("/moves/{id}"))
+            return storage::move_access(object, "PUT", &format!("/moves/{id}"));
         }
         CancelVolumeMove { object, id } => {
-            return storage::move_access(object, "DELETE", &format!("/moves/{id}"))
+            return storage::move_access(object, "DELETE", &format!("/moves/{id}"));
         }
         RemoveVolumeMoveCopy { object, id, .. } => {
-            return storage::move_access(object, "DELETE", &format!("/moves/{id}/previous-copy"))
+            return storage::move_access(object, "DELETE", &format!("/moves/{id}/previous-copy"));
         }
         ReportVolumeMove { object, .. } => return storage::internal_access(object, "move-report"),
         AdvanceVolumeMove { object, .. } => {
-            return storage::internal_access(object, "move-advance")
+            return storage::internal_access(object, "move-advance");
         }
         GrantVolumeAttachments { work } => {
-            return permanent::internal_path(work.object, "grant-volumes")
+            return permanent::internal_path(work.object, "grant-volumes");
         }
         RefreshPermanentVolumes { object, .. } => {
-            return permanent::internal_path(object, "volume-status")
+            return permanent::internal_path(object, "volume-status");
         }
         CreatePermanent { object, .. } | CreateClusterVm { object, .. } => {
-            return permanent::path(object, "PUT", Action::WritePermanent)
+            return permanent::path(object, "PUT", Action::WritePermanent);
         }
         EditPermanent { object, .. } => {
-            return permanent::path(object, "PATCH", Action::WritePermanent)
+            return permanent::path(object, "PATCH", Action::WritePermanent);
         }
         StackRelease {
             action: crate::StackReleaseAction::Advance { .. },
@@ -391,29 +391,29 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             });
         }
         DeletePermanent { object } => {
-            return permanent::path(object, "DELETE", Action::WritePermanent)
+            return permanent::path(object, "DELETE", Action::WritePermanent);
         }
         ManagePermanent { object, .. } => {
-            return permanent::path(object, "PUT", Action::ManagePermanent)
+            return permanent::path(object, "PUT", Action::ManagePermanent);
         }
         PermitPermanentReport { object, .. } => return permanent::internal_path(object, "permit"),
         ReportPermanent { object, .. } => return permanent::internal_path(object, "report"),
         SetPermanentProtection { object, .. } => {
-            return permanent::internal_path(object, "protection")
+            return permanent::internal_path(object, "protection");
         }
         ReportServiceProbe { work, .. } => return permanent::internal_path(work.object, "probe"),
         RefreshServiceReadiness { work } => {
-            return permanent::internal_path(work.object, "readiness")
+            return permanent::internal_path(work.object, "readiness");
         }
         UpdatePermanentRun { work, .. } => {
-            return permanent::internal_path(work.object, "execution")
+            return permanent::internal_path(work.object, "execution");
         }
         FencePermanentExecution { object, .. } => return permanent::internal_path(object, "fence"),
         FinishServiceScaleDown { object, .. } => {
-            return permanent::internal_path(object, "finish-scale-down")
+            return permanent::internal_path(object, "finish-scale-down");
         }
         ConfirmPermanentRemoval { object } => {
-            return permanent::internal_path(object, "confirm-removal")
+            return permanent::internal_path(object, "confirm-removal");
         }
         Initialise { .. }
         | RefreshOperatorSetup { .. }
@@ -439,12 +439,12 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 target: Target::Public,
                 method: None,
                 path: String::new(),
-            })
+            });
         }
         EnrolNode { node_id, .. } => return Ok(cluster::internal_access("enrol", node_id)),
         ActivateNode { node, .. } => return Ok(cluster::internal_access("activate", node.node_id)),
         PublishControlCa { node, .. } => {
-            return Ok(cluster::internal_access("publish-control-ca", node.node_id))
+            return Ok(cluster::internal_access("publish-control-ca", node.node_id));
         }
         SetWorkPriority { project, .. } => {
             let route = route(OperationId::SetWorkPriority);
@@ -462,21 +462,21 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 target: Target::Public,
                 method: None,
                 path: String::new(),
-            })
+            });
         }
         AssignPermanent { object, .. } => return permanent::internal_path(object, "assign"),
         WithdrawUnadmittedVm { work } => return permanent::internal_path(work.object, "withdraw"),
         Assign { .. } | Unassign { .. } => {
-            return Ok(cluster::internal_access("scheduler", Uuid::nil()))
+            return Ok(cluster::internal_access("scheduler", Uuid::nil()));
         }
         SetPlacementHold { node, .. } => {
-            return Ok(cluster::internal_access("placement-hold", node.node_id))
+            return Ok(cluster::internal_access("placement-hold", node.node_id));
         }
         ReplaceNodeEnrolmentKey { node, .. } => {
             return Ok(cluster::internal_access(
                 "replace-node-enrolment-key",
                 node.node_id,
-            ))
+            ));
         }
         ConfigureNode { node, .. } => (
             route(OperationId::EditNode),
@@ -585,7 +585,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 | RenewEphemeral { .. }
         ) =>
         {
-            return mutation_access(inner)
+            return mutation_access(inner);
         }
         RelativeTime { .. } => return Err(ErrorCode::InvalidRequest.into()),
         AdvanceClock { .. } => return Err(StoreError::Corrupt.into()),
@@ -847,7 +847,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 target: Target::Public,
                 method: None,
                 path: String::new(),
-            })
+            });
         }
         UseClientDevice { .. } => {
             return Ok(Access {
@@ -855,7 +855,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 target: Target::Public,
                 method: None,
                 path: String::new(),
-            })
+            });
         }
     };
     let action = if route == operation::route(OperationId::SignIn) {

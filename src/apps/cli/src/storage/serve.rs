@@ -5,11 +5,11 @@
 use super::{Api, Failure};
 use crate::local;
 use canaveral_sdk::{
-    types::{ModelResource, ModelSpec, SecretResource},
     Body,
+    types::{ModelResource, ModelSpec, SecretResource},
 };
 use clap::Args;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -339,9 +339,11 @@ mod tests {
         // The machine that is deleting its copy is not asked.
         assert!(sent[1].path.ends_with(&Uuid::from_u128(8).to_string()));
         let created = &sent[4];
-        assert!(created
-            .path
-            .ends_with(&created.operation_id.unwrap().to_string()));
+        assert!(
+            created
+                .path
+                .ends_with(&created.operation_id.unwrap().to_string())
+        );
         let spec = &created.body["spec"];
         assert!(
             super::super::decode_known::<ServiceSpec>(spec).is_some(),
@@ -416,10 +418,12 @@ mod tests {
     fn machines_of_two_architectures_need_a_choice() {
         let of = |names: &[&str]| only(names.iter().map(|name| (*name).into()).collect());
         assert_eq!(of(&["x86_64"]).unwrap(), "x86_64");
-        assert!(of(&["aarch64", "x86_64"])
-            .unwrap_err()
-            .to_string()
-            .contains("--arch"));
+        assert!(
+            of(&["aarch64", "x86_64"])
+                .unwrap_err()
+                .to_string()
+                .contains("--arch")
+        );
         assert!(of(&[]).is_err());
     }
 }

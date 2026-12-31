@@ -5,15 +5,14 @@ mod common;
 use canaveral_console::{api::live, model::route::Route, shell::Shell};
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, click_within, open, press, settle, spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO,
-    PROJECT,
+    Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT, click, click_within, open, press, settle, spoken,
+    visit,
 };
 use gpui_kit::{
-    px, size,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn listed(fixture: &Fixture, count: usize) -> Vec<String> {
     fixture.answer_quiet_health();
@@ -164,7 +163,7 @@ fn many_lines(fixture: &Fixture, lines: usize, unreachable: bool) {
 
 #[gpui_kit::test]
 async fn a_short_project_log_can_receive_wheel_and_trackpad_input(cx: &mut TestAppContext) {
-    use gpui_kit::{point, InputEvent as _, ScrollDelta, ScrollEvent};
+    use gpui_kit::{InputEvent as _, ScrollDelta, ScrollEvent, point};
 
     let fixture = Fixture::signed_in();
     listed(&fixture, 1);
@@ -396,9 +395,10 @@ async fn more_than_eight_services_requires_a_choice_before_reading(cx: &mut Test
     press(cx, window, &["escape", "escape"]);
     let tree = common::walk::Tree::read(cx, window);
     assert!(tree.dialog().is_none());
-    assert!(tree
-        .focused()
-        .is_some_and(|node| node.element.contains("log-service-choices")));
+    assert!(
+        tree.focused()
+            .is_some_and(|node| node.element.contains("log-service-choices"))
+    );
     assert_eq!(count(&fixture, "getServiceLogs"), 8);
     cx.update_window(window, |_, window, _| {
         assert!(window.find("project-log-lines").bounds().size.height >= px(100.));
@@ -520,11 +520,12 @@ async fn searching_the_project_log_hides_nonmatches_and_keeps_trailing_space_out
         "{tree}"
     );
     press(cx, window, &["tab"]);
-    assert!(cx
-        .update_window(window, |_, window, _| {
+    assert!(
+        cx.update_window(window, |_, window, _| {
             window.find("clear-log-search").focused() == Some(true)
         })
-        .unwrap());
+        .unwrap()
+    );
     press(cx, window, &["enter"]);
     let tree = spoken(cx, window);
     assert!(tree.contains("Message from the first service"), "{tree}");

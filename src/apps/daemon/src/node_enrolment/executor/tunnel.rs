@@ -3,8 +3,8 @@
 
 use super::*;
 use canaverald::tunnel::{
-    connector::{self, Connector, Status},
     ConnectorToken,
+    connector::{self, Connector, Status},
 };
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
@@ -507,9 +507,11 @@ mod tests {
 
         fixture.grant(2, 10);
         assert_eq!(fixture.next().await.0, Action::Stopped);
-        assert!(tokio::time::timeout(FIRST_RETRY, fixture.events.recv())
-            .await
-            .is_err());
+        assert!(
+            tokio::time::timeout(FIRST_RETRY, fixture.events.recv())
+                .await
+                .is_err()
+        );
         fixture.close().await;
     }
 

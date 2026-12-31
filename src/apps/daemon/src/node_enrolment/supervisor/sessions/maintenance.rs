@@ -13,7 +13,7 @@
 //! The supervisor's maintenance gate stays closed in every normal build, so a
 //! session answers each call with `closed`, and no production code calls them.
 use canaveral_domain::NodeActor;
-use canaveral_supervisor::{renewal::LogId, MaintenanceRequest, SolicitationId};
+use canaveral_supervisor::{MaintenanceRequest, SolicitationId, renewal::LogId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

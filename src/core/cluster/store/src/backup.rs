@@ -11,18 +11,20 @@
 //! node and from then on refuse the one it replaces.
 
 use crate::{
+    OpenError, SqliteStore, StoreMarker,
     database::{
-        decode, encode, raft_state, save_raft_state, sql_error, sql_index, Database, OpenMode,
+        Database, OpenMode, decode, encode, raft_state, save_raft_state, sql_error, sql_index,
     },
     raft::{self, Entry, LogId, Membership, Payload, Vote},
     records::Rows,
     recovery,
     replication::{self, LogPosition},
-    snapshot, OpenError, SqliteStore, StoreMarker,
+    snapshot,
 };
 use canaveral_domain::{
-    persistence::{supersede_predecessor, Superseded},
-    read_view, Query, StoreError, View, MAX_API_INTEGER,
+    MAX_API_INTEGER, Query, StoreError, View,
+    persistence::{Superseded, supersede_predecessor},
+    read_view,
 };
 use openraft::vote::RaftLeaderId;
 use rusqlite::{Connection, TransactionBehavior};

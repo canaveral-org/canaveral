@@ -5,15 +5,15 @@ use crate::compute::{
 };
 use canaveral_domain::VmSpec;
 use canaveral_supervisor::{
-    renewal::ConfigurationInput, AppliedPlacement, Config as Supervision, DriverBinding, FileStore,
-    FirstPlacement, Store,
-};
-#[cfg(target_os = "linux")]
-use canaveral_vm::{
-    qemu::{Config, QemuDriver},
-    Limits,
+    AppliedPlacement, Config as Supervision, DriverBinding, FileStore, FirstPlacement, Store,
+    renewal::ConfigurationInput,
 };
 use canaveral_vm::{Boot, BootDisk, InstanceHandle, Network, RunRef, StopOutcome, SupervisorToken};
+#[cfg(target_os = "linux")]
+use canaveral_vm::{
+    Limits,
+    qemu::{Config, QemuDriver},
+};
 use serde::Deserialize;
 use std::{
     fs,

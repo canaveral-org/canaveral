@@ -1,16 +1,16 @@
 use super::{
     super::simulator::{choose, list as simulators, offered},
     app::App,
-    client::{after_upload, Client, Problem, Target},
+    client::{Client, Problem, Target, after_upload},
     files::{Arrival, Source},
     video::Video,
 };
 use crate::cli::render;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use canaveral_sdk::{Body, ListOptions};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
-use tokio::time::{sleep, timeout, Instant};
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 const MAX_FILE_BYTES: u64 = 8 * 1024;

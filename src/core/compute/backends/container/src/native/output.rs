@@ -1,4 +1,4 @@
-use crate::{output::Ring, Error, Execution, MemberOutput, RunLog};
+use crate::{Error, Execution, MemberOutput, RunLog, output::Ring};
 use canaveral_domain_container::output::LogStream;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn unavailable_capture_gives_the_shim_writable_sinks() {
-        use rustix::fs::{open, Mode, OFlags};
+        use rustix::fs::{Mode, OFlags, open};
         let reported = std::cell::Cell::new(false);
         let paths = task_streams(None, || reported.set(true));
         assert!(reported.get());
@@ -441,7 +441,7 @@ mod tests {
 
     #[tokio::test]
     async fn fifo_keeps_draining_after_capture_read_fails() {
-        use rustix::fs::{open, Mode, OFlags};
+        use rustix::fs::{Mode, OFlags, open};
         use std::sync::atomic::{AtomicBool, Ordering};
 
         let directory = tempfile::tempdir().unwrap();
@@ -512,14 +512,16 @@ mod tests {
         log.finish("web", 0);
         let lines = log.read(0, 10_000, true, 0);
         assert!(lines.dropped);
-        assert!(lines
-            .lines
-            .iter()
-            .map(|line| (line.stream, line.text.as_str()))
-            .eq([
-                (LogStream::Stdout, "stdout before fault"),
-                (LogStream::Stderr, "stderr before fault"),
-            ]));
+        assert!(
+            lines
+                .lines
+                .iter()
+                .map(|line| (line.stream, line.text.as_str()))
+                .eq([
+                    (LogStream::Stdout, "stdout before fault"),
+                    (LogStream::Stderr, "stderr before fault"),
+                ])
+        );
     }
 
     /// A writer that goes on without its reader waits at most, and the next
@@ -570,11 +572,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         };
         assert!(lines.dropped);
-        assert!(lines
-            .lines
-            .iter()
-            .map(|line| line.text.as_str())
-            .eq(["while nobody read", "and after"]));
+        assert!(
+            lines
+                .lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .eq(["while nobody read", "and after"])
+        );
     }
 
     #[test]

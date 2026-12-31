@@ -306,7 +306,9 @@ pub fn owned_wireguard(link: Option<Link>, name: &str, owner: &str) -> io::Resul
     if link.index == 0 || link.kind != "wireguard" || link.owner != owner {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("foreign Linux mesh interface {name}; remove an abandoned unmarked link only after verifying ownership"),
+            format!(
+                "foreign Linux mesh interface {name}; remove an abandoned unmarked link only after verifying ownership"
+            ),
         ));
     }
     Ok(Some(link.index))
@@ -763,7 +765,10 @@ pub fn overlay_route(
     let unexpected = || {
         let destination =
             destination.map_or_else(|| "default".into(), |address| address.to_string());
-        format!("unmanaged route through Linux WireGuard interface: destination={destination}/{} table={table} protocol={protocol} scope={scope} type={kind}", header[1])
+        format!(
+            "unmanaged route through Linux WireGuard interface: destination={destination}/{} table={table} protocol={protocol} scope={scope} type={kind}",
+            header[1]
+        )
     };
     // The worker cannot remove a route it does not own, so this drift needs
     // an operator rather than another rewrite.
@@ -1569,9 +1574,11 @@ mod tests {
         automatic_prefix[5] = 2;
         let error = overlay_route(&automatic_prefix, index, &owned).unwrap_err();
         assert!(crate::NeedsOperator::is(&error));
-        assert!(error
-            .to_string()
-            .contains("destination=fe80::/64 table=254 protocol=2 scope=0 type=1"));
+        assert!(
+            error
+                .to_string()
+                .contains("destination=fe80::/64 table=254 protocol=2 scope=0 type=1")
+        );
     }
 
     #[test]

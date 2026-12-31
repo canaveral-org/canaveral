@@ -301,7 +301,7 @@ const DESCRIPTORS: u64 = 262_144;
 /// The usual limit of a Linux service is 1,024 open files, too few for the
 /// default ingress limits. A process may raise its own up to a hard maximum.
 fn descriptor_limit() -> Option<u64> {
-    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let limit = getrlimit(Resource::Nofile);
     if let Some(raised) = raised(limit.current, limit.maximum) {
         let wanted = Rlimit {
@@ -807,27 +807,31 @@ mod tests {
         };
         let clock = |now| (boot, Duration::from_secs(now).as_nanos() as u64);
 
-        assert!(lease_horizon(
-            &FixedClock(clock(20)),
-            boot,
-            sent,
-            Some(11),
-            grant(Some(11), 20)
-        )
-        .is_none());
+        assert!(
+            lease_horizon(
+                &FixedClock(clock(20)),
+                boot,
+                sent,
+                Some(11),
+                grant(Some(11), 20)
+            )
+            .is_none()
+        );
         // A newly available mesh grant cannot extend the snapshot held back
         // before revision 12 revoked a backend.
         let renewed = grant(Some(12), 40);
         assert!(lease_horizon(&FixedClock(clock(21)), boot, sent, Some(11), renewed).is_none());
         assert!(lease_horizon(&FixedClock(clock(21)), boot, sent, None, renewed).is_none());
-        assert!(lease_horizon(
-            &FixedClock(clock(21)),
-            boot,
-            sent,
-            Some(12),
-            grant(None, 40)
-        )
-        .is_none());
+        assert!(
+            lease_horizon(
+                &FixedClock(clock(21)),
+                boot,
+                sent,
+                Some(12),
+                grant(None, 40)
+            )
+            .is_none()
+        );
         let horizon = lease_horizon(&FixedClock(clock(21)), boot, sent, Some(12), renewed).unwrap();
         assert_eq!(horizon.lease_deadline_nanos, clock(40).1);
         assert!(lease_horizon(&FixedClock(clock(19)), boot, sent, Some(12), renewed).is_none());
@@ -1213,9 +1217,11 @@ mod tests {
                 certificate: None,
                 tunnel_token: None,
             };
-            assert!(respond
-                .send(reply(request.nonce(), 11, projection.clone()))
-                .is_ok());
+            assert!(
+                respond
+                    .send(reply(request.nonce(), 11, projection.clone()))
+                    .is_ok()
+            );
             let (node, respond) =
                 driver_step(&mut probes, "the probe for the stale snapshot").await;
             assert_eq!(node, controller.node_id);

@@ -7,7 +7,7 @@ use canaveral_sdk::types::{
 };
 
 use crate::model::{
-    databases::{engines, ServiceName},
+    databases::{ServiceName, engines},
     format,
     look::Tone,
     text::permanent::block_reason,
@@ -47,7 +47,9 @@ pub fn new_note(plugins: &[Plugin]) -> Vec<String> {
         .filter_map(|engine| {
             let size = format::bytes(engine.capacity.as_ref()?.usual.size_bytes);
             let title = &engine.title;
-            Some(format!("A {title} database gets {size} of disk space on one machine and starts right away."))
+            Some(format!(
+                "A {title} database gets {size} of disk space on one machine and starts right away."
+            ))
         })
         .collect()
 }
@@ -152,7 +154,7 @@ pub(crate) fn server_phase(database: &DatabaseResource) -> Option<(Tone, String)
         DatabaseStatusPhase::Stopped => (Tone::Idle, "Stopped"),
         DatabaseStatusPhase::Deleting => (Tone::Busy, "Being deleted"),
         DatabaseStatusPhase::Unknown(other) => {
-            return Some((Tone::Idle, format!("Other state ({other})")))
+            return Some((Tone::Idle, format!("Other state ({other})")));
         }
     };
     Some((tone, phase.into()))
@@ -173,7 +175,7 @@ pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
 }
 
 pub(crate) fn row_state(database: &DatabaseResource, nearly_full: bool) -> Option<(Tone, String)> {
-    use crate::model::storage_state::{worst, Severity};
+    use crate::model::storage_state::{Severity, worst};
 
     let server = server(database).map(|(tone, words)| {
         let severity = match database.status.as_ref().map(|status| &status.phase) {
@@ -227,7 +229,7 @@ fn reason(reason: &str) -> Option<String> {
             return Some(match PlacementBlockReason::from(reason) {
                 PlacementBlockReason::Unknown(other) => other.replace('_', " "),
                 known => block_reason(&known),
-            })
+            });
         }
     };
     Some(words.into())
@@ -408,7 +410,9 @@ mod tests {
     fn what_a_new_database_takes_comes_from_its_engine() {
         assert_eq!(
             new_note(&test_engines()),
-            ["A Test Server database gets 10 GB of disk space on one machine and starts right away."]
+            [
+                "A Test Server database gets 10 GB of disk space on one machine and starts right away."
+            ]
         );
         assert_eq!(new_note(&[]), [NO_ENGINES]);
         let mut database = database(None);

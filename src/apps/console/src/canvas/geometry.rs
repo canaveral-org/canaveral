@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{point, px, size, Bounds, Pixels, Point};
+use gpui_kit::{Bounds, Pixels, Point, point, px, size};
 
 use super::Side;
 

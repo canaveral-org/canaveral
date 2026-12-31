@@ -4,17 +4,18 @@
 //! entry. Separately, a leader commits its observations about the exact
 //! voters before the application can emit the new commands.
 use super::{
-    control::{control_state, save_control_state, Epochs},
+    DIAL_TIMEOUT, LeaderCommandAuthority, LogPosition, MAX_PEERS, MembershipError, PeerIdentity,
+    Replication, Revision,
+    control::{Epochs, control_state, save_control_state},
     refused,
     transport::deadline,
-    unavailable, LeaderCommandAuthority, LogPosition, MembershipError, PeerIdentity, Replication,
-    Revision, DIAL_TIMEOUT, MAX_PEERS,
+    unavailable,
 };
 use crate::{
+    SqliteStore, StoreMarker,
     database::{decode, raft_state, sql_error, sql_index},
     raft::{self, LogId, Membership, Payload, Prepared, Voters},
     records::Rows,
-    SqliteStore, StoreMarker,
 };
 use canaveral_domain::persistence::moves_protected_vms;
 use canaveral_domain::{Applied, Command, ErrorCode, Mutation, Outcome, StorageResult, StoreError};

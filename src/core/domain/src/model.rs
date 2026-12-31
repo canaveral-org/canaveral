@@ -9,8 +9,8 @@ use crate::{
     PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
-    committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
-    ProjectScope, Timestamp, Version, CLOCK_TICK_CAP,
+    CLOCK_TICK_CAP, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
+    Version, committed_seconds, issuer_deadline,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

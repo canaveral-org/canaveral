@@ -5,7 +5,7 @@ use crate::{
     },
     remote_placement::PlacementReconciler,
 };
-use canaveral_domain::testing::compute::{vm_spec, VmExecutionPlan};
+use canaveral_domain::testing::compute::{VmExecutionPlan, vm_spec};
 
 #[tokio::test]
 async fn installed_supervisor_creates_and_deletes_one_kvm_guest() {
@@ -263,11 +263,15 @@ async fn installed_supervisor_creates_and_deletes_one_kvm_guest() {
         panic!("expected exactly one QEMU execution");
     };
     let generation = session.exact.execution.execution_generation;
-    let scope = format!("/sys/fs/cgroup/canaveral.slice/canaveral-vm.slice/canaveral-vm-{generation}.scope/cgroup.events");
-    assert!(std::fs::read_to_string(&scope)
-        .unwrap()
-        .lines()
-        .any(|line| line == "populated 1"));
+    let scope = format!(
+        "/sys/fs/cgroup/canaveral.slice/canaveral-vm.slice/canaveral-vm-{generation}.scope/cgroup.events"
+    );
+    assert!(
+        std::fs::read_to_string(&scope)
+            .unwrap()
+            .lines()
+            .any(|line| line == "populated 1")
+    );
     let exact = session.exact;
     let SessionReply::Live {
         deadline: Some(before),
@@ -329,9 +333,13 @@ async fn installed_supervisor_creates_and_deletes_one_kvm_guest() {
     })
     .await
     .expect("VM delete committed after exact stop and retirement");
-    assert!(!std::fs::read_to_string(scope)
-        .is_ok_and(|events| events.lines().any(|line| line == "populated 1")));
-    println!("One KVM guest was created, started, scoped, deleted and retired through the installed supervisor.");
+    assert!(
+        !std::fs::read_to_string(scope)
+            .is_ok_and(|events| events.lines().any(|line| line == "populated 1"))
+    );
+    println!(
+        "One KVM guest was created, started, scoped, deleted and retired through the installed supervisor."
+    );
     driver.abort();
     readback.abort();
     stop.send(()).unwrap();

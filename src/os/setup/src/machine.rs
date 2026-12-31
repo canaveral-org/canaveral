@@ -1,6 +1,6 @@
 //! What this machine is, and which driver packs it needs.
 use crate::{
-    disks::{driver, System},
+    disks::{System, driver},
     keys, names, text,
 };
 use serde::{Deserialize, Serialize};
@@ -59,18 +59,33 @@ impl Machine {
             product: either(dmi("product_name"), tree("model")),
             serial: either(dmi("product_serial"), tree("serial-number")),
             uuid: dmi("product_uuid"),
-            architecture: if cfg!(target_arch = "aarch64") { "arm64" } else { "x86-64" }.to_owned(),
-            memory_bytes: memory.split_whitespace().nth(1).and_then(|size| size.parse::<u64>().ok()).unwrap_or(0)
+            architecture: if cfg!(target_arch = "aarch64") {
+                "arm64"
+            } else {
+                "x86-64"
+            }
+            .to_owned(),
+            memory_bytes: memory
+                .split_whitespace()
+                .nth(1)
+                .and_then(|size| size.parse::<u64>().ok())
+                .unwrap_or(0)
                 * 1024,
             // The chip must have the registers that the key is bound to.
             tpm: system.path("sys/class/tpmrm/tpmrm0").exists()
                 && system.path("sys/class/tpm/tpm0/pcr-sha256").exists(),
             secure_boot: fs::read(
-                system.path("sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"),
+                system.path(
+                    "sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+                ),
             )
             .is_ok_and(|value| value.last() == Some(&1)),
             uefi: system.path("sys/firmware/efi").exists(),
-            driver_packs: needed_packs(system, packs, networks.iter().map(|port| port.driver.clone())),
+            driver_packs: needed_packs(
+                system,
+                packs,
+                networks.iter().map(|port| port.driver.clone()),
+            ),
             networks,
         }
     }
@@ -79,7 +94,13 @@ impl Machine {
     pub fn identity(&self) -> String {
         let mut addresses: Vec<_> = self.networks.iter().map(|port| &port.address).collect();
         addresses.sort();
-        let parts = (&self.vendor, &self.product, &self.serial, &self.uuid, addresses);
+        let parts = (
+            &self.vendor,
+            &self.product,
+            &self.serial,
+            &self.uuid,
+            addresses,
+        );
         keys::digest(&serde_json::to_vec(&parts).expect("text becomes JSON"))
     }
 }
@@ -90,7 +111,11 @@ fn needed_packs(system: &System, packs: &str, ports: impl Iterator<Item = String
     let mut used: BTreeSet<_> = ports.collect();
     for bus in names(system.path("sys/bus")) {
         let devices = system.path(&format!("sys/bus/{bus}/devices"));
-        used.extend(names(&devices).iter().map(|device| driver(&devices.join(device))));
+        used.extend(
+            names(&devices)
+                .iter()
+                .map(|device| driver(&devices.join(device))),
+        );
     }
     used.remove("");
     let mut waiting: Vec<_> = used.iter().cloned().collect();

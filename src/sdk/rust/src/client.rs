@@ -1,10 +1,10 @@
 use crate::{
+    ApiError, Credentials, Decoded, Error, InvalidResponseError, MachineKeys, Problem, Route, Url,
     mutation::{self, Progress},
     secret::Body as Secret,
     transport::{Request, Response, Socket, Transport, Upgrade},
-    ApiError, Credentials, Decoded, Error, InvalidResponseError, MachineKeys, Problem, Route, Url,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     fmt,

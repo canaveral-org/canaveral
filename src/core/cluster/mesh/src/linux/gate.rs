@@ -566,7 +566,7 @@ impl KernelGate {
                 Ok(_) => {
                     return Err(io::Error::other(format!(
                         "cannot remove attached mesh pin {label}"
-                    )))
+                    )));
                 }
                 Err(error) => return Err(error),
             }

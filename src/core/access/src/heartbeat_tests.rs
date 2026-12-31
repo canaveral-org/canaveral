@@ -214,8 +214,8 @@ async fn pong(peer: &mut DuplexStream) {
 
 fn call(send: &mpsc::Sender<Pending>) -> oneshot::Receiver<CapabilityResult<Reply>> {
     let (reply, result) = oneshot::channel();
-    assert!(send
-        .try_send(Pending {
+    assert!(
+        send.try_send(Pending {
             dispatched: None,
             managed_generation: None,
             request: Request::new(
@@ -229,7 +229,8 @@ fn call(send: &mpsc::Sender<Pending>) -> oneshot::Receiver<CapabilityResult<Repl
             reply,
             queue_slot: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
         })
-        .is_ok());
+        .is_ok()
+    );
     result
 }
 

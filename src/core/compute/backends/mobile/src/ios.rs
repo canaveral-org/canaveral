@@ -4,8 +4,8 @@
 //! account that runs this host, with that account's network and files. Nothing here
 //! separates it from the host or from other simulators. That is why a lease needs the
 //! operator's explicit opt-in per image, and why it is for trusted code only.
-use crate::android::{no_grant, removed, text_output, PENDING, WORKING};
-use crate::assignment::{offered, Desired, Device, Ended, Offer, Phase, Report};
+use crate::android::{PENDING, WORKING, no_grant, removed, text_output};
+use crate::assignment::{Desired, Device, Ended, Offer, Phase, Report, offered};
 use crate::error::refuse;
 use crate::host::{
     ClockSample, Command, CommandRunner, Host, Platform, SupervisorState, SupervisorStatus,
@@ -14,9 +14,9 @@ use crate::host::{
 use crate::lease::{self, GrantSource, Launch, Lease, SupervisorRecord};
 use crate::removal::Removal;
 use crate::store::{
-    entries, optional_private_child, private_child, private_dir, read_at, recheck_private,
-    remove_empty_child, remove_file_at, root_directory, save_at, Binding, Directory, FileLock,
-    Layout, Stored,
+    Binding, Directory, FileLock, Layout, Stored, entries, optional_private_child, private_child,
+    private_dir, read_at, recheck_private, remove_empty_child, remove_file_at, root_directory,
+    save_at,
 };
 use crate::traces;
 use crate::{
@@ -496,7 +496,9 @@ impl IosDriver {
         if available < u64::from(required_mib) {
             return refuse(
                 Code::NoMemory,
-                format!("Simulator requires {required_mib} MiB; estimated available memory is {available} MiB."),
+                format!(
+                    "Simulator requires {required_mib} MiB; estimated available memory is {available} MiB."
+                ),
             );
         }
         Ok(())
@@ -660,13 +662,13 @@ impl IosDriver {
         let (storage, start_guard) = match (self.layout.find(&binding)?, desired) {
             (Stored::Present(storage), _) => (storage, None),
             (Stored::Never(_), Desired::Stopped) => {
-                return Ok(fenced(Phase::Stopped, "The simulator was never started."))
+                return Ok(fenced(Phase::Stopped, "The simulator was never started."));
             }
             (Stored::Missing, _) => {
                 return Ok(fenced(
                     Phase::Unknown,
                     "The simulator's storage is gone without a removal; inspect the host.",
-                ))
+                ));
             }
             (Stored::Never(_), Desired::Running) => {
                 let guard = admit()?;
@@ -1260,9 +1262,11 @@ impl IosDriver {
         let device = match self.simulator(machine, lease.binding, storage) {
             Ok(device) => device,
             // A set that is no longer exactly this lease's is never handed out.
-            Err(error) if error.code == Code::Ownership => return refused(
-                "The device set no longer holds exactly its own simulator; the lease was fenced.",
-            ),
+            Err(error) if error.code == Code::Ownership => {
+                return refused(
+                    "The device set no longer holds exactly its own simulator; the lease was fenced.",
+                );
+            }
             Err(_) => return waiting("Waiting for the simulator."),
         };
         if device.state != "Booted" {
@@ -1311,10 +1315,10 @@ impl IosDriver {
             Some(found) if !same_udid(found, udid) => {
                 return refused(
                     "The control companion answered for another device; the lease was fenced.",
-                )
+                );
             }
             Some(_) if described["state"] != "Booted" => {
-                return waiting("Waiting for the control companion to see the simulator.")
+                return waiting("Waiting for the control companion to see the simulator.");
             }
             Some(_) => {}
         }
@@ -1392,17 +1396,18 @@ impl IosDriver {
             return Ok(());
         }
         closed?;
-        let storage =
-            match self.layout.find(&binding)? {
-                Stored::Never(storage) => {
-                    return removal.remove(request, ended, storage.as_ref(), None, &|_| Ok(()));
-                }
-                Stored::Missing => return refuse(
+        let storage = match self.layout.find(&binding)? {
+            Stored::Never(storage) => {
+                return removal.remove(request, ended, storage.as_ref(), None, &|_| Ok(()));
+            }
+            Stored::Missing => {
+                return refuse(
                     Code::StorageMissing,
                     "The simulator's storage is gone without a removal; its stop cannot be proven.",
-                ),
-                Stored::Present(storage) => storage,
-            };
+                );
+            }
+            Stored::Present(storage) => storage,
+        };
         if self.stop_state(machine, &binding, &storage)? != Stop::Proven {
             return refuse(
                 Code::StopUnconfirmed,

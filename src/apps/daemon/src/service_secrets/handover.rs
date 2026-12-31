@@ -4,14 +4,14 @@
 //! hands it to those that do not. Only the two of them can read it on the way:
 //! it is sealed for a key that the receiver makes for this one time.
 
-use super::{unavailable, Custody, KeyBytes, WrappingKey, KEY_LEN};
+use super::{Custody, KEY_LEN, KeyBytes, WrappingKey, unavailable};
 use canaveral_domain::{ErrorCode, SecretsKeyChange, SecretsKeyId};
 use canaveral_store::replication::{AnswerPeers, Configuration, PeerIdentity, Task};
 use futures_util::future::join_all;
 use ring::{
-    aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305},
+    aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey},
     agreement,
-    hkdf::{Salt, HKDF_SHA256},
+    hkdf::{HKDF_SHA256, Salt},
     rand::SystemRandom,
 };
 use serde::{Deserialize, Serialize};

@@ -61,8 +61,7 @@ use super::{
 };
 
 pub const APP_NAME: &str = "Canaveral Console";
-pub const NO_DESKTOP: &str =
-    "Canaveral Console could not reach a desktop to open its window on. Start it from a desktop session.";
+pub const NO_DESKTOP: &str = "Canaveral Console could not reach a desktop to open its window on. Start it from a desktop session.";
 pub const NAVIGATION: &str = "Screens";
 pub const BACK: &str = "Back";
 pub const FORWARD: &str = "Forward";
@@ -84,8 +83,7 @@ pub fn pasted(text: &str) -> String {
     format!("{lines} lines pasted. The {kept} are kept.")
 }
 /// What it says once that text was edited in the field.
-pub const PASTE_LOST: &str =
-    "The line breaks or tabs are gone because the text was changed here. Paste it again to keep them.";
+pub const PASTE_LOST: &str = "The line breaks or tabs are gone because the text was changed here. Paste it again to keep them.";
 /// On a screen that needs someone signed in.
 pub const GO_TO_SIGN_IN: &str = "Go to sign in";
 pub const CONNECTING: &str = "Connecting…";

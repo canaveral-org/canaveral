@@ -2,7 +2,7 @@
 //! a scale-down, keeps every setting and never starts it again by itself.
 
 use super::*;
-use crate::container::{plan_visit, VisitAction, VisitPlacement};
+use crate::container::{VisitAction, VisitPlacement, plan_visit};
 
 pub(super) fn execution(
     tx: &MemoryTransaction,
@@ -456,10 +456,12 @@ fn a_stop_ends_every_replica_and_a_start_brings_the_same_service_back() {
         assert!(next.permit.id > works[2].permit.id);
         assert!(runnable(&tx, next));
     }
-    assert!(!shown(&tx, owner, object)
-        .conditions
-        .iter()
-        .any(|condition| condition.since.is_some()));
+    assert!(
+        !shown(&tx, owner, object)
+            .conditions
+            .iter()
+            .any(|condition| condition.since.is_some())
+    );
 }
 
 #[test]
@@ -521,10 +523,12 @@ fn a_start_with_fewer_replicas_retires_the_rest() {
         51,
         serde_json::json!({"stopped":false,"replicas":1}),
     ));
-    assert!(started
-        .conditions
-        .iter()
-        .any(|condition| condition.kind == PermanentConditionType::ScalingDown));
+    assert!(
+        started
+            .conditions
+            .iter()
+            .any(|condition| condition.kind == PermanentConditionType::ScalingDown)
+    );
     for work in works {
         report(&mut tx, work, 3, RemoteResult::Absent);
     }
@@ -770,14 +774,16 @@ fn a_planned_stop_or_start_names_no_lost_replica_while_its_host_answers() {
     report(&mut tx, next, 1, RemoteResult::Accepted);
     report(&mut tx, next, 2, RemoteResult::Unknown);
     assert!(holds(&tx).is_empty());
-    assert!(shown(&tx, owner, object)
-        .conditions
-        .iter()
-        .any(|condition| {
-            condition.kind == PermanentConditionType::ReadinessPending
-                && condition.message.as_deref()
-                    == Some("Waiting for confirmation of the start of replica 1")
-        }));
+    assert!(
+        shown(&tx, owner, object)
+            .conditions
+            .iter()
+            .any(|condition| {
+                condition.kind == PermanentConditionType::ReadinessPending
+                    && condition.message.as_deref()
+                        == Some("Waiting for confirmation of the start of replica 1")
+            })
+    );
     tick(&mut tx, 5);
     let host = next.node();
     let other = if host == HOST { SECOND } else { HOST };

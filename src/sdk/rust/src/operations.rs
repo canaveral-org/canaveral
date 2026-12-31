@@ -151,7 +151,7 @@ pub(crate) trait Sample {
 
 #[cfg(feature = "testing")]
 mod samples {
-    use super::{sample_id, Sample};
+    use super::{Sample, sample_id};
     use uuid::Uuid;
 
     impl Sample for String {

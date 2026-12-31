@@ -14,7 +14,7 @@ use canaveral_capability::{self as contract, Advertisement, Reply, Request};
 use canaveral_domain_environment::LeaseTarget;
 use canaveral_domain_foundation::{ErrorCode, NodeActor};
 use serde::{Deserialize, Serialize};
-use std::future::{pending, Future};
+use std::future::{Future, pending};
 use std::num::NonZeroU64;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -28,12 +28,12 @@ mod dispatch;
 mod grant;
 mod session;
 // Scriptable ports for the tests here and in the daemon.
+pub(crate) use authority::CommittedTargetAuthority;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 pub use authority::fake::{EmptyState, FakeTargetAuthority};
-pub(crate) use authority::CommittedTargetAuthority;
-pub use authority::{check_local, monitor};
 pub use authority::{ClockProgress, CommittedState, LocalCluster, TargetAuthority, TargetCheck};
+pub use authority::{check_local, monitor};
 pub use carried::{Answer, Ask, CarriedConnector, CarriedTargets, Carrier, Job};
 pub use grant::{TargetGrant, TargetKey};
 use session::{AdvertisementAdmission, LifecycleCall, Sessions};
@@ -41,14 +41,14 @@ use session::{AdvertisementAdmission, LifecycleCall, Sessions};
 // before the split.
 #[cfg(test)]
 use {
-    authority::{LeaseAuthority, Observation, CLOCK_STALE},
+    authority::{CLOCK_STALE, LeaseAuthority, Observation},
     canaveral_agent_protocol::{self as wire, Deadlines, Message, StreamBinding},
     canaveral_domain_environment::LeaseScope,
-    dispatch::{invoke_host_with_receipt, run, Inputs},
+    dispatch::{Inputs, invoke_host_with_receipt, run},
     session::{Pending, SessionState},
     std::sync::Mutex,
     tokio::sync::Semaphore,
-    tokio::time::{timeout, Instant},
+    tokio::time::{Instant, timeout},
 };
 
 mod lifecycle;

@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, ease_in_out, point, px, Animation, AnimationExt as _,
-    App, Bounds, Div, ElementId, Hsla, IntoElement, LineCap, ParentElement as _, PathBuilder,
-    PathStyle, Pixels, RenderOnce, StrokeOptions, Styled as _, Window,
+    Animation, AnimationExt as _, App, Bounds, Div, ElementId, Hsla, IntoElement, LineCap,
+    ParentElement as _, PathBuilder, PathStyle, Pixels, RenderOnce, StrokeOptions, Styled as _,
+    Window, canvas, component::ActiveTheme as _, div, ease_in_out, point, px,
 };
 
 use super::ring::moving;

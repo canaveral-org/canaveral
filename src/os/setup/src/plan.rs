@@ -78,7 +78,12 @@ impl Track {
 fn is_recovery_key(text: &str) -> bool {
     let groups: Vec<_> = text.split('-').collect();
     groups.len() == 8
-        && groups.iter().all(|group| group.len() == 8 && group.bytes().all(|byte| b"cbdefghijklnrtuv".contains(&byte)))
+        && groups.iter().all(|group| {
+            group.len() == 8
+                && group
+                    .bytes()
+                    .all(|byte| b"cbdefghijklnrtuv".contains(&byte))
+        })
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -99,7 +104,10 @@ pub struct Refusal {
 }
 
 pub fn refusal(code: &str, message: impl Into<String>) -> Refusal {
-    Refusal { code: code.into(), message: message.into() }
+    Refusal {
+        code: code.into(),
+        message: message.into(),
+    }
 }
 
 impl Plan {
@@ -112,7 +120,10 @@ impl Plan {
         disks: &'a [Disk],
     ) -> Result<&'a Disk, Refusal> {
         if self.start != start {
-            return Err(refusal("restarted", "The machine started again since you looked at it. Look at it again."));
+            return Err(refusal(
+                "restarted",
+                "The machine started again since you looked at it. Look at it again.",
+            ));
         }
         if self.machine != machine.identity() {
             return Err(refusal(
@@ -121,12 +132,20 @@ impl Plan {
             ));
         }
         if self.release != release {
-            return Err(refusal("other_release", format!("The install medium holds release {release}.")));
+            return Err(refusal(
+                "other_release",
+                format!("The install medium holds release {release}."),
+            ));
         }
         if !machine.uefi {
-            return Err(refusal("no_uefi", "The machine started in BIOS mode. Turn on UEFI in its firmware settings."));
+            return Err(refusal(
+                "no_uefi",
+                "The machine started in BIOS mode. Turn on UEFI in its firmware settings.",
+            ));
         }
-        let mut found = disks.iter().filter(|disk| !self.disk.id.is_empty() && disk.id == self.disk.id);
+        let mut found = disks
+            .iter()
+            .filter(|disk| !self.disk.id.is_empty() && disk.id == self.disk.id);
         let (Some(disk), None) = (found.next(), found.next()) else {
             return Err(refusal(
                 "disk_missing",
@@ -134,12 +153,18 @@ impl Plan {
             ));
         };
         if let Some(reason) = &disk.refused {
-            return Err(refusal("disk_refused", format!("The disk {} cannot be used: {reason}.", disk.id)));
+            return Err(refusal(
+                "disk_refused",
+                format!("The disk {} cannot be used: {reason}.", disk.id),
+            ));
         }
         if disk.bytes != self.disk.bytes || disk.contents.digest != self.disk.contents {
             return Err(refusal(
                 "disk_changed",
-                format!("The disk {} changed since you looked at it. Look at it again.", disk.id),
+                format!(
+                    "The disk {} changed since you looked at it. Look at it again.",
+                    disk.id
+                ),
             ));
         }
         match &self.data {
@@ -147,7 +172,10 @@ impl Plan {
                 if !disk.contents.blank && !self.disk.erase {
                     return Err(refusal(
                         "not_erased",
-                        format!("The disk {} is not empty, and you did not agree to erase it.", disk.id),
+                        format!(
+                            "The disk {} is not empty, and you did not agree to erase it.",
+                            disk.id
+                        ),
                     ));
                 }
                 new.check(machine)?;
@@ -161,7 +189,9 @@ impl Plan {
 /// These end up in files that other programs read line by line.
 fn is_word(text: &str, longest: usize) -> bool {
     (1..=longest).contains(&text.len())
-        && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
 /// 32 bytes in base64. That is 43 characters and one `=`, and the last
@@ -170,7 +200,8 @@ fn is_word(text: &str, longest: usize) -> bool {
 fn is_public_key(text: &str) -> bool {
     text.len() == 44
         && text.strip_suffix('=').is_some_and(|key| {
-            key.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/".contains(&byte))
+            key.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"+/".contains(&byte))
                 && key.ends_with(|last| "AEIMQUYcgkosw048".contains(last))
         })
 }
@@ -181,7 +212,10 @@ pub(crate) fn check_operator_keys(lines: &[String]) -> Result<(), Refusal> {
         matches!(parts[..], ["ed25519", key, label] if is_public_key(key) && is_word(label, 64))
     };
     if lines.len() > 16 || !lines.iter().all(key) {
-        return Err(refusal("bad_operator_key", "A key for direct access is not valid."));
+        return Err(refusal(
+            "bad_operator_key",
+            "A key for direct access is not valid.",
+        ));
     }
     Ok(())
 }
@@ -195,7 +229,9 @@ impl Keep {
             ));
         };
         check_operator_keys(&self.operator_keys)?;
-        if self.recovery_keys.len() > 8 || !self.recovery_keys.iter().all(|key| is_recovery_key(key)) {
+        if self.recovery_keys.len() > 8
+            || !self.recovery_keys.iter().all(|key| is_recovery_key(key))
+        {
             return Err(refusal("bad_recovery_key", "This is not a recovery key."));
         }
         if state.encrypted && self.recovery_keys.is_empty() {
@@ -224,16 +260,23 @@ impl New {
         }
         if let Some(code) = &self.join {
             let data = code.strip_prefix("cnv1.").unwrap_or_default();
-            if data.is_empty() || !data.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)) {
+            if data.is_empty()
+                || !data
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+            {
                 return Err(refusal("bad_join_code", "This is not a join code."));
             }
         }
         check_operator_keys(&self.operator_keys)?;
         match &self.recovery_key {
-            Some(_) if !machine.tpm => {
-                Err(refusal("no_tpm", "This machine has no security chip (TPM 2.0), so its data cannot be encrypted."))
+            Some(_) if !machine.tpm => Err(refusal(
+                "no_tpm",
+                "This machine has no security chip (TPM 2.0), so its data cannot be encrypted.",
+            )),
+            Some(key) if !is_recovery_key(key) => {
+                Err(refusal("bad_recovery_key", "This is not a recovery key."))
             }
-            Some(key) if !is_recovery_key(key) => Err(refusal("bad_recovery_key", "This is not a recovery key.")),
             None if machine.tpm => Err(refusal(
                 "no_recovery_key",
                 "This machine has a security chip, so its data gets encrypted. That needs a recovery key.",

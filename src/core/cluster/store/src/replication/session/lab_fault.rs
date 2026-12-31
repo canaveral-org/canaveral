@@ -148,14 +148,18 @@ async fn request_cut_covers_every_request_and_preserves_reply_and_keepalive_fram
         .unwrap();
     let active = active_cut(fs::read_dir(&peer).await.unwrap(), 40.49).await;
     assert_eq!(active, Some(cut.into()));
-    assert!(active_cut(fs::read_dir(&peer).await.unwrap(), 40.50)
-        .await
-        .is_none());
+    assert!(
+        active_cut(fs::read_dir(&peer).await.unwrap(), 40.50)
+            .await
+            .is_none()
+    );
     let reverse = peer_directory(root, a);
     fs::create_dir_all(&reverse).await.unwrap();
-    assert!(active_cut(fs::read_dir(reverse).await.unwrap(), 40.49)
-        .await
-        .is_none());
+    assert!(
+        active_cut(fs::read_dir(reverse).await.unwrap(), 40.49)
+            .await
+            .is_none()
+    );
 
     let vote = crate::raft::Vote::new_committed(1, a.node_id);
     let requests = [

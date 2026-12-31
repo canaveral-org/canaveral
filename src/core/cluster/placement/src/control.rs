@@ -4,7 +4,7 @@
 //! role lives in `cluster_records::control`.
 
 use crate::{Node, NodeActor, NodeState, PublicControlCa};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 /// The version of the control-role effect every replica must provision. It
 /// is recorded with each applied membership change, so it changes only with

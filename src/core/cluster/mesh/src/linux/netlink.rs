@@ -7,7 +7,7 @@ use std::io;
 use std::mem::{size_of, zeroed};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::{Duration, Instant};
-use tokio::io::{unix::AsyncFd, Interest};
+use tokio::io::{Interest, unix::AsyncFd};
 use zeroize::{Zeroize, Zeroizing};
 
 const TRANSACTION_TIMEOUT: Duration = Duration::from_secs(5);

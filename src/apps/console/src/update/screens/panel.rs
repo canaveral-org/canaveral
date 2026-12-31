@@ -2,8 +2,8 @@
 //! its track and the update that waits for the person.
 
 use gpui_kit::{
-    div, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window,
+    Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    div,
 };
 
 use super::{Build, State, Track, Updater};

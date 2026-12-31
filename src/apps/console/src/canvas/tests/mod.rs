@@ -155,9 +155,11 @@ fn independent_providers_submit_only_from_the_starting_point() {
         Some(&ConnectionState::Real)
     );
     assert_eq!(canvas.visible_connections().count(), 1);
-    assert!(canvas
-        .finish_connection(reverse_submission, Ok(()))
-        .is_err());
+    assert!(
+        canvas
+            .finish_connection(reverse_submission, Ok(()))
+            .is_err()
+    );
     assert!(canvas.discard_connection(reversed).is_err());
     assert_eq!(counter.submissions.borrow().len(), 1);
 }
@@ -166,18 +168,26 @@ fn independent_providers_submit_only_from_the_starting_point() {
 fn invalid_endpoints_and_port_capacity_are_checked_before_drafting() {
     let (mut canvas, counter, _) = fixture();
     let (start, end) = points();
-    assert!(canvas
-        .check_connection(&start, &endpoint(BlockId(99), readout::INPUT))
-        .is_err());
-    assert!(canvas
-        .check_connection(&start, &endpoint(READOUT, "missing"))
-        .is_err());
-    assert!(canvas
-        .check_connection(&start, &endpoint(OTHER_COUNTER, counter::OUTPUT))
-        .is_err());
-    assert!(canvas
-        .check_connection(&endpoint(COUNTER, counter::OTHER_OUTPUT), &end)
-        .is_err());
+    assert!(
+        canvas
+            .check_connection(&start, &endpoint(BlockId(99), readout::INPUT))
+            .is_err()
+    );
+    assert!(
+        canvas
+            .check_connection(&start, &endpoint(READOUT, "missing"))
+            .is_err()
+    );
+    assert!(
+        canvas
+            .check_connection(&start, &endpoint(OTHER_COUNTER, counter::OUTPUT))
+            .is_err()
+    );
+    assert!(
+        canvas
+            .check_connection(&endpoint(COUNTER, counter::OTHER_OUTPUT), &end)
+            .is_err()
+    );
 
     let other_start = endpoint(OTHER_COUNTER, counter::OUTPUT);
     let draft = canvas.draft_connection(start.clone(), end.clone()).unwrap();
@@ -374,9 +384,11 @@ fn a_connection_from_the_app_is_real_without_asking_and_can_go_again() {
         .draft_connection(start.clone(), spare.clone())
         .unwrap();
     canvas.submit_connection(busy).unwrap();
-    assert!(canvas
-        .observe_connection(start.clone(), spare.clone())
-        .is_err());
+    assert!(
+        canvas
+            .observe_connection(start.clone(), spare.clone())
+            .is_err()
+    );
     canvas.forget_connection(busy).unwrap();
     let submission = counter.submissions.borrow()[0].0;
     assert!(canvas.finish_connection(submission, Ok(())).is_err());
@@ -419,9 +431,11 @@ fn a_block_the_app_removes_takes_its_lines_group_and_moves_along() {
     // A later block with this ID starts anew.
     canvas.observe_block(COUNTER, counter::KIND).unwrap();
     canvas.set_group_collapsed(group, true).unwrap();
-    assert!(canvas
-        .display_nodes(Zoom::Normal)
-        .all(|node| matches!(node, DisplayNode::Block { .. })));
+    assert!(
+        canvas
+            .display_nodes(Zoom::Normal)
+            .all(|node| matches!(node, DisplayNode::Block { .. }))
+    );
 }
 
 #[test]
@@ -853,17 +867,21 @@ fn group_projection_respects_live_member_visibility() {
         }));
 
     readout.action_override.replace(Some((Action::Look, None)));
-    assert!(!canvas
-        .display_nodes(Zoom::Normal)
-        .any(|node| matches!(node, DisplayNode::Group { .. })));
+    assert!(
+        !canvas
+            .display_nodes(Zoom::Normal)
+            .any(|node| matches!(node, DisplayNode::Group { .. }))
+    );
     assert_eq!(canvas.display_connections().count(), 0);
 
     // Another visible member can represent the group, but the hidden
     // endpoint must still suppress its line.
     canvas.set_block_group(OTHER_COUNTER, Some(group)).unwrap();
-    assert!(canvas
-        .display_nodes(Zoom::Normal)
-        .any(|node| matches!(node, DisplayNode::Group { .. })));
+    assert!(
+        canvas
+            .display_nodes(Zoom::Normal)
+            .any(|node| matches!(node, DisplayNode::Group { .. }))
+    );
     assert_eq!(canvas.display_connections().count(), 0);
     readout.action_override.replace(None);
     assert_eq!(

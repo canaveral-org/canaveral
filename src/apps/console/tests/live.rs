@@ -8,7 +8,7 @@ mod counters;
 use std::time::{Duration, SystemTime};
 
 use canaveral_console::{
-    api::{live, Live, Session},
+    api::{Live, Session, live},
     bridge,
     model::{
         errors,
@@ -17,10 +17,10 @@ use canaveral_console::{
         session::{self as model, SignedOut},
     },
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse, types::Id};
 use common::{
-    click_within, open, operations, organisations_state, press, retype, screen_title, settle,
-    spoken, state, visit, Fixture, BUILDER, LAB, PROJECT, SERVICE, WEB,
+    BUILDER, Fixture, LAB, PROJECT, SERVICE, WEB, click_within, open, operations,
+    organisations_state, press, retype, screen_title, settle, spoken, state, visit,
 };
 use gpui_kit::TestAppContext;
 use serde_json::json;

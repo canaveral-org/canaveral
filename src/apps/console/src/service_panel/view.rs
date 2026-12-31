@@ -4,24 +4,24 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{PermanentState, ServiceResource, VolumeResource};
 use gpui_kit::{
-    base::{A11yDisabledExt as _, ObservedElement},
-    div,
-    prelude::FluentBuilder as _,
     AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement, Render, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    base::{A11yDisabledExt as _, ObservedElement},
+    div,
+    prelude::FluentBuilder as _,
 };
 
 use super::{
+    ServicePanel, Tab,
     model::{
         facts::{self, NameUse},
         text as words,
     },
-    ServicePanel, Tab,
 };
 use crate::{
     api::{displayed, followers::Scope, live},
-    kit::{self, colors, detail_panel, hue, timeline::Line, Icon, Symbol},
+    kit::{self, Icon, Symbol, colors, detail_panel, hue, timeline::Line},
     model::{
         errors, format,
         live::LiveState,
@@ -29,8 +29,8 @@ use crate::{
         route::Route,
         services::{self, Copy, CopyState, Rest},
         text::{
-            new_service as form, permanent as shared, services as list_words,
-            volume_use as volume_words, volumes as space_words, TECHNICAL, TRY_AGAIN,
+            TECHNICAL, TRY_AGAIN, new_service as form, permanent as shared, services as list_words,
+            volume_use as volume_words, volumes as space_words,
         },
         usage::{self, Measure, Usage},
         volumes::grows,

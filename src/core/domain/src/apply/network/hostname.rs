@@ -1164,10 +1164,10 @@ pub(in crate::apply::network) fn prepare(
     let mut plan = Plan::new(Applied::Empty);
     let (route, generation) = match &command.mutation {
         Mutation::CheckHostnameWrappingKey { check } => {
-            return keys::check_wrapping_key(reader, *check)
+            return keys::check_wrapping_key(reader, *check);
         }
         Mutation::SetCertificateClock { time_of_day } => {
-            return dates::set(reader, command.at, *time_of_day)
+            return dates::set(reader, command.at, *time_of_day);
         }
         Mutation::UpdateHostnameAcmeAccount {
             environment,
@@ -1196,7 +1196,7 @@ pub(in crate::apply::network) fn prepare(
             return Ok(plan);
         }
         Mutation::SetSharedWebListeners { node_id, listeners } => {
-            return set_listeners(reader, *node_id, listeners)
+            return set_listeners(reader, *node_id, listeners);
         }
         Mutation::MoveHostnameAddress {
             route,
@@ -1609,15 +1609,17 @@ mod tests {
         .unwrap();
         let mut plan = Plan::new(Applied::Empty);
         let first = node(4);
-        assert!(observe(
-            &tx,
-            Identity::Node(first),
-            &mut claim,
-            first,
-            false,
-            &mut plan
-        )
-        .is_ok());
+        assert!(
+            observe(
+                &tx,
+                Identity::Node(first),
+                &mut claim,
+                first,
+                false,
+                &mut plan
+            )
+            .is_ok()
+        );
         assert_eq!(claim.state, HostnameState::Verified);
         let unknown = node(6);
         assert!(matches!(
@@ -1632,15 +1634,17 @@ mod tests {
             Err(Failure::Rejected(ErrorCode::IngressClaimStale))
         ));
         let second = node(5);
-        assert!(observe(
-            &tx,
-            Identity::Node(second),
-            &mut claim,
-            second,
-            false,
-            &mut plan
-        )
-        .is_ok());
+        assert!(
+            observe(
+                &tx,
+                Identity::Node(second),
+                &mut claim,
+                second,
+                false,
+                &mut plan
+            )
+            .is_ok()
+        );
         assert_eq!(claim.state, HostnameState::Active);
     }
 

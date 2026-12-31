@@ -4,31 +4,30 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListState, ParentElement, Render, Styled,
-    TestSupportExt as _, Window,
+    TestSupportExt as _, Window, div,
 };
 use jiff::tz::TimeZone;
 
 use crate::{
     api::{
-        service_logs::{LogReader, ReadState},
         Place,
+        service_logs::{LogReader, ReadState},
     },
     kit::{
-        self, log_view,
+        self, Pick, log_view,
         search::{SearchField, SearchKey},
-        Pick,
     },
 };
 
 use super::{
+    Close, ServicePanel,
     model::{
         log_words as words,
-        logs::{brought_up, collect_keys, Entry, Filter, History, Key, PageChanges, Sources},
+        logs::{Entry, Filter, History, Key, PageChanges, Sources, brought_up, collect_keys},
     },
     view::said,
-    Close, ServicePanel,
 };
 
 pub(super) struct LogView {

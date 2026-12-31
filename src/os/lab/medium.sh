@@ -7,12 +7,17 @@
 # for the settings that `canaveral` writes on each medium.
 set -eu
 version=${1:-}
-case $version in ''|.*|*[!A-Za-z0-9.-]*) echo "invalid version: $version" >&2; exit 2 ;; esac
+case $version in '' | .* | *[!A-Za-z0-9.-]*)
+  echo "invalid version: $version" >&2; exit 2
+  ;;
+esac
 src=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$src/lab/lib.sh"
 release=$releases/$version
 image=$release/canaveral_$version.raw
-[ -f "$image" ] || { echo "Build release $version first" >&2; exit 2; }
+[ -f "$image" ] || {
+  echo "Build release $version first" >&2; exit 2
+}
 out=$(mktemp -d "$release/.medium.XXXXXXXX")
 trap 'rm -rf "$out"' EXIT
 trap 'exit 130' INT TERM
@@ -26,7 +31,10 @@ start=$(sfdisk -J "$image" | jq '.partitiontable | .sectorsize * (.partitions[] 
 mcopy -s -i "$image@@$start" ::/ "$out/boot/"
 
 # partition NAME, with its settings on standard input.
-partition() { { echo '[Partition]'; cat; } > "$out/repart.d/$1.conf"; }
+partition() { {
+  echo '[Partition]'
+  cat
+} >"$out/repart.d/$1.conf"; }
 # As large as in the image. Firmware takes a much smaller one for FAT16.
 partition 00-esp <<PARTITION
 Type=esp

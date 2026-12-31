@@ -626,10 +626,12 @@ async fn local_reconciliation_replays_and_cleans_up_with_a_restarted_controller(
             ]
         );
         assert_eq!(engine.state, DriverState::Absent);
-        assert!(engine
-            .observations
-            .iter()
-            .any(|op| *op == Some(engine.calls[1])));
+        assert!(
+            engine
+                .observations
+                .iter()
+                .any(|op| *op == Some(engine.calls[1]))
+        );
     });
 }
 
@@ -808,11 +810,13 @@ async fn observe_before_retry_and_seeded_restarts_keep_effects_and_capacity_cons
                     <= 1
             );
             if let Some(start) = engine.calls.iter().find(|op| op.step == DriverStep::Start) {
-                assert!(engine
-                    .observations
-                    .iter()
-                    .flatten()
-                    .any(|op| op.step == DriverStep::Start && op.id != start.id));
+                assert!(
+                    engine
+                        .observations
+                        .iter()
+                        .flatten()
+                        .any(|op| op.step == DriverStep::Start && op.id != start.id)
+                );
                 if starts == 0 {
                     let prior = prior.as_ref().unwrap();
                     assert!(prior.runnable);
@@ -1543,10 +1547,12 @@ async fn durable_reconciliation_survives_sigkill_across_commit_dispatch_and_repo
             DriverStep::Destroy
         ]
     );
-    assert!(engine
-        .calls
-        .iter()
-        .all(|call| call.execution.permit == ready.permit.unwrap()));
+    assert!(
+        engine
+            .calls
+            .iter()
+            .all(|call| call.execution.permit == ready.permit.unwrap())
+    );
     let store = canaveral_store::SqliteStore::open(root.join("store.db"), durable_identity())
         .await
         .unwrap();
@@ -1618,11 +1624,13 @@ async fn reconciled_workload_occupies_capacity_and_quota_until_cleanup() {
             == ReconcileStep::PlacementBlocked(ErrorCode::InsufficientCpu);
     }
     assert!(full);
-    assert!(inspect_execution(&f.store, f.node, other)
-        .await
-        .unwrap()
-        .permit
-        .is_none());
+    assert!(
+        inspect_execution(&f.store, f.node, other)
+            .await
+            .unwrap()
+            .permit
+            .is_none()
+    );
     commit(
         &f.store,
         f.owner,
@@ -1977,14 +1985,15 @@ async fn stopped_permit_cannot_dispatch_after_drain_is_cleared() {
         }
         controller.step(&f.store).await.unwrap();
     }
-    assert!(f
-        .view()
-        .await
-        .unwrap()
-        .resource
-        .observed
-        .iter()
-        .any(|r| r.state == ReplicaState::Stopped));
+    assert!(
+        f.view()
+            .await
+            .unwrap()
+            .resource
+            .observed
+            .iter()
+            .any(|r| r.state == ReplicaState::Stopped)
+    );
     assert_eq!(
         f.read(QueryKind::AssignmentNode {
             workload_id: permanent_assignment(f.object, 0)
@@ -2373,11 +2382,12 @@ async fn timeouts_indeterminate_and_forgotten_execution_never_prove_stop() {
     let retains_assignment = || async {
         let view = f.view().await.unwrap();
         assert_eq!(view.resource.state, PermanentState::Deleting);
-        assert!(view
-            .resource
-            .observed
-            .iter()
-            .all(|report| report.state != ReplicaState::Stopped));
+        assert!(
+            view.resource
+                .observed
+                .iter()
+                .all(|report| report.state != ReplicaState::Stopped)
+        );
         assert_eq!(
             f.read(QueryKind::AssignmentNode {
                 workload_id: permanent_assignment(f.object, 0)
@@ -2404,14 +2414,15 @@ async fn timeouts_indeterminate_and_forgotten_execution_never_prove_stop() {
         });
         f.passes(&mut controller, 24).await;
         retains_assignment().await;
-        assert!(f
-            .view()
-            .await
-            .unwrap()
-            .resource
-            .conditions
-            .iter()
-            .any(|condition| condition.reason == PermanentHold::Observe.reason()));
+        assert!(
+            f.view()
+                .await
+                .unwrap()
+                .resource
+                .conditions
+                .iter()
+                .any(|condition| condition.reason == PermanentHold::Observe.reason())
+        );
         f.fake
             .change(grant, |engine| assert_eq!(engine.calls.len(), 2));
     }
@@ -2423,14 +2434,15 @@ async fn timeouts_indeterminate_and_forgotten_execution_never_prove_stop() {
     f.passes(&mut controller, 24).await;
     assert!(started.elapsed() >= Duration::from_secs(2));
     retains_assignment().await;
-    assert!(f
-        .view()
-        .await
-        .unwrap()
-        .resource
-        .conditions
-        .iter()
-        .any(|condition| condition.reason == PermanentHold::Stop.reason()));
+    assert!(
+        f.view()
+            .await
+            .unwrap()
+            .resource
+            .conditions
+            .iter()
+            .any(|condition| condition.reason == PermanentHold::Stop.reason())
+    );
     let observations = {
         let engine = f.fake.0.lock().unwrap();
         engine[&grant.permit.id].observations.len()
@@ -3003,9 +3015,11 @@ async fn seeded_workloads_check_every_effect_and_quota_against_an_independent_or
             );
             if matches!(engine.state, DriverState::Running { .. }) {
                 let work = engine.calls.last().unwrap().execution;
-                assert!(ledger
-                    .reservations
-                    .contains_key(&permanent_assignment(work.object, work.replica)));
+                assert!(
+                    ledger
+                        .reservations
+                        .contains_key(&permanent_assignment(work.object, work.replica))
+                );
             }
         }
     }
@@ -3094,13 +3108,14 @@ async fn clearing_drain_before_first_observation_never_reopens_a_permit() {
             .await,
         Err(ReconcileError::Rejected(ErrorCode::PermanentReportStale))
     ));
-    assert!(f
-        .fake
-        .0
-        .lock()
-        .unwrap()
-        .values()
-        .all(|engine| engine.calls.is_empty() && engine.observations.is_empty()));
+    assert!(
+        f.fake
+            .0
+            .lock()
+            .unwrap()
+            .values()
+            .all(|engine| engine.calls.is_empty() && engine.observations.is_empty())
+    );
 }
 
 #[tokio::test]
@@ -3960,9 +3975,10 @@ async fn held_vm_exit_records_evidence_while_start_is_indeterminate() {
     f.passes(&mut controller, 12).await;
     let exit = f.view().await.unwrap().runs[0];
     assert_eq!(exit.hold, Some(PermanentHold::Start));
-    assert!(exit
-        .exit
-        .is_some_and(|exit| exit.count == 1 && exit.restart));
+    assert!(
+        exit.exit
+            .is_some_and(|exit| exit.count == 1 && exit.restart)
+    );
 
     f.fake
         .change(work, |engine| engine.state = DriverState::Absent);
@@ -4167,14 +4183,15 @@ async fn volume_first_create_waits_for_the_whole_replica_attachment() {
     let mut controller = f.reconciler();
     f.passes(&mut controller, 12).await;
     assert!(f.fake.0.lock().unwrap().is_empty());
-    assert!(f
-        .view()
-        .await
-        .unwrap()
-        .resource
-        .conditions
-        .iter()
-        .any(|condition| condition.kind == PermanentConditionType::VolumeNotReady));
+    assert!(
+        f.view()
+            .await
+            .unwrap()
+            .resource
+            .conditions
+            .iter()
+            .any(|condition| condition.kind == PermanentConditionType::VolumeNotReady)
+    );
 
     let View::Resource(Resource::Node(host)) = f
         .store
@@ -4340,13 +4357,14 @@ async fn volume_first_create_waits_for_the_whole_replica_attachment() {
     }
     f.passes(&mut controller, 24).await;
     for (volume, copy_id) in copies {
-        assert!(f
-            .fake
-            .0
-            .lock()
-            .unwrap()
-            .values()
-            .all(|entry| entry.calls.is_empty()));
+        assert!(
+            f.fake
+                .0
+                .lock()
+                .unwrap()
+                .values()
+                .all(|entry| entry.calls.is_empty())
+        );
         let Ok(View::VolumeCopy {
             copy: Some(copy), ..
         }) = f.read(QueryKind::VolumeCopy { object: volume }).await
@@ -4354,13 +4372,14 @@ async fn volume_first_create_waits_for_the_whole_replica_attachment() {
             panic!("missing copy")
         };
         assert_eq!(copy.attachment.unwrap().first_dispatch, None);
-        assert!(f
-            .view()
-            .await
-            .unwrap()
-            .runs
-            .iter()
-            .all(|run| run.first_dispatch.is_none()));
+        assert!(
+            f.view()
+                .await
+                .unwrap()
+                .runs
+                .iter()
+                .all(|run| run.first_dispatch.is_none())
+        );
         let attach = engine(
             volume,
             copy_id,
@@ -4457,9 +4476,11 @@ async fn assert_local_lane_skips(f: &ReconcileFixture, other: Object) {
     assert!(!store.named(other), "the local lane proposed for {other:?}");
     let engines = f.fake.0.lock().unwrap();
     assert!(!engines.is_empty());
-    assert!(engines
-        .values()
-        .all(|engine| engine.work.is_some_and(|work| work.object == f.object)));
+    assert!(
+        engines
+            .values()
+            .all(|engine| engine.work.is_some_and(|work| work.object == f.object))
+    );
 }
 
 fn permanent_object(project: ProjectScope, resource_kind: PermanentKind, id: Uuid) -> Object {

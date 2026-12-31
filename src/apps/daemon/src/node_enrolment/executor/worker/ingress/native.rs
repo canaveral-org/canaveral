@@ -1,8 +1,8 @@
 use super::*;
-use crate::node_enrolment::ingress::{drive, Reply as ControlReply, Request as ControlRequest};
+use crate::node_enrolment::ingress::{Reply as ControlReply, Request as ControlRequest, drive};
 use crate::node_enrolment::mesh::{
-    tests::{routed_peer_plan, Machine},
     Refusal,
+    tests::{Machine, routed_peer_plan},
 };
 use canaverald::ingress::Engine;
 use serde_json::Value;
@@ -1021,13 +1021,15 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
         let live = &state.live[&key(retirement)];
         assert!(live.closing && live.gate.is_none());
         assert!(Arc::ptr_eq(&live.namespace, &pinned));
-        assert!(!platform
-            .dialer
-            .targets
-            .lock()
-            .unwrap()
-            .keys()
-            .any(|(candidate, _)| *candidate == key(retirement)));
+        assert!(
+            !platform
+                .dialer
+                .targets
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|(candidate, _)| *candidate == key(retirement))
+        );
     }
     refused(remote_target(&pinned)).await;
     refused(local_target(&pinned)).await;
@@ -1160,12 +1162,16 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
         let mut networks = host.networks().unwrap();
         let Networks { controller, floors } = &mut *networks;
         let next = spec(controller, project, 16);
-        assert!(controller
-            .attach_ingress(next.clone(), source, &replacement, floors)
-            .is_err());
-        assert!(!controller
-            .cleanup_slice(project, first_slice, Some(source), floors)
-            .unwrap());
+        assert!(
+            controller
+                .attach_ingress(next.clone(), source, &replacement, floors)
+                .is_err()
+        );
+        assert!(
+            !controller
+                .cleanup_slice(project, first_slice, Some(source), floors)
+                .unwrap()
+        );
         next
     };
 
@@ -1364,9 +1370,11 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
                 .unwrap(),
             network::Outcome::Fenced,
         );
-        assert!(!controller
-            .cleanup_slice(project, first_slice, Some(source), floors)
-            .unwrap());
+        assert!(
+            !controller
+                .cleanup_slice(project, first_slice, Some(source), floors)
+                .unwrap()
+        );
     }
     restarted.retire_blocking(fenced_row.retirement).unwrap();
     assert!(restarted.state.lock().unwrap().journal.rows.is_empty());
@@ -2111,7 +2119,7 @@ async fn revocation_trial(with_vm: bool) {
             mesh.deliver(10, &routes, &published);
             let issued = issue();
             let expected = issued.revision;
-            answered = clock.sample_non_decreasing().unwrap().1 .0;
+            answered = clock.sample_non_decreasing().unwrap().1.0;
             assert!(respond.send(snapshot(request.nonce(), 10, issued)).is_ok());
             let grant = after_reply(&mut probes, &mut requests, "a probe", NOT_RESTRICTED)
                 .await
@@ -2125,7 +2133,9 @@ async fn revocation_trial(with_vm: bool) {
             // an earlier snapshot. Check the actual installed windows before
             // choosing the grant against which to time the positive control.
             let deadline = u64::try_from(grant.deadline.as_nanos()).unwrap();
-            eprintln!("ingress preparation {revision} on the boot clock: reply {answered}, mesh deadline {deadline}, gates {gates:?}");
+            eprintln!(
+                "ingress preparation {revision} on the boot clock: reply {answered}, mesh deadline {deadline}, gates {gates:?}"
+            );
             if let Some(windows) = &gates {
                 for window in windows.values() {
                     assert!(window.flow_until <= deadline, "gate outlives mesh grant");
@@ -2224,7 +2234,7 @@ async fn revocation_trial(with_vm: bool) {
         public_closed(revoked_public).await;
         if with_vm {
             public_closed(vm_public).await;
-            let refused = clock.sample_non_decreasing().unwrap().1 .0;
+            let refused = clock.sample_non_decreasing().unwrap().1.0;
             assert!(refused < deadline);
             eprintln!("KVM ingress new admission closed by {refused} host boot ns");
         }
@@ -2271,7 +2281,7 @@ async fn revocation_trial(with_vm: bool) {
         });
         assert_ne!(ingress_ports[0], ingress_ports[1]);
         sleep_until(&clock, earliest_gate - 5_000_000_000).await;
-        let sampled = clock.sample_non_decreasing().unwrap().1 .0;
+        let sampled = clock.sample_non_decreasing().unwrap().1.0;
         let ports = bridge_live_sets(&first);
         eprintln!("bridge ports before the established stream probes at {sampled}: {ports:?}");
         let mut probe_end = bridge_bound;
@@ -2289,8 +2299,10 @@ async fn revocation_trial(with_vm: bool) {
             probe_end = probe_end.min(sampled + seconds * 1_000_000_000);
         }
         let check_window = |what: &str, index| {
-            let now = clock.sample_non_decreasing().unwrap().1 .0;
-            eprintln!("{what} backend {index}: boot {now}, first packet gate {earliest_gate}, mesh deadline {deadline}");
+            let now = clock.sample_non_decreasing().unwrap().1.0;
+            eprintln!(
+                "{what} backend {index}: boot {now}, first packet gate {earliest_gate}, mesh deadline {deadline}"
+            );
             assert!(
                 now < earliest_gate && now < probe_end,
                 "positive probe missed the gate or the live bridge window at {probe_end}"
@@ -2412,12 +2424,16 @@ async fn revocation_trial(with_vm: bool) {
                 .excluded(&remote_guest, vm_public, &clock, "stale")
                 .await;
         }
-        assert!(tokio::net::TcpStream::connect(retained_public)
-            .await
-            .is_err());
-        assert!(tokio::net::TcpStream::connect(revoked_public)
-            .await
-            .is_err());
+        assert!(
+            tokio::net::TcpStream::connect(retained_public)
+                .await
+                .is_err()
+        );
+        assert!(
+            tokio::net::TcpStream::connect(revoked_public)
+                .await
+                .is_err()
+        );
         // Probe all three for the same interval. The next request is
         // already ageing while the fixture checks these listeners.
         tokio::join!(
@@ -2461,7 +2477,7 @@ async fn revocation_trial(with_vm: bool) {
                 "catch-up gated a revoked backend: {gates:?}"
             );
             (request, respond) = step(&mut requests, "a barrier after catch-up").await;
-            let now = clock.sample_non_decreasing().unwrap().1 .0;
+            let now = clock.sample_non_decreasing().unwrap().1.0;
             let retained_window = gates.as_ref().and_then(|gates| gates.get(&(retained, 1)));
             eprintln!("retained backend after catch-up at boot {now}: {retained_window:?}");
             if gates
@@ -2487,14 +2503,16 @@ async fn revocation_trial(with_vm: bool) {
             eprintln!(
                 "post-catch-up admission {} at boot {}",
                 sequence + 1,
-                clock.sample_non_decreasing().unwrap().1 .0
+                clock.sample_non_decreasing().unwrap().1.0
             );
             let (_, _, index) = admit(retained_public, backends, tag).await;
             assert_eq!(index, 0, "a new connection reached the revoked host");
         }
-        assert!(tokio::net::TcpStream::connect(revoked_public)
-            .await
-            .is_err());
+        assert!(
+            tokio::net::TcpStream::connect(revoked_public)
+                .await
+                .is_err()
+        );
         refused(probe(
             retained_listener,
             retained_source,

@@ -1,14 +1,14 @@
 //! Groups in the view: collapsed they are one thing that stands for their
 //! blocks, and otherwise they are a frame around them.
 
-use gpui_kit::{point, px, test::TestWindowExt as _, App, Modifiers, TestAppContext, Window};
+use gpui_kit::{App, Modifiers, TestAppContext, Window, point, px, test::TestWindowExt as _};
 
 use super::{
     super::{
         scene::{Item, Node},
         view::{CanvasEvent, Gesture},
     },
-    view::{click, double_click, drag, keys, right_click, stage, Stage},
+    view::{Stage, click, double_click, drag, keys, right_click, stage},
     *,
 };
 

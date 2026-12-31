@@ -1,7 +1,7 @@
 //! Access's HTTP adapter for the apps a project shows to its members: the
 //! `/apps` operations of `src/core/access/api/access.yaml`.
 
-use super::{body, input::Decoded, required, Binding, Endpoint, Ids, Read};
+use super::{Binding, Endpoint, Ids, Read, body, input::Decoded, required};
 use crate::ApiResult;
 use axum::{extract::Request, http::Method};
 use canaveral_api::OperationId;

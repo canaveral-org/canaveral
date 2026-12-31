@@ -11,7 +11,7 @@ probe_service() {
 probe() {
   local result
   result=$(curl --fail --silent --max-time 10 "http://127.0.0.1:19808/cgi-bin/reach?$1") || result=unavailable
-  case "$result" in reachable|closed|broken) printf '%s' "$result" ;; *) printf unavailable ;; esac
+  case "$result" in reachable | closed | broken) printf '%s' "$result" ;; *) printf unavailable ;; esac
 }
 reach() { [[ $(probe "$1") == "$2" ]]; }
 isolate() {
@@ -125,7 +125,7 @@ scenario() {
   for address in $CVL_NODES; do
     timeout 4 bash -c 'exec 9<>"/dev/tcp/$1/22"' bash "$address"
   done
-  jq -cn --argjson opted "$(probe_service opted true)" --argjson default "$(probe_service default false)"     '{stack:"reach",services:{opted:$opted,default:($default | del(.internet))}}' >"$app"
+  jq -cn --argjson opted "$(probe_service opted true)" --argjson default "$(probe_service default false)" '{stack:"reach",services:{opted:$opted,default:($default | del(.internet))}}' >"$app"
   apply "$app" >/dev/null
   if control_service opted; then
     opted_reached=1

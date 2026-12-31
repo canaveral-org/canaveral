@@ -1,6 +1,6 @@
 use super::*;
 use canaveral_container::{
-    keeper, ContainerRuntime, Effect, Lifecycle, Outcome as ContainerOutcome,
+    ContainerRuntime, Effect, Lifecycle, Outcome as ContainerOutcome, keeper,
 };
 use canaveral_vm::{
     ContinuousInstant, Driver, DriverError, ErrorCode as DriverCode, InstanceHandle, Observation,
@@ -8,8 +8,8 @@ use canaveral_vm::{
 };
 use canaverald::compute::linux_vm::Machine;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
     Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// What stays of a guest's lease when its shutdown has to end.
@@ -177,11 +177,7 @@ impl ExecutionDriver {
             ?failure,
             "the keeper did not confirm this container's new deadline"
         );
-        if waits {
-            Ok(false)
-        } else {
-            Err(UNKNOWN)
-        }
+        if waits { Ok(false) } else { Err(UNKNOWN) }
     }
 
     fn within_deadline(&self) -> bool {

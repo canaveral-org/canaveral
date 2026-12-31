@@ -263,10 +263,11 @@ fn a_node_keeps_what_the_earlier_setup_could_not_continue() {
     refused(Removal::KeepState);
     host.remove_file(&volume).unwrap();
     installer.uninstall(Removal::KeepState).unwrap();
-    assert!(host
-        .entry("/srv/node/state/identity.json")
-        .unwrap()
-        .is_some());
+    assert!(
+        host.entry("/srv/node/state/identity.json")
+            .unwrap()
+            .is_some()
+    );
     assert!(host.entry(layout::CONTAINERS).unwrap().is_none());
 }
 

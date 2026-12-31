@@ -4,7 +4,7 @@
 //! nothing else with it. This module carries bytes and says who is on the
 //! other side. What they mean is up to the daemon.
 
-use super::{deadline, refused, unavailable, Channel, PeerRole, Replication, Task, RPC_TIMEOUT};
+use super::{Channel, PeerRole, RPC_TIMEOUT, Replication, Task, deadline, refused, unavailable};
 use crate::SqliteStore;
 use std::{io, sync::Weak, time::Duration};
 use uuid::Uuid;

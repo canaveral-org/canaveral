@@ -1717,7 +1717,7 @@ mod managed_stage_tests {
 
     #[test]
     fn managed_stage_refuses_symlinks_and_writable_parents_before_sweeping() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
 
         let workspace = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
         let private = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();

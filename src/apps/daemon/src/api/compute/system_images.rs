@@ -1,16 +1,16 @@
 //! The systems a virtual machine can start from: the ones Canaveral lists, the
 //! ones the project added, and which machines of the project use them.
 
-use crate::api::{body, input::Decoded, State};
 use crate::ApiResult;
+use crate::api::{State, body, input::Decoded};
 use axum::{
+    Json,
     extract::Request,
     http::Method,
     response::{IntoResponse, Response},
-    Json,
 };
 use canaveral_domain::*;
-use canaveral_image_cache::system::listed::{listed, Listed};
+use canaveral_image_cache::system::listed::{Listed, listed};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use uuid::Uuid;

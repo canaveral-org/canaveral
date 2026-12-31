@@ -1,7 +1,7 @@
 use super::{
     super::{
-        tests::{write, write_content, INSTALLATION},
         RECENT,
+        tests::{INSTALLATION, write, write_content},
     },
     *,
 };

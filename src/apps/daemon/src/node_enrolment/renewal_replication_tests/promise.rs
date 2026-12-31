@@ -10,8 +10,8 @@ mod loss_pin;
 use canaveral_domain::{ExecutionLossBounds, LossTimingProfile, LossTimingProvenance};
 use canaveral_store::replication::{ReplacementObservation, ReplacementStep};
 use canaveral_supervisor::{
-    promise::{Signed, Statement, VerifiedRoster},
     Instant,
+    promise::{Signed, Statement, VerifiedRoster},
 };
 
 /// Send the same request until the voter answers, as a host does. A busy voter
@@ -317,11 +317,13 @@ async fn assert_no_replacement(store: &SqliteStore, hosts: &[(KeyPair, Issued, H
             step,
             Ok(ReplacementStep::LossNotConfirmed) | Err(StoreError::Unavailable)
         ));
-        assert!(store
-            .stateless_replacement_receipt(heartbeat.execution.generation)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .stateless_replacement_receipt(heartbeat.execution.generation)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }
 

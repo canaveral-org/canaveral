@@ -18,12 +18,12 @@ use canaveral_console::{
     screens::installation::InstallationScreen,
 };
 use canaveral_sdk::{
+    ApiOrigin, CanaveralClient, ClientOptions, Credentials, Uuid,
     stored::SessionStore,
     types::{
         Account, Installation, NamePatch, SessionCreated, SessionPut, SessionPutDelivery,
         SetupRedeem, SetupRedeemNewAccount,
     },
-    ApiOrigin, CanaveralClient, ClientOptions, Credentials, Uuid,
 };
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use serde_json::Value;

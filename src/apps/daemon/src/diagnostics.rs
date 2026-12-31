@@ -1,23 +1,23 @@
 use crate::control_membership::ArchiveFailure;
 use crate::{
-    api::State, control_membership::ServicesAtRisk, ApiError, ApiResult, ControlMembershipRequest,
-    MembershipRefusal,
+    ApiError, ApiResult, ControlMembershipRequest, MembershipRefusal, api::State,
+    control_membership::ServicesAtRisk,
 };
 use axum::http::HeaderValue;
 use axum::{
-    response::{IntoResponse, Response},
     Json,
+    response::{IntoResponse, Response},
 };
 use canaveral_domain::{
-    operator_decision, Action, Actor, ControlSetConfirmation, ErrorCode, JoinMaterial, NodeState,
-    QueryKind, Resource, StorageResult, Store, View,
+    Action, Actor, ControlSetConfirmation, ErrorCode, JoinMaterial, NodeState, QueryKind, Resource,
+    StorageResult, Store, View, operator_decision,
 };
 use canaveral_store::{
+    SqliteStore, StoreHealth,
     replication::{
         LogPosition, MembershipChange, PromotionBlocker, Revision, WRITE_TIME_LIMIT,
         WRITE_TIME_SLOW,
     },
-    SqliteStore, StoreHealth,
 };
 use serde::Serialize;
 use std::{
@@ -51,14 +51,22 @@ pub fn container_renewal_problem(
     match status {
         Enabled => None,
         Disabled => Some(("ordinary_renewal_disabled", CONTAINER_RENEWAL_DISABLED)),
-        RequiresReplication => Some(("ordinary_renewal_requires_replication", CONTAINER_RENEWAL_REQUIRES_REPLICATION)),
-        WaitingForVoters => Some(("ordinary_renewal_waiting_for_voters", "Ordinary renewal is waiting for control voters. The first activation needs every voter, and continued renewal needs an enabled majority.")),
+        RequiresReplication => Some((
+            "ordinary_renewal_requires_replication",
+            CONTAINER_RENEWAL_REQUIRES_REPLICATION,
+        )),
+        WaitingForVoters => Some((
+            "ordinary_renewal_waiting_for_voters",
+            "Ordinary renewal is waiting for control voters. The first activation needs every voter, and continued renewal needs an enabled majority.",
+        )),
     }
 }
 
 pub fn renewal_problem_message(reason: &str, message: &str, leader: Option<Uuid>) -> String {
     if let Some(leader) = leader.filter(|_| reason == "ordinary_renewal_disabled") {
-        format!("Ordinary renewal is disabled on control machine {leader}. Running work ends when its leases expire unless an enabled voter takes over.")
+        format!(
+            "Ordinary renewal is disabled on control machine {leader}. Running work ends when its leases expire unless an enabled voter takes over."
+        )
     } else {
         message.to_owned()
     }

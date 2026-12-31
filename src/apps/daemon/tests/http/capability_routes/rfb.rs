@@ -48,7 +48,9 @@ async fn initialise(peer: &mut UnixStream, width: u16, height: u16) -> std::io::
     peer.read_exact(&mut format).await?;
     assert_eq!(
         format,
-        [0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]
+        [
+            0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0
+        ]
     );
     let mut encodings = [0; 16];
     peer.read_exact(&mut encodings).await?;
@@ -574,9 +576,11 @@ async fn display_credit_controls_reads_and_input_reaches_only_the_bound_endpoint
     guest
         .wait(|event| matches!(event, Received::Request(false)))
         .await;
-    assert!(timeout(Duration::from_millis(400), guest.events.recv())
-        .await
-        .is_err());
+    assert!(
+        timeout(Duration::from_millis(400), guest.events.recv())
+            .await
+            .is_err()
+    );
     credit(&mut socket).await;
     assert_eq!(frame(&mut socket).await.sequence, first.sequence + 1);
     guest
@@ -731,9 +735,11 @@ async fn idle_display_keeps_the_view_and_detach_releases_input() {
     guest
         .wait(|event| matches!(event, Received::Request(true)))
         .await;
-    assert!(timeout(Duration::from_secs(4), socket.next())
-        .await
-        .is_err());
+    assert!(
+        timeout(Duration::from_secs(4), socket.next())
+            .await
+            .is_err()
+    );
     send_network(&mut socket, json!({"type":"close"})).await;
     assert!(matches!(next_network(&mut socket).await, Message::Close(_)));
     guest
@@ -777,9 +783,11 @@ async fn input_only_applies_http_wire_event_budget_without_requesting_frames() {
         timeout(WAIT, guest.events.recv()).await.unwrap(),
         Some(Received::Key(true, 0xffe1))
     ));
-    assert!(timeout(Duration::from_millis(400), guest.events.recv())
-        .await
-        .is_err());
+    assert!(
+        timeout(Duration::from_millis(400), guest.events.recv())
+            .await
+            .is_err()
+    );
     d.server.stop().await;
     guest
         .wait(|event| matches!(event, Received::Key(false, 0xffe1)))
@@ -992,11 +1000,13 @@ async fn display_child_endpoint_refuses_excess_credit_and_allows_resume() {
         Message::Close(_)
     ));
     d.server.stop().await;
-    assert!(timeout(WAIT, child.wait())
-        .await
-        .unwrap()
-        .unwrap()
-        .success());
+    assert!(
+        timeout(WAIT, child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
 }
 
 async fn serial_output(

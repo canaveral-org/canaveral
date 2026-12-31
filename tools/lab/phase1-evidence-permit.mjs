@@ -6,7 +6,7 @@ export function destinationPermitBoundary() {
   let prefixSize = 0;
   let remaining = 0;
   let frames = 0;
-  return data => {
+  return (data) => {
     if (data === null) throw new Error('Missing destination permit');
     const bytes = Buffer.from(data, 'base64');
     let offset = 0;
@@ -19,7 +19,8 @@ export function destinationPermitBoundary() {
         prefixSize = 0;
         remaining = prefix.readUInt32BE();
         const limit = (frames === 0 ? 16 : 128) * 1024;
-        if (!remaining || remaining > limit) throw new Error('Invalid destination setup stream frame');
+        if (!remaining || remaining > limit)
+          throw new Error('Invalid destination setup stream frame');
       }
       const count = Math.min(remaining, bytes.length - offset);
       remaining -= count;

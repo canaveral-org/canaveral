@@ -8,16 +8,17 @@
 //! the name of the service whose log is read, which can only be such a name.
 
 use super::{
+    Answer, GO_BACK, GoBack, HARDWARE, Health, HealthState, Hours, Install, LOG, NETWORK, Order,
+    REQUEST_BYTES, RESTART, RESTART_SERVICE, Request, SERVICES, SHUT_DOWN, SOCKET, ServiceOrder,
+    System, Track, UPDATE, UPDATE_SETTINGS, UpdateSettings, Updates,
     details::{LogRequest, Service},
     look,
     network::Network,
-    plain, Answer, GoBack, Health, HealthState, Hours, Install, Order, Request, ServiceOrder,
-    System, Track, UpdateSettings, Updates, GO_BACK, HARDWARE, LOG, NETWORK, REQUEST_BYTES,
-    RESTART, RESTART_SERVICE, SERVICES, SHUT_DOWN, SOCKET, UPDATE, UPDATE_SETTINGS,
+    plain,
 };
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
-use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::{json, Value};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},

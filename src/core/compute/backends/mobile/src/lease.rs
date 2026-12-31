@@ -1,7 +1,7 @@
 //! The records shared with the native lease supervisor, and the one implementation of
 //! deadline, renewal and fence rules that both device kinds use.
 use crate::error::refuse;
-use crate::host::{Host, Supervised, SupervisorState, SUPERVISOR_REFUSED};
+use crate::host::{Host, SUPERVISOR_REFUSED, Supervised, SupervisorState};
 use crate::store::{Binding, Directory, FileLock, Layout, Stored};
 use crate::{Code, MobileError, Report, Result};
 use serde::{Deserialize, Serialize};

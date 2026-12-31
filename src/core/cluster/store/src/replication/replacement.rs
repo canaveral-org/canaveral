@@ -1,13 +1,13 @@
-use super::{mesh_fencing, LeaderCommandAuthority, LossSubject, RenewalInstant};
-use crate::{database::sql_error, raft::LogId, records::Rows, SqliteStore};
+use super::{LeaderCommandAuthority, LossSubject, RenewalInstant, mesh_fencing};
+use crate::{SqliteStore, database::sql_error, raft::LogId, records::Rows};
 use canaveral_domain::{
+    Actor, Applied, ErrorCode, LeaseBinding, LeasePosition, LossTimingProfile, NodeActor,
+    NodeState, Outcome, Query, QueryKind, StorageResult, StoreError, View,
     persistence::{
         lab_loss_timing, loss_timing_profile, lost_vm_needs_release, mesh_fences, next_lost_vm,
         protected_host_failover, protected_host_loss, release_lost_vm, replace_stateless_vm,
         replacement_receipt,
     },
-    Actor, Applied, ErrorCode, LeaseBinding, LeasePosition, LossTimingProfile, NodeActor,
-    NodeState, Outcome, Query, QueryKind, StorageResult, StoreError, View,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

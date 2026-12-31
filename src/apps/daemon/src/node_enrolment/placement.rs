@@ -1,11 +1,11 @@
 use super::*;
 use crate::service_secrets::SecretFile;
+#[cfg(any(target_os = "linux", test))]
+use canaveral_domain::MAX_PROJECT_IMAGES;
+use canaveral_domain::ProjectImage;
 use canaveral_domain::network::{
     HostProjectNetwork, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
-use canaveral_domain::ProjectImage;
-#[cfg(any(target_os = "linux", test))]
-use canaveral_domain::MAX_PROJECT_IMAGES;
 use canaverald::control_renewal::AuthorityEpoch;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
@@ -1493,10 +1493,12 @@ mod tests {
                 },
             }))
         };
-        assert!(member
-            .pass(&probe, Some(&executor), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_err()
+        );
         assert_eq!(executor.acknowledgements.load(Ordering::SeqCst), 0);
         let mut exchange = |request, _| {
             let Request::Report {
@@ -1514,10 +1516,12 @@ mod tests {
             }))
         };
         executor.fail_acknowledgement.store(true, Ordering::SeqCst);
-        assert!(member
-            .pass(&probe, Some(&executor), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_err()
+        );
         drop(member);
         let mut member = Member::open(directory.path(), subject).unwrap();
         assert!(matches!(member.journal.active, Some(Stage::Report { .. })));
@@ -1657,10 +1661,12 @@ mod tests {
         let (probe, mut probes) = mesh::probe_channel();
 
         let mut member = Member::open(dir.path(), subject).unwrap();
-        assert!(member
-            .pass(&probe, Some(&executor), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_err()
+        );
         assert_eq!(executor.starts.load(Ordering::SeqCst), 0);
         let mut member = Member::open(dir.path(), subject).unwrap();
         let (result, ()) = tokio::join!(
@@ -1674,10 +1680,12 @@ mod tests {
         // result, including when the acknowledgement is lost after apply.
         lose.replace(Some(RemoteResult::Started));
         let mut member = Member::open(dir.path(), subject).unwrap();
-        assert!(member
-            .pass(&probe, Some(&executor), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_err()
+        );
         assert_eq!(current.borrow().unwrap().result, RemoteResult::Started);
         let mut member = Member::open(dir.path(), subject).unwrap();
         member
@@ -1794,10 +1802,12 @@ mod tests {
             .await
             .unwrap();
         lost.set(true);
-        assert!(member
-            .pass(&probe, Some(&exited), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&exited), &mut exchange)
+                .await
+                .is_err()
+        );
         lost.set(false);
         let mut member = Member::open(directory.path(), subject).unwrap();
         member
@@ -2546,14 +2556,16 @@ mod tests {
         );
         assert_eq!(executor.starts.load(Ordering::SeqCst), 0);
         assert_eq!(executor.observes.load(Ordering::SeqCst), 1);
-        assert!(Member::open(
-            directory.path(),
-            SubjectId {
-                incarnation: 2,
-                ..subject
-            }
-        )
-        .is_err());
+        assert!(
+            Member::open(
+                directory.path(),
+                SubjectId {
+                    incarnation: 2,
+                    ..subject
+                }
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]
@@ -3229,10 +3241,12 @@ mod tests {
         advance!(10);
         assert_eq!(delivered.get(), 1);
         assert!(reports.borrow().iter().all(|(_, _, accepted)| *accepted));
-        assert!(reports
-            .borrow()
-            .iter()
-            .any(|(_, progress, _)| matches!(progress.result, RemoteResult::Probe { .. })));
+        assert!(
+            reports
+                .borrow()
+                .iter()
+                .any(|(_, progress, _)| matches!(progress.result, RemoteResult::Probe { .. }))
+        );
 
         // A 40 s cut: reports fail and control's observation lapses.
         cut.set(true);
@@ -3261,9 +3275,11 @@ mod tests {
         );
         // Reporting then continues at the scan cadence, probes included.
         assert!(after[1..].iter().all(|(_, _, accepted)| *accepted));
-        assert!(after[2..]
-            .iter()
-            .any(|(_, progress, _)| matches!(progress.result, RemoteResult::Probe { .. })));
+        assert!(
+            after[2..]
+                .iter()
+                .any(|(_, progress, _)| matches!(progress.result, RemoteResult::Probe { .. }))
+        );
         let mut last = resumed_at;
         for (at, _, _) in &after[2..] {
             assert!(*at - last <= Duration::from_secs(7), "{:?}", *at - last);
@@ -3286,9 +3302,11 @@ mod tests {
         let reports = reports.borrow();
         for (index, (_, progress, accepted)) in reports.iter().enumerate() {
             if !accepted {
-                assert!(reports[index + 1..]
-                    .iter()
-                    .all(|(_, sent, _)| sent != progress));
+                assert!(
+                    reports[index + 1..]
+                        .iter()
+                        .all(|(_, sent, _)| sent != progress)
+                );
             }
         }
     }

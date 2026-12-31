@@ -1,7 +1,7 @@
 use crate::Error;
 use rustix::fs::{self, FlockOperation, Mode, OFlags, XattrFlags};
 use rustix::io::Errno;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Write};

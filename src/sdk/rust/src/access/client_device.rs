@@ -30,11 +30,11 @@ impl ClientDeviceCredential {
 #[cfg(all(unix, feature = "stored-credentials"))]
 pub(crate) mod local {
     use super::*;
-    use crate::{stored::SessionStore, Body, CanaveralClient, ErrorCode};
+    use crate::{Body, CanaveralClient, ErrorCode, stored::SessionStore};
     use serde_json::json;
     use std::sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     };
     use tokio::sync::OnceCell;
 

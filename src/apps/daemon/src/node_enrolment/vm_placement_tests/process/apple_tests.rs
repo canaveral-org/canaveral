@@ -44,8 +44,8 @@
 use super::*;
 use canaveral_supervisor::{Deadline, Instant as BootInstant};
 use canaveral_vm::{
-    apple::{AppleDriver, NativeBackend},
     RunRef,
+    apple::{AppleDriver, NativeBackend},
 };
 use std::{
     cell::Cell,
@@ -110,9 +110,11 @@ impl Guest for Apple {
 
     fn move_media() -> Option<[u8; 32]> {
         let marker = env::var("CNV_APPLE_MOVE_MARKER").expect("set CNV_APPLE_MOVE_MARKER");
-        assert!(marker
-            .strip_prefix("CANAVERAL_PHASE1_BOOT_")
-            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())));
+        assert!(
+            marker
+                .strip_prefix("CANAVERAL_PHASE1_BOOT_")
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        );
         Some(handoff::media_identity(
             verified_media(&required_path("CNV_APPLE_ARTIFACTS"), true),
             env::consts::ARCH,

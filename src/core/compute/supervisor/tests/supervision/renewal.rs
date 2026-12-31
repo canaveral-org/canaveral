@@ -3,7 +3,7 @@ use canaveral_supervisor::renewal::*;
 use canaveral_vm::StopOutcome;
 use ring::{
     rand::SystemRandom,
-    signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
+    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
 };
 use uuid::Uuid;
 
@@ -691,8 +691,8 @@ fn displaced_reserved_intent_survives_file_store_recovery_without_halt_proof() {
 
 #[test]
 fn expiry_is_published_only_after_durable_evidence_and_keeps_history() {
-    use std::sync::atomic::Ordering::Relaxed;
     use std::sync::Arc;
+    use std::sync::atomic::Ordering::Relaxed;
     let vm = TestVm::new();
     let mut store = MemoryStore::default();
     let fail_expiry = Arc::clone(&store.fail_expiry);
@@ -744,7 +744,7 @@ fn expiry_is_published_only_after_durable_evidence_and_keeps_history() {
 #[test]
 fn storage_stall_stops_without_a_working_driver_timer() {
     use std::sync::atomic::Ordering::Relaxed;
-    use std::sync::{mpsc, Arc};
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
     for renew in [false, true] {
         let vm = TestVm::new();

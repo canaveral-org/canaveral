@@ -12,20 +12,20 @@ use std::{
     sync::Arc,
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use canaveral_domain::{
-    Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, Mutation, Outcome, Query,
-    QueryKind, SealedSecret, SecretsKeyId, SecretsKeyState, ServiceSecrets, StorageResult, Store,
-    StoreError, View, MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
+    Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, MAX_SECRET_VALUE_BYTES, Mutation,
+    Outcome, Query, QueryKind, SECRET_PADDING_BYTES, SealedSecret, SecretsKeyId, SecretsKeyState,
+    ServiceSecrets, StorageResult, Store, StoreError, View,
 };
-use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
+use canaveral_store::{SqliteStore, replication::LeaderCommandAuthority};
 use canaverald::{
-    control_membership::{Allowing, SharedKey},
     SecretCustody, SecretIntent,
+    control_membership::{Allowing, SharedKey},
 };
 use ring::{
-    aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305},
-    hkdf::{Salt, HKDF_SHA256},
+    aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey},
+    hkdf::{HKDF_SHA256, Salt},
     hmac,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -51,7 +51,7 @@ const INTENT_PURPOSE: &[u8] = b"canaveral-secret-intent-v1\0";
 /// Keep the memory of this process out of core dumps and away from other
 /// processes of the same user. Processes that handle values call it first.
 pub(crate) fn keep_out_of_dumps() -> io::Result<()> {
-    use rustix::process::{setrlimit, Resource, Rlimit};
+    use rustix::process::{Resource, Rlimit, setrlimit};
     setrlimit(
         Resource::Core,
         Rlimit {
@@ -68,7 +68,7 @@ pub(crate) fn keep_out_of_dumps() -> io::Result<()> {
 /// when they are first used, so unused stacks cost nothing.
 #[cfg(target_os = "linux")]
 pub(crate) fn keep_out_of_swap() -> io::Result<()> {
-    use rustix::mm::{mlockall, MlockAllFlags};
+    use rustix::mm::{MlockAllFlags, mlockall};
     mlockall(MlockAllFlags::CURRENT | MlockAllFlags::FUTURE | MlockAllFlags::ONFAULT)?;
     Ok(())
 }
@@ -511,11 +511,11 @@ impl WrappingKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use canaveral_domain::{secret_object, testing::journal, Operation, ProjectScope, Resource};
+    use canaveral_domain::{Operation, ProjectScope, Resource, secret_object, testing::journal};
     use canaveral_store::{CompactionOptions, OpenOptions, StartupOptions};
     use std::{
         fs,
-        os::unix::fs::{symlink, PermissionsExt},
+        os::unix::fs::{PermissionsExt, symlink},
         time::Duration,
     };
 
@@ -1186,9 +1186,11 @@ mod tests {
         let status_json = serde_json::to_vec(&status).unwrap();
         assert_eq!(status.request, Some(request));
         assert!(status.old_key_retired);
-        assert!(protected
-            .iter()
-            .all(|secret| !contains(&status_json, secret)));
+        assert!(
+            protected
+                .iter()
+                .all(|secret| !contains(&status_json, secret))
+        );
 
         let last = custody.store.health().await.unwrap().last_applied.unwrap();
         tokio::time::timeout(Duration::from_secs(30), async {

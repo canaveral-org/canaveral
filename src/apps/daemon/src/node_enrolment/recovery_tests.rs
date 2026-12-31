@@ -122,11 +122,13 @@ impl Process {
     }
 
     async fn finish(mut self) {
-        assert!(timeout(LIMIT, self.child.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            timeout(LIMIT, self.child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
     }
 }
 

@@ -1,7 +1,7 @@
 //! An app on this computer as the one file that a simulator takes.
 
 use super::{client::Problem, files::Source};
-use flate2::{write::GzEncoder, Compression};
+use flate2::{Compression, write::GzEncoder};
 use std::{
     fs::File,
     io::{self, BufWriter},

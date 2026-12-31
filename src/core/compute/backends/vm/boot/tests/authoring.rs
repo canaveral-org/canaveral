@@ -1,10 +1,9 @@
 #![cfg(unix)]
 use canaveral_boot_bundle::{
-    assemble,
+    Recipe, assemble,
     bootstrap::{self, Candidate},
-    Recipe,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -224,11 +223,12 @@ fn links_corruption_and_publication() {
         if case == 4 {
             assert_eq!(fs::read(out.join("interrupted")).unwrap(), b"keep");
         }
-        assert!(!fs::read_dir(&t.0).unwrap().any(|e| e
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with(".canaveral-stage")));
+        assert!(!fs::read_dir(&t.0).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".canaveral-stage")
+        }));
     }
 }
 #[test]
@@ -270,10 +270,12 @@ fn nonce_and_device_planning() {
 }
 #[test]
 fn host_refusal() {
-    assert!(!Command::new(env!("CARGO_BIN_EXE_canaveral-bootstrap"))
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        !Command::new(env!("CARGO_BIN_EXE_canaveral-bootstrap"))
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 #[test]
@@ -379,10 +381,12 @@ fn local_inputs_match_but_signature_trust_and_build_remain_unverified() {
         report.evidence_sha256,
         format!("{:x}", Sha256::digest(bytes(&evidence)))
     );
-    assert!(report
-        .missing_build_inputs
-        .iter()
-        .any(|s| s.contains("gpgv")));
+    assert!(
+        report
+            .missing_build_inputs
+            .iter()
+            .any(|s| s.contains("gpgv"))
+    );
     assert!(!t.0.join("out").exists());
     fs::write(t.0.join("recipe.json"), bytes(&recipe)).unwrap();
     fs::write(t.0.join("evidence.json"), bytes(&evidence)).unwrap();

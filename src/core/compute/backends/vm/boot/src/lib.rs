@@ -6,7 +6,7 @@ mod formats;
 mod inputs;
 mod recipe;
 use canaveral_agent_protocol::boot::{Artifact, Manifest, Result};
-pub use inputs::{verify_inputs, InputReport};
+pub use inputs::{InputReport, verify_inputs};
 pub use recipe::Recipe;
 use sha2::{Digest, Sha256};
 use std::{

@@ -4,8 +4,8 @@
 
 use super::*;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 /// The runtime every executor thread shares for control requests.
@@ -73,13 +73,15 @@ pub(super) fn spawn_reads<C, T, F>(
 where
     F: Future<Output = Result<T, Failure>>,
 {
-    spawn("host-endpoint-reads", move || loop {
-        let next = std::time::Instant::now() + period;
-        let result = read().map(|(context, request)| (context, bounded(&io, bound, request)));
-        if !apply(result) {
-            return;
+    spawn("host-endpoint-reads", move || {
+        loop {
+            let next = std::time::Instant::now() + period;
+            let result = read().map(|(context, request)| (context, bounded(&io, bound, request)));
+            if !apply(result) {
+                return;
+            }
+            std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
         }
-        std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
     })
 }
 

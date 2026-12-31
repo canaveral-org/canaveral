@@ -5,7 +5,7 @@
 //! costs the proof that the simulator stopped, and a few of them end its lease. These
 //! calls start nothing, and apart from `arguments` they read no memory of a process.
 use crate::simulator_tree::Process;
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use std::io::{Error, ErrorKind, Result};
 
 /// Every live process of this account. Its command is the path of its program, or the

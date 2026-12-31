@@ -4,20 +4,20 @@ use crate::{
     control_renewal::ControlRenewalGate,
 };
 use canaveral_domain::{
-    Actor, Collection, Command, CommandV2, CredentialKind, Fingerprint, HostPlatform, HostRole,
-    HostnameCertificateLifetime, HostnameCertificateState, IngressProjection, NodeActor,
-    NodeInventory, Operation, PasswordHash, PermanentKind, PermanentManager, Query, Resource,
-    SetupGrant, SharedWebListeners, EARLIEST_CERTIFICATE_DATE,
+    Actor, Collection, Command, CommandV2, CredentialKind, EARLIEST_CERTIFICATE_DATE, Fingerprint,
+    HostPlatform, HostRole, HostnameCertificateLifetime, HostnameCertificateState,
+    IngressProjection, NodeActor, NodeInventory, Operation, PasswordHash, PermanentKind,
+    PermanentManager, Query, Resource, SetupGrant, SharedWebListeners,
 };
 use canaveral_store::{
+    OpenOptions,
     replication::{
         LeaderCommandAuthority, MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock,
     },
-    OpenOptions,
 };
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 
 #[path = "tunnel_integration.rs"]

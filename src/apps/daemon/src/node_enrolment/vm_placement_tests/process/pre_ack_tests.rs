@@ -64,7 +64,7 @@
 
 use super::*;
 use crate::node_enrolment::supervisor::sessions::maintenance::{
-    installed_confirmation, log_id, Activation, Offer,
+    Activation, Offer, installed_confirmation, log_id,
 };
 use canaveral_store::replication::{
     AuthenticatedMaintenanceAcknowledgement, AuthenticatedMaintenanceConfirmation,
@@ -174,8 +174,8 @@ impl Scenario {
 }
 
 #[test]
-fn separate_supervisor_keeps_its_ordinary_lease_when_the_relay_dies_before_the_last_acknowledgement(
-) {
+fn separate_supervisor_keeps_its_ordinary_lease_when_the_relay_dies_before_the_last_acknowledgement()
+ {
     exercise::<Portable>(
         module_path!(),
         "separate_supervisor_keeps_its_ordinary_lease_when_the_relay_dies_before_the_last_acknowledgement",
@@ -744,11 +744,13 @@ async fn control(
         // It is not the last one, so nothing is proposed.
         Some(other) => {
             assert_eq!(acknowledgements.missing(), [other]);
-            assert!(store
-                .commit_maintenance_activation(leader, &acknowledgements)
-                .await
-                .unwrap()
-                .is_none());
+            assert!(
+                store
+                    .commit_maintenance_activation(leader, &acknowledgements)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
             None
         }
         // It is the only one: the store commits the activation, and the

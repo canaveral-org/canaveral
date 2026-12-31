@@ -8,7 +8,7 @@
 //! prefix, fixed-width integers and length-prefixed sorted node lists, so two
 //! different approvals never produce the same message.
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -170,7 +170,7 @@ pub fn verify_approval(public_key: &[u8; 32], signed: &SignedRecoveryApproval) -
 
 mod signature_text {
     use super::*;
-    use serde::{de::Error, Deserializer, Serializer};
+    use serde::{Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(value: &[u8; 64], out: S) -> Result<S::Ok, S::Error> {
         out.serialize_str(&URL_SAFE_NO_PAD.encode(value))

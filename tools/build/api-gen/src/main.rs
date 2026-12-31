@@ -5,7 +5,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use canaveral_api_gen::{check, write, Layout};
+use canaveral_api_gen::{Layout, check, write};
 
 const USAGE: &str = "\
 usage: canaveral-api-gen <write|check> [--repo DIR] [--root FILE] [--fragments PATTERN]

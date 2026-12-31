@@ -8,19 +8,19 @@ use tokio::{
     net::TcpListener,
 };
 use tokio_rustls::{
+    TlsAcceptor,
     rustls::{
+        DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
         client::danger::HandshakeSignatureValid,
         crypto::{ring, verify_tls13_signature_with_raw_key},
         pki_types::{CertificateDer, PrivatePkcs8KeyDer, SubjectPublicKeyInfoDer, UnixTime},
         server::{
-            danger::{ClientCertVerified, ClientCertVerifier},
             AlwaysResolvesServerRawPublicKeys,
+            danger::{ClientCertVerified, ClientCertVerifier},
         },
         sign::{CertifiedKey, SigningKey},
         version::TLS13,
-        DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
     },
-    TlsAcceptor,
 };
 
 fn signing(seed: u8) -> Arc<dyn SigningKey> {

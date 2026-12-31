@@ -2,10 +2,10 @@
 
 use canaveral_sdk::types::ServiceResource;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, IntoElement, ParentElement as _, Styled as _,
+    AnyElement, App, IntoElement, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _,
 };
 
-use super::{measure, symbol_tile, Symbol};
+use super::{Symbol, measure, symbol_tile};
 use crate::model::{
     look::{Kind, Tone},
     text::services,

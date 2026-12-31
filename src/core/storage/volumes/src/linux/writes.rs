@@ -51,11 +51,7 @@ impl Form {
                 .and_then(|error| error.raw_os_error()),
             Some(libc::EINVAL | libc::ENOTTY)
         );
-        if known {
-            Self::Newer
-        } else {
-            Self::Older
-        }
+        if known { Self::Newer } else { Self::Older }
     }
 
     /// "ea" and the version of the record.

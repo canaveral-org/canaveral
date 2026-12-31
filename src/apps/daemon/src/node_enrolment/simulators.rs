@@ -12,7 +12,7 @@ pub(super) mod line;
 
 use super::{
     member::MemberState,
-    microvm::{self, LeaseOutcome, Leases, Polls, Report, MAX_IMAGE_NAME, MAX_REPORTS},
+    microvm::{self, LeaseOutcome, Leases, MAX_IMAGE_NAME, MAX_REPORTS, Polls, Report},
     *,
 };
 use canaveral_domain::{

@@ -1,5 +1,5 @@
-import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
 // One private writer. Each event contains the whole resulting item. An event
 // ID remains stable if the connection dies after PostgreSQL commits.
@@ -11,7 +11,7 @@ export function openList(file) {
     CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS outbox (event TEXT PRIMARY KEY, body TEXT NOT NULL);
   `);
-  const transaction = fn => {
+  const transaction = (fn) => {
     db.exec('BEGIN IMMEDIATE');
     try {
       fn();
@@ -43,7 +43,7 @@ export function openList(file) {
   return {
     close: () => db.close(),
     read() {
-      const items = rows.all().map(row => JSON.parse(row.body));
+      const items = rows.all().map((row) => JSON.parse(row.body));
       items.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
       return { items, pending: pending(), online };
     },
@@ -70,8 +70,9 @@ export function openList(file) {
         // Never replace a view containing edits missing from this snapshot.
         const items = await remote.snapshot();
         // Avoid rewriting the WAL on every healthy, idle poll.
-        const differs = () => rows.all().length !== items.length ||
-          items.some(item => find.get(item.id)?.body !== JSON.stringify(item));
+        const differs = () =>
+          rows.all().length !== items.length ||
+          items.some((item) => find.get(item.id)?.body !== JSON.stringify(item));
         if (!pending() && differs()) {
           transaction(() => {
             db.exec('DELETE FROM items');
@@ -101,7 +102,7 @@ export function postgres(pool) {
       const result = await pool.query(`
         SELECT DISTINCT ON (item) body FROM changes ORDER BY item, seq DESC
       `);
-      return result.rows.map(row => row.body).filter(item => !item.deleted);
+      return result.rows.map((row) => row.body).filter((item) => !item.deleted);
     },
   };
 }

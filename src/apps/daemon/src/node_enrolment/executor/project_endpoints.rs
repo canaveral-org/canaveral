@@ -1811,10 +1811,12 @@ mod tests {
         // The loop's last tick confirmed the task at 20 s, then it died.
         let local_until = local_bound(Some(time(20_000 + SUPERVISION_MS)), time(90_000));
         assert_eq!(answer(&evidence, time(22_999), local_until).unwrap().0, [3]);
-        assert!(answer(&evidence, time(23_000), local_until)
-            .unwrap()
-            .0
-            .is_empty());
+        assert!(
+            answer(&evidence, time(23_000), local_until)
+                .unwrap()
+                .0
+                .is_empty()
+        );
         assert_eq!(
             local_name(Some(&evidence), time(23_000), work(), local_until),
             Err(Lapse::SupervisionLapsed)

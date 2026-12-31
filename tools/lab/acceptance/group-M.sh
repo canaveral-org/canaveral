@@ -176,8 +176,10 @@ scenario() {
     problem=$(error_code <"$scratch/move.error") || problem=
     if [[ $result == 5 ]]; then
       case "$problem" in
-        ingress_withdrawal_pending) saw_lease_wait=1; return 1 ;;
-        ingress_platform_unavailable|hostname_order_pending) return 1 ;;
+        ingress_withdrawal_pending)
+          saw_lease_wait=1; return 1
+          ;;
+        ingress_platform_unavailable | hostname_order_pending) return 1 ;;
       esac
     fi
     move_report "$result"
@@ -199,7 +201,9 @@ scenario() {
     while ((SECONDS < wait_until)); do
       result=0
       try_move || result=$?
-      if ((result == 0)); then moved=1; break; fi
+      if ((result == 0)); then
+        moved=1; break
+      fi
       ((result == 1)) || return 1
       sleep 2
     done
@@ -213,7 +217,9 @@ scenario() {
     wait_for 120 recovery_page "$public_address" && neighbour_is "$target_mac" || return
     [[ $(fixed_serial) == "$initial_serial" ]] || return
     wait_for 20 replacement_ingress_ready || return
-    capture_move || { move_report "$?"; return 1; }
+    capture_move || {
+      move_report "$?"; return 1
+    }
     # Allow all requests started before the first answer to finish.
     sleep 5
     node "$here/https-recovery.mjs" move "$logfile" "$public_address" \

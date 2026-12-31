@@ -12,17 +12,17 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Session},
+    api::{self, Session, live},
     home::screen::{HealthScreen, Summary},
     kit::{self, ButtonKind, ButtonState, Gap, MainAction, Symbol},
     model::{live::LiveState, text, text::projects as words},
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, FieldSpec},
-    project_cards::{ProjectCards, MOST_READ},
-    scope::ProjectChoice,
     Navigate,
+    change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    project_cards::{MOST_READ, ProjectCards},
+    scope::ProjectChoice,
 };
 
 pub struct ProjectsScreen {

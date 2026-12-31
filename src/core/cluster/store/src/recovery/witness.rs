@@ -26,7 +26,7 @@
 //! [`SurrenderError::PublicationWitnessInvalid`]. It detects damage, not an
 //! adversary who can write the candidate's directory.
 
-use super::{unavailable, PublishReceipt, SurrenderError};
+use super::{PublishReceipt, SurrenderError, unavailable};
 use crate::StoreMarker;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

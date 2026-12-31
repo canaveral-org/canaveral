@@ -100,7 +100,7 @@ pub(super) fn remove(root: &Path, detached: &str, expected: Option<&Directory>) 
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod imp {
-    use super::{refused, Directory, MARKER};
+    use super::{Directory, MARKER, refused};
     use std::{
         ffi::{CStr, CString},
         fs::File,
@@ -392,8 +392,8 @@ mod imp {
             remove(root.path(), ".detached", Some(&identity)).unwrap();
         }
 
-        pub(in crate::apple::removal) fn a_replaced_directory_or_marker_is_never_detached_or_removed(
-        ) {
+        pub(in crate::apple::removal) fn a_replaced_directory_or_marker_is_never_detached_or_removed()
+         {
             let root = root();
             let owned = root.path().join("instance");
             fs::create_dir(&owned).unwrap();
@@ -435,7 +435,7 @@ mod imp {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod imp {
-    use super::{refused, Directory};
+    use super::{Directory, refused};
     use std::{io, path::Path};
     use uuid::Uuid;
 

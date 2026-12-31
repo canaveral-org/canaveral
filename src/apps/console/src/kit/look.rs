@@ -3,13 +3,13 @@
 use std::borrow::Cow;
 
 use gpui_kit::{
-    assets::{icon_assets, IconName},
-    component::{ActiveTheme as _, Icon as Svg},
-    div,
-    prelude::FluentBuilder as _,
     App, AssetSource, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     Rems, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
+    assets::{IconName, icon_assets},
+    component::{ActiveTheme as _, Icon as Svg},
+    div,
+    prelude::FluentBuilder as _,
 };
 
 use super::{mark::mark, measure};

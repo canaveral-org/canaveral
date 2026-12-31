@@ -4,19 +4,42 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gradeMaintenance, maintenanceCases, maintenanceEntry, maintenanceOrder } from './apple-maintenance.mjs';
 
-const modules = { pre_ack: 'pre_ack_tests', extension: 'extension_tests', restart: 'restart_tests' };
-const path = kind => `canaverald::node_enrolment::renewal_tests::vm_placement_tests::process::${modules[kind]}::${maintenanceCases[kind]}`;
-const summary = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 300.00s';
+import {
+  gradeMaintenance,
+  maintenanceCases,
+  maintenanceEntry,
+  maintenanceOrder,
+} from './apple-maintenance.mjs';
+
+const modules = {
+  pre_ack: 'pre_ack_tests',
+  extension: 'extension_tests',
+  restart: 'restart_tests',
+};
+const path = (kind) =>
+  `canaverald::node_enrolment::renewal_tests::vm_placement_tests::process::${modules[kind]}::${maintenanceCases[kind]}`;
+const summary =
+  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 300.00s';
 const G = '0b6f0a52-4f1d-4a7c-9a3e-0f5e6d7c8b9a';
-const t = seconds => `${BigInt(Math.round(seconds * 1000)) * 1_000_000n}`;
+const t = (seconds) => `${BigInt(Math.round(seconds * 1000)) * 1_000_000n}`;
 const MAINTENANCE = 'APPLE_MAINTENANCE';
 
 // Seconds, on one boot clock. The supervisor's evidence for each case, with
 // every value a test can change. Anything not named keeps its default.
 const preAck = (o = {}) => {
-  const v = { first: 1000, renewed: 1013, echo: 1005, proof: 1013.1, by: 1016, stopped: 1013.2, prepared: 1100, armed: 1013, g: G, ...o };
+  const v = {
+    first: 1000,
+    renewed: 1013,
+    echo: 1005,
+    proof: 1013.1,
+    by: 1016,
+    stopped: 1013.2,
+    prepared: 1100,
+    armed: 1013,
+    g: G,
+    ...o,
+  };
   return [
     `run ${v.g} prepared maintenance due ${t(v.prepared)} ns without activation; armed due stays ${t(v.armed)} ns`,
     `APPLE_RENEWAL first_due_ns=${t(v.first)} renewed_due_ns=${t(v.renewed)} echo_ns=${t(v.echo)} ` +
@@ -32,8 +55,23 @@ const haltLine = ({ g = G, pid = 4242, running, due, by, proof, stopped }) =>
 
 const extension = (o = {}) => {
   const v = {
-    od: 1013, ob: 1016, ed: 1100, eb: 1103, window: 1, wd: 1013, wb: 1016, echo: 1020, running: 1021,
-    hrun: 1021, hdue: 1100, hby: 1103, proof: 1100.1, stopped: 1100.2, g: G, pid: 4242, ...o,
+    od: 1013,
+    ob: 1016,
+    ed: 1100,
+    eb: 1103,
+    window: 1,
+    wd: 1013,
+    wb: 1016,
+    echo: 1020,
+    running: 1021,
+    hrun: 1021,
+    hdue: 1100,
+    hby: 1103,
+    proof: 1100.1,
+    stopped: 1100.2,
+    g: G,
+    pid: 4242,
+    ...o,
   };
   v.later ??= v.ed;
   v.idue ??= v.ed;
@@ -42,20 +80,69 @@ const extension = (o = {}) => {
     `${MAINTENANCE} phase=extension generation=${v.g} ordinary_due_ns=${t(v.od)} ordinary_complete_by_ns=${t(v.ob)} ` +
       `extended_due_ns=${t(v.ed)} extended_complete_by_ns=${t(v.eb)}`,
     liveLine(v),
-    haltLine({ ...v, running: v.hrun, due: v.hdue, by: v.hby, pid: v.hpid ?? v.pid, g: v.hg ?? v.g }),
+    haltLine({
+      ...v,
+      running: v.hrun,
+      due: v.hdue,
+      by: v.hby,
+      pid: v.hpid ?? v.pid,
+      g: v.hg ?? v.g,
+    }),
   ];
 };
 
 const restart = (o = {}) => {
   const v = {
-    w1: 1, wd1: 1013, wb1: 1016, l1: 1100, echo1: 1020, run1: 1021,
-    w2: 2, wd2: 1100, wb2: 1103, l2: 1190, echo2: 1110, run2: 1111,
-    hrun: 1111, hdue: 1190, hby: 1193, proof: 1190.1, stopped: 1190.2, g: G, pid: 4242, ...o,
+    w1: 1,
+    wd1: 1013,
+    wb1: 1016,
+    l1: 1100,
+    echo1: 1020,
+    run1: 1021,
+    w2: 2,
+    wd2: 1100,
+    wb2: 1103,
+    l2: 1190,
+    echo2: 1110,
+    run2: 1111,
+    hrun: 1111,
+    hdue: 1190,
+    hby: 1193,
+    proof: 1190.1,
+    stopped: 1190.2,
+    g: G,
+    pid: 4242,
+    ...o,
   };
   return [
-    liveLine({ window: v.w1, wd: v.wd1, wb: v.wb1, later: v.l1, echo: v.echo1, running: v.run1, g: v.g, pid: v.pid }),
-    liveLine({ window: v.w2, wd: v.wd2, wb: v.wb2, later: v.l2, echo: v.echo2, running: v.run2, g: v.g2 ?? v.g, pid: v.pid2 ?? v.pid }),
-    haltLine({ ...v, running: v.hrun, due: v.hdue, by: v.hby, g: v.g3 ?? v.g, pid: v.pid3 ?? v.pid }),
+    liveLine({
+      window: v.w1,
+      wd: v.wd1,
+      wb: v.wb1,
+      later: v.l1,
+      echo: v.echo1,
+      running: v.run1,
+      g: v.g,
+      pid: v.pid,
+    }),
+    liveLine({
+      window: v.w2,
+      wd: v.wd2,
+      wb: v.wb2,
+      later: v.l2,
+      echo: v.echo2,
+      running: v.run2,
+      g: v.g2 ?? v.g,
+      pid: v.pid2 ?? v.pid,
+    }),
+    haltLine({
+      ...v,
+      running: v.hrun,
+      due: v.hdue,
+      by: v.hby,
+      g: v.g3 ?? v.g,
+      pid: v.pid3 ?? v.pid,
+    }),
   ];
 };
 
@@ -67,11 +154,22 @@ const evidence = { pre_ack: preAck, extension, restart };
 const transcript = (kind, lines = evidence[kind](), { relay = [], starts = 3 } = {}) => {
   const start = `test ${path(kind)} ... `;
   return [
-    '', 'running 1 test', start,
-    ...(starts > 1 ? ['', 'running 1 test', start + 'private supervisor fixture at /tmp/cvl-vm-AbC123'] : []),
+    '',
+    'running 1 test',
+    start,
+    ...(starts > 1
+      ? ['', 'running 1 test', start + 'private supervisor fixture at /tmp/cvl-vm-AbC123']
+      : []),
     ...(starts > 2 ? ['', 'running 1 test', start] : []),
     ...lines,
-    'ok', '', summary, ...relay, 'ok', '', summary, '',
+    'ok',
+    '',
+    summary,
+    ...relay,
+    'ok',
+    '',
+    summary,
+    '',
   ].join('\n');
 };
 const finished = ['ok', '', summary];
@@ -80,12 +178,15 @@ const refuse = (kind, text, pattern = /^Error: Apple (?:maintenance|renewal):/) 
   assert.throws(() => grade(kind, text), pattern);
 
 const results = {
-  pre_ack: `APPLE_MAINTENANCE_RESULT case=pre_ack first_due_ns=${t(1000)} renewed_due_ns=${t(1013)} echo_ns=${t(1005)} ` +
+  pre_ack:
+    `APPLE_MAINTENANCE_RESULT case=pre_ack first_due_ns=${t(1000)} renewed_due_ns=${t(1013)} echo_ns=${t(1005)} ` +
     `proof_seen_ns=${t(1013.1)} complete_by_ns=${t(1016)} stopped_seen_ns=${t(1013.2)} prepared_due_ns=${t(1100)}`,
-  extension: `APPLE_MAINTENANCE_RESULT case=extension ordinary_due_ns=${t(1013)} ordinary_complete_by_ns=${t(1016)} ` +
+  extension:
+    `APPLE_MAINTENANCE_RESULT case=extension ordinary_due_ns=${t(1013)} ordinary_complete_by_ns=${t(1016)} ` +
     `extended_due_ns=${t(1100)} extended_complete_by_ns=${t(1103)} echo_ns=${t(1020)} running_ns=${t(1021)} ` +
     `proof_seen_ns=${t(1100.1)} stopped_seen_ns=${t(1100.2)}`,
-  restart: `APPLE_MAINTENANCE_RESULT case=restart ordinary_due_ns=${t(1013)} ordinary_complete_by_ns=${t(1016)} ` +
+  restart:
+    `APPLE_MAINTENANCE_RESULT case=restart ordinary_due_ns=${t(1013)} ordinary_complete_by_ns=${t(1016)} ` +
     `extended_due_ns=${t(1100)} extended_complete_by_ns=${t(1103)} outage_echo_ns=${t(1020)} outage_running_ns=${t(1021)} ` +
     `renewed_due_ns=${t(1190)} renewed_echo_ns=${t(1110)} renewed_running_ns=${t(1111)} renewed_complete_by_ns=${t(1193)} ` +
     `proof_seen_ns=${t(1190.1)} stopped_seen_ns=${t(1190.2)}`,
@@ -95,15 +196,24 @@ test('Apple maintenance runs the three cases in a fixed order with distinct exac
   assert.deepEqual(maintenanceOrder, ['pre_ack', 'extension', 'restart']);
   assert.equal(new Set(Object.values(maintenanceCases)).size, 3);
   for (const name of Object.values(maintenanceCases)) assert.match(name, /^real_apple_[a-z_]+$/);
-  const listing = ['a::b::other: test', ...maintenanceOrder.map(kind => `${path(kind)}: test`), '', '4 tests', ''].join('\n');
+  const listing = [
+    'a::b::other: test',
+    ...maintenanceOrder.map((kind) => `${path(kind)}: test`),
+    '',
+    '4 tests',
+    '',
+  ].join('\n');
   for (const kind of maintenanceOrder) assert.equal(maintenanceEntry(kind, listing), path(kind));
   for (const kind of maintenanceOrder) {
     assert.throws(() => maintenanceEntry(kind, ''), /found 0/);
-    assert.throws(() => maintenanceEntry(kind, `${path(kind)}: test\nx::${maintenanceCases[kind]}: test\n`), /found 2/);
+    assert.throws(
+      () => maintenanceEntry(kind, `${path(kind)}: test\nx::${maintenanceCases[kind]}: test\n`),
+      /found 2/,
+    );
     assert.throws(() => maintenanceEntry(kind, `${path(kind)}_more: test\n`), /found 0/);
     assert.throws(() => maintenanceEntry(kind, `${path(kind)}: benchmark\n`), /found 0/);
     // Another case's entry is not this one's.
-    const other = maintenanceOrder.find(name => name !== kind);
+    const other = maintenanceOrder.find((name) => name !== kind);
     assert.throws(() => maintenanceEntry(kind, `${path(other)}: test\n`), /found 0/);
   }
   assert.throws(() => maintenanceEntry('renewal', listing), /unknown case/);
@@ -119,7 +229,10 @@ test('Apple maintenance grades each case and returns only numeric clock fields',
     assert.equal(grade(kind, transcript(kind).replaceAll('\n', '\r\n')), graded);
     // The evidence may follow a start on one line.
     const [first, ...rest] = evidence[kind]();
-    assert.equal(grade(kind, transcript(kind, [`test ${path(kind)} ... ${first}`, ...rest], { starts: 2 })), graded);
+    assert.equal(
+      grade(kind, transcript(kind, [`test ${path(kind)} ... ${first}`, ...rest], { starts: 2 })),
+      graded,
+    );
   }
 });
 
@@ -136,7 +249,11 @@ test('Apple maintenance lets the restart relay finish before it is killed but no
     refuse(other, transcript(other, undefined, { relay: finished }), /killed relay finishes none/);
   }
   // Four finished processes are one too many.
-  refuse(kind, transcript(kind, undefined, { relay: [...finished, ...finished] }), /killed relay finishes none/);
+  refuse(
+    kind,
+    transcript(kind, undefined, { relay: [...finished, ...finished] }),
+    /killed relay finishes none/,
+  );
 });
 
 test('Apple maintenance requires Control, the supervisor and the killed relay, and exact success', () => {
@@ -144,8 +261,16 @@ test('Apple maintenance requires Control, the supervisor and the killed relay, a
     const text = transcript(kind);
     const start = `test ${path(kind)} ... `;
     refuse(kind, '');
-    refuse(kind, transcript(kind, undefined, { starts: 2 }), /Control, supervisor and relay\), saw 2/);
-    refuse(kind, transcript(kind, undefined, { starts: 1 }), /Control, supervisor and relay\), saw 1/);
+    refuse(
+      kind,
+      transcript(kind, undefined, { starts: 2 }),
+      /Control, supervisor and relay\), saw 2/,
+    );
+    refuse(
+      kind,
+      transcript(kind, undefined, { starts: 1 }),
+      /Control, supervisor and relay\), saw 1/,
+    );
     refuse(kind, text.replace(start, start + start), /Control, supervisor and relay\), saw 4/);
     // A repeated invocation is neither more processes nor a second success.
     refuse(kind, text + text);
@@ -159,7 +284,10 @@ test('Apple maintenance requires Control, the supervisor and the killed relay, a
     refuse(kind, text.replace(summary, 'test result: FAILED. 0 passed; 1 failed;'));
     refuse(kind, text + summary + '\n');
     refuse(kind, text + 'test other::test ... ok\n');
-    refuse(kind, text.replace('private supervisor', "thread 'main' panicked at x\nprivate supervisor"));
+    refuse(
+      kind,
+      text.replace('private supervisor', "thread 'main' panicked at x\nprivate supervisor"),
+    );
     refuse(kind, text.replace('fixture at', 'FAILED fixture at'));
     refuse(kind, text.replace('private supervisor', 'noise test result: ok. 1 passed'));
     // The order is fixed: the supervisor's ok and summary, then Control's.
@@ -171,15 +299,18 @@ test('Apple maintenance requires Control, the supervisor and the killed relay, a
     // The evidence belongs to the supervisor's output, before it finished.
     refuse(kind, order('ok', summary, 'ok', summary, ...marked));
     // A different entry name is refused.
-    assert.throws(() => gradeMaintenance(kind, `${path(kind)}_other`, text), /^Error: Apple maintenance:/);
+    assert.throws(
+      () => gradeMaintenance(kind, `${path(kind)}_other`, text),
+      /^Error: Apple maintenance:/,
+    );
     assert.throws(() => gradeMaintenance(kind, '', text), /invalid grading input/);
     assert.throws(() => gradeMaintenance(kind, path(kind), 7), /invalid grading input/);
   }
   assert.throws(() => gradeMaintenance('nope', 'x', ''), /unknown case/);
 });
 
-test('Apple maintenance needs the case\'s exact evidence lines in order', () => {
-  const lines = Object.fromEntries(maintenanceOrder.map(kind => [kind, evidence[kind]()]));
+test("Apple maintenance needs the case's exact evidence lines in order", () => {
+  const lines = Object.fromEntries(maintenanceOrder.map((kind) => [kind, evidence[kind]()]));
   for (const kind of maintenanceOrder) {
     const list = lines[kind];
     refuse(kind, transcript(kind, []), /expected the evidence lines/);
@@ -189,11 +320,19 @@ test('Apple maintenance needs the case\'s exact evidence lines in order', () => 
     refuse(kind, transcript(kind, [list[0], ...list]));
     refuse(kind, transcript(kind, [...list].reverse()));
     // The same lines, as another case's evidence.
-    for (const other of maintenanceOrder.filter(name => name !== kind)) refuse(kind, transcript(kind, lines[other]));
+    for (const other of maintenanceOrder.filter((name) => name !== kind))
+      refuse(kind, transcript(kind, lines[other]));
     list.forEach((line, index) => {
       // A change that does not apply to this line leaves it valid, so it is skipped.
-      const bad = text => {
-        if (text !== line) refuse(kind, transcript(kind, list.map((item, at) => (at === index ? text : item))));
+      const bad = (text) => {
+        if (text !== line)
+          refuse(
+            kind,
+            transcript(
+              kind,
+              list.map((item, at) => (at === index ? text : item)),
+            ),
+          );
       };
       bad(line + ' extra=1');
       bad('prefix ' + line);
@@ -203,14 +342,22 @@ test('Apple maintenance needs the case\'s exact evidence lines in order', () => 
       bad(line.replace(/\d{10,}/, '-1'));
       bad(line.replace(G, G.toUpperCase()));
       bad(line.replace(G, 'not-a-uuid'));
-      bad(line.replace(/helper_pid=\d+/, 'helper_pid=0').replace(/helper_pid=0/, 'helper_pid=4294967296'));
-      bad(line.replace('APPLE_MAINTENANCE', 'APPLE_MAINTENANCE_X').replace('APPLE_RENEWAL', 'APPLE_RENEWAL_X'));
+      bad(
+        line
+          .replace(/helper_pid=\d+/, 'helper_pid=0')
+          .replace(/helper_pid=0/, 'helper_pid=4294967296'),
+      );
+      bad(
+        line
+          .replace('APPLE_MAINTENANCE', 'APPLE_MAINTENANCE_X')
+          .replace('APPLE_RENEWAL', 'APPLE_RENEWAL_X'),
+      );
     });
   }
 });
 
 test('Apple maintenance checks the unacknowledged case against the renewal and the prepared deadline', () => {
-  const ok = o => grade('pre_ack', transcript('pre_ack', preAck(o)));
+  const ok = (o) => grade('pre_ack', transcript('pre_ack', preAck(o)));
   ok({ proof: 1013 });
   ok({ prepared: 1016.001 });
   // The renewal's own relations still hold.
@@ -220,14 +367,18 @@ test('Apple maintenance checks the unacknowledged case against the renewal and t
   refuse('pre_ack', transcript('pre_ack', preAck({ stopped: 1016.001 })));
   // An offer that never activates leaves the armed deadline at the renewed one.
   refuse('pre_ack', transcript('pre_ack', preAck({ armed: 1014 })), /moved the armed deadline/);
-  refuse('pre_ack', transcript('pre_ack', preAck({ armed: 1100, prepared: 1200 })), /moved the armed deadline/);
+  refuse(
+    'pre_ack',
+    transcript('pre_ack', preAck({ armed: 1100, prepared: 1200 })),
+    /moved the armed deadline/,
+  );
   // The prepared deadline is past the renewed completion bound, never at it.
   refuse('pre_ack', transcript('pre_ack', preAck({ prepared: 1016 })), /does not pass/);
   refuse('pre_ack', transcript('pre_ack', preAck({ prepared: 1013 })), /does not pass/);
 });
 
 test('Apple maintenance checks the installed extension across both of its lines and the halt', () => {
-  const ok = o => grade('extension', transcript('extension', extension(o)));
+  const ok = (o) => grade('extension', transcript('extension', extension(o)));
   ok({ proof: 1100 });
   ok({ proof: 1103, stopped: 1103 });
   ok({ running: 1099.999, hrun: 1099.999 });
@@ -235,7 +386,10 @@ test('Apple maintenance checks the installed extension across both of its lines 
   // The installed line and the extension line are one deadline pair.
   no({ idue: 1101 }, /disagree/);
   // The extension passes the ordinary completion bound, with its own bound after its due.
-  no({ ed: 1016, hdue: 1016, later: 1016, idue: 1016, running: 1015, hrun: 1015, echo: 1014 }, /does not pass the ordinary completion bound/);
+  no(
+    { ed: 1016, hdue: 1016, later: 1016, idue: 1016, running: 1015, hrun: 1015, echo: 1014 },
+    /does not pass the ordinary completion bound/,
+  );
   no({ eb: 1099 }, /ordinary completion bound/);
   no({ ob: 1012 }, /ordinary completion bound/);
   // The live window is the ordinary lease, then the extension's due.
@@ -259,7 +413,7 @@ test('Apple maintenance checks the installed extension across both of its lines 
 });
 
 test('Apple maintenance checks both windows and the halt of the restart', () => {
-  const ok = o => grade('restart', transcript('restart', restart(o)));
+  const ok = (o) => grade('restart', transcript('restart', restart(o)));
   ok({ proof: 1190 });
   ok({ run2: 1189.999, hrun: 1189.999 });
   const no = (o, pattern) => refuse('restart', transcript('restart', restart(o)), pattern);
@@ -286,14 +440,27 @@ test('Apple maintenance checks both windows and the halt of the restart', () => 
 test('Apple maintenance ties every line to one generation and one helper', () => {
   const other = '1b6f0a52-4f1d-4a7c-9a3e-0f5e6d7c8b9a';
   for (const [kind, build, changes] of [
-    ['extension', extension, [{ g: other, hg: G }, { hg: other }, { hpid: 4243 }, { pid: 4243, hpid: 4242 }]],
+    [
+      'extension',
+      extension,
+      [{ g: other, hg: G }, { hg: other }, { hpid: 4243 }, { pid: 4243, hpid: 4242 }],
+    ],
     ['restart', restart, [{ g2: other }, { g3: other }, { pid2: 4243 }, { pid3: 4243 }]],
   ]) {
-    for (const change of changes) refuse(kind, transcript(kind, build(change)), /more than one (?:generation|helper)/);
+    for (const change of changes)
+      refuse(kind, transcript(kind, build(change)), /more than one (?:generation|helper)/);
   }
   // The installed line is another run's.
-  refuse('extension', transcript('extension', extension({ g: other, hg: other }).map((line, index) => (index === 0 ? line.replace(other, G) : line))),
-    /more than one generation/);
+  refuse(
+    'extension',
+    transcript(
+      'extension',
+      extension({ g: other, hg: other }).map((line, index) =>
+        index === 0 ? line.replace(other, G) : line,
+      ),
+    ),
+    /more than one generation/,
+  );
 });
 
 test('Apple maintenance command checks a name, a list and a log without running anything', () => {
@@ -307,7 +474,10 @@ test('Apple maintenance command checks a name, a list and a log without running 
   assert.equal(run('entry', 'pre_ack').status, 1);
   assert.equal(run('entry', 'pre_ack', '/nonexistent/apple-maintenance-list').status, 1);
   assert.equal(run('grade', 'pre_ack', path('pre_ack')).status, 1);
-  assert.equal(run('grade', 'pre_ack', path('pre_ack'), '/nonexistent/apple-maintenance-log').status, 1);
+  assert.equal(
+    run('grade', 'pre_ack', path('pre_ack'), '/nonexistent/apple-maintenance-log').status,
+    1,
+  );
   assert.equal(run('grade', 'pre_ack', path('pre_ack'), '/nonexistent/log', 'x').status, 1);
 });
 
@@ -319,11 +489,24 @@ test('tools/lab/apple opts in to maintenance as a separate mode over the same th
   assert.ok(text.includes('maintenance) modes=("${maintenance_cases[@]/#/maintenance-}") ;;'));
   // It does not join all, and the renewal and macOS modes keep their own entries.
   assert.ok(text.includes('all) modes=(exchange half-close late-close control) ;;'));
-  assert.ok(text.includes('exchange|half-close|late-close|control|renewal|macos) modes=("${4:-exchange}") ;;'));
+  assert.ok(
+    text.includes(
+      'exchange|half-close|late-close|control|renewal|macos) modes=("${4:-exchange}") ;;',
+    ),
+  );
   assert.ok(text.includes('tools/lab/apple WORKTREE REF EVIDENCE_DIRECTORY maintenance'));
   // One build for every case: a single test binary, then one run per case from the same prepared files.
-  assert.equal(text.split('cargo test --locked -p canaverald --features native-host-fixture --bin canaverald --no-run').length, 2);
-  assert.ok(text.includes('if [[ ${modes[0]} == renewal || ${modes[0]} == maintenance-* ]]; then daemon_case=true; fi'));
+  assert.equal(
+    text.split(
+      'cargo test --locked -p canaverald --features native-host-fixture --bin canaverald --no-run',
+    ).length,
+    2,
+  );
+  assert.ok(
+    text.includes(
+      'if [[ ${modes[0]} == renewal || ${modes[0]} == maintenance-* ]]; then daemon_case=true; fi',
+    ),
+  );
   // Every case gets the renewal case's checks.
   assert.equal(text.split('run_daemon_case || case_result=$?').length, 2);
   assert.ok(text.includes('node "$script_dir/apple-maintenance.mjs" name "$name"'));
@@ -332,7 +515,10 @@ test('tools/lab/apple opts in to maintenance as a separate mode over the same th
   assert.ok(text.includes('alarm shift; exec @ARGV or die "exec failed"\' "$renewal_timeout"'));
   assert.ok(text.indexOf('keep_work=true') < text.indexOf('CNV_APPLE_DRIVER_RENEWAL=1'));
   assert.ok(text.includes('state=$(mktemp -d /tmp/cvl-apple.XXXXXXXX)'));
-  assert.ok(text.indexOf('case_evidence="$evidence/$mode"') < text.indexOf('state=$(mktemp -d /tmp/cvl-apple.XXXXXXXX)'));
+  assert.ok(
+    text.indexOf('case_evidence="$evidence/$mode"') <
+      text.indexOf('state=$(mktemp -d /tmp/cvl-apple.XXXXXXXX)'),
+  );
   // No shortcut skips a check for a daemon case.
   assert.ok(text.includes('if $daemon_case; then\n    renewal_quiet || fail'));
   assert.ok(text.includes('if $daemon_case; then\n    keep_work=true'));
@@ -341,38 +527,68 @@ test('tools/lab/apple opts in to maintenance as a separate mode over the same th
   assert.ok(!text.includes('modes=(exchange half-close late-close control maintenance'));
 });
 
-test('tools/lab/apple picks each case\'s entry and grader from its mode', () => {
+test("tools/lab/apple picks each case's entry and grader from its mode", () => {
   const text = script();
-  const functions = ['daemon_entry', 'daemon_grade'].map(name => text.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'm'))?.[0]);
+  const functions = ['daemon_entry', 'daemon_grade'].map(
+    (name) => text.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'm'))?.[0],
+  );
   assert.ok(functions.every(Boolean));
-  const call = (mode, name, ...args) => spawnSync('bash', ['-euc', `
+  const call = (mode, name, ...args) =>
+    spawnSync(
+      'bash',
+      [
+        '-euc',
+        `
     node() { printf '%s\\n' "$*"; }
     script_dir=/s
     mode=$1
     shift
     ${functions.join('\n')}
     "$@"
-  `, 'bash', mode, name, ...args], { encoding: 'utf8' });
+  `,
+        'bash',
+        mode,
+        name,
+        ...args,
+      ],
+      { encoding: 'utf8' },
+    );
   assert.equal(call('renewal', 'daemon_entry', 'LIST').stdout, '/s/apple-renewal.mjs entry LIST\n');
-  assert.equal(call('renewal', 'daemon_grade', 'TEST', 'LOG').stdout, '/s/apple-renewal.mjs grade TEST LOG\n');
+  assert.equal(
+    call('renewal', 'daemon_grade', 'TEST', 'LOG').stdout,
+    '/s/apple-renewal.mjs grade TEST LOG\n',
+  );
   for (const kind of maintenanceOrder) {
-    assert.equal(call(`maintenance-${kind}`, 'daemon_entry', 'LIST').stdout, `/s/apple-maintenance.mjs entry ${kind} LIST\n`);
-    assert.equal(call(`maintenance-${kind}`, 'daemon_grade', 'TEST', 'LOG').stdout, `/s/apple-maintenance.mjs grade ${kind} TEST LOG\n`);
+    assert.equal(
+      call(`maintenance-${kind}`, 'daemon_entry', 'LIST').stdout,
+      `/s/apple-maintenance.mjs entry ${kind} LIST\n`,
+    );
+    assert.equal(
+      call(`maintenance-${kind}`, 'daemon_grade', 'TEST', 'LOG').stdout,
+      `/s/apple-maintenance.mjs grade ${kind} TEST LOG\n`,
+    );
   }
 });
 
 test('tools/lab/apple maintenance takes no extra arguments and still needs development signing first', () => {
   const apple = fileURLToPath(new URL('./apple', import.meta.url));
   const env = { ...process.env, CNV_APPLE_SIGN_IDENTITY: '' };
-  const missing = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'maintenance'], { env, encoding: 'utf8' });
+  const missing = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'maintenance'], {
+    env,
+    encoding: 'utf8',
+  });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /CNV_APPLE_SIGN_IDENTITY is required/);
   const adhoc = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'maintenance'], {
-    env: { ...env, CNV_APPLE_SIGN_IDENTITY: '-' }, encoding: 'utf8',
+    env: { ...env, CNV_APPLE_SIGN_IDENTITY: '-' },
+    encoding: 'utf8',
   });
   assert.equal(adhoc.status, 1);
   assert.match(adhoc.stderr, /development signing identity is required/);
-  const extra = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'maintenance', 'x'], { env, encoding: 'utf8' });
+  const extra = spawnSync(apple, ['/missing', 'HEAD', '/missing', 'maintenance', 'x'], {
+    env,
+    encoding: 'utf8',
+  });
   assert.equal(extra.status, 2);
   assert.match(extra.stderr, /Usage:/);
   assert.match(extra.stderr, /EVIDENCE_DIRECTORY maintenance/);

@@ -98,12 +98,16 @@ async fn readers_share_an_organisation_watch_and_read_from_the_api(cx: &mut Test
     let (window, _) = watching(cx, &fixture, &stream).await;
     let watches = sent(&fixture, "watchResources");
     assert_eq!(watches.len(), 1);
-    assert!(watches[0]
-        .query
-        .contains(&("scope".into(), "organisation".into())));
-    assert!(watches[0]
-        .query
-        .contains(&("organisationId".into(), LAB.into())));
+    assert!(
+        watches[0]
+            .query
+            .contains(&("scope".into(), "organisation".into()))
+    );
+    assert!(
+        watches[0]
+            .query
+            .contains(&("organisationId".into(), LAB.into()))
+    );
     assert!(
         sent(&fixture, "listServices").len() >= 2,
         "relist reaches the list too"
@@ -332,9 +336,10 @@ async fn a_report_recovers_a_slow_read_after_a_server_failure(cx: &mut TestAppCo
     let service = screen(cx, &shell);
     cx.update(|cx| {
         let read = service.read(cx).service().read(cx);
-        assert!(read
-            .last_read()
-            .is_some_and(|answer| answer.failed.is_none()));
+        assert!(
+            read.last_read()
+                .is_some_and(|answer| answer.failed.is_none())
+        );
     });
 }
 

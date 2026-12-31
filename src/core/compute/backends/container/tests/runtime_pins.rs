@@ -5,8 +5,8 @@
 #[path = "../examples/verify-runtime-inputs/inputs.rs"]
 mod inputs;
 
-use flate2::{write::GzEncoder, Compression};
-use serde_json::{json, Value};
+use flate2::{Compression, write::GzEncoder};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{ffi::OsString, fs, os::unix::fs::symlink};
 

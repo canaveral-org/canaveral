@@ -1,7 +1,7 @@
 use crate::{
-    fixtures::{DirectoryOrigin, MemoryOrigin},
     Cache, Cancellation, Classification, Digest, Error, Exposure, Floors, ImageId, Limits,
     MediaKind, OperationId, Origin, OriginStream, Revision,
+    fixtures::{DirectoryOrigin, MemoryOrigin},
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -11,8 +11,9 @@ use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
+    Arc, RwLock,
     atomic::{AtomicUsize, Ordering},
-    mpsc, Arc, RwLock,
+    mpsc,
 };
 use std::time::Duration;
 use tempfile::TempDir;
@@ -593,10 +594,12 @@ async fn journal_rollback_is_refused_and_missing_and_unowned_are_classified() {
         Err(Error::Pinned)
     );
     assert!(!path.join(id.name()).exists());
-    assert!(recovery
-        .observations
-        .iter()
-        .any(|entry| entry.state == Classification::Unowned && entry.name == "foreign"));
+    assert!(
+        recovery
+            .observations
+            .iter()
+            .any(|entry| entry.state == Classification::Unowned && entry.name == "foreign")
+    );
     let saved = path.join("saved-checkpoint");
     fs::rename(&journal, &saved).unwrap();
     fs::write(&journal, b"foreign checkpoint").unwrap();
@@ -986,21 +989,25 @@ async fn recovery_reconciles_every_checkpoint_and_effect_boundary() {
             case.point,
             "fetch-stage" | "fetch-verified" | "fetch-flushed" | "journal-staged"
         ) {
-            assert!(recovery
-                .observations
-                .iter()
-                .any(|observation| observation.state == Classification::Staging));
+            assert!(
+                recovery
+                    .observations
+                    .iter()
+                    .any(|observation| observation.state == Classification::Staging)
+            );
         }
         assert_eq!(
             classification(&cache, id),
             case.present.then_some(Classification::Unverified)
         );
-        assert!(!cache
-            .inspect()
-            .unwrap()
-            .observations
-            .iter()
-            .any(|entry| entry.state == Classification::Staging));
+        assert!(
+            !cache
+                .inspect()
+                .unwrap()
+                .observations
+                .iter()
+                .any(|entry| entry.state == Classification::Staging)
+        );
         if case.action == "collect" && !case.present {
             assert_eq!(cache.collect(id, op(4), &floors(1, &[id])), Ok(()));
         }
@@ -1055,12 +1062,14 @@ async fn publishing_never_overwrites_a_foreign_destination() {
     assert_eq!(work.await.unwrap(), Err(Error::Unowned));
     assert_eq!(fs::read(destination).unwrap(), b"foreign");
     assert_eq!(classification(&cache, id), Some(Classification::Unowned));
-    assert!(cache
-        .inspect()
-        .unwrap()
-        .observations
-        .iter()
-        .all(|entry| entry.state != Classification::Staging));
+    assert!(
+        cache
+            .inspect()
+            .unwrap()
+            .observations
+            .iter()
+            .all(|entry| entry.state != Classification::Staging)
+    );
 }
 
 #[test]
@@ -1661,10 +1670,12 @@ async fn recovery_reclaims_abandoned_space_before_writing_and_can_spend_its_rese
             if point != "checkpoint-before-stage" {
                 return Ok(());
             }
-            assert!(!fs::read_dir(&root)
-                .unwrap()
-                .map(Result::unwrap)
-                .any(|entry| crate::disk::Disk::stage_nonce(&entry.file_name()).is_some()));
+            assert!(
+                !fs::read_dir(&root)
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .any(|entry| crate::disk::Disk::stage_nonce(&entry.file_name()).is_some())
+            );
             assert_eq!(root.join(".images.reserve").exists(), first_attempt);
             if std::mem::take(&mut first_attempt) {
                 Err(Error::DiskFull)
@@ -1674,10 +1685,12 @@ async fn recovery_reclaims_abandoned_space_before_writing_and_can_spend_its_rese
         },
         || Cache::open(&path, Limits::default()).unwrap(),
     );
-    assert!(recovery
-        .observations
-        .iter()
-        .any(|entry| entry.state == Classification::Staging));
+    assert!(
+        recovery
+            .observations
+            .iter()
+            .any(|entry| entry.state == Classification::Staging)
+    );
     assert!(path.join(".images.reserve").exists());
 }
 
@@ -2127,7 +2140,7 @@ async fn recovery_hashes_a_ready_stage_again_before_publishing_it() {
 
 #[test]
 fn checkpoint_limit_is_inclusive_and_staging_nonce_is_bound_to_its_name() {
-    use crate::disk::{stage_name, Disk, CHECKPOINT_BYTES};
+    use crate::disk::{CHECKPOINT_BYTES, Disk, stage_name};
     let (_temp, path) = fixture();
     drop(Cache::create(&path, Limits::default()).unwrap());
     let (disk, mark) = Disk::acquire(&path, false).unwrap();

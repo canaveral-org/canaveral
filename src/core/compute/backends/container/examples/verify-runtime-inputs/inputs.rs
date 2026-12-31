@@ -1,5 +1,5 @@
 use flate2::bufread::GzDecoder;
-use rustix::fs::{open, Mode, OFlags};
+use rustix::fs::{Mode, OFlags, open};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{

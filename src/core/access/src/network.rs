@@ -1,20 +1,20 @@
-use super::{contract_error, CapabilityResult, CAPABILITY_SESSION_IDLE};
+use super::{CAPABILITY_SESSION_IDLE, CapabilityResult, contract_error};
 use canaveral_agent_protocol::{
-    self as wire, DriverEvent, Fault, Message, NodeDriver, Side, StreamBinding, StreamEvent,
-    CONTROL_EVENT_CREDIT,
+    self as wire, CONTROL_EVENT_CREDIT, DriverEvent, Fault, Message, NodeDriver, Side,
+    StreamBinding, StreamEvent,
 };
 use canaveral_capability::{
-    Bytes, Error, NetworkForward, NetworkTunnel, Operation, Reply, Request, CHUNK_BYTES,
+    Bytes, CHUNK_BYTES, Error, NetworkForward, NetworkTunnel, Operation, Reply, Request,
 };
 use canaveral_domain_foundation::ErrorCode;
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
-use std::future::{pending, Future};
+use std::future::{Future, pending};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{mpsc, Notify};
-use tokio::time::{interval, sleep_until, Instant, Interval, MissedTickBehavior};
+use tokio::sync::{Notify, mpsc};
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval, sleep_until};
 use uuid::Uuid;
 
 const STREAM_WINDOW: u32 = CHUNK_BYTES as u32;
@@ -547,7 +547,7 @@ impl Lane {
                     return Ok(Message::StreamAbort {
                         id,
                         error: Error::DeadlineExceeded,
-                    })
+                    });
                 }
                 Some(DriverEvent::Refused(fault)) => return Err(fault),
                 _ => return Err(Fault::Unexpected),

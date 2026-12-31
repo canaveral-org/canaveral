@@ -1,6 +1,6 @@
 use crate::{ClockOrigin, Deadline, Instant, Request};
 use canaveral_vm::{Observation, VmState};
-use serde::{de, Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use uuid::Uuid;
 
 /// A driver operation whose effect on the run is not yet known.

@@ -1,11 +1,11 @@
 use super::*;
 use crate::{
+    OpenOptions,
     raft::Member,
     replication::{
         MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock, TrustCheckpointArchive,
     },
     tests::{bootstrap, edit, read_installation, recovery_key},
-    OpenOptions,
 };
 use canaveral_domain::persistence::{Reader as _, Record, RecordKey};
 use canaveral_domain::{Applied, Outcome, PublicControlCa, Resource, Store as _};

@@ -17,7 +17,7 @@ use canaveral_console::{
         errors,
         route::Route,
         text::{
-            secrets as secret_words, services::standing, volume_use as volume_words, TRY_AGAIN,
+            TRY_AGAIN, secrets as secret_words, services::standing, volume_use as volume_words,
         },
     },
     service_panel::{
@@ -30,14 +30,14 @@ use canaveral_sdk::{
     types::{Id, ServiceResource},
 };
 use common::{
-    click, click_within, dialog_open, open, operations, press, settle, spoken, window_options,
-    Fixture, LAB, PROJECT, SERVICE,
+    Fixture, LAB, PROJECT, SERVICE, click, click_within, dialog_open, open, operations, press,
+    settle, spoken, window_options,
 };
 use gpui_kit::{
-    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId,
-    InputEvent as _, TestAppContext, VisualTestContext,
+    AnyWindowHandle, AppContext as _, ElementId, InputEvent as _, TestAppContext,
+    VisualTestContext, px, size, test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn id(text: &str) -> Id {
     text.parse().unwrap()
@@ -404,9 +404,11 @@ async fn a_service_with_several_copies_cannot_have_a_volume(cx: &mut TestAppCont
     let tree = said(cx, window);
     expect(&tree, &[words::VOLUMES, volume_words::ONE_COPY]);
     assert!(!tree.contains(volume_words::NEW), "{tree}");
-    assert!(!operations(&fixture)
-        .iter()
-        .any(|sent| sent == "listVolumes"));
+    assert!(
+        !operations(&fixture)
+            .iter()
+            .any(|sent| sent == "listVolumes")
+    );
 }
 
 #[gpui_kit::test]
@@ -455,9 +457,11 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
     ] {
         click(cx, window, tab);
         expect(&said(cx, window), &[text]);
-        assert!(common::said_aloud(cx, window)
-            .iter()
-            .any(|said| said == text));
+        assert!(
+            common::said_aloud(cx, window)
+                .iter()
+                .any(|said| said == text)
+        );
     }
     settings(cx, window, 4);
     expect(&said(cx, window), &["/var/lib/uploads"]);

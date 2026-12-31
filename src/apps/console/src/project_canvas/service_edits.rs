@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use canaveral_sdk::types::Id;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{progress::Confirmation, service_links::LinkSetting};
 
@@ -383,9 +383,12 @@ impl Field {
         match parts.as_slice() {
             ["stopped" | "internetAccess"] => values.into_iter().all(Value::is_boolean),
             ["replicas"] => values.into_iter().all(Value::is_u64),
-            ["containers", _, "resources", "cpuMillicores" | "memoryBytes" | "diskBytes" | "gpuMemoryBytes"] => {
-                values.into_iter().all(Value::is_u64)
-            }
+            [
+                "containers",
+                _,
+                "resources",
+                "cpuMillicores" | "memoryBytes" | "diskBytes" | "gpuMemoryBytes",
+            ] => values.into_iter().all(Value::is_u64),
             _ => false,
         }
     }

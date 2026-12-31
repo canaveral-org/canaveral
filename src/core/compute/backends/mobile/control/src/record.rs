@@ -2,10 +2,10 @@
 
 use super::*;
 use canaveral_capability::{
-    ByteRange, Bytes, Manifest, Recording, RecordingId, RecordingRead, RecordingReady, CHUNK_BYTES,
+    ByteRange, Bytes, CHUNK_BYTES, Manifest, Recording, RecordingId, RecordingRead, RecordingReady,
 };
 use std::time::Duration;
-use tokio::sync::{oneshot, Semaphore};
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinHandle;
 
 /// A recording that nobody stops ends after this. It takes about 300 MB.

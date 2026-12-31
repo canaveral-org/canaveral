@@ -1,8 +1,8 @@
 use rustix::{
     net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
-    time::{clock_gettime_dynamic, DynamicClockId},
+    time::{DynamicClockId, clock_gettime_dynamic},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,

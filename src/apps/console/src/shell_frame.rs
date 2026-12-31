@@ -2,7 +2,7 @@
 
 use gpui_kit::{AnyElement, App, Bounds, Context, FocusHandle, IntoElement, Pixels, Window};
 
-use super::{bars, kit, LiveState, ProjectChoice, Route, Shell, State};
+use super::{LiveState, ProjectChoice, Route, Shell, State, bars, kit};
 use crate::{
     kit::menu::{FrameEntry, FrameMenu},
     model::text::{self, frame},

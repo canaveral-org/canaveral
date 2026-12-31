@@ -1,6 +1,6 @@
 use super::*;
-use canaveral_domain::persistence::{installation_epoch, Transaction};
-use canaveral_domain::{StoreError, INITIAL_EPOCH};
+use canaveral_domain::persistence::{Transaction, installation_epoch};
+use canaveral_domain::{INITIAL_EPOCH, StoreError};
 
 pub(super) fn set_fixture_epoch(path: &Path, marker: u64, committed: Option<u64>) {
     let mut db = Connection::open(path).unwrap();
@@ -202,10 +202,12 @@ async fn snapshot_epoch_matches_record_identity_and_local_marker() {
         "snapshot belongs to another installation or epoch",
     );
     assert_eq!(initial_receiver.health().await.unwrap().last_applied, None);
-    assert!(snapshot::current(&initial_receiver.database)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        snapshot::current(&initial_receiver.database)
+            .await
+            .unwrap()
+            .is_none()
+    );
     initial_receiver.shutdown().await.unwrap();
 
     let mut current = snapshot::build(&receiver).await.unwrap();
@@ -349,10 +351,12 @@ async fn committed_forwarded_entry_requires_the_installation_epoch() {
         log_id: LogId::new(leader, index + 4),
         payload: Payload::Blank,
     };
-    assert!(backend
-        .apply(stream::iter([Ok((entry, None))]))
-        .await
-        .is_err());
+    assert!(
+        backend
+            .apply(stream::iter([Ok((entry, None))]))
+            .await
+            .is_err()
+    );
     assert_eq!(db.run(read).await.unwrap(), (index + 3, edit_name(1)));
     db.close().await.unwrap();
 }

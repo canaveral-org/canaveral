@@ -5,12 +5,11 @@ use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
 
 use canaveral_console::api::Connection;
 use canaveral_sdk::{
-    generate_credential,
+    ApiOrigin, CredentialKind, generate_credential,
     stored::{Profile, ProfileName, ProfileStore, SessionStore},
     testing::{FakeApi, FakeResponse, FakeStream},
-    ApiOrigin, CredentialKind,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
 /// The contract of an installation with these operations.
@@ -2034,8 +2033,7 @@ pub fn ended_use() -> Value {
 }
 
 /// What the installation says of a copy that ended.
-pub const ENDED: &str =
-    "This copy has not been measured lately, so it probably does not run. These are its last numbers.";
+pub const ENDED: &str = "This copy has not been measured lately, so it probably does not run. These are its last numbers.";
 
 /// A copy that started a minute ago, and one on a machine that does not
 /// measure.
@@ -2048,8 +2046,7 @@ pub fn first_use() -> Value {
 }
 
 /// What the installation says of a machine that does not measure.
-pub const NOT_MEASURED: &str =
-    "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";
+pub const NOT_MEASURED: &str = "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";
 
 /// The apps of [`shown_apps`] that have no public address or do not work.
 pub const BOARD: &str = "2c000000-0000-4000-8000-000000000011";

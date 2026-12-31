@@ -1305,7 +1305,7 @@ pub(super) fn prepare(
     let object = match command.mutation {
         GrantVolumeAttachments { work } => return grant_attachments(reader, identity, work),
         RefreshPermanentVolumes { object, replica } => {
-            return permanent::refresh_volumes(reader, identity, object, replica)
+            return permanent::refresh_volumes(reader, identity, object, replica);
         }
         CreateVolume { object, .. }
         | GrowVolume { object, .. }
@@ -1377,10 +1377,10 @@ pub(super) fn prepare(
             return Ok(plan);
         }
         ReportVolumeMove { id, report, .. } => {
-            return moving::report(reader, identity, command.at, object, id, report)
+            return moving::report(reader, identity, command.at, object, id, report);
         }
         AdvanceVolumeMove { id, give_up, .. } => {
-            return moving::advance(reader, command.at, object, id, give_up, rules)
+            return moving::advance(reader, command.at, object, id, give_up, rules);
         }
         BeginVolumeOperation { .. } | ReportVolume { .. } => {
             if let Some(plan) = moving::engine_step(reader, identity, command)? {

@@ -20,15 +20,16 @@ medium=$releases/1/canaveral-install_1.raw
 
 os() { env -i "PATH=$PATH" "HOME=$dir/home" "$CANAVERAL_OS_CLI" --output json os "$@"; }
 says_no() { # says_no "description" "reason" ARGUMENT...
-  no=$1; why=$2; shift 2
-  if os "$@" > "$dir/answer" 2>&1; then die "$no was accepted"; fi
+  no=$1
+  why=$2; shift 2
+  if os "$@" >"$dir/answer" 2>&1; then die "$no was accepted"; fi
   expect "$no is refused" "$(cat "$dir/answer")" "$why"
 }
 # Waits for a machine that started from a medium of this operator.
 machines() {
   node_wait "$node" "canaveral-setup: waiting for the operator" "$1" "$boot_limit" || die "the medium did not start"
   for _ in $(seq 30); do
-    os machines > "$dir/machines.json" && [ "$(jq '.items | length' "$dir/machines.json")" = 1 ] && return 0
+    os machines >"$dir/machines.json" && [ "$(jq '.items | length' "$dir/machines.json")" = 1 ] && return 0
     sleep 2
   done
   die "canaveral finds no machine: $(cat "$dir/machines.json")"
@@ -38,7 +39,7 @@ reachable() {
   file=$(jq -r '.directAccessFile // empty' "$dir/installed.json")
   [ -n "$file" ] || die "the operator has no key for the machine"
   expect "only the operator can read it" "$(stat -c %a "$file") $(jq -r '[.version, .name] | join(" ")' "$file")" '^600 1 node-1$'
-  jq -c '{machineId: .id, machineKey: .machine}' "$file" > "$dir/said"
+  jq -c '{machineId: .id, machineKey: .machine}' "$file" >"$dir/said"
   identified "$(jq -r .operator "$file" | node -e '
     const crypto = require("node:crypto");
     const der = Buffer.from("302e020100300506032b657004220420" + require("node:fs").readFileSync(0, "utf8").trim(), "hex");
@@ -59,7 +60,8 @@ os medium --image "$medium" --file "$dir/stick.raw" | tee "$dir/medium.json"
 says_no "a file that exists" 'cannot create' medium --image "$medium" --file "$dir/stick.raw"
 machine_disks
 printf 'somebody else' | dd of="$dir/other.raw" conv=notrunc status=none
-target=$(digest "$dir/target.raw"); other=$(digest "$dir/other.raw")
+target=$(digest "$dir/target.raw")
+other=$(digest "$dir/other.raw")
 
 step "2. find the machine"
 machine_start
@@ -73,16 +75,22 @@ echo "ok: both disks are unchanged"
 
 step "3. install, and join a cluster"
 cluster_start || die "the test cluster does not start"
-cluster_cli join-token create --name node-1 > "$dir/code.json" || die "no join code"
-(umask 077; jq -r .joinString "$dir/code.json" > "$dir/code")
+cluster_cli join-token create --name node-1 >"$dir/code.json" || die "no join code"
+(
+  umask 077
+  jq -r .joinString "$dir/code.json" >"$dir/code"
+)
 [ -z "$(cluster_node node-1)" ] || die "the cluster knows the machine before it joined"
 off=$(log_size "$node")
-os install "$(approval TARGET)" --name node-1 --join-code-file "$dir/code" > "$dir/installed.json" || die "the installation failed"
+os install "$(approval TARGET)" --name node-1 --join-code-file "$dir/code" >"$dir/installed.json" || die "the installation failed"
 cat "$dir/installed.json"
 [ "$(jq -r .encrypted "$dir/installed.json") $(stat -c %a "$(jq -r .recoveryKeyFile "$dir/installed.json")")" = 'true 600' ] ||
   die "the operator has no recovery key"
 booted 1 "$off"
-for _ in $(seq 60); do [ "$(cluster_node node-1)" != active ] || break; sleep 1; done
+for _ in $(seq 60); do
+  [ "$(cluster_node node-1)" != active ] || break
+  sleep 1
+done
 out=$(run "for _ in \$(seq 60); do systemctl -q is-active canaveral-core.service && break; sleep 1; done; systemctl is-active canaveral-core.service; journalctl -b -o cat --no-pager -u canaveral-join.service -u canaveral-core.service | tail -n 40" 90) || true
 printf '%s\n' "$out"
 expect "the machine joined the cluster" "$(cluster_node node-1)" '^active$'
@@ -124,7 +132,7 @@ booted 1 "$off"
 run "mkdir -p /run/tools /run/busy /run/home; for d in /sys/block/vd*; do [ \"\$(cat \$d/serial)\" != TOOLS ] || mount /dev/\${d##*/} /run/tools; done; mount -L HOLIDAY /run/busy; ls /run/tools" ||
   die "the machine cannot use its disks"
 there() { run "HOME=/run/home LD_LIBRARY_PATH=/run/tools/lib /run/tools/canaveral --output json os $* 2>&1" 300; }
-there disks > "$dir/disks.json" || die "it cannot list its disks: $(cat "$dir/disks.json")"
+there disks >"$dir/disks.json" || die "it cannot list its disks: $(cat "$dir/disks.json")"
 jq -c '.items[]' "$dir/disks.json"
 disk() { jq -r --arg serial "$1" "[.items[] | select(.serial | contains(\$serial))][0] | $2" "$dir/disks.json"; }
 expect "the system disk cannot be chosen" "$(disk TARGET .refused)" 'built into this computer'
@@ -138,13 +146,13 @@ for id in "$(disk TARGET .id)" "$(disk BUSY .id)" "$(disk TWIN .id)"; do
 done
 if out=$(write "$(disk NEW .id)"); then die "it wrote without --erase"; fi
 expect "it asks before it erases" "$out" 'Add --erase'
-write "$(disk NEW .id) --erase" > "$dir/medium.txt" || die "no medium: $(cat "$dir/medium.txt")"
+write "$(disk NEW .id) --erase" >"$dir/medium.txt" || die "no medium: $(cat "$dir/medium.txt")"
 cat "$dir/medium.txt"
 # The command also says what it is doing.
-grep '^{' "$dir/medium.txt" > "$dir/medium.json" || die "the command did not say what it made"
+grep '^{' "$dir/medium.txt" >"$dir/medium.json" || die "the command did not say what it made"
 key=$(jq -r .keyFile "$dir/medium.json")
 # The mark for the end of an answer has to start a line.
-run "cat $key; echo" > "$dir/home/new.json"
+run "cat $key; echo" >"$dir/home/new.json"
 if out=$(write "$(disk NEW .id) --erase"); then die "an old id still works"; fi
 expect "the id was good for one time" "$out" 'no disk has the id'
 run "umount /run/busy /run/tools" || die "a disk stays in use"
@@ -173,7 +181,7 @@ saved=$(jq -r .recoveryKeyFile "$dir/installed.json")
 mv "$saved" "$dir/recovery-key.json"
 says_no "keeping encrypted data without its key" 'no recovery key' install "$(approval TARGET)" --keep-data
 off=$(log_size "$node")
-os install "$(approval TARGET)" --keep-data --recovery-key-file "$dir/recovery-key.json" > "$dir/installed.json" || die "the installation failed"
+os install "$(approval TARGET)" --keep-data --recovery-key-file "$dir/recovery-key.json" >"$dir/installed.json" || die "the installation failed"
 cat "$dir/installed.json"
 booted 1 "$off"
 reachable

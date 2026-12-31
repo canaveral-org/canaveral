@@ -3,12 +3,11 @@
 
 use super::*;
 use crate::client_stream::PER_PRINCIPAL;
-use std::sync::{atomic::AtomicBool, Mutex as StdMutex};
+use std::sync::{Mutex as StdMutex, atomic::AtomicBool};
 use tokio::io::DuplexStream;
 use tokio_tungstenite::{
-    connect_async,
+    MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{self, client::IntoClientRequest},
-    MaybeTlsStream, WebSocketStream,
 };
 
 type Client = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;

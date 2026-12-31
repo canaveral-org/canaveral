@@ -1,5 +1,5 @@
 use super::*;
-use crate::node_enrolment::member::{poll_client, MemberState};
+use crate::node_enrolment::member::{MemberState, poll_client};
 use canaverald::client_stream::{Answer, Offer, OpenFailure, Relay};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

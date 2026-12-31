@@ -1,9 +1,9 @@
 //! Control names the snapshot and the copy. The worker answers for the same
 //! one, and control finds it again before it records that.
-use super::{unavailable, Member, Reply, VolumeAuthority};
+use super::{Member, Reply, VolumeAuthority, unavailable};
 use canaveral_domain::{
-    volume_snapshot_engine_id, Applied, ErrorCode, Mutation, Object, QueryKind, Store, View,
-    VolumeEngineFloor, VolumeSnapshotJob, VolumeSnapshotReport, VolumeSnapshotTask,
+    Applied, ErrorCode, Mutation, Object, QueryKind, Store, View, VolumeEngineFloor,
+    VolumeSnapshotJob, VolumeSnapshotReport, VolumeSnapshotTask, volume_snapshot_engine_id,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

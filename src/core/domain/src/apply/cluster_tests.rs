@@ -263,7 +263,7 @@ fn place_liveness_vm(
     tx: &mut MemoryTransaction,
     vm_id: Uuid,
 ) -> crate::testing::compute::VmExecutionFixture {
-    use crate::testing::compute::{vm_object, VmExecutionPlan};
+    use crate::testing::compute::{VmExecutionPlan, vm_object};
     let (owner, account) = put_person(tx, 77, false);
     let project = ProjectScope {
         organisation_id: id(95),
@@ -2908,11 +2908,13 @@ fn control_ca_follows_activation_and_control_membership() {
                 budgets: None,
             }
         };
-        assert!(applied_result(run(
-            &mut tx,
-            command(operator, 8, Some(active.version), drop)
-        ))
-        .is_ok());
+        assert!(
+            applied_result(run(
+                &mut tx,
+                command(operator, 8, Some(active.version), drop)
+            ))
+            .is_ok()
+        );
         let dropped = fixture_node(&tx, SECOND);
         assert_eq!(dropped.cluster.control_ca, None);
         assert_eq!(
@@ -2928,7 +2930,7 @@ fn control_ca_follows_activation_and_control_membership() {
 
 #[test]
 fn public_ca_requires_a_single_x509_ca_and_matching_fingerprint() {
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
 
     let ca = fixture_ca(1);
     let mut der = STANDARD.decode(ca.certificate()).unwrap();
@@ -3442,10 +3444,11 @@ fn placement_revisions_and_scheduler_receipts_survive_interleaved_commands() {
         run(&mut tx, expired),
         Applied::Rejected(ErrorCode::VersionConflict)
     );
-    assert!(tx
-        .get(&RecordKey::AssignmentNode(workload_id))
-        .unwrap()
-        .is_none());
+    assert!(
+        tx.get(&RecordKey::AssignmentNode(workload_id))
+            .unwrap()
+            .is_none()
+    );
     assert!(matches!(
         run(&mut tx, command(actor, 1, None, hold(1, true))),
         Applied::Resource(_)
@@ -4947,7 +4950,7 @@ mod storage_tests;
 
 #[test]
 fn operator_cannot_commit_a_malformed_or_conflicting_mesh_endpoint() {
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     let (mut tx, operator) = fixture();
     let original = fixture_node(&tx, HOST);
     let common = "192.0.2.90:51820";
@@ -5128,13 +5131,15 @@ fn host_contact_is_incarnation_bound_and_replay_safe() {
     node.cluster.placement.draining = true;
     put_node(&mut tx, node.clone());
     // Draining stops new placements. Existing workloads can still renew.
-    assert!(crate::cluster_records::host_contact::observe(
-        &crate::apply::scope::OwnerView::reader(&tx),
-        HOST,
-        None
-    )
-    .unwrap()
-    .is_ok());
+    assert!(
+        crate::cluster_records::host_contact::observe(
+            &crate::apply::scope::OwnerView::reader(&tx),
+            HOST,
+            None
+        )
+        .unwrap()
+        .is_ok()
+    );
     let mut report = contact(HOST, 20, 2);
     let Mutation::ObserveHost {
         received_at,
@@ -5628,18 +5633,22 @@ fn loss_cutoff_replaces_inert_authority_and_keeps_its_receipt() {
             Some(Applied::Empty.into())
         );
     }
-    assert!(crate::protected_host_loss(&tx, HOST)
+    assert!(
+        crate::protected_host_loss(&tx, HOST)
+            .unwrap()
+            .unwrap()
+            .closes_authority()
+    );
+    assert!(
+        !crate::protected_host_authority_closed(
+            &tx,
+            NodeActor {
+                incarnation: HOST.incarnation + 1,
+                ..HOST
+            }
+        )
         .unwrap()
-        .unwrap()
-        .closes_authority());
-    assert!(!crate::protected_host_authority_closed(
-        &tx,
-        NodeActor {
-            incarnation: HOST.incarnation + 1,
-            ..HOST
-        }
-    )
-    .unwrap());
+    );
 }
 
 #[test]
@@ -5671,9 +5680,11 @@ fn loss_apply_requires_lab_mode_committed_at_bootstrap() {
         apply_loss_fixture(&mut production, renewal, 2),
         Applied::Rejected(ErrorCode::InvalidRequest).into()
     );
-    assert!(crate::protected_host_loss(&production, HOST)
-        .unwrap()
-        .is_none());
+    assert!(
+        crate::protected_host_loss(&production, HOST)
+            .unwrap()
+            .is_none()
+    );
 
     let (mut lab, renewal) =
         loss_application_fixture(true, false, LossTimingProvenance::MeasuredLab);
@@ -6413,9 +6424,11 @@ fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
         )
     );
     let removal = staged(&tx, &remove);
-    assert!(removal
-        .writes
-        .contains(&(RecordKey::AssignmentNode(lease), Record::Pruned)));
+    assert!(
+        removal
+            .writes
+            .contains(&(RecordKey::AssignmentNode(lease), Record::Pruned))
+    );
     for key in [
         RecordKey::AssignmentNode(workload),
         RecordKey::AssignmentRevision(workload),
@@ -6434,9 +6447,11 @@ fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
     )
     .unwrap();
     let removal = staged(&tx, &remove);
-    assert!(removal
-        .writes
-        .contains(&(RecordKey::TunnelPlatform(HOST), Record::Pruned)));
+    assert!(
+        removal
+            .writes
+            .contains(&(RecordKey::TunnelPlatform(HOST), Record::Pruned))
+    );
 }
 
 #[test]

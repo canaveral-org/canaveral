@@ -1,13 +1,12 @@
 //! What the client does with the API's answers, against the API in memory.
 
 use canaveral_sdk::{
-    collect_pages,
-    testing::{FakeApi, FakeResponse, FakeStream},
     ApiOrigin, Body, Call, CanaveralClient, CapabilityCall, CapabilitySession, ClientOptions,
     CredentialKind, Credentials, Error, ErrorCode, ListOptions, UncertainMutationError,
-    UncertainReason, Uuid, WatchEvent, WatchKind, WatchScope,
+    UncertainReason, Uuid, WatchEvent, WatchKind, WatchScope, collect_pages,
+    testing::{FakeApi, FakeResponse, FakeStream},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
@@ -238,10 +237,12 @@ async fn a_cancelled_mutation_can_be_asked_for_again() {
     // Naming the ID it already has keeps what the call showed.
     let id = api.requests()[0].operation_id.unwrap();
     assert!(call.clone().operation_id(id).may_have_committed());
-    assert!(!call
-        .clone()
-        .operation_id(Uuid::new_v4())
-        .may_have_committed());
+    assert!(
+        !call
+            .clone()
+            .operation_id(Uuid::new_v4())
+            .may_have_committed()
+    );
 
     // Only a success settles it now.
     let missing = FakeResponse::problem(404, "not_found");
@@ -627,9 +628,11 @@ async fn a_call_that_stops_waiting_closes_its_connection() {
     let mut connection = session(&api).connect().await.unwrap();
     // The caller drops the call after the request went out.
     let read = connection.call(operation("files.read", None));
-    assert!(tokio::time::timeout(Duration::from_millis(10), read)
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), read)
+            .await
+            .is_err()
+    );
     assert!(server.receive().await.is_some());
     // Its reply arrives late and must not answer the next call.
     server.send(json!({"type": "result", "value": "the first call's"}));

@@ -6,7 +6,7 @@ use canaveral_vm::testing::{Injection, Operation, RecoveryCut};
 use canaveral_vm::{
     Driver, DriverError, ErrorCode, Observation, RunRef, StopOutcome, SupervisorToken, VmState,
 };
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering::Relaxed;
 use support::*;
 
@@ -186,10 +186,12 @@ fn planned_and_unannounced_overdue_wakes_stay_physically_fenced() {
         assert_eq!(vm.physical().state, VmState::Paused);
         supervisor.dispatch(Event::Wake);
         assert_eq!(vm.physical().state, VmState::Stopped);
-        assert!(supervisor
-            .dispatch(Event::Authority(&grant))
-            .outcome
-            .is_some());
+        assert!(
+            supervisor
+                .dispatch(Event::Authority(&grant))
+                .outcome
+                .is_some()
+        );
         assert_eq!(
             supervisor.dispatch(Event::Start).outcome,
             Some(Outcome::StartRefused)
@@ -513,9 +515,11 @@ fn maintenance_preparation_is_durable_and_leaves_the_watchdog_unchanged() {
         leader: TARGET.host,
     };
     let timing = Timing::new(production_limits).unwrap();
-    assert!(timing
-        .deadline(request.sent, MAX_MAINTENANCE_DURATION_NS)
-        .is_none());
+    assert!(
+        timing
+            .deadline(request.sent, MAX_MAINTENANCE_DURATION_NS)
+            .is_none()
+    );
     let offer = maintenance::offer(position, request, MAX_MAINTENANCE_DURATION_NS);
     vm.advance(SECOND);
     let oversized = maintenance::offer(position, request, MAX_MAINTENANCE_DURATION_NS + 1);
@@ -1706,7 +1710,7 @@ fn file_recovery_fences_on_every_load_failure() {
 #[test]
 fn blocked_driver_times_out_while_the_other_instance_stops() {
     use std::{
-        sync::{mpsc, Arc},
+        sync::{Arc, mpsc},
         time::Duration,
     };
 
@@ -2068,7 +2072,7 @@ fn restored_authority_cannot_lower_the_receipt_floor() {
 #[test]
 fn late_start_requires_fresh_inventory_before_a_definitive_stop() {
     use std::{
-        sync::{mpsc, Arc},
+        sync::{Arc, mpsc},
         time::Duration,
     };
 
@@ -2154,7 +2158,7 @@ fn late_start_requires_fresh_inventory_before_a_definitive_stop() {
 #[test]
 fn abandoned_worker_lease_prevents_replacement_until_it_returns() {
     use std::{
-        sync::{mpsc, Arc},
+        sync::{Arc, mpsc},
         time::Duration,
     };
     let vm = TestVm::new();

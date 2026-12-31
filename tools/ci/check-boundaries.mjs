@@ -13,13 +13,21 @@
 // cycle, and only the domain and the persistence component name the raw
 // record layout; see recordAccessViolations.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const posix = path => path.split(sep).join('/');
+const posix = (path) => path.split(sep).join('/');
 
 const daemon = 'canaverald';
 const client = 'canaveral-cli';
@@ -36,45 +44,72 @@ const clientTestDependencies = new Set(['canaveral-domain', 'canaveral-api', 'ca
 // The domain re-exports the owner crates lifted out of it. A client may reach
 // one only behind the domain, never through a declaration of its own.
 const domain = 'canaveral-domain';
-const isOwner = pkg => pkg.metadata?.canaveral?.component === 'owner';
-const isClient = pkg => pkg.metadata?.canaveral?.component === 'client'
-  || /(?:^|[-_])(?:cli|client|mcp|dashboard)(?:$|[-_])/.test(pkg.name);
+const isOwner = (pkg) => pkg.metadata?.canaveral?.component === 'owner';
+const isClient = (pkg) =>
+  pkg.metadata?.canaveral?.component === 'client' ||
+  /(?:^|[-_])(?:cli|client|mcp|dashboard)(?:$|[-_])/.test(pkg.name);
 const httpClients = new Set(['reqwest', 'ureq', 'isahc', 'curl', 'awc', 'tokio-tungstenite']);
-const isHttpClient = dependency => httpClients.has(dependency.name)
-  || (['hyper', 'hyper-util'].includes(dependency.name)
-    && dependency.features.some(feature => feature === 'full' || feature.startsWith('client')));
+const isHttpClient = (dependency) =>
+  httpClients.has(dependency.name) ||
+  (['hyper', 'hyper-util'].includes(dependency.name) &&
+    dependency.features.some((feature) => feature === 'full' || feature.startsWith('client')));
 const staticAssetCrates = new Set([
-  'include_dir', 'rust-embed', 'axum-embed', 'memory-serve',
-  'static-files', 'static_files', 'actix-web-static-files',
+  'include_dir',
+  'rust-embed',
+  'axum-embed',
+  'memory-serve',
+  'static-files',
+  'static_files',
+  'actix-web-static-files',
 ]);
 const localCommands = new Set([
-  'Serve', 'Join', 'ControlRequest', 'Install', 'Uninstall', 'SetupCredential',
-  'MeshWorker', 'MeshLink', 'HostNetwork', 'HostRuntime', 'InstallTunnelConnector', 'HostKeeper', 'HostExecutor', 'HostExecutorClearNamespace', 'HostExecutorTrustControl', 'MicrovmHost', 'Simulators', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
+  'Serve',
+  'Join',
+  'ControlRequest',
+  'Install',
+  'Uninstall',
+  'SetupCredential',
+  'MeshWorker',
+  'MeshLink',
+  'HostNetwork',
+  'HostRuntime',
+  'InstallTunnelConnector',
+  'HostKeeper',
+  'HostExecutor',
+  'HostExecutorClearNamespace',
+  'HostExecutorTrustControl',
+  'MicrovmHost',
+  'Simulators',
+  'Installer',
+  'MeshRotateLocal',
+  'VmPlacement',
+  'Status',
   'Restore',
 ]);
 
 export function coreDependencyViolations(metadata, sources = []) {
   const members = new Set(metadata.workspace_members);
-  const packages = new Map(metadata.packages.map(pkg => [pkg.id, pkg]));
-  const graph = new Map(metadata.resolve.nodes.map(node => [node.id, node.deps]));
+  const packages = new Map(metadata.packages.map((pkg) => [pkg.id, pkg]));
+  const graph = new Map(metadata.resolve.nodes.map((node) => [node.id, node.deps]));
   const violations = new Set();
   for (const name of [daemon, client]) {
-    const pkg = metadata.packages.find(pkg => pkg.name === name && members.has(pkg.id));
+    const pkg = metadata.packages.find((pkg) => pkg.name === name && members.has(pkg.id));
     if (!pkg) throw new Error(`Missing core package ${name}`);
     const seen = new Set();
-    const devOnly = dependency => dependency.dep_kinds.every(({ kind }) => kind === 'dev');
-    const direct = new Set(graph.get(pkg.id).map(dependency => dependency.pkg));
+    const devOnly = (dependency) => dependency.dep_kinds.every(({ kind }) => kind === 'dev');
+    const direct = new Set(graph.get(pkg.id).map((dependency) => dependency.pkg));
     function visit(id, testOnly = false, behindDomain = false) {
       if (seen.has(id)) return;
       seen.add(id);
       const dependency = packages.get(id);
       if (id !== pkg.id && members.has(id)) {
-        const allowed = name === client
-          ? clientWorkspaceDependencies.has(dependency.name)
-            || (sdkLibraries.has(dependency.name) && !direct.has(id))
-            || (testOnly && clientTestDependencies.has(dependency.name))
-            || (behindDomain && isOwner(dependency) && !direct.has(id))
-          : !isClient(dependency);
+        const allowed =
+          name === client
+            ? clientWorkspaceDependencies.has(dependency.name) ||
+              (sdkLibraries.has(dependency.name) && !direct.has(id)) ||
+              (testOnly && clientTestDependencies.has(dependency.name)) ||
+              (behindDomain && isOwner(dependency) && !direct.has(id))
+            : !isClient(dependency);
         if (!allowed) violations.add(`${name} depends on ${dependency.name}`);
       }
       const behind = behindDomain || (id !== pkg.id && dependency?.name === domain);
@@ -101,12 +136,19 @@ export function coreDependencyViolations(metadata, sources = []) {
         const acme = 'src/apps/daemon/src/acme/transport.rs';
         const tunnel = 'src/apps/daemon/src/tunnel/cloudflare/transport.rs';
         const adapters = new Set([acme, 'src/apps/daemon/src/acme/tests.rs', tunnel]);
-        if (dependency.name === 'hyper-util' && dependency.features.includes('client-legacy')
-          && dependency.features.every(feature => ['client-legacy', 'service', 'tokio'].includes(feature))
-          && sources.some(([path]) => path === acme || path === tunnel)) {
+        if (
+          dependency.name === 'hyper-util' &&
+          dependency.features.includes('client-legacy') &&
+          dependency.features.every((feature) =>
+            ['client-legacy', 'service', 'tokio'].includes(feature),
+          ) &&
+          sources.some(([path]) => path === acme || path === tunnel)
+        ) {
           for (const [path, source] of sources) {
-            if (!adapters.has(path)
-              && /\b(?:hyper_rustls|HttpsConnectorBuilder|client\s*::\s*legacy)\b/.test(source)) {
+            if (
+              !adapters.has(path) &&
+              /\b(?:hyper_rustls|HttpsConnectorBuilder|client\s*::\s*legacy)\b/.test(source)
+            ) {
               violations.add(path + ' uses a provider HTTP client outside its adapter');
             }
           }
@@ -114,12 +156,17 @@ export function coreDependencyViolations(metadata, sources = []) {
         }
         // Ingress forwards a visitor's request to a replica. Confine that
         // client to the HTTPS worker for the same reason.
-        if (dependency.name === 'hyper' && dependency.features.includes('client')
-          && dependency.features.every(feature => ['client', 'server', 'http1'].includes(feature))
-          && sources.some(([path]) => path === 'src/apps/daemon/src/ingress/https/worker.rs')) {
+        if (
+          dependency.name === 'hyper' &&
+          dependency.features.includes('client') &&
+          dependency.features.every((feature) => ['client', 'server', 'http1'].includes(feature)) &&
+          sources.some(([path]) => path === 'src/apps/daemon/src/ingress/https/worker.rs')
+        ) {
           for (const [path, source] of sources) {
-            if (!/^src\/apps\/daemon\/src\/ingress\/https\/worker(?:\/tests)?\.rs$/.test(path)
-              && /\bhyper\s*::\s*(?:client\b|\{[^;]*\bclient\b)|\bclient\s*::\s*conn\b/.test(source)) {
+            if (
+              !/^src\/apps\/daemon\/src\/ingress\/https\/worker(?:\/tests)?\.rs$/.test(path) &&
+              /\bhyper\s*::\s*(?:client\b|\{[^;]*\bclient\b)|\bclient\s*::\s*conn\b/.test(source)
+            ) {
               violations.add(path + ' uses the ingress HTTP client outside the HTTPS worker');
             }
           }
@@ -136,17 +183,24 @@ export function coreDependencyViolations(metadata, sources = []) {
 
 // HTTP and WebSocket client libraries, with their extensions such as
 // reqwest-middleware. A client names none of them except through the SDK.
-const clientLibrary = /^(?:reqwest|ureq|isahc|curl|awc|surf|attohttpc|minreq|ehttp|http_req|hyper|h2|h3|quinn|tungstenite|tokio-tungstenite|async-tungstenite|tokio-websockets|fastwebsockets|websocket)(?:$|[-_])/;
+const clientLibrary =
+  /^(?:reqwest|ureq|isahc|curl|awc|surf|attohttpc|minreq|ehttp|http_req|hyper|h2|h3|quinn|tungstenite|tokio-tungstenite|async-tungstenite|tokio-websockets|fastwebsockets|websocket)(?:$|[-_])/;
 // Rust paths of those libraries.
-const libraryPath = /\b(?:reqwest|ureq|isahc|hyper|hyper_util|h2|tungstenite|tokio_tungstenite|async_tungstenite|fastwebsockets)\s*::/;
+const libraryPath =
+  /\b(?:reqwest|ureq|isahc|hyper|hyper_util|h2|tungstenite|tokio_tungstenite|async_tungstenite|fastwebsockets)\s*::/;
 // Standard and Tokio items that open a connection. Address types such as
 // std::net::SocketAddr stay allowed.
-const connectionPath = /\b(?:std\s*::\s*net\s*::\s*(?:\{[^}]*\b)?(?:TcpStream|TcpListener|UdpSocket|ToSocketAddrs)\b|tokio\s*::\s*net\b|std\s*::\s*os\s*::\s*unix\s*::\s*net\b)/;
+const connectionPath =
+  /\b(?:std\s*::\s*net\s*::\s*(?:\{[^}]*\b)?(?:TcpStream|TcpListener|UdpSocket|ToSocketAddrs)\b|tokio\s*::\s*net\b|std\s*::\s*os\s*::\s*unix\s*::\s*net\b)/;
 
 /** The source without the items that `#[cfg(test)]` marks. */
 export function withoutTests(source) {
   let result = source;
-  for (let at = result.indexOf('#[cfg(test)]'); at !== -1; at = result.indexOf('#[cfg(test)]', at)) {
+  for (
+    let at = result.indexOf('#[cfg(test)]');
+    at !== -1;
+    at = result.indexOf('#[cfg(test)]', at)
+  ) {
     const open = result.indexOf('{', at);
     const statement = result.indexOf(';', at);
     if (open === -1 || (statement !== -1 && statement < open)) {
@@ -164,23 +218,29 @@ export function withoutTests(source) {
   return result;
 }
 
-const opensConnection = code => libraryPath.test(code) || connectionPath.test(code);
+const opensConnection = (code) => libraryPath.test(code) || connectionPath.test(code);
 
 // The SDK is the one client of the API. Only its transport knows how bytes
 // travel, and no other client can build a request or open a connection of its
 // own. `clientSources` holds the sources of the other clients.
 export function sdkViolations(metadata, sdkSources, clientSources = []) {
-  const members = metadata.packages.filter(pkg => metadata.workspace_members.includes(pkg.id));
-  const names = new Set(members.map(pkg => pkg.name));
+  const members = metadata.packages.filter((pkg) => metadata.workspace_members.includes(pkg.id));
+  const names = new Set(members.map((pkg) => pkg.name));
   if (!names.has(sdk)) throw new Error(`Missing core package ${sdk}`);
   const violations = [];
   for (const pkg of members.filter(isClient)) {
     for (const dependency of pkg.dependencies) {
       if (pkg.name !== sdk && (isHttpClient(dependency) || clientLibrary.test(dependency.name))) {
-        violations.push(`${pkg.name} depends on ${dependency.name} instead of reaching the API through ${sdk}`);
+        violations.push(
+          `${pkg.name} depends on ${dependency.name} instead of reaching the API through ${sdk}`,
+        );
       }
-      if (pkg.name === sdk && dependency.kind !== 'dev' && names.has(dependency.name)
-        && !sdkLibraries.has(dependency.name)) {
+      if (
+        pkg.name === sdk &&
+        dependency.kind !== 'dev' &&
+        names.has(dependency.name) &&
+        !sdkLibraries.has(dependency.name)
+      ) {
         violations.push(`${sdk} depends on ${dependency.name}`);
       }
     }
@@ -191,8 +251,12 @@ export function sdkViolations(metadata, sdkSources, clientSources = []) {
       violations.push(`${path} uses an HTTP or WebSocket library outside ${sdkTransport}`);
     }
     // The client is the SDK's surface; its transport stays inside.
-    if (/\bpub\s+mod\s+(?:transport|http)\b/.test(code)
-      || /\bpub\s+use\s+[^;]*\b(?:transport|reqwest|hyper|hyper_util|tungstenite|tokio_tungstenite)\b/.test(code)) {
+    if (
+      /\bpub\s+mod\s+(?:transport|http)\b/.test(code) ||
+      /\bpub\s+use\s+[^;]*\b(?:transport|reqwest|hyper|hyper_util|tungstenite|tokio_tungstenite)\b/.test(
+        code,
+      )
+    ) {
       violations.push(`${path} exposes the transport or its library`);
     }
   }
@@ -208,7 +272,7 @@ export function sdkViolations(metadata, sdkSources, clientSources = []) {
 // not list. Its own tests keep its internal layers; this keeps it on the SDK.
 export function consoleViolations(manifest, sources) {
   const violations = new Set();
-  const dependency = name => {
+  const dependency = (name) => {
     if (clientLibrary.test(name)) violations.add(`src/apps/console depends on ${name}`);
   };
   let section = '';
@@ -238,9 +302,10 @@ export function consoleViolations(manifest, sources) {
 export function daemonCommandViolations(source) {
   const operation = /^enum Operation \{\n([\s\S]*?)^\}/m.exec(source);
   if (!operation) throw new Error('Canaverald command declaration is missing');
-  const variants = [...operation[1].matchAll(/^    ([A-Z]\w*)[\s(,]/gm)].map(match => match[1]);
-  return variants.filter(variant => !localCommands.has(variant))
-    .map(variant => `${daemon} declares non-local command ${variant}`);
+  const variants = [...operation[1].matchAll(/^    ([A-Z]\w*)[\s(,]/gm)].map((match) => match[1]);
+  return variants
+    .filter((variant) => !localCommands.has(variant))
+    .map((variant) => `${daemon} declares non-local command ${variant}`);
 }
 
 // Startup and transport carry bytes and wire the pieces together. Who may do
@@ -255,7 +320,8 @@ export const startupFiles = [
   'src/apps/daemon/src/main.rs',
   'src/apps/daemon/src/local_cli.rs',
 ];
-const policyWord = /\b(?:(?:authorise|Principal|Visibility|require_operator|ProjectRole|OrganisationRole)\b|Action::)/;
+const policyWord =
+  /\b(?:(?:authorise|Principal|Visibility|require_operator|ProjectRole|OrganisationRole)\b|Action::)/;
 
 export function startupPolicyViolations(sourceFiles) {
   const violations = [];
@@ -263,28 +329,39 @@ export function startupPolicyViolations(sourceFiles) {
     if (!startupFiles.includes(file)) continue;
     const code = withoutTests(source).replace(/\/\/.*$/gm, '');
     const found = policyWord.exec(code);
-    if (found) violations.push(`${file} names policy (${found[0]}); decide it in the API or an owner`);
+    if (found)
+      violations.push(`${file} names policy (${found[0]}); decide it in the API or an owner`);
   }
   return violations;
 }
 
 export function daemonAssetViolations(pkg, sourceFiles) {
   const violations = [];
-  if (Object.keys(pkg.features).some(feature => /dashboard/i.test(feature))) {
+  if (Object.keys(pkg.features).some((feature) => /dashboard/i.test(feature))) {
     violations.push(`${daemon} declares a dashboard feature`);
   }
   for (const dep of pkg.dependencies) {
-    if (dep.kind !== 'dev' && (staticAssetCrates.has(dep.name)
-      || (dep.name === 'tower-http' && dep.features.some(feature => ['fs', 'full'].includes(feature))))) {
+    if (
+      dep.kind !== 'dev' &&
+      (staticAssetCrates.has(dep.name) ||
+        (dep.name === 'tower-http' &&
+          dep.features.some((feature) => ['fs', 'full'].includes(feature))))
+    ) {
       violations.push(`${daemon} depends on ${dep.name} for static assets`);
     }
   }
   const assetPath = /\.(?:html?|js|css)$|(?:^|\/)dashboard(?:\.rs|\/)/i;
   const staticServing = /\b(?:ServeDir|ServeFile|Html|include_dir|embedded_digest)\b|text\/html/;
   const embedsBytes = /\binclude_bytes\s*!/;
-  const embedsText = /\binclude_str\s*!\s*\([^;]*?(?:\bOUT_DIR\b|\.(?:html?|js|css|zip|tar|gz|tgz|bz2|xz|zst|br|7z|pak|bundle)")/;
+  const embedsText =
+    /\binclude_str\s*!\s*\([^;]*?(?:\bOUT_DIR\b|\.(?:html?|js|css|zip|tar|gz|tgz|bz2|xz|zst|br|7z|pak|bundle)")/;
   for (const [file, source] of sourceFiles) {
-    if (assetPath.test(file) || staticServing.test(source) || embedsBytes.test(source) || embedsText.test(source)) {
+    if (
+      assetPath.test(file) ||
+      staticServing.test(source) ||
+      embedsBytes.test(source) ||
+      embedsText.test(source)
+    ) {
       violations.push(`${file} embeds or serves static assets`);
     }
   }
@@ -293,17 +370,34 @@ export function daemonAssetViolations(pkg, sourceFiles) {
 
 // The component registry, tools/ci/boundaries.json, names the kind of every
 // manifest directory. A kind lists the kinds its components may depend on.
-export const kinds = ['client', 'contract', 'daemon', 'library', 'persistence', 'plugin', 'plugin-list', 'plugin-words', 'sdk', 'test', 'tool'];
+export const kinds = [
+  'client',
+  'contract',
+  'daemon',
+  'library',
+  'persistence',
+  'plugin',
+  'plugin-list',
+  'plugin-words',
+  'sdk',
+  'test',
+  'tool',
+];
 
 /** The registry as it is written: sorted, one entry per line. */
 export function formatRegistry(registry) {
-  const sorted = object => Object.keys(object).sort();
-  const value = item => Array.isArray(item)
-    ? `[${[...item].sort().map(entry => JSON.stringify(entry)).join(', ')}]`
-    : JSON.stringify(item);
-  const sections = sorted(registry).map(section => {
-    const entries = sorted(registry[section])
-      .map(key => `    ${JSON.stringify(key)}: ${value(registry[section][key])}`);
+  const sorted = (object) => Object.keys(object).sort();
+  const value = (item) =>
+    Array.isArray(item)
+      ? `[${[...item]
+          .sort()
+          .map((entry) => JSON.stringify(entry))
+          .join(', ')}]`
+      : JSON.stringify(item);
+  const sections = sorted(registry).map((section) => {
+    const entries = sorted(registry[section]).map(
+      (key) => `    ${JSON.stringify(key)}: ${value(registry[section][key])}`,
+    );
     return entries.length
       ? `  ${JSON.stringify(section)}: {\n${entries.join(',\n')}\n  }`
       : `  ${JSON.stringify(section)}: {}`;
@@ -320,7 +414,7 @@ export function parseComponent(value) {
   const [kind, owner = null, ...rest] = typeof value === 'string' ? value.split(' ') : [];
   return { kind, owner, malformed: rest.length > 0 };
 }
-const kindOf = value => parseComponent(value).kind;
+const kindOf = (value) => parseComponent(value).kind;
 
 const directoryOf = (root, manifestPath) => posix(relative(root, dirname(manifestPath)));
 
@@ -332,18 +426,22 @@ const directoryOf = (root, manifestPath) => posix(relative(root, dirname(manifes
  */
 export function registryViolations(metadata, consoleMetadata, registry) {
   const root = metadata.workspace_root;
-  const members = metadata.packages.filter(pkg => metadata.workspace_members.includes(pkg.id));
+  const members = metadata.packages.filter((pkg) => metadata.workspace_members.includes(pkg.id));
   const packages = consoleMetadata ? [...members, consoleMetadata] : members;
   const components = registry.components ?? {};
   const rules = registry.kinds ?? {};
   const violations = [];
-  const directories = new Map(packages.map(pkg => [directoryOf(root, pkg.manifest_path), pkg]));
+  const directories = new Map(packages.map((pkg) => [directoryOf(root, pkg.manifest_path), pkg]));
   for (const directory of [...directories.keys()].sort()) {
     if (!(directory in components)) violations.push(`${directory} is not a registered component`);
   }
-  for (const [directory, kind] of Object.entries(components).map(([key, value]) => [key, kindOf(value)]).sort()) {
-    if (!directories.has(directory)) violations.push(`${directory} is registered but has no manifest`);
-    if (!kinds.includes(kind) || !Array.isArray(rules[kind])) violations.push(`${directory} has the unknown kind ${kind}`);
+  for (const [directory, kind] of Object.entries(components)
+    .map(([key, value]) => [key, kindOf(value)])
+    .sort()) {
+    if (!directories.has(directory))
+      violations.push(`${directory} is registered but has no manifest`);
+    if (!kinds.includes(kind) || !Array.isArray(rules[kind]))
+      violations.push(`${directory} has the unknown kind ${kind}`);
   }
   const edges = new Map();
   for (const [directory, pkg] of directories) {
@@ -386,10 +484,13 @@ const PLUGINS = 'src/plugins/';
  */
 export function pluginWords(metadata, registry) {
   const words = new Map();
-  for (const pkg of metadata.packages.filter(pkg => metadata.workspace_members.includes(pkg.id))) {
+  for (const pkg of metadata.packages.filter((pkg) =>
+    metadata.workspace_members.includes(pkg.id),
+  )) {
     const directory = directoryOf(metadata.workspace_root, pkg.manifest_path);
     const kind = registry.components?.[directory];
-    if (kind && kindOf(kind) === 'plugin') words.set(directory, pkg.metadata?.canaveral?.words ?? []);
+    if (kind && kindOf(kind) === 'plugin')
+      words.set(directory, pkg.metadata?.canaveral?.words ?? []);
   }
   return words;
 }
@@ -403,24 +504,33 @@ export function pluginWords(metadata, registry) {
 export function pluginNameViolations(words, sources, registry) {
   const violations = [];
   for (const [directory, list] of words) {
-    if (!directory.startsWith(PLUGINS)) violations.push(`${directory} is a plugin outside ${PLUGINS}`);
-    if (!list.length || !list.every(word => word.length >= 3 && word === word.toLowerCase())) {
-      violations.push(`${directory} names no lowercase words of three or more characters for its plugin`);
+    if (!directory.startsWith(PLUGINS))
+      violations.push(`${directory} is a plugin outside ${PLUGINS}`);
+    if (!list.length || !list.every((word) => word.length >= 3 && word === word.toLowerCase())) {
+      violations.push(
+        `${directory} names no lowercase words of three or more characters for its plugin`,
+      );
     }
   }
-  const all = [...words].flatMap(([directory, list]) => list.map(word => [directory + '/', word]));
+  const all = [...words].flatMap(([directory, list]) =>
+    list.map((word) => [directory + '/', word]),
+  );
   const allowed = registry.pluginNameExceptions ?? {};
   const seen = new Set();
   for (const [path, source] of sources) {
     if (path.startsWith(PLUGINS + 'src/') || path === PLUGINS + 'Cargo.toml') continue;
-    const lines = source.split('\n').filter(line => {
+    const lines = source.split('\n').filter((line) => {
       const lower = line.toLowerCase();
       return all.some(([own, word]) => !path.startsWith(own) && lower.includes(word));
     }).length;
     if (path in allowed) seen.add(path);
     const limit = allowed[path] ?? 0;
-    if (lines > limit) violations.push(`${path} names a plugin on ${lines} lines, where ${limit} are allowed`);
-    if (lines < limit) violations.push(`${path} names a plugin on ${lines} lines: lower its exception from ${limit}`);
+    if (lines > limit)
+      violations.push(`${path} names a plugin on ${lines} lines, where ${limit} are allowed`);
+    if (lines < limit)
+      violations.push(
+        `${path} names a plugin on ${lines} lines: lower its exception from ${limit}`,
+      );
   }
   for (const path of Object.keys(allowed)) {
     if (!seen.has(path)) violations.push(`${path} has a plugin name exception but no source`);
@@ -437,8 +547,13 @@ const contractProbe = 'canaveral-contract-probe';
  */
 export function contractProbeViolations(metadata, contract) {
   const violations = [];
-  for (const pkg of metadata.packages.filter(pkg => metadata.workspace_members.includes(pkg.id))) {
-    if (pkg.name !== contractProbe && pkg.dependencies.some(dependency => dependency.name === contractProbe)) {
+  for (const pkg of metadata.packages.filter((pkg) =>
+    metadata.workspace_members.includes(pkg.id),
+  )) {
+    if (
+      pkg.name !== contractProbe &&
+      pkg.dependencies.some((dependency) => dependency.name === contractProbe)
+    ) {
       violations.push(`${pkg.name} depends on ${contractProbe}, which is test-only`);
     }
   }
@@ -456,7 +571,7 @@ export function cyclesOf(nodes, edges) {
   const stack = [];
   const onStack = new Set();
   const found = [];
-  const connect = node => {
+  const connect = (node) => {
     indices.set(node, index);
     lowest.set(node, index);
     index += 1;
@@ -478,14 +593,24 @@ export function cyclesOf(nodes, edges) {
       onStack.delete(member);
       component.push(member);
     } while (member !== node);
-    if (component.length > 1 || (edges.get(node) ?? []).includes(node)) found.push(component.sort());
+    if (component.length > 1 || (edges.get(node) ?? []).includes(node))
+      found.push(component.sort());
   };
   for (const node of [...nodes].sort()) if (!indices.has(node)) connect(node);
   return found.sort((a, b) => a.join().localeCompare(b.join()));
 }
 
 // Kinds outside the owner graph: their kind alone governs them.
-const unownedKinds = new Set(['client', 'contract', 'sdk', 'test', 'tool', 'plugin', 'plugin-list', 'plugin-words']);
+const unownedKinds = new Set([
+  'client',
+  'contract',
+  'sdk',
+  'test',
+  'tool',
+  'plugin',
+  'plugin-list',
+  'plugin-words',
+]);
 
 /**
  * The owner order of decision 8 at crate level. `registry.owners` lists, for
@@ -511,31 +636,49 @@ export function ownerGraph(metadata, registry) {
     if (!Array.isArray(uses)) continue;
     for (const used of uses) {
       if (!owners.includes(used)) violations.push(`${owner} uses the unknown owner ${used}`);
-      else if (used === 'composition') violations.push(`${owner} uses composition, which no owner may use`);
+      else if (used === 'composition')
+        violations.push(`${owner} uses composition, which no owner may use`);
       else if (used === owner) violations.push(`${owner} lists itself in owners`);
     }
     // A use of composition is reported above and kept out of the cycle search.
-    permitted.set(owner, uses.filter(used => owners.includes(used) && used !== owner && (owner === 'composition' || used !== 'composition')));
+    permitted.set(
+      owner,
+      uses.filter(
+        (used) =>
+          owners.includes(used) &&
+          used !== owner &&
+          (owner === 'composition' || used !== 'composition'),
+      ),
+    );
   }
-  if (graph.foundation?.length) violations.push(`foundation is a leaf but uses ${graph.foundation.join(', ')}`);
-  for (const cycle of cyclesOf(permitted.keys(), permitted)) violations.push(`owners form a cycle: ${cycle.join(', ')}`);
+  if (graph.foundation?.length)
+    violations.push(`foundation is a leaf but uses ${graph.foundation.join(', ')}`);
+  for (const cycle of cyclesOf(permitted.keys(), permitted))
+    violations.push(`owners form a cycle: ${cycle.join(', ')}`);
 
   const components = registry.components ?? {};
   const ownerOf = new Map();
   for (const [directory, value] of Object.entries(components).sort()) {
     const { kind, owner, malformed } = parseComponent(value);
-    if (malformed) violations.push(`${directory} has a malformed component entry "${value}": expected a kind and at most one owner`);
+    if (malformed)
+      violations.push(
+        `${directory} has a malformed component entry "${value}": expected a kind and at most one owner`,
+      );
     if (unownedKinds.has(kind)) {
-      if (owner) violations.push(`${directory} (${kind}) is outside the owner graph but names the owner ${owner}`);
+      if (owner)
+        violations.push(
+          `${directory} (${kind}) is outside the owner graph but names the owner ${owner}`,
+        );
       continue;
     }
     if (!owner) violations.push(`${directory} (${kind}) names no owner`);
-    else if (owner !== 'mixed' && !owners.includes(owner)) violations.push(`${directory} has the unknown owner ${owner}`);
+    else if (owner !== 'mixed' && !owners.includes(owner))
+      violations.push(`${directory} has the unknown owner ${owner}`);
     else ownerOf.set(directory, owner);
   }
   const root = metadata.workspace_root;
   const observed = new Map();
-  const members = metadata.packages.filter(pkg => metadata.workspace_members.includes(pkg.id));
+  const members = metadata.packages.filter((pkg) => metadata.workspace_members.includes(pkg.id));
   for (const pkg of members.sort((a, b) => a.manifest_path.localeCompare(b.manifest_path))) {
     const directory = directoryOf(root, pkg.manifest_path);
     const from = ownerOf.get(directory);
@@ -543,7 +686,8 @@ export function ownerGraph(metadata, registry) {
       if (!dependency.path) continue;
       const target = posix(relative(root, dependency.path));
       const to = ownerOf.get(target);
-      if (!from || !to || target === directory || from === 'mixed' || to === 'mixed' || from === to) continue;
+      if (!from || !to || target === directory || from === 'mixed' || to === 'mixed' || from === to)
+        continue;
       if (!observed.has(from)) observed.set(from, new Set());
       observed.get(from).add(to);
       if ((permitted.get(from) ?? []).includes(to)) continue;
@@ -552,13 +696,16 @@ export function ownerGraph(metadata, registry) {
         dependency.optional ? 'optional' : null,
         dependency.target ? `for ${dependency.target}` : null,
       ].filter(Boolean);
-      violations.push(`${directory} (${from}) depends on ${target} (${to})${how.length ? ` (${how.join(', ')})` : ''}: ${from} may not use ${to}`);
+      violations.push(
+        `${directory} (${from}) depends on ${target} (${to})${how.length ? ` (${how.join(', ')})` : ''}: ${from} may not use ${to}`,
+      );
     }
   }
   return { violations: [...new Set(violations)], edges: observed };
 }
 
-export const ownerGraphViolations = (metadata, registry) => ownerGraph(metadata, registry).violations;
+export const ownerGraphViolations = (metadata, registry) =>
+  ownerGraph(metadata, registry).violations;
 
 /**
  * One `ownerCrates` or `ownerAdapters` value: `<owner> <rank>`, the rank of
@@ -567,7 +714,12 @@ export const ownerGraphViolations = (metadata, registry) => ownerGraph(metadata,
  */
 export function parseOwnerRank(value) {
   const [owner, rank, ...rest] = typeof value === 'string' ? value.split(' ') : [];
-  if (rest.length || !owners.includes(owner) || owner === 'composition' || !/^\d+$/.test(rank ?? '')) {
+  if (
+    rest.length ||
+    !owners.includes(owner) ||
+    owner === 'composition' ||
+    !/^\d+$/.test(rank ?? '')
+  ) {
     return 'expected an owner and its rank';
   }
   return { owner, rank: Number(rank) };
@@ -587,13 +739,14 @@ export function parseOwnerRank(value) {
  */
 export function ownerOrderViolations(metadata, registry) {
   const violations = [];
-  const members = metadata.packages.filter(pkg => metadata.workspace_members.includes(pkg.id));
-  const byName = new Map(members.map(pkg => [pkg.name, pkg]));
+  const members = metadata.packages.filter((pkg) => metadata.workspace_members.includes(pkg.id));
+  const byName = new Map(members.map((pkg) => [pkg.name, pkg]));
   const ranked = (section) => {
     const parsed = new Map();
     for (const [name, value] of Object.entries(registry[section] ?? {}).sort()) {
       const entry = parseOwnerRank(value);
-      if (typeof entry === 'string') violations.push(`${section} ${name} has a malformed entry "${value}": ${entry}`);
+      if (typeof entry === 'string')
+        violations.push(`${section} ${name} has a malformed entry "${value}": ${entry}`);
       else parsed.set(name, entry);
       if (!byName.has(name)) violations.push(`${section} ${name} is not a workspace package`);
     }
@@ -602,19 +755,25 @@ export function ownerOrderViolations(metadata, registry) {
   const crates = ranked('ownerCrates');
   const adapters = ranked('ownerAdapters');
   for (const pkg of [...members].sort((a, b) => a.name.localeCompare(b.name))) {
-    if (isOwner(pkg) && !crates.has(pkg.name)) violations.push(`${pkg.name} is an owner crate missing from ownerCrates`);
-    if (crates.has(pkg.name) && !isOwner(pkg)) violations.push(`ownerCrates ${pkg.name} is not an owner crate`);
-    if (isOwner(pkg) && adapters.has(pkg.name)) violations.push(`ownerAdapters ${pkg.name} is an owner crate`);
+    if (isOwner(pkg) && !crates.has(pkg.name))
+      violations.push(`${pkg.name} is an owner crate missing from ownerCrates`);
+    if (crates.has(pkg.name) && !isOwner(pkg))
+      violations.push(`ownerCrates ${pkg.name} is not an owner crate`);
+    if (isOwner(pkg) && adapters.has(pkg.name))
+      violations.push(`ownerAdapters ${pkg.name} is an owner crate`);
   }
   const allowances = registry.ownerAllowances ?? {};
   for (const [owner, names] of Object.entries(allowances).sort()) {
-    if (!owners.includes(owner)) violations.push(`ownerAllowances names the unknown owner ${owner}`);
+    if (!owners.includes(owner))
+      violations.push(`ownerAllowances names the unknown owner ${owner}`);
     for (const name of Array.isArray(names) ? names : []) {
-      if (!byName.has(name)) violations.push(`ownerAllowances ${owner} names ${name}, which is not a workspace package`);
-      else if (crates.has(name)) violations.push(`ownerAllowances ${owner} names the owner crate ${name}`);
+      if (!byName.has(name))
+        violations.push(`ownerAllowances ${owner} names ${name}, which is not a workspace package`);
+      else if (crates.has(name))
+        violations.push(`ownerAllowances ${owner} names the owner crate ${name}`);
     }
   }
-  const how = dependency => {
+  const how = (dependency) => {
     const parts = [
       dependency.kind === 'dev' || dependency.kind === 'build' ? dependency.kind : null,
       dependency.optional ? 'optional' : null,
@@ -622,8 +781,11 @@ export function ownerOrderViolations(metadata, registry) {
     ].filter(Boolean);
     return parts.length ? ` (${parts.join(', ')})` : '';
   };
-  const workspaceDependencies = pkg => pkg.dependencies
-    .filter(dependency => dependency.path && byName.has(dependency.name) && dependency.name !== pkg.name);
+  const workspaceDependencies = (pkg) =>
+    pkg.dependencies.filter(
+      (dependency) =>
+        dependency.path && byName.has(dependency.name) && dependency.name !== pkg.name,
+    );
   for (const [name, { owner, rank }] of crates) {
     const pkg = byName.get(name);
     if (!pkg) continue;
@@ -631,9 +793,14 @@ export function ownerOrderViolations(metadata, registry) {
     for (const dependency of workspaceDependencies(pkg)) {
       const used = crates.get(dependency.name);
       if (used ? used.rank < rank : allowed.has(dependency.name)) continue;
-      const why = !used ? 'which is not a lower owner crate or an allowance of ' + owner
-        : used.rank === rank ? `a sibling of the same rank ${rank}` : `of higher rank ${used.rank}`;
-      violations.push(`${name} (${owner} ${rank}) depends on ${dependency.name}${how(dependency)}, ${why}`);
+      const why = !used
+        ? 'which is not a lower owner crate or an allowance of ' + owner
+        : used.rank === rank
+          ? `a sibling of the same rank ${rank}`
+          : `of higher rank ${used.rank}`;
+      violations.push(
+        `${name} (${owner} ${rank}) depends on ${dependency.name}${how(dependency)}, ${why}`,
+      );
     }
   }
   const exceptions = registry.adapterExceptions ?? {};
@@ -645,10 +812,15 @@ export function ownerOrderViolations(metadata, registry) {
       const used = crates.get(dependency.name);
       if (used) {
         if (used.owner === owner || used.rank < rank) continue;
-        violations.push(`${name} (${owner} adapter) depends on ${dependency.name}${how(dependency)}, an owner crate it may not use`);
+        violations.push(
+          `${name} (${owner} adapter) depends on ${dependency.name}${how(dependency)}, an owner crate it may not use`,
+        );
       } else if (dependency.name === domain) {
         if (name in exceptions) excepted.add(name);
-        else violations.push(`${name} (${owner} adapter) depends on ${domain}${how(dependency)}, the coordinator`);
+        else
+          violations.push(
+            `${name} (${owner} adapter) depends on ${domain}${how(dependency)}, the coordinator`,
+          );
       }
     }
   }
@@ -662,8 +834,15 @@ export function ownerOrderViolations(metadata, registry) {
 
 // The owner names of the consumer table in docs/ownership.md.
 const documentedOwners = {
-  Access: 'access', Cluster: 'cluster', Compute: 'compute', Container: 'container', Environment: 'environment',
-  'Foundation primitives': 'foundation', Identity: 'identity', Network: 'network', Storage: 'storage',
+  Access: 'access',
+  Cluster: 'cluster',
+  Compute: 'compute',
+  Container: 'container',
+  Environment: 'environment',
+  'Foundation primitives': 'foundation',
+  Identity: 'identity',
+  Network: 'network',
+  Storage: 'storage',
 };
 
 /**
@@ -675,28 +854,38 @@ export function documentedOwnerGraph(markdown) {
   const section = /^## Permitted dependencies\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(markdown);
   if (!section) throw new Error('ownership.md has no Permitted dependencies section');
   const lines = section[1].split('\n');
-  const header = lines.findIndex(line => /^\| Writer and publisher \|.*\| Domain consumers \|$/.test(line));
+  const header = lines.findIndex((line) =>
+    /^\| Writer and publisher \|.*\| Domain consumers \|$/.test(line),
+  );
   if (header === -1) throw new Error('ownership.md has no consumer table');
   const rows = [];
   for (const line of lines.slice(header + 2)) {
     if (!line.startsWith('|')) break;
     rows.push(line);
   }
-  const domain = Object.values(documentedOwners).filter(owner => owner !== 'foundation');
-  const uses = new Map(Object.values(documentedOwners).map(owner => [owner, new Set()]));
+  const domain = Object.values(documentedOwners).filter((owner) => owner !== 'foundation');
+  const uses = new Map(Object.values(documentedOwners).map((owner) => [owner, new Set()]));
   let table = 0;
   for (const row of rows) {
     // The writer is the first column and its consumers the last.
-    const cells = row.split('|').slice(1, -1).map(cell => cell.trim());
+    const cells = row
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
     const [writer, consumers] = [cells[0], cells.at(-1)];
     const provider = documentedOwners[writer];
     if (!provider) throw new Error(`ownership.md names the unknown writer ${writer}`);
     table += 1;
-    const listed = /^All\b/.test(consumers) ? domain
-      : consumers === 'None' ? []
-        : consumers.split(',').map(name => documentedOwners[name.trim()] ?? `unknown:${name.trim()}`);
+    const listed = /^All\b/.test(consumers)
+      ? domain
+      : consumers === 'None'
+        ? []
+        : consumers
+            .split(',')
+            .map((name) => documentedOwners[name.trim()] ?? `unknown:${name.trim()}`);
     for (const consumer of listed) {
-      if (!uses.has(consumer)) throw new Error(`ownership.md names the unknown consumer ${consumer}`);
+      if (!uses.has(consumer))
+        throw new Error(`ownership.md names the unknown consumer ${consumer}`);
       uses.get(consumer).add(provider);
     }
   }
@@ -711,7 +900,9 @@ export function ownerDocDrift(markdown, registryOwners) {
   for (const [owner, uses] of Object.entries(documented)) {
     const listed = [...(registryOwners?.[owner] ?? [])].sort();
     if (listed.join() !== uses.join()) {
-      drift.push(`${owner}: ownership.md grants [${uses.join(', ')}] but boundaries.json lists [${listed.join(', ')}]`);
+      drift.push(
+        `${owner}: ownership.md grants [${uses.join(', ')}] but boundaries.json lists [${listed.join(', ')}]`,
+      );
     }
   }
   return drift;
@@ -741,7 +932,10 @@ function maskRustLiterals(source) {
       let depth = 0;
       let end = at;
       for (; end < source.length; end += 1) {
-        if (source.startsWith('/*', end)) { depth += 1; end += 1; } else if (source.startsWith('*/', end)) {
+        if (source.startsWith('/*', end)) {
+          depth += 1;
+          end += 1;
+        } else if (source.startsWith('*/', end)) {
           end += 1;
           if (--depth === 0) break;
         }
@@ -795,14 +989,14 @@ function expandTree(prefix, tree, found, aliases) {
     }
   }
   parts.push(tree.slice(start));
-  for (const part of parts.map(part => part.replace(/\s+/g, ' ').trim()).filter(Boolean)) {
+  for (const part of parts.map((part) => part.replace(/\s+/g, ' ').trim()).filter(Boolean)) {
     const open = part.indexOf('{');
     if (open !== -1) {
       const head = part.slice(0, open).replace(/\s/g, '');
       expandTree(prefix + head, group(part, open), found, aliases);
       continue;
     }
-    const [path, alias] = part.split(/\s+as\s+/).map(item => item.replace(/\s/g, ''));
+    const [path, alias] = part.split(/\s+as\s+/).map((item) => item.replace(/\s/g, ''));
     if (path === 'self') {
       if (prefix) found.push(prefix.replace(/::$/, ''));
       else if (alias && alias !== '_') aliases.add(alias);
@@ -825,7 +1019,7 @@ export function rustPaths(source, crateName) {
   for (const match of code.matchAll(new RegExp(`\\b${name}\\s+as\\s+([A-Za-z_]\\w*)`, 'g'))) {
     if (match[1] !== '_') aliases.add(match[1]);
   }
-  const scan = alias => {
+  const scan = (alias) => {
     const head = new RegExp(`(?<![\\w:])${alias}\\s*::\\s*`, 'g');
     for (const match of code.matchAll(head)) {
       let at = match.index + match[0].length;
@@ -850,7 +1044,15 @@ export function rustPaths(source, crateName) {
 
 // The record layout belongs to the persistence component. Everything else
 // reaches it through canaveral_domain::persistence, if at all.
-const recordItems = new Set(['Record', 'RecordKey', 'Reader', 'Transaction', 'read_view', 'scan_changes', 'apply']);
+const recordItems = new Set([
+  'Record',
+  'RecordKey',
+  'Reader',
+  'Transaction',
+  'read_view',
+  'scan_changes',
+  'apply',
+]);
 const recordOwner = 'src/core/domain';
 
 /**
@@ -873,22 +1075,29 @@ export function recordAccess(source) {
  * offends; a stale one is a violation, so the list can only shrink.
  */
 export function recordAccessViolations(sources, registry) {
-  const owners = [recordOwner, ...Object.entries(registry.components ?? {})
-    .filter(([, value]) => kindOf(value) === 'persistence').map(([directory]) => directory)];
+  const owners = [
+    recordOwner,
+    ...Object.entries(registry.components ?? {})
+      .filter(([, value]) => kindOf(value) === 'persistence')
+      .map(([directory]) => directory),
+  ];
   const exceptions = registry.recordAccessExceptions ?? {};
   const violations = [];
   const offenders = new Set();
   for (const [path, source] of sources) {
-    if (owners.some(owner => path.startsWith(`${owner}/`))) continue;
+    if (owners.some((owner) => path.startsWith(`${owner}/`))) continue;
     const named = recordAccess(source);
     if (!named.length) continue;
     offenders.add(path);
     if (!(path in exceptions)) {
-      violations.push(`${path} names canaveral_domain::{${named.join(', ')}} outside canaveral_domain::persistence`);
+      violations.push(
+        `${path} names canaveral_domain::{${named.join(', ')}} outside canaveral_domain::persistence`,
+      );
     }
   }
   for (const [path, issue] of Object.entries(exceptions).sort()) {
-    if (!offenders.has(path)) violations.push(`${path} is a stale record access exception (${issue})`);
+    if (!offenders.has(path))
+      violations.push(`${path} is a stale record access exception (${issue})`);
     if (!/^CVRL-\d+$/.test(issue)) violations.push(`${path} has an exception without an issue ID`);
   }
   return violations.sort();
@@ -896,7 +1105,8 @@ export function recordAccessViolations(sources, registry) {
 
 // Test sources: a tests, benches or examples directory, or a file named
 // tests.rs, test.rs or ending in _tests.rs, which a #[cfg(test)] module loads.
-const isTestSource = path => /(?:^|\/)(?:tests|benches|examples)\/|(?:^|\/|_)tests?\.rs$/.test(path);
+const isTestSource = (path) =>
+  /(?:^|\/)(?:tests|benches|examples)\/|(?:^|\/|_)tests?\.rs$/.test(path);
 const persistenceIssue = /^CVRL-\d+(?: [\w-]+)*$/;
 
 /**
@@ -907,24 +1117,33 @@ const persistenceIssue = /^CVRL-\d+(?: [\w-]+)*$/;
  * violation, so the list only shrinks.
  */
 export function persistenceAccessViolations(sources, registry) {
-  const owners = [recordOwner, ...Object.entries(registry.components ?? {})
-    .filter(([, value]) => kindOf(value) === 'persistence').map(([directory]) => directory)];
+  const owners = [
+    recordOwner,
+    ...Object.entries(registry.components ?? {})
+      .filter(([, value]) => kindOf(value) === 'persistence')
+      .map(([directory]) => directory),
+  ];
   const exceptions = registry.persistenceAccessExceptions ?? {};
   const violations = [];
   const offenders = new Set();
   for (const [path, source] of sources) {
-    if (isTestSource(path) || owners.some(owner => path.startsWith(`${owner}/`))) continue;
-    const named = rustPaths(withoutTests(source), 'canaveral_domain')
-      .some(path => path.split('::')[0] === 'persistence');
+    if (isTestSource(path) || owners.some((owner) => path.startsWith(`${owner}/`))) continue;
+    const named = rustPaths(withoutTests(source), 'canaveral_domain').some(
+      (path) => path.split('::')[0] === 'persistence',
+    );
     if (!named) continue;
     offenders.add(path);
     if (!(path in exceptions)) {
-      violations.push(`${path} names canaveral_domain::persistence outside the domain and the store`);
+      violations.push(
+        `${path} names canaveral_domain::persistence outside the domain and the store`,
+      );
     }
   }
   for (const [path, issue] of Object.entries(exceptions).sort()) {
-    if (!offenders.has(path)) violations.push(`${path} is a stale persistence access exception (${issue})`);
-    if (!persistenceIssue.test(issue)) violations.push(`${path} has an exception without an issue ID`);
+    if (!offenders.has(path))
+      violations.push(`${path} is a stale persistence access exception (${issue})`);
+    if (!persistenceIssue.test(issue))
+      violations.push(`${path} has an exception without an issue ID`);
   }
   return violations.sort();
 }
@@ -940,8 +1159,18 @@ export const moduleRoots = {
 // Composition is the daemon's composition and the transaction coordinator:
 // it may use every owner, and no owner may use it.
 export const owners = [
-  'access', 'cluster', 'composition', 'compute', 'container', 'environment', 'foundation', 'host',
-  'identity', 'lifecycle', 'network', 'storage',
+  'access',
+  'cluster',
+  'composition',
+  'compute',
+  'container',
+  'environment',
+  'foundation',
+  'host',
+  'identity',
+  'lifecycle',
+  'network',
+  'storage',
 ];
 const issueId = /^CVRL-\d+$/;
 
@@ -953,14 +1182,16 @@ const issueId = /^CVRL-\d+$/;
  */
 export function parseModuleEntry(value) {
   const words = typeof value === 'string' ? value.split(' ') : [];
-  const known = list => list.length > 0 && list.every(owner => owners.includes(owner));
+  const known = (list) => list.length > 0 && list.every((owner) => owners.includes(owner));
   const [first, ...rest] = words;
   if (first === 'unsplit' || first === 'alias') {
     const issue = rest.at(-1);
     const named = rest.slice(0, -1);
     if (!issueId.test(issue ?? '')) return `${first} needs the issue that resolves it`;
     if (!known(named) || (first === 'alias' ? named.length !== 1 : named.length < 2)) {
-      return first === 'alias' ? 'alias needs one known owner' : 'unsplit needs two or more known owners';
+      return first === 'alias'
+        ? 'alias needs one known owner'
+        : 'unsplit needs two or more known owners';
     }
     return { owners: named, status: first, issue };
   }
@@ -970,16 +1201,20 @@ export function parseModuleEntry(value) {
   return { owners: [first], status: rest[0] ?? 'mapped' };
 }
 
-const isTestModule = name => name === 'tests' || name.endsWith('_tests');
+const isTestModule = (name) => name === 'tests' || name.endsWith('_tests');
 
 /** The modules and the `use … as name;` aliases a source declares at its top level. */
 export function declaredModules(source) {
   const code = rustCode(source);
   const visibility = '(?:pub(?:\\s*\\([^)]*\\))?\\s+)?';
-  const modules = [...code.matchAll(new RegExp(`^${visibility}mod\\s+([A-Za-z_]\\w*)\\s*[;{]`, 'gm'))]
-    .map(match => match[1]).filter(name => !isTestModule(name));
-  const aliases = [...code.matchAll(new RegExp(`^${visibility}use\\s+[^;]*?\\bas\\s+([A-Za-z_]\\w*)\\s*;`, 'gm'))]
-    .map(match => match[1]);
+  const modules = [
+    ...code.matchAll(new RegExp(`^${visibility}mod\\s+([A-Za-z_]\\w*)\\s*[;{]`, 'gm')),
+  ]
+    .map((match) => match[1])
+    .filter((name) => !isTestModule(name));
+  const aliases = [
+    ...code.matchAll(new RegExp(`^${visibility}use\\s+[^;]*?\\bas\\s+([A-Za-z_]\\w*)\\s*;`, 'gm')),
+  ].map((match) => match[1]);
   return { modules: [...new Set(modules)].sort(), aliases: [...new Set(aliases)].sort() };
 }
 
@@ -994,11 +1229,11 @@ function moduleLocation(files, key) {
   const src = root.slice(0, root.lastIndexOf('/'));
   if (!segments.length) return { file: root, directory: src };
   const directory = `${src}/${segments.join('/')}`;
-  const file = [`${directory}.rs`, `${directory}/mod.rs`].find(path => files.has(path)) ?? null;
+  const file = [`${directory}.rs`, `${directory}/mod.rs`].find((path) => files.has(path)) ?? null;
   return { file, directory };
 }
 
-const parentOf = key => key.slice(0, key.lastIndexOf('::'));
+const parentOf = (key) => key.slice(0, key.lastIndexOf('::'));
 
 /**
  * Module map violations: a module below a crate root or below a mapped
@@ -1012,14 +1247,17 @@ export function moduleMapViolations(files, modules) {
   const entries = new Map();
   for (const [key, value] of Object.entries(modules ?? {})) {
     const entry = parseModuleEntry(value);
-    if (typeof entry === 'string') violations.push(`${key} has a malformed module entry "${value}": ${entry}`);
+    if (typeof entry === 'string')
+      violations.push(`${key} has a malformed module entry "${value}": ${entry}`);
     else entries.set(key, entry);
     if (!(key.split('::')[0] in moduleRoots) || !key.includes('::')) {
-      violations.push(`${key} is not below a mapped crate root (${Object.keys(moduleRoots).join(', ')})`);
+      violations.push(
+        `${key} is not below a mapped crate root (${Object.keys(moduleRoots).join(', ')})`,
+      );
     }
   }
   const declared = new Map();
-  const declarations = key => {
+  const declarations = (key) => {
     if (!declared.has(key)) {
       const location = moduleLocation(files, key);
       const source = location?.file ? files.get(location.file) : null;
@@ -1033,14 +1271,18 @@ export function moduleMapViolations(files, modules) {
   for (const key of Object.keys(modules ?? {})) if (key.includes('::')) expanded.add(parentOf(key));
   for (const parent of [...expanded].sort()) {
     for (const child of declarations(parent).modules) {
-      if (!(`${parent}::${child}` in (modules ?? {}))) violations.push(`${parent}::${child} is not mapped to an owner`);
+      if (!(`${parent}::${child}` in (modules ?? {})))
+        violations.push(`${parent}::${child} is not mapped to an owner`);
     }
   }
   for (const [key, entry] of entries) {
     if (!key.includes('::') || !(key.split('::')[0] in moduleRoots)) continue;
     const name = key.slice(key.lastIndexOf('::') + 2);
     const parent = declarations(parentOf(key));
-    if (!parent.modules.includes(name) && !(entry.status === 'alias' && parent.aliases.includes(name))) {
+    if (
+      !parent.modules.includes(name) &&
+      !(entry.status === 'alias' && parent.aliases.includes(name))
+    ) {
       violations.push(`${key} is mapped but no longer declared`);
     }
   }
@@ -1049,17 +1291,23 @@ export function moduleMapViolations(files, modules) {
     const [crate] = key.split('::');
     const location = moduleLocation(files, key);
     if (!location) continue;
-    const own = [...files].filter(([path]) => !isTestSource(path)
-      && (path === location.file || path.startsWith(`${location.directory}/`)));
+    const own = [...files].filter(
+      ([path]) =>
+        !isTestSource(path) &&
+        (path === location.file || path.startsWith(`${location.directory}/`)),
+    );
     for (const [path, source] of own.sort(([a], [b]) => a.localeCompare(b))) {
       for (const used of new Set(rustPaths(withoutTests(source), 'crate'))) {
         const segments = used.split('::');
         for (let depth = segments.length - 1; depth > 0; depth -= 1) {
           const peer = [crate, ...segments.slice(0, depth)].join('::');
           if (!entries.has(peer)) continue;
-          const related = peer === key || peer.startsWith(`${key}::`) || key.startsWith(`${peer}::`);
+          const related =
+            peer === key || peer.startsWith(`${key}::`) || key.startsWith(`${peer}::`);
           if (!related && declarations(peer).modules.includes(segments[depth])) {
-            violations.push(`${path} in converted ${key} reaches crate::${segments.slice(0, depth + 1).join('::')} instead of the root of ${peer}`);
+            violations.push(
+              `${path} in converted ${key} reaches crate::${segments.slice(0, depth + 1).join('::')} instead of the root of ${peer}`,
+            );
           }
           break;
         }
@@ -1072,18 +1320,29 @@ export function moduleMapViolations(files, modules) {
 // Decision 8: Container > Network, so Network never reads Container or
 // Cluster internals. Its files are the Network owner's modules in the domain.
 const networkDomain = 'src/core/domain/src/';
-const isNetworkFile = path => path.startsWith(networkDomain)
-  && (path.startsWith(`${networkDomain}apply/network/`) || path.startsWith(`${networkDomain}network/`)
-    || [`${networkDomain}apply/network.rs`, `${networkDomain}network.rs`,
-      `${networkDomain}apply/project_network.rs`, `${networkDomain}apply/project_endpoints.rs`].includes(path));
+const isNetworkFile = (path) =>
+  path.startsWith(networkDomain) &&
+  (path.startsWith(`${networkDomain}apply/network/`) ||
+    path.startsWith(`${networkDomain}network/`) ||
+    [
+      `${networkDomain}apply/network.rs`,
+      `${networkDomain}network.rs`,
+      `${networkDomain}apply/project_network.rs`,
+      `${networkDomain}apply/project_endpoints.rs`,
+    ].includes(path));
 const networkPorts = `${networkDomain}apply/network/ports.rs`;
 const endpointComposition = `${networkDomain}apply/endpoint_projection.rs`;
-const containerInternals = /\b(?:permanent\s*::\s*service|container\s*::\s*(?:readiness|placement)|remote_service\s*::|mutation\s*::\s*cluster)\b/;
-const readinessPath = /\b(?:readiness|permanent\s*::\s*service)\s*::\s*(?:ready|ready_set|ReadyReplica)\b/;
-const identityKey = /\bRecordKey\s*::\s*(?:OrganisationGrant|ProjectGrant|Password|AccountMemberships|MembershipRevision|OrganisationWatchRevision|ProjectWatchRevision|OrganisationRevision|Session|SessionCutoff|JoinVerifier|JoinBinding)\b/;
-const clusterKey = /\bRecordKey\s*::\s*(?:CapacityLedger|AssignmentNode|AssignmentRevision|PermanentUsage|PermanentPermit|PermanentPermitSequence|PermanentFence|PermanentDrain|PermanentExecutionFence|PermanentReservation|NodeDefaults|HostContact|LeaseAdmission|LeasePermit)\b/;
+const containerInternals =
+  /\b(?:permanent\s*::\s*service|container\s*::\s*(?:readiness|placement)|remote_service\s*::|mutation\s*::\s*cluster)\b/;
+const readinessPath =
+  /\b(?:readiness|permanent\s*::\s*service)\s*::\s*(?:ready|ready_set|ReadyReplica)\b/;
+const identityKey =
+  /\bRecordKey\s*::\s*(?:OrganisationGrant|ProjectGrant|Password|AccountMemberships|MembershipRevision|OrganisationWatchRevision|ProjectWatchRevision|OrganisationRevision|Session|SessionCutoff|JoinVerifier|JoinBinding)\b/;
+const clusterKey =
+  /\bRecordKey\s*::\s*(?:CapacityLedger|AssignmentNode|AssignmentRevision|PermanentUsage|PermanentPermit|PermanentPermitSequence|PermanentFence|PermanentDrain|PermanentExecutionFence|PermanentReservation|NodeDefaults|HostContact|LeaseAdmission|LeasePermit)\b/;
 const clusterHelper = /(?<![\w])(?:current_node|node_ledger|write_ledger)\b/;
-const networkName = /\b(?:EndpointCandidate|ProjectEndpointSnapshot|endpoint_snapshot|IngressBackend|committed_project_network)\b/;
+const networkName =
+  /\b(?:EndpointCandidate|ProjectEndpointSnapshot|endpoint_snapshot|IngressBackend|committed_project_network)\b/;
 
 /**
  * Network peer violations in the domain crate. Network files, outside their
@@ -1103,15 +1362,28 @@ export function networkPeerViolations(files) {
       if (peer) violations.push(`${path} is Network and names ${peer[0].replace(/\s/g, '')}`);
       if (path !== networkPorts) {
         const key = identityKey.exec(code);
-        if (key) violations.push(`${path} reads the Identity key ${key[0].replace(/\s/g, '')} outside ${networkPorts}`);
+        if (key)
+          violations.push(
+            `${path} reads the Identity key ${key[0].replace(/\s/g, '')} outside ${networkPorts}`,
+          );
         const cluster = clusterKey.exec(code);
-        if (cluster) violations.push(`${path} reads the Cluster key ${cluster[0].replace(/\s/g, '')} outside ${networkPorts}`);
+        if (cluster)
+          violations.push(
+            `${path} reads the Cluster key ${cluster[0].replace(/\s/g, '')} outside ${networkPorts}`,
+          );
         const helper = clusterHelper.exec(code);
-        if (helper) violations.push(`${path} calls the Cluster helper ${helper[0]} outside ${networkPorts}`);
+        if (helper)
+          violations.push(`${path} calls the Cluster helper ${helper[0]} outside ${networkPorts}`);
       }
-    } else if (path !== endpointComposition && !path.startsWith(`${networkDomain}apply/container/`)
-      && readinessPath.test(code) && networkName.test(code)) {
-      violations.push(`${path} combines Container readiness with Network outside ${endpointComposition}`);
+    } else if (
+      path !== endpointComposition &&
+      !path.startsWith(`${networkDomain}apply/container/`) &&
+      readinessPath.test(code) &&
+      networkName.test(code)
+    ) {
+      violations.push(
+        `${path} combines Container readiness with Network outside ${endpointComposition}`,
+      );
     }
   }
   return violations;
@@ -1125,7 +1397,7 @@ const pathRoots = ['crate', 'super', 'self', 'canaveral_domain'];
 
 /** The RecordKey variants a Rust source names, in paths, `use` groups and aliases. */
 export function recordFamilyNames(source) {
-  const named = new Set(rustPaths(source, 'RecordKey').map(path => path.split('::')[0]));
+  const named = new Set(rustPaths(source, 'RecordKey').map((path) => path.split('::')[0]));
   for (const root of pathRoots) {
     for (const path of rustPaths(source, root)) {
       const segments = path.split('::');
@@ -1137,7 +1409,7 @@ export function recordFamilyNames(source) {
 }
 
 /** The repository path prefixes of a domain module key, its file and its directory. */
-const modulePaths = key => {
+const modulePaths = (key) => {
   const [crate, ...segments] = key.split('::');
   if (crate !== 'canaveral-domain' || !segments.length) return [];
   const base = `${domainSource}${segments.join('/')}`;
@@ -1158,7 +1430,7 @@ export function recordFamilyViolations(files, registry) {
   const exceptions = registry.recordFamilyExceptions ?? {};
   const modules = registry.modules ?? {};
   const violations = [];
-  const ownerOf = key => {
+  const ownerOf = (key) => {
     const entry = parseModuleEntry(modules[key]);
     return typeof entry === 'object' && entry.owners.length === 1 ? entry.owners[0] : null;
   };
@@ -1166,29 +1438,44 @@ export function recordFamilyViolations(files, registry) {
   for (const [family, module] of Object.entries(families).sort()) {
     const owner = ownerOf(module);
     if (!owner) {
-      violations.push(`record family ${family} names ${module}, which is not a module with one owner`);
+      violations.push(
+        `record family ${family} names ${module}, which is not a module with one owner`,
+      );
       continue;
     }
     const prefixes = Object.keys(modules)
-      .filter(key => {
+      .filter((key) => {
         const entry = parseModuleEntry(modules[key]);
-        return typeof entry === 'object' && entry.status !== 'alias'
-          && entry.owners.length === 1 && entry.owners[0] === owner;
+        return (
+          typeof entry === 'object' &&
+          entry.status !== 'alias' &&
+          entry.owners.length === 1 &&
+          entry.owners[0] === owner
+        );
       })
       .flatMap(modulePaths);
     ownerFiles.set(family, prefixes);
   }
   const named = new Set();
   for (const [path, source] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
-    if (!path.startsWith(domainSource) || isTestSource(path) || /_tests\//.test(path)
-      || path === `${domainSource}persistence.rs` || /\benum\s+RecordKey\b/.test(rustCode(source))) continue;
+    if (
+      !path.startsWith(domainSource) ||
+      isTestSource(path) ||
+      /_tests\//.test(path) ||
+      path === `${domainSource}persistence.rs` ||
+      /\benum\s+RecordKey\b/.test(rustCode(source))
+    )
+      continue;
     for (const family of [...recordFamilyNames(withoutTests(source))].sort()) {
       const prefixes = ownerFiles.get(family);
-      if (!prefixes || prefixes.some(prefix => path === prefix || path.startsWith(prefix))) continue;
+      if (!prefixes || prefixes.some((prefix) => path === prefix || path.startsWith(prefix)))
+        continue;
       const key = `${path} ${family}`;
       named.add(key);
       if (!(key in exceptions)) {
-        violations.push(`${path} names the record family RecordKey::${family}, which ${families[family]} owns`);
+        violations.push(
+          `${path} names the record family RecordKey::${family}, which ${families[family]} owns`,
+        );
       }
     }
   }
@@ -1201,24 +1488,26 @@ export function recordFamilyViolations(files, registry) {
 
 // The rules a converted module keeps, by the name an exception cites.
 export const moduleRules = ['glob', 'owner-order', 'record', 'root-path'];
-const recordNames = new Set([...recordItems].filter(item => item !== 'apply'));
+const recordNames = new Set([...recordItems].filter((item) => item !== 'apply'));
 const exceptionValue = new RegExp(`^CVRL-\\d+(?: (?:${moduleRules.join('|')}))+$`);
 
 /** The items a crate root declares itself, as opposed to re-exporting them. */
 function rootDeclarations(source) {
   const code = rustCode(withoutTests(source));
   return new Set([
-    ...[...code.matchAll(/\b(?:struct|enum|union|trait|type|fn|const|static|mod)\s+([A-Za-z_]\w*)/g)].map(match => match[1]),
-    ...[...code.matchAll(/\bmacro_rules\s*!\s*([A-Za-z_]\w*)/g)].map(match => match[1]),
+    ...[
+      ...code.matchAll(/\b(?:struct|enum|union|trait|type|fn|const|static|mod)\s+([A-Za-z_]\w*)/g),
+    ].map((match) => match[1]),
+    ...[...code.matchAll(/\bmacro_rules\s*!\s*([A-Za-z_]\w*)/g)].map((match) => match[1]),
   ]);
 }
 
 /** The `use` declarations of a source: whether each is public, and the paths it names. */
 function useDeclarations(code) {
-  return [...code.matchAll(/(?<![\w:])(pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]+);/g)].map(match => {
+  return [...code.matchAll(/(?<![\w:])(pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]+);/g)].map((match) => {
     const paths = [];
     expandTree('', match[2], paths, new Set());
-    return { exported: Boolean(match[1]), paths: paths.map(path => path.replace(/^::/, '')) };
+    return { exported: Boolean(match[1]), paths: paths.map((path) => path.replace(/^::/, '')) };
   });
 }
 
@@ -1242,17 +1531,26 @@ export function moduleRuleFindings(files, registry) {
     const entry = parseModuleEntry(value);
     if (typeof entry === 'object' && key.split('::')[0] in moduleRoots) entries.set(key, entry);
   }
-  const locations = [...entries.keys()].map(key => [key, moduleLocation(files, key)]).filter(([, location]) => location);
-  const moduleOf = path => {
+  const locations = [...entries.keys()]
+    .map((key) => [key, moduleLocation(files, key)])
+    .filter(([, location]) => location);
+  const moduleOf = (path) => {
     let found = null;
     for (const [key, { file, directory }] of locations) {
-      if ((path === file || path.startsWith(`${directory}/`))
-        && (!found || key.split('::').length > found.split('::').length)) found = key;
+      if (
+        (path === file || path.startsWith(`${directory}/`)) &&
+        (!found || key.split('::').length > found.split('::').length)
+      )
+        found = key;
     }
     return found;
   };
-  const roots = new Map(Object.entries(moduleRoots)
-    .map(([crate, root]) => [crate, files.has(root) ? rootDeclarations(files.get(root)) : new Set()]));
+  const roots = new Map(
+    Object.entries(moduleRoots).map(([crate, root]) => [
+      crate,
+      files.has(root) ? rootDeclarations(files.get(root)) : new Set(),
+    ]),
+  );
   const permitted = registry.owners ?? {};
   const findings = [];
   const edges = [];
@@ -1267,13 +1565,15 @@ export function moduleRuleFindings(files, registry) {
     const code = rustCode(withoutTests(source));
     const ownPrefix = module.split('::').slice(1).join('::');
     for (const { exported, paths } of useDeclarations(code)) {
-      for (const used of paths.filter(item => item.endsWith('*'))) {
+      for (const used of paths.filter((item) => item.endsWith('*'))) {
         const target = used.replace(/::\*$|^\*$/, '');
         if (exported) add('glob', `re-exports the glob ${used}`);
-        else if (used === 'crate::*' || /^super(?:::|$)/.test(target)) add('glob', `imports the glob ${used}`);
+        else if (used === 'crate::*' || /^super(?:::|$)/.test(target))
+          add('glob', `imports the glob ${used}`);
         else if (target.startsWith('crate::')) {
           const inner = target.slice('crate::'.length);
-          if (inner !== ownPrefix && !inner.startsWith(`${ownPrefix}::`)) add('glob', `imports the glob ${used}`);
+          if (inner !== ownPrefix && !inner.startsWith(`${ownPrefix}::`))
+            add('glob', `imports the glob ${used}`);
         }
       }
     }
@@ -1283,27 +1583,36 @@ export function moduleRuleFindings(files, registry) {
       if (segments.length === 1 && used !== '*' && !roots.get(crate).has(used)) {
         add('root-path', `names crate::${used}, which the crate root only re-exports`);
       }
-      if (segments.some(segment => recordNames.has(segment))) add('record', `names the record layout as crate::${used}`);
+      if (segments.some((segment) => recordNames.has(segment)))
+        add('record', `names the record layout as crate::${used}`);
       let target = null;
       for (let depth = segments.length; depth > 0 && !target; depth -= 1) {
         const key = [crate, ...segments.slice(0, depth)].join('::');
         if (entries.has(key)) target = key;
       }
       if (!target || !owner) continue;
-      const related = target === module || target.startsWith(`${module}::`) || module.startsWith(`${target}::`);
+      const related =
+        target === module || target.startsWith(`${module}::`) || module.startsWith(`${target}::`);
       const peer = entries.get(target);
       if (related || peer.status === 'unsplit' || peer.owners[0] === owner) continue;
       const to = peer.owners[0];
       const allowed = to !== 'composition' && (permitted[owner] ?? []).includes(to);
       if (entry.status === 'converted') edges.push({ module, from: owner, to, allowed });
       if (to === 'composition') add('owner-order', `imports the composition module ${target}`);
-      else if (!allowed) add('owner-order', `reaches ${target} (${to}), which ${owner} may not use`);
+      else if (!allowed)
+        add('owner-order', `reaches ${target} (${to}), which ${owner} may not use`);
     }
     for (const used of new Set(rustPaths(withoutTests(source), 'super'))) {
-      if (used.split('::').some(segment => recordNames.has(segment))) add('record', `names the record layout as super::${used}`);
+      if (used.split('::').some((segment) => recordNames.has(segment)))
+        add('record', `names the record layout as super::${used}`);
     }
   }
-  const unique = new Map(findings.map(finding => [`${finding.module}|${finding.rule}|${finding.path}|${finding.text}`, finding]));
+  const unique = new Map(
+    findings.map((finding) => [
+      `${finding.module}|${finding.rule}|${finding.path}|${finding.text}`,
+      finding,
+    ]),
+  );
   return { findings: [...unique.values()], edges };
 }
 
@@ -1321,10 +1630,18 @@ export function moduleRuleFindings(files, registry) {
 export function moduleRuleViolations(files, registry, crateEdges = new Map()) {
   const { findings, edges } = moduleRuleFindings(files, registry);
   const modules = registry.modules ?? {};
-  const status = key => (typeof parseModuleEntry(modules[key]) === 'object' ? parseModuleEntry(modules[key]).status : null);
+  const status = (key) =>
+    typeof parseModuleEntry(modules[key]) === 'object'
+      ? parseModuleEntry(modules[key]).status
+      : null;
   const exceptions = registry.moduleExceptions ?? {};
   const recordAccessEntries = registry.recordAccess ?? {};
-  const excused = new Map(Object.entries(exceptions).map(([key, value]) => [key, new Set(String(value).split(' ').slice(1))]));
+  const excused = new Map(
+    Object.entries(exceptions).map(([key, value]) => [
+      key,
+      new Set(String(value).split(' ').slice(1)),
+    ]),
+  );
   const violations = [];
   const broken = new Set();
   for (const finding of findings) {
@@ -1336,19 +1653,25 @@ export function moduleRuleViolations(files, registry, crateEdges = new Map()) {
   }
   for (const [key, value] of Object.entries(exceptions).sort()) {
     if (!exceptionValue.test(value)) {
-      violations.push(`${key} has a malformed module exception "${value}": expected an issue ID and rules from ${moduleRules.join(', ')}`);
+      violations.push(
+        `${key} has a malformed module exception "${value}": expected an issue ID and rules from ${moduleRules.join(', ')}`,
+      );
       continue;
     }
-    if (status(key) !== 'converted') violations.push(`${key} has a module exception but is not converted`);
+    if (status(key) !== 'converted')
+      violations.push(`${key} has a module exception but is not converted`);
     for (const rule of excused.get(key)) {
-      if (!broken.has(`${key}|${rule}`)) violations.push(`${key} is a stale module exception for ${rule} (${value.split(' ')[0]})`);
+      if (!broken.has(`${key}|${rule}`))
+        violations.push(`${key} is a stale module exception for ${rule} (${value.split(' ')[0]})`);
     }
   }
   for (const [key, value] of Object.entries(recordAccessEntries).sort()) {
     if (!(key in modules)) violations.push(`${key} has a record access entry but is not mapped`);
     if (value === 'port') continue;
-    if (!issueId.test(value)) violations.push(`${key} has a record access entry without an issue ID`);
-    else if (!broken.has(`${key}|record`)) violations.push(`${key} is a stale record access entry (${value})`);
+    if (!issueId.test(value))
+      violations.push(`${key} has a record access entry without an issue ID`);
+    else if (!broken.has(`${key}|record`))
+      violations.push(`${key} is a stale record access entry (${value})`);
   }
   for (const [key, names] of Object.entries(registry.fixtures ?? {}).sort()) {
     if (!(key in modules)) {
@@ -1357,9 +1680,16 @@ export function moduleRuleViolations(files, registry, crateEdges = new Map()) {
     }
     const root = moduleRoots[key.split('::')[0]];
     const fixturesPath = `${root.slice(0, root.lastIndexOf('/'))}/boundary_fixtures.rs`;
-    const headings = new Set([...(files.get(fixturesPath) ?? '').matchAll(/^\/\/[/!] # (.+?)\s*$/gm)].map(match => match[1]));
+    const headings = new Set(
+      [...(files.get(fixturesPath) ?? '').matchAll(/^\/\/[/!] # (.+?)\s*$/gm)].map(
+        (match) => match[1],
+      ),
+    );
     for (const name of Array.isArray(names) ? names : []) {
-      if (!headings.has(name)) violations.push(`${key} lists the fixture "${name}" but ${fixturesPath} has no such heading`);
+      if (!headings.has(name))
+        violations.push(
+          `${key} lists the fixture "${name}" but ${fixturesPath} has no such heading`,
+        );
     }
   }
   // A crossing that an exception excuses is known debt, not a new cycle.
@@ -1372,9 +1702,10 @@ export function moduleRuleViolations(files, registry, crateEdges = new Map()) {
     if (allowed || !excused.get(module)?.has('owner-order')) link(from, to);
   }
   for (const [from, targets] of crateEdges) for (const to of targets) link(from, to);
-  const nodes = new Set([...combined.keys(), ...[...combined.values()].flatMap(set => [...set])]);
+  const nodes = new Set([...combined.keys(), ...[...combined.values()].flatMap((set) => [...set])]);
   const lists = new Map([...combined].map(([from, set]) => [from, [...set]]));
-  for (const cycle of cyclesOf(nodes, lists)) violations.push(`owner edges form a cycle: ${cycle.join(', ')}`);
+  for (const cycle of cyclesOf(nodes, lists))
+    violations.push(`owner edges form a cycle: ${cycle.join(', ')}`);
   return [...new Set(violations)].sort();
 }
 
@@ -1384,10 +1715,16 @@ export function completeViolations(registry) {
   for (const [key, value] of Object.entries(registry.modules ?? {}).sort()) {
     const entry = parseModuleEntry(value);
     if (typeof entry === 'object' && entry.status !== 'converted') {
-      violations.push(`${key} is ${entry.status === 'mapped' ? 'not converted' : `${entry.status} (${entry.issue})`}`);
+      violations.push(
+        `${key} is ${entry.status === 'mapped' ? 'not converted' : `${entry.status} (${entry.issue})`}`,
+      );
     }
   }
-  for (const section of ['moduleExceptions', 'persistenceAccessExceptions', 'recordAccessExceptions']) {
+  for (const section of [
+    'moduleExceptions',
+    'persistenceAccessExceptions',
+    'recordAccessExceptions',
+  ]) {
     for (const [key, value] of Object.entries(registry[section] ?? {}).sort()) {
       violations.push(`${key} still has a ${section} entry (${value})`);
     }
@@ -1407,16 +1744,27 @@ export function conversionReport(files, registry) {
   for (const finding of findings) {
     const entry = parseModuleEntry(modules[finding.module]);
     const converted = typeof entry === 'object' && entry.status === 'converted';
-    if (converted && !(registry.moduleExceptions ?? {})[finding.module]?.split(' ').includes(finding.rule)
-      && !(finding.rule === 'record' && finding.module in (registry.recordAccess ?? {}))) continue;
-    if (converted && finding.rule === 'record' && registry.recordAccess?.[finding.module] === 'port') continue;
+    if (
+      converted &&
+      !(registry.moduleExceptions ?? {})[finding.module]?.split(' ').includes(finding.rule) &&
+      !(finding.rule === 'record' && finding.module in (registry.recordAccess ?? {}))
+    )
+      continue;
+    if (
+      converted &&
+      finding.rule === 'record' &&
+      registry.recordAccess?.[finding.module] === 'port'
+    )
+      continue;
     if (!byModule.has(finding.module)) byModule.set(finding.module, []);
     byModule.get(finding.module).push(`  ${finding.rule}: ${finding.path} ${finding.text}`);
   }
   for (const [module, items] of [...byModule].sort(([a], [b]) => a.localeCompare(b))) {
     lines.push(`${module} (${modules[module]})`, ...[...new Set(items)].sort());
   }
-  return lines.length ? ['To convert or to clear:', ...lines].join('\n') : 'Every module passes the owner rules.';
+  return lines.length
+    ? ['To convert or to clear:', ...lines].join('\n')
+    : 'Every module passes the owner rules.';
 }
 
 // CVRL-97: Compute owns the VM driver crate. Outside canaveral-vm itself,
@@ -1437,8 +1785,9 @@ export function vmDriverViolations(files, registry) {
   const exceptions = registry.vmDriverExceptions ?? {};
   const own = moduleLocation(files, vmDriverModule);
   // A nested package does not inherit the enclosing VM crate's permissions.
-  const components = [...new Set([...vmDriverOwners, ...Object.keys(registry.components ?? {})])]
-    .sort((a, b) => b.length - a.length);
+  const components = [
+    ...new Set([...vmDriverOwners, ...Object.keys(registry.components ?? {})]),
+  ].sort((a, b) => b.length - a.length);
   const excepted = new Map();
   for (const key of Object.keys(exceptions)) {
     const file = moduleLocation(files, key)?.file;
@@ -1447,33 +1796,62 @@ export function vmDriverViolations(files, registry) {
   const violations = [];
   const offenders = new Set();
   for (const [path, source] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
-    if (isTestSource(path) || path === own?.file || (own?.directory && path.startsWith(`${own.directory}/`))) continue;
+    if (
+      isTestSource(path) ||
+      path === own?.file ||
+      (own?.directory && path.startsWith(`${own.directory}/`))
+    )
+      continue;
     if (!rustPaths(withoutTests(source), 'canaveral_vm').length) continue;
-    if (vmDriverOwners.includes(components.find(dir => path.startsWith(dir + '/')))) continue;
+    if (vmDriverOwners.includes(components.find((dir) => path.startsWith(dir + '/')))) continue;
     if (excepted.has(path)) offenders.add(excepted.get(path));
-    else violations.push(`${path} names canaveral_vm outside ${vmDriverModule} and canaveral-supervisor`);
+    else
+      violations.push(
+        `${path} names canaveral_vm outside ${vmDriverModule} and canaveral-supervisor`,
+      );
   }
   for (const [key, issue] of Object.entries(exceptions).sort()) {
     if (!offenders.has(key)) violations.push(`${key} is a stale VM driver exception (${issue})`);
-    if (!vmDriverIssue.test(issue)) violations.push(`${key} has a VM driver exception without its issue IDs`);
+    if (!vmDriverIssue.test(issue))
+      violations.push(`${key} has a VM driver exception without its issue IDs`);
   }
   return violations.sort();
 }
 
 /** The module map as a table, one module per line, for `--report`. */
 export function moduleReport(modules) {
-  const rows = Object.entries(modules ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => {
-    const entry = parseModuleEntry(value);
-    if (typeof entry === 'string') return [key, 'malformed', value];
-    return [key, entry.issue ? `${entry.status} (${entry.issue})` : entry.status, entry.owners.join(', ')];
-  });
+  const rows = Object.entries(modules ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => {
+      const entry = parseModuleEntry(value);
+      if (typeof entry === 'string') return [key, 'malformed', value];
+      return [
+        key,
+        entry.issue ? `${entry.status} (${entry.issue})` : entry.status,
+        entry.owners.join(', '),
+      ];
+    });
   const header = ['Module', 'Status', 'Owner'];
-  const widths = header.map((title, column) => Math.max(title.length, ...rows.map(row => row[column].length)));
-  const line = row => row.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd();
+  const widths = header.map((title, column) =>
+    Math.max(title.length, ...rows.map((row) => row[column].length)),
+  );
+  const line = (row) =>
+    row
+      .map((cell, column) => cell.padEnd(widths[column]))
+      .join('  ')
+      .trimEnd();
   const counts = new Map();
-  for (const [, , owner] of rows) for (const name of owner.split(', ')) counts.set(name, (counts.get(name) ?? 0) + 1);
-  const summary = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => `${name} ${count}`);
-  return [line(header), ...rows.map(line), '', `${rows.length} modules: ${summary.join(', ')}`].join('\n');
+  for (const [, , owner] of rows)
+    for (const name of owner.split(', ')) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const summary = [...counts]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, count]) => `${name} ${count}`);
+  return [
+    line(header),
+    ...rows.map(line),
+    '',
+    `${rows.length} modules: ${summary.join(', ')}`,
+  ].join('\n');
 }
 
 /** The Console's package, read from its manifest, in the shape of Cargo metadata. */
@@ -1488,9 +1866,15 @@ export function consolePackage(manifestPath, manifest) {
     }
     if (!/(?:^|\.)(?:dev-|build-)?dependencies$/.test(section)) continue;
     const entry = /^\s*([\w-]+)\s*=.*\bpath\s*=\s*"([^"]+)"/.exec(line);
-    if (entry) dependencies.push({ name: entry[1], path: resolve(dirname(manifestPath), entry[2]) });
+    if (entry)
+      dependencies.push({ name: entry[1], path: resolve(dirname(manifestPath), entry[2]) });
   }
-  return { id: 'src/apps/console', name: 'canaveral-console', manifest_path: manifestPath, dependencies };
+  return {
+    id: 'src/apps/console',
+    name: 'canaveral-console',
+    manifest_path: manifestPath,
+    dependencies,
+  };
 }
 
 /**
@@ -1501,34 +1885,52 @@ export function consolePackage(manifestPath, manifest) {
 function repositoryFiles(root, overlay) {
   const walk = (directory, keep, skip) => {
     const absolute = join(root, directory);
-    const found = existsSync(absolute) ? readdirSync(absolute, { withFileTypes: true }).flatMap(entry => {
-      const path = directory ? `${directory}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) return skip(entry.name) ? [] : walk(path, keep, skip);
-      return keep(entry.name) ? [path] : [];
-    }) : [];
+    const found = existsSync(absolute)
+      ? readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+          const path = directory ? `${directory}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) return skip(entry.name) ? [] : walk(path, keep, skip);
+          return keep(entry.name) ? [path] : [];
+        })
+      : [];
     return found;
   };
   const list = (directory, keep, skip = () => false) => {
     const prefix = `${directory}/`;
-    const added = [...overlay.keys()].filter(path => path.startsWith(prefix) && keep(path.split('/').pop()));
+    const added = [...overlay.keys()].filter(
+      (path) => path.startsWith(prefix) && keep(path.split('/').pop()),
+    );
     return [...new Set([...walk(directory, keep, skip), ...added])].sort();
   };
   return {
-    exists: path => overlay.has(path) || existsSync(join(root, path)),
-    read: path => (overlay.has(path) ? overlay.get(path) : readFileSync(join(root, path), 'utf8')),
+    exists: (path) => overlay.has(path) || existsSync(join(root, path)),
+    read: (path) =>
+      overlay.has(path) ? overlay.get(path) : readFileSync(join(root, path), 'utf8'),
     // Every Rust source below a directory, skipping build output and hidden directories.
-    rust: directory => list(directory, name => name.endsWith('.rs'), name => name === 'target' || name.startsWith('.')),
+    rust: (directory) =>
+      list(
+        directory,
+        (name) => name.endsWith('.rs'),
+        (name) => name === 'target' || name.startsWith('.'),
+      ),
     // The same, with the fragments of the API contract.
-    contracts: directory => list(directory, name => /\.(?:rs|yaml)$/.test(name), name => name === 'target' || name.startsWith('.')),
+    contracts: (directory) =>
+      list(
+        directory,
+        (name) => /\.(?:rs|yaml)$/.test(name),
+        (name) => name === 'target' || name.startsWith('.'),
+      ),
     // Every Rust, HTML, JavaScript and CSS source below a directory.
-    assets: directory => list(directory, name => /\.(?:rs|html?|js|css)$/.test(name)),
+    assets: (directory) => list(directory, (name) => /\.(?:rs|html?|js|css)$/.test(name)),
   };
 }
 
 /** The module map's sources and its violations, which need no Cargo metadata. */
 function moduleChecks(files, registry, crateEdges) {
-  const moduleSources = new Map([...new Set(Object.values(moduleRoots).map(root => dirname(root)))]
-    .flatMap(files.rust).map(path => [path, files.read(path)]));
+  const moduleSources = new Map(
+    [...new Set(Object.values(moduleRoots).map((root) => dirname(root)))]
+      .flatMap(files.rust)
+      .map((path) => [path, files.read(path)]),
+  );
   return {
     moduleSources,
     violations: [
@@ -1548,27 +1950,38 @@ function moduleChecks(files, registry, crateEdges) {
  * contents read instead of the disk, so a test can seed a violation without
  * touching the tree. `complete` adds the `--complete` rules.
  */
-export function checkRepository({ root = ROOT, metadata, consoleMetadata, overlay = new Map(), complete = false }) {
+export function checkRepository({
+  root = ROOT,
+  metadata,
+  consoleMetadata,
+  overlay = new Map(),
+  complete = false,
+}) {
   const files = repositoryFiles(root, overlay);
   const registry = JSON.parse(files.read('tools/ci/boundaries.json'));
-  const toRepository = path => posix(relative(root, path));
-  const member = name => {
-    const found = metadata.packages.find(pkg => pkg.name === name && metadata.workspace_members.includes(pkg.id));
+  const toRepository = (path) => posix(relative(root, path));
+  const member = (name) => {
+    const found = metadata.packages.find(
+      (pkg) => pkg.name === name && metadata.workspace_members.includes(pkg.id),
+    );
     if (!found) throw new Error(`Missing core package ${name}`);
     return found;
   };
-  const read = path => [path, files.read(path)];
+  const read = (path) => [path, files.read(path)];
   const daemonPackage = member(daemon);
   const daemonSources = [
     ...files.assets(`${toRepository(dirname(daemonPackage.manifest_path))}/src`),
-    ...daemonPackage.targets.filter(target => target.kind.includes('custom-build'))
-      .map(target => toRepository(target.src_path)),
+    ...daemonPackage.targets
+      .filter((target) => target.kind.includes('custom-build'))
+      .map((target) => toRepository(target.src_path)),
   ].map(read);
-  const rust = directory => files.assets(directory).filter(path => path.endsWith('.rs'));
+  const rust = (directory) => files.assets(directory).filter((path) => path.endsWith('.rs'));
   const sdkSources = rust(`${toRepository(dirname(member(sdk).manifest_path))}/src`).map(read);
   const clientSources = metadata.packages
-    .filter(pkg => metadata.workspace_members.includes(pkg.id) && isClient(pkg) && pkg.name !== sdk)
-    .flatMap(pkg => rust(`${toRepository(dirname(pkg.manifest_path))}/src`))
+    .filter(
+      (pkg) => metadata.workspace_members.includes(pkg.id) && isClient(pkg) && pkg.name !== sdk,
+    )
+    .flatMap((pkg) => rust(`${toRepository(dirname(pkg.manifest_path))}/src`))
     .map(read);
   const consoleSources = ['src/apps/console/src', 'src/apps/console/examples']
     .filter(files.exists)
@@ -1586,18 +1999,37 @@ export function checkRepository({ root = ROOT, metadata, consoleMetadata, overla
     ...(hasConsole ? consoleViolations(files.read(consoleManifest), consoleSources) : []),
     ...daemonCommandViolations(files.read('src/apps/daemon/src/local_cli.rs')),
   ];
-  const componentSources = [...new Set(Object.keys(registry.components ?? {})
-    .filter(files.exists)
-    .flatMap(files.rust))]
-    .map(read);
+  const componentSources = [
+    ...new Set(
+      Object.keys(registry.components ?? {})
+        .filter(files.exists)
+        .flatMap(files.rust),
+    ),
+  ].map(read);
   core.push(
-    ...registryViolations(metadata, consoleMetadata !== undefined ? consoleMetadata
-      : hasConsole ? consolePackage(join(root, consoleManifest), files.read(consoleManifest)) : null, registry),
-    ...pluginNameViolations(pluginWords(metadata, registry),
-      files.contracts('src').filter(path => path !== 'src/core/api/openapi.yaml').map(read), registry),
+    ...registryViolations(
+      metadata,
+      consoleMetadata !== undefined
+        ? consoleMetadata
+        : hasConsole
+          ? consolePackage(join(root, consoleManifest), files.read(consoleManifest))
+          : null,
+      registry,
+    ),
+    ...pluginNameViolations(
+      pluginWords(metadata, registry),
+      files
+        .contracts('src')
+        .filter((path) => path !== 'src/core/api/openapi.yaml')
+        .map(read),
+      registry,
+    ),
     ...owners.violations,
     ...ownerOrderViolations(metadata, registry),
-    ...contractProbeViolations(metadata, files.exists('src/core/api/openapi.yaml') ? files.read('src/core/api/openapi.yaml') : ''),
+    ...contractProbeViolations(
+      metadata,
+      files.exists('src/core/api/openapi.yaml') ? files.read('src/core/api/openapi.yaml') : '',
+    ),
     ...recordAccessViolations(componentSources, registry),
     ...persistenceAccessViolations(componentSources, registry),
     ...vmDriverViolations(new Map(componentSources), registry),
@@ -1609,9 +2041,13 @@ export function checkRepository({ root = ROOT, metadata, consoleMetadata, overla
 
 /** The Cargo metadata the check reads: every feature, every platform. */
 export function cargoMetadata(root = ROOT) {
-  return JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--all-features', '--format-version', '1'], {
-    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-  }));
+  return JSON.parse(
+    execFileSync('cargo', ['metadata', '--locked', '--all-features', '--format-version', '1'], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    }),
+  );
 }
 
 /**
@@ -1632,40 +2068,67 @@ export function seedCompile(root = ROOT) {
       if (existsSync(join(root, file))) cpSync(join(root, file), join(scratch, file));
     }
     cpSync(join(root, 'src/core/domain'), join(scratch, 'src/core/domain'), {
-      recursive: true, filter: path => !path.split(sep).includes('target'),
+      recursive: true,
+      filter: (path) => !path.split(sep).includes('target'),
     });
-    const check = () => spawnSync('cargo', ['check', '--offline', '-j', '4', '-p', 'canaveral-domain'], {
-      cwd: scratch, encoding: 'utf8', env: { ...process.env, CARGO_TARGET_DIR: join(scratch, 'target') },
-    });
+    const check = () =>
+      spawnSync('cargo', ['check', '--offline', '-j', '4', '-p', 'canaveral-domain'], {
+        cwd: scratch,
+        encoding: 'utf8',
+        env: { ...process.env, CARGO_TARGET_DIR: join(scratch, 'target') },
+      });
     const apply = join(scratch, 'src/core/domain/src/apply.rs');
     const original = readFileSync(apply, 'utf8');
     writeFileSync(apply, `${original}\nmod seeded_compile;\n`);
-    writeFileSync(join(scratch, 'src/core/domain/src/apply/seeded_compile.rs'), [
-      '// Seeded by check-boundaries.mjs --seed-compile: outside Cluster, the key is sealed.',
-      'use crate::cluster::AdmissionId;',
-      'use crate::persistence::RecordKey;',
-      '',
-      '#[allow(dead_code)]',
-      'fn seeded() -> RecordKey {',
-      '    RecordKey::LeaseAdmission(AdmissionId(uuid::Uuid::nil()))',
-      '}',
-      '',
-    ].join('\n'));
+    writeFileSync(
+      join(scratch, 'src/core/domain/src/apply/seeded_compile.rs'),
+      [
+        '// Seeded by check-boundaries.mjs --seed-compile: outside Cluster, the key is sealed.',
+        'use crate::cluster::AdmissionId;',
+        'use crate::persistence::RecordKey;',
+        '',
+        '#[allow(dead_code)]',
+        'fn seeded() -> RecordKey {',
+        '    RecordKey::LeaseAdmission(AdmissionId(uuid::Uuid::nil()))',
+        '}',
+        '',
+      ].join('\n'),
+    );
     const seeded = check();
     if (seeded.error) throw seeded.error;
-    const privacy = /error\[E0(?:451|603|616|624)\]|is private|private field|cannot initialize a tuple struct which contains private fields/;
-    if (seeded.status === 0) return { ok: false, message: 'The seeded copy compiled: a module outside Cluster can build a sealed key.' };
+    const privacy =
+      /error\[E0(?:451|603|616|624)\]|is private|private field|cannot initialize a tuple struct which contains private fields/;
+    if (seeded.status === 0)
+      return {
+        ok: false,
+        message: 'The seeded copy compiled: a module outside Cluster can build a sealed key.',
+      };
     if (!privacy.test(seeded.stderr)) {
-      return { ok: false, message: `The seeded copy failed without a privacy error:\n${seeded.stderr.split('\n').filter(line => line.startsWith('error')).join('\n')}` };
+      return {
+        ok: false,
+        message: `The seeded copy failed without a privacy error:\n${seeded.stderr
+          .split('\n')
+          .filter((line) => line.startsWith('error'))
+          .join('\n')}`,
+      };
     }
-    const errors = [...new Set(seeded.stderr.split('\n').filter(line => /^error\[/.test(line)))];
+    const errors = [...new Set(seeded.stderr.split('\n').filter((line) => /^error\[/.test(line)))];
     writeFileSync(apply, original);
     rmSync(join(scratch, 'src/core/domain/src/apply/seeded_compile.rs'));
     const clean = check();
     if (clean.status !== 0) {
-      return { ok: false, message: `The unseeded copy did not compile:\n${clean.stderr.split('\n').filter(line => line.startsWith('error')).join('\n')}` };
+      return {
+        ok: false,
+        message: `The unseeded copy did not compile:\n${clean.stderr
+          .split('\n')
+          .filter((line) => line.startsWith('error'))
+          .join('\n')}`,
+      };
     }
-    return { ok: true, message: `The seeded copy fails with ${errors.join('; ')}, and the unseeded copy compiles.` };
+    return {
+      ok: true,
+      message: `The seeded copy fails with ${errors.join('; ')}, and the unseeded copy compiles.`,
+    };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -1677,9 +2140,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     try {
       result = seedCompile();
     } catch (error) {
-      result = { ok: false, message: error.code === 'ENOENT'
-        ? 'Cargo is required for the compile seed. Add cargo to PATH and rerun.'
-        : `The compile seed could not run: ${error.message}` };
+      result = {
+        ok: false,
+        message:
+          error.code === 'ENOENT'
+            ? 'Cargo is required for the compile seed. Add cargo to PATH and rerun.'
+            : `The compile seed could not run: ${error.message}`,
+      };
     }
     (result.ok ? console.log : console.error)(result.message);
     process.exit(result.ok ? 0 : 1);
@@ -1698,9 +2165,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
     metadata = cargoMetadata();
   } catch (error) {
-    console.error(error.code === 'ENOENT'
-      ? 'Cargo is required to check the core boundary. Add cargo to PATH and rerun.'
-      : `Could not read Cargo metadata for the core boundary: ${error.message}`);
+    console.error(
+      error.code === 'ENOENT'
+        ? 'Cargo is required to check the core boundary. Add cargo to PATH and rerun.'
+        : `Could not read Cargo metadata for the core boundary: ${error.message}`,
+    );
     process.exit(1);
   }
   const core = checkRepository({ metadata, complete: process.argv.includes('--complete') });

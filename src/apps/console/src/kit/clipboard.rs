@@ -2,13 +2,14 @@
 
 use super::{measure, theme};
 use gpui_kit::{
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+    SharedString, Styled as _, TestSupportExt as _, Window,
     component::ActiveTheme as _,
     component::{
         clipboard::Clipboard,
         input::{IndentInline, OutdentInline, Textarea, TextareaState},
     },
-    div, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, TestSupportExt as _, Window,
+    div,
 };
 
 /// Puts text on the system clipboard.

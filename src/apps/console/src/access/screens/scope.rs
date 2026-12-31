@@ -9,11 +9,11 @@
 
 use canaveral_sdk::types::{Id, OrganisationListItem, Project};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, Subscription,
+    AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, Subscription, div,
 };
 
 use crate::{
-    api::{live, Live, Session},
+    api::{Live, Session, live},
     kit::{self, Pick},
     model::{live::LiveState, text, text::permanent as words},
 };

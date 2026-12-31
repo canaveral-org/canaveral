@@ -68,10 +68,10 @@ pub(crate) use linux::suitable;
 mod linux {
     use super::*;
     use crate::private_file::private_state_dir;
-    use canaveral_container::{install_pinned_runtime, PinnedRuntime};
+    use canaveral_container::{PinnedRuntime, install_pinned_runtime};
     use canaverald::compute::engine;
-    use canaverald::member_volumes::{not_held, release_mount, ServiceWriters};
-    use serde_json::{json, Value};
+    use canaverald::member_volumes::{ServiceWriters, not_held, release_mount};
+    use serde_json::{Value, json};
     use std::io;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     use std::os::unix::process::CommandExt;

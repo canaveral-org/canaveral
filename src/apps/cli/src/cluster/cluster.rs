@@ -1,17 +1,16 @@
 use super::{
+    Api, Failure, NO_START, Start,
     render::{self, Cell, Listing, Tone},
-    Api, Failure, Start, NO_START,
 };
 use crate::local;
 use canaveral_sdk::{
-    compose_join_string,
-    types::{HostRoleV1, NodeBudgets, NodeRoles, NodeTenancy},
     Body, CredentialKind, JoinMaterial, JoinStringError, ListOptions, ReadNodeLogOptions,
-    RemoveNodeOptions,
+    RemoveNodeOptions, compose_join_string,
+    types::{HostRoleV1, NodeBudgets, NodeRoles, NodeTenancy},
 };
 use clap::{Args, Subcommand};
 use serde::de::DeserializeOwned;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::Write as _,
     net::{IpAddr, SocketAddr},
@@ -276,7 +275,7 @@ async fn restart_service(
         None if api.operation_id.is_some() => {
             return Err(local(
                 "--operation-id repeats an earlier request, so it needs the --start-id of that request too. Nothing was sent",
-            ))
+            ));
         }
         None => {
             let found = look(api, client.list_node_services(node)).await?;
@@ -430,7 +429,7 @@ async fn once_as<T: 'static>(
                 version,
                 to,
                 led,
-            })
+            });
         }
         Err(failure) => return Err(failure),
     };
@@ -808,7 +807,7 @@ impl Node {
             Self::Restart(machine) => return machine.ask(api, Ask::Restart).await,
             Self::ShutDown(machine) => return machine.ask(api, Ask::ShutDown).await,
             Self::Services { node_id } => {
-                return look(api, client.list_node_services(node_id)).await
+                return look(api, client.list_node_services(node_id)).await;
             }
             Self::RestartService {
                 node_id,
@@ -824,7 +823,7 @@ impl Node {
                 return look(api, client.read_node_log(node_id, options)).await;
             }
             Self::Hardware { node_id } => {
-                return look(api, client.get_node_hardware(node_id)).await
+                return look(api, client.get_node_hardware(node_id)).await;
             }
             Self::Network { node_id } => return look(api, client.get_node_network(node_id)).await,
             Self::NetworkSettings {
@@ -1119,9 +1118,11 @@ mod tests {
             id = fake.requests().pop().unwrap().operation_id.unwrap();
             assert_eq!(failure.json()["code"], "outcome_unknown");
             assert_eq!(failure.json()["bootId"], json!(BOOT));
-            assert!(failure
-                .to_string()
-                .contains(&format!("--operation-id {id} --boot-id {BOOT}")));
+            assert!(
+                failure
+                    .to_string()
+                    .contains(&format!("--operation-id {id} --boot-id {BOOT}"))
+            );
         }
 
         // By now the machine may have restarted. Without the start that was
@@ -1483,8 +1484,7 @@ mod tests {
             new.reply("getNodeNetwork", change(id, look));
         }
         new.reply("keepNodeNetwork", receipt("accepted"));
-        let chosen =
-            "--port 52:54:00:12:34:56 --address 192.0.2.5/24 --router 192.0.2.1 --name-server 192.0.2.1";
+        let chosen = "--port 52:54:00:12:34:56 --address 192.0.2.5/24 --router 192.0.2.1 --name-server 192.0.2.1";
         let settings = network_settings(chosen).unwrap();
         let reply = settings.run_over(&api, Some(&moved)).await;
         assert_eq!(reply.ok().unwrap()["network"]["change"]["state"], "kept");

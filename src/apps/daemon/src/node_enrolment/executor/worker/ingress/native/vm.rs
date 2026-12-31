@@ -193,7 +193,7 @@ impl Probe {
         tag: u8,
     ) {
         self.check(stream, tag, tag.into(), "forwarded").await;
-        let at = clock.sample_non_decreasing().unwrap().1 .0;
+        let at = clock.sample_non_decreasing().unwrap().1.0;
         assert!(at < deadline);
         eprintln!("KVM ingress response {tag} host boot ns {at} deadline {deadline}");
     }
@@ -206,7 +206,7 @@ impl Probe {
         clock: &BootClock,
         deadline: u64,
     ) {
-        let attempted = clock.sample_non_decreasing().unwrap().1 .0;
+        let attempted = clock.sample_non_decreasing().unwrap().1.0;
         assert!(attempted >= deadline);
         // Even a write accepted by the client TCP stack may not be forwarded.
         match stream.try_write(&[3]) {
@@ -221,7 +221,7 @@ impl Probe {
             result => panic!("inconclusive write after the deadline: {result:?}"),
         }
         closed(stream).await;
-        let seen = clock.sample_non_decreasing().unwrap().1 .0;
+        let seen = clock.sample_non_decreasing().unwrap().1.0;
         eprintln!(
             "KVM ingress tried established stream at {attempted}, closed by {seen} host boot ns"
         );
@@ -239,10 +239,10 @@ impl Probe {
             .await
             .unwrap();
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ConnectionRefused);
-        let refused = clock.sample_non_decreasing().unwrap().1 .0;
+        let refused = clock.sample_non_decreasing().unwrap().1.0;
         let mut stream = direct_health(witness).expect("VM health path also failed");
         self.check(&mut stream, 0, 2, step).await;
-        let live = clock.sample_non_decreasing().unwrap().1 .0;
+        let live = clock.sample_non_decreasing().unwrap().1.0;
         eprintln!("KVM ingress {step} refused at {refused}, guest live at {live} host boot ns");
     }
 

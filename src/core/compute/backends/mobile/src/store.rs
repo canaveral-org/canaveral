@@ -273,11 +273,13 @@ pub fn open_at(
     flags: OFlags,
     mode: Mode,
 ) -> io::Result<File> {
-    name.into_with_c_str(|name| loop {
-        match fd::openat(&parent, name, flags, mode) {
-            Ok(file) => return Ok(File::from(file)),
-            Err(error) if error == Errno::INTR => continue,
-            Err(error) => return Err(error),
+    name.into_with_c_str(|name| {
+        loop {
+            match fd::openat(&parent, name, flags, mode) {
+                Ok(file) => return Ok(File::from(file)),
+                Err(error) if error == Errno::INTR => continue,
+                Err(error) => return Err(error),
+            }
         }
     })
     .map_err(Into::into)
@@ -321,7 +323,7 @@ fn make_private_at(parent: &File, name: &OsStr) -> Result<File> {
         Ok(directory) => directory,
         Err(error) if not_a_directory(&error) => return private_directory_required(),
         Err(error) if error.raw_os_error() == Some(libc::EACCES) => {
-            return private_directory_required()
+            return private_directory_required();
         }
         Err(error) => return Err(inspected(error)),
     };
@@ -1476,12 +1478,14 @@ mod tests {
             Code::Ownership
         );
         // The deny entry also keeps this test from deleting its own directory.
-        assert!(std::process::Command::new("/bin/chmod")
-            .args(["-R", "-N"])
-            .arg(&root)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("/bin/chmod")
+                .args(["-R", "-N"])
+                .arg(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1545,12 +1549,14 @@ mod tests {
                 assert_eq!(found.err().unwrap().code, Code::Ownership);
             }
         }
-        assert!(std::process::Command::new("/bin/chmod")
-            .args(["-R", "-N"])
-            .arg(&root)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("/bin/chmod")
+                .args(["-R", "-N"])
+                .arg(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

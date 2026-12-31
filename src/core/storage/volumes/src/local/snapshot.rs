@@ -11,12 +11,12 @@
 //! reason that a service finds its disk full.
 
 use super::{
-    no_space, usage, Action, CopyId, Entry, Error, Floors, Identity, Journal, Limits, LocalVolumes,
-    MarkerState, Refusal, Root, VolumeId,
+    Action, CopyId, Entry, Error, Floors, Identity, Journal, Limits, LocalVolumes, MarkerState,
+    Refusal, Root, VolumeId, no_space, usage,
 };
 use crate::disk::{
-    full_sync, marker, private, read_attribute, read_attributes, try_exclusive, write_attribute,
-    MARGIN,
+    MARGIN, full_sync, marker, private, read_attribute, read_attributes, try_exclusive,
+    write_attribute,
 };
 use rustix::{
     fs::{self, AtFlags, FlockOperation, Mode, OFlags, SeekFrom, XattrFlags},
@@ -43,7 +43,7 @@ use uuid::Uuid;
 mod changes;
 
 pub use changes::Writes;
-use changes::{copy_parts, rehash, Changes};
+use changes::{Changes, copy_parts, rehash};
 
 pub(crate) const DIRECTORY: &str = ".snapshots";
 /// The copy whose filesystem this disk holds. Absent on a disk that was
@@ -541,7 +541,7 @@ impl Snapshots {
                 if (snapshot.source.volume, snapshot.source.copy)
                     == (source.identity.volume, source.identity.copy) =>
             {
-                return Ok(snapshot)
+                return Ok(snapshot);
             }
             Err(SnapshotError::Missing) => {}
             Ok(_) => return Err(SnapshotError::Conflict),

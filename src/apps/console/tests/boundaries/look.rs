@@ -564,9 +564,11 @@ fn part_types(source: &str) -> BTreeSet<&str> {
     tokens(visible_source(source))
         .windows(3)
         .filter_map(|words| match words {
-            [Word("RenderOnce" | "IntoElement" | "Element"), Word("for"), Word(name)] => {
-                Some(*name)
-            }
+            [
+                Word("RenderOnce" | "IntoElement" | "Element"),
+                Word("for"),
+                Word(name),
+            ] => Some(*name),
             _ => None,
         })
         .collect()

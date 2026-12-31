@@ -1,8 +1,8 @@
 //! What a service container runs: its image and its environment variables.
 
 use crate::{
-    HealthCheck, PluginName, RegistryImageDescriptor, ServiceContainer, ServiceSpec,
-    SERVICE_FOLDERS_FEATURE,
+    HealthCheck, PluginName, RegistryImageDescriptor, SERVICE_FOLDERS_FEATURE, ServiceContainer,
+    ServiceSpec,
 };
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};

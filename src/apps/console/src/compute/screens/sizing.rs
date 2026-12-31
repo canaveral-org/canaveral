@@ -4,16 +4,16 @@
 
 use canaveral_sdk::types::ServiceSpec;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, App, Context, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Toggled, Window,
+    AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Toggled, Window, div, prelude::FluentBuilder as _, px, rgb, svg,
 };
 
 use crate::{
     kit::{self, Field},
     model::{
         errors::Wording,
-        look::{share, Kind, Tone},
+        look::{Kind, Tone, share},
         palette::Rgb,
         service_create::{self as form, Machines, Size},
         text::new_service as words,

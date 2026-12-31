@@ -2,28 +2,28 @@
 use crate::{
     control_features::OrdinaryRenewal,
     control_membership::ControlRelayGate,
-    control_proof::{ca_public_key, Checkpoint, Proof, Refusal, RETAINED_STEPS},
+    control_proof::{Checkpoint, Proof, RETAINED_STEPS, Refusal, ca_public_key},
 };
 use canaveral_domain::persistence::{
-    lab_loss_timing, lookup_protected_host_loss, loss_timing_profile, protected_host_loss_target,
-    record_protected_host_loss, Reader, Transaction,
+    Reader, Transaction, lab_loss_timing, lookup_protected_host_loss, loss_timing_profile,
+    protected_host_loss_target, record_protected_host_loss,
 };
 use canaveral_domain::{
-    check_lease_renewal, Actor, Command, LeaseAdmission, LeasePosition, LeaseRenewal, Mutation,
-    NodeActor, StorageResult, INITIAL_EPOCH, LEASE_DURATION_NS,
+    Actor, Command, INITIAL_EPOCH, LEASE_DURATION_NS, LeaseAdmission, LeasePosition, LeaseRenewal,
+    Mutation, NodeActor, StorageResult, check_lease_renewal,
 };
+use canaveral_store::StoreMarker;
 use canaveral_store::replication::{
     AssignedConfiguration, ConsensusGate, DurableChange, GateDecision, GateEntry, GateRequest,
     GateState, LeaderCommandPhase, LossAdmission, LossApplyEvidence, LossSubject, LossTiming,
     PeerIdentity, PromiseRequest, RenewalInstant,
 };
-use canaveral_store::StoreMarker;
 use canaveral_supervisor::{
+    BootClock, Outcome, RenewalAccess,
     renewal::{
         ConfigurationInput, Heartbeat, LeaseDuration, LogId, RenewalPolicy, Roster,
         VerifiedEnvelope,
     },
-    BootClock, Outcome, RenewalAccess,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -439,11 +439,7 @@ impl AuthorityEpoch {
 
     /// Epoch zero is never valid.
     pub const fn new(epoch: u64) -> Option<Self> {
-        if epoch == 0 {
-            None
-        } else {
-            Some(Self(epoch))
-        }
+        if epoch == 0 { None } else { Some(Self(epoch)) }
     }
 
     /// From the marker the local store was opened and checked against.
@@ -865,10 +861,11 @@ mod tests {
         };
         assert_eq!(gate.loss_timing(&command, &admission, &rows).unwrap(), None);
         rows.lab = true;
-        assert!(gate
-            .loss_timing(&command, &admission, &rows)
-            .unwrap()
-            .is_some());
+        assert!(
+            gate.loss_timing(&command, &admission, &rows)
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

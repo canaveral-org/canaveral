@@ -101,10 +101,10 @@
 //! is pending before it dispatches one, and after a tick it gives ready
 //! input or dispatch a turn before ticking again.
 
-pub use crate::transport::{Transport, MAX_WRITE_BYTES};
+pub use crate::transport::{MAX_WRITE_BYTES, Transport};
 use canaveral_agent_protocol::{
-    self as protocol, Binding, DeadlineKind, Deadlines, Fault, Message, Session, Side,
-    StreamBinding, IO_TIMEOUT,
+    self as protocol, Binding, DeadlineKind, Deadlines, Fault, IO_TIMEOUT, Message, Session, Side,
+    StreamBinding,
 };
 use canaveral_capability::{
     Advertisement, ByteRange, Empty, Error, NetworkForward, NetworkTunnel, Operation, Reply,

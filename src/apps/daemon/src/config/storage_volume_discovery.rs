@@ -1,13 +1,13 @@
 //! Exercise the real discovery and dispatch gates without starting a runtime.
-use super::{commit, owner_of, provision_pair, read, stop, Fixture, LostCancellation, Mounts};
+use super::{Fixture, LostCancellation, Mounts, commit, owner_of, provision_pair, read, stop};
 use crate::storage_host::{
     ServiceVolumeAdmission, ServiceVolumeRuns,
     ServiceVolumeScan::{self, End, Visited},
     ServiceVolumeStep::{Held, Pending, Ready, Released},
     StorageHostError, VolumeFault, VolumeHold,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
-use canaveral_container::{launch, AttachmentId, VolumeMount};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use canaveral_container::{AttachmentId, VolumeMount, launch};
 use canaveral_domain::*;
 use std::{collections::BTreeMap, sync::Mutex};
 use uuid::Uuid;

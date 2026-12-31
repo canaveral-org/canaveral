@@ -17,14 +17,14 @@ use crate::{
 use axum::{
     body::Bytes,
     extract::{
-        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         FromRequestParts,
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
     http::request::Parts,
 };
 use futures_util::{
-    stream::{SplitSink, SplitStream},
     SinkExt, StreamExt,
+    stream::{SplitSink, SplitStream},
 };
 use serde::Serialize;
 use std::{
@@ -34,7 +34,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::{mpsc, watch},
-    time::{timeout, timeout_at, Instant},
+    time::{Instant, timeout, timeout_at},
 };
 
 const SUBPROTOCOL: &str = "canaveral.connect.v1";

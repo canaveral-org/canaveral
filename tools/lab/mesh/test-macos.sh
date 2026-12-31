@@ -26,8 +26,8 @@ ran_exactly() {
   local log=$1 outcome=$2
   grep -qx 'running 1 test' "$log" || return 1
   case $outcome in
-  ok) grep -Eq '^test result: ok\. 1 passed; 0 failed' "$log" ;;
-  failed) grep -Eq '^test result: FAILED\. 0 passed; 1 failed' "$log" ;;
+    ok) grep -Eq '^test result: ok\. 1 passed; 0 failed' "$log" ;;
+    failed) grep -Eq '^test result: FAILED\. 0 passed; 1 failed' "$log" ;;
   esac
 }
 

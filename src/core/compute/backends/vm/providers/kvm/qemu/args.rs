@@ -1,5 +1,5 @@
-use super::{lasting, AGENT_CHANNEL, FIRMWARE_VARS, OVERLAY, QMP_SOCKET, SCREEN_SOCKET};
-use crate::{first_boot::mac_text, Architecture, Boot, Network, VmSpec, WindowsPhase};
+use super::{AGENT_CHANNEL, FIRMWARE_VARS, OVERLAY, QMP_SOCKET, SCREEN_SOCKET, lasting};
+use crate::{Architecture, Boot, Network, VmSpec, WindowsPhase, first_boot::mac_text};
 use serde_json::json;
 use std::{
     io,

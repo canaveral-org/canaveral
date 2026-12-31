@@ -6,11 +6,12 @@
 use super::{AdmittedSocket, HostnameWorker};
 use crate::ingress::upstream::{Activity, DialError, Lease, Upstream};
 use canaveral_domain::{
-    canonical_hostname, HostnameCertificate, HostnameHttpsGrant, IngressRetirement,
+    HostnameCertificate, HostnameHttpsGrant, IngressRetirement, canonical_hostname,
 };
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use http_body_util::{Either, Full};
 use hyper::{
+    Method, Request, Response, StatusCode, Uri, Version,
     body::{Bytes, Incoming},
     client::conn::http1::{self as client, SendRequest},
     header::{self, HeaderMap, HeaderName, HeaderValue},
@@ -18,12 +19,11 @@ use hyper::{
     server::conn::http1 as server,
     service::service_fn,
     upgrade::OnUpgrade,
-    Method, Request, Response, StatusCode, Uri, Version,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::{
-    pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName},
     ServerConfig,
+    pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject},
 };
 use std::{
     collections::BTreeMap,
@@ -31,7 +31,7 @@ use std::{
     future::Future,
     io,
     net::IpAddr,
-    pin::{pin, Pin},
+    pin::{Pin, pin},
     sync::{Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
@@ -121,8 +121,7 @@ fn server_config(hostname: &str, chain_pem: &str, private_key: &[u8]) -> io::Res
     .map_err(refused)?;
     let key =
         PrivateKeyDer::try_from(private_key.to_vec()).map_err(|_| io::ErrorKind::InvalidData)?;
-    let mut config =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let mut config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()
             .map_err(refused)?
             .with_no_client_auth()
@@ -367,13 +366,13 @@ impl Proxy {
                 return answer;
             }
             Err(Refusal::ReplicaFailed) => {
-                return text(StatusCode::BAD_GATEWAY, "This service did not answer.")
+                return text(StatusCode::BAD_GATEWAY, "This service did not answer.");
             }
             Err(Refusal::ReplicaSilent) => {
                 return text(
                     StatusCode::GATEWAY_TIMEOUT,
                     "This service took too long to answer.",
-                )
+                );
             }
         };
         *response.version_mut() = Version::HTTP_11;

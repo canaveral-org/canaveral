@@ -2,7 +2,7 @@
 //! does not. Each is made here and saved before the machine gets it, so that
 //! there is never a disk whose key nobody has.
 
-use super::{problem, save_private, Failure};
+use super::{Failure, problem, save_private};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -173,9 +173,11 @@ mod tests {
         fs::write(&path, format!("{key}\n")).unwrap();
         assert_eq!(read(&path).unwrap(), key);
         fs::write(&path, "correct horse battery staple").unwrap();
-        assert!(read(&path)
-            .unwrap_err()
-            .to_string()
-            .contains("holds no recovery key"));
+        assert!(
+            read(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("holds no recovery key")
+        );
     }
 }

@@ -287,7 +287,9 @@ pub(super) fn resolution_failure(
         ),
         PullError::Platform => format!("{image} has no version for {architecture}."),
         PullError::RateLimited => {
-            format!("The registry is limiting downloads of {image}. Canaveral tries again within the hour.")
+            format!(
+                "The registry is limiting downloads of {image}. Canaveral tries again within the hour."
+            )
         }
         PullError::Transport | PullError::Status | PullError::Timeout | PullError::Busy => {
             format!("The registry of {image} could not be reached. Canaveral tries again shortly.")

@@ -131,7 +131,11 @@ async fn departing_voter_signs_the_step_it_cannot_read_from_a_quorum() {
 
     // Three voters were signed by the voters that could reach them, also by
     // the one that was cut off after it applied that step.
-    let [(joint, first, first_signatures), (anchor, second, second_signatures)] = &steps[..] else {
+    let [
+        (joint, first, first_signatures),
+        (anchor, second, second_signatures),
+    ] = &steps[..]
+    else {
         panic!("expected two archived steps, got {}", steps.len());
     };
     assert_eq!(first, &three);

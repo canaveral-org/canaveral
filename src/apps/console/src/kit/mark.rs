@@ -3,7 +3,7 @@
 
 use super::measure;
 use gpui_kit::{
-    canvas, point, px, App, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, Window,
+    App, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, Window, canvas, point, px,
 };
 
 use super::{

@@ -8,9 +8,9 @@ use canaveral_console::{
     model::palette::Appearance,
 };
 use gpui_kit::{
-    platform, point, px, size, test::TestWindowExt as _, AnyWindowHandle, App, AppContext as _,
-    Entity, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    PlatformInput, Point, Result, Window,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, PlatformInput, Point, Result, Window, platform, point,
+    px, size, test::TestWindowExt as _,
 };
 use image::RgbaImage;
 

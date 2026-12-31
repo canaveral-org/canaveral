@@ -4,13 +4,13 @@ use super::measure;
 use std::f32::consts::TAU;
 
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, point, prelude::FluentBuilder as _, px, App, Bounds,
-    Div, FontWeight, Hsla, IntoElement, LineCap, ParentElement as _, PathBuilder, PathStyle,
-    Pixels, SharedString, StrokeOptions, Styled as _, Window,
+    App, Bounds, Div, FontWeight, Hsla, IntoElement, LineCap, ParentElement as _, PathBuilder,
+    PathStyle, Pixels, SharedString, StrokeOptions, Styled as _, Window, canvas,
+    component::ActiveTheme as _, div, point, prelude::FluentBuilder as _, px,
 };
 
 use super::{hue, paint};
-use crate::model::look::{percent, ALMOST_FULL};
+use crate::model::look::{ALMOST_FULL, percent};
 
 /// A ring `size` points wide. Without a `part` it is empty and has a dash
 /// inside: nothing is known, which is not the same as zero. A ring under 40

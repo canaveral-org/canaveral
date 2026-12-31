@@ -6,17 +6,16 @@ mod slot;
 use crate::workload_host::*;
 pub use attachments::{AttachmentCall, AttachmentPort, AttachmentState, FakeAttachments};
 use canaveral_domain::{
-    permanent_assignment, Actor, Applied, Command, CommandV2, ErrorCode, Mutation, Node, NodeActor,
-    Object, Outcome, PermanentExecution, PermanentHold, PermanentObservation,
-    PermanentObservationState, PermanentProtection, PermanentResolution, PermanentResource,
-    PermanentRun, PermanentRunUpdate, PermanentState, PlacementDecision, Query, QueryKind,
-    ReplicaReport, ReplicaState, Resource, StopEvidence, Store, StoreError, Version, View,
-    VolumeAccess,
+    Actor, Applied, Command, CommandV2, ErrorCode, Mutation, Node, NodeActor, Object, Outcome,
+    PermanentExecution, PermanentHold, PermanentObservation, PermanentObservationState,
+    PermanentProtection, PermanentResolution, PermanentResource, PermanentRun, PermanentRunUpdate,
+    PermanentState, PlacementDecision, Query, QueryKind, ReplicaReport, ReplicaState, Resource,
+    StopEvidence, Store, StoreError, Version, View, VolumeAccess, permanent_assignment,
 };
 use journal::{
-    held_step, journal_operation, operation_id, pending_reason, read_journal, save_journal, Journal,
+    Journal, held_step, journal_operation, operation_id, pending_reason, read_journal, save_journal,
 };
-use slot::{plan_slot, SlotAction, SlotInput};
+use slot::{SlotAction, SlotInput, plan_slot};
 use std::{io, path::PathBuf, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -333,7 +332,7 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
         let code = match error {
             ReconcileError::Rejected(code) => Some(*code),
             ReconcileError::ProtectionUnavailable | ReconcileError::RemoteDispatchUnavailable => {
-                return
+                return;
             }
             _ => None,
         };
@@ -678,7 +677,7 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
                 if view.permit == Some(work.permit)
                     || view.runs.iter().any(|run| run.work == work) =>
             {
-                return Ok(RunView::for_slot(view, work))
+                return Ok(RunView::for_slot(view, work));
             }
             Ok(_)
             | Err(ReconcileError::Rejected(
@@ -778,7 +777,7 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
             });
             match action {
                 SlotAction::RemoteDispatch => {
-                    return Err(ReconcileError::RemoteDispatchUnavailable)
+                    return Err(ReconcileError::RemoteDispatchUnavailable);
                 }
                 SlotAction::RefreshVolumes => {
                     self.propose(
@@ -838,7 +837,7 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
                     };
                 }
                 SlotAction::ProtectionUnavailable => {
-                    return Err(ReconcileError::ProtectionUnavailable)
+                    return Err(ReconcileError::ProtectionUnavailable);
                 }
                 SlotAction::Place(request) => {
                     let View::PlacementDecision(decision) = self
@@ -873,7 +872,7 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
                             .await?;
                         }
                         PlacementDecision::Blocked { reason, .. } => {
-                            return Ok(ReconcileStep::PlacementBlocked(reason))
+                            return Ok(ReconcileStep::PlacementBlocked(reason));
                         }
                         _ => return Err(ReconcileError::RemoteDispatchUnavailable),
                     }
@@ -1083,7 +1082,7 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
                             // A refusal reports its placement block, as in
                             // dispatch_effect; a pending port keeps `pending`.
                             Some(blocked @ ReconcileStep::PlacementBlocked(_)) => {
-                                return Ok(blocked)
+                                return Ok(blocked);
                             }
                             Some(_) => {}
                         }
@@ -1145,7 +1144,7 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
                 container: match (container, runnable) {
                     // A runnable virtual machine has no named components.
                     (Some(_), true) => {
-                        return Err(ReconcileError::Rejected(ErrorCode::InvalidRequest))
+                        return Err(ReconcileError::Rejected(ErrorCode::InvalidRequest));
                     }
                     // For a retiring permit, only distinguish a component
                     // exit from an exit of the whole VM.

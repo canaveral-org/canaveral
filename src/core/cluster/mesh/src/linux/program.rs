@@ -521,11 +521,7 @@ mod tests {
                         1 => {
                             assert_eq!(r1, MAP);
                             assert_eq!(stack[slot(r2, 4)], [0; 4]);
-                            if map.is_some() {
-                                VALUE
-                            } else {
-                                0
-                            }
+                            if map.is_some() { VALUE } else { 0 }
                         }
                         125 => now,
                         2 => {

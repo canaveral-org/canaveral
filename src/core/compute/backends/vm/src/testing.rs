@@ -1,10 +1,10 @@
 //! Reusable contract checks and a portable in-memory driver.
 
-use crate::{authorize_supervisor, SupervisorToken};
 use crate::{
     Architecture, ContinuousInstant, Driver, DriverError, ErrorCode, InstanceHandle, Limits,
     Observation, Prepared, Probe, ReservedRun, Result, RunRef, StopOutcome, VmSpec, VmState,
 };
+use crate::{SupervisorToken, authorize_supervisor};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -663,10 +663,10 @@ impl MemoryDriver {
                     match instance.observation.state {
                         VmState::Stopped => {}
                         VmState::LaunchUnknown => {
-                            return Err(DriverError::OutcomeUnknown(ErrorCode::LaunchPending))
+                            return Err(DriverError::OutcomeUnknown(ErrorCode::LaunchPending));
                         }
                         VmState::Running | VmState::Paused | VmState::Suspended => {
-                            return Err(DriverError::Refused(ErrorCode::InstanceAlreadyRunning))
+                            return Err(DriverError::Refused(ErrorCode::InstanceAlreadyRunning));
                         }
                         _ => return Err(DriverError::Refused(ErrorCode::InstanceIsStopped)),
                     }
@@ -696,19 +696,19 @@ impl MemoryDriver {
                         }
                     }
                     VmState::Running if paused => {
-                        return Err(DriverError::Refused(ErrorCode::InstanceAlreadyRunning))
+                        return Err(DriverError::Refused(ErrorCode::InstanceAlreadyRunning));
                     }
                     VmState::Paused if paused && !instance.supervised => {
-                        return Err(DriverError::Refused(ErrorCode::DeadlineRequired))
+                        return Err(DriverError::Refused(ErrorCode::DeadlineRequired));
                     }
                     VmState::Running | VmState::Paused | VmState::Suspended
                         if !paused && instance.supervised =>
                     {
-                        return Err(DriverError::Refused(ErrorCode::DeadlineRequired))
+                        return Err(DriverError::Refused(ErrorCode::DeadlineRequired));
                     }
                     VmState::Running | VmState::Paused | VmState::Suspended => {}
                     VmState::LaunchUnknown => {
-                        return Err(DriverError::OutcomeUnknown(ErrorCode::LaunchPending))
+                        return Err(DriverError::OutcomeUnknown(ErrorCode::LaunchPending));
                     }
                     _ => return Err(DriverError::Refused(ErrorCode::InstanceIsStopped)),
                 }

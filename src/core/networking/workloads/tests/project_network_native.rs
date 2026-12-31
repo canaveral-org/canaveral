@@ -1358,7 +1358,9 @@ fi
             std::thread::sleep(Duration::from_millis(40));
         }
         assert!(!timed.ping(client_addr));
-        println!("native packet proof: local deadline fenced ingress and egress with the controller idle");
+        println!(
+            "native packet proof: local deadline fenced ingress and egress with the controller idle"
+        );
 
         assert_eq!(lab.run(Command::Ready(a_handle, true)), Outcome::Updated);
         assert_eq!(

@@ -2,15 +2,15 @@ use std::fs;
 
 use canaveral_console::api;
 use canaveral_sdk::{
+    ApiOrigin, CanaveralClient, ClientOptions, Credentials, Secret,
     stored::SessionStore,
     types::{OrganisationRole, OwnerSetup},
-    ApiOrigin, CanaveralClient, ClientOptions, Credentials, Secret,
 };
 use gpui_kit::TestAppContext;
 
 use super::common::{
     self,
-    daemon::{set_up_account, Daemon},
+    daemon::{Daemon, set_up_account},
 };
 
 /// The person who gets the setup credential owns the new organisation, and

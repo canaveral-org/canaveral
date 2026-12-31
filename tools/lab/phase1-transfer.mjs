@@ -1,16 +1,17 @@
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { pipeline } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 
-export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 export function read(path, limit) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || !stat.size || stat.size > limit) throw new Error('Expected a bounded, regular build file.');
+    if (!stat.isFile() || !stat.size || stat.size > limit)
+      throw new Error('Expected a bounded, regular build file.');
     const bytes = Buffer.alloc(stat.size);
     for (let at = 0; at < bytes.length;) {
       const n = readSync(fd, bytes, at, bytes.length - at);
@@ -45,43 +46,82 @@ function own(cancel) {
 }
 
 // Keep the verified bytes in memory until the guest has received them.
-export async function transfer(guest, receiverName, args, files, timeoutMs = 180_000, outputLimit = 4096) {
+export async function transfer(
+  guest,
+  receiverName,
+  args,
+  files,
+  timeoutMs = 180_000,
+  outputLimit = 4096,
+) {
   const receiver = readFileSync(new URL(`./${receiverName}.sh`, import.meta.url), 'utf8');
   // Deploy reads a single JSON request to EOF. Binary receivers need framing.
-  const lengths = receiverName === 'phase1-deploy-guest' ? [] : files.map(file => String(file.length));
-  const child = spawn('limactl', [
-    '--tty=false', 'shell', '--start=false', '--reconnect=false', '--workdir', '/opt/canaveral-lab',
-    guest, '/bin/bash', '-c', receiver, receiverName, ...args, ...lengths,
-  ], {
-    // Lima accepts a custom SSH alias. Always use its normal transport.
-    env: { ...process.env, SSH: 'ssh' }, stdio: ['pipe', 'pipe', 'inherit'], detached: true,
-  });
+  const lengths =
+    receiverName === 'phase1-deploy-guest' ? [] : files.map((file) => String(file.length));
+  const child = spawn(
+    'limactl',
+    [
+      '--tty=false',
+      'shell',
+      '--start=false',
+      '--reconnect=false',
+      '--workdir',
+      '/opt/canaveral-lab',
+      guest,
+      '/bin/bash',
+      '-c',
+      receiver,
+      receiverName,
+      ...args,
+      ...lengths,
+    ],
+    {
+      // Lima accepts a custom SSH alias. Always use its normal transport.
+      env: { ...process.env, SSH: 'ssh' },
+      stdio: ['pipe', 'pipe', 'inherit'],
+      detached: true,
+    },
+  );
   // Own only this transfer's process group, including any SSH child.
   let interrupted = false;
   function cancel() {
     interrupted = true;
     if (child.pid && child.exitCode === null && child.signalCode === null) {
-      try { process.kill(-child.pid, 'SIGKILL'); }
-      catch (error) { if (error.code !== 'ESRCH') throw error; }
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+      }
     }
   }
   const release = own(cancel);
   const timer = setTimeout(cancel, timeoutMs);
   let output = '';
   child.stdout.setEncoding('utf8');
-  child.stdout.on('data', chunk => {
+  child.stdout.on('data', (chunk) => {
     if (output.length + chunk.length > outputLimit) cancel();
     else output += chunk;
   });
   try {
-    const [exit, sent] = await Promise.allSettled([once(child, 'close'), pipeline(files, child.stdin)]);
-    if (interrupted || exit.status !== 'fulfilled' || exit.value[0] !== 0 || sent.status !== 'fulfilled') {
+    const [exit, sent] = await Promise.allSettled([
+      once(child, 'close'),
+      pipeline(files, child.stdin),
+    ]);
+    if (
+      interrupted ||
+      exit.status !== 'fulfilled' ||
+      exit.value[0] !== 0 ||
+      sent.status !== 'fulfilled'
+    ) {
       throw new Error('Guest transfer or verification failed.');
     }
   } finally {
     clearTimeout(timer);
     release();
   }
-  try { return JSON.parse(output); }
-  catch { throw new Error('Guest returned an invalid receipt.'); }
+  try {
+    return JSON.parse(output);
+  } catch {
+    throw new Error('Guest returned an invalid receipt.');
+  }
 }

@@ -158,11 +158,13 @@ async fn legacy_viewer_uses_member_access_without_invalidating_its_watch() {
         .send(Method::GET, &format!("{base}/members"), admin, None, None)
         .await
         .json();
-    assert!(members["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| { entry["id"] == json!(member_id) && entry["role"] == "member" }));
+    assert!(
+        members["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["id"] == json!(member_id) && entry["role"] == "member" })
+    );
 
     let before = server.send(Method::GET, &history, admin, None, None).await;
     before.assert_status(200);

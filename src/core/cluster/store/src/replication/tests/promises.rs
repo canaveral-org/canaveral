@@ -150,12 +150,14 @@ async fn a_discontinuity_restarts_each_original_hold_and_catch_up_earns_no_time(
 
     *group.gates[0].renewal_instant.lock().unwrap() = None;
     group.node(0).refresh_promise_reservations().await.unwrap();
-    assert!(group
-        .node(0)
-        .reserve_legacy_promise_fixture(promise.clone())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        group
+            .node(0)
+            .reserve_legacy_promise_fixture(promise.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
     sample(&group, 0, 100, 57).await;
     assert!(!drained(group.node(0), &promise.scope).await);
 
@@ -182,19 +184,23 @@ async fn exact_scope_and_challenge_bind_each_hold_and_fresh_contact_stops_issuan
     let group = Group::start_with_gate(review_seed(508), 1, GateMode::Test).await;
     let store = group.node(0);
     let promise = request(&group, target()).await;
-    assert!(store
-        .reserve_legacy_promise_fixture(promise.clone())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .reserve_legacy_promise_fixture(promise.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
     authorize(&group, 0);
     let term = store.leader_command_authority().await.unwrap().term;
     *group.gates[0].promise_contact_term.lock().unwrap() = Some(term);
-    assert!(store
-        .reserve_legacy_promise_fixture(promise.clone())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .reserve_legacy_promise_fixture(promise.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
     *group.gates[0].promise_contact_term.lock().unwrap() = None;
 
     let mut configuration = store.view().await.unwrap().committed;
@@ -205,18 +211,22 @@ async fn exact_scope_and_challenge_bind_each_hold_and_fresh_contact_stops_issuan
     let other_scope = PromiseScope::from_configuration(&configuration, 0).unwrap();
     let mut invalid = promise.clone();
     invalid.scope = other_scope.clone();
-    assert!(store
-        .reserve_legacy_promise_fixture(invalid)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .reserve_legacy_promise_fixture(invalid)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let mut invalid = promise.clone();
     invalid.duration_nanos = u64::MAX;
-    assert!(store
-        .reserve_legacy_promise_fixture(invalid)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .reserve_legacy_promise_fixture(invalid)
+            .await
+            .unwrap()
+            .is_none()
+    );
     for invalid in [
         PromiseRequest {
             challenge: Uuid::nil(),
@@ -248,11 +258,13 @@ async fn exact_scope_and_challenge_bind_each_hold_and_fresh_contact_stops_issuan
             ..promise.clone()
         },
     ] {
-        assert!(store
-            .reserve_legacy_promise_fixture(invalid)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .reserve_legacy_promise_fixture(invalid)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
     // The writer remains available while admission holds the authority
     // guard. A promise must still wait for that guard before it can write.
@@ -264,11 +276,15 @@ async fn exact_scope_and_challenge_bind_each_hold_and_fresh_contact_stops_issuan
         () = std::future::ready(()) => {}
     }
     let scope = promise.scope.clone();
-    assert!(store
-        .database
-        .run(move |handle| { super::super::promises::scope_drained(&handle.connection, &scope) })
-        .await
-        .unwrap());
+    assert!(
+        store
+            .database
+            .run(move |handle| {
+                super::super::promises::scope_drained(&handle.connection, &scope)
+            })
+            .await
+            .unwrap()
+    );
     drop(guard);
     assert_eq!(pending.await.unwrap(), Some(promise.clone()));
     assert!(drained(store, &other_scope).await);
@@ -285,11 +301,13 @@ async fn exact_scope_and_challenge_bind_each_hold_and_fresh_contact_stops_issuan
     );
     let mut newer = promise.clone();
     newer.duration_nanos += 1;
-    assert!(store
-        .reserve_legacy_promise_fixture(newer)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .reserve_legacy_promise_fixture(newer)
+            .await
+            .unwrap()
+            .is_none()
+    );
     sample(&group, 0, 100, 10 + HOLD).await;
     assert!(drained(store, &promise.scope).await);
     let mut newer = promise.clone();
@@ -303,11 +321,13 @@ async fn exact_scope_and_challenge_bind_each_hold_and_fresh_contact_stops_issuan
         Some(newer)
     );
     *group.gates[0].promise_contact_term.lock().unwrap() = Some(term);
-    assert!(store
-        .reserve_legacy_promise_fixture(promise.clone())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .reserve_legacy_promise_fixture(promise.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
     sample(&group, 0, 100, 10 + 2 * HOLD - 1).await;
     assert!(!drained(store, &promise.scope).await);
     sample(&group, 0, 100, 10 + 2 * HOLD).await;
@@ -322,12 +342,14 @@ async fn a_shorter_later_round_cannot_shorten_an_earlier_hold() {
         authorize(&group, replica);
     }
     let short = request(&group, target()).await;
-    assert!(group
-        .node(2)
-        .reserve_legacy_promise_fixture(short.clone())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        group
+            .node(2)
+            .reserve_legacy_promise_fixture(short.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
     let long = PromiseRequest {
         duration_nanos: 20,
         challenge: Uuid::from_u128(243),
@@ -378,10 +400,12 @@ async fn holds_defer_loss_and_unresolved_pins_refuse_only_the_target() {
     }
     let cmd = leader_test_command();
     let leader = group.node(0);
-    assert!(leader
-        .propose_leader_command(old, cmd.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(old, cmd.clone())
+            .await
+            .is_err()
+    );
     assert_eq!(leader.oldest_historical_loss_pin().await.unwrap(), None);
     group.stop(0).await;
     group.gates[1]
@@ -416,11 +440,13 @@ async fn holds_defer_loss_and_unresolved_pins_refuse_only_the_target() {
         let mut later = promise.clone();
         later.challenge = Uuid::from_u128(241);
         later.sent.elapsed_nanos += 10;
-        assert!(leader
-            .reserve_legacy_promise_fixture(later.clone())
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            leader
+                .reserve_legacy_promise_fixture(later.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
         later.target.node_id = Uuid::from_u128(242);
         assert_eq!(
             leader
@@ -439,8 +465,8 @@ async fn holds_defer_loss_and_unresolved_pins_refuse_only_the_target() {
 #[tokio::test(start_paused = true)]
 async fn committed_cutoff_refuses_promises_only_for_the_exact_incarnation() {
     use canaveral_domain::{
-        persistence::{Record, RecordKey, Transaction},
         Actor, CommandV2, Mutation, NodeActor,
+        persistence::{Record, RecordKey, Transaction},
     };
     let group = Group::start_with_gate(review_seed(515), 1, GateMode::Test).await;
     authorize(&group, 0);

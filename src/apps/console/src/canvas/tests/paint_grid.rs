@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 use canaveral_sdk::types::Id;
 use gpui_kit::{
-    size, test::TestWindowExt as _, AppContext as _, TestAppContext, VisualTestContext,
+    AppContext as _, TestAppContext, VisualTestContext, size, test::TestWindowExt as _,
 };
 
 use super::*;
@@ -270,10 +270,12 @@ async fn project_blocks_paint_text_and_marks_on_the_same_grid(cx: &mut TestAppCo
                     |sample| matches!(sample, Painted::Icon("icons/hard-drive.svg", place)
                     if close(*place, at(26., 128.)))
                 ));
-                assert!(trace
-                    .iter()
-                    .any(|sample| matches!(sample, Painted::Text(text, place, _)
-                    if text == "uploads" && close(*place, at(48., 128.)))));
+                assert!(
+                    trace
+                        .iter()
+                        .any(|sample| matches!(sample, Painted::Text(text, place, _)
+                    if text == "uploads" && close(*place, at(48., 128.))))
+                );
             }
         }
     })

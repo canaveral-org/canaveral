@@ -2,28 +2,28 @@
 //! local server.
 
 use axum::{
+    Router,
     body::{Body, Bytes},
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
         Path,
+        ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, Method, StatusCode, Uri},
     response::IntoResponse,
     routing::{any, get},
-    Router,
 };
 use canaveral_sdk::{
-    generate_credential, ApiOrigin, CanaveralClient, CapabilitySession, CertificateProblem,
-    ClientOptions, CredentialKind, Credentials, Error, ErrorCode, ListOptions, NetworkStream,
-    UncertainReason, Uuid, WatchScope, MAX_FRAME_BYTES,
+    ApiOrigin, CanaveralClient, CapabilitySession, CertificateProblem, ClientOptions,
+    CredentialKind, Credentials, Error, ErrorCode, ListOptions, MAX_FRAME_BYTES, NetworkStream,
+    UncertainReason, Uuid, WatchScope, generate_credential,
 };
-use futures_util::{future::BoxFuture, StreamExt};
-use serde_json::{json, Value};
+use futures_util::{StreamExt, future::BoxFuture};
+use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -33,8 +33,8 @@ use tokio::{
     sync::mpsc,
 };
 use tokio_rustls::{
-    rustls::{pki_types::PrivateKeyDer, ServerConfig},
     TlsAcceptor,
+    rustls::{ServerConfig, pki_types::PrivateKeyDer},
 };
 
 /// A client with a session token, and that token.

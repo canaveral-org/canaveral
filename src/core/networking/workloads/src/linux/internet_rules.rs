@@ -2,10 +2,10 @@
 //! rules on both ends of its link, the way out they are bound to, and
 //! whether another firewall on the machine stops it.
 
+use crate::Error;
 use crate::link::Link;
 use crate::policy::INTERNAL;
 use crate::range::Prefix;
-use crate::Error;
 use serde_json::Value;
 use std::net::Ipv4Addr;
 
@@ -123,10 +123,12 @@ pub(crate) fn way(
             .as_deref()
             .and_then(|answer| serde_json::from_slice(answer).ok())
             .ok_or(InternetBlock::NoRoute)?;
-        let [Answer {
-            dev: Some(dev),
-            gateway,
-        }] = answers.as_slice()
+        let [
+            Answer {
+                dev: Some(dev),
+                gateway,
+            },
+        ] = answers.as_slice()
         else {
             return Err(InternetBlock::NoRoute);
         };
@@ -176,7 +178,9 @@ fn denied_set(denied: &[Ipv4Addr]) -> String {
         .iter()
         .map(|address| format!(", {address}"))
         .collect();
-    format!("  set denied {{ type ipv4_addr; flags interval; auto-merge; elements = {{ {INTERNAL}{denied} }}; }}\n")
+    format!(
+        "  set denied {{ type ipv4_addr; flags interval; auto-merge; elements = {{ {INTERNAL}{denied} }}; }}\n"
+    )
 }
 
 /// The host's side. Without a `way` nothing is forwarded, and no rule makes
@@ -317,8 +321,12 @@ pub(crate) fn mesh_table(
     let set = denied_set(denied);
     let (mut asked, mut answered) = (String::new(), String::new());
     for resolver in resolvers {
-        asked += &format!("    oifname \"{LINK}\" ip daddr {resolver} meta l4proto {{ udp, tcp }} th dport 53 counter accept\n");
-        answered += &format!("    iifname \"{LINK}\" ip saddr {resolver} meta l4proto {{ udp, tcp }} th sport 53 ct state established counter accept\n");
+        asked += &format!(
+            "    oifname \"{LINK}\" ip daddr {resolver} meta l4proto {{ udp, tcp }} th dport 53 counter accept\n"
+        );
+        answered += &format!(
+            "    iifname \"{LINK}\" ip saddr {resolver} meta l4proto {{ udp, tcp }} th sport 53 ct state established counter accept\n"
+        );
     }
     format!(
         "table inet {TABLE} {{
@@ -622,7 +630,9 @@ mod tests {
         // Before connection tracking and any address translation.
         assert!(open.contains("type filter hook prerouting priority raw;"));
         assert!(open.contains("fib daddr type != unicast counter drop"));
-        assert!(open.contains("ip daddr @denied counter drop\n    udp dport 266 counter drop\n  }"));
+        assert!(
+            open.contains("ip daddr @denied counter drop\n    udp dport 266 counter drop\n  }")
+        );
     }
 
     #[test]

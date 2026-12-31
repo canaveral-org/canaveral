@@ -1,11 +1,11 @@
 use super::{
-    args::clean_path, disk, process, quiet_command, wait_tool_until, BootInstant, FIRMWARE_VARS,
-    TOOL_TIMEOUT,
+    BootInstant, FIRMWARE_VARS, TOOL_TIMEOUT, args::clean_path, disk, process, quiet_command,
+    wait_tool_until,
 };
 use crate::{
-    qemu_owner::{OwnedDirectory, OwnedPath, Record, TpmState, WindowsOwner},
     Boot, DriverError, ErrorCode, InstanceHandle, PinnedWindowsMedia, Result, SupervisorToken,
     VmSpec, WindowsBoot, WindowsPhase,
+    qemu_owner::{OwnedDirectory, OwnedPath, Record, TpmState, WindowsOwner},
 };
 use rustix::{
     fs::{self as fd_fs, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags},

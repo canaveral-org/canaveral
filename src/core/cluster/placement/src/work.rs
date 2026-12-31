@@ -2,7 +2,7 @@
 //! room. The answers here only explain: nothing in this module stops work.
 
 use crate::{
-    allocation, CapacityLedger, LevelId, PlacementNode, PlacementRequest, Resources, Timestamp,
+    CapacityLedger, LevelId, PlacementNode, PlacementRequest, Resources, Timestamp, allocation,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -194,8 +194,8 @@ pub fn make_room(
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        admit_assignment, missing_room, AssignmentFacts, Bucket, HostPlatform, HostRole, Node,
-        NodeInventory, NodeState, WorkloadKind,
+        AssignmentFacts, Bucket, HostPlatform, HostRole, Node, NodeInventory, NodeState,
+        WorkloadKind, admit_assignment, missing_room,
     };
     use std::collections::BTreeSet;
 

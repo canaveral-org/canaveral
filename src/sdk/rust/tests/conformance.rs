@@ -7,12 +7,12 @@
 //! list below disagree.
 
 use canaveral_sdk::{
-    testing::{FakeApi, FakeRequest, FakeResponse},
     ApiOrigin, Body, Call, CanaveralClient, ClientOptions, CredentialKind, Credentials, Error,
     ExplainPlacementOptions, GetServiceOptions, ListOptions, RemoveNodeOptions, UncertainReason,
     Uuid, WatchEvent, WatchKind, WatchScope,
+    testing::{FakeApi, FakeRequest, FakeResponse},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
 fn directory() -> PathBuf {

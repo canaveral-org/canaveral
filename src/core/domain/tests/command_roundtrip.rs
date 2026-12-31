@@ -2812,14 +2812,18 @@ fn command_roundtrip() {
         .unwrap();
         return;
     }
-    assert!(serde_json::to_string(&Outcome::from(Applied::Rejected(
-        ErrorCode::LossRetentionFull
-    )))
-    .is_err());
-    assert!(serde_json::from_str::<Outcome>(
-        r#"{"version":"1","outcome":{"kind":"rejected","value":"loss_retention_full"}}"#
-    )
-    .is_err());
+    assert!(
+        serde_json::to_string(&Outcome::from(Applied::Rejected(
+            ErrorCode::LossRetentionFull
+        )))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<Outcome>(
+            r#"{"version":"1","outcome":{"kind":"rejected","value":"loss_retention_full"}}"#
+        )
+        .is_err()
+    );
     let golden = include_str!("command_v2.json");
     assert_eq!(encoded, golden);
     assert_eq!(serde_json::from_str::<Golden>(golden).unwrap(), fixture);

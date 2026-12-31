@@ -1,8 +1,8 @@
 use crate::access::accept_resilient;
 use crate::auth::Prefix;
 use crate::{
-    api::{build, ApiPorts},
     ApiConfig, ChangeSignal, Limits,
+    api::{ApiPorts, build},
 };
 use axum::extract::ConnectInfo;
 use canaveral_domain::{ErrorCode, Problem, Store};
@@ -23,7 +23,7 @@ use tokio::{
     net::TcpListener,
     sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
-    time::{timeout, Instant},
+    time::{Instant, timeout},
 };
 use tokio_rustls::TlsAcceptor;
 
@@ -67,7 +67,7 @@ impl BoundListener {
             (None, None) => {
                 return Err(
                     "a non-loopback listener requires TLS certificate and private key paths".into(),
-                )
+                );
             }
             _ => return Err("configure both the TLS certificate and private key paths".into()),
         };
@@ -105,7 +105,7 @@ impl BoundListener {
 }
 
 fn load_tls(cert: PathBuf, key: PathBuf) -> Result<TlsAcceptor, ServerError> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     let invalid = |_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,

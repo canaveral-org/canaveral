@@ -4,8 +4,8 @@
 use super::*;
 use canaveral_domain::Version;
 use std::{
-    sync::{atomic::AtomicUsize, Mutex},
-    task::{ready, Context, Poll},
+    sync::{Mutex, atomic::AtomicUsize},
+    task::{Context, Poll, ready},
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 

@@ -13,7 +13,7 @@ use super::container::readiness;
 use super::network::EndpointGrants;
 use super::*;
 use crate::network::{
-    EndpointCandidate, ProjectEndpointAliases, ProjectEndpointSnapshot, MAX_PROJECT_ENDPOINTS,
+    EndpointCandidate, MAX_PROJECT_ENDPOINTS, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

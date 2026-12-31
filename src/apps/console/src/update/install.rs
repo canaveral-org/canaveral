@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime},
@@ -20,12 +20,12 @@ use std::{
 
 use rustix::{
     buffer::spare_capacity,
-    fs::{getxattr, renameat_with, setxattr, RenameFlags, XattrFlags, CWD},
+    fs::{CWD, RenameFlags, XattrFlags, getxattr, renameat_with, setxattr},
 };
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::{source, Offer, Problem, Refusal, Source, Track};
+use super::{Offer, Problem, Refusal, Source, Track, source};
 
 const IDENTIFIER: &str = "com.canaveral.console";
 const EXECUTABLE: &str = "Contents/MacOS/canaveral-console";
@@ -202,18 +202,18 @@ impl Quitting {
     /// Stops a download or an installation. When this returns, the new app has
     /// started or the older one is in its place, and no exchange follows.
     pub fn stop(&self) {
-        self.0 .0.store(true, Ordering::SeqCst);
+        self.0.0.store(true, Ordering::SeqCst);
         drop(self.hold());
     }
 
     pub(super) fn asked(&self) -> bool {
-        self.0 .0.load(Ordering::SeqCst)
+        self.0.0.load(Ordering::SeqCst)
     }
 
     /// Held during what quitting has to wait for: a download, which it stops,
     /// and an exchange of the apps until that is final.
     pub(super) fn hold(&self) -> MutexGuard<'_, ()> {
-        self.0 .1.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.1.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

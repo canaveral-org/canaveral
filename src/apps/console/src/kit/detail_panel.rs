@@ -1,24 +1,24 @@
 //! Shared surfaces and rows for details beside a workspace.
 
 use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
     component::{
         button::{ButtonCustomVariant, ButtonVariants as _},
         tooltip::Tooltip,
     },
     div,
     prelude::FluentBuilder as _,
-    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
 };
 
 use gpui_kit::{
+    Stateful,
     base::{ObservedElement, StyledExt as _},
     component::Sizable as _,
-    Stateful,
 };
 
-use super::{card, column, kind_color, line, look::hsla, measure, palette, Gap, Icon, Symbol};
+use super::{Gap, Icon, Symbol, card, column, kind_color, line, look::hsla, measure, palette};
 use crate::model::{
     look::{Kind, Tone},
     palette::Rgb,

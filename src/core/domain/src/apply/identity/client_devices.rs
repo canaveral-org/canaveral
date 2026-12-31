@@ -1,7 +1,7 @@
 //! Account devices are bound to a normal authenticated session at first use.
 
 use super::{records::*, *};
-use crate::client_devices::{valid_label, CLIENT_DEVICE_DAY, CLIENT_DEVICE_IDLE};
+use crate::client_devices::{CLIENT_DEVICE_DAY, CLIENT_DEVICE_IDLE, valid_label};
 
 /// A session copied after it has started to be used must not create another
 /// device, and a session left signed in may not silently register a device.

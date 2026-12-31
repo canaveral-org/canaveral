@@ -16,15 +16,15 @@ use crate::{
     ApiOrigin, CanaveralClient, CertificateProblem, ClientOptions, ConfigError, Credentials, Error,
 };
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use futures_util::{stream::FuturesOrdered, StreamExt};
+use futures_util::{StreamExt, stream::FuturesOrdered};
 use std::{
     fmt,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use url::{form_urlencoded, Url};
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 const PREFIX: &str = "canaveral://connect";

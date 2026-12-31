@@ -1,19 +1,20 @@
 // Test-only preload for limactl.stub. Run real private Unix sockets and
 // temporary files. Replace platform probes and all process launches.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import child from 'node:child_process';
-import { syncBuiltinESMExports } from 'node:module';
 import { once } from 'node:events';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer, createConnection } from 'node:net';
-import { promisify } from 'node:util';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
 const scenario = process.env.LAB_TEST_MOVE_CASE;
 const slots = ['source', 'destination'];
-const uuid = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
-const test = 'node_enrolment::control::renewal_tests::vm_placement_tests::process::handoff::real_kvm_move_between_supervisors';
+const uuid = (n) => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
+const test =
+  'node_enrolment::control::renewal_tests::vm_placement_tests::process::handoff::real_kvm_move_between_supervisors';
 const guest = process.cwd().split('/').pop();
 const boot = guest.endsWith('h1') ? uuid(4) : guest.endsWith('h2') ? uuid(5) : uuid(10);
 Object.defineProperty(process, 'platform', { value: 'linux' });
@@ -45,21 +46,29 @@ fs.readFileSync = (path, ...args) => {
 };
 let monotonicReads = 0;
 process.hrtime.bigint = () => sampleCentiseconds(Math.floor(monotonicReads++ / 2)) * 10_000_000n;
-fs.lstatSync = (path, ...args) => path === '/etc/canaveral-lab-guest'
-  ? { uid: 0, mode: 0o600, isFile: () => true } : stat(path, ...args);
+fs.lstatSync = (path, ...args) =>
+  path === '/etc/canaveral-lab-guest'
+    ? { uid: 0, mode: 0o600, isFile: () => true }
+    : stat(path, ...args);
 child.execFileSync = (file, args) => {
   if (file === '/usr/bin/ps') {
     assert.deepEqual(args, ['-e', '-o', 'comm=']);
     assert.equal(daemonScans++, samples / 5);
-    return scenario === 'chrony' && destination ? 'systemd\nchronyd\n' : 'systemd\n systemd-timesyn\n';
+    return scenario === 'chrony' && destination
+      ? 'systemd\nchronyd\n'
+      : 'systemd\n systemd-timesyn\n';
   }
   if (file === '/usr/sbin/adjtimex') {
     assert.deepEqual(args, ['--print']);
     assert.equal(settingsReads++, samples / 5);
     assert.equal(daemonScans, settingsReads);
     const tick = scenario === 'tick' && destination ? 10_001 : 10_000;
-    const frequency = destination && scenario === 'fast-clock' ? 32_768_001 :
-      destination && scenario === 'slow-clock' ? -32_768_001 : -65_536;
+    const frequency =
+      destination && scenario === 'fast-clock'
+        ? 32_768_001
+        : destination && scenario === 'slow-clock'
+          ? -32_768_001
+          : -65_536;
     return '        mode: 0\n   frequency: ' + frequency + '\n        tick: ' + tick + '\n';
   }
   if (file === 'dpkg-query') return '1:8.2';
@@ -75,18 +84,20 @@ child.execFileSync = (file, args) => {
 
 async function readThroughClose(socket) {
   let payload = '';
-  socket.on('data', chunk => { payload += chunk; });
+  socket.on('data', (chunk) => {
+    payload += chunk;
+  });
   await once(socket, 'end');
   return payload;
 }
 
 async function simulate(directory, role) {
-  const path = slot => directory + '/' + slot + '.sock';
+  const path = (slot) => directory + '/' + slot + '.sock';
   const echo = Buffer.from([0, 0, 0, 4, 101, 99, 104, 111]);
   const destinationPrefix = Buffer.alloc(4);
   destinationPrefix.writeUInt32BE('destination'.length + 130000);
   if (role === 'control') {
-    const connections = slots.map(slot => {
+    const connections = slots.map((slot) => {
       const server = createServer({ allowHalfOpen: true });
       server.listen(path(slot));
       return once(server, 'connection').then(([socket]) => {
@@ -109,7 +120,8 @@ async function simulate(directory, role) {
   } else {
     const socket = createConnection({ path: path(role), allowHalfOpen: true });
     const data = await readThroughClose(socket);
-    const header = role === 'destination' ? Buffer.concat([echo, destinationPrefix]).toString() : '';
+    const header =
+      role === 'destination' ? Buffer.concat([echo, destinationPrefix]).toString() : '';
     assert.equal(data, header + role + '*'.repeat(130000));
     // Keep the reporting direction open after receiving EOF.
     await sleep(20);
@@ -118,12 +130,20 @@ async function simulate(directory, role) {
 }
 
 async function run(file, args) {
-  const value = key => args.find(v => v.startsWith(key + '=')).slice(key.length + 1);
+  const value = (key) => args.find((v) => v.startsWith(key + '=')).slice(key.length + 1);
   assert.equal(file, 'sudo');
   assert.deepEqual(args.slice(0, 3), ['-n', 'systemd-run', '--quiet']);
   assert.ok(args.includes('NoNewPrivileges=yes') && args.includes('KillMode=control-group'));
   assert.ok(args.includes('RuntimeMaxSec=670s') && value('BindReadOnlyPaths').endsWith('/media'));
-  assert.deepEqual(args.slice(-7), ['--ignored', '--exact', test, '--nocapture', '--color', 'never', '--test-threads=1']);
+  assert.deepEqual(args.slice(-7), [
+    '--ignored',
+    '--exact',
+    test,
+    '--nocapture',
+    '--color',
+    'never',
+    '--test-threads=1',
+  ]);
   const role = value('CNV_TEST_MOVE_ROLE');
   const run = value('CNV_TEST_MOVE_RUN');
   const directory = value('CNV_TEST_MOVE_DIRECTORY');
@@ -142,32 +162,66 @@ async function run(file, args) {
     await sleep(20000);
   }
   await simulate(directory, role);
-  const position = index => ({ term: 3, leader: uuid(8), index });
-  const record = control ? {
-    media, run, workload: uuid(1), source: uuid(2), destination: uuid(3),
-    source_boot: uuid(4), destination_boot: uuid(5), source_run: uuid(6), destination_run: uuid(7),
-    source_permit: 1, destination_permit: 2, source_grant: position(63),
-    after_source_retirement: position(67), after_destination_permit: position(70),
-    destination_grant: position(76), after_destination_release: position(80),
-  } : {
-    session: { run, media, slot: role }, host: uuid(2 + slots.indexOf(role)), boot, workload: uuid(1),
-    execution: uuid(6 + slots.indexOf(role)), permit: 1 + slots.indexOf(role),
-    first_sent_ns: 0, first_due_ns: 90000000000, marker_ns: 1000000000, renewed_sent_ns: 12000000000,
-    renewed_due_ns: 102000000000, complete_by_ns: 104200000000, confirmed_ns: 102999999999,
-    native_halt: { running_ns: 91000000000, halt_record_ns: 102000000000, stopped_ns: 102100000000 },
-  };
+  const position = (index) => ({ term: 3, leader: uuid(8), index });
+  const record = control
+    ? {
+        media,
+        run,
+        workload: uuid(1),
+        source: uuid(2),
+        destination: uuid(3),
+        source_boot: uuid(4),
+        destination_boot: uuid(5),
+        source_run: uuid(6),
+        destination_run: uuid(7),
+        source_permit: 1,
+        destination_permit: 2,
+        source_grant: position(63),
+        after_source_retirement: position(67),
+        after_destination_permit: position(70),
+        destination_grant: position(76),
+        after_destination_release: position(80),
+      }
+    : {
+        session: { run, media, slot: role },
+        host: uuid(2 + slots.indexOf(role)),
+        boot,
+        workload: uuid(1),
+        execution: uuid(6 + slots.indexOf(role)),
+        permit: 1 + slots.indexOf(role),
+        first_sent_ns: 0,
+        first_due_ns: 90000000000,
+        marker_ns: 1000000000,
+        renewed_sent_ns: 12000000000,
+        renewed_due_ns: 102000000000,
+        complete_by_ns: 104200000000,
+        confirmed_ns: 102999999999,
+        native_halt: {
+          running_ns: 91000000000,
+          halt_record_ns: 102000000000,
+          stopped_ns: 102100000000,
+        },
+      };
   if (scenario === 'crossed' && role === 'destination') record.execution = uuid(6);
   if (scenario === 'late' && role === 'source') record.native_halt.stopped_ns = 104200000001;
   if (scenario === 'order' && control) record.after_source_retirement = position(71);
   if (scenario === 'media' && control) record.media[0] ^= 1;
   if (scenario === 'failure' && role === 'source') throw new Error('test failed');
-  const offset = role === 'source' ? 10000000000000001n :
-    scenario === 'overlap' ? 900006000900n : 900030000900n;
-  const raw = JSON.stringify(record, (k, v) => k.endsWith('_ns') ? JSON.rawJSON(String(BigInt(v) + offset)) : v);
+  const offset =
+    role === 'source' ? 10000000000000001n : scenario === 'overlap' ? 900006000900n : 900030000900n;
+  const raw = JSON.stringify(record, (k, v) =>
+    k.endsWith('_ns') ? JSON.rawJSON(String(BigInt(v) + offset)) : v,
+  );
   fs.writeFileSync(directory + '/' + role + '.json', raw);
   return { stdout: 'test ' + test + ' ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n' };
 }
-child.execFile = () => { throw new Error('Unexpected spawn'); };
-child.execFile[promisify.custom] = (...args) => Object.assign(run(...args), { child: { stdin: { end() {} } } });
+child.execFile = () => {
+  throw new Error('Unexpected spawn');
+};
+child.execFile[promisify.custom] = (...args) =>
+  Object.assign(run(...args), { child: { stdin: { end() {} } } });
 syncBuiltinESMExports();
-setTimeout(() => { console.error('Test relay timed out'); process.exit(1); }, 10000).unref();
+setTimeout(() => {
+  console.error('Test relay timed out');
+  process.exit(1);
+}, 10000).unref();

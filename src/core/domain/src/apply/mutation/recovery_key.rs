@@ -2,7 +2,7 @@
 //! the public key; the CLI keeps the private key on the operator's machine.
 
 use super::*;
-use crate::{valid_recovery_public_key, verify_rotation, RecoveryKey, MAX_RECOVERY_ROTATIONS};
+use crate::{MAX_RECOVERY_ROTATIONS, RecoveryKey, valid_recovery_public_key, verify_rotation};
 
 /// The registered key, if any.
 pub(in crate::apply) fn current(reader: &impl Reader) -> StorageResult<Option<RecoveryKey>> {

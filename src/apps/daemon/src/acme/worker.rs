@@ -1,20 +1,20 @@
 use super::*;
 use super::{
-    control::{command, keep_certificate_clock, LeaderControl, OrderControl},
+    control::{LeaderControl, OrderControl, command, keep_certificate_clock},
     plan::{self, PrepareAction, Reconcile},
 };
 use crate::{
-    api::network::hostname::{inspect_txt, HostnameTxtResolver, SystemResolver},
+    api::network::hostname::{HostnameTxtResolver, SystemResolver, inspect_txt},
     control_features::require_ephemeral_clock,
 };
 use canaveral_domain::{
-    Applied, ErrorCode, HostnameClaim, HostnameOrder, HostnameOrderFailure as Failure,
-    HostnameOrderState as State, HostnameOrderUpdate as Update, HostnameProofResult, HostnameQuery,
-    HostnameState, HostnameVerification, HostnameWrappingKeyIssue, Mutation, Object, Outcome,
-    QueryKind, Store, Timestamp, View, HOSTNAME_PROOF_MAX_AGE,
+    Applied, ErrorCode, HOSTNAME_PROOF_MAX_AGE, HostnameClaim, HostnameOrder,
+    HostnameOrderFailure as Failure, HostnameOrderState as State, HostnameOrderUpdate as Update,
+    HostnameProofResult, HostnameQuery, HostnameState, HostnameVerification,
+    HostnameWrappingKeyIssue, Mutation, Object, Outcome, QueryKind, Store, Timestamp, View,
 };
 use canaveral_store::SqliteStore;
-use futures_util::{stream, StreamExt};
+use futures_util::{StreamExt, stream};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -671,7 +671,7 @@ impl<C: OrderControl> Scheduler<'_, C> {
                     Some(_) => {
                         return self
                             .wait_for_clock(claim, order, lifetime.not_before.checked_sub(today))
-                            .await
+                            .await;
                     }
                 }
             }

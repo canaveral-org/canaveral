@@ -1,7 +1,7 @@
 //! Reaches one machine with Canaveral OS without its cluster, with the keys
 //! that its installation left on this computer.
 
-use super::{read_credential, Api, Failure, ProfileStore, SessionStore};
+use super::{Api, Failure, ProfileStore, SessionStore, read_credential};
 use crate::local;
 use canaveral_sdk::{ApiOrigin, CanaveralClient, ClientOptions, Credentials, MachineKeys};
 use serde::Deserialize;

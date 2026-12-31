@@ -1,5 +1,5 @@
 use super::*;
-use canaveral_domain::{projected_hostname, HostnameCertificate, HostnameHttpsGrant};
+use canaveral_domain::{HostnameCertificate, HostnameHttpsGrant, projected_hostname};
 use std::net::IpAddr;
 use tokio::task::JoinSet;
 

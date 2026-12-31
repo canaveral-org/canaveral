@@ -32,16 +32,17 @@ use canaveral_sdk::{
     types::Id,
 };
 use common::{
-    click, click_within, open, press, project, project_members, settle,
-    shop::{id, Shop},
-    spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT,
+    Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT, click, click_within, open, press, project,
+    project_members, settle,
+    shop::{Shop, id},
+    spoken, visit,
 };
 
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _,
-    TestAppContext,
+    AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _, TestAppContext,
+    test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn parsed(text: &str) -> Id {
     text.parse().unwrap()
@@ -1941,7 +1942,7 @@ async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut 
 
 #[gpui_kit::test]
 async fn the_open_panel_keeps_its_tab_and_focus_when_text_grows(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, VisualTestContext};
+    use gpui_kit::{VisualTestContext, px, size};
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
@@ -1996,10 +1997,12 @@ async fn taking_over_a_deleting_service_explains_the_refusal(cx: &mut TestAppCon
         window.render_frame(cx);
         let action = window.find("take-over");
         assert_eq!(action.disabled(), Some(true));
-        assert!(action
-            .label()
-            .unwrap()
-            .contains(canaveral_console::service_panel::model::text::REMOVING));
+        assert!(
+            action
+                .label()
+                .unwrap()
+                .contains(canaveral_console::service_panel::model::text::REMOVING)
+        );
     })
     .unwrap();
     assert!(

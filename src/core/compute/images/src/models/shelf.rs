@@ -7,8 +7,8 @@
 
 use super::hub::{ListedFile, ModelName, PUBLISHER};
 use crate::{
-    download::{self, Checksum, DownloadError, Downloader, Options, Request},
     Cancellation, Digest,
+    download::{self, Checksum, DownloadError, Downloader, Options, Request},
 };
 use rustix::fs::{self as unix, AtFlags, FlockOperation, Mode, OFlags};
 use std::collections::{BTreeMap, BTreeSet};

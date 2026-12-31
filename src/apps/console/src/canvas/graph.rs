@@ -1,7 +1,7 @@
 use std::{
     cell::Cell,
-    collections::{btree_map::Entry, BTreeMap, BTreeSet},
-    panic::{catch_unwind, AssertUnwindSafe},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::atomic::{AtomicU64, Ordering},
 };
 

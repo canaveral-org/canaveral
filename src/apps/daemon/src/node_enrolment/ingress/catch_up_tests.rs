@@ -5,9 +5,9 @@
 //! by replies the test holds back, drops or delivers.
 
 use super::*;
-use crate::node_enrolment::mesh::tests::{peer_plan, Machine};
+use crate::node_enrolment::mesh::tests::{Machine, peer_plan};
 use canaverald::ingress::{
-    BoundAddress, BoundPort, Connector, GateWindow, PreparedPorts, MAX_SNAPSHOT_AGE,
+    BoundAddress, BoundPort, Connector, GateWindow, MAX_SNAPSHOT_AGE, PreparedPorts,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -15,8 +15,8 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     pin::Pin,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Mutex,
+        atomic::{AtomicU64, Ordering},
     },
 };
 use tokio::{
@@ -450,9 +450,11 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
             .unwrap();
         platform.observe(&machine.borrow());
         let (request, respond) = step(&mut requests, "the first snapshot request").await;
-        assert!(respond
-            .send(snapshot(request.nonce(), 10, projection(1, 10)))
-            .is_ok());
+        assert!(
+            respond
+                .send(snapshot(request.nonce(), 10, projection(1, 10)))
+                .is_ok()
+        );
         let first = step(&mut probes, "the first probe").await.unwrap();
         assert_eq!(first.revision, Some(10));
         let deadline = first.deadline;
@@ -478,9 +480,11 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         assert!(respond.send(Err(Failure::Network)).is_ok());
         let (request, respond) = step(&mut requests, "the retry after one missed refresh").await;
         listening(&request, &[1, 2]);
-        assert!(respond
-            .send(issued_by(successor, request.nonce(), 10, projection(2, 10)))
-            .is_ok());
+        assert!(
+            respond
+                .send(issued_by(successor, request.nonce(), 10, projection(2, 10)))
+                .is_ok()
+        );
         assert!(
             step(&mut probes, "the missed probe after the leader changed")
                 .await
@@ -488,9 +492,11 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         );
         let (request, respond) = step(&mut requests, "the retry at the new leader").await;
         listening(&request, &[1, 2]);
-        assert!(respond
-            .send(issued_by(successor, request.nonce(), 9, projection(3, 10)))
-            .is_ok());
+        assert!(
+            respond
+                .send(issued_by(successor, request.nonce(), 9, projection(3, 10)))
+                .is_ok()
+        );
         assert_eq!(
             step(&mut probes, "the probe with a newer mesh revision")
                 .await
@@ -501,9 +507,11 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         let (request, respond) = step(&mut requests, "the retry after the stale snapshot").await;
         listening(&request, &[1, 2]);
         assert!(prepared.try_recv().is_err());
-        assert!(respond
-            .send(issued_by(successor, request.nonce(), 10, projection(4, 10)))
-            .is_ok());
+        assert!(
+            respond
+                .send(issued_by(successor, request.nonce(), 10, projection(4, 10)))
+                .is_ok()
+        );
         let _ = step(&mut probes, "the successful probe at the new leader")
             .await
             .unwrap();
@@ -565,9 +573,11 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         let (_, respond) = step(&mut requests, "a request sent during the cut").await;
         assert!(respond.send(Err(Failure::Network)).is_ok());
         let (request, respond) = step(&mut requests, "the request for the held snapshot").await;
-        assert!(respond
-            .send(issued_by(successor, request.nonce(), 11, projection(5, 11)))
-            .is_ok());
+        assert!(
+            respond
+                .send(issued_by(successor, request.nonce(), 11, projection(5, 11)))
+                .is_ok()
+        );
         let current = step(&mut probes, "the probe for the held snapshot")
             .await
             .unwrap();
@@ -584,9 +594,11 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         silent(&retained_backend).await;
 
         // Complete catch-up reopens only what current access allows.
-        assert!(respond
-            .send(issued_by(successor, request.nonce(), 12, projection(6, 12)))
-            .is_ok());
+        assert!(
+            respond
+                .send(issued_by(successor, request.nonce(), 12, projection(6, 12)))
+                .is_ok()
+        );
         assert_eq!(
             step(&mut probes, "the probe after catch-up")
                 .await
@@ -606,9 +618,11 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         }
         assert!(TcpStream::connect(revoked_address).await.is_err());
         silent(&revoked_backend).await;
-        assert!(respond
-            .send(Err(Failure::Api(ErrorCode::InvalidCredentials)))
-            .is_ok());
+        assert!(
+            respond
+                .send(Err(Failure::Api(ErrorCode::InvalidCredentials)))
+                .is_ok()
+        );
         let (request, _respond) = step(&mut requests, "the barrier after suspension").await;
         listening(&request, &[]);
         assert!(TcpStream::connect(retained_address).await.is_err());

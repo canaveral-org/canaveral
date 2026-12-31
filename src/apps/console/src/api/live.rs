@@ -14,7 +14,9 @@ use std::{
 };
 
 use canaveral_sdk::{
-    collect_pages,
+    Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
+    GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
+    ListGrantCandidatesOptions, ListOptions, collect_pages,
     types::{
         ControlSetReport, DatabaseResource, DatabaseStatusPhase, EphemeralPlacement,
         EphemeralPolicy, EphemeralQueue, EphemeralRequest, GrantCandidate, HostnameStatus, Id,
@@ -24,9 +26,6 @@ use canaveral_sdk::{
         ProjectMember, ProjectRoleChange, RemotePlacementStep, RouteResource, SecretResource,
         ServiceMetrics, ServiceResource, SetupAudit, ShownApps, VmResource, VolumeResource,
     },
-    Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
-    GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
-    ListGrantCandidatesOptions, ListOptions,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, Global, Subscription, Task, WeakEntity,
@@ -34,11 +33,10 @@ use gpui_kit::{
 use serde_json::Value;
 
 use super::{
-    displayed, expired,
+    Revision, Session, displayed, expired,
     followers::{self, Filter, Scope},
     pacing::{Begin, Next, Pacing, Round, Shows, Timer},
     shared_reads::{self, ReadClient, Reader, SharedReads},
-    Revision, Session,
 };
 use crate::{
     bridge,
@@ -60,7 +58,7 @@ use crate::{
 mod project_canvas;
 
 pub(super) use project_canvas::read_places;
-pub use project_canvas::{project_places, project_things, reload_things, ProjectThings};
+pub use project_canvas::{ProjectThings, project_places, project_things, reload_things};
 
 #[path = "../cluster/api/plugins.rs"]
 mod plugins;

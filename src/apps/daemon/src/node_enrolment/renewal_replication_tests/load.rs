@@ -2,7 +2,7 @@ use super::{
     super::renewal_tests::{admit_with_permit, place_host_vm_with_tenant},
     *,
 };
-use canaveral_supervisor::{renewal::RenewalGrant, Instant as LeaseInstant, Timing, TimingLimits};
+use canaveral_supervisor::{Instant as LeaseInstant, Timing, TimingLimits, renewal::RenewalGrant};
 use futures_util::future::join_all;
 
 const BURST: usize = 64;
@@ -61,10 +61,12 @@ impl Load {
             )
         }));
         let authority = store.leader_command_authority().await.unwrap();
-        assert!(store
-            .automatic_ordinary_renewal_ready(authority)
-            .await
-            .unwrap());
+        assert!(
+            store
+                .automatic_ordinary_renewal_ready(authority)
+                .await
+                .unwrap()
+        );
         Self {
             voters,
             stores,
@@ -237,15 +239,17 @@ fn two_hundred_running_executions_keep_their_leases_under_renewal_load() {
             assert!(due.iter().all(|deadline| sent < *deadline));
             let next = deadlines(fixture.round(1 + round, sent, BURST, true).await);
             assert_eq!(next.len(), 200);
-            assert!(due
-                .iter()
-                .zip(&next)
-                .all(|(previous, renewed)| renewed > previous));
+            assert!(
+                due.iter()
+                    .zip(&next)
+                    .all(|(previous, renewed)| renewed > previous)
+            );
             due = next;
         }
-        assert!(due
-            .into_iter()
-            .all(|deadline| deadline.0 > initial_due.0 + SECOND));
+        assert!(
+            due.into_iter()
+                .all(|deadline| deadline.0 > initial_due.0 + SECOND)
+        );
         fixture.close().await;
     });
 }

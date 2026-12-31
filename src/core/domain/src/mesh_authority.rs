@@ -1,5 +1,5 @@
 use crate::NodeActor;
-use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{collections::BTreeMap, fmt};
 use uuid::Uuid;
 

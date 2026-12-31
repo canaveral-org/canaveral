@@ -9,7 +9,9 @@ set -eu
 node=${1:-network-1}
 . "$(dirname "$0")/steps.sh"
 . "$(dirname "$0")/cluster.sh"
-[ -n "${CANAVERAL_OS_DAEMON:-}" ] && [ -x "${CANAVERAL_OS_CLI:-}" ] || { echo "set CANAVERAL_OS_DAEMON and CANAVERAL_OS_CLI" >&2; exit 2; }
+[ -n "${CANAVERAL_OS_DAEMON:-}" ] && [ -x "${CANAVERAL_OS_CLI:-}" ] || {
+  echo "set CANAVERAL_OS_DAEMON and CANAVERAL_OS_CLI" >&2; exit 2
+}
 dir=$(node_dir "$node")
 trap 'node_stop "$node"; cluster_stop' EXIT
 trap 'exit 130' INT TERM
@@ -20,7 +22,10 @@ asked() { cluster_cli node "$@" 2>/dev/null; }
 port() { asked hardware "$id" | jq -c '.hardware.networks[] | select(.kind == "ether")'; }
 until_it() { # until_it "description" SECONDS COMMAND...
   _what=$1 _end=$(($(date +%s) + $2)); shift 2
-  until "$@"; do [ "$(date +%s)" -lt "$_end" ] || die "$_what"; sleep 2; done
+  until "$@"; do
+    [ "$(date +%s)" -lt "$_end" ] || die "$_what"
+    sleep 2
+  done
   echo "ok: $_what"
 }
 reachable() { asked system "$id" | jq -e '.state == "current" and .system.health.state == "healthy"' >/dev/null; }
@@ -28,19 +33,26 @@ has() { port | jq -e --arg address "$1" '.addresses | index($address) != null' >
 # What the machine itself says, also when nobody can reach it.
 is_at() { run "networkctl --json=short list" | grep '^{' | jq -e --argjson address "$1" '.Interfaces[] | select(.Type == "ether") | any(.Addresses[]?; .Address == $address)' >/dev/null; }
 # The file has no end of line, and the console needs one.
-unchanged() { [ "$(run "cat $settings; echo" | tr -d '\r')" = "$kept" ] || die "the machine saved settings that nobody kept"; echo "ok: the saved settings are the same"; }
+unchanged() {
+  [ "$(run "cat $settings; echo" | tr -d '\r')" = "$kept" ] || die "the machine saved settings that nobody kept"
+  echo "ok: the saved settings are the same"
+}
 change() { # change NAME ARGUMENT..., in the background
   _name=$1; shift
-  (cluster_cli node network-settings "$id" "$@" > "$dir/$_name.out" 2>&1 && _code=0 || _code=$?; echo "$_code" > "$dir/$_name.code") &
+  (
+    cluster_cli node network-settings "$id" "$@" >"$dir/$_name.out" 2>&1 && _code=0 || _code=$?
+    echo "$_code" >"$dir/$_name.code"
+  ) &
 }
 ended() { asked network "$id" | jq -r '.network.change | .state + " " + .message'; }
 away=192.0.2.5/24 away_bytes='[192,0,2,5]'
 
 step "1. a machine joins a cluster"
 node_stop "$node"
-rm -rf "$dir"; mkdir -p "$dir"
+rm -rf "$dir"
+mkdir -p "$dir"
 cluster_start || die "the test cluster does not start"
-cluster_cli join-token create --name node-1 > "$dir/code.json" || die "no join code"
+cluster_cli join-token create --name node-1 >"$dir/code.json" || die "no join code"
 node_install "$node"
 node_start "$node"
 booted 1 0

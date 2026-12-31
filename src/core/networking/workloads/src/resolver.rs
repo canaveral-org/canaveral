@@ -117,8 +117,11 @@ fn local_name(labels: &[Vec<u8>]) -> bool {
     let labels: Vec<&[u8]> = labels.iter().map(Vec::as_slice).collect();
     match labels.as_slice() {
         [_] => true,
-        [.., b"local" | b"localhost" | b"lan" | b"internal" | b"home" | b"corp" | b"intranet"
-        | b"private" | b"onion"]
+        [
+            ..,
+            b"local" | b"localhost" | b"lan" | b"internal" | b"home" | b"corp" | b"intranet"
+            | b"private" | b"onion",
+        ]
         | [.., b"home", b"arpa"]
         | [.., b"ip6", b"arpa"] => true,
         [address @ .., b"in-addr", b"arpa"] => {
@@ -773,7 +776,7 @@ mod rotation {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
-pub(crate) use rotation::Rotation;
 #[cfg(test)]
 pub(crate) use rotation::NAMES_PER_CLIENT;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use rotation::Rotation;

@@ -3,13 +3,13 @@ use super::{
     LeaderCommandPhase, LogPosition, PeerIdentity, RenewalCutoff, RenewalInstant, Replication,
 };
 use crate::{
-    database::{decode, encode, raft_state, save_raft_state, sql_error, sql_index},
-    raft::{Entry, LogId, Membership, Payload, Prepared, Vote, MEMBERSHIP, VOTE},
-    records::Rows,
     Database, SqliteStore,
+    database::{decode, encode, raft_state, save_raft_state, sql_error, sql_index},
+    raft::{Entry, LogId, MEMBERSHIP, Membership, Payload, Prepared, VOTE, Vote},
+    records::Rows,
 };
 use canaveral_domain::{Actor, Command, Fingerprint, Outcome, StorageResult, StoreError};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::io;
 use uuid::Uuid;

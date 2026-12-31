@@ -30,11 +30,13 @@ shared_gateway=192.168.104.2
 # the SSH client.
 link_mode='' gateway='' ssh_client=''
 
-die() { printf 'lab soak: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab soak: %s\n' "$1" >&2; exit 1
+}
 
 # A user-v2 address: 192.168.104.1 to .254, written without leading zeros.
 lab_ip() {
-  [[ $1 =~ ^192\.168\.104\.([1-9][0-9]{0,2})$ ]] && (( BASH_REMATCH[1] <= 254 ))
+  [[ $1 =~ ^192\.168\.104\.([1-9][0-9]{0,2})$ ]] && ((BASH_REMATCH[1] <= 254))
 }
 mesh_ip() {
   [[ $1 =~ ^198\.18\.124\.[1-6]$ ]]
@@ -50,7 +52,7 @@ hex_ip() {
 stamp() {
   local uptime realtime seconds fraction
   realtime=$(date -u +%s%N)
-  read -r uptime _ < "$proc/uptime"
+  read -r uptime _ <"$proc/uptime"
   [[ $uptime =~ ^([0-9]+)\.([0-9]{2})$ ]] || die 'unexpected /proc/uptime format'
   seconds=${BASH_REMATCH[1]} fraction=${BASH_REMATCH[2]}
   jq -cn --arg boot "$(cat "$proc/sys/kernel/random/boot_id")" \
@@ -74,9 +76,9 @@ link_of() {
 # address. Never infer either layout from a peer.
 soak_link() {
   local iface=$1 address=$2 client client_port server server_port extra
-  read -r client client_port server server_port extra <<< "${SSH_CONNECTION:-}"
+  read -r client client_port server server_port extra <<<"${SSH_CONNECTION:-}"
   [[ -n $client && -n $server && $client_port =~ ^[1-9][0-9]{0,4}$ && $client_port -le 65535 &&
-     $server_port == 22 && -z $extra && ${SSH_CONNECTION:-} == "$client $client_port $server $server_port" ]] ||
+    $server_port == 22 && -z $extra && ${SSH_CONNECTION:-} == "$client $client_port $server $server_port" ]] ||
     die 'cannot verify the SSH endpoints'
   if [[ $client != *192.168.104.* && $server != *192.168.104.* ]]; then
     if [[ $client =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
@@ -106,7 +108,7 @@ link_json() {
 valid_peers() {
   local address=$1 target seen=' '
   shift
-  (( $# >= 1 && $# <= 10 )) || die 'expected one to ten peer addresses'
+  (($# >= 1 && $# <= 10)) || die 'expected one to ten peer addresses'
   for target in "$@"; do
     { lab_ip "$target" || mesh_ip "$target"; } && [[ $target != "$address" && $seen != *" $target "* ]] ||
       die 'invalid soak peer address'
@@ -169,7 +171,7 @@ check() {
 soak_cleanup() {
   local id=$1 by=$2 active iface root after restored=false
   [[ -f $state/active ]] || return 0
-  read -r active iface < "$state/active"
+  read -r active iface <"$state/active"
   [[ $active == "$id" ]] || return 0
   root=$(root_of "$iface") || return 1
   if [[ $root == "prio $handle:" ]]; then
@@ -183,7 +185,7 @@ soak_cleanup() {
   after=$(qdiscs "$iface") || return 1
   [[ -f $state/original && $after == "$(cat "$state/original")" ]] && restored=true
   jq -cn --arg id "$id" --arg by "$by" --argjson restored "$restored" --argjson qdiscs "$after" \
-    '{id:$id, by:$by, restored:$restored, qdiscs_after:$qdiscs}' > "$state/recovery.new" &&
+    '{id:$id, by:$by, restored:$restored, qdiscs_after:$qdiscs}' >"$state/recovery.new" &&
     mv -f -- "$state/recovery.new" "$state/recovery" || return 1
   rm -f -- "$state/active"
   printf 'lab soak: id=%s removed by %s; original qdiscs restored: %s\n' "$id" "$by" "$restored"
@@ -195,7 +197,7 @@ write_cleanup() {
     printf 'handle=%q state=%q\n' "$handle" "$state"
     declare -f qdiscs root_of soak_cleanup
     printf 'soak_cleanup "$1" timer\n'
-  } > "$state/cleanup"
+  } >"$state/cleanup"
 }
 
 batch() {
@@ -236,8 +238,11 @@ verify_applied() {
       [[ $line =~ $flowid_re ]] || return 1
       flowids=$((flowids + 1))
     fi
-  done <<< "$filters"
-  expected=$(for line in "$@"; do hex_ip "$line"; printf '\n'; done | sort)
+  done <<<"$filters"
+  expected=$(for line in "$@"; do
+    hex_ip "$line"
+    printf '\n'
+  done | sort)
   [[ $flowids == "$#" && $(printf '%s' "$observed" | sort) == "$expected" ]] || return 1
   for protected in "$gateway" "$ssh_client"; do
     if [[ $protected =~ ^[0-9]+(\.[0-9]+){3}$ && $'\n'$observed == *$'\n'"$(hex_ip "$protected")"$'\n'* ]]; then
@@ -273,16 +278,22 @@ start() {
   safe_peers "$@"
   ready "$iface"
   mkdir -m 0700 -- "$state"
-  printf '%s %s\n' "$id" "$iface" > "$state/active"
-  qdiscs "$iface" > "$state/original" || { rm -rf -- "$state"; die 'cannot read the user-v2 qdiscs'; }
+  printf '%s %s\n' "$id" "$iface" >"$state/active"
+  qdiscs "$iface" >"$state/original" || {
+    rm -rf -- "$state"
+    die 'cannot read the user-v2 qdiscs'
+  }
   write_cleanup
-  batch "$iface" "$@" > "$state/batch"
+  batch "$iface" "$@" >"$state/batch"
   unit="canaveral-lab-soak-$id"
   # Register removal before the first change, so a lost SSH session or a
   # killed Mac still ends the impairment.
   systemd-run --quiet --collect --unit="$unit" --on-active="$((seconds + cleanup_margin))s" \
     --timer-property=AccuracySec=1s /bin/bash "$state/cleanup" "$id" ||
-    { rm -rf -- "$state"; die 'could not register the cleanup timer'; }
+    {
+      rm -rf -- "$state"
+      die 'could not register the cleanup timer'
+    }
   before=$(stamp)
   tc -batch "$state/batch" >&2 || rollback "$id" "$unit" 'tc refused the soak qdiscs'
   verify_applied "$iface" "$@" || rollback "$id" "$unit" 'the applied qdiscs or filters differ from the plan'
@@ -312,7 +323,7 @@ heal() {
   iface=$(link_of "$address")
   root=$(root_of "$iface") || die 'cannot read the user-v2 qdiscs'
   if [[ -f $state/active ]]; then
-    read -r active recorded < "$state/active"
+    read -r active recorded <"$state/active"
     [[ $active == "$id" ]] || die 'another soak is recorded in this guest'
     [[ $recorded == "$iface" ]] || die 'the recorded soak link differs from the management link'
     if [[ $root == "prio $handle:" ]]; then
@@ -362,10 +373,22 @@ soak_main() {
   shift 3
   [[ $pin =~ ^[0-9a-f]{64}$ && $name =~ ^cvl-lab-(c[1-4]|h[12])$ ]] || die 'expected a build digest and phase1 slot'
   case $operation in
-    check) [[ $# == 1 ]] || die 'check takes the management address'; check "$pin" "$name" "$1" ;;
-    start) [[ $# -ge 4 ]] || die 'start takes an address, ID, duration and peers'; start "$pin" "$name" "$@" ;;
-    heal) [[ $# == 2 ]] || die 'heal takes the management address and a soak ID'; heal "$@" ;;
-    conditions) [[ $# == 1 ]] || die 'conditions takes a journal lower bound'; conditions "$name" "$1" ;;
+    check)
+      [[ $# == 1 ]] || die 'check takes the management address'
+      check "$pin" "$name" "$1"
+      ;;
+    start)
+      [[ $# -ge 4 ]] || die 'start takes an address, ID, duration and peers'
+      start "$pin" "$name" "$@"
+      ;;
+    heal)
+      [[ $# == 2 ]] || die 'heal takes the management address and a soak ID'
+      heal "$@"
+      ;;
+    conditions)
+      [[ $# == 1 ]] || die 'conditions takes a journal lower bound'
+      conditions "$name" "$1"
+      ;;
     *) die 'unknown soak operation' ;;
   esac
 }

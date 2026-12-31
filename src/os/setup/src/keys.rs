@@ -2,9 +2,12 @@
 use ring::{digest, rand::SecureRandom};
 use serde::{Deserialize, Serialize};
 
-const PUBLIC: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
-const PRIVATE: [u8; 16] =
-    [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+const PUBLIC: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+const PRIVATE: [u8; 16] = [
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+];
 
 /// What the CLI wrote on this medium. Neither key opens a cluster: one shows
 /// who may give orders, the other shows that the machine started from this
@@ -25,16 +28,22 @@ impl Medium {
 
     /// Reads the partition for it, which is zero from the end of the text on.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let end = bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len());
+        let end = bytes
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(bytes.len());
         if end == 0 {
             return Err("this medium was not prepared with the canaveral command".into());
         }
-        let medium: Self =
-            serde_json::from_slice(&bytes[..end]).map_err(|_| "the settings of this medium cannot be read")?;
+        let medium: Self = serde_json::from_slice(&bytes[..end])
+            .map_err(|_| "the settings of this medium cannot be read")?;
         if medium.version != 1 {
             return Err("this medium was prepared by a newer canaveral command".into());
         }
-        if !is_id(&medium.id) || from_hex(&medium.operator).is_none() || from_hex(&medium.key).is_none() {
+        if !is_id(&medium.id)
+            || from_hex(&medium.operator).is_none()
+            || from_hex(&medium.key).is_none()
+        {
             return Err("the settings of this medium are damaged".into());
         }
         Ok(medium)
@@ -43,7 +52,10 @@ impl Medium {
 
 /// 32 lowercase hexadecimal digits.
 pub fn is_id(text: &str) -> bool {
-    text.len() == 32 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    text.len() == 32
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 pub fn public_der(key: &[u8; 32]) -> Vec<u8> {
@@ -56,7 +68,9 @@ pub fn private_der(seed: &[u8; 32]) -> Vec<u8> {
 
 pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
-    ring::rand::SystemRandom::new().fill(&mut bytes).expect("the system has random numbers");
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .expect("the system has random numbers");
     bytes
 }
 
@@ -103,7 +117,10 @@ mod tests {
         for (bytes, problem) in [
             (vec![0; 4096], "was not prepared"),
             (b"{\"version\":1".to_vec(), "cannot be read"),
-            (text.replace("\"version\":1", "\"version\":2").into_bytes(), "newer"),
+            (
+                text.replace("\"version\":1", "\"version\":2").into_bytes(),
+                "newer",
+            ),
             (text.replace(&key, "ab").into_bytes(), "damaged"),
             (text.replace(&id, "../..").into_bytes(), "damaged"),
         ] {

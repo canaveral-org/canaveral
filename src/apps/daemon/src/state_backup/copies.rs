@@ -5,8 +5,8 @@
 //! recovery key, so the machine that holds one cannot read it.
 
 use super::{
-    free, list, name, partial, prune, publish, refuse_without_room, remove_unfinished, sealed,
-    AHEAD, DIRECTORY, FETCHED,
+    AHEAD, DIRECTORY, FETCHED, free, list, name, partial, prune, publish, refuse_without_room,
+    remove_unfinished, sealed,
 };
 use crate::{local_cli::Failure, node_enrolment::now, private_file};
 use canaveral_domain::ErrorCode;

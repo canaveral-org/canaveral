@@ -4,14 +4,14 @@
 
 use canaveral_sdk::types::{ImageLookup, ImagePlatform, ImageProblemCode};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, svg, AnyElement, App, Context, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window, div, prelude::FluentBuilder as _, px, svg,
 };
 
 use super::{
-    super::sizing::{beside, choice, choices, hue, quiet, Choice, Drawing},
-    form, Image, NewServiceScreen, Stage,
+    super::sizing::{Choice, Drawing, beside, choice, choices, hue, quiet},
+    Image, NewServiceScreen, Stage, form,
 };
 use crate::{
     canvas::{self, BlockVisual},

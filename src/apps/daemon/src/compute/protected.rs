@@ -13,13 +13,13 @@ use crate::control_renewal::{
     AuthorityEpoch, HostRenewalTrust, SupervisorHeartbeat, VerifiedRosterHandoff,
 };
 use canaveral_domain::{
-    permanent_assignment, Collection, LeaseAdmission, LeaseBinding, PermanentKind,
-    PermanentProtection, PermanentWork, ReplicaReport, ReplicaState, StopEvidence,
+    Collection, LeaseAdmission, LeaseBinding, PermanentKind, PermanentProtection, PermanentWork,
+    ReplicaReport, ReplicaState, StopEvidence, permanent_assignment,
 };
 use canaveral_supervisor::{
-    renewal::{ConfigurationInput, Heartbeat, Message, RenewalPolicy, VerifiedEnvelope},
     Admission, AppliedPlacement, Config, Dispatch, DriverBinding, Event, FileStore, FirstPlacement,
     Outcome, Placement, PlacementAuthority, Report, Request, Store as _, Target, Timing,
+    renewal::{ConfigurationInput, Heartbeat, Message, RenewalPolicy, VerifiedEnvelope},
 };
 use canaveral_vm::{Driver, DriverError, InstanceHandle, RunRef, SupervisorToken, VmSpec, VmState};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc::{error::TryRecvError, Receiver};
+use tokio::sync::mpsc::{Receiver, error::TryRecvError};
 use uuid::Uuid;
 
 /// Linux service integration for starting and confining the QEMU watchdog.
@@ -35,7 +35,7 @@ use uuid::Uuid;
 #[doc(hidden)]
 pub mod service {
     pub use canaveral_vm::qemu::{
-        run_helper, vm_scope, SCOPE_BROKER_ENV, VM_SLICE, VM_SLICE_CGROUP,
+        SCOPE_BROKER_ENV, VM_SLICE, VM_SLICE_CGROUP, run_helper, vm_scope,
     };
 }
 
@@ -909,7 +909,7 @@ mod tests {
     mod renewal;
     use super::*;
     use crate::compute::fake::work;
-    use canaveral_domain::{LeasePosition, ProtectedExecution, LEASE_EPOCH};
+    use canaveral_domain::{LEASE_EPOCH, LeasePosition, ProtectedExecution};
     use canaveral_supervisor::{Admission, Grant, TimingLimits};
     use canaveral_vm::testing::{Injection, MemoryDriver, Operation};
     use canaveral_vm::{

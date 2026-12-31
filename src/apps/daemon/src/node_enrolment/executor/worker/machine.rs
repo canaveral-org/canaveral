@@ -6,12 +6,12 @@
 use super::*;
 use canaveral_domain::{OwnImageFormat, OwnImageSpec, VmBoot, VmSpec};
 use canaveral_image_cache::{
-    system::{
-        listed::listed,
-        node::{project_scope, NodeImages, Packing, Source, Sources},
-        ImageFiles, ImageProblem, ImageState,
-    },
     Limits, MediaKind, ProjectLimits,
+    system::{
+        ImageFiles, ImageProblem, ImageState,
+        listed::listed,
+        node::{NodeImages, Packing, Source, Sources, project_scope},
+    },
 };
 use canaverald::compute::engine::Engine;
 use canaverald::compute::linux_vm::{self, Guest, Hypervisor, Link, Machine, Refusal};

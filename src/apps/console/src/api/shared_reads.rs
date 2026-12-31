@@ -7,17 +7,17 @@ use std::{
     ops::Deref,
     pin::Pin,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
 };
 
 use canaveral_sdk::{
-    collect_pages, types::Id, ApiResponse, Call, CanaveralClient, Collected, Error,
-    GetServiceMetricsOptions, ListOptions, Route, WatchSubject,
+    ApiResponse, Call, CanaveralClient, Collected, Error, GetServiceMetricsOptions, ListOptions,
+    Route, WatchSubject, collect_pages, types::Id,
 };
-use futures_util::{future::Shared, FutureExt as _};
+use futures_util::{FutureExt as _, future::Shared};
 use serde_json::Value;
 
 use super::{
@@ -71,7 +71,14 @@ impl Topic {
     fn path(path: &str) -> Option<Self> {
         let pieces: Vec<_> = path.trim_start_matches('/').split('/').collect();
         let (scope, collection, identity) = match pieces.as_slice() {
-            ["organisations", organisation, "projects", project, collection, rest @ ..] => (
+            [
+                "organisations",
+                organisation,
+                "projects",
+                project,
+                collection,
+                rest @ ..,
+            ] => (
                 Scope::Project(organisation.parse().ok()?, project.parse().ok()?),
                 *collection,
                 rest.first().copied(),
@@ -795,8 +802,8 @@ mod tests {
     use std::{future::poll_fn, sync::atomic::Ordering::Relaxed, task::Poll};
 
     use canaveral_sdk::{
-        testing::{FakeApi, FakeReply, FakeResponse},
         Uuid,
+        testing::{FakeApi, FakeReply, FakeResponse},
     };
     use serde_json::json;
 

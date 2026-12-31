@@ -11,15 +11,15 @@ record() {
   shift
   echo "Core soak: $name (seed $seed)"
   if "$@"; then
-    echo "- $name passed (seed $seed)" >> "$summary"
+    echo "- $name passed (seed $seed)" >>"$summary"
   else
     status=1
-    echo "- $name failed (seed $seed)" >> "$summary"
+    echo "- $name failed (seed $seed)" >>"$summary"
   fi
 }
 
 # Write the seed before the work, including when a job-level timeout interrupts it.
-echo "Core soak seed $seed" >> "$summary"
+echo "Core soak seed $seed" >>"$summary"
 # The daemon tests start this agent and the standalone client from target/debug.
 cargo build -p canaveral-agent --features unverified-workspace --bin canaveral-agent-unverified-test --locked
 cargo build -p canaveral-cli --locked

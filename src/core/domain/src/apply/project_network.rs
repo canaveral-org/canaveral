@@ -1,5 +1,5 @@
 use super::*;
-use crate::network::{ingress_address_conflicts, Slice, ENDPOINT_OFFSETS, HOST_SLOTS};
+use crate::network::{ENDPOINT_OFFSETS, HOST_SLOTS, Slice, ingress_address_conflicts};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 
@@ -802,14 +802,16 @@ mod tests {
         let first = attached(&mut tx, FIRST, 60);
         assert!(in_project_pool(first.address));
         let mut plan = Plan::new(Applied::Empty);
-        assert!(retire_attachment(
-            &mut plan,
-            &tx,
-            PROJECT,
-            reference(FIRST, 60, first.slice_generation),
-            31
-        )
-        .is_ok());
+        assert!(
+            retire_attachment(
+                &mut plan,
+                &tx,
+                PROJECT,
+                reference(FIRST, 60, first.slice_generation),
+                31
+            )
+            .is_ok()
+        );
         commit(&mut tx, plan);
         let network = committed_project_network(&tx, PROJECT).unwrap().unwrap();
         assert_eq!(network.address(FIRST, Uuid::from_u128(60)), None);
@@ -826,15 +828,10 @@ mod tests {
             acknowledge_address_release(&mut plan, &tx, PROJECT, FIRST, first.slice_generation, 30),
             Err(Failure::Rejected(ErrorCode::PermanentReportStale))
         ));
-        assert!(acknowledge_address_release(
-            &mut plan,
-            &tx,
-            PROJECT,
-            FIRST,
-            first.slice_generation,
-            31
-        )
-        .is_ok());
+        assert!(
+            acknowledge_address_release(&mut plan, &tx, PROJECT, FIRST, first.slice_generation, 31)
+                .is_ok()
+        );
         commit(&mut tx, plan);
         let network = committed_project_network(&tx, PROJECT).unwrap().unwrap();
         assert_eq!(network.retired_addresses(FIRST).count(), 0);
@@ -853,18 +850,22 @@ mod tests {
             assert!(release_fenced_attachment(&mut plan, &tx, PROJECT, stale).is_ok());
             assert!(plan.writes.is_empty());
         }
-        assert!(release_fenced_attachment(
-            &mut plan,
-            &tx,
-            PROJECT,
-            reference(FIRST, 61, first.slice_generation)
-        )
-        .is_ok());
+        assert!(
+            release_fenced_attachment(
+                &mut plan,
+                &tx,
+                PROJECT,
+                reference(FIRST, 61, first.slice_generation)
+            )
+            .is_ok()
+        );
         commit(&mut tx, plan);
         assert_eq!(committed_project_network(&tx, PROJECT).unwrap(), None);
-        assert!(committed_host_networks(&tx, FIRST.node_id)
-            .unwrap()
-            .is_empty());
+        assert!(
+            committed_host_networks(&tx, FIRST.node_id)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -942,21 +943,25 @@ mod tests {
             );
         }
         let mut plan = Plan::new(Applied::Empty);
-        assert!(acknowledge_activation(
-            &mut plan,
-            &tx,
-            &host,
-            true,
-            PROJECT,
-            FIRST,
-            slice.slice_generation
-        )
-        .is_ok());
+        assert!(
+            acknowledge_activation(
+                &mut plan,
+                &tx,
+                &host,
+                true,
+                PROJECT,
+                FIRST,
+                slice.slice_generation
+            )
+            .is_ok()
+        );
         commit(&mut tx, plan);
         let network = committed_project_network(&tx, PROJECT).unwrap().unwrap();
-        assert!(network
-            .slices()
-            .any(|slice| slice.node == FIRST && slice.routed));
+        assert!(
+            network
+                .slices()
+                .any(|slice| slice.node == FIRST && slice.routed)
+        );
         let mut plan = Plan::new(Applied::Empty);
         assert!(matches!(
             acknowledge_activation(

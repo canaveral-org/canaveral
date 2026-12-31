@@ -12,11 +12,10 @@
 //! read a shared one.
 
 use super::{
-    check_session,
-    files::{read_private, write_private, Checked, Lock},
-    SessionStore, StoreError, StoredSession,
+    SessionStore, StoreError, StoredSession, check_session,
+    files::{Checked, Lock, read_private, write_private},
 };
-use crate::{link::is_visible, ApiOrigin, ConnectionLink};
+use crate::{ApiOrigin, ConnectionLink, link::is_visible};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt, fs, io,
@@ -625,7 +624,7 @@ pub fn state_directory() -> Result<PathBuf, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{generate_credential, CredentialKind, Credentials};
+    use crate::{CredentialKind, Credentials, generate_credential};
 
     fn origin(text: &str) -> ApiOrigin {
         ApiOrigin::new(text.parse().unwrap()).unwrap()

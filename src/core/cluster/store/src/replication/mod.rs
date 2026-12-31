@@ -61,8 +61,8 @@ mod activation;
 pub(crate) mod admission;
 
 mod archive;
-pub(crate) use archive::apply_trust_archive;
 pub use archive::TrustCheckpointArchive;
+pub(crate) use archive::apply_trust_archive;
 mod control;
 mod diagnostics;
 mod leader_command;
@@ -71,8 +71,8 @@ pub(crate) mod loss_history;
 mod loss_inventory;
 pub(crate) mod maintenance;
 pub use loss_detector::ProtectedHostObservation;
-pub(crate) use loss_inventory::clock_rates;
 pub use loss_inventory::LossTiming;
+pub(crate) use loss_inventory::clock_rates;
 pub use maintenance::{
     AuthenticatedMaintenanceAcknowledgement, CommittedMaintenanceActivation,
     CommittedMaintenanceOffer, MaintenanceAcknowledgement, MaintenanceAcknowledgementError,
@@ -81,15 +81,15 @@ pub use maintenance::{
 pub(crate) mod loss_retention;
 mod planned_shutdown;
 pub(crate) use leader_command::{
-    confirmed, pending, pending_survives, rejected as rejected_leader_command, save_pending, stage,
-    LeaderCommand, PendingLeaderCommand,
+    LeaderCommand, PendingLeaderCommand, confirmed, pending, pending_survives,
+    rejected as rejected_leader_command, save_pending, stage,
 };
 pub use leader_command::{
     LeaderCommandAuthority, LeaderCommandError, LeaderCommandPhase, LeaderCommandReceipt,
 };
 pub use loss_history::{
-    AssignedConfiguration, EntryIdentity, HistoricalLossPin, LossAdmission, LossApplyEvidence,
-    LossCommitEvidence, LossPinSlot, LossPinSummary, LossSubject, LOSS_PIN_SUMMARY_LIMIT,
+    AssignedConfiguration, EntryIdentity, HistoricalLossPin, LOSS_PIN_SUMMARY_LIMIT, LossAdmission,
+    LossApplyEvidence, LossCommitEvidence, LossPinSlot, LossPinSummary, LossSubject,
 };
 pub use loss_retention::{LossRetentionHealth, LossRetentionLimits};
 pub use planned_shutdown::{
@@ -104,32 +104,32 @@ pub(crate) mod mesh_fencing;
 pub(crate) mod rejoin;
 mod replacement;
 pub use canaveral_domain::MeshDrainBounds;
-pub use mesh_fencing::{MeshExclusion, MESH_LEASE_DURATION};
+pub use mesh_fencing::{MESH_LEASE_DURATION, MeshExclusion};
 pub use rejoin::{
     AuthenticatedRejoin, AuthenticatedRejoinCleanup, IssuedRejoinCertificate,
     RejoinPromotionObservation, RejoinPromotionStep,
 };
 pub use replacement::{ReplacementObservation, ReplacementStep};
 
-pub(crate) use control::{
-    abort_control_intent, applied_trust, apply_control_membership, commit_control_intent,
-    node_write_rejection, MembershipEffect,
-};
-pub(crate) use control::{
-    applied_departure, control_state, extend_for_restore, rebase_for_recovery, save_control_state,
-    valid_control_endpoints, valid_pin, ControlState,
-};
 pub use control::{
     AppliedTrust, CommittedTrustEvidence, ControlEndpoints, DepartingVoter, MembershipChange,
     MembershipDomainEffect, MembershipIntent, MembershipPolicy, MembershipReceipt, MembershipStep,
     PendingMembership,
 };
+pub(crate) use control::{
+    ControlState, applied_departure, control_state, extend_for_restore, rebase_for_recovery,
+    save_control_state, valid_control_endpoints, valid_pin,
+};
+pub(crate) use control::{
+    MembershipEffect, abort_control_intent, applied_trust, apply_control_membership,
+    commit_control_intent, node_write_rejection,
+};
 mod memory;
 pub(crate) mod persistence;
 pub(crate) mod renewal;
 pub use renewal::{
-    RenewalCommitEvidence, RenewalCutoff, RenewalError, RenewalInstant, RenewalRosterPin,
-    MAX_ACTIVE_RENEWAL_CONFIRMATIONS,
+    MAX_ACTIVE_RENEWAL_CONFIRMATIONS, RenewalCommitEvidence, RenewalCutoff, RenewalError,
+    RenewalInstant, RenewalRosterPin,
 };
 mod questions;
 pub use questions::AnswerPeers;
@@ -153,24 +153,25 @@ pub use membership::{
     MembershipView, PeerProgress, PendingTransition, PromotionBlocker, Revision,
 };
 pub use memory::{FaultAction, MemoryNetwork};
-pub(crate) use persistence::{gate_entries, vote_change};
 pub use persistence::{DurableChange, GateState, LogPosition};
+pub(crate) use persistence::{gate_entries, vote_change};
 mod promises;
 pub use promises::{PromiseRequest, PromiseScope};
 pub use tls::{EnrolledPeers, TlsTransport};
 pub use transport::{Channel, Clock, ReceiveFrames, SendFrames, Task, TokioClock, Transport};
 
 use crate::{
+    Database, SnapshotLimits, StoreMarker,
     raft::{Member, Node, Prepared, Types, Vote},
-    snapshot, Database, SnapshotLimits, StoreMarker,
+    snapshot,
 };
 use canaveral_domain::{Command, Outcome, StorageResult, StoreError};
 use openraft::{
+    ReadPolicy,
     errors::{NetworkError, RPCError, ReplicationClosed, StreamingError, Unreachable},
     network::{RPCOption, RaftNetworkFactory, RaftNetworkV2},
     raft::{AppendEntriesRequest, AppendResult, SnapshotResponse, VoteRequest, VoteResponse},
     vote::RaftLeaderId,
-    ReadPolicy,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -179,13 +180,13 @@ use std::{
     io,
     net::SocketAddr,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex as StateLock, OnceLock,
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{mpsc, oneshot, Mutex, Semaphore},
+    sync::{Mutex, Semaphore, mpsc, oneshot},
     task::JoinHandle,
 };
 use transport::deadline;
@@ -2251,13 +2252,13 @@ impl Replication {
             match mode {
                 Some(mode) if mode.strict => return Err(MembershipError::RenewalLeaderOff),
                 Some(mode) if mode.draining_promises => {
-                    return Err(MembershipError::RenewalPromisesDraining)
+                    return Err(MembershipError::RenewalPromisesDraining);
                 }
                 Some(_) => {
                     passive.insert(id);
                 }
                 None if !before.contains(&id) => {
-                    return Err(MembershipError::RenewalVoterModeUnknown(id))
+                    return Err(MembershipError::RenewalVoterModeUnknown(id));
                 }
                 None => {}
             }

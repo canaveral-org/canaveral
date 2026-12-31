@@ -4,11 +4,11 @@
 use std::{thread, time::Duration};
 
 use canaveral_sdk::testing::{FakeReply, FakeRequest, FakeResponse};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::fixture::{
-    app, no_use, secret, with_secrets, Fixture, DATABASE_PASSWORD, IMAGE, LAB, MAIL_KEY, NODE_ONE,
-    NODE_TWO, PROJECT,
+    DATABASE_PASSWORD, Fixture, IMAGE, LAB, MAIL_KEY, NODE_ONE, NODE_TWO, PROJECT, app, no_use,
+    secret, with_secrets,
 };
 
 /// What a service of the shop has besides itself.

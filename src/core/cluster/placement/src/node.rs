@@ -1,5 +1,5 @@
 use crate::{ErrorCode, NodeBudgets, NodeTenancy, PlacementHold, Timestamp, Version};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 pub use canaveral_domain_foundation::NodeActor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

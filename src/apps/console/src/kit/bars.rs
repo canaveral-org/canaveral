@@ -5,16 +5,16 @@ use super::measure;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    anchored,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
+    PathBuilder, Pixels, Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, anchored,
     base::{A11yDisabledExt as _, ObservedElement},
     canvas,
     component::{ActiveTheme as _, StyledExt as _},
     deferred, div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
-    PathBuilder, Pixels, Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    px,
 };
 
 use crate::model::{
@@ -23,10 +23,9 @@ use crate::model::{
 };
 
 use super::{
-    arrows,
-    look::{hsla, palette, Symbol},
+    OnSelect, arrows,
+    look::{Symbol, hsla, palette},
     system::is_lined,
-    OnSelect,
 };
 
 /// The line around a place. What is chosen has one when its tone alone would
@@ -547,11 +546,7 @@ pub(crate) fn rocket_button(
 }
 
 fn screen_gutter(in_project: bool) -> Rems {
-    if in_project {
-        measure::LG
-    } else {
-        measure::XL
-    }
+    if in_project { measure::LG } else { measure::XL }
 }
 
 pub(crate) fn screen_inset(content: impl IntoElement, in_project: bool) -> Div {

@@ -8,9 +8,9 @@
 //! readiness, expiry, preemption, failure, destruction and the clock) have no
 //! public path and are not served here.
 
-use super::{body, input::timed, input::Decoded, required, Binding, Endpoint, Ids, Read};
-use crate::{ephemeral_scheduler::Offers, ApiResult};
-use axum::{extract::Request, http::Method, response::IntoResponse, response::Response, Json};
+use super::{Binding, Endpoint, Ids, Read, body, input::Decoded, input::timed, required};
+use crate::{ApiResult, ephemeral_scheduler::Offers};
+use axum::{Json, extract::Request, http::Method, response::IntoResponse, response::Response};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
 

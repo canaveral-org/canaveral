@@ -1,5 +1,5 @@
 use canaveral_agent_protocol::boot::{
-    Artifact, Manifest, Result, AGENT_VSOCK_PORT, MANIFEST_VERSION,
+    AGENT_VSOCK_PORT, Artifact, MANIFEST_VERSION, Manifest, Result,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

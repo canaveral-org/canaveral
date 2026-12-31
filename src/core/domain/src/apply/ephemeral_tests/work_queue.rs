@@ -157,10 +157,12 @@ fn work_queue_says_why_each_request_waits() {
     );
     let running: BTreeSet<_> = queue.running.iter().map(|work| work.work.id).collect();
     assert_eq!(running, [Some(id(1)), Some(id(2))].into());
-    assert!(queue
-        .running
-        .iter()
-        .all(|work| work.node_id.is_none() && work.until.is_some()));
+    assert!(
+        queue
+            .running
+            .iter()
+            .all(|work| work.node_id.is_none() && work.until.is_some())
+    );
     // The second ends no sooner, but it alone is enough.
     assert_eq!(queue.waiting[0].since, Some(10));
     assert_eq!(held_by(&queue.waiting[0].room).len(), 1);
@@ -177,10 +179,11 @@ fn work_queue_says_why_each_request_waits() {
         seen.waiting[0].room.as_ref().unwrap().missing,
         Some(cpu(250))
     );
-    assert!(seen
-        .running
-        .iter()
-        .all(|work| work.node_id == Some(HOST.node_id)));
+    assert!(
+        seen.running
+            .iter()
+            .all(|work| work.node_id == Some(HOST.node_id))
+    );
 
     // A smaller machine is full for the second too, and can never take the
     // third.

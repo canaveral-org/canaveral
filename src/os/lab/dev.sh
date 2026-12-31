@@ -25,8 +25,13 @@ unit=$machine.service
 
 # Everything this script deletes as root lives under $dev, a real directory
 # directly inside an absolute work root.
-case $work in /?*) ;; *) echo "CANAVERAL_OS_WORK must be an absolute path" >&2; exit 2 ;; esac
-[ "$work" != / ] && [ ! -L "$work" ] || { echo "unsafe work directory: $work" >&2; exit 2; }
+case $work in /?*) ;; *)
+  echo "CANAVERAL_OS_WORK must be an absolute path" >&2; exit 2
+  ;;
+esac
+[ "$work" != / ] && [ ! -L "$work" ] || {
+  echo "unsafe work directory: $work" >&2; exit 2
+}
 dev=$work/dev
 image_dir=$dev/image
 bin=$dev/bin
@@ -37,13 +42,16 @@ in_machine() { sudo systemd-run --machine="$machine" --quiet --wait --pipe --col
 # Running until both the transient unit is inactive or failed (deactivating
 # counts as running) and machined has dropped the machine.
 running() {
-  case $(sudo systemctl is-active "$unit" 2>/dev/null) in inactive|failed) ;; *) return 0 ;; esac
+  case $(sudo systemctl is-active "$unit" 2>/dev/null) in inactive | failed) ;; *) return 0 ;; esac
   sudo machinectl show "$machine" >/dev/null 2>&1
 }
 wait_for() { # wait_for SECONDS DESCRIPTION COMMAND...
-  wf_end=$(( $(date +%s) + $1 )); wf_what=$2; shift 2
+  wf_end=$(($(date +%s) + $1))
+  wf_what=$2; shift 2
   until "$@" >/dev/null 2>&1; do
-    [ "$(date +%s)" -lt "$wf_end" ] || { echo "timed out: $wf_what" >&2; return 1; }
+    [ "$(date +%s)" -lt "$wf_end" ] || {
+      echo "timed out: $wf_what" >&2; return 1
+    }
     sleep 0.5
   done
 }
@@ -109,13 +117,15 @@ vm() {
 image() {
   # Built as root so the tree has real ownership when it boots in a container;
   # an unprivileged build leaves every file owned by the building user.
-  [ -f "$src/mkosi.conf" ] || { echo "Canaveral OS source has no mkosi.conf: $src" >&2; return 2; }
+  [ -f "$src/mkosi.conf" ] || {
+    echo "Canaveral OS source has no mkosi.conf: $src" >&2; return 2
+  }
   sudo mkdir -p "$dev/tree" "$dev/cache/packages"
   sudo rsync -a --delete --exclude='/mkosi.output' --exclude='/mkosi.cache' \
     --include='/mkosi.*' --exclude='/*' "$src/" "$dev/tree/"
   # mkosi reuses its cached tree even when the package snapshot has moved.
   # A second -f makes it start again.
-  pin=$(sha256sum < "$src/mkosi.sandbox/etc/apt/sources.list.d/mkosi.sources")
+  pin=$(sha256sum <"$src/mkosi.sandbox/etc/apt/sources.list.d/mkosi.sources")
   force=-f
   [ "$(cat "$dev/cache/snapshot" 2>/dev/null)" = "$pin" ] || force=-ff
   (cd "$dev/tree" && sudo mkosi --profile=dev --format=directory --bootable=no --incremental=yes \
@@ -140,11 +150,11 @@ up() {
     # those units are masked. The VM lane covers them.
     sudo systemd-run --unit="$machine" --collect \
       systemd-nspawn --quiet --boot --machine="$machine" --directory="$image_dir" \
-        --private-network --volatile=overlay --bind-ro="$bin:/usr/lib/canaveral-core" \
-        --bind="$state:/var/lib/canaveral-core" --bind="$operator:/root" \
-        systemd.mask=systemd-networkd-wait-online.service \
-        systemd.mask=var.mount systemd.mask=efi.automount systemd.mask=efi.mount \
-        systemd.mask=canaveral-health.service
+      --private-network --volatile=overlay --bind-ro="$bin:/usr/lib/canaveral-core" \
+      --bind="$state:/var/lib/canaveral-core" --bind="$operator:/root" \
+      systemd.mask=systemd-networkd-wait-online.service \
+      systemd.mask=var.mount systemd.mask=efi.automount systemd.mask=efi.mount \
+      systemd.mask=canaveral-health.service
   fi
   wait_for 60 "container boot" in_machine true
   in_machine systemctl is-system-running --wait >/dev/null 2>&1 || true
@@ -156,7 +166,10 @@ status() {
   in_machine --uid=canaveral-core /usr/lib/canaveral-core/canaverald --output json status --local --system
 }
 healthy() { status | jq -e '.daemonRunning and .raftRunning'; }
-ready() { wait_for 30 "canaverald" healthy; status; }
+ready() {
+  wait_for 30 "canaverald" healthy
+  status
+}
 
 # A terminal when there is one: setup and login prompt for a password.
 cli() {
@@ -166,26 +179,47 @@ cli() {
 }
 
 case "${1:-}" in
-vm) shift; vm "$@" ;;
-build) build ;;
-image) stop; image ;;
-up) up ;;
-restart)
-  build
-  if running; then
-    in_machine systemctl restart canaverald-dev.service
-    ready
-  else
+  vm)
+    shift
+    vm "$@"
+    ;;
+  build) build ;;
+  image)
+    stop
+    image
+    ;;
+  up) up ;;
+  restart)
+    build
+    if running; then
+      in_machine systemctl restart canaverald-dev.service
+      ready
+    else
+      up
+    fi
+    ;;
+  os)
+    # Stop first: the container runs on the image directory that a build replaces.
+    stop
+    image
     up
-  fi ;;
-os)
-  # Stop first: the container runs on the image directory that a build replaces.
-  stop; image; up ;;
-status) status ;;
-cli) shift; cli "$@" ;;
-sh) shift; in_machine "$@" ;;
-logs) in_machine journalctl -u canaverald-dev.service --no-pager -n "${2:-100}" ;;
-down) stop ;;
-reset) stop; sudo rm -rf -- "$state" "$operator" ;;
-*) sed -n '2,18p' "$0" >&2; exit 2 ;;
+    ;;
+  status) status ;;
+  cli)
+    shift
+    cli "$@"
+    ;;
+  sh)
+    shift
+    in_machine "$@"
+    ;;
+  logs) in_machine journalctl -u canaverald-dev.service --no-pager -n "${2:-100}" ;;
+  down) stop ;;
+  reset)
+    stop
+    sudo rm -rf -- "$state" "$operator"
+    ;;
+  *)
+    sed -n '2,18p' "$0" >&2; exit 2
+    ;;
 esac

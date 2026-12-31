@@ -442,7 +442,7 @@ impl Session {
             match outcome {
                 Outcome::V1(Applied::Resource(_)) => {}
                 Outcome::V1(Applied::Rejected(code)) => {
-                    return refuse(format!("new incarnation {probe:?} returned {code:?}"))
+                    return refuse(format!("new incarnation {probe:?} returned {code:?}"));
                 }
                 _ => return refuse("a command for the new incarnation did not apply"),
             }

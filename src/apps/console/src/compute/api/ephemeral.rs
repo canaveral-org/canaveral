@@ -6,9 +6,9 @@ use canaveral_sdk::types::{EphemeralGeneration, EphemeralRenew};
 use gpui_kit::App;
 
 use super::{
+    MutationId,
     changes::{client, send},
     permanent::Place,
-    MutationId,
 };
 use crate::model::errors::Wording;
 

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use canaveral_sdk::types::{Id, ServiceImage};
 use gpui_kit::{AnyElement, App, Entity, IntoElement as _, Subscription, Window};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::text as words;
 use crate::{

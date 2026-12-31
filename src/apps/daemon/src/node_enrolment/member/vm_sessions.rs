@@ -4,13 +4,13 @@ use crate::node_enrolment::supervisor::sessions::{
     Reply as SessionReply, Retirement, SessionView, Slot, State,
 };
 use canaveral_supervisor::{
+    Instant as BootInstant, Request as Challenge,
     promise::{Signed, VerifiedRoster},
     renewal::{LeaseDuration, RefusalReason, Roster},
-    Instant as BootInstant, Request as Challenge,
 };
 use futures_util::{
-    stream::{self, FuturesUnordered},
     StreamExt, TryStreamExt,
+    stream::{self, FuturesUnordered},
 };
 use std::collections::BTreeMap;
 
@@ -816,7 +816,7 @@ impl Host<'_> {
             .clock
             .and_then(BootClock::sample_non_decreasing)
             .ok_or(Failure::Network)?;
-        let age = clock.1 .0.checked_sub(heartbeat.request.sent.0);
+        let age = clock.1.0.checked_sub(heartbeat.request.sent.0);
         let roster_current = self
             .state
             .checkpoint
@@ -1215,9 +1215,11 @@ mod tests {
             tokio::pin!(insert);
             // The write guard cannot be taken while the exchange holds its
             // read guard.
-            assert!(tokio::time::timeout(Duration::from_millis(50), &mut insert)
-                .await
-                .is_err());
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), &mut insert)
+                    .await
+                    .is_err()
+            );
             release.send(()).unwrap();
             insert.await;
             order.lock().unwrap().push("withdrawn");

@@ -227,7 +227,7 @@ impl Framebuffer {
                 0 => {
                     return timeout(IO_TIMEOUT, self.read_update(reader))
                         .await
-                        .map_err(|_| ErrorCode::CapabilityDeadlineExceeded)?
+                        .map_err(|_| ErrorCode::CapabilityDeadlineExceeded)?;
                 }
                 2 => {} // Bell
                 3 => timeout(IO_TIMEOUT, discard_cut_text(reader))
@@ -463,10 +463,12 @@ mod tests {
         copy.extend([0; 4]);
         frame.update(&mut copy.as_slice(), true).await.unwrap();
         assert_eq!(&frame.pixels[..6], &frame.pixels[6..]);
-        assert!(frame
-            .update(&mut header(0, 0, 3, 2, DESKTOP_SIZE).as_slice(), true)
-            .await
-            .unwrap());
+        assert!(
+            frame
+                .update(&mut header(0, 0, 3, 2, DESKTOP_SIZE).as_slice(), true)
+                .await
+                .unwrap()
+        );
         assert_eq!(frame.size, Size::new(3, 2).unwrap());
         assert_eq!(frame.pixels, vec![0; 18]);
     }

@@ -2,7 +2,7 @@ use super::*;
 #[cfg(any(target_os = "linux", test))]
 use canaveral_supervisor::{BootClock, Instant};
 #[cfg(any(target_os = "linux", test))]
-use canaverald::control_renewal::{roster_from_verified_checkpoint, AuthorityEpoch};
+use canaverald::control_renewal::{AuthorityEpoch, roster_from_verified_checkpoint};
 use std::path::PathBuf;
 
 pub(super) use canaveral_domain::HOST_EXECUTION_SLOTS;
@@ -1293,7 +1293,7 @@ mod worker;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use worker::reads_machines;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
-pub(crate) use worker::{move_networks, FixtureControl};
+pub(crate) use worker::{FixtureControl, move_networks};
 
 #[cfg(test)]
 pub(super) mod tests {
@@ -1516,9 +1516,11 @@ pub(super) mod tests {
         cut.attachment = Some(1);
         save(&path, &cut, true).unwrap();
         assert!(committed());
-        assert!(!queue
-            .fixture_attachment_committed(work, Uuid::new_v4())
-            .unwrap());
+        assert!(
+            !queue
+                .fixture_attachment_committed(work, Uuid::new_v4())
+                .unwrap()
+        );
         cut.done = true;
         save(&path, &cut, true).unwrap();
         assert!(!committed());

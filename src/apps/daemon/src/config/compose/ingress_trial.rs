@@ -2,10 +2,10 @@
 //! composition and make one leader-local administrative revocation using
 //! its own store. Only this ignored test observes the request file.
 
-use super::{compose, run, Composition, Launch, ResolvedServe, Settings, Signals};
+use super::{Composition, Launch, ResolvedServe, Settings, Signals, compose, run};
 use crate::{local_cli::Output, private_file};
 use canaveral_domain::{Applied, NodeActor, NodeState};
-use canaveral_store::{replication::ControlSnapshot, SqliteStore};
+use canaveral_store::{SqliteStore, replication::ControlSnapshot};
 use canaveral_supervisor::BootClock;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -78,10 +78,12 @@ fn enrolled(snapshot: &ControlSnapshot, actor: NodeActor, expected_name: &str) -
         .unwrap();
     assert!(row.name == expected_name && row.cluster.incarnation == actor.incarnation);
     assert!(row.cluster.state == NodeState::Active && !row.cluster.roles.control);
-    assert!(snapshot
-        .voters
-        .iter()
-        .all(|set| !set.contains(&actor.node_id)));
+    assert!(
+        snapshot
+            .voters
+            .iter()
+            .all(|set| !set.contains(&actor.node_id))
+    );
     let key = &row.cluster.identity.mesh_public_key;
     assert!(!key.is_empty() && snapshot.mesh_fences.allows(actor, key));
     key.clone()

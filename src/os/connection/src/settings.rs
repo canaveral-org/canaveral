@@ -50,19 +50,29 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 pub fn unhex(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 || !text.bytes().all(|letter| matches!(letter, b'0'..=b'9' | b'a'..=b'f')) {
+    if text.len() % 2 != 0
+        || !text
+            .bytes()
+            .all(|letter| matches!(letter, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return None;
     }
-    (0..text.len()).step_by(2).map(|place| u8::from_str_radix(&text[place..place + 2], 16).ok()).collect()
+    (0..text.len())
+        .step_by(2)
+        .map(|place| u8::from_str_radix(&text[place..place + 2], 16).ok())
+        .collect()
 }
 
 /// A hardware address as Linux writes it.
 pub fn is_adapter(text: &str) -> bool {
     text.len() == 17
-        && text.bytes().enumerate().all(|(place, letter)| match place % 3 {
-            2 => letter == b':',
-            _ => matches!(letter, b'0'..=b'9' | b'a'..=b'f'),
-        })
+        && text
+            .bytes()
+            .enumerate()
+            .all(|(place, letter)| match place % 3 {
+                2 => letter == b':',
+                _ => matches!(letter, b'0'..=b'9' | b'a'..=b'f'),
+            })
 }
 
 fn is_host(address: &IpAddr) -> bool {
@@ -88,19 +98,31 @@ impl Fixed {
         if self.prefix == 0 || self.prefix > size {
             return Err(format!("The number after the / goes from 1 to {size}."));
         }
-        let host = if self.prefix == size { 0 } else { u128::MAX >> (128 - (size - self.prefix)) };
+        let host = if self.prefix == size {
+            0
+        } else {
+            u128::MAX >> (128 - (size - self.prefix))
+        };
         // The first and the last address of a network belong to all of it.
         if size == 32 && host > 1 && (address & host == 0 || address & host == host) {
-            return Err(format!("{}/{} stands for a whole network.", self.address, self.prefix));
+            return Err(format!(
+                "{}/{} stands for a whole network.",
+                self.address, self.prefix
+            ));
         }
-        let Some(router) = self.router else { return Ok(()) };
+        let Some(router) = self.router else {
+            return Ok(());
+        };
         let (other, other_size) = bits(&router);
         if !is_host(&router) || other_size != size || router == self.address {
             return Err(format!("{router} cannot be the router of this machine."));
         }
         let near = matches!(router, IpAddr::V6(router) if router.segments()[0] & 0xffc0 == 0xfe80);
         if !near && address & !host != other & !host {
-            return Err(format!("The router {router} is not in the network of {}/{}.", self.address, self.prefix));
+            return Err(format!(
+                "The router {router} is not in the network of {}/{}.",
+                self.address, self.prefix
+            ));
         }
         Ok(())
     }
@@ -118,7 +140,9 @@ impl Settings {
             }
             if let Some(password) = &wifi.password {
                 if !(8..=63).contains(&password.len())
-                    || !password.bytes().all(|letter| (b' '..=b'~').contains(&letter))
+                    || !password
+                        .bytes()
+                        .all(|letter| (b' '..=b'~').contains(&letter))
                 {
                     return Err("A Wi-Fi password has 8 to 63 letters, numbers and signs.".into());
                 }
@@ -140,7 +164,10 @@ impl Settings {
     pub fn network_file(&self) -> String {
         // Networks for workloads can copy the address of a port. They have a
         // kind, and hardware has none.
-        let mut file = format!("[Match]\nMACAddress={}\nType=ether wlan\nKind=!*\n\n[Network]\n", self.adapter);
+        let mut file = format!(
+            "[Match]\nMACAddress={}\nType=ether wlan\nKind=!*\n\n[Network]\n",
+            self.adapter
+        );
         match &self.fixed {
             Some(fixed) => {
                 let _ = writeln!(file, "Address={}/{}", fixed.address, fixed.prefix);
@@ -157,8 +184,15 @@ impl Settings {
             // Moving between two access points is not a lost connection.
             file.push_str("IgnoreCarrierLoss=5s\n");
         }
-        let own_dns = if self.dns.is_empty() { "" } else { "UseDNS=no\n" };
-        let _ = write!(file, "\n[DHCPv4]\nClientIdentifier=mac\n{own_dns}\n[DHCPv6]\n{own_dns}");
+        let own_dns = if self.dns.is_empty() {
+            ""
+        } else {
+            "UseDNS=no\n"
+        };
+        let _ = write!(
+            file,
+            "\n[DHCPv4]\nClientIdentifier=mac\n{own_dns}\n[DHCPv6]\n{own_dns}"
+        );
         file
     }
 }
@@ -173,7 +207,10 @@ pub fn wifi_file(wifi: Option<&Wifi>) -> String {
         match &wifi.password {
             // WPA2 and WPA3, whichever the network has.
             Some(password) => {
-                let _ = write!(file, "key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE\nieee80211w=1\npsk=\"{password}\"\n");
+                let _ = write!(
+                    file,
+                    "key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE\nieee80211w=1\npsk=\"{password}\"\n"
+                );
             }
             None => file.push_str("key_mgmt=NONE\n"),
         }
@@ -195,7 +232,11 @@ pub fn replace(path: &Path, content: &str, mode: u32) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    let mut file = OpenOptions::new().write(true).create_new(true).mode(mode).open(&new)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&new)?;
     file.write_all(content.as_bytes())?;
     file.sync_all()?;
     fs::rename(&new, path)?;

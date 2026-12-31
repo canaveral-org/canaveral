@@ -799,9 +799,11 @@ async fn local_loopback_pair_worker_refuses_a_mixed_up_directory_before_touching
             .unwrap();
         let (text, ok) = finish(child).await;
         assert!(!ok, "{phase} accepted a spoiled directory");
-        assert!(lab_lines(&text)
-            .iter()
-            .all(|line| !line.contains("pledged")));
+        assert!(
+            lab_lines(&text)
+                .iter()
+                .all(|line| !line.contains("pledged"))
+        );
     };
     // The other side's approval.
     let swapped = tempfile::tempdir().unwrap();

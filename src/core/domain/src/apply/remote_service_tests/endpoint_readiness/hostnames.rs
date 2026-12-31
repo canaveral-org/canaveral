@@ -2,9 +2,9 @@
 //! it is served, and how its source address goes back.
 
 use super::*;
-use crate::apps::{AppHistory, APP_START_SECONDS};
-use std::net::IpAddr;
+use crate::apps::{APP_START_SECONDS, AppHistory};
 use IngressRuntimeState::*;
+use std::net::IpAddr;
 
 const ADDRESS: &str = "192.0.2.11";
 
@@ -850,11 +850,13 @@ fn hostname_address_moves_again_with_a_reservation_left_on_the_first_source() {
             );
         }
 
-        assert!(published
-            .tx
-            .get(&RecordKey::SharedWebListeners(HOST.node_id))
-            .unwrap()
-            .is_some());
+        assert!(
+            published
+                .tx
+                .get(&RecordKey::SharedWebListeners(HOST.node_id))
+                .unwrap()
+                .is_some()
+        );
         remove_ingress_node(published, operator, SECOND);
         ready_ingress(published, THIRD);
         assert_eq!(
@@ -959,19 +961,23 @@ fn hostname_address_loss_retires_an_http_grant_without_an_attachment() {
     );
     seed_shared_web_ports(&mut named.published);
     let projection = named.refresh(None);
-    assert!(projection
-        .hostname_http
-        .iter()
-        .any(|grant| grant.listener.route == other_route));
+    assert!(
+        projection
+            .hostname_http
+            .iter()
+            .any(|grant| grant.listener.route == other_route)
+    );
     let claim = hostname_claim(&named.published, other_route);
     assert_eq!(claim.nodes[0].attachment, None);
     assert_eq!(
         claim.nodes[0].attachment_issue,
         Some(ErrorCode::IngressAttachmentUnavailable)
     );
-    assert!(hostname_claim(&named.published, named.route).nodes[0]
-        .attachment
-        .is_some());
+    assert!(
+        hostname_claim(&named.published, named.route).nodes[0]
+            .attachment
+            .is_some()
+    );
     let deadline = claim.nodes[0].grant_deadline.unwrap();
 
     let mut previous_fence = named.published.fork();
@@ -1278,10 +1284,12 @@ fn hostname_address_moves_from_an_earlier_enrolment_after_its_lease() {
         None,
     );
     let projection = refresh_ingress(published, THIRD, false);
-    assert!(projection
-        .hostname_http
-        .iter()
-        .any(|grant| grant.listener.route == route));
+    assert!(
+        projection
+            .hostname_http
+            .iter()
+            .any(|grant| grant.listener.route == route)
+    );
     assert_eq!(hostname_claim(published, route).nodes[0].attachment, None);
     remove_ingress_node(published, operator, THIRD);
 
@@ -1454,10 +1462,12 @@ fn hostname_address_moves_a_published_challenge_to_the_replacement() {
         Applied::Empty
     );
     let before = named.refresh(None);
-    assert!(before
-        .hostname_challenges
-        .iter()
-        .any(|grant| grant.attempt_id == attempt));
+    assert!(
+        before
+            .hostname_challenges
+            .iter()
+            .any(|grant| grant.attempt_id == attempt)
+    );
     remove_ingress_node(&mut named.published, operator, HOST);
     named
         .published
@@ -1865,9 +1875,11 @@ fn a_withdrawn_hostname_returns_its_address_after_the_exact_acknowledgement() {
     let network = committed_project_network(&named.published.tx, project)
         .unwrap()
         .unwrap();
-    assert!(network
-        .retired_addresses(HOST)
-        .any(|retired| retired.address == attachment.address));
+    assert!(
+        network
+            .retired_addresses(HOST)
+            .any(|retired| retired.address == attachment.address)
+    );
 }
 
 #[test]
@@ -2199,9 +2211,11 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
             .permits()
             .map(|permit| (permit, SERVICE_PORT))
     );
-    assert!(projection
-        .backend_routes()
-        .any(|grant| grant.route == route));
+    assert!(
+        projection
+            .backend_routes()
+            .any(|grant| grant.route == route)
+    );
     let no_replica = refresh(&mut name.published, Some(NoReadyReplica));
     assert!(no_replica.tunnel.unwrap().connect);
     let Some(Record::TunnelState(row)) = name.published.tx.get(&RecordKey::TunnelState).unwrap()
@@ -2231,13 +2245,17 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
         Applied::Empty
     );
     let projection = refresh(&mut name.published, Some(NoReadyReplica));
-    assert!(projection
-        .tunnel
-        .as_ref()
-        .is_none_or(|tunnel| tunnel.origins.is_empty()));
-    assert!(projection
-        .withdrawals
-        .contains(&IngressRetirement { route, generation }));
+    assert!(
+        projection
+            .tunnel
+            .as_ref()
+            .is_none_or(|tunnel| tunnel.origins.is_empty())
+    );
+    assert!(
+        projection
+            .withdrawals
+            .contains(&IngressRetirement { route, generation })
+    );
 }
 
 #[test]
@@ -2316,10 +2334,12 @@ fn tunnel_observations_cannot_report_replicas_missing_for_direct_ingress() {
     let mut published = published();
     let generation = published.generation;
     let projection = published.projection();
-    assert!(projection
-        .publications
-        .iter()
-        .any(|route| { route.generation == generation && !route.backends.is_empty() }));
+    assert!(
+        projection
+            .publications
+            .iter()
+            .any(|route| { route.generation == generation && !route.backends.is_empty() })
+    );
     let identity_revision = fixture_node(&published.tx, HOST).cluster.identity.revision;
     let outcome = propose(
         &mut published,

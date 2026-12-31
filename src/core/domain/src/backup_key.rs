@@ -7,8 +7,8 @@
 //! time: the restore asks with a [`BackupKeyRequest`] and gets back an unlock
 //! code that opens nothing else, so the recovery key never leaves its owner.
 
-use crate::{valid_recovery_public_key, Timestamp};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use crate::{Timestamp, valid_recovery_public_key};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use ed25519_dalek::VerifyingKey;
 use sha2::{Digest, Sha256};

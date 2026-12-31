@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{self, ButtonKind, ButtonState, Gap, Symbol},
     model::{
         account::{membership_rows, organisation_names},
@@ -22,8 +22,8 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, FieldSpec},
     Navigate,
+    change_dialog::{self, Change, ChangeDialog, FieldSpec},
 };
 
 pub struct AccountScreen {

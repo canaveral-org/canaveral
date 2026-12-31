@@ -3,7 +3,7 @@
 //! inputs and runs these tests as root in a disposable machine.
 
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 const IMAGE: &str = "small";
 

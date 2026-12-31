@@ -3,6 +3,7 @@
 //
 //   node trim-slot.mjs ROOT.raw ROOT-VERITY.raw
 import { closeSync, ftruncateSync, openSync, readSync, statSync } from 'node:fs';
+
 import { measureErofs } from '../tools/build/debian-os/image.mjs';
 import { verityLayout } from '../tools/build/debian-os/verity.mjs';
 
@@ -13,7 +14,8 @@ try {
   // The checksums have to cover the whole file system, or part of it would be
   // read without a check.
   const { filesystemBytes } = measureErofs(slot);
-  if (dataBytes < filesystemBytes) throw new Error(`The checksums cover ${dataBytes} of ${filesystemBytes} bytes`);
+  if (dataBytes < filesystemBytes)
+    throw new Error(`The checksums cover ${dataBytes} of ${filesystemBytes} bytes`);
   cut(slot, dataBytes);
   cut(verity, treeBytes);
   console.log(`System partition: ${dataBytes} bytes, checksums: ${treeBytes} bytes`);
@@ -30,7 +32,8 @@ function cut(path, bytes) {
     const block = Buffer.alloc(1 << 20);
     const empty = Buffer.alloc(1 << 20);
     for (let at = bytes, read; (read = readSync(fd, block, 0, block.length, at)) > 0; at += read) {
-      if (!block.subarray(0, read).equals(empty.subarray(0, read))) throw new Error(`${path} has data after ${bytes} bytes`);
+      if (!block.subarray(0, read).equals(empty.subarray(0, read)))
+        throw new Error(`${path} has data after ${bytes} bytes`);
     }
     ftruncateSync(fd, bytes);
   } finally {

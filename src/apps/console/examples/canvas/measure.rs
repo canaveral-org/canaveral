@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use canaveral_console::{canvas::BlockId, model::palette::Appearance};
 use gpui_kit::{
-    point, px, test::TestWindowExt as _, App, Focusable as _, Modifiers, PinchEvent, PlatformInput,
-    Result, ScrollDelta, ScrollEvent, TouchPhase, Window,
+    App, Focusable as _, Modifiers, PinchEvent, PlatformInput, Result, ScrollDelta, ScrollEvent,
+    TouchPhase, Window, point, px, test::TestWindowExt as _,
 };
 
 use crate::{render, samples};

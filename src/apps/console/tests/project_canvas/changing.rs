@@ -333,7 +333,7 @@ async fn changes_to_two_services(cx: &mut TestAppContext) -> Drawing {
 
 #[gpui_kit::test]
 async fn review_groups_align_each_sentence_with_its_own_take_back_action(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, VisualTestContext};
+    use gpui_kit::{VisualTestContext, px, size};
 
     let drawing = changes_to_two_services(cx).await;
     let window = drawing.window;

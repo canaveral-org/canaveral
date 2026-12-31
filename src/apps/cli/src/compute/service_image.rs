@@ -2,11 +2,11 @@
 
 use super::{Api, Failure};
 use canaveral_sdk::{
-    types::{ImageLookup, ImagePlatform},
     LookupImageOptions,
+    types::{ImageLookup, ImagePlatform},
 };
 use clap::Args;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 #[derive(Args)]

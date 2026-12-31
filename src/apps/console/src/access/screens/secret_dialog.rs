@@ -6,8 +6,8 @@
 use crate::kit::{ButtonKind, ButtonState};
 use canaveral_sdk::Secret;
 use gpui_kit::{
-    prelude::FluentBuilder as _, App, AppContext as _, Context, Entity, IntoElement,
-    ParentElement as _, Render, ScrollHandle, Window,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, ScrollHandle,
+    Window, prelude::FluentBuilder as _,
 };
 
 use crate::{kit, model::text};

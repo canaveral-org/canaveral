@@ -18,8 +18,7 @@ use crate::model::{
 pub const LIST: &str = "Services";
 pub const LOADING: &str = "Loading services…";
 pub const EMPTY: &str = "This project has no service.";
-pub const EMPTY_THEN: &str =
-    "A service runs a container and keeps it running. Choose New service, and name the image to run.";
+pub const EMPTY_THEN: &str = "A service runs a container and keeps it running. Choose New service, and name the image to run.";
 pub const NEW: &str = "New service";
 pub const NEW_JSON_TITLE: &str = "New service from JSON";
 
@@ -87,11 +86,7 @@ pub const LAST_ERROR_LOADING: &str = "Asking the machines what the service wrote
 const HEALTHY: fn(&CopyState) -> bool = |state| *state == CopyState::Healthy;
 
 fn copies_word(count: usize) -> &'static str {
-    if count == 1 {
-        "copy"
-    } else {
-        "copies"
-    }
+    if count == 1 { "copy" } else { "copies" }
 }
 
 /// Copies by their number, such as "2 copies".
@@ -771,7 +766,7 @@ pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
 

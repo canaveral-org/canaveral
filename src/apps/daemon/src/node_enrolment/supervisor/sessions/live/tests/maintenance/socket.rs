@@ -7,19 +7,19 @@
 use super::*;
 use crate::node_enrolment::control::renewal_tests::{admit_heartbeat, placed_cluster_vm_store};
 use crate::node_enrolment::supervisor::sessions::{
+    Client,
     coordinator::{self, Pinned, Round},
     maintenance::{
-        log_id, Activation, CallError, Decline, Offer, Solicitation, MAX_OFFER_CHALLENGES,
+        Activation, CallError, Decline, MAX_OFFER_CHALLENGES, Offer, Solicitation, log_id,
     },
-    Client,
 };
+use canaveral_store::SqliteStore;
 use canaveral_store::replication::{
     AuthenticatedMaintenanceAcknowledgement, AuthenticatedMaintenanceConfirmation,
     CommittedMaintenanceActivation, CommittedMaintenanceOffer, ConfirmationSolicitation,
     LogPosition, MaintenanceAcknowledgement, MaintenanceAcknowledgements, MaintenanceHostRequests,
     MaintenanceProposal, PlannedShutdownBlock, PlannedShutdownConfirmations, RenewalInstant,
 };
-use canaveral_store::SqliteStore;
 use tokio::{net::UnixListener, runtime::Runtime};
 
 #[cfg(all(target_os = "linux", feature = "native-host-fixture"))]

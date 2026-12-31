@@ -2,7 +2,7 @@
 //! the tools from plain state, so a test can stop the world at any point.
 #![allow(dead_code)]
 use canaveral_mobile::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -554,8 +554,19 @@ impl World {
         command: &Command,
     ) -> std::result::Result<CommandOutput, RunFailure> {
         assert_eq!(command.input, b"no\n");
-        let [_, "create", "avd", "--name", name, "--package", _, "--device", _, "--path", path] =
-            *argv
+        let [
+            _,
+            "create",
+            "avd",
+            "--name",
+            name,
+            "--package",
+            _,
+            "--device",
+            _,
+            "--path",
+            path,
+        ] = *argv
         else {
             panic!("unexpected arguments {argv:?}");
         };

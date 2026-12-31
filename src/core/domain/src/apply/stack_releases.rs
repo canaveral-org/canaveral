@@ -1781,10 +1781,10 @@ impl ReleaseTarget<'_> {
                         release,
                         name,
                         ErrorCode::ReleaseServiceUnready,
-                    )
+                    );
                 }
                 Err(Failure::Rejected(reason)) => {
-                    return self.stop_at_finish(reader, release, name, reason)
+                    return self.stop_at_finish(reader, release, name, reason);
                 }
                 Err(error) => return Err(error),
             }
@@ -2064,7 +2064,7 @@ impl ReleaseTarget<'_> {
                 Ok(false) | Err(Failure::Rejected(ErrorCode::PermanentBusy))
                     if self.at < deadline =>
                 {
-                    return Ok(())
+                    return Ok(());
                 }
                 Ok(false) => Some(ErrorCode::Unavailable),
                 Err(Failure::Rejected(error)) => Some(error),
@@ -2204,7 +2204,7 @@ impl ReleaseTarget<'_> {
             Ok(false) | Err(Failure::Rejected(ErrorCode::PermanentBusy))
                 if progressed || self.at < deadline =>
             {
-                return Ok(())
+                return Ok(());
             }
             Ok(false) => self.unready_reason(reader, book.waiting.as_ref())?,
             Err(Failure::Rejected(ErrorCode::PermanentBusy)) => ErrorCode::ReleaseNoProgress,

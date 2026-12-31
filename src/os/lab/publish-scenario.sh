@@ -19,7 +19,7 @@ for version in $old $new; do
   sh "$here/../tools/release/collect.sh" "$version" "$work/files-$version"
   for file in "$work/files-$version"/*; do
     case $lab_arch in arm64) other=x86-64 ;; *) other=arm64 ;; esac
-    echo "stand-in $version" > "$(echo "$file" | sed "s/\\(.*\\)$lab_arch/\\1$other/")"
+    echo "stand-in $version" >"$(echo "$file" | sed "s/\\(.*\\)$lab_arch/\\1$other/")"
   done
   LIST_KEY=$keys/list-dev.key release offer "$version" "$work/files-$version" "$work/candidate-$version"
   if [ "$version" = $old ]; then

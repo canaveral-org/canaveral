@@ -6,18 +6,18 @@
 mod replay;
 
 use axum::{
+    Router,
     extract::ws::{CloseFrame, Message, WebSocketUpgrade},
     http::{HeaderMap, Method, Uri},
     response::IntoResponse,
     routing::get,
-    Router,
 };
 use canaveral_sdk::{
-    generate_credential, ApiOrigin, ApiResponse, Body, Call, CanaveralClient, ClientOptions,
-    CredentialKind, Credentials, Error, GetServiceOptions, ListOptions, Uuid, WatchScope,
+    ApiOrigin, ApiResponse, Body, Call, CanaveralClient, ClientOptions, CredentialKind,
+    Credentials, Error, GetServiceOptions, ListOptions, Uuid, WatchScope, generate_credential,
 };
 use replay::{Replay, State};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const PROTOCOL: &str = "canaveral.watch.v1";

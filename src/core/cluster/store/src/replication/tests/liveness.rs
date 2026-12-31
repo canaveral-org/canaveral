@@ -34,8 +34,8 @@ use canaveral_domain::Applied;
 use std::{
     panic::AssertUnwindSafe,
     sync::{
-        mpsc::{self as channel, RecvTimeoutError},
         Mutex,
+        mpsc::{self as channel, RecvTimeoutError},
     },
     time::Instant as WallClock,
 };

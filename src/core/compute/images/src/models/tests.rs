@@ -1,7 +1,7 @@
 use super::*;
 use crate::tests::fixture;
 use std::io::Read;
-use std::os::unix::fs::{symlink, MetadataExt};
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod transfers;

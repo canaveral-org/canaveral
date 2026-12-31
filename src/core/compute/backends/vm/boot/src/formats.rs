@@ -96,7 +96,19 @@ pub fn cpio(out: &mut File, init: &mut File, size: u32, epoch: u32) -> Result<()
         size: u32,
         epoch: u32,
     ) -> Result<()> {
-        write!(out,"070701{ino:08x}{mode:08x}{:08x}{:08x}{:08x}{epoch:08x}{size:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}",0,0,if mode&0o170000==0o040000{2}else{1},0,0,0,0,name.len()+1,0)?;
+        write!(
+            out,
+            "070701{ino:08x}{mode:08x}{:08x}{:08x}{:08x}{epoch:08x}{size:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}",
+            0,
+            0,
+            if mode & 0o170000 == 0o040000 { 2 } else { 1 },
+            0,
+            0,
+            0,
+            0,
+            name.len() + 1,
+            0
+        )?;
         out.write_all(name.as_bytes())?;
         out.write_all(&[0])?;
         pad(out, 4)?;

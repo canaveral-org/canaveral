@@ -40,11 +40,11 @@
 //! second run on the same fixture refuses it as not rehearsable.
 
 use super::deployed_copy::rejoin_stage::lab_bridge::{
-    Authority, Verdict, FRESH_MESH_KEY, OTHER_ENROLMENT,
+    Authority, FRESH_MESH_KEY, OTHER_ENROLMENT, Verdict,
 };
 use super::*;
 use crate::replication::{Channel, EnrolledPeers, TlsTransport, Transport};
-use canaveral_domain::{persistence::RejoinCleanup, NodeActor};
+use canaveral_domain::{NodeActor, persistence::RejoinCleanup};
 use rustls::RootCertStore;
 use std::io;
 use std::net::IpAddr;

@@ -3,9 +3,11 @@
 # Only public keys cross the guest boundary. Never route a default via a peer.
 set -euo pipefail
 
-[[ $# -eq 1 && ( $1 == up || $1 == down ) && ${CANAVERAL_LAB_PROFILE:-} == cluster &&
-   -n ${CANAVERAL_LAB_HOME:-} && $CANAVERAL_LAB_HOME == /* ]] ||
-  { echo 'Set a dedicated cluster lab home and pass up or down.' >&2; exit 2; }
+[[ $# -eq 1 && ($1 == up || $1 == down) && ${CANAVERAL_LAB_PROFILE:-} == cluster &&
+  -n ${CANAVERAL_LAB_HOME:-} && $CANAVERAL_LAB_HOME == /* ]] ||
+  {
+    echo 'Set a dedicated cluster lab home and pass up or down.' >&2; exit 2
+  }
 lab=$(cd -- "$(dirname -- "$0")" && pwd)/lab
 slots=(a b c)
 
@@ -65,15 +67,17 @@ fi
 
 for i in 0 1 2; do
   ip=$(guest "${slots[i]}" preflight)
-  if ! [[ $ip =~ ^192\.168\.104\.([1-9][0-9]{0,2})/24$ ]] || (( BASH_REMATCH[1] > 254 )); then
+  if ! [[ $ip =~ ^192\.168\.104\.([1-9][0-9]{0,2})/24$ ]] || ((BASH_REMATCH[1] > 254)); then
     echo 'Expected one private lab address per guest.' >&2
     exit 1
   fi
   underlay[i]=${ip%/*}
 done
 [[ ${underlay[0]} != "${underlay[1]}" && ${underlay[1]} != "${underlay[2]}" &&
-   ${underlay[0]} != "${underlay[2]}" ]] ||
-  { echo 'Storage guests must have distinct addresses.' >&2; exit 1; }
+  ${underlay[0]} != "${underlay[2]}" ]] ||
+  {
+    echo 'Storage guests must have distinct addresses.' >&2; exit 1
+  }
 
 opened=()
 rollback() {
@@ -83,14 +87,14 @@ rollback() {
 trap rollback EXIT
 for i in 0 1 2; do
   opened+=("${slots[i]}")
-  public[i]=$(guest "${slots[i]}" open "$((i+1))")
+  public[i]=$(guest "${slots[i]}" open "$((i + 1))")
   [[ ${public[i]} =~ ^[A-Za-z0-9+/]{43}=$ ]]
 done
 for i in 0 1 2; do
   for j in 0 1 2; do
-    if (( i != j )); then guest "${slots[i]}" peer "${public[j]}" "$((j+1))" "${underlay[j]}"; fi
+    if ((i != j)); then guest "${slots[i]}" peer "${public[j]}" "$((j + 1))" "${underlay[j]}"; fi
   done
 done
-for i in 0 1 2; do guest "${slots[i]}" check "$(((i+1)%3+1))"; done
+for i in 0 1 2; do guest "${slots[i]}" check "$(((i + 1) % 3 + 1))"; done
 trap - EXIT
 echo 'Verified all three storage links.'

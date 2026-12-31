@@ -2,10 +2,8 @@
   "name": "canaveral-repo-tools",
   "private": true,
   "description": "Repository tooling for Canaveral; not published",
+  "license": "MIT",
   "type": "module",
-  "engines": {
-    "node": ">=24.11.0"
-  },
   "scripts": {
     "setup": "npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund && npm run hooks",
     "hooks": "git config core.hooksPath .githooks",
@@ -16,5 +14,7 @@
     "generate": "node tools/build/generate.mjs",
     "check:generated": "node tools/build/generate.mjs --check"
   },
-  "license": "MIT"
+  "engines": {
+    "node": ">=24.11.0"
+  }
 }

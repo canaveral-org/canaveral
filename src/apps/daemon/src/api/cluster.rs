@@ -15,8 +15,8 @@ pub(super) mod system;
 
 pub use direct::machine_router;
 
-use super::{body, input::name, input::Decoded, required, Binding, Endpoint, Ids, Read, State};
-use crate::{auth::token_verifier, diagnostics, ApiResult};
+use super::{Binding, Endpoint, Ids, Read, State, body, input::Decoded, input::name, required};
+use crate::{ApiResult, auth::token_verifier, diagnostics};
 use axum::{extract::Request, http::Method, response::Response};
 use canaveral_api::OperationId;
 use canaveral_domain::{

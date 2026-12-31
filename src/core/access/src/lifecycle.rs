@@ -1,5 +1,5 @@
 use super::{
-    CapabilityFuture, CapabilityResult, CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL,
+    CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL, CapabilityFuture, CapabilityResult,
 };
 use canaveral_capability::Operation;
 use canaveral_domain_environment::LeaseTarget;
@@ -12,7 +12,7 @@ use std::io::{self, Read, Write};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tokio::time::{interval, timeout, MissedTickBehavior};
+use tokio::time::{MissedTickBehavior, interval, timeout};
 use uuid::Uuid;
 
 const LEDGER_FORMAT: u16 = 2;

@@ -1,13 +1,15 @@
 export const rustRuns = [
   {
     job: 'core/vm-driver',
-    command: 'cargo test -p canaveral-vm --features testing --lib --test contract --test apple_driver --locked',
+    command:
+      'cargo test -p canaveral-vm --features testing --lib --test contract --test apple_driver --locked',
     targets: ['canaveral_vm', 'contract', 'apple_driver'],
     platformJob: true,
   },
   {
     job: 'core/vm-linux',
-    command: 'cargo test -p canaveral-vm --features testing --lib --test linux_driver --test native --locked',
+    command:
+      'cargo test -p canaveral-vm --features testing --lib --test linux_driver --test native --locked',
     targets: ['canaveral_vm', 'linux_driver', 'native'],
     customTargets: ['linux_driver'],
     platformJob: true,
@@ -66,19 +68,30 @@ export const rustRuns = [
   },
 ];
 
-export const swiftRuns = [{
-  job: 'core/apple-helper',
-  command: "swift test --package-path src/core/compute/backends/vm/providers/apple/helper --disable-sandbox --jobs 2 --filter 'SupervisorTests|ProtocolTests|WatchdogProcessTests'",
-  target: 'CanaveralVMHelperTests',
-  platformJob: true,
-}];
+export const swiftRuns = [
+  {
+    job: 'core/apple-helper',
+    command:
+      "swift test --package-path src/core/compute/backends/vm/providers/apple/helper --disable-sandbox --jobs 2 --filter 'SupervisorTests|ProtocolTests|WatchdogProcessTests'",
+    target: 'CanaveralVMHelperTests',
+    platformJob: true,
+  },
+];
 
 export function derive(add, rustMembers, read) {
   const source = 'src/core/compute/backends/vm/src/lib.rs';
-  add('trait', rustMembers(source, 'pub trait Driver', /^    fn (\w+)\b/gm)
-    .map(method => `Driver.${method}`));
-  add('limit', rustMembers(source, 'pub struct Limits', /^    pub (\w+):/gm)
-    .map(field => `VmLimits.${field}`));
+  add(
+    'trait',
+    rustMembers(source, 'pub trait Driver', /^    fn (\w+)\b/gm).map(
+      (method) => `Driver.${method}`,
+    ),
+  );
+  add(
+    'limit',
+    rustMembers(source, 'pub struct Limits', /^    pub (\w+):/gm).map(
+      (field) => `VmLimits.${field}`,
+    ),
+  );
   const vocabulary = JSON.parse(read('src/core/compute/backends/vm/tests/contract-v1.json'));
   for (const [kind, name, key] of [
     ['state', 'VmState', 'vm_states'],
@@ -87,20 +100,36 @@ export function derive(add, rustMembers, read) {
     ['error', 'ErrorCode', 'error_codes'],
   ]) {
     const variants = rustMembers(source, `pub enum ${name}`, /^    ([A-Z]\w*),/gm);
-    const wire = variants.map(variant => variant.replace(/(?!^)[A-Z]/g, letter => `_${letter}`).toLowerCase());
+    const wire = variants.map((variant) =>
+      variant.replace(/(?!^)[A-Z]/g, (letter) => `_${letter}`).toLowerCase(),
+    );
     if (JSON.stringify([...wire].sort()) !== JSON.stringify([...vocabulary[key]].sort())) {
       throw new Error(`The VM golden wire vocabulary does not match ${name}`);
     }
     const prefix = kind === 'error' ? 'VmErrorCode' : name;
-    add(kind, variants.map(variant => `${prefix}.${variant}`));
+    add(
+      kind,
+      variants.map((variant) => `${prefix}.${variant}`),
+    );
   }
   for (const name of ['Request', 'Reply']) {
-    const variants = rustMembers('src/core/compute/backends/vm/providers/apple/protocol.rs',
-      `pub enum ${name}`, /^    ([A-Z]\w*)[ {(,]/gm);
-    add('apple-message', variants.map(variant => `${name}.${variant}`));
+    const variants = rustMembers(
+      'src/core/compute/backends/vm/providers/apple/protocol.rs',
+      `pub enum ${name}`,
+      /^    ([A-Z]\w*)[ {(,]/gm,
+    );
+    add(
+      'apple-message',
+      variants.map((variant) => `${name}.${variant}`),
+    );
   }
-  const helper = 'src/core/compute/backends/vm/providers/apple/helper/Sources/CanaveralVMHelperCore/Supervisor.swift';
-  add('apple-state', rustMembers(helper, 'public enum GuestState', /^    case ([\w, ]+)$/gm)
-    .flatMap(line => line.split(', ')));
+  const helper =
+    'src/core/compute/backends/vm/providers/apple/helper/Sources/CanaveralVMHelperCore/Supervisor.swift';
+  add(
+    'apple-state',
+    rustMembers(helper, 'public enum GuestState', /^    case ([\w, ]+)$/gm).flatMap((line) =>
+      line.split(', '),
+    ),
+  );
   add('apple-refusal', rustMembers(helper, 'public enum PolicyError', /^    case (\w+) =/gm));
 }

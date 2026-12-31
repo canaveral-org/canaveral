@@ -1,11 +1,11 @@
 use super::{
-    invalid, refused, Peer, PeerIdentity, Replication, MAX_APPEND_BYTES, MAX_APPEND_ENTRIES,
-    MAX_FRAME_BYTES, RPC_TIMEOUT, SNAPSHOT_CHUNK, SNAPSHOT_TIMEOUT,
+    MAX_APPEND_BYTES, MAX_APPEND_ENTRIES, MAX_FRAME_BYTES, Peer, PeerIdentity, RPC_TIMEOUT,
+    Replication, SNAPSHOT_CHUNK, SNAPSHOT_TIMEOUT, invalid, refused,
 };
 use crate::{
+    SnapshotLimits, StoreMarker,
     raft::{LogId, Types, Vote},
     snapshot::{self, Meta, Snapshot},
-    SnapshotLimits, StoreMarker,
 };
 use canaveral_domain::{Command, Outcome};
 use openraft::raft::{
@@ -243,7 +243,7 @@ impl Envelope {
             other => {
                 let bound = match &other {
                     Request::Append(request, _) if request.entries.len() > MAX_APPEND_ENTRIES => {
-                        return Err(invalid())
+                        return Err(invalid());
                     }
                     Request::Append(..) => MAX_APPEND_BYTES,
                     _ => MAX_FRAME_BYTES - HEADER_BYTES,

@@ -1,5 +1,5 @@
 //! Verify local bytes referenced by provenance declarations; no signature verifier or builder.
-use crate::{files, formats, recipe::Unique, Recipe};
+use crate::{Recipe, files, formats, recipe::Unique};
 use canaveral_agent_protocol::boot::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

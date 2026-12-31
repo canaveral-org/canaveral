@@ -6,13 +6,13 @@ use std::thread;
 use canaveral_console::{canvas::DisplayNode, screens::new_service::NewServiceScreen};
 use canaveral_sdk::testing::FakeRequest;
 use gpui_kit::{
-    point, px, size, InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollDelta, ScrollEvent, VisualTestContext,
+    InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollEvent, VisualTestContext, point, px, size,
 };
 use serde_json::json;
 
 use super::{
-    common::{found_image, retype, value, ADA},
+    common::{ADA, found_image, retype, value},
     *,
 };
 
@@ -171,7 +171,7 @@ async fn a_large_canvas_opens_centred_at_the_largest_text_size(cx: &mut TestAppC
         canvas::{DisplayNode, Zoom},
         kit,
     };
-    use gpui_kit::{point, px, size, Bounds, VisualTestContext};
+    use gpui_kit::{Bounds, VisualTestContext, point, px, size};
 
     let fixture = Fixture::signed_in();
     let shop = Shop::new(5);

@@ -44,4 +44,4 @@ fi
 
 [ "${1:-}" != nothing ] || exit 0
 mkdir -p /run/canaveral-os
-echo "$encrypted" > /run/canaveral-os/encrypted
+echo "$encrypted" >/run/canaveral-os/encrypted

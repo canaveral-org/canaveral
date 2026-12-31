@@ -57,9 +57,10 @@
 
 use super::*;
 use crate::node_enrolment::supervisor::sessions::{
-    coordinator::{Pinned, Round},
     Client, Exact, Operation, Reply, State,
+    coordinator::{Pinned, Round},
 };
+use canaveral_store::SqliteStore;
 use canaveral_store::replication::{
     AuthenticatedMaintenanceAcknowledgement, AuthenticatedMaintenanceConfirmation,
     CommittedMaintenanceActivation, CommittedMaintenanceOffer, ConfirmationSolicitation,
@@ -69,7 +70,6 @@ use canaveral_store::replication::{
     PlannedShutdownConfirmations, PlannedShutdownTiming, RenewalInstant, SolicitationId,
     SupervisorOrigin,
 };
-use canaveral_store::SqliteStore;
 use canaveral_supervisor::{BootClock, MaintenanceClockBound};
 use std::os::unix::fs::MetadataExt;
 use std::sync::Weak;
@@ -728,10 +728,12 @@ pub(crate) async fn controller(
         .expect("the named host is not enrolled");
     assert!(row.name == H1_NODE && row.cluster.incarnation == trial.host.incarnation);
     assert!(row.cluster.state == NodeState::Active && !row.cluster.roles.control);
-    assert!(before
-        .voters
-        .iter()
-        .all(|set| !set.contains(&trial.host.node_id)));
+    assert!(
+        before
+            .voters
+            .iter()
+            .all(|set| !set.contains(&trial.host.node_id))
+    );
     let applied = store.applied_maintenance().await.unwrap();
     let live: Vec<_> = applied.protected_executions().copied().collect();
     let [live] = &live[..] else {

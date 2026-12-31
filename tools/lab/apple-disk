@@ -12,7 +12,7 @@ sample() {
     return 1
   }
   printf '%s %s available KiB: %s\n' "$(date -u '+%FT%TZ')" "$label" "$available"
-  if (( available < floor * 1024 * 1024 )); then
+  if ((available < floor * 1024 * 1024)); then
     printf 'Free disk space fell below the %s GiB running floor (%s).\n' "$floor" "$label" >&2
     return 1
   fi
@@ -27,7 +27,7 @@ sample_volumes() {
 
 case ${1:-} in
   sample) sample_volumes "$2" "${3:-}" ;;
-  watch|watch-pair)
+  watch | watch-pair)
     external=''
     if [[ $1 == watch-pair ]]; then
       external=$2
@@ -47,20 +47,20 @@ case ${1:-} in
     trap stop_worker EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    sample_volumes "$filesystem" "$external" >> "$evidence" 2>&1
+    sample_volumes "$filesystem" "$external" >>"$evidence" 2>&1
     "$@" &
     worker=$!
     next_sample=$((SECONDS + 20))
     while kill -0 "$worker" 2>/dev/null; do
-      if (( SECONDS >= next_sample )); then
-        sample_volumes "$filesystem" "$external" >> "$evidence" 2>&1
+      if ((SECONDS >= next_sample)); then
+        sample_volumes "$filesystem" "$external" >>"$evidence" 2>&1
         next_sample=$((SECONDS + 20))
       fi
       sleep 1
     done
     wait "$worker"
     worker=''
-    sample_volumes "$filesystem" "$external" >> "$evidence" 2>&1
+    sample_volumes "$filesystem" "$external" >>"$evidence" 2>&1
     ;;
   *) exit 2 ;;
 esac

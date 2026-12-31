@@ -6,7 +6,7 @@ use canaveral_mesh::{
     Adapter, AppliedRevision, ContinuousClock, Gate, Mesh, Peer, PeerIdentity, PeerPlan,
     RevisionStore,
 };
-use canaveral_mesh::{Scope, MAX_PEERS};
+use canaveral_mesh::{MAX_PEERS, Scope};
 use canaverald::control_renewal::AuthorityEpoch;
 #[cfg(any(test, target_os = "linux"))]
 use std::{
@@ -24,9 +24,9 @@ mod worker;
 pub(crate) use address::Advertise;
 #[cfg(target_os = "linux")]
 pub(super) use guard::ProjectGuard;
+pub(crate) use link::Link;
 #[cfg(target_os = "linux")]
 pub(crate) use link::link_owner;
-pub(crate) use link::Link;
 pub(crate) use worker::Worker;
 
 pub(super) const REPLY_BYTES: usize = 512 * 1024;

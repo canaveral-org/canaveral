@@ -34,9 +34,9 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{live, Live, Place},
+    api::{Live, Place, live},
     model::{live::LiveState, route::Route, usage::Usage, volume_use},
-    screens::{service::ServiceScreen, Navigate},
+    screens::{Navigate, service::ServiceScreen},
 };
 
 /// The width that suits the panel beside a canvas, in points.

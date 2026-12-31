@@ -562,11 +562,13 @@ mod tests {
         );
         let condition = &service.conditions[0];
         assert_eq!(condition.kind, PermanentConditionType::RenewalUnavailable);
-        assert!(condition
-            .message
-            .as_deref()
-            .unwrap()
-            .contains(&leader.to_string()));
+        assert!(
+            condition
+                .message
+                .as_deref()
+                .unwrap()
+                .contains(&leader.to_string())
+        );
     }
 
     #[tokio::test]

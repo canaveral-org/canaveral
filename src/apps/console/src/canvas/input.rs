@@ -31,15 +31,15 @@
 //! | Command or Control with A and Z | Select all, undo |
 
 use gpui_kit::{
-    point, Context, KeyDownEvent, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PinchEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window,
+    Context, KeyDownEvent, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, Window, point,
 };
 
 use super::{
-    geometry::{Place, Rect, GRID},
-    scene::{count, Dot, Item, Tip},
-    view::{CanvasEvent, CanvasView, Drag, Gesture},
     BlockView, Refusal, Zoom,
+    geometry::{GRID, Place, Rect},
+    scene::{Dot, Item, Tip, count},
+    view::{CanvasEvent, CanvasView, Drag, Gesture},
 };
 
 /// How far a pressed pointer moves before it is a drag.

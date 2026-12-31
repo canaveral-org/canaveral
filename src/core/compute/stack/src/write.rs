@@ -2,8 +2,8 @@
 //! reading that text gives the same stack.
 
 use crate::{
-    label, Architecture, Container, Health, Item, Kind, Listener, Live, Manager, Resource, Restart,
-    Route, Service, Stack, Volume,
+    Architecture, Container, Health, Item, Kind, Listener, Live, Manager, Resource, Restart, Route,
+    Service, Stack, Volume, label,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},

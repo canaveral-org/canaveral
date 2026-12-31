@@ -1,7 +1,7 @@
 mod api;
 
 use canaveral_capability::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[test]
 fn operation_and_error_goldens() {
@@ -101,14 +101,18 @@ fn unknown_values_do_not_alias_supported_operations() {
         serde_json::from_value::<ProcessState>(json!("frozen")).unwrap(),
         ProcessState::Unknown
     );
-    assert!(serde_json::from_value::<Read>(
-        json!({"path":"x","offset":0,"limit":1,"allow_symlinks":true})
-    )
-    .is_err());
-    assert!(serde_json::from_value::<Request>(json!({
-        "version": 1, "operation": "files.read", "arguments": {}, "privileged": true
-    }))
-    .is_err());
+    assert!(
+        serde_json::from_value::<Read>(
+            json!({"path":"x","offset":0,"limit":1,"allow_symlinks":true})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<Request>(json!({
+            "version": 1, "operation": "files.read", "arguments": {}, "privileged": true
+        }))
+        .is_err()
+    );
     assert_eq!(
         serde_json::from_value::<Upload>(json!({"step":"discard", "transfer": 1})).unwrap(),
         Upload::Unknown
@@ -194,7 +198,7 @@ fn transfer_property(data: &[u8], stride: usize) -> bool {
 
 #[test]
 fn seeded_chunked_transfer_properties() {
-    use canaveral_capability::conformance::property::{seeds, shrink, Generator};
+    use canaveral_capability::conformance::property::{Generator, seeds, shrink};
     use std::hash::{BuildHasher, RandomState};
     let configured = std::env::var("CANAVERAL_TEST_SEED")
         .ok()

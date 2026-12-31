@@ -3,12 +3,12 @@ mod common;
 
 use canaveral_mobile::*;
 use common::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use uuid::Uuid;
 
 type Machine = Assignment<IosDevice>;
@@ -348,9 +348,11 @@ fn unavailable_selection_lists_usable_pairs_before_provisioning() {
         .unwrap_err();
     assert_eq!(error.code, Code::NotOffered);
     assert!(error.message.contains("does not list support"));
-    assert!(error
-        .message
-        .contains(&format!("Available pairs: {PHONE} / {RUNTIME}")));
+    assert!(
+        error
+            .message
+            .contains(&format!("Available pairs: {PHONE} / {RUNTIME}"))
+    );
     assert!(!world.storage(mine.machine_id).exists());
     assert_eq!(world.calls(" create "), 0);
     assert_eq!(world.boots(), 0);

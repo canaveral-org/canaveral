@@ -10,7 +10,8 @@ if (process.argv[1]?.endsWith('/move-phase1.mjs')) {
     const index = reads++;
     if (index === 39) writeFileSync(join(process.env.LIMA_HOME, 'source-clock-sampled'), '');
     const permit = process.env.LAB_TEST_MOVE_CASE === 'overlap' ? 1_104_004n : 1_104_020n;
-    const millis = index < 30 ? 1_000_000n : index < 40 ? 1_104_001n : index < 50 ? permit : 1_500_000n;
+    const millis =
+      index < 30 ? 1_000_000n : index < 40 ? 1_104_001n : index < 50 ? permit : 1_500_000n;
     return millis * 1_000_000n + BigInt(index) * 10_000n;
   };
 }

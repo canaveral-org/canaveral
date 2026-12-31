@@ -2,8 +2,8 @@
 //! gives their names and never a value.
 
 use canaveral_sdk::{
-    types::{Id, SecretResource, ServiceResource},
     Secret,
+    types::{Id, SecretResource, ServiceResource},
 };
 
 use super::{
@@ -115,7 +115,7 @@ pub fn offers(service: &ServiceResource, secrets: &[SecretResource]) -> Vec<(Id,
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
 

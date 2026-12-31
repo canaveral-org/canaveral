@@ -1,14 +1,13 @@
 //! The menus, opened and used with the pointer and with the keyboard.
 
 use gpui_kit::{
-    point, px,
+    App, Modifiers, Pixels, Point, TestAppContext, Window, point, px,
     test::{TestQueryExt as _, TestWindowExt as _},
-    App, Modifiers, Pixels, Point, TestAppContext, Window,
 };
 
 use super::{
     super::{menu::Subject, view::CanvasEvent},
-    view::{click, keys, right_click, stage, stage_twice, Stage},
+    view::{Stage, click, keys, right_click, stage, stage_twice},
     *,
 };
 

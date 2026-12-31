@@ -1,7 +1,7 @@
 use crate::file_lock::FileLock;
 use crate::{
-    EnforcedPeer, NodeId, PeerIdentity, PublicKey, Scope, Tick, MAX_ADDRESSES, MAX_PEERS,
-    MAX_PROJECT_PREFIXES,
+    EnforcedPeer, MAX_ADDRESSES, MAX_PEERS, MAX_PROJECT_PREFIXES, NodeId, PeerIdentity, PublicKey,
+    Scope, Tick,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -351,9 +351,11 @@ mod tests {
             .save(state(1, None, Some(projection(1, false))))
             .unwrap();
         // A repair intent before the floor is confirmed is invalid.
-        assert!(store
-            .save(state(1, None, Some(projection(1, true))))
-            .is_err());
+        assert!(
+            store
+                .save(state(1, None, Some(projection(1, true))))
+                .is_err()
+        );
         store
             .save(state(1, Some(1), Some(projection(1, false))))
             .unwrap();

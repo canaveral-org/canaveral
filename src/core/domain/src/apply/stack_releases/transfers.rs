@@ -303,7 +303,7 @@ pub(super) fn restore(
                 Ok(false) | Err(Failure::Rejected(ErrorCode::PermanentBusy))
                     if target.at < deadline =>
                 {
-                    return Ok(())
+                    return Ok(());
                 }
                 Ok(false) => Some(ErrorCode::ReleaseServiceUnready),
                 Err(Failure::Rejected(code)) => Some(code),

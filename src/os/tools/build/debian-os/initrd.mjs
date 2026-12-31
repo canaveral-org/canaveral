@@ -24,7 +24,7 @@ function cpioEntry(buffer, offset) {
   }
   const name = buffer.subarray(nameStart, nameEnd);
   const terminator = name.indexOf(0);
-  if (terminator === 0 || name.subarray(terminator).some(byte => byte !== 0)) {
+  if (terminator === 0 || name.subarray(terminator).some((byte) => byte !== 0)) {
     throw new Error('Invalid initrd cpio filename');
   }
   const path = utf8.decode(name.subarray(0, terminator));

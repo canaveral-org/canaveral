@@ -3,12 +3,12 @@
 use super::*;
 use canaveral_domain::VolumeCopy;
 use canaveral_image_cache::{
-    system::{
-        listed::{listed, Listed},
-        node::{NodeImages, Source, Sources},
-        ImageFiles, ImageState,
-    },
     Limits, MediaKind,
+    system::{
+        ImageFiles, ImageState,
+        listed::{Listed, listed},
+        node::{NodeImages, Source, Sources},
+    },
 };
 use canaverald::compute::engine;
 use std::process::Command as Tool;
@@ -494,12 +494,14 @@ impl Case<'_> {
     pub(super) async fn run(mut self) {
         let _machines = Machines(machines(self.local));
         let key = self.local.join("key");
-        assert!(Tool::new("ssh-keygen")
-            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-            .arg(&key)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            Tool::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(&key)
+                .status()
+                .unwrap()
+                .success()
+        );
         let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
         let volume = volume_object(self.project, Uuid::new_v4());
         let vm = Object {

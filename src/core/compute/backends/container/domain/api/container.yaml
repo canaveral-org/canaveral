@@ -1,11 +1,11 @@
 paths:
   /organisations/{organisationId}/projects/{projectId}/stack-releases:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listStackReleases
-      x-domain-binding: "QueryKind::StackReleases"
+      x-domain-binding: 'QueryKind::StackReleases'
       summary: List the releases of a stack
       x-authorization:
         - action: manage_permanent
@@ -18,30 +18,30 @@ paths:
         - in: query
           name: name
           required: true
-          schema: {type: string, minLength: 1, maxLength: 128}
+          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
-        "200":
+        '200':
           description: The newest releases first.
           content:
             application/json:
               schema:
                 type: array
-                items: {$ref: "#/components/schemas/StackRelease"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+                items: { $ref: '#/components/schemas/StackRelease' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     post:
       operationId: installStackRelease
-      x-domain-binding: "Mutation::StackRelease"
+      x-domain-binding: 'Mutation::StackRelease'
       summary: Begin a stack apply or rollback
       description: Control advances the release. An apply preview checks host capacity using the service list's read permission and creates no operation receipt.
       x-authorization:
@@ -53,39 +53,39 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/StackReleaseRequest"}
+            schema: { $ref: '#/components/schemas/StackReleaseRequest' }
       responses:
-        "200":
+        '200':
           description: Release and installation progress.
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/StackRelease"}
-        "204":
+              schema: { $ref: '#/components/schemas/StackRelease' }
+        '204':
           description: The services already match.
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listServices
-      x-domain-binding: "QueryKind::List(Permanent)"
+      x-domain-binding: 'QueryKind::List(Permanent)'
       summary: List service resources
       x-authorization:
         - action: read_permanent
@@ -96,35 +96,35 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/ListCursor"}
-        - {$ref: "#/components/parameters/Limit"}
+        - { $ref: '#/components/parameters/ListCursor' }
+        - { $ref: '#/components/parameters/Limit' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ServicePage"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/ServicePage' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getService
-      x-domain-binding: "QueryKind::Get(Permanent)"
+      x-domain-binding: 'QueryKind::Get(Permanent)'
       summary: Read service resource
       x-authorization:
         - action: read_permanent
@@ -137,36 +137,36 @@ paths:
         - in: query
           name: output
           description: Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
-          schema: {type: string, enum: [last_exit, running]}
+          schema: { type: string, enum: [last_exit, running] }
       security:
         - sessionCookie: []
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ServiceResource"}
+              schema: { $ref: '#/components/schemas/ServiceResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     put:
       operationId: createService
-      x-domain-binding: "Mutation::CreatePermanent"
+      x-domain-binding: 'Mutation::CreatePermanent'
       summary: Create service resource
       description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
@@ -178,40 +178,40 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/ServiceWrite"}
+            schema: { $ref: '#/components/schemas/ServiceWrite' }
       responses:
-        "201":
+        '201':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/ServiceResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/ServiceResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     patch:
       operationId: editService
-      x-domain-binding: "Mutation::EditPermanent"
+      x-domain-binding: 'Mutation::EditPermanent'
       summary: Edit desired state for service resource
       description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
@@ -223,43 +223,43 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/PermanentPatch"}
+            schema: { $ref: '#/components/schemas/PermanentPatch' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/ServiceResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/ServiceResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: deleteService
-      x-domain-binding: "Mutation::DeletePermanent"
+      x-domain-binding: 'Mutation::DeletePermanent'
       summary: Mark for deletion service resource
       x-authorization:
         - action: write_permanent
@@ -270,43 +270,43 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "200":
+        '200':
           description: Deletion recorded. The resource remains visible until removal is confirmed.
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/ServiceResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/ServiceResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getServiceMetrics
-      x-domain-binding: "QueryKind::ServiceOutput"
+      x-domain-binding: 'QueryKind::ServiceOutput'
       summary: Read the measured use of each copy of a service
       description: What every copy really uses now and used in the last hour. A change of the service starts new copies, whose numbers start again.
       x-authorization:
@@ -321,34 +321,34 @@ paths:
         - in: query
           name: step
           description: Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.
-          schema: {type: integer, minimum: 10, maximum: 60}
+          schema: { type: integer, minimum: 10, maximum: 60 }
         - in: query
           name: since
           description: With step, return only points that start at or after this moment.
-          schema: {$ref: '#/components/schemas/Timestamp'}
+          schema: { $ref: '#/components/schemas/Timestamp' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/ServiceMetrics'}
-        "400": {$ref: '#/components/responses/Problem400'}
-        "401": {$ref: '#/components/responses/Problem401'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+              schema: { $ref: '#/components/schemas/ServiceMetrics' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     post:
       operationId: restartService
-      x-domain-binding: "Mutation::EditPermanent"
+      x-domain-binding: 'Mutation::EditPermanent'
       summary: Replace every copy of a service
       description: Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. A caller that has not enough changes left for both steps is refused with receipt_quota_exceeded before the service is stopped. If a restart fails halfway, the service stays stopped. If it was cut off, the same request with the same operation ID finishes it. If the start itself was refused, start the service with an ordinary change.
       x-authorization:
@@ -360,38 +360,38 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       responses:
-        "200":
+        '200':
           description: The restart is recorded. The new copies start when the old ones have ended.
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/PermanentWriteReceipt"}
+              schema: { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: manageService
-      x-domain-binding: "Mutation::ManagePermanent"
+      x-domain-binding: 'Mutation::ManagePermanent'
       summary: Set management for service resource
       x-authorization:
         - action: manage_permanent
@@ -401,45 +401,45 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/PermanentManagement"}
+            schema: { $ref: '#/components/schemas/PermanentManagement' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ServiceResource"}
+              schema: { $ref: '#/components/schemas/ServiceResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listServiceVersions
-      x-domain-binding: "QueryKind::ServiceVersions"
+      x-domain-binding: 'QueryKind::ServiceVersions'
       summary: List the earlier settings of a service
       description: Every edit that changes a service's settings keeps the settings before it, at most 10. A change of the number of copies, a stop and a start keep none. The settings include variables that were removed since, so this asks for the same access as the output of the service.
       x-authorization:
@@ -451,31 +451,31 @@ paths:
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ServiceVersions"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/ServiceVersions' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: rollBackService
-      x-domain-binding: "Mutation::RollBackService"
+      x-domain-binding: 'Mutation::RollBackService'
       summary: Give a service earlier settings again
       description: The service gets the settings and the exact images of the version, as a new generation. It keeps the number of copies it has now, stays stopped if it is stopped, and leaves each port it has now as open to clients as it is. Data in volumes does not go back. A version whose volume no longer exists is refused with service_version_volume_missing, and one that is no longer kept with service_version_not_kept.
       x-authorization:
@@ -487,48 +487,48 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/ServiceRollback"}
+            schema: { $ref: '#/components/schemas/ServiceRollback' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/ServiceResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/ServiceResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getServiceLogs
-      x-domain-binding: "QueryKind::ServiceOutput"
+      x-domain-binding: 'QueryKind::ServiceOutput'
       summary: Read recent output lines of a service
       description: |
         Returns the lines that the nodes of a service hold in memory, oldest first. A node keeps
@@ -547,43 +547,54 @@ paths:
         - in: query
           name: replica
           description: Read only this replica.
-          schema: {type: integer, minimum: 0, maximum: 31}
+          schema: { type: integer, minimum: 0, maximum: 31 }
         - in: query
           name: cursor
           description: The cursor of the previous response, omitted for the first read.
-          schema: {type: string, minLength: 1, maxLength: 1200}
+          schema: { type: string, minLength: 1, maxLength: 1200 }
       security:
         - sessionCookie: []
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ServiceLogs"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/ServiceLogs' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: portName, required: true, schema: {type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - {
+          in: path,
+          name: portName,
+          required: true,
+          schema:
+            {
+              type: string,
+              minLength: 1,
+              maxLength: 63,
+              pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$',
+            },
+        }
     get:
       operationId: connectService
-      x-domain-binding: "QueryKind::ClientTarget"
+      x-domain-binding: 'QueryKind::ClientTarget'
       summary: Open one TCP connection to a service port over WebSocket
       description: |
         For a signed-in person, negotiate canaveral.connect.device.v1 and send the bound
@@ -619,51 +630,51 @@ paths:
         - name: Sec-WebSocket-Protocol
           in: header
           required: true
-          schema: {type: string}
+          schema: { type: string }
           description: Offer canaveral.connect.device.v1 for a person or canaveral.connect.v1 for a project key.
         - name: Canaveral-Client-Device
           in: header
           required: false
-          schema: {type: string, format: password}
+          schema: { type: string, format: password }
           description: The device ID and token, required with a signed-in person’s session.
       x-websocket-subprotocols:
         canaveral.connect.v1:
-          control: {$ref: "#/components/schemas/NetworkControl"}
-          event: {$ref: "#/components/schemas/NetworkEvent"}
-          problem: {$ref: "#/components/schemas/CapabilityFrame"}
+          control: { $ref: '#/components/schemas/NetworkControl' }
+          event: { $ref: '#/components/schemas/NetworkEvent' }
+          problem: { $ref: '#/components/schemas/CapabilityFrame' }
           binary: true
         canaveral.connect.device.v1:
-          control: {$ref: "#/components/schemas/NetworkControl"}
-          event: {$ref: "#/components/schemas/NetworkEvent"}
-          problem: {$ref: "#/components/schemas/CapabilityFrame"}
+          control: { $ref: '#/components/schemas/NetworkControl' }
+          event: { $ref: '#/components/schemas/NetworkEvent' }
+          problem: { $ref: '#/components/schemas/CapabilityFrame' }
           binary: true
       x-websocket-refusals:
-        "4400": [invalid_request, limit_exceeded]
-        "4401": [unauthenticated, invalid_credentials, client_device_sign_in, client_device_revoked]
-        "4403": [forbidden, client_port_closed]
-        "4404": not_found
-        "1013": [client_copy_lost, service_clock_unavailable, unavailable]
+        '4400': [invalid_request, limit_exceeded]
+        '4401': [unauthenticated, invalid_credentials, client_device_sign_in, client_device_revoked]
+        '4403': [forbidden, client_port_closed]
+        '4404': not_found
+        '1013': [client_copy_lost, service_clock_unavailable, unavailable]
       responses:
-        "101":
+        '101':
           description: WebSocket upgrade accepted. The connection to the copy is open.
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "426": {$ref: "#/components/responses/Problem426"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "502": {$ref: "#/components/responses/Problem502"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '426': { $ref: '#/components/responses/Problem426' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '502': { $ref: '#/components/responses/Problem502' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/image-lookup:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: lookupImage
-      x-domain-binding: "QueryKind::ServiceArchitectures"
+      x-domain-binding: 'QueryKind::ServiceArchitectures'
       summary: Look up a public image by name
       description: Asks the image's registry for its digest and what it needs, without downloading it. Answers are kept for a minute. A project may ask about 20 times a minute; more get 429 with rate_limited and Retry-After in seconds, as does a registry that limits this installation.
       x-authorization:
@@ -679,46 +690,50 @@ paths:
           name: image
           required: true
           description: The name as people type it, such as nginx:1.29 or ghcr.io/acme/app:v2. Without a registry it is on docker.io. Without a tag or digest it is latest.
-          schema: {type: string, minLength: 1, maxLength: 512}
+          schema: { type: string, minLength: 1, maxLength: 512 }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ImageLookup"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/ImageLookup' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
 components:
   schemas:
     ImageLookup:
       type: object
-      required: [ image, platforms ]
+      required: [image, platforms]
       properties:
         image:
           description: The image pinned by its digest. Use it unchanged as a container's image.
-          $ref: "#/components/schemas/RegistryImageRef"
+          $ref: '#/components/schemas/RegistryImageRef'
         platforms:
           description: The image's versions that Canaveral can run.
           type: array
-          items: { $ref: "#/components/schemas/ImagePlatform" }
+          items: { $ref: '#/components/schemas/ImagePlatform' }
           minItems: 1
           maxItems: 2
     ImagePlatform:
       type: object
-      required: [ architecture, available, downloadBytes, command, args, ports, problems ]
+      required: [architecture, available, downloadBytes, command, args, ports, problems]
       properties:
-        architecture: { enum: [ aarch64, x86_64 ] }
-        available: { type: boolean, description: "Whether a node of this architecture takes this project's services." }
+        architecture: { enum: [aarch64, x86_64] }
+        available:
+          {
+            type: boolean,
+            description: "Whether a node of this architecture takes this project's services.",
+          }
         downloadBytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
         command:
           description: What the image starts, its Entrypoint.
@@ -735,38 +750,69 @@ components:
           maxItems: 32
         problems:
           type: array
-          items: { $ref: "#/components/schemas/ImageProblem" }
+          items: { $ref: '#/components/schemas/ImageProblem' }
     ImageProblem:
       description: Something the image needs that a service does not give it.
       type: object
-      required: [ code, blocking, detail ]
+      required: [code, blocking, detail]
       properties:
-        code: { enum: [ runs_as_root, working_directory, image_volumes, health_check, start_command, environment, too_large ] }
-        blocking: { type: boolean, description: "Whether the container cannot start as it is." }
-        detail: { type: string, description: "The problem, and what helps, as a sentence for people." }
+        code:
+          {
+            enum:
+              [
+                runs_as_root,
+                working_directory,
+                image_volumes,
+                health_check,
+                start_command,
+                environment,
+                too_large,
+              ],
+          }
+        blocking: { type: boolean, description: 'Whether the container cannot start as it is.' }
+        detail:
+          { type: string, description: 'The problem, and what helps, as a sentence for people.' }
     PermanentRestartPolicy:
-      enum: [ always, on_failure, never ]
+      enum: [always, on_failure, never]
     PermanentHealthCheck:
       type: object
-      required: [ port, intervalSeconds, timeoutSeconds, failureThreshold ]
+      required: [port, intervalSeconds, timeoutSeconds, failureThreshold]
       properties:
-        port: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }
+        port:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 63,
+            pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$',
+          }
         path:
           description: Ask this path with an HTTP GET. The container is healthy while it answers with a 2xx status. Omit it to only open a connection. Visible ASCII without a fragment, at most 256 bytes.
           type: string
           minLength: 1
           maxLength: 256
-          pattern: "^/[!\"$-~]*$"
-        startPeriodSeconds: { type: integer, minimum: 0, maximum: 3600, description: Startup grace period for release readiness. }
+          pattern: '^/[!"$-~]*$'
+        startPeriodSeconds:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 3600,
+            description: Startup grace period for release readiness.,
+          }
         intervalSeconds: { type: integer, minimum: 1, maximum: 3600 }
         timeoutSeconds: { type: integer, minimum: 1, maximum: 3600 }
         failureThreshold: { type: integer, minimum: 1, maximum: 20 }
         successThreshold: { type: integer, minimum: 1, maximum: 20, default: 2 }
     PermanentServicePort:
       type: object
-      required: [ name, port ]
+      required: [name, port]
       properties:
-        name: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }
+        name:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 63,
+            pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$',
+          }
         port: { type: integer, minimum: 1, maximum: 65535 }
         clients:
           description: Whether people and project keys may reach the port from their own device with connectService. Omit it to keep the port closed to them. Changing only this keeps the service's generation and its running copies.
@@ -774,120 +820,162 @@ components:
     ServiceModelRef:
       type: object
       additionalProperties: false
-      required: [ id ]
+      required: [id]
       properties:
-        id: { $ref: "#/components/schemas/Id" }
+        id: { $ref: '#/components/schemas/Id' }
     ServiceVolumeRef:
       type: object
       additionalProperties: false
-      required: [ id ]
+      required: [id]
       properties:
-        id: { $ref: "#/components/schemas/Id" }
+        id: { $ref: '#/components/schemas/Id' }
         destination:
           description: A directory inside this container, such as /data or /var/lib/mysql. Each name in it is at most 63 letters, digits, dots, dashes and underscores. A system directory such as /var or /usr is refused as a whole, and /dev, /proc, /run, /sys and /tmp also below it. No volume or temporary folder is inside another one. Omitting it records only the volume ID and selects no default path.
           type: string
           minLength: 2
           maxLength: 256
-          pattern: "^(?:/[A-Za-z0-9._-]{1,63})+$"
+          pattern: '^(?:/[A-Za-z0-9._-]{1,63})+$'
     RegistryImageRef:
       description: An image on a public registry, pinned by its digest.
       type: object
       additionalProperties: false
-      required: [ registry, repository, digest ]
+      required: [registry, repository, digest]
       properties:
-        registry: { type: string, minLength: 3, maxLength: 253, description: "A DNS name with an optional port, such as docker.io or ghcr.io. Addresses and names without a dot are refused." }
-        repository: { type: string, minLength: 1, maxLength: 253, description: "The full path, such as library/nginx." }
-        digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$", description: "The digest of an image, or of an index that has one for the service's architecture." }
-        tag: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]*$", description: "The tag this digest came from. Shown only. It is never looked up again." }
+        registry:
+          {
+            type: string,
+            minLength: 3,
+            maxLength: 253,
+            description: 'A DNS name with an optional port, such as docker.io or ghcr.io. Addresses and names without a dot are refused.',
+          }
+        repository:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 253,
+            description: 'The full path, such as library/nginx.',
+          }
+        digest:
+          {
+            type: string,
+            pattern: '^sha256:[0-9a-f]{64}$',
+            description: "The digest of an image, or of an index that has one for the service's architecture.",
+          }
+        tag:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 128,
+            pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]*$',
+            description: 'The tag this digest came from. Shown only. It is never looked up again.',
+          }
     ServiceImage:
       description: The image a container runs. Name it by registry, repository and digest. An ID works only if the control node's operator bound it to a digest for this project.
       oneOf:
-        - { $ref: "#/components/schemas/RegistryImageRef" }
-        - { $ref: "#/components/schemas/ImageRef" }
+        - { $ref: '#/components/schemas/RegistryImageRef' }
+        - { $ref: '#/components/schemas/ImageRef' }
     EnvironmentVariable:
       type: object
       additionalProperties: false
-      required: [ name, value ]
+      required: [name, value]
       properties:
-        name: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
-        value: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes without NUL." }
+        name: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }
+        value:
+          { type: string, maxLength: 4096, description: 'At most 4096 UTF-8 bytes without NUL.' }
     PermanentContainer:
       type: object
-      required: [ name, image, resources, ports, restartPolicy, volumes, secrets ]
+      required: [name, image, resources, ports, restartPolicy, volumes, secrets]
       properties:
-        name: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }
-        image: { $ref: "#/components/schemas/ServiceImage" }
-        resources: { $ref: "#/components/schemas/PermanentResourceAmounts" }
+        name:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 63,
+            pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$',
+          }
+        image: { $ref: '#/components/schemas/ServiceImage' }
+        resources: { $ref: '#/components/schemas/PermanentResourceAmounts' }
         ports:
           type: array
-          items: { $ref: "#/components/schemas/PermanentServicePort" }
+          items: { $ref: '#/components/schemas/PermanentServicePort' }
           minItems: 0
           maxItems: 8
         healthCheck:
           anyOf:
-            - { $ref: "#/components/schemas/PermanentHealthCheck" }
-            - { type: "null" }
-        restartPolicy: { $ref: "#/components/schemas/PermanentRestartPolicy" }
+            - { $ref: '#/components/schemas/PermanentHealthCheck' }
+            - { type: 'null' }
+        restartPolicy: { $ref: '#/components/schemas/PermanentRestartPolicy' }
         volumes:
           type: array
-          items: { $ref: "#/components/schemas/ServiceVolumeRef" }
+          items: { $ref: '#/components/schemas/ServiceVolumeRef' }
           minItems: 0
           maxItems: 8
         secrets:
           description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           type: array
-          items: { $ref: "#/components/schemas/ServiceSecretRef" }
+          items: { $ref: '#/components/schemas/ServiceSecretRef' }
           minItems: 0
           maxItems: 8
         model:
           description: An AI model of this installation. The container finds its files read-only in `/run/model`, under the paths of the model's record. The service runs only on a machine that has all of them.
-          $ref: "#/components/schemas/ServiceModelRef"
+          $ref: '#/components/schemas/ServiceModelRef'
         environment:
           description: Plain settings for the process. They replace variables of the same name from the image. Each name is unique, and all names and values together are at most 16384 bytes. Everyone who may read the service sees the values, so never put a password or key here.
           type: array
-          items: { $ref: "#/components/schemas/EnvironmentVariable" }
+          items: { $ref: '#/components/schemas/EnvironmentVariable' }
           minItems: 0
           maxItems: 64
         temporaryFolders:
           description: Folders in memory, for an image that writes outside its volumes, such as /var/cache/nginx. Each holds at most 64 MiB, counts against the memory limit and starts with the image's own files. What is written there is lost when the container stops. The same paths are allowed as for a volume.
           type: array
-          items: { type: string, minLength: 2, maxLength: 256, pattern: "^(?:/[A-Za-z0-9._-]{1,63})+$" }
+          items:
+            { type: string, minLength: 2, maxLength: 256, pattern: '^(?:/[A-Za-z0-9._-]{1,63})+$' }
           minItems: 0
           maxItems: 8
         command:
           description: Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item names the program, by its full, normalized path of at most 256 bytes or by a name that the container finds along its PATH. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.
           type: array
-          items: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit." }
+          items:
+            {
+              type: string,
+              maxLength: 4096,
+              description: 'At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.',
+            }
           minItems: 1
           maxItems: 64
         args:
           description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Its first item is a program, as for command.
           type: array
-          items: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit." }
+          items:
+            {
+              type: string,
+              maxLength: 4096,
+              description: 'At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.',
+            }
           minItems: 0
           maxItems: 64
     ServiceSecretRef:
       description: A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.
       type: object
-      required: [ id ]
+      required: [id]
       properties:
-        id: { $ref: "#/components/schemas/Id" }
+        id: { $ref: '#/components/schemas/Id' }
         environmentVariable:
           description: For programs that read a password only from their environment. Every process that the program starts inherits it, so prefer the file where the program can read one. The name must not be in environment too, and it replaces a variable of the image. The value must not contain a zero byte, or the container does not start.
           type: string
           minLength: 1
           maxLength: 128
-          pattern: "^[A-Za-z_][A-Za-z0-9_]*$"
+          pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
     PermanentServiceConfig:
       description: Tenant quota counts declared resources. Isolated placements provisionally add 100 millicores and 128 MiB per replica to the node ledger.
       type: object
-      required: [ architecture, containers, replicas ]
+      required: [architecture, containers, replicas]
       properties:
         architecture:
-          enum: [ aarch64, x86_64 ]
+          enum: [aarch64, x86_64]
         containers:
           type: array
-          items: { $ref: "#/components/schemas/PermanentContainer" }
+          items: { $ref: '#/components/schemas/PermanentContainer' }
           minItems: 1
           maxItems: 8
         replicas:
@@ -909,59 +997,70 @@ components:
     ServiceReplicaSteps:
       type: object
       additionalProperties: false
-      required: [ replica, remotePlacement ]
+      required: [replica, remotePlacement]
       properties:
         replica: { type: integer, minimum: 0, maximum: 31 }
-        remotePlacement: { $ref: "#/components/schemas/RemotePlacementStep" }
+        remotePlacement: { $ref: '#/components/schemas/RemotePlacementStep' }
     ServiceSpec:
       type: object
-      required: [ schemaVersion, name, workload ]
+      required: [schemaVersion, name, workload]
       properties:
         schemaVersion: { const: 1 }
-        name: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }
+        name:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 63,
+            pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$',
+          }
         workload:
           type: object
-          required: [ kind, config ]
+          required: [kind, config]
           properties:
             kind: { const: service }
-            config: { $ref: "#/components/schemas/PermanentServiceConfig" }
+            config: { $ref: '#/components/schemas/PermanentServiceConfig' }
     StackReleaseRequest:
       type: object
       additionalProperties: false
       required: [name, action]
       properties:
-        name: {type: string, minLength: 1, maxLength: 128}
+        name: { type: string, minLength: 1, maxLength: 128 }
         action:
           oneOf:
-            - $ref: "#/components/schemas/StackReleaseApply"
-            - $ref: "#/components/schemas/StackReleaseRollback"
+            - $ref: '#/components/schemas/StackReleaseApply'
+            - $ref: '#/components/schemas/StackReleaseRollback'
     StackReleaseApply:
       type: object
       additionalProperties: false
       required: [kind, intent, services, removals]
       properties:
-        kind: {const: apply}
-        intent: {$ref: "#/components/schemas/Id"}
+        kind: { const: apply }
+        intent: { $ref: '#/components/schemas/Id' }
         services:
           type: array
           maxItems: 64
-          items: {$ref: "#/components/schemas/StackReleaseTarget"}
+          items: { $ref: '#/components/schemas/StackReleaseTarget' }
         removals:
           type: array
           maxItems: 64
-          items: {type: string}
-        confirm: {type: boolean, description: Allow the planned service interruptions and removals.}
-        preview: {type: boolean, description: Check the release and report possible interruptions or capacity waits.}
+          items: { type: string }
+        confirm:
+          { type: boolean, description: Allow the planned service interruptions and removals. }
+        preview:
+          {
+            type: boolean,
+            description: Check the release and report possible interruptions or capacity waits.,
+          }
         resources:
           type: array
           maxItems: 64
-          items: {$ref: "#/components/schemas/StackReleaseResource"}
+          items: { $ref: '#/components/schemas/StackReleaseResource' }
     StackReleaseResource:
       type: object
       additionalProperties: false
       required: [name, object, operations]
       properties:
-        name: {type: string}
+        name: { type: string }
         object:
           type: object
           description: The project-scoped volume or route.
@@ -977,10 +1076,10 @@ components:
       additionalProperties: false
       required: [service, spec]
       properties:
-        service: {$ref: "#/components/schemas/Id"}
-        adopt: {type: boolean}
-        overwrite: {type: boolean}
-        spec: {$ref: "#/components/schemas/ServiceSpec"}
+        service: { $ref: '#/components/schemas/Id' }
+        adopt: { type: boolean }
+        overwrite: { type: boolean }
+        spec: { $ref: '#/components/schemas/ServiceSpec' }
     StackReleaseNumber:
       type: integer
       minimum: 0
@@ -990,283 +1089,351 @@ components:
       additionalProperties: false
       required: [kind, remove]
       properties:
-        kind: {const: roll_back}
-        to: {$ref: "#/components/schemas/StackReleaseNumber"}
-        remove: {type: boolean}
-        preview: {type: boolean, description: Return the changes that would be needed.}
-        confirm: {type: boolean, description: Allow the planned service interruptions and removals.}
+        kind: { const: roll_back }
+        to: { $ref: '#/components/schemas/StackReleaseNumber' }
+        remove: { type: boolean }
+        preview: { type: boolean, description: Return the changes that would be needed. }
+        confirm:
+          { type: boolean, description: Allow the planned service interruptions and removals. }
     StackRelease:
       type: object
-      required: [stack, number, createdAt, services, changedServices, keptServices, removedServices, result, steps]
+      required:
+        [
+          stack,
+          number,
+          createdAt,
+          services,
+          changedServices,
+          keptServices,
+          removedServices,
+          result,
+          steps,
+        ]
       properties:
-        stack: {type: string}
-        number: {$ref: "#/components/schemas/StackReleaseNumber"}
-        current: {type: boolean, description: This is the latest completed release and its service settings still match the stack.}
-        createdAt: {$ref: "#/components/schemas/Timestamp"}
-        createdBy: {$ref: "#/components/schemas/ServiceChangeActor"}
-        restoredFrom: {$ref: "#/components/schemas/StackReleaseNumber"}
-        rolledBack: {type: boolean}
-        rollbackOf: {$ref: "#/components/schemas/StackReleaseNumber"}
-        intent: {$ref: "#/components/schemas/Id"}
+        stack: { type: string }
+        number: { $ref: '#/components/schemas/StackReleaseNumber' }
+        current:
+          {
+            type: boolean,
+            description: This is the latest completed release and its service settings still match the stack.,
+          }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        createdBy: { $ref: '#/components/schemas/ServiceChangeActor' }
+        restoredFrom: { $ref: '#/components/schemas/StackReleaseNumber' }
+        rolledBack: { type: boolean }
+        rollbackOf: { $ref: '#/components/schemas/StackReleaseNumber' }
+        intent: { $ref: '#/components/schemas/Id' }
         services:
           type: array
-          items: {$ref: "#/components/schemas/StackReleaseMember"}
+          items: { $ref: '#/components/schemas/StackReleaseMember' }
         changedServices:
           type: array
-          items: {type: string}
+          items: { type: string }
         keptServices:
           type: array
-          items: {type: string}
+          items: { type: string }
         removedServices:
           type: array
-          items: {type: string}
+          items: { type: string }
         interruptedServices:
           type: array
-          items: {type: string}
+          items: { type: string }
         roomRisks:
           type: array
-          items: {type: string}
+          items: { type: string }
         roomUnknown:
           type: array
           description: Services for which control has no host capacity report.
-          items: {type: string}
+          items: { type: string }
         pending:
           type: object
           description: The condition control is waiting on before the release can advance.
           required: [reason]
           properties:
-            reason: {type: string, enum: [starting_step, stopping_copies, moving_volume, pulling_images, starting_copy, readiness, extra_capacity, executor_capacity, executor_slot_held, removal, restoring]}
-            name: {type: string}
+            reason:
+              {
+                type: string,
+                enum:
+                  [
+                    starting_step,
+                    stopping_copies,
+                    moving_volume,
+                    pulling_images,
+                    starting_copy,
+                    readiness,
+                    extra_capacity,
+                    executor_capacity,
+                    executor_slot_held,
+                    removal,
+                    restoring,
+                  ],
+              }
+            name: { type: string }
         steps:
           type: array
-          items: {$ref: "#/components/schemas/StackReleaseStep"}
+          items: { $ref: '#/components/schemas/StackReleaseStep' }
         result:
           type: object
           required: [state]
           properties:
-            state: {type: string, enum: [installing, installed, stopped, replaced]}
-            position: {type: integer, minimum: 0, maximum: 192}
-            number: {$ref: "#/components/schemas/StackReleaseNumber"}
-            at: {$ref: "#/components/schemas/Timestamp"}
-            by: {$ref: "#/components/schemas/ServiceChangeActor"}
-            service: {type: string}
-            reason: {type: string}
-            recoveryError: {type: string}
+            state: { type: string, enum: [installing, installed, stopped, replaced] }
+            position: { type: integer, minimum: 0, maximum: 192 }
+            number: { $ref: '#/components/schemas/StackReleaseNumber' }
+            at: { $ref: '#/components/schemas/Timestamp' }
+            by: { $ref: '#/components/schemas/ServiceChangeActor' }
+            service: { type: string }
+            reason: { type: string }
+            recoveryError: { type: string }
     StackReleaseStep:
       type: object
       required: [service, at, action]
       properties:
-        service: {type: string}
-        at: {$ref: "#/components/schemas/Timestamp"}
-        by: {$ref: "#/components/schemas/ServiceChangeActor"}
-        action: {type: string, enum: [started, parking, waiting_for_room, installed, removed, deletion_pending, restoring, restored, stopped]}
-        kind: {type: string, enum: [route, volume]}
-        id: {$ref: "#/components/schemas/Id"}
+        service: { type: string }
+        at: { $ref: '#/components/schemas/Timestamp' }
+        by: { $ref: '#/components/schemas/ServiceChangeActor' }
+        action:
+          {
+            type: string,
+            enum:
+              [
+                started,
+                parking,
+                waiting_for_room,
+                installed,
+                removed,
+                deletion_pending,
+                restoring,
+                restored,
+                stopped,
+              ],
+          }
+        kind: { type: string, enum: [route, volume] }
+        id: { $ref: '#/components/schemas/Id' }
     StackReleaseMember:
       type: object
       required: [name, service, revision, adopt]
       properties:
-        name: {type: string}
-        service: {$ref: "#/components/schemas/Id"}
-        revision: {$ref: "#/components/schemas/Version"}
+        name: { type: string }
+        service: { $ref: '#/components/schemas/Id' }
+        revision: { $ref: '#/components/schemas/Version' }
         images:
           type: object
           description: The pinned image digest by container name, included in release history.
-          additionalProperties: {type: string}
-        adopt: {type: boolean}
+          additionalProperties: { type: string }
+        adopt: { type: boolean }
     ServiceWrite:
       type: object
       additionalProperties: false
-      required: [ spec ]
+      required: [spec]
       properties:
-        spec: { $ref: "#/components/schemas/ServiceSpec" }
-        manager: { $ref: "#/components/schemas/PermanentWriteManager" }
+        spec: { $ref: '#/components/schemas/ServiceSpec' }
+        manager: { $ref: '#/components/schemas/PermanentWriteManager' }
     ServiceRollback:
       type: object
       additionalProperties: false
-      required: [ generation ]
+      required: [generation]
       properties:
         generation:
           description: The version to go back to, as listServiceVersions names it.
-          $ref: "#/components/schemas/Version"
-        manager: { $ref: "#/components/schemas/PermanentWriteManager" }
+          $ref: '#/components/schemas/Version'
+        manager: { $ref: '#/components/schemas/PermanentWriteManager' }
     ServiceVersions:
       type: object
-      required: [ generation, wasReady, versions ]
+      required: [generation, wasReady, versions]
       properties:
         generation:
           description: The generation of the current settings.
-          $ref: "#/components/schemas/Version"
+          $ref: '#/components/schemas/Version'
         changedAt:
           description: When the current settings were made. Absent for settings from before versions were kept.
-          $ref: "#/components/schemas/Timestamp"
+          $ref: '#/components/schemas/Timestamp'
         changedBy:
           description: Who made the current settings. Absent when nobody is known, and for a project key when it was a person.
-          $ref: "#/components/schemas/ServiceChangeActor"
-        wasReady: { type: boolean, description: "Whether every copy is ready with the current settings, or was when the service was last stopped or scaled." }
+          $ref: '#/components/schemas/ServiceChangeActor'
+        wasReady:
+          {
+            type: boolean,
+            description: 'Whether every copy is ready with the current settings, or was when the service was last stopped or scaled.',
+          }
         versions:
           description: The earlier settings, newest first.
           type: array
-          items: { $ref: "#/components/schemas/ServiceVersion" }
+          items: { $ref: '#/components/schemas/ServiceVersion' }
           maxItems: 10
     ServiceVersion:
       type: object
-      required: [ generation, wasReady, spec, missingVolumes ]
+      required: [generation, wasReady, spec, missingVolumes]
       properties:
-        generation: { $ref: "#/components/schemas/Version" }
+        generation: { $ref: '#/components/schemas/Version' }
         changedAt:
           description: When these settings were made. Absent for settings from before versions were kept.
-          $ref: "#/components/schemas/Timestamp"
+          $ref: '#/components/schemas/Timestamp'
         changedBy:
           description: Who made these settings. Absent when nobody is known, and for a project key when it was a person.
-          $ref: "#/components/schemas/ServiceChangeActor"
-        wasReady: { type: boolean, description: "Whether every copy was ready with these settings when they were replaced, or when the service was stopped or scaled before that." }
-        spec: { $ref: "#/components/schemas/ServiceSpec" }
+          $ref: '#/components/schemas/ServiceChangeActor'
+        wasReady:
+          {
+            type: boolean,
+            description: 'Whether every copy was ready with these settings when they were replaced, or when the service was stopped or scaled before that.',
+          }
+        spec: { $ref: '#/components/schemas/ServiceSpec' }
         missingVolumes:
           description: The volumes of this version that no longer exist. The service cannot go back to it while there are any.
           type: array
-          items: { $ref: "#/components/schemas/Id" }
+          items: { $ref: '#/components/schemas/Id' }
           maxItems: 256
           uniqueItems: true
     ServiceChangeActor:
       oneOf:
         - type: object
-          required: [ kind, accountId, displayName ]
+          required: [kind, accountId, displayName]
           properties:
             kind: { const: person }
-            accountId: { $ref: "#/components/schemas/Id" }
+            accountId: { $ref: '#/components/schemas/Id' }
             displayName: { type: string }
         - type: object
-          required: [ kind, keyId ]
+          required: [kind, keyId]
           properties:
             kind: { const: project_key }
-            keyId: { $ref: "#/components/schemas/Id" }
+            keyId: { $ref: '#/components/schemas/Id' }
     ServiceResource:
       type: object
-      required: [ id, project, spec, version, generation, state, managedBy, drift, observed, conditions ]
+      required:
+        [id, project, spec, version, generation, state, managedBy, drift, observed, conditions]
       properties:
         ingressRoutes:
           description: Publication placement and the current reason for withheld traffic on a single-resource read.
           type: array
-          items: {$ref: '#/components/schemas/IngressStatus'}
+          items: { $ref: '#/components/schemas/IngressStatus' }
           maxItems: 256
-        id: { $ref: "#/components/schemas/Id" }
-        project: { $ref: "#/components/schemas/PermanentProjectScope" }
-        spec: { $ref: "#/components/schemas/ServiceSpec" }
-        version: { $ref: "#/components/schemas/Version" }
-        generation: { $ref: "#/components/schemas/Version" }
-        state: { $ref: "#/components/schemas/PermanentState" }
-        managedBy: { $ref: "#/components/schemas/PermanentManager" }
+        id: { $ref: '#/components/schemas/Id' }
+        project: { $ref: '#/components/schemas/PermanentProjectScope' }
+        spec: { $ref: '#/components/schemas/ServiceSpec' }
+        version: { $ref: '#/components/schemas/Version' }
+        generation: { $ref: '#/components/schemas/Version' }
+        state: { $ref: '#/components/schemas/PermanentState' }
+        managedBy: { $ref: '#/components/schemas/PermanentManager' }
         drift:
           anyOf:
-            - { $ref: "#/components/schemas/PermanentManager" }
-            - { type: "null" }
+            - { $ref: '#/components/schemas/PermanentManager' }
+            - { type: 'null' }
         observed:
           type: array
-          items: { $ref: "#/components/schemas/PermanentReplicaReport" }
+          items: { $ref: '#/components/schemas/PermanentReplicaReport' }
           minItems: 0
           maxItems: 32
         conditions:
           type: array
-          items: { $ref: "#/components/schemas/PermanentCondition" }
+          items: { $ref: '#/components/schemas/PermanentCondition' }
           minItems: 0
           maxItems: 7
           uniqueItems: true
         replicaSteps:
           description: Present on a single service read while the service is desired and not stopped. Absent from pages, watch events and write responses.
           type: array
-          items: { $ref: "#/components/schemas/ServiceReplicaSteps" }
+          items: { $ref: '#/components/schemas/ServiceReplicaSteps' }
           minItems: 1
           maxItems: 32
         replicaOutput:
           description: Present on a single service read with the output query parameter. Each desired replica slot has a host-local output state. A slot without a placement or with a confirmed missing tail reports tail_gone.
           type: array
-          items: {$ref: "#/components/schemas/ServiceReplicaOutput"}
+          items: { $ref: '#/components/schemas/ServiceReplicaOutput' }
           maxItems: 32
         unwritableFolders:
           description: Present with replicaOutput when a container stopped and its last output names a folder it could not write to. Adding that folder to temporaryFolders, or a volume there, may help.
           type: array
-          items: {$ref: "#/components/schemas/UnwritableFolder"}
+          items: { $ref: '#/components/schemas/UnwritableFolder' }
     UnwritableFolder:
       type: object
       required: [replica, member, folder]
       properties:
-        replica: {type: integer, minimum: 0, maximum: 31}
-        member: {type: string, minLength: 1, maxLength: 63}
-        folder: {type: string, minLength: 2, maxLength: 256}
+        replica: { type: integer, minimum: 0, maximum: 31 }
+        member: { type: string, minLength: 1, maxLength: 63 }
+        folder: { type: string, minLength: 2, maxLength: 256 }
     ServiceMetrics:
       type: object
       additionalProperties: false
       required: [now, copies]
       properties:
-        now: {$ref: "#/components/schemas/Timestamp"}
+        now: { $ref: '#/components/schemas/Timestamp' }
         copies:
           type: array
           maxItems: 32
-          items: {$ref: "#/components/schemas/ServiceCopyMetrics"}
+          items: { $ref: '#/components/schemas/ServiceCopyMetrics' }
     ServiceCopyMetrics:
       type: object
       additionalProperties: false
       required: [replica, state]
       properties:
-        replica: {type: integer, minimum: 0, maximum: 31}
-        nodeId: {$ref: "#/components/schemas/Id"}
-        state: {$ref: "#/components/schemas/MetricsState"}
-        reason: {$ref: "#/components/schemas/MetricsReason"}
-        message: {type: string, description: What a person should know when state is not current.}
-        latest: {$ref: "#/components/schemas/MetricsSample"}
-        points: {$ref: "#/components/schemas/MetricsPoints"}
+        replica: { type: integer, minimum: 0, maximum: 31 }
+        nodeId: { $ref: '#/components/schemas/Id' }
+        state: { $ref: '#/components/schemas/MetricsState' }
+        reason: { $ref: '#/components/schemas/MetricsReason' }
+        message: { type: string, description: What a person should know when state is not current. }
+        latest: { $ref: '#/components/schemas/MetricsSample' }
+        points: { $ref: '#/components/schemas/MetricsPoints' }
     ServiceReplicaOutput:
       oneOf:
         - type: object
           additionalProperties: false
           required: [replica, state, members]
           properties:
-            replica: {type: integer, minimum: 0, maximum: 31}
-            state: {enum: [running, exited]}
+            replica: { type: integer, minimum: 0, maximum: 31 }
+            state: { enum: [running, exited] }
             members:
               type: array
               minItems: 1
               maxItems: 8
-              items: {$ref: "#/components/schemas/ServiceMemberOutput"}
+              items: { $ref: '#/components/schemas/ServiceMemberOutput' }
         - type: object
           additionalProperties: false
           required: [replica, state]
           properties:
-            replica: {type: integer, minimum: 0, maximum: 31}
-            state: {enum: [tail_gone, host_unreachable, output_busy]}
+            replica: { type: integer, minimum: 0, maximum: 31 }
+            state: { enum: [tail_gone, host_unreachable, output_busy] }
     ServiceMemberOutput:
       type: object
       additionalProperties: false
       required: [member, stdout, stderr]
       properties:
-        member: {type: string, minLength: 1, maxLength: 63}
-        stdout: {$ref: "#/components/schemas/ServiceStreamTail"}
-        stderr: {$ref: "#/components/schemas/ServiceStreamTail"}
+        member: { type: string, minLength: 1, maxLength: 63 }
+        stdout: { $ref: '#/components/schemas/ServiceStreamTail' }
+        stderr: { $ref: '#/components/schemas/ServiceStreamTail' }
     ServiceStreamTail:
       type: object
       additionalProperties: false
       required: [text, truncated]
       properties:
-        text: {type: string, maxLength: 4096, description: Up to 4 KiB of UTF-8 after terminal control escaping.}
-        truncated: {type: boolean, description: Older bytes or an incomplete UTF-8 fragment were dropped.}
+        text:
+          {
+            type: string,
+            maxLength: 4096,
+            description: Up to 4 KiB of UTF-8 after terminal control escaping.,
+          }
+        truncated:
+          { type: boolean, description: Older bytes or an incomplete UTF-8 fragment were dropped. }
     ServiceLogs:
       type: object
       required: [replicas, cursor, more]
       properties:
         replicas:
           type: array
-          items: {$ref: "#/components/schemas/ServiceReplicaLogs"}
+          items: { $ref: '#/components/schemas/ServiceReplicaLogs' }
           maxItems: 32
-        cursor: {type: string, maxLength: 1200, description: Pass it back to continue after these lines.}
-        more: {type: boolean, description: A node already holds more lines. Read again at once.}
+        cursor:
+          {
+            type: string,
+            maxLength: 1200,
+            description: Pass it back to continue after these lines.,
+          }
+        more: { type: boolean, description: A node already holds more lines. Read again at once. }
     ServiceReplicaLogs:
       description: nodeId names the node that runs the replica and holds its lines. It is absent while the replica has no node.
       type: object
       required: [replica, state, dropped, runs]
       properties:
-        replica: {type: integer, minimum: 0, maximum: 31}
-        nodeId: {$ref: "#/components/schemas/Id"}
+        replica: { type: integer, minimum: 0, maximum: 31 }
+        nodeId: { $ref: '#/components/schemas/Id' }
         state:
           description: |
             available: runs holds the lines after the cursor, if any.
@@ -1275,41 +1442,60 @@ components:
             output_busy: too many reads at once. Read again later.
             host_outdated: the node must be updated before its lines can be read.
           enum: [available, no_output, host_unreachable, output_busy, host_outdated]
-        dropped: {type: boolean, description: "Lines after the cursor are gone, or older ones when there was no cursor. The node keeps a limited number."}
+        dropped:
+          {
+            type: boolean,
+            description: 'Lines after the cursor are gone, or older ones when there was no cursor. The node keeps a limited number.',
+          }
         runs:
           description: Oldest first. A restart of the replica starts a new run. Empty unless state is available.
           type: array
-          items: {$ref: "#/components/schemas/ServiceLogRun"}
+          items: { $ref: '#/components/schemas/ServiceLogRun' }
           maxItems: 3
     ServiceLogRun:
       type: object
       required: [id, state, lines]
       properties:
-        id: {$ref: "#/components/schemas/Id"}
-        state: {enum: [running, exited]}
+        id: { $ref: '#/components/schemas/Id' }
+        state: { enum: [running, exited] }
         lines:
           type: array
-          items: {$ref: "#/components/schemas/ServiceLogLine"}
+          items: { $ref: '#/components/schemas/ServiceLogLine' }
     ServiceLogLine:
       type: object
       required: [atMillis, container, stream, text, partial]
       properties:
-        atMillis: {type: integer, minimum: 0, maximum: 9007199254740991, description: "When the node read the line, in Unix milliseconds on the clock of the node."}
-        container: {type: string, minLength: 1, maxLength: 63}
-        stream: {enum: [stdout, stderr]}
-        text: {type: string, maxLength: 24576, description: "One line without its line ending. Each terminal control, invisible formatting character and backslash is written as \\u{HEX}."}
-        partial: {type: boolean, description: The line continues in the next line of the same container and stream.}
+        atMillis:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: 'When the node read the line, in Unix milliseconds on the clock of the node.',
+          }
+        container: { type: string, minLength: 1, maxLength: 63 }
+        stream: { enum: [stdout, stderr] }
+        text:
+          {
+            type: string,
+            maxLength: 24576,
+            description: "One line without its line ending. Each terminal control, invisible formatting character and backslash is written as \\u{HEX}.",
+          }
+        partial:
+          {
+            type: boolean,
+            description: The line continues in the next line of the same container and stream.,
+          }
     ServicePage:
       type: object
-      required: [ items, nextCursor, watchCursor ]
+      required: [items, nextCursor, watchCursor]
       properties:
         items:
           type: array
-          items: { $ref: "#/components/schemas/ServiceResource" }
+          items: { $ref: '#/components/schemas/ServiceResource' }
           minItems: 0
           maxItems: 200
         nextCursor:
           anyOf:
-            - { $ref: "#/components/schemas/Cursor" }
-            - { type: "null" }
-        watchCursor: { $ref: "#/components/schemas/Cursor" }
+            - { $ref: '#/components/schemas/Cursor' }
+            - { type: 'null' }
+        watchCursor: { $ref: '#/components/schemas/Cursor' }

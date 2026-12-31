@@ -20,8 +20,8 @@
 //! pfctl's output is parsed strictly: anything unrecognised refuses, and a
 //! refusal closes the gate.
 
-use super::system;
 use super::OverlayPrefix;
+use super::system;
 use crate::NodeId;
 use std::collections::BTreeSet;
 use std::ffi::CString;
@@ -130,7 +130,10 @@ impl fmt::Display for FilterRefusal {
                 "the provisioned block anchor {BLOCK_ANCHOR} is missing"
             ),
             Self::BlockDrift(rules) => {
-                write!(formatter, "{BLOCK_ANCHOR} differs from provisioning: {rules:?}")
+                write!(
+                    formatter,
+                    "{BLOCK_ANCHOR} differs from provisioning: {rules:?}"
+                )
             }
             Self::PassDrift(rules) => write!(formatter, "the pass anchor drifted: {rules:?}"),
             Self::Unowned(rules) => write!(
@@ -545,7 +548,7 @@ fn bounded_holding(
         _ => {
             return Err(io::Error::other(format!(
                 "{program} output reader panicked"
-            )))
+            )));
         }
     };
     Ok(Run {
@@ -1791,12 +1794,14 @@ pub(super) mod tests {
             ]
         );
         // A family without a local address has no pass at all.
-        assert!(pass_rules(
-            &[prefix6()],
-            &[IpAddr::from([198, 18, 221, 1])].into(),
-            Some("utun7")
-        )
-        .is_empty());
+        assert!(
+            pass_rules(
+                &[prefix6()],
+                &[IpAddr::from([198, 18, 221, 1])].into(),
+                Some("utun7")
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -2889,38 +2894,46 @@ pub(super) mod tests {
         assert!(foreign.rules().is_err());
         let link = directory.path().join("link.rules");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(ProvisionedFile {
-            path: link,
-            locks: directory.path().into(),
-            owner
-        }
-        .rules()
-        .is_err());
-        assert!(ProvisionedFile {
-            path: directory.path().into(),
-            locks: directory.path().into(),
-            owner
-        }
-        .rules()
-        .is_err());
-        assert!(ProvisionedFile {
-            path: directory.path().join("missing"),
-            locks: directory.path().into(),
-            owner
-        }
-        .rules()
-        .is_err());
+        assert!(
+            ProvisionedFile {
+                path: link,
+                locks: directory.path().into(),
+                owner
+            }
+            .rules()
+            .is_err()
+        );
+        assert!(
+            ProvisionedFile {
+                path: directory.path().into(),
+                locks: directory.path().into(),
+                owner
+            }
+            .rules()
+            .is_err()
+        );
+        assert!(
+            ProvisionedFile {
+                path: directory.path().join("missing"),
+                locks: directory.path().into(),
+                owner
+            }
+            .rules()
+            .is_err()
+        );
     }
 
     #[test]
     fn provisioning_rejects_a_fifo_without_waiting_for_a_writer() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("block.rules");
-        assert!(std::process::Command::new("/usr/bin/mkfifo")
-            .arg(&path)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("/usr/bin/mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
         let file = ProvisionedFile {
             path,
             locks: directory.path().into(),

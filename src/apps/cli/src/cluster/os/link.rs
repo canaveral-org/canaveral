@@ -6,18 +6,18 @@
 
 use super::medium::Record;
 use rustls::{
+    ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme, StreamOwned,
     client::{
-        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
         AlwaysResolvesClientRawPublicKeys,
+        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
-    crypto::{ring as provider, verify_tls13_signature_with_raw_key, CryptoProvider},
+    crypto::{CryptoProvider, ring as provider, verify_tls13_signature_with_raw_key},
     pki_types::{
         CertificateDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime,
     },
     sign::CertifiedKey,
-    ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme, StreamOwned,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
@@ -319,11 +319,11 @@ pub(super) mod tests {
     use crate::cli::os::hex;
     use ed25519_dalek::SigningKey;
     use rustls::{
-        server::{
-            danger::{ClientCertVerified, ClientCertVerifier},
-            AlwaysResolvesServerRawPublicKeys,
-        },
         DistinguishedName, ServerConfig, ServerConnection,
+        server::{
+            AlwaysResolvesServerRawPublicKeys,
+            danger::{ClientCertVerified, ClientCertVerifier},
+        },
     };
     use serde_json::Value;
     use std::{net::TcpListener, thread::JoinHandle};

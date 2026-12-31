@@ -1,14 +1,14 @@
 use super::{
-    pending::{Attempt, Pending},
-    transport::{deadline, Connection, Dialer},
     CapabilityResult, MAX_SSH_JOBS,
+    pending::{Attempt, Pending},
+    transport::{Connection, Dialer, deadline},
 };
 use canaveral_capability::{
-    path_parts, ByteRange, Bytes, CommandStatus, Error, Limits, Process, ProcessState,
-    TerminalOutput,
+    ByteRange, Bytes, CommandStatus, Error, Limits, Process, ProcessState, TerminalOutput,
+    path_parts,
 };
 use canaveral_domain_foundation::ErrorCode;
-use russh::{client, ChannelMsg, ChannelWriteHalf, Sig};
+use russh::{ChannelMsg, ChannelWriteHalf, Sig, client};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},

@@ -239,10 +239,12 @@ fn only_the_host_of_a_start_that_has_not_run_gets_its_secrets() {
     stolen = work;
     stolen.permit.id += 1;
     assert_eq!(start.deliver(stolen, HOST_KEY), Applied::Rejected(REFUSED));
-    assert!(start
-        .secrets
-        .iter()
-        .all(|&secret| start.received(secret).is_none()));
+    assert!(
+        start
+            .secrets
+            .iter()
+            .all(|&secret| start.received(secret).is_none())
+    );
 
     assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
     for actor in [Actor::Node(SECOND), Actor::Internal, start.owner] {

@@ -54,9 +54,16 @@ emit() {
   fi
   printf '%s=%s\n' "$1" "$2"
 }
-refuse() { emit refused "$1"; printf 'cvl-remote-volume: refused: %s\n' "$2" >&2; exit 2; }
-fail() { printf 'cvl-remote-volume: failed: %s\n' "$1" >&2; exit 1; }
-unsure() { printf 'cvl-remote-volume: inconclusive: %s\n' "$1" >&2; exit 3; }
+refuse() {
+  emit refused "$1"
+  printf 'cvl-remote-volume: refused: %s\n' "$2" >&2; exit 2
+}
+fail() {
+  printf 'cvl-remote-volume: failed: %s\n' "$1" >&2; exit 1
+}
+unsure() {
+  printf 'cvl-remote-volume: inconclusive: %s\n' "$1" >&2; exit 3
+}
 safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._:/@,+=-' '_' | cut -c1-120; }
 
 # ------------------------------------------------- guards, pure predicates
@@ -88,15 +95,15 @@ nvme_cli_ok() { [[ $1 =~ $nvme_re ]]; }
 overlay_ok() {
   awk -v want="$(role_address "$1")/24" -v ifn="$overlay_if" '
     $3 == "inet" { if ($4 == want) { total++; if ($2 == ifn) good++ } if ($2 == ifn) onif++ }
-    END { exit !(total == 1 && good == 1 && onif == 1) }' <<< "$2"
+    END { exit !(total == 1 && good == 1 && onif == 1) }' <<<"$2"
 }
 # `ip -d -o link show dev cvlvol0`
 wireguard_ok() { [[ $1 =~ $up_re && $1 =~ [[:space:]]wireguard[[:space:]] ]]; }
 # `ss -H -ltn`: the local addresses that listen on the NVMe port.
-listeners_of() { awk -v tail=":$port" '{ if (substr($4, length($4) - length(tail) + 1) == tail) print $4 }' <<< "$1" | sort | paste -sd, -; }
+listeners_of() { awk -v tail=":$port" '{ if (substr($4, length($4) - length(tail) + 1) == tail) print $4 }' <<<"$1" | sort | paste -sd, -; }
 listener_ok() { [[ $(listeners_of "$1") == "$target_address:$port" ]]; }
 other_addresses() { # ip -o -4 addr show, the role's address: every other non-loopback IPv4
-  awk -v want="$(role_address "$2")/24" '$3 == "inet" && $2 != "lo" && $4 != want { split($4, a, "/"); print a[1] }' <<< "$1" | sort | paste -sd, -
+  awk -v want="$(role_address "$2")/24" '$3 == "inet" && $2 != "lo" && $4 != want { split($4, a, "/"); print a[1] }' <<<"$1" | sort | paste -sd, -
 }
 nqn_for() { printf '%s:%s-%s' "$subsystem_prefix" "$run" "$1"; }
 tag_ok() { [[ $1 == first || $1 == second ]]; }
@@ -104,7 +111,7 @@ region_ok() { [[ $1 =~ ^[0-3]$ ]]; }
 tagname_ok() { [[ $1 =~ ^(base[0-3]|first|second|stale[12])$ ]]; }
 oncs_reservations() { # hex oncs -> advertised | absent | unknown
   if [[ $1 =~ ^0x[0-9a-f]+$ ]]; then
-    if (( $1 & 0x20 )); then echo advertised; else echo absent; fi
+    if (($1 & 0x20)); then echo advertised; else echo absent; fi
   else
     echo unknown
   fi
@@ -124,7 +131,7 @@ stat_of() { stat -c '%F|%u|%g|%a' -- "$1" 2>/dev/null || true; }
 guard_identity() {
   [[ $confirm == "$confirm_token" ]] || refuse opt-in 'the explicit opt-in token is missing'
   [[ $run =~ ^[0-9a-f]{16}$ ]] || refuse run-id 'the run id is not 16 lowercase hex digits'
-  role_hostname "$role" > /dev/null || refuse role 'unknown role'
+  role_hostname "$role" >/dev/null || refuse role 'unknown role'
   [[ $EUID -eq 0 ]] || refuse not-root 'the verb must run as root'
   host_ok "$role" "$(hostname)" || refuse hostname "this guest is not $(role_hostname "$role")"
   marker_ok "$(stat_of "$marker")" || refuse marker "$marker is not a root:root regular mode 0600 file"
@@ -134,18 +141,21 @@ guard_identity() {
 guard_full() {
   guard_identity
   kernel_ok "$(uname -r)" || refuse kernel "the kernel is not $kernel_prefix*"
-  nvme_cli_ok "$(nvme version 2> /dev/null | head -n 1 || true)" || refuse nvme-cli 'nvme-cli 2.8 is required'
-  overlay_ok "$role" "$(ip -o -4 addr show 2> /dev/null || true)" ||
+  nvme_cli_ok "$(nvme version 2>/dev/null | head -n 1 || true)" || refuse nvme-cli 'nvme-cli 2.8 is required'
+  overlay_ok "$role" "$(ip -o -4 addr show 2>/dev/null || true)" ||
     refuse overlay "$overlay_if must hold $(role_address "$role")/24 as its only address, and that address must be on no other interface"
-  wireguard_ok "$(ip -d -o link show dev "$overlay_if" 2> /dev/null || true)" ||
+  wireguard_ok "$(ip -d -o link show dev "$overlay_if" 2>/dev/null || true)" ||
     refuse overlay-link "$overlay_if is not an up WireGuard interface"
 }
 
 # ------------------------------------------------------------------ state
 run_dir=
 state=
-set_paths() { run_dir=$base/$run; state=$run_dir/state; }
-state_put() { printf '%s=%s\n' "$1" "$2" >> "$state"; }
+set_paths() {
+  run_dir=$base/$run
+  state=$run_dir/state
+}
+state_put() { printf '%s=%s\n' "$1" "$2" >>"$state"; }
 state_get() { awk -F= -v k="$1" '$1 == k { v = substr($0, length(k) + 2); f = 1 } END { if (f) print v; else exit 1 }' "$state"; }
 make_base() {
   if [[ -e $base || -L $base ]]; then
@@ -156,12 +166,15 @@ make_base() {
 }
 open_run() {
   dir_ok "$(stat_of "$run_dir")" || refuse run-dir "$run_dir is missing or not private"
-  file_ok "$(stat -c '%F|%u|%g|%a|%h' -- "$state" 2> /dev/null || true)" || refuse state-file 'the state file is not private'
+  file_ok "$(stat -c '%F|%u|%g|%a|%h' -- "$state" 2>/dev/null || true)" || refuse state-file 'the state file is not private'
 }
 make_run() {
   make_base
   mkdir -m 0700 -- "$run_dir"
-  (set -C; : > "$state")
+  (
+    set -C
+    : >"$state"
+  )
   state_put role "$role"
 }
 require_base_empty() {
@@ -172,7 +185,7 @@ require_base_empty() {
 }
 write_pattern() { # tag -> run_dir/pattern-TAG.bin
   tagname_ok "$1" || fail 'unknown pattern'
-  pattern "$1" > "$run_dir/pattern-$1.bin"
+  pattern "$1" >"$run_dir/pattern-$1.bin"
   [[ $(stat -c %s -- "$run_dir/pattern-$1.bin") -eq $block ]] || fail 'pattern size'
 }
 wait_for() { # seconds command...
@@ -184,14 +197,14 @@ wait_for() { # seconds command...
   done
   return 1
 }
-cfg_write() { printf '%s\n' "$2" > "$1"; }
+cfg_write() { printf '%s\n' "$2" >"$1"; }
 
 # --------------------------------------------------------------- sysfs scans
 ctrls_for_nqn() { # exact subsystem NQN -> controller names
   local d v
   for d in /sys/class/nvme/nvme[0-9]*; do
     [[ -d $d ]] || continue
-    read -r v 2> /dev/null < "$d/subsysnqn" || continue
+    read -r v 2>/dev/null <"$d/subsysnqn" || continue
     if [[ $v == "$1" ]]; then printf '%s\n' "${d##*/}"; fi
   done
 }
@@ -199,7 +212,7 @@ subsys_for_nqn() { # exact subsystem NQN -> nvme-subsystem directories
   local d v
   for d in /sys/class/nvme-subsystem/nvme-subsys[0-9]*; do
     [[ -d $d ]] || continue
-    read -r v 2> /dev/null < "$d/subsysnqn" || continue
+    read -r v 2>/dev/null <"$d/subsysnqn" || continue
     if [[ $v == "$1" ]]; then printf '%s\n' "$d"; fi
   done
 }
@@ -214,9 +227,9 @@ namespace_names() { # subsystem dir, controller
 }
 ctrl_state() { # controller -> state, or absent
   local v
-  if read -r v 2> /dev/null < "/sys/class/nvme/$1/state"; then printf '%s' "$v"; else printf absent; fi
+  if read -r v 2>/dev/null <"/sys/class/nvme/$1/state"; then printf '%s' "$v"; else printf absent; fi
 }
-tcp_open() { timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2> /dev/null; }
+tcp_open() { timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null; }
 ctrl_live() { [[ $(ctrl_state "$1") == live ]]; }
 no_subsystems() { [[ -z $(subsys_for_nqn "$(nqn_for first)")$(subsys_for_nqn "$(nqn_for second)") ]]; }
 region_sha() { # device-or-file region direct
@@ -226,8 +239,8 @@ region_sha() { # device-or-file region direct
 # -------------------------------------------------------------- verb: preflight
 preflight_target_state() {
   local d
-  modprobe nvmet-tcp 2> /dev/null || refuse module 'nvmet-tcp cannot be loaded'
-  [[ $(findmnt -n -o FSTYPE --target /sys/kernel/config 2> /dev/null || true) == configfs ]] || refuse configfs 'configfs is not mounted'
+  modprobe nvmet-tcp 2>/dev/null || refuse module 'nvmet-tcp cannot be loaded'
+  [[ $(findmnt -n -o FSTYPE --target /sys/kernel/config 2>/dev/null || true) == configfs ]] || refuse configfs 'configfs is not mounted'
   for d in ports subsystems hosts; do
     [[ -d $nvmet/$d ]] || refuse nvmet "nvmet configfs has no $d"
     [[ -z $(ls -A -- "$nvmet/$d") ]] || refuse nvmet-busy "nvmet already has $d; this rehearsal needs a clean target"
@@ -239,7 +252,7 @@ preflight_target_state() {
 }
 preflight_initiator_state() {
   local tag
-  modprobe nvme-tcp 2> /dev/null || refuse module 'nvme-tcp cannot be loaded'
+  modprobe nvme-tcp 2>/dev/null || refuse module 'nvme-tcp cannot be loaded'
   for tag in first second; do
     [[ -z $(subsys_for_nqn "$(nqn_for "$tag")") && -z $(ctrls_for_nqn "$(nqn_for "$tag")") ]] ||
       refuse nqn-present "a subsystem with this run's $tag NQN already exists"
@@ -282,7 +295,10 @@ verb_target_prepare() {
   preflight_target_state
   make_run
   img=$run_dir/volume.img
-  (set -C; : > "$img")
+  (
+    set -C
+    : >"$img"
+  )
   truncate -s "$volume_bytes" "$img"
   for i in 0 1 2 3; do
     write_pattern "base$i"
@@ -314,7 +330,7 @@ verb_target_export() {
     [[ $(state_get port_created) == 1 && $(<"$p/addr_traddr") == "$target_address" && $(<"$p/addr_trsvcid") == "$port" ]] ||
       refuse port-foreign 'the nvmet port is not this run'"'"'s'
   fi
-  uuid=$(< /proc/sys/kernel/random/uuid)
+  uuid=$(</proc/sys/kernel/random/uuid)
   [[ $uuid =~ $uuid_re ]] || fail 'kernel uuid'
   state_put "nqn.$tag" "$nqn"
   state_put "hostnqn.$tag" "$hostnqn"
@@ -404,7 +420,7 @@ withdraw_export() { # tag strict(1|0)
   if [[ -d $ns && $(<"$ns/device_path") != "$run_dir/volume.img" ]]; then
     refuse foreign-subsystem "the $tag subsystem does not export this run's file"
   fi
-  hostnqn=$(state_get "hostnqn.$tag" 2> /dev/null || true)
+  hostnqn=$(state_get "hostnqn.$tag" 2>/dev/null || true)
   if [[ -n $hostnqn && -L $sub/allowed_hosts/$hostnqn ]]; then rm -- "$sub/allowed_hosts/$hostnqn"; fi
   [[ -z $(ls -A -- "$sub/allowed_hosts") ]] || fail "the $tag subsystem still allows a host"
   emit "${tag}_acl_removed" 1
@@ -457,7 +473,7 @@ verb_initiator_connect() {
   state_put "nqn.$tag" "$nqn"
   state_put "hostnqn.$tag" "$hostnqn"
   timeout 60 nvme connect -t tcp -a "$target_address" -s "$port" -n "$nqn" --hostnqn "$hostnqn" --hostid "$hostid" \
-    --nr-io-queues=1 --ctrl-loss-tmo=600 --reconnect-delay=2 --keep-alive-tmo=5 > /dev/null || fail 'nvme connect failed'
+    --nr-io-queues=1 --ctrl-loss-tmo=600 --reconnect-delay=2 --keep-alive-tmo=5 >/dev/null || fail 'nvme connect failed'
   ctrl=$(ctrls_for_nqn "$nqn")
   [[ $ctrl =~ ^nvme[0-9]+$ ]] || unsure 'expected exactly one controller for the NQN'
   state_put "ctrl.$tag" "$ctrl"
@@ -469,19 +485,19 @@ verb_initiator_connect() {
   dev=$names
   wait_for 15 test -b "/dev/$dev" || unsure "/dev/$dev did not appear"
   state_put "dev.$tag" "$dev"
-  read -r got 2> /dev/null < "/sys/block/$dev/uuid" || unsure 'the namespace uuid is not readable'
+  read -r got 2>/dev/null <"/sys/block/$dev/uuid" || unsure 'the namespace uuid is not readable'
   [[ ${got,,} == "$ns_uuid" ]] || fail 'the namespace uuid is not the one the target exported'
-  read -r addr < "/sys/class/nvme/$ctrl/address"
-  oncs=$(nvme id-ctrl "/dev/$ctrl" 2> /dev/null | awk '$1 == "oncs" { print $3; exit }' || true)
+  read -r addr <"/sys/class/nvme/$ctrl/address"
+  oncs=$(nvme id-ctrl "/dev/$ctrl" 2>/dev/null | awk '$1 == "oncs" { print $3; exit }' || true)
   emit nqn "$nqn"
   emit controller "$ctrl"
   emit device "$dev"
   emit ctrl_state "$(ctrl_state "$ctrl")"
-  emit ctrl_transport "$(< "/sys/class/nvme/$ctrl/transport")"
+  emit ctrl_transport "$(<"/sys/class/nvme/$ctrl/transport")"
   emit ctrl_address "$addr"
-  emit ctrl_hostnqn "$(< "/sys/class/nvme/$ctrl/hostnqn")"
+  emit ctrl_hostnqn "$(<"/sys/class/nvme/$ctrl/hostnqn")"
   emit ns_uuid "${got,,}"
-  emit size_bytes "$(($(< "/sys/block/$dev/size") * 512))"
+  emit size_bytes "$(($(<"/sys/block/$dev/size") * 512))"
   emit oncs "${oncs:-none}"
   emit reservations "$(oncs_reservations "${oncs:-none}")"
 }
@@ -496,7 +512,7 @@ verb_initiator_attempt() {
   nqn=$(nqn_for "$tag")
   before=$(ctrls_for_nqn "$nqn" | csv)
   timeout 30 nvme connect -D -t tcp -a "$target_address" -s "$port" -n "$nqn" --hostnqn "$hostnqn" --hostid "${hostnqn##*:}" \
-    --nr-io-queues=1 --ctrl-loss-tmo=0 > /dev/null 2>&1 || rc=$?
+    --nr-io-queues=1 --ctrl-loss-tmo=0 >/dev/null 2>&1 || rc=$?
   after=$(ctrls_for_nqn "$nqn" | csv)
   emit before "$before"
   emit after "$after"
@@ -505,7 +521,7 @@ verb_initiator_attempt() {
     for c in $(ctrls_for_nqn "$nqn"); do
       if [[ ,$before, != *",$c,"* ]]; then
         new+=${new:+,}$c
-        timeout 30 nvme disconnect --device="$c" > /dev/null 2>&1 || true
+        timeout 30 nvme disconnect --device="$c" >/dev/null 2>&1 || true
       fi
     done
     emit result connected
@@ -533,7 +549,7 @@ verb_initiator_write() {
   dev=$(device_for_role)
   write_pattern "$tag"
   dd if="$run_dir/pattern-$tag.bin" of="/dev/$dev" bs=$block count=1 seek=$((region * region_blocks)) oflag=direct conv=fsync status=none
-  nvme flush "/dev/$dev" > /dev/null
+  nvme flush "/dev/$dev" >/dev/null
   emit region "$region"
   emit flushed 1
   emit sha "$(region_sha "/dev/$dev" "$region")"
@@ -557,10 +573,10 @@ verb_holder_start() {
   write_pattern stale2
   write_pattern base1
   write_pattern base3
-  cc -std=c11 -O2 -Wall -Wextra -Werror -x c -o "$run_dir/write" - << 'WRITER'
+  cc -std=c11 -O2 -Wall -Wextra -Werror -x c -o "$run_dir/write" - <<'WRITER'
 /* VOLUME_WRITER */
 WRITER
-  cat > "$run_dir/holder.sh" << 'HOLDER'
+  cat >"$run_dir/holder.sh" <<'HOLDER'
 #!/usr/bin/env bash
 set -u
 dir=$1 dev=$2 started=$SECONDS
@@ -581,11 +597,11 @@ for n in 1 2; do
   mv -- "$dir/holder-rc.$n.tmp" "$dir/holder-rc.$n"
 done
 HOLDER
-  setsid bash "$run_dir/holder.sh" "$run_dir" "$dev" 8<&- < /dev/null > /dev/null 2> "$run_dir/holder.log" &
+  setsid bash "$run_dir/holder.sh" "$run_dir" "$dev" 8<&- </dev/null >/dev/null 2>"$run_dir/holder.log" &
   pid=$!
   wait_for 10 test -e "$run_dir/holder.ready" || fail 'the holder did not open the device'
   start=$(awk '{ print $22 }' "/proc/$pid/stat")
-  [[ $(tr '\0' ' ' < "/proc/$pid/cmdline") == *"$run_dir/holder.sh"* ]] || fail 'the holder process is not the one started'
+  [[ $(tr '\0' ' ' <"/proc/$pid/cmdline") == *"$run_dir/holder.sh"* ]] || fail 'the holder process is not the one started'
   [[ $(readlink "/proc/$pid/fd/9") == "/dev/$dev" ]] || fail 'the holder does not hold the device open'
   state_put holder.pid "$pid"
   state_put holder.start "$start"
@@ -595,10 +611,10 @@ HOLDER
 }
 holder_alive() { # prints 1 or 0; true only for the process this run started
   local pid start
-  pid=$(state_get holder.pid 2> /dev/null || true)
-  start=$(state_get holder.start 2> /dev/null || true)
-  [[ -n $pid && -n $start && $(awk '{ print $22 }' "/proc/$pid/stat" 2> /dev/null || true) == "$start" &&
-    $(tr '\0' ' ' < "/proc/$pid/cmdline" 2> /dev/null || true) == *"$run_dir/holder.sh"* ]]
+  pid=$(state_get holder.pid 2>/dev/null || true)
+  start=$(state_get holder.start 2>/dev/null || true)
+  [[ -n $pid && -n $start && $(awk '{ print $22 }' "/proc/$pid/stat" 2>/dev/null || true) == "$start" &&
+    $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true) == *"$run_dir/holder.sh"* ]]
 }
 verb_holder_attempt() {
   local n=$1 region tag rc='' err=''
@@ -607,14 +623,14 @@ verb_holder_attempt() {
   open_run
   holder_alive || fail 'the holder is not running'
   if [[ $n == 1 ]]; then region=1 tag=stale1; else region=3 tag=stale2; fi
-  printf '%s %s\n' "$region" "$tag" > "$run_dir/go.$n.tmp"
+  printf '%s %s\n' "$region" "$tag" >"$run_dir/go.$n.tmp"
   mv -- "$run_dir/go.$n.tmp" "$run_dir/go.$n"
   wait_for 20 test -e "$run_dir/holder-rc.$n" || true
   emit attempt_n "$n"
   emit attempt_region "$region"
   if [[ -e $run_dir/holder-rc.$n ]]; then
-    read -r rc < "$run_dir/holder-rc.$n"
-    read -r err 2> /dev/null < "$run_dir/holder-err.$n" || true
+    read -r rc <"$run_dir/holder-rc.$n"
+    read -r err 2>/dev/null <"$run_dir/holder-err.$n" || true
     if [[ $rc == 0 ]]; then emit attempt ok; else emit attempt error; fi
     emit attempt_rc "$rc"
     emit attempt_err "$(safe "$err")"
@@ -651,13 +667,13 @@ detach_run() {
   for tag in first second; do
     nqn=$(nqn_for "$tag")
     for c in $(ctrls_for_nqn "$nqn"); do
-      timeout 30 nvme disconnect --device="$c" > /dev/null 2>&1 || true
+      timeout 30 nvme disconnect --device="$c" >/dev/null 2>&1 || true
     done
   done
   if [[ -f $state ]] && holder_alive; then
     pid=$(state_get holder.pid)
-    kill -TERM "$pid" 2> /dev/null || true
-    wait_for 5 test ! -e "/proc/$pid" || kill -KILL "$pid" 2> /dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
+    wait_for 5 test ! -e "/proc/$pid" || kill -KILL "$pid" 2>/dev/null || true
     wait_for 10 test ! -e "/proc/$pid" || true
   fi
 }
@@ -687,12 +703,13 @@ remove_run_files() {
     [[ -e $f || -L $f ]] || continue
     case ${f##*/} in
       state | volume.img | write | holder-rc.?.tmp | holder.sh | holder.ready | holder.log | pattern-*.bin | go.? | go.?.tmp | holder-rc.? | holder-err.?)
-        if [[ -f $f && ! -L $f ]]; then rm -- "$f"; else residue=1; fi ;;
+        if [[ -f $f && ! -L $f ]]; then rm -- "$f"; else residue=1; fi
+        ;;
       *) residue=1 ;;
     esac
   done
   if [[ $residue == 0 ]]; then rmdir -- "$run_dir"; fi
-  rmdir -- "$base" 2> /dev/null || true
+  rmdir -- "$base" 2>/dev/null || true
 }
 verb_cleanup() {
   local res=() tag p
@@ -708,7 +725,7 @@ verb_cleanup() {
       withdraw_export "$tag" 0
     done
     p=$nvmet/ports/$port_id
-    if [[ -d $p ]] && [[ $(state_get port_created 2> /dev/null || true) == 1 && -z $(ls -A -- "$p/subsystems") ]]; then
+    if [[ -d $p ]] && [[ $(state_get port_created 2>/dev/null || true) == 1 && -z $(ls -A -- "$p/subsystems") ]]; then
       rmdir -- "$p"
     fi
     for tag in first second; do

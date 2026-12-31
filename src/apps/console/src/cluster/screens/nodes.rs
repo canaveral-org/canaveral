@@ -5,18 +5,18 @@
 use std::{cell::RefCell, rc::Rc};
 
 use canaveral_sdk::{
-    types::{ControlSetReport, Id, JoinMaterial, JoinToken, JoinTokenState, Node, NodeDefaults},
     ErrorCode, Secret,
+    types::{ControlSetReport, Id, JoinMaterial, JoinToken, JoinTokenState, Node, NodeDefaults},
 };
 use gpui_kit::{
-    base::ElementExt as _, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context,
-    ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    base::ElementExt as _, prelude::FluentBuilder as _,
 };
 
 use crate::{
-    api::{self, live, Live, Membership, Session},
+    api::{self, Live, Membership, Session, live},
     kit::{self, ButtonKind, ButtonState, Gap, Symbol},
     model::{
         errors,
@@ -30,11 +30,11 @@ use crate::{
 };
 
 use super::{
+    Navigate,
     change_dialog::{self, Change, ChangeDialog, FieldSpec, Form},
     map::{self, At, MapView},
     node::NodeScreen,
     secret_dialog::{self, SecretDialog},
-    Navigate,
 };
 
 /// The names of the machines read, for a record that has only their IDs.

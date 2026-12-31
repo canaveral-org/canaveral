@@ -10,7 +10,7 @@ use std::{
 };
 
 use rustix::{
-    fs::{flock, open, renameat_with, FlockOperation, Mode, OFlags, RenameFlags, CWD},
+    fs::{CWD, FlockOperation, Mode, OFlags, RenameFlags, flock, open, renameat_with},
     process::getuid,
 };
 
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn only_owned_regular_files_that_others_cannot_write_are_read() {
-        use std::os::unix::fs::{symlink, PermissionsExt as _};
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
         let folder = tempfile::tempdir().unwrap();
         fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let store = Store(folder.path().join("themes.json"));

@@ -343,16 +343,20 @@ fn wait_for_network_before_adoption(clean_up: bool) {
         for _ in 0..4 {
             pass(&mut cluster, 2, "waiting for network cleanup");
         }
-        assert!(cluster
-            .moves()
-            .standins
-            .values()
-            .any(|copy| copy.reason == MoveReason::Drain && !copy.retiring));
+        assert!(
+            cluster
+                .moves()
+                .standins
+                .values()
+                .any(|copy| copy.reason == MoveReason::Drain && !copy.retiring)
+        );
         assert_eq!(cluster.reserved(SECOND), 0);
-        assert!(cluster
-            .serving(service)
-            .iter()
-            .all(|&(_, host)| host == HOST));
+        assert!(
+            cluster
+                .serving(service)
+                .iter()
+                .all(|&(_, host)| host == HOST)
+        );
     }
 }
 
@@ -1136,9 +1140,11 @@ fn restoring_a_trial_home_waits_for_its_network_cleanup() {
         );
         let state = container::rollout::rollout(&cluster.tx, service).unwrap();
         assert!(state.in_place_failed);
-        assert!(state
-            .home_trial
-            .is_some_and(|trial| trial.phase == HomeTrialPhase::Restoring));
+        assert!(
+            state
+                .home_trial
+                .is_some_and(|trial| trial.phase == HomeTrialPhase::Restoring)
+        );
         assert!(cluster.view(service, 0).reservation.is_none());
     }
     cluster.pending_cleanup_hosts.clear();
@@ -2106,11 +2112,13 @@ fn reducing_or_deleting_a_service_frees_waiting_drain_covers() {
         cluster.settle(u16::from(!delete));
         let expected = usize::from(!delete);
         assert_eq!(cluster.reserved(spare), expected);
-        assert!(cluster
-            .moves()
-            .standins
-            .values()
-            .all(|copy| copy.home < expected as u16));
+        assert!(
+            cluster
+                .moves()
+                .standins
+                .values()
+                .all(|copy| copy.home < expected as u16)
+        );
     }
 }
 
@@ -2269,10 +2277,12 @@ fn a_slow_start_keeps_the_room_it_needs_to_complete_a_change() {
         pass(&mut cluster, 1, "start takes 48 committed seconds");
     }
     assert_eq!(cluster.reserved(draining), 0);
-    assert!(cluster
-        .serving(service)
-        .into_iter()
-        .any(|(slot, _)| { cluster.view(service, slot).resource.generation == new }));
+    assert!(
+        cluster
+            .serving(service)
+            .into_iter()
+            .any(|(slot, _)| { cluster.view(service, slot).resource.generation == new })
+    );
     let spare = HOSTS.into_iter().find(|host| *host != draining).unwrap();
     cluster.resize(spare, 64);
     cluster.settle(2);
@@ -2359,10 +2369,12 @@ fn a_broken_home_gives_room_to_the_drain_that_covers_the_other_home() {
             pass(&mut cluster, 2, "drain beside a broken home");
         }
         assert_eq!(cluster.reserved(draining), 0, "crash: {crash}");
-        assert!(cluster
-            .serving(service)
-            .iter()
-            .any(|(slot, _)| { cluster.view(service, *slot).resource.generation == good }));
+        assert!(
+            cluster
+                .serving(service)
+                .iter()
+                .any(|(slot, _)| { cluster.view(service, *slot).resource.generation == good })
+        );
     }
 }
 
@@ -2516,10 +2528,12 @@ fn editing_while_the_extra_copy_is_briefly_up_keeps_the_old_permits() {
         "the transient report proves nothing"
     );
     cluster.hosts();
-    assert!(!cluster
-        .serving(cluster.service())
-        .iter()
-        .any(|(slot, _)| *slot == extra));
+    assert!(
+        !cluster
+            .serving(cluster.service())
+            .iter()
+            .any(|(slot, _)| *slot == extra)
+    );
     cluster.settle(2);
     assert_eq!(copies(&cluster, 2), before);
 }
@@ -3665,10 +3679,12 @@ fn surviving_copies_keep_their_permits_during_host_loss_with_a_broken_change() {
     for pass in 0..50 {
         // Outlast the lost copy's readiness before removing its host.
         if pass == 40 {
-            assert!(cluster
-                .serving(service)
-                .iter()
-                .all(|&(_, host)| host != lost));
+            assert!(
+                cluster
+                    .serving(service)
+                    .iter()
+                    .all(|&(_, host)| host != lost)
+            );
             cluster.remove(lost);
         }
         cluster.tick(4);
@@ -3836,10 +3852,12 @@ fn scaling_down_the_last_copy_using_earlier_settings_releases_its_secret() {
         "the scale-down relinquishes the earlier settings at commit"
     );
     cluster.settle(1);
-    assert!(container::rollout::rollout(&cluster.tx, service)
-        .unwrap()
-        .settings
-        .is_empty());
+    assert!(
+        container::rollout::rollout(&cluster.tx, service)
+            .unwrap()
+            .settings
+            .is_empty()
+    );
     assert_eq!(
         cluster.command(
             cluster.owner,

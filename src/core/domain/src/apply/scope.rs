@@ -1000,11 +1000,11 @@ mod tests {
     /// The acceptance tests for the converted protected-execution slice,
     /// against the memory backend. canaveral-store repeats them on SQLite.
     mod protected_execution {
-        use crate::apply::cluster_tests::{fixture, AT, HOST};
+        use crate::apply::cluster_tests::{AT, HOST, fixture};
         use crate::cluster_records::protected::records::testing::{admission_key, contact_key};
         use crate::store::MemoryTransaction;
-        use crate::testing::compute::{vm_object, VmExecutionPlan};
-        use crate::testing::{fail_stage_after, ProtectedSequence};
+        use crate::testing::compute::{VmExecutionPlan, vm_object};
+        use crate::testing::{ProtectedSequence, fail_stage_after};
         use crate::{
             Applied, Command, ErrorCode, LeasePosition, NodeActor, Outcome, ProjectScope, Reader,
             Record,
@@ -1102,10 +1102,12 @@ mod tests {
                 );
             }
             let admitted = tx.clone();
-            assert!(admitted
-                .get(&admission_key(sequence.execution_generation()))
-                .unwrap()
-                .is_some());
+            assert!(
+                admitted
+                    .get(&admission_key(sequence.execution_generation()))
+                    .unwrap()
+                    .is_some()
+            );
             // A renewal stages the ledger, then the host contact.
             {
                 let _fault = fail_stage_after(operation(2), 1);

@@ -4,15 +4,17 @@
 set -euo pipefail
 export LANG=C LC_ALL=C
 umask 077
-fail() { echo "replica guest refused: $*" >&2; exit 1; }
-[[ ( $# == 4 || ( $# == 5 && $5 == service ) ) && $4 == disposable-lab-volume-guests &&
-   $2 =~ ^[a-f0-9]{16}$ ]] || fail arguments
+fail() {
+  echo "replica guest refused: $*" >&2; exit 1
+}
+[[ ($# == 4 || ($# == 5 && $5 == service)) && $4 == disposable-lab-volume-guests &&
+  $2 =~ ^[a-f0-9]{16}$ ]] || fail arguments
 mode=${5:-partition}
 bytes=134217728
 if [[ $mode == service ]]; then
   bytes=3221225472
   case $1 in
-    preflight|prepare|up|status|seed|primary|secondary|cut-secondary|heal|down|cold|pre-clean|cleanup) ;;
+    preflight | prepare | up | status | seed | primary | secondary | cut-secondary | heal | down | cold | pre-clean | cleanup) ;;
     *) fail 'raw writes forbidden on service backing' ;;
   esac
 fi
@@ -40,9 +42,9 @@ boot=$(cat /proc/sys/kernel/random/boot_id)
 report() { printf '%s %s %s %s %s %s\n' "$run" "$slot" "$verb" "$boot" "$(cut -d' ' -f1 /proc/uptime)" "$1"; }
 owned() {
   [[ -d $dir && ! -L $dir && $(realpath -e "$dir") == "$dir" &&
-     $(stat -c %u:%g:%a "$dir") == 0:0:700 &&
-     -f $dir/id && ! -L $dir/id && $(cat "$dir/id") == "$run" &&
-     -f $dir/mode && ! -L $dir/mode && $(cat "$dir/mode") == "$mode" ]] || fail ownership
+    $(stat -c %u:%g:%a "$dir") == 0:0:700 &&
+    -f $dir/id && ! -L $dir/id && $(cat "$dir/id") == "$run" &&
+    -f $dir/mode && ! -L $dir/mode && $(cat "$dir/mode") == "$mode" ]] || fail ownership
   cd "$dir"
 }
 fresh() {
@@ -59,7 +61,7 @@ backing() {
   local node
   node=$(cat loop)
   [[ $node =~ ^/dev/loop[0-9]+$ && -b $node && $(stat -c %u:%g:%a:%h:%s disk) == 0:0:600:1:"$bytes" &&
-     $(losetup -ln -O BACK-FILE "$node") == "$dir/disk" ]] || fail 'backing changed'
+    $(losetup -ln -O BACK-FILE "$node") == "$dir/disk" ]] || fail 'backing changed'
   printf '%s\n' "$node"
 }
 adm() { timeout --kill-after=3 30 drbdadm -c "$dir/resource.res" "$@" "$name"; }
@@ -69,9 +71,9 @@ current() {
   if [[ $slot != c ]]; then
     [[ -L backing && $(readlink backing) == "$(backing)" ]] || fail 'backing link'
   fi
-  status > /dev/null
+  status >/dev/null
   [[ -b $device && ! -L $device && $(cat /sys/block/drbd71/dev) == "147:71" &&
-     $(stat -c %t:%T "$device") == 93:47 ]] || fail minor
+    $(stat -c %t:%T "$device") == 93:47 ]] || fail minor
 }
 pattern() {
   local char=$1
@@ -87,7 +89,10 @@ init() {
   echo "$run" >id
   echo "$mode" >mode
   if [[ $slot != c ]]; then
-    (set -C; : >disk)
+    (
+      set -C
+      : >disk
+    )
     fallocate -l "$bytes" disk
     losetup --find --show --nooverlap --direct-io=on "$dir/disk" >loop
     ln -s "$(backing)" backing
@@ -131,7 +136,7 @@ CONFIG
     adm create-md >format.log
   fi
   if [[ $slot == a && $mode == partition ]]; then
-    cc -std=c11 -O2 -Wall -Wextra -Werror -x c -o writer - << 'WRITER'
+    cc -std=c11 -O2 -Wall -Wextra -Werror -x c -o writer - <<'WRITER'
 /* VOLUME_WRITER */
 WRITER
   fi
@@ -170,7 +175,7 @@ HOLD
   systemd-run --quiet --collect --unit="$unit" -p RuntimeMaxSec=900 -p UMask=0077 \
     --working-directory="$dir" /bin/bash "$dir/holder.sh"
   local i
-  for ((i=0;i<100;i++)); do
+  for ((i = 0; i < 100; i++)); do
     if [[ -f control ]]; then break; fi
     sleep 0.1
   done
@@ -191,7 +196,7 @@ reject() {
   guard_role Primary false
   held
   mkdir "try$n"
-  for ((i=0;i<120;i++)); do
+  for ((i = 0; i < 120; i++)); do
     if [[ -f done$n ]]; then break; fi
     sleep 0.1
   done
@@ -224,7 +229,7 @@ retire() {
 # checks inside the guest lock immediately before releasing each disk.
 service_idle() {
   [[ $mode == service && ! -e /srv/cvl-pilot && ! -L /srv/cvl-pilot &&
-     -z $(ls -A /sys/class/nvme) ]] || fail 'consumer still present'
+    -z $(ls -A /sys/class/nvme) ]] || fail 'consumer still present'
   local part pending
   for part in hosts subsystems ports; do
     [[ ! -d /sys/kernel/config/nvmet/$part || -z $(ls -A "/sys/kernel/config/nvmet/$part") ]] || fail exported
@@ -269,7 +274,7 @@ cleanup() {
     [[ -z $(losetup -j "$dir/disk") ]] || fail 'still attached'
   fi
   rm -f -- resource.res up.log format.log writer pid holder.sh control first.bin stale.bin \
-     done1 done2 exit1 exit2 error1 error2 backing loop disk
+    done1 done2 exit1 exit2 error1 error2 backing loop disk
   local marker
   for marker in try1 try2 initialized release; do
     if [[ -d $marker ]]; then rmdir "$marker"; fi
@@ -282,7 +287,10 @@ cleanup() {
   fresh
 }
 case "$verb" in
-  preflight) fresh; report ready ;;
+  preflight)
+    fresh
+    report ready
+    ;;
   prepare) init ;;
   up)
     owned
@@ -301,8 +309,13 @@ case "$verb" in
       $1=="allow-two-primaries" && $2=="no;" {s++}
       END {exit !(q==1 && e==1 && a==1 && c==2 && s==2)}
     ' || fail policy
-    report up ;;
-  status) owned; current; report "$(status)" ;;
+    report up
+    ;;
+  status)
+    owned
+    current
+    report "$(status)"
+    ;;
   seed)
     owned
     [[ $slot == a && ! -e initialized ]]
@@ -311,7 +324,8 @@ case "$verb" in
       (.connections|length)==2 and all(.connections[]; ."connection-state"=="Connected" and ."peer-role"=="Secondary")' >/dev/null
     mkdir initialized
     timeout 20 drbdadm -c "$dir/resource.res" new-current-uuid --clear-bitmap "$name/0"
-    report seeded ;;
+    report seeded
+    ;;
   primary)
     owned
     [[ $slot != c ]]
@@ -319,16 +333,20 @@ case "$verb" in
     status | jq -e '.devices[0]."disk-state"=="UpToDate"' >/dev/null
     adm primary
     guard_role Primary true
-    report primary ;;
+    report primary
+    ;;
   cut-secondary)
-    owned; [[ $mode == service && $slot != c ]]
+    owned
+    [[ $mode == service && $slot != c ]]
     guard_role Secondary true
     status | jq -e '(.devices[0].open|not) and (.devices[0]."disk-state" == "UpToDate")' >/dev/null
     mkdir partition
     ip link set dev cvlvol0 down
-    report isolated ;;
+    report isolated
+    ;;
   cold)
-    owned; [[ $mode == service && $slot != c && -f capacity ]]
+    owned
+    [[ $mode == service && $slot != c && -f capacity ]]
     no_children
     length=$(cat capacity)
     [[ $length =~ ^[0-9]+$ && $length -gt 3000000000 && $length -lt $bytes ]]
@@ -342,58 +360,92 @@ case "$verb" in
       /^Block size:/ { size=$3 }
       END { exit !(n && size && n * size == length_bytes) }'
     e2fsck -fn "$raw" >/dev/null
-    report "$(head -c "$length" "$raw" | sha256sum | cut -d' ' -f1)" ;;
+    report "$(head -c "$length" "$raw" | sha256sum | cut -d' ' -f1)"
+    ;;
   hold)
-    owned; guard_role Primary true; holder; report "$(digest "$device")" ;;
+    owned
+    guard_role Primary true
+    holder
+    report "$(digest "$device")"
+    ;;
   raw)
     owned
-    report "$(digest "$(backing)")" ;;
+    report "$(digest "$(backing)")"
+    ;;
   read)
-    owned; guard_role Primary true; report "$(digest "$device")" ;;
+    owned
+    guard_role Primary true
+    report "$(digest "$device")"
+    ;;
   replace)
-    owned; [[ $slot == b ]]
+    owned
+    [[ $slot == b ]]
     guard_role Primary true
     pattern second | dd of="$device" bs=4096 count=1 iflag=fullblock oflag=direct conv=fsync,notrunc status=none
-    guard_role Primary true; report "$(digest "$device")" ;;
+    guard_role Primary true
+    report "$(digest "$device")"
+    ;;
   isolate)
-    owned; [[ $slot == a ]]
+    owned
+    [[ $slot == a ]]
     guard_role Primary true
     held
     mkdir partition
     ip link set dev cvlvol0 down
-    report isolated ;;
-  reject-1|reject-2)
-    owned; reject "${verb#reject-}" ;;
+    report isolated
+    ;;
+  reject-1 | reject-2)
+    owned
+    reject "${verb#reject-}"
+    ;;
   release)
-    owned; held; mkdir release
-    for i in {1..100}; do if ! systemctl is-active --quiet "$unit"; then break; fi; sleep 0.1; done
+    owned
+    held
+    mkdir release
+    for i in {1..100}; do
+      if ! systemctl is-active --quiet "$unit"; then break; fi
+      sleep 0.1
+    done
     if systemctl is-active --quiet "$unit"; then fail 'holder busy'; fi
-    report released ;;
+    report released
+    ;;
   secondary)
-    owned; current; adm secondary; status | jq -e '.role=="Secondary" and (.devices[0].open|not)' >/dev/null
-    report secondary ;;
+    owned
+    current
+    adm secondary
+    status | jq -e '.role=="Secondary" and (.devices[0].open|not)' >/dev/null
+    report secondary
+    ;;
   heal)
-    owned; [[ $slot != c && -d partition ]]
+    owned
+    [[ $slot != c && -d partition ]]
     if systemctl is-active --quiet "$unit"; then fail 'holder busy'; fi
     if [[ -e /sys/block/drbd71 ]]; then
       status | jq -e '.role=="Secondary" and (.devices[0].open|not)' >/dev/null
     fi
     ip link set dev cvlvol0 up
     rmdir partition
-    report healed ;;
+    report healed
+    ;;
   down)
-    owned; current
+    owned
+    current
     status | jq -e '.role=="Secondary" and (.devices[0].open|not)' >/dev/null
     if [[ $mode == service && $slot != c ]]; then
       status | jq -e '.devices[0]."disk-state"=="UpToDate"' >/dev/null
-      echo "$(( $(cat /sys/class/block/drbd71/size) * 512 ))" >capacity
+      echo "$(($(cat /sys/class/block/drbd71/size) * 512))" >capacity
     fi
     adm down
     no_children
-    report down ;;
+    report down
+    ;;
   pre-clean)
     service_idle
-    report idle ;;
-  cleanup) cleanup; report clean ;;
+    report idle
+    ;;
+  cleanup)
+    cleanup
+    report clean
+    ;;
   *) fail 'unknown operation' ;;
 esac

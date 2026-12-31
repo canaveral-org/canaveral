@@ -1,6 +1,6 @@
 //! Dedicated child process group with a WNOWAIT-pinned leader and kernel socket ownership.
 use crate::socket_owner;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};

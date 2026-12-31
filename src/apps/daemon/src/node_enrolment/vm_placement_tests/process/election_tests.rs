@@ -214,8 +214,8 @@ fn separate_supervisor_renews_from_the_elected_leader_after_a_one_way_raft_cut()
 #[cfg(all(target_os = "macos", feature = "native-host-fixture"))]
 #[test]
 #[ignore = "requires an operator-approved Apple silicon Mac, a pre-signed helper and pinned guest media"]
-fn separate_supervisor_echoes_past_the_first_lease_after_an_elected_leader_renews_then_confirms_apple_framework_stop(
-) {
+fn separate_supervisor_echoes_past_the_first_lease_after_an_elected_leader_renews_then_confirms_apple_framework_stop()
+ {
     exercise::<Elected<super::apple::Apple>>(
         "election::separate_supervisor_echoes_past_the_first_lease_after_an_elected_leader_renews_then_confirms_apple_framework_stop",
         true,

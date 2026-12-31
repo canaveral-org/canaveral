@@ -224,11 +224,13 @@ impl Updater {
         };
         let track = setup.as_ref().map(|setup| setup.installed.track());
         let daily = setup.is_some().then(|| {
-            cx.spawn(async move |this, cx| loop {
-                if this.update(cx, |this, cx| this.check(cx)).is_err() {
-                    return;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    if this.update(cx, |this, cx| this.check(cx)).is_err() {
+                        return;
+                    }
+                    cx.background_executor().timer(DAY).await;
                 }
-                cx.background_executor().timer(DAY).await;
             })
         });
         Self {

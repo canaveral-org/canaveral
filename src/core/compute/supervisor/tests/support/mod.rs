@@ -2,7 +2,7 @@ use canaveral_supervisor::*;
 use canaveral_vm::{testing::MemoryDriver, *};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use uuid::Uuid;
 

@@ -1,7 +1,7 @@
 //! Words and times for the service's Logs view.
 
 use canaveral_sdk::types::ServiceReplicaLogsState;
-use jiff::{tz::TimeZone, Timestamp};
+use jiff::{Timestamp, tz::TimeZone};
 
 use super::logs::Gap;
 

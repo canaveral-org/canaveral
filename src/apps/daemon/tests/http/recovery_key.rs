@@ -1,7 +1,7 @@
 //! The installation recovery key routes (D124).
 
 use super::*;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signer, SigningKey};
 
 const PATH: &str = "/installation/recovery-key";

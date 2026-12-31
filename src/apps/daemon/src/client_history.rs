@@ -2,7 +2,7 @@
 //! Sending audit batches never runs in the stream's data path.
 use crate::{api::State, now, private_file};
 use canaveral_domain::{
-    Actor, Applied, ClientHistoryRow, CommandV2, Mutation, Store, CLIENT_HISTORY_BATCH,
+    Actor, Applied, CLIENT_HISTORY_BATCH, ClientHistoryRow, CommandV2, Mutation, Store,
 };
 use std::{
     collections::BTreeMap,
@@ -464,7 +464,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn journal_proposals_wait_a_second_after_success_and_failure() {
-        use tokio::time::{sleep, Instant};
+        use tokio::time::{Instant, sleep};
 
         let started = Instant::now();
         let mut next_batch = started;
@@ -603,7 +603,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_restarted_journal_drains_an_old_conflicting_attempt_and_other_receipts() {
-        use canaveral_domain::{testing::advance_memory_fixture_clock, MemoryStore};
+        use canaveral_domain::{MemoryStore, testing::advance_memory_fixture_clock};
         let store = MemoryStore::default();
         advance_memory_fixture_clock(&store, 179);
         let send = |rows| {

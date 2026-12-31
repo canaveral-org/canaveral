@@ -21,10 +21,10 @@ pub use service::{ServiceVolumeAction, ServiceVolumeDriver, ServiceVolumeSlot, S
 pub use service::{ServiceVolumeAdmission, ServiceVolumeRuns, ServiceVolumeScan, ServiceVolumeSet};
 
 use canaveral_domain::{
-    volume_object, Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, LocalVolumeCursor,
-    Mutation, NodeActor, Object, Operation, Outcome, Query, QueryKind, Store, StoreError, Version,
-    View, Volume, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
-    VolumeOperation, VolumeRefusal, VolumeReport, VolumeState,
+    Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, LocalVolumeCursor, Mutation,
+    NodeActor, Object, Operation, Outcome, Query, QueryKind, Store, StoreError, Version, View,
+    Volume, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeOperation,
+    VolumeRefusal, VolumeReport, VolumeState, volume_object,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

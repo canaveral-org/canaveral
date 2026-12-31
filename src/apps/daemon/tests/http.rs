@@ -3,19 +3,19 @@ mod common;
 
 use canaveral_domain::*;
 use canaveral_store::{
+    OpenOptions, SqliteStore, StoreHealth, StoreMarker,
     replication::{
         ConsensusGate, FaultAction, MemoryNetwork, Peer, PeerIdentity, ReplicationOptions,
         TokioClock,
     },
-    OpenOptions, SqliteStore, StoreHealth, StoreMarker,
 };
 use canaverald::{
-    initialise, serve_ports, ApiPorts, BoundListener, CapabilityPorts, ControlSetReport,
-    Diagnostics, Limits, ListenConfig,
+    ApiPorts, BoundListener, CapabilityPorts, ControlSetReport, Diagnostics, Limits, ListenConfig,
+    initialise, serve_ports,
 };
 use futures_util::StreamExt;
-use reqwest::{header::HeaderMap, Client, Method};
-use serde_json::{json, Value};
+use reqwest::{Client, Method, header::HeaderMap};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
@@ -24,9 +24,8 @@ use std::{
 };
 use tokio::{net::TcpStream, sync::oneshot, task::JoinHandle};
 use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-    MaybeTlsStream, WebSocketStream,
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
 };
 use uuid::Uuid;
 
@@ -786,9 +785,11 @@ async fn forwarded_write_replays_after_lost_raft_reply() {
         .unwrap();
     leader
         .transition(
-            vec![[leader_identity.node_id, identity.node_id]
-                .into_iter()
-                .collect()],
+            vec![
+                [leader_identity.node_id, identity.node_id]
+                    .into_iter()
+                    .collect(),
+            ],
             added,
         )
         .await
@@ -899,7 +900,7 @@ async fn forwarded_write_replays_after_lost_raft_reply() {
 
 #[tokio::test]
 async fn production_relay_gate_refuses_ephemeral_submission() {
-    use canaverald::control_features::{require_ephemeral_clock, ControlFeatureRefusal};
+    use canaverald::control_features::{ControlFeatureRefusal, require_ephemeral_clock};
     use canaverald::control_membership::ControlRelayGate;
 
     let (path, _, store) = replicated_leader(Arc::new(ControlRelayGate)).await;
@@ -927,7 +928,7 @@ async fn production_relay_gate_refuses_ephemeral_submission() {
 
 #[tokio::test]
 async fn ephemeral_permit_requires_the_same_membership_at_submission() {
-    use canaverald::control_features::{require_ephemeral_clock, ControlFeatureRefusal};
+    use canaverald::control_features::{ControlFeatureRefusal, require_ephemeral_clock};
 
     struct ClockBoundSignIn;
     impl ConsensusGate for ClockBoundSignIn {
@@ -3943,10 +3944,12 @@ async fn origin_checks() {
         )
         .await;
     logged_out.assert_status(204);
-    assert!(logged_out.headers["set-cookie"]
-        .to_str()
-        .unwrap()
-        .contains("Max-Age=0"));
+    assert!(
+        logged_out.headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
     server.stop().await;
 }
 
@@ -3954,11 +3957,13 @@ async fn origin_checks() {
 async fn setup_credential_once() {
     let f = Fixture::build().await;
     let work = tempfile::tempdir().unwrap();
-    assert!(initialise(&*f.s, work.path(), "Again", "Again", false)
-        .await
-        .unwrap()
-        .setup_credential
-        .is_none());
+    assert!(
+        initialise(&*f.s, work.path(), "Again", "Again", false)
+            .await
+            .unwrap()
+            .setup_credential
+            .is_none()
+    );
     let server = f.serve().await;
     let path = "/auth/setup";
     let operation = Uuid::new_v4();
@@ -4189,15 +4194,17 @@ async fn non_loopback_requires_tls() {
     let Err(error) = result else {
         panic!("non-loopback plaintext listener was allowed")
     };
-    assert!(error
-        .to_string()
-        .contains("non-loopback listener requires TLS"));
+    assert!(
+        error
+            .to_string()
+            .contains("non-loopback listener requires TLS")
+    );
 }
 
 #[tokio::test]
 async fn api_does_not_serve_dashboard_assets() {
     use axum::{
-        body::{to_bytes, Body},
+        body::{Body, to_bytes},
         http::Request,
     };
     use hyper::service::Service;
@@ -4680,11 +4687,13 @@ async fn cli_edits_and_reads_resources() {
         call(&server, owner, &member_args, &["show", member]).await["role"],
         "member"
     );
-    assert!(call(&server, owner, &member_args, &["list"]).await["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["id"] == member));
+    assert!(
+        call(&server, owner, &member_args, &["list"]).await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == member)
+    );
     assert!(
         call(&server, owner, &member_args, &["audit"]).await["items"]
             .as_array()
@@ -4861,10 +4870,12 @@ async fn tls_sets_secure_cookie() {
         );
     let login = server.checked(request, Method::PUT, &path).await;
     login.assert_status(201);
-    assert!(login.headers["set-cookie"]
-        .to_str()
-        .unwrap()
-        .ends_with("; Secure"));
+    assert!(
+        login.headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .ends_with("; Secure")
+    );
     server.stop().await;
 }
 
@@ -5674,9 +5685,11 @@ async fn edit_node_budget_refusal_matches_contract() {
         before.json()["cluster"]["reservationLimit"],
         MAX_NODE_RESERVATIONS
     );
-    assert!(before.json()["cluster"]
-        .get("failoverReservationSlots")
-        .is_none());
+    assert!(
+        before.json()["cluster"]
+            .get("failoverReservationSlots")
+            .is_none()
+    );
     let version = before.json()["version"].as_u64().unwrap();
     let zero = Resources::default();
     let cases = [
@@ -5721,8 +5734,8 @@ async fn edit_node_budget_refusal_matches_contract() {
             ErrorCode::InvalidFailoverReserve,
         ),
     ];
-    let problem = &contract()["components"]["responses"]["Problem422"]["content"]
-        ["application/problem+json"]["schema"];
+    let problem = &contract()["components"]["responses"]["Problem422"]["content"]["application/problem+json"]
+        ["schema"];
     for (permanent, failover_reserve, reason) in cases {
         let budgets = NodeBudgets {
             permanent,
@@ -6208,9 +6221,10 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     };
     let own = read(path.clone(), f.auth("project_key").clone()).await;
     assert_eq!(own.len(), 5);
-    assert!(own
-        .iter()
-        .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
+    assert!(
+        own.iter()
+            .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none())
+    );
     assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
     // What stops a machine from going down is for operators only.
     let maintenance = |auth: Auth| {
@@ -6232,9 +6246,11 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     assert_eq!(node["nodeId"], f.node.to_string());
     let leaving = node["leaving"].as_array().unwrap();
     assert_eq!(leaving.len(), 5);
-    assert!(leaving
-        .iter()
-        .all(|item| item["how"] == "ends" && item["work"].get("id").is_none()));
+    assert!(
+        leaving
+            .iter()
+            .all(|item| item["how"] == "ends" && item["work"].get("id").is_none())
+    );
     maintenance(f.auth("project_key").clone())
         .await
         .assert_status(404);
@@ -6975,12 +6991,16 @@ async fn permanent_partial_writes_require_versions_and_redact_write_only_receipt
         "web"
     );
     let conditions = current["conditions"].as_array().unwrap();
-    assert!(!conditions
-        .iter()
-        .any(|condition| condition["type"] == "reference_unresolved"));
-    assert!(!conditions
-        .iter()
-        .any(|condition| condition["type"] == "placement_blocked"));
+    assert!(
+        !conditions
+            .iter()
+            .any(|condition| condition["type"] == "reference_unresolved")
+    );
+    assert!(
+        !conditions
+            .iter()
+            .any(|condition| condition["type"] == "placement_blocked")
+    );
     assert_eq!(
         current["replicaSteps"],
         json!([
@@ -7007,9 +7027,11 @@ async fn permanent_partial_writes_require_versions_and_redact_write_only_receipt
     })), Some(1)).await;
     win.assert_status(200);
     let intent = win.json();
-    assert!(intent["spec"]["workload"]["config"]["boot"]
-        .get("image")
-        .is_none());
+    assert!(
+        intent["spec"]["workload"]["config"]["boot"]
+            .get("image")
+            .is_none()
+    );
     assert_eq!(
         intent["spec"]["workload"]["config"]["resources"]["cpuMillicores"],
         100
@@ -7219,9 +7241,11 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
             assert_eq!(shown["replicaSteps"], json!(expected), "{actor}");
             let conditions = shown["conditions"].as_array().unwrap();
             assert_eq!(conditions.contains(&blocked_condition), step == &blocked);
-            assert!(!conditions
-                .iter()
-                .any(|condition| condition["reason"] == "resolver_pending"));
+            assert!(
+                !conditions
+                    .iter()
+                    .any(|condition| condition["reason"] == "resolver_pending")
+            );
         }
     }
     // Pages carry the stored record, without the derived steps.
@@ -7236,11 +7260,13 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
         .await
         .json();
     assert!(page["items"][0].get("replicaSteps").is_none());
-    assert!(!page["items"][0]["conditions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|condition| condition["type"] == "placement_blocked"));
+    assert!(
+        !page["items"][0]["conditions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|condition| condition["type"] == "placement_blocked")
+    );
     server
         .send(
             Method::GET,
@@ -9145,11 +9171,13 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     let generation = submitted["generation"].as_u64().unwrap().to_string();
     assert_eq!(run(&owner, env(&["show", &request])).await["id"], request);
     let listed = run(&owner, env(&["list"])).await;
-    assert!(listed["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["id"] == request));
+    assert!(
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == request)
+    );
     assert!(run(&owner, env(&["explain", &request])).await.is_object());
     assert!(run(&operator, words(&["queue"])).await["waiting"].is_u64());
     let mut own = words(&["work", "--organisation", &org, "--project", &project]);

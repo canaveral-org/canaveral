@@ -23,12 +23,12 @@
 //! SIGKILL. A graceful exit fails this case. It writes no clearance or stop
 //! marker and decides nothing. A pre-existing marker fails either case.
 
-use super::{compose, run, Composition, Launch, ResolvedServe, Settings, Signals};
+use super::{Composition, Launch, ResolvedServe, Settings, Signals, compose, run};
 use crate::{
     local_cli::Output,
     node_enrolment::{
-        daemon_user_guard, lab_guest, planned_trial_controller, C1_HOST, C1_VALUE, CLEARED_FILE,
-        RELAY_PORT, STOPPED_FILE, STOP_TAIL, TRIGGER_WAIT,
+        C1_HOST, C1_VALUE, CLEARED_FILE, RELAY_PORT, STOP_TAIL, STOPPED_FILE, TRIGGER_WAIT,
+        daemon_user_guard, lab_guest, planned_trial_controller,
     },
     private_file,
 };

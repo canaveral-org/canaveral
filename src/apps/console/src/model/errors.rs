@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use canaveral_sdk::{
-    stored::StoreError, CertificateProblem, ConfigError, Error, ErrorCode, LinkError,
+    CertificateProblem, ConfigError, Error, ErrorCode, LinkError, stored::StoreError,
 };
 
 /// The server may have received this change, but its answer was lost.
@@ -1076,18 +1076,16 @@ pub fn describe(error: &Error) -> Wording {
             "The answer was larger than the Console accepts.",
             ASK_OPERATOR,
         ),
-        Error::IntegrityMismatch => w(
-            "An image from the machine arrived damaged.",
-            TRY_AGAIN,
-        ),
-        Error::Closed { .. } => w(
-            "The installation closed the connection.",
-            TRY_AGAIN,
-        ),
+        Error::IntegrityMismatch => w("An image from the machine arrived damaged.", TRY_AGAIN),
+        Error::Closed { .. } => w("The installation closed the connection.", TRY_AGAIN),
         // The SDK refused to send it, so the Console asked for something wrong.
         Error::InvalidRequest {
-            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
-        } => w("This control node does not support client devices yet.", "Finish updating the control nodes, then connect again."),
+            reason:
+                "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+        } => w(
+            "This control node does not support client devices yet.",
+            "Finish updating the control nodes, then connect again.",
+        ),
         Error::InvalidRequest { .. } => w(
             "The Console could not send this request.",
             "This is a fault in the Console. Report it with what you were doing.",
@@ -1146,10 +1144,7 @@ pub fn link(error: LinkError) -> Wording {
             "The link has an address that cannot be used.",
             "Ask for a link with an https address that other computers can reach.",
         ),
-        LinkError::InvalidValidity => w(
-            "The link would work too long.",
-            "Choose at most 30 days.",
-        ),
+        LinkError::InvalidValidity => w("The link would work too long.", "Choose at most 30 days."),
         LinkError::Certificate(problem) => certificate(problem),
         LinkError::NotCanaveral => w(
             "Something answers at this address, but it is not a Canaveral cluster.",
@@ -2026,11 +2021,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
-        ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
-        ClientDeviceLimit => w("This account has reached its client device limit.", "Remove a device first."),
-        ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
-        ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
-        ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),
+        ClientDeviceRequired => w(
+            "This connection requires a client device.",
+            "Update the Console and try again.",
+        ),
+        ClientDeviceLimit => w(
+            "This account has reached its client device limit.",
+            "Remove a device first.",
+        ),
+        ClientDeviceSignIn => w(
+            "This device needs a fresh sign-in.",
+            "Sign in again before connecting.",
+        ),
+        ClientDeviceRevoked => w(
+            "This device can no longer connect.",
+            "Sign in again to enrol this device.",
+        ),
+        ClientHistoryUnavailable => w(
+            "The control node cannot record this connection.",
+            "Try again or ask an operator to check the connection journal.",
+        ),
         ClientPortClosed => w(
             "This port is not open to computers outside the cluster.",
             "Ask an admin of the project to open it in the service's ports.",

@@ -11,8 +11,8 @@
 
 use super::RecoveryEntry;
 use crate::{
-    database::OpenMode, replication::ReplicationOptions, OpenError, SqliteStore, StartupOptions,
-    StoreMarker,
+    OpenError, SqliteStore, StartupOptions, StoreMarker, database::OpenMode,
+    replication::ReplicationOptions,
 };
 use canaveral_domain::INITIAL_EPOCH;
 use std::path::Path;

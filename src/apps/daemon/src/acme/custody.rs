@@ -3,11 +3,11 @@ use canaveral_domain::{
     AcmeEnvironment, Actor, Applied, Command, CommandV2, ErrorCode, HostnameAcmeAccountUpdate,
     HostnameCertificateLifetime, HostnameCertificateMaterial, HostnameClaim, HostnameOrderUpdate,
     HostnameQuery, HostnameWrappingKeyCheck, HostnameWrappingKeyIssue, HostnameWrappingKeyStatus,
-    Mutation, Outcome, Query, QueryKind, Store, View, WrappedHostnameKey, MAX_HOSTNAME_CHAIN_BYTES,
-    MAX_HOSTNAME_PRIVATE_KEY_BYTES,
+    MAX_HOSTNAME_CHAIN_BYTES, MAX_HOSTNAME_PRIVATE_KEY_BYTES, Mutation, Outcome, Query, QueryKind,
+    Store, View, WrappedHostnameKey,
 };
-use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+use canaveral_store::{SqliteStore, replication::LeaderCommandAuthority};
+use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use uuid::Uuid;
 
 /// Kept outside the control database and its snapshots.
@@ -536,7 +536,7 @@ fn certificate_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use canaveral_domain::{Collection, HostnameCertificate, Object, PermanentKind, ProjectScope};
 
     #[test]

@@ -1,18 +1,18 @@
 use super::{
+    Failure, Options,
     app::App,
     files::{Arrival, Source},
     video::Video,
-    Failure, Options,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use canaveral_sdk::{
     ApiResponse, Body, Call, CanaveralClient, CapabilityCall, CapabilityConnection,
     CapabilitySession, ClientOptions, Credentials, Error, LocalPort, LocalPortError,
     LocalPortEvent, TargetPortAddress,
 };
-use futures_util::{stream, FutureExt, StreamExt};
+use futures_util::{FutureExt, StreamExt, stream};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{collections::HashMap, fs::File, io::Read, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
@@ -86,7 +86,7 @@ impl Problem {
                 (error.status, "api_error", &error.retry_after)
             }
             Error::ResponseTooLarge { .. } if !mutation => {
-                return Self::local("result_limit_exceeded")
+                return Self::local("result_limit_exceeded");
             }
             _ if mutation => return Self::unknown(id),
             _ => return Self::transport(),

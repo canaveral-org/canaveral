@@ -3,8 +3,8 @@ use std::net::{IpAddr, SocketAddr};
 
 mod budget;
 mod projection;
-pub(in crate::apply::network) use budget::cleanup as cleanup_budget;
 pub use budget::IngressBudget;
+pub(in crate::apply::network) use budget::cleanup as cleanup_budget;
 pub(in crate::apply::network) use projection::{backends, reported_state};
 
 pub(in crate::apply::network) fn route_project(route: Object) -> Decision<ProjectScope> {
@@ -1349,9 +1349,10 @@ mod tests {
         ));
         let plan = confirm(&tx, Identity::Internal, route, node, 7, clock + 10, true)
             .unwrap_or_else(|_| panic!("fenced claim should now be releasable"));
-        assert!(plan
-            .writes
-            .contains(&(RecordKey::IngressPort(9000), Record::Pruned)));
+        assert!(
+            plan.writes
+                .contains(&(RecordKey::IngressPort(9000), Record::Pruned))
+        );
     }
 
     #[test]

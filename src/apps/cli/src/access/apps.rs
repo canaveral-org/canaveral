@@ -3,7 +3,7 @@ use crate::cli::render::{Cell, Listing};
 use canaveral_sdk::types::{
     AppFavourite, AppIcon, AppTarget, AppTargetAddress, AppTargetPort, AppTile,
 };
-use clap::{builder::PossibleValuesParser, Args, Subcommand};
+use clap::{Args, Subcommand, builder::PossibleValuesParser};
 use serde_json::Value;
 use uuid::Uuid;
 

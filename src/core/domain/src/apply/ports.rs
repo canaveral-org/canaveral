@@ -532,7 +532,7 @@ mod tests {
     use super::fake::{FakeCluster, FakeGrants, FakePermits};
     use super::*;
     use crate::apply::cluster_tests::{
-        admitted_protected_execution, fixture, fixture_node, placement_request, put_node, AT, HOST,
+        AT, HOST, admitted_protected_execution, fixture, fixture_node, placement_request, put_node,
     };
     use crate::store::MemoryTransaction;
 
@@ -702,12 +702,16 @@ mod tests {
         ]);
         let adapter = on_adapter(&mut tx, &script);
         assert_eq!(adapter, on_fake(&fake, &script));
-        assert!(adapter
-            .iter()
-            .any(|(out, _)| matches!(out, Out::Reserved(Ok(Err(_))))));
-        assert!(adapter
-            .iter()
-            .any(|(out, _)| *out == Out::Done(Ok(Err(ErrorCode::StaleIncarnation)))));
+        assert!(
+            adapter
+                .iter()
+                .any(|(out, _)| matches!(out, Out::Reserved(Ok(Err(_)))))
+        );
+        assert!(
+            adapter
+                .iter()
+                .any(|(out, _)| *out == Out::Done(Ok(Err(ErrorCode::StaleIncarnation))))
+        );
     }
 
     #[test]
@@ -882,13 +886,15 @@ mod tests {
         assert!(matches!(granted.target, Target::Public));
         assert_eq!(granted.revision, tx.change_bounds().unwrap().1);
         // The adapter refuses what `authorize` refuses.
-        assert!(seen(IdentityGrants::new(&tx).decide(
-            Identity::Anonymous,
-            Action::Internal,
-            Target::Public
-        ))
-        .unwrap()
-        .is_err());
+        assert!(
+            seen(IdentityGrants::new(&tx).decide(
+                Identity::Anonymous,
+                Action::Internal,
+                Target::Public
+            ))
+            .unwrap()
+            .is_err()
+        );
         let fake = FakeGrants {
             policy: Box::new(|actor, _, _| match actor {
                 GrantActor::Internal => Ok(()),

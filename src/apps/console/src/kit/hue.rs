@@ -2,7 +2,7 @@
 //! never the only thing that says something: there is a name, a mark with a
 //! shape of its own or a number beside it.
 
-use gpui_kit::{component::ActiveTheme as _, rgb, App, Hsla};
+use gpui_kit::{App, Hsla, component::ActiveTheme as _, rgb};
 
 use super::{look::palette, system::contrast};
 use crate::model::{map::COLOURS, palette::Rgb};

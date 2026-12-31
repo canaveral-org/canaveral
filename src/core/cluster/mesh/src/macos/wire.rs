@@ -1,8 +1,8 @@
-use super::{invalid, Routes};
+use super::{Routes, invalid};
 use crate::{PeerStats, PrivateKey, PublicKey, Tick};
 use gotatun::noise::{
-    handshake::parse_handshake_anon, index_table::IndexTable, rate_limiter::RateLimiter, Tunn,
-    TunnResult,
+    Tunn, TunnResult, handshake::parse_handshake_anon, index_table::IndexTable,
+    rate_limiter::RateLimiter,
 };
 use gotatun::packet::{Packet, WgKind};
 use gotatun::x25519;
@@ -378,9 +378,10 @@ mod tests {
             .tunnel
             .encapsulate_with_session(Packet::copy_from(&packet(3, 2)[..]))
             .unwrap();
-        assert!(b
-            .incoming(endpoint(1), forged_source.into_bytes().as_ref())
-            .is_none());
+        assert!(
+            b.incoming(endpoint(1), forged_source.into_bytes().as_ref())
+                .is_none()
+        );
 
         let delayed = network(b.outgoing(&packet(2, 1)), 1, 4);
         a.replace([], BTreeMap::new()).unwrap();
@@ -461,9 +462,10 @@ mod tests {
             .tunnel
             .encapsulate_with_session(Packet::copy_from(&sized(1, 2, MTU + 1)[..]))
             .unwrap();
-        assert!(b
-            .incoming(endpoint(1), oversized.into_bytes().as_ref())
-            .is_none());
+        assert!(
+            b.incoming(endpoint(1), oversized.into_bytes().as_ref())
+                .is_none()
+        );
     }
 
     #[test]
@@ -562,7 +564,7 @@ mod tests {
     }
 
     fn open(key: &[u8; 32], counter: u64, aad: &[u8], sealed: &[u8]) -> Vec<u8> {
-        use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+        use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
         let key = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key).unwrap());
         let mut nonce = [0; 12];
         nonce[4..].copy_from_slice(&counter.to_le_bytes());

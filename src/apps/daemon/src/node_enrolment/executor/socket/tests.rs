@@ -271,18 +271,20 @@ async fn an_oversized_or_cut_call_is_dropped_and_the_next_one_answered() {
     let (subject, dispatch) = fixture();
     let host = Host::served_to(subject, own());
     let over = FRAME_LIMIT as u32 + 1;
-    assert!(host
-        .raw(over, &vec![b' '; FRAME_LIMIT + 1])
-        .await
-        .is_empty());
+    assert!(
+        host.raw(over, &vec![b' '; FRAME_LIMIT + 1])
+            .await
+            .is_empty()
+    );
     assert!(host.raw(u32::MAX, b"{}").await.is_empty());
     assert!(host.raw(0, b"").await.is_empty());
     assert!(host.raw(100, b"{\"call\":").await.is_empty());
     let deep = "[".repeat(FRAME_LIMIT);
-    assert!(host
-        .raw(deep.len() as u32, deep.as_bytes())
-        .await
-        .is_empty());
+    assert!(
+        host.raw(deep.len() as u32, deep.as_bytes())
+            .await
+            .is_empty()
+    );
     assert_eq!(host.rows(), 0);
     host.client().start(&dispatch).await;
     assert!(host.queue.intent(&dispatch).unwrap().is_some());
@@ -507,7 +509,7 @@ async fn a_change_of_the_internet_keeps_the_virtual_machines() {
 #[tokio::test]
 #[ignore = "needs root to act as several accounts"]
 async fn only_the_daemons_account_gets_through() {
-    use rustix::fs::{chown, Gid, Uid};
+    use rustix::fs::{Gid, Uid, chown};
     use rustix::thread::{set_thread_groups, set_thread_res_gid, set_thread_res_uid};
     const DAEMON: u32 = 65_533;
     const OTHER: u32 = 65_532;

@@ -267,16 +267,18 @@ fn tunnel_replays_every_effect_after_a_lost_reply_and_rechecks_before_forgetting
             if index == cut {
                 let prior = worker;
                 worker = SECOND;
-                assert!(step(
-                    &mut tx,
-                    now,
-                    TunnelMutation::Resume {
-                        expected_revision: pending.effect_number,
-                        worker
-                    },
-                    None
-                )
-                .is_err());
+                assert!(
+                    step(
+                        &mut tx,
+                        now,
+                        TunnelMutation::Resume {
+                            expected_revision: pending.effect_number,
+                            worker
+                        },
+                        None
+                    )
+                    .is_err()
+                );
                 now += TUNNEL_DISPATCH_SECONDS;
                 step(
                     &mut tx,
@@ -289,17 +291,19 @@ fn tunnel_replays_every_effect_after_a_lost_reply_and_rechecks_before_forgetting
                 )
                 .ok()
                 .unwrap();
-                assert!(step(
-                    &mut tx,
-                    now,
-                    TunnelMutation::Complete {
-                        expected_revision: pending.effect_number,
-                        worker: prior,
-                        result: result.clone(),
-                    },
-                    None
-                )
-                .is_err());
+                assert!(
+                    step(
+                        &mut tx,
+                        now,
+                        TunnelMutation::Complete {
+                            expected_revision: pending.effect_number,
+                            worker: prior,
+                            result: result.clone(),
+                        },
+                        None
+                    )
+                    .is_err()
+                );
                 result = provider.perform(&state(&tx).unwrap(), &effect);
             }
             step(
@@ -796,7 +800,7 @@ fn a_removed_token_holder_schedules_rotation() {
 }
 
 fn attached_origins() -> (MemoryTransaction, IngressHost, ports::FakeEndpoints) {
-    use crate::network::testing::{candidate, NetworkBuilder};
+    use crate::network::testing::{NetworkBuilder, candidate};
 
     let mut tx = stored(41);
     let node = NodeActor {

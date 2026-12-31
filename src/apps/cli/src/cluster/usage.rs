@@ -1,4 +1,4 @@
-use super::{context::Place, Api, Failure};
+use super::{Api, Failure, context::Place};
 use canaveral_sdk::{GetNodeMetricsOptions, GetServiceMetricsOptions, ListNodeMetricsOptions};
 use clap::{Args, Subcommand};
 use serde_json::Value;

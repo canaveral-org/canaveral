@@ -1,9 +1,9 @@
 use super::{
-    wire::{BootInstant, Qmp},
     QMP_SOCKET,
+    wire::{BootInstant, Qmp},
 };
 use rustix::{
-    event::{poll, PollFd, PollFlags, Timespec},
+    event::{PollFd, PollFlags, Timespec, poll},
     fd::OwnedFd,
     process::{self, Pid, PidfdFlags, Signal},
 };

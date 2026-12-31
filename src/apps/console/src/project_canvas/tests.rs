@@ -4,11 +4,11 @@ use canaveral_sdk::types::{
     CanvasPlace, HostnameStatus, Id, Node, RouteResource, SecretResource, ServiceResource,
     VmResource, VolumeResource,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
     layout::arrange,
-    map::{service_draft, Answers, Line, Map, Thing},
+    map::{Answers, Line, Map, Thing, service_draft},
     outline::Outline,
     provider::ProjectBlocks,
     text,
@@ -87,10 +87,12 @@ fn database_lines_follow_the_saved_connection_and_backing_volume() {
     let map = make(&database);
     assert_eq!(map.lines, BTreeSet::from([connected, stores]));
     assert_eq!(state(&map, db), (Tone::Idle, text::DATABASE_UNKNOWN));
-    assert!(map.blocks[&data]
-        .rows
-        .iter()
-        .any(|row| matches!(row, BlockRow::Text { value, .. } if value == "orders")));
+    assert!(
+        map.blocks[&data]
+            .rows
+            .iter()
+            .any(|row| matches!(row, BlockRow::Text { value, .. } if value == "orders"))
+    );
     database.service_id = Some(id(2, 9));
     let map = make(&database);
     assert_eq!(map.lines, BTreeSet::from([stores]));
@@ -1229,10 +1231,12 @@ fn a_miniature_is_the_canvas_in_small() {
     };
     let web = named("web");
     assert!(miniature.lines.is_empty());
-    assert!(!miniature
-        .blocks
-        .iter()
-        .any(|block| matches!(block.name.as_str(), "shop.example" | "data-1")));
+    assert!(
+        !miniature
+            .blocks
+            .iter()
+            .any(|block| matches!(block.name.as_str(), "shop.example" | "data-1"))
+    );
     let place = places[&Thing::Service(id(2, 1))];
     let block = &miniature.blocks[web];
     assert_eq!((block.x, block.y), (place.x, place.y));

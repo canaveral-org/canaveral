@@ -2,9 +2,9 @@
 //! gives the same plan, in the same order and the same words.
 
 use crate::{
+    Bytes, Container, File, Kind, Live, Manager, Resource, Route, Service, Volume,
     live::{made_as, stack_id},
     model::{Setting, Settings},
-    Bytes, Container, File, Kind, Live, Manager, Resource, Route, Service, Volume,
 };
 use serde::Serialize;
 use std::{
@@ -381,8 +381,7 @@ impl Planner<'_> {
             let Some(known) = &live.secrets else {
                 if let Some((_, path)) = named.next() {
                     let line = Some(file.line(&path));
-                    let why =
-                        "names a secret, and you may not see which secrets this project has. \
+                    let why = "names a secret, and you may not see which secrets this project has. \
                                A project admin may";
                     self.block(Reason::SecretsHidden, Kind::Service, name, line, why);
                 }
@@ -812,8 +811,7 @@ impl Planner<'_> {
                 Kind::Route => stack.routes.contains_key(name) && exists(&live.routes, name),
             };
             if !known {
-                let why =
-                    "is not both in the file and in the project, so there is nothing to take \
+                let why = "is not both in the file and in the project, so there is nothing to take \
                            over. Check the name";
                 self.block(Reason::NothingToChoose, *kind, name, None, why);
             }

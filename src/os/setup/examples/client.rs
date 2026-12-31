@@ -6,8 +6,8 @@
 //!   client install DIRECTORY ADDRESS PLAN.json
 use canaveral_setup::{
     find,
-    keys::{hex, random, Medium},
-    link::{client, connect, public_of, ClientLink, PORT},
+    keys::{Medium, hex, random},
+    link::{ClientLink, PORT, client, connect, public_of},
     plan::Plan,
     serve::{Reply, Request, Stage},
 };
@@ -25,11 +25,18 @@ type Outcome<T> = Result<T, Box<dyn Error>>;
 fn open(directory: &Path, address: &str) -> Outcome<ClientLink> {
     let medium: Medium = serde_json::from_slice(&fs::read(directory.join("medium.json"))?)?;
     let operator = fs::read_to_string(directory.join("operator.key"))?;
-    let address = if address.contains(':') { address.to_owned() } else { format!("{address}:{PORT}") };
+    let address = if address.contains(':') {
+        address.to_owned()
+    } else {
+        format!("{address}:{PORT}")
+    };
     let address = address.to_socket_addrs()?.next().ok_or("no address")?;
     let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
     stream.set_read_timeout(Some(Duration::from_secs(60)))?;
-    Ok(connect(client(&operator, &public_of(&medium.key)?)?, stream)?)
+    Ok(connect(
+        client(&operator, &public_of(&medium.key)?)?,
+        stream,
+    )?)
 }
 
 fn main() -> Outcome<()> {
@@ -49,7 +56,8 @@ fn main() -> Outcome<()> {
             fs::write(directory.join("medium.json"), serde_json::to_vec(&medium)?)?;
         }
         ["find", directory, address] => {
-            let medium: Medium = serde_json::from_slice(&fs::read(Path::new(directory).join("medium.json"))?)?;
+            let medium: Medium =
+                serde_json::from_slice(&fs::read(Path::new(directory).join("medium.json"))?)?;
             let socket = UdpSocket::bind("0.0.0.0:0")?;
             socket.set_broadcast(true)?;
             socket.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -65,7 +73,9 @@ fn main() -> Outcome<()> {
             let mut link = open(Path::new(directory), address)?;
             link.send(&Request::Describe)?;
             match link.receive()?.ok_or("the machine hung up")? {
-                Reply::Description(description) => println!("{}", serde_json::to_string_pretty(&description)?),
+                Reply::Description(description) => {
+                    println!("{}", serde_json::to_string_pretty(&description)?)
+                }
                 _ => return Err("an unexpected answer".into()),
             }
         }
@@ -91,7 +101,11 @@ fn main() -> Outcome<()> {
                 }
             }
         }
-        _ => return Err("usage: client prepare|find|look|install DIRECTORY [ADDRESS] [PLAN.json]".into()),
+        _ => {
+            return Err(
+                "usage: client prepare|find|look|install DIRECTORY [ADDRESS] [PLAN.json]".into(),
+            );
+        }
     }
     Ok(())
 }

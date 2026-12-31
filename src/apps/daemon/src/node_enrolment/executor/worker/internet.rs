@@ -467,7 +467,7 @@ impl Asking {
         let waits = |shared: &mut Shared| shared.offered == Some(Internet::Ready);
         let (shared, _) = self
             .0
-             .1
+            .1
             .wait_timeout_while(self.0.shared(), limit, waits)
             .map_err(engine_unavailable)?;
         match shared.offered {
@@ -717,7 +717,7 @@ mod tests {
 
     fn test_keeper(now: std::time::Instant) -> Keeper<Fake> {
         let mut keeper = Keeper::new(Fake::default(), now);
-        use canaveral_domain::settings::{public_dns_resolvers, SettingChoices};
+        use canaveral_domain::settings::{SettingChoices, public_dns_resolvers};
 
         keeper.set_resolvers(public_dns_resolvers(&SettingChoices::default()), now);
         keeper

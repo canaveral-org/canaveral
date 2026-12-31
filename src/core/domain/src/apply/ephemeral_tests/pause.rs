@@ -628,7 +628,7 @@ fn a_resumption_waits_for_its_own_machine_to_offer() {
 
 #[test]
 fn paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_pauses() {
-    use crate::settings::{SettingLimits, SettingsPlace, PAUSED_MICROVM_RETENTION};
+    use crate::settings::{PAUSED_MICROVM_RETENTION, SettingLimits, SettingsPlace};
 
     let mut world = World::new();
     let cluster = SettingsPlace::Cluster;
@@ -688,7 +688,7 @@ fn paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_paus
 
 #[test]
 fn paused_reports_keep_their_retention_rule_when_service_rollouts_are_available() {
-    use crate::settings::{SettingsPlace, PAUSED_MICROVM_RETENTION};
+    use crate::settings::{PAUSED_MICROVM_RETENTION, SettingsPlace};
 
     let day = 86_400;
     for (rules, retention_days) in [
@@ -735,7 +735,7 @@ fn paused_reports_keep_their_retention_rule_when_service_rollouts_are_available(
 
 #[test]
 fn a_machine_disk_setting_governs_new_pauses_without_dropping_existing_files() {
-    use crate::settings::{SettingLimits, SettingsPlace, PAUSED_MICROVM_DISK_BUDGET};
+    use crate::settings::{PAUSED_MICROVM_DISK_BUDGET, SettingLimits, SettingsPlace};
 
     let mut world = World::new();
     let cluster = SettingsPlace::Cluster;

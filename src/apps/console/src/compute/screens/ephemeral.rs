@@ -7,19 +7,19 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{EphemeralPlacement, EphemeralRequest, EphemeralState, Id};
 use gpui_kit::{
-    div, px, AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 
 use crate::{
-    api::{self, live, Live, Session, SimulatorScreen, SimulatorState},
-    kit::{self, screen::Input, ButtonKind, ButtonState, Gap},
+    api::{self, Live, Session, SimulatorScreen, SimulatorState, live},
+    kit::{self, ButtonKind, ButtonState, Gap, screen::Input},
     model::{look::Kind, specs, text::queue as words},
 };
 
 use super::{
     change_dialog::{self, Change, ChangeDialog},
-    permanent::{field, Reload},
+    permanent::{Reload, field},
 };
 
 /// How tall a simulator's screen is drawn at most.

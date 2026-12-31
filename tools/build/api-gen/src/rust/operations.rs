@@ -23,13 +23,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{
-    component_schemas, pascal, ref_name, rust_string, snake, Emitter, Item, RustError, Ty,
-    RUST_HEADER,
+    Emitter, Item, RUST_HEADER, RustError, Ty, component_schemas, pascal, ref_name, rust_string,
+    snake,
 };
-use crate::{Source, HTTP_METHODS};
+use crate::{HTTP_METHODS, Source};
 
 /// The extensions the table carries.
 pub const CARRIED_EXTENSIONS: [&str; 8] = [

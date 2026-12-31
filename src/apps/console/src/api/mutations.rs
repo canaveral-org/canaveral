@@ -12,7 +12,7 @@ use canaveral_sdk::{Call, Error};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 use serde_json::Value;
 
-use super::{revisions::Recheck, Session};
+use super::{Session, revisions::Recheck};
 use crate::bridge;
 
 /// Names one change in the store.

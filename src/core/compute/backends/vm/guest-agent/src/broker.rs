@@ -1,9 +1,9 @@
-use crate::{serve_with_tick, ServedTarget, Shared};
+use crate::{ServedTarget, Shared, serve_with_tick};
 use canaveral_agent_protocol::{Fault, Result};
-use rustix::io::{fcntl_setfd, FdFlags};
+use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::net::{
-    self, sockopt, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags,
-    ReturnFlags, SocketType,
+    self, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
+    SocketType, sockopt,
 };
 use std::io::{self, IoSliceMut};
 use std::mem::MaybeUninit;

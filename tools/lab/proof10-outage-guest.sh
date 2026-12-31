@@ -11,7 +11,9 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-die() { printf 'lab proof10-outage: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab proof10-outage: %s\n' "$1" >&2; exit 1
+}
 base=/opt/canaveral-lab-managed
 supervisor_unit=canaveral-supervisor.service
 record_limit=20000

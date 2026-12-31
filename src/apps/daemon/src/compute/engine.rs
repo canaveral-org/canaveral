@@ -504,9 +504,10 @@ mod tests {
             let mut places: Vec<_> = set.files().map(|file| file.to.as_str()).collect();
             for file in &places {
                 let path = Path::new(file);
-                assert!(path
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_))));
+                assert!(
+                    path.components()
+                        .all(|part| matches!(part, std::path::Component::Normal(_)))
+                );
             }
             for needed in [
                 PROGRAM,

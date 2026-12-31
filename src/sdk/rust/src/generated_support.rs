@@ -2,7 +2,7 @@
 //! enums with a fallback, the unions and the check that a decoded value fits
 //! the contract.
 
-use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::ErrorCode;

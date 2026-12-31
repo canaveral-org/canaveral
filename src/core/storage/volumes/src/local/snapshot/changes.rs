@@ -1,7 +1,7 @@
 //! Keep a copy up to date with a volume that a service writes to, without
 //! reading all of the volume again.
 use super::{
-    clear, digest, frozen, read_chunk, written, Digest, Freeze, Result, SnapshotError, To, CHUNK,
+    CHUNK, Digest, Freeze, Result, SnapshotError, To, clear, digest, frozen, read_chunk, written,
 };
 use std::{fs::File, io, ops::Range, os::unix::fs::FileExt, time::Duration};
 

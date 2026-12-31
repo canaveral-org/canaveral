@@ -3,7 +3,7 @@
 //! Virtual machines only: the local lane runs no services.
 
 use super::reconcile_cases::{
-    commit, engine_steps, inspect_execution, Fake, Fault, ReconcileFixture,
+    Fake, Fault, ReconcileFixture, commit, engine_steps, inspect_execution,
 };
 use super::*;
 use canaverald::{
@@ -643,9 +643,11 @@ async fn stale_grant_after_mark_never_reaches_the_driver() {
     assert_eq!(view.resource.observed[0].state, ReplicaState::Ready);
     assert!(view.runs.iter().all(|run| run.work != grant));
     // The old permit's Create never reached the engine.
-    assert!(engine_calls(&f.fake)
-        .get(&grant.permit.id)
-        .is_none_or(Vec::is_empty));
+    assert!(
+        engine_calls(&f.fake)
+            .get(&grant.permit.id)
+            .is_none_or(Vec::is_empty)
+    );
     let calls = attachments.calls();
     assert_eq!(
         calls
@@ -1123,10 +1125,12 @@ async fn no_second_writer_while_the_old_volume_run_is_held() {
         engine_calls(&f.fake).keys().copied().collect::<Vec<_>>(),
         [old.permit.id]
     );
-    assert!(attachments
-        .calls()
-        .iter()
-        .all(|call| matches!(call, AttachmentCall::Ensure(work) if *work == old)));
+    assert!(
+        attachments
+            .calls()
+            .iter()
+            .all(|call| matches!(call, AttachmentCall::Ensure(work) if *work == old))
+    );
     assert_eq!(
         engine_steps(&f, old),
         [DriverStep::Create, DriverStep::Start]

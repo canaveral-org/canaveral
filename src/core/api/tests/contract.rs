@@ -1,7 +1,7 @@
 //! The generated types refuse what the contract refuses.
 
 use canaveral_api::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn refused<T: serde::de::DeserializeOwned + Validate + std::fmt::Debug>(value: Value) -> String {
     match from_value::<T>(value.clone()) {

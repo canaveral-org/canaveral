@@ -20,8 +20,8 @@
 
 use super::*;
 use crate::recovery::peer_exchange::{
-    enrolled_transport, leaf_key, marker, Claim, Endpoint, ExchangeError, Reply, ReplyFate,
-    Request, Served,
+    Claim, Endpoint, ExchangeError, Reply, ReplyFate, Request, Served, enrolled_transport,
+    leaf_key, marker,
 };
 use crate::replication::{Peer, TlsTransport, Transport};
 use canaveral_domain::SignedRecoveryApproval;

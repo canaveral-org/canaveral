@@ -9,11 +9,15 @@ export function isTargetElf(path, machine) {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     const header = Buffer.alloc(64);
-    return readSync(fd, header, 0, header.length, 0) === header.length
-      && header.readUInt32BE(0) === 0x7f454c46
-      && header[4] === 2 && header[5] === 1 && header[6] === 1
-      && [2, 3].includes(header.readUInt16LE(16)) // ET_EXEC or ET_DYN
-      && header.readUInt16LE(18) === machine;
+    return (
+      readSync(fd, header, 0, header.length, 0) === header.length &&
+      header.readUInt32BE(0) === 0x7f454c46 &&
+      header[4] === 2 &&
+      header[5] === 1 &&
+      header[6] === 1 &&
+      [2, 3].includes(header.readUInt16LE(16)) && // ET_EXEC or ET_DYN
+      header.readUInt16LE(18) === machine
+    );
   } catch {
     return false;
   } finally {
@@ -25,10 +29,15 @@ export function isTargetElf(path, machine) {
 // If the host cannot inspect a binary, leave its package for manual review.
 function dependencies(path, format, machine) {
   if (!isTargetElf(path, machine)) return null;
-  const { status, stdout } = spawnSync('objdump', ['-p', path],
-    { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
-  if (status !== 0 || !stdout.split('\n').some(line => line.endsWith('file format ' + format))) return null;
-  return [...stdout.matchAll(/^[ \t]*NEEDED[ \t]+(lib[\w+.-]+\.so(?:\.\d+)*)[ \t]*$/gm)].map(match => match[1]);
+  const { status, stdout } = spawnSync('objdump', ['-p', path], {
+    encoding: 'utf8',
+    env: { ...process.env, LC_ALL: 'C' },
+  });
+  if (status !== 0 || !stdout.split('\n').some((line) => line.endsWith('file format ' + format)))
+    return null;
+  return [...stdout.matchAll(/^[ \t]*NEEDED[ \t]+(lib[\w+.-]+\.so(?:\.\d+)*)[ \t]*$/gm)].map(
+    (match) => match[1],
+  );
 }
 
 // URL-to-partition updates start systemd-pull as a separate process.
@@ -36,20 +45,27 @@ function dependencies(path, format, machine) {
 // The runtime loader may choose a different provider for a shared library.
 export function explainUpdateLibraries(root, { architecture, rootAllowlist }, packages) {
   if (!['arm64', 'amd64'].includes(architecture)) return;
-  const [triplet, format, machine] = architecture === 'arm64' ? ['aarch64', 'elf64-littleaarch64', 183]
-    : ['x86_64', 'elf64-x86-64', 62];
+  const [triplet, format, machine] =
+    architecture === 'arm64'
+      ? ['aarch64', 'elf64-littleaarch64', 183]
+      : ['x86_64', 'elf64-x86-64', 62];
   const lib = '/usr/lib/' + triplet + '-linux-gnu/';
   const helper = '/usr/lib/systemd/systemd-pull';
   const updater = '/usr/lib/systemd/systemd-sysupdate';
-  const files = new Map(rootAllowlist.map(file => [file.path, file]));
+  const files = new Map(rootAllowlist.map((file) => [file.path, file]));
   const owners = new Map();
   for (const pkg of packages) {
     if (pkg.architecture === architecture) {
       for (const path of pkg.paths ?? []) owners.set(path, pkg);
     }
   }
-  if (owners.get(helper)?.name !== 'systemd-container' || owners.get(helper) !== owners.get(updater) ||
-      !files.get(helper)?.executable || !files.get(updater)?.executable) return;
+  if (
+    owners.get(helper)?.name !== 'systemd-container' ||
+    owners.get(helper) !== owners.get(updater) ||
+    !files.get(helper)?.executable ||
+    !files.get(updater)?.executable
+  )
+    return;
 
   const pending = [{ path: helper, chain: 'systemd-pull' }];
   const seen = new Set();

@@ -167,7 +167,7 @@ fn merge(keys: &mut Vec<LineKey>, splices: &[Splice]) {
 mod tests {
     use std::sync::Arc;
 
-    use gpui_kit::{px, ListAlignment};
+    use gpui_kit::{ListAlignment, px};
 
     use super::*;
     use crate::service_panel::model::logs::Line;

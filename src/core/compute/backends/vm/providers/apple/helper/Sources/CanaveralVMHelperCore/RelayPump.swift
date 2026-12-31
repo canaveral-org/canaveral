@@ -44,24 +44,24 @@ public final class RelayPump: @unchecked Sendable {
         var entry = pollfd(fd: fd, events: Int16(events), revents: 0)
         while true {
             let result = poll(&entry, 1, -1)
-            if result < 0 && errno == EINTR { continue }
+            if result < 0, errno == EINTR { continue }
             return result > 0
         }
     }
 
     private static func transfer(_ input: Int32, _ output: Int32) {
-        var buffer = [UInt8](repeating: 0, count: 16_384)
+        var buffer = [UInt8](repeating: 0, count: 16384)
         while ready(input, POLLIN) {
             // dup shares status flags with Virtualization.framework. Use
             // per-call nonblocking I/O and leave its descriptor mode alone.
             let count = recv(input, &buffer, buffer.count, MSG_DONTWAIT)
-            if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+            if count < 0, errno == EINTR || errno == EAGAIN { continue }
             guard count > 0 else { return }
             let sent = buffer.withUnsafeBytes { bytes in
                 var offset = 0
                 while offset < count, ready(output, POLLOUT) {
                     let written = send(output, bytes.baseAddress!.advanced(by: offset), count - offset, MSG_DONTWAIT)
-                    if written < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+                    if written < 0, errno == EINTR || errno == EAGAIN { continue }
                     guard written > 0 else { return false }
                     offset += written
                 }

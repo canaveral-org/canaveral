@@ -8,7 +8,7 @@
 //! power cut, a bad disk or a person changed is fetched again.
 
 use super::unused::UNUSED;
-use super::{document, valid_digest, Archive, PulledImage, RegistryProject, ResolvedImage, MARK};
+use super::{Archive, MARK, PulledImage, RegistryProject, ResolvedImage, document, valid_digest};
 use super::{Document, ImageConfiguration, Platform, PullError};
 use crate::{Error, ImageDigest};
 use ring::digest::{Context, SHA256};

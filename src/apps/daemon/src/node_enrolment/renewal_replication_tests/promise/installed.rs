@@ -5,7 +5,7 @@ use crate::{
     },
     remote_placement::PlacementReconciler,
 };
-use canaveral_domain::testing::compute::{vm_spec, VmExecutionPlan};
+use canaveral_domain::testing::compute::{VmExecutionPlan, vm_spec};
 use canaveral_supervisor::{BootClock, Deadline};
 use std::{
     os::unix::fs::MetadataExt,
@@ -359,16 +359,20 @@ async fn installed_supervisors_keep_both_kvm_guests_running_in_a_two_voter_split
     }
     for store in &stores {
         for session in exact {
-            assert!(store
-                .recorded_protected_host_loss(session.execution.node)
-                .await
-                .unwrap()
-                .is_none());
-            assert!(store
-                .stateless_replacement_receipt(session.execution.execution_generation)
-                .await
-                .unwrap()
-                .is_none());
+            assert!(
+                store
+                    .recorded_protected_host_loss(session.execution.node)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                store
+                    .stateless_replacement_receipt(session.execution.execution_generation)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
     // Withdraw the host endpoints before healing. A watch update alone cannot
@@ -462,11 +466,13 @@ async fn installed_supervisors_keep_both_kvm_guests_running_in_a_two_voter_split
         exact[pinned_side],
         pinned_at
     ));
-    assert!(writer
-        .recorded_protected_host_loss(affected)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        writer
+            .recorded_protected_host_loss(affected)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(writer.oldest_historical_loss_pin().await.unwrap().is_some());
     submit.abort();
     let _ = submit.await;

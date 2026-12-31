@@ -3,9 +3,10 @@
 
 use super::{ImageFile, ImageFiles, ImageProblem, ImageState};
 use crate::{
-    download::{self, Checksum, DownloadError, Downloader, Progress, Request},
-    qcow2, Cache, Cancellation, Classification, Digest, Error, Exposure, Floors, ImageId, Limits,
+    Cache, Cancellation, Classification, Digest, Error, Exposure, Floors, ImageId, Limits,
     MediaKind, OperationId, Origin, OriginStream, Revision,
+    download::{self, Checksum, DownloadError, Downloader, Progress, Request},
+    qcow2,
 };
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, watch, Semaphore};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tokio_util::io::StreamReader;
 use uuid::Uuid;
 
@@ -649,35 +650,37 @@ impl NodeImages {
     async fn make_room(&self, mut need: Need) -> Result<(), ImageProblem> {
         let images = self.clone();
         let mut refused = BTreeSet::new();
-        tokio::task::spawn_blocking(move || loop {
-            let seen = images.0.cache.inspect()?;
-            // The cache already counts an image that it knows.
-            if let Some(known) = seen
-                .observations
-                .iter()
-                .find(|row| need.image.is_some() && row.image == need.image)
-            {
-                need.size = 0;
-                if matches!(
-                    known.state,
-                    Classification::Verified | Classification::Unverified
-                ) {
+        tokio::task::spawn_blocking(move || {
+            loop {
+                let seen = images.0.cache.inspect()?;
+                // The cache already counts an image that it knows.
+                if let Some(known) = seen
+                    .observations
+                    .iter()
+                    .find(|row| need.image.is_some() && row.image == need.image)
+                {
+                    need.size = 0;
+                    if matches!(
+                        known.state,
+                        Classification::Verified | Classification::Unverified
+                    ) {
+                        return Ok(());
+                    }
+                }
+                let mut rows = images.entries()?;
+                rows.retain(|(_, id, _)| !refused.contains(id));
+                let free = room::available(&images.0.library, images.0.keep_free)?;
+                let chosen = room::choose(need, &images.0.limits, &seen.projects, free, &rows)?;
+                let mut complete = true;
+                for (_, id, row) in chosen {
+                    if !images.try_remove(row)? {
+                        refused.insert(*id);
+                        complete = false;
+                    }
+                }
+                if complete {
                     return Ok(());
                 }
-            }
-            let mut rows = images.entries()?;
-            rows.retain(|(_, id, _)| !refused.contains(id));
-            let free = room::available(&images.0.library, images.0.keep_free)?;
-            let chosen = room::choose(need, &images.0.limits, &seen.projects, free, &rows)?;
-            let mut complete = true;
-            for (_, id, row) in chosen {
-                if !images.try_remove(row)? {
-                    refused.insert(*id);
-                    complete = false;
-                }
-            }
-            if complete {
-                return Ok(());
             }
         })
         .await

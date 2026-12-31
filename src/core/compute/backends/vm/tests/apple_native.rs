@@ -44,13 +44,13 @@ fn main() {}
 #[cfg(all(target_os = "macos", feature = "testing"))]
 mod native {
     use canaveral_vm::{
-        apple::{AppleDriver, Backend, Channel, NativeBackend, Recovery},
-        apple_protocol::{self, Frame, Reply, Request, FIFO_FRAME_LIMIT},
-        testing::verify_supervisor,
         Driver, DriverError, ErrorCode, InstanceHandle, Observation, RunRef, StopOutcome,
         SupervisorToken, VmState,
+        apple::{AppleDriver, Backend, Channel, NativeBackend, Recovery},
+        apple_protocol::{self, FIFO_FRAME_LIMIT, Frame, Reply, Request},
+        testing::verify_supervisor,
     };
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     use std::{
         fs::{self, DirBuilder, File, OpenOptions},
         io::{self, Read, Write},
@@ -1028,17 +1028,19 @@ mod native {
         let _fixture = OwnedFixture(&backend, &run);
         hello(&mut *original);
         configure(&mut *original, &run);
-        assert!(original
-            .exchange(
-                Frame {
-                    id: 8,
-                    session: None,
-                    owner: None,
-                    message: Request::Pause { run: run.clone() },
-                },
-                BOUND
-            )
-            .is_err());
+        assert!(
+            original
+                .exchange(
+                    Frame {
+                        id: 8,
+                        session: None,
+                        owner: None,
+                        message: Request::Pause { run: run.clone() },
+                    },
+                    BOUND
+                )
+                .is_err()
+        );
         assert!(original.broken());
         let driver =
             AppleDriver::new(root.path().to_owned(), installation, backend.clone()).unwrap();
@@ -1120,17 +1122,19 @@ mod native {
         // poisoned in this process and refuses to write at all.
         assert_eq!(first.observe(&run.instance).unwrap().state, VmState::Paused);
         assert!(superseded.broken());
-        assert!(superseded
-            .exchange(
-                Frame {
-                    id: 8,
-                    session: None,
-                    owner: None,
-                    message: observe.clone(),
-                },
-                BOUND,
-            )
-            .is_err());
+        assert!(
+            superseded
+                .exchange(
+                    Frame {
+                        id: 8,
+                        session: None,
+                        owner: None,
+                        message: observe.clone(),
+                    },
+                    BOUND,
+                )
+                .is_err()
+        );
         drop(superseded);
         second_backend.release(&run);
         assert_eq!(first.force_stop(&run).unwrap(), StopOutcome::Stopped);

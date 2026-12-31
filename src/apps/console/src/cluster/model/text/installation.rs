@@ -185,7 +185,9 @@ mod tests {
         assert!(recovery.contains("history kept for recovery is close to its limit"));
         assert!(recovery.contains("refuses most new changes"));
         assert!(recovery.contains("until the machines that confirm changes catch up"));
-        assert!(recovery.contains("check that those machines are online and can reach one another"));
+        assert!(
+            recovery.contains("check that those machines are online and can reach one another")
+        );
         let mut labels: Vec<_> = fields.iter().map(|(label, _)| *label).collect();
         labels.sort_unstable();
         labels.dedup();

@@ -5,18 +5,18 @@ use super::measure;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    anchored,
+    Anchor, App, AppContext as _, Context, DismissEvent, ElementId, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window, anchored,
     base::{ElementExt as _, FocusTrapElement as _, PopoverState, Popup, Selectable as _},
     component::{
+        ActiveTheme as _, Disableable as _, IconName, Sizable as _,
         button::{Button, ButtonVariants as _},
         label::Label,
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-        ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     },
-    deferred, div, Anchor, App, AppContext as _, Context, DismissEvent, ElementId, Entity,
-    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window,
+    deferred, div,
 };
 
 use super::OnSelect;

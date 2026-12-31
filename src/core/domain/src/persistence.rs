@@ -20,15 +20,15 @@
 //! ```
 
 use crate::{
-    CapacityLedger, Collection, Installation, MeshFences, Node, Object, Resource, StorageResult,
-    StoreError, StoredLedgerFault, Subject, Version, INITIAL_EPOCH,
+    CapacityLedger, Collection, INITIAL_EPOCH, Installation, MeshFences, Node, Object, Resource,
+    StorageResult, StoreError, StoredLedgerFault, Subject, Version,
 };
 use uuid::Uuid;
 
 pub use crate::apply::compose::{
-    lost_vm_needs_release, next_lost_vm, promote_rejoined_node, rejoin_node, release_lost_vm,
-    replace_stateless_vm, replacement_receipt, supersede_predecessor, RejoinCertificate,
-    RejoinCleanup, RejoinRequest, Superseded,
+    RejoinCertificate, RejoinCleanup, RejoinRequest, Superseded, lost_vm_needs_release,
+    next_lost_vm, promote_rejoined_node, rejoin_node, release_lost_vm, replace_stateless_vm,
+    replacement_receipt, supersede_predecessor,
 };
 pub use crate::apply::{
     PruneTarget, Reader, ReceiptBudget, ReceiptKey, ReceiptPrincipal, Record, RecordKey,
@@ -48,9 +48,9 @@ pub struct RenewalRosterEvidence {
 /// The sealed keys of Cluster's protected-execution records. Only Cluster
 /// builds them; the persistence adapter decodes and reads them.
 pub use crate::cluster_records::{
-    lab_loss_timing, lookup_protected_host_loss, moves_protected_vms,
-    protected_host_authority_closed, protected_host_failover, protected_host_loss,
-    protected_host_loss_target, record_protected_host_loss, AdmissionId, ContactId, PermitId,
+    AdmissionId, ContactId, PermitId, lab_loss_timing, lookup_protected_host_loss,
+    moves_protected_vms, protected_host_authority_closed, protected_host_failover,
+    protected_host_loss, protected_host_loss_target, record_protected_host_loss,
 };
 pub use canaveral_domain_cluster::LeaseLedger;
 
@@ -527,8 +527,8 @@ pub fn ingress_fence_maintenance_issue(reader: &dyn Reader) -> StorageResult<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::MemoryTransaction;
     use crate::MAX_NODE_RESERVATIONS;
+    use crate::store::MemoryTransaction;
     use crate::{
         Bucket, HostPlatform, HostRole, NodeInventory, ReservationRequest, Resources, WorkloadKind,
     };

@@ -1,6 +1,6 @@
 use super::{hello::server_name, *};
 use canaveral_domain::{HostnameCertificate, HostnameCertificateLifetime};
-use std::sync::{atomic::AtomicBool, Mutex};
+use std::sync::{Mutex, atomic::AtomicBool};
 use tokio::io::AsyncReadExt;
 
 const APP: &str = "app.example.com";
@@ -473,11 +473,13 @@ async fn shared_https_binds_after_delivery_and_hands_off_exact_unmodified_hello(
     connection.write_all(&original[3..]).await.unwrap();
     ready(&mut connection).await;
     let listener = fixture.projection.hostname_https[0].listener;
-    assert!(fixture
-        .events
-        .lock()
-        .unwrap()
-        .contains(&WorkerEvent::Handoff(listener, original)));
+    assert!(
+        fixture
+            .events
+            .lock()
+            .unwrap()
+            .contains(&WorkerEvent::Handoff(listener, original))
+    );
 }
 
 #[tokio::test]
@@ -601,22 +603,26 @@ async fn shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them
     fixture.apply().await;
     // Until the renewal is delivered, the previous certificate serves on.
     assert!(fixture.engine.https_status().await.unwrap().hostnames[APP].listening);
-    assert!(!fixture
-        .events
-        .lock()
-        .unwrap()
-        .contains(&WorkerEvent::Reload(listener, renewal)));
+    assert!(
+        !fixture
+            .events
+            .lock()
+            .unwrap()
+            .contains(&WorkerEvent::Reload(listener, renewal))
+    );
     echo(&mut app).await;
     echo(&mut api).await;
 
     fixture.delivered.store(true, Ordering::Relaxed);
     fixture.refresh();
     fixture.apply().await;
-    assert!(fixture
-        .events
-        .lock()
-        .unwrap()
-        .contains(&WorkerEvent::Reload(listener, renewal)));
+    assert!(
+        fixture
+            .events
+            .lock()
+            .unwrap()
+            .contains(&WorkerEvent::Reload(listener, renewal))
+    );
     echo(&mut app).await;
     echo(&mut api).await;
 
@@ -635,22 +641,26 @@ async fn shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them
     closed_stream(&mut app).await;
     closed_stream(&mut fixture.request(&hello(APP, true)).await).await;
     echo(&mut api).await;
-    assert!(fixture
-        .events
-        .lock()
-        .unwrap()
-        .contains(&WorkerEvent::Close(listener)));
+    assert!(
+        fixture
+            .events
+            .lock()
+            .unwrap()
+            .contains(&WorkerEvent::Close(listener))
+    );
     assert!(fixture.engine.https_status().await.unwrap().hostnames[API].listening);
 
     fixture.engine.suspend().await.unwrap();
     closed_stream(&mut api).await;
-    assert!(fixture
-        .engine
-        .https_status()
-        .await
-        .unwrap()
-        .hostnames
-        .is_empty());
+    assert!(
+        fixture
+            .engine
+            .https_status()
+            .await
+            .unwrap()
+            .hostnames
+            .is_empty()
+    );
     assert!(TcpStream::connect(fixture.address()).await.is_err());
 }
 

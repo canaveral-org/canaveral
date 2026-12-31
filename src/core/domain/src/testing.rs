@@ -385,9 +385,11 @@ pub async fn store_conformance_at_with_clock<S: Store>(
         Actor::Setup(bootstrap.verifier),
         Actor::ProjectKey(verifier(CredentialKind::ProjectKey)),
     ] {
-        assert!(read(store, at, actor, status(bootstrap.verifier))
-            .await
-            .is_err());
+        assert!(
+            read(store, at, actor, status(bootstrap.verifier))
+                .await
+                .is_err()
+        );
     }
     let (a, owner_a) = create_org(store, at, operator, 10).await;
     let (b, owner_b) = create_org(store, at, operator, 20).await;
@@ -1028,7 +1030,7 @@ async fn place_protected_vm(
     operator: Actor,
     seq: u128,
 ) -> compute::VmExecutionFixture {
-    use compute::{vm_object, VmExecutionPlan};
+    use compute::{VmExecutionPlan, vm_object};
     let local = || async {
         let View::Resource(Resource::Node(node)) = read(
             store,
@@ -1214,9 +1216,11 @@ async fn verify_first_owner_setup(
             ..
         }))
     ));
-    assert!(read(store, at, original_actor, QueryKind::CheckSetup)
-        .await
-        .is_ok());
+    assert!(
+        read(store, at, original_actor, QueryKind::CheckSetup)
+            .await
+            .is_ok()
+    );
     let (installation, cursor) = watch(store, at, operator, WatchScope::Installation, 20).await;
     let replacement = setup(at, 8301);
     let replace = Mutation::IssueFirstOwnerSetup {
@@ -1270,9 +1274,11 @@ async fn verify_first_owner_setup(
     let projection = resource.api_body().unwrap();
     let fields = projection.as_object().unwrap();
     assert_eq!(fields.len(), 7);
-    assert!(OPERATOR_ORGANISATION_FIELDS
-        .iter()
-        .all(|field| fields.contains_key(*field)));
+    assert!(
+        OPERATOR_ORGANISATION_FIELDS
+            .iter()
+            .all(|field| fields.contains_key(*field))
+    );
     let result = get_changes(store, installation, after_replace.cursor)
         .await
         .unwrap();
@@ -3308,8 +3314,8 @@ mod tests {
 pub mod engines {
     use canaveral_domain_container::{DatabaseLaunch, SERVICE_FEATURES};
     use canaveral_plugin::{
-        testing::{NOTES, QUEUE},
         PluginName,
+        testing::{NOTES, QUEUE},
     };
 
     /// An engine that has a server.

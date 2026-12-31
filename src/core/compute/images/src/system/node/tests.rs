@@ -1,5 +1,5 @@
 use super::*;
-use crate::qcow2::tests::{build, Cluster};
+use crate::qcow2::tests::{Cluster, build};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 

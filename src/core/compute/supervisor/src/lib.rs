@@ -15,10 +15,10 @@ pub use driver::{
 };
 pub use inventory::{Arm, Dispatched, Inventory};
 pub use record::{
-    Containment, FileStore, FirstPlacement, InstalledMaintenance, MaintenanceConfirmation,
-    MaintenanceInstallation, MaintenanceRefusal, MaintenanceRequest, PreparedMaintenance, Record,
-    RecordError, SolicitationId, Store, VerifiedMaintenanceActivation, VerifiedMaintenanceOffer,
-    EXPIRY_BATCH,
+    Containment, EXPIRY_BATCH, FileStore, FirstPlacement, InstalledMaintenance,
+    MaintenanceConfirmation, MaintenanceInstallation, MaintenanceRefusal, MaintenanceRequest,
+    PreparedMaintenance, Record, RecordError, SolicitationId, Store, VerifiedMaintenanceActivation,
+    VerifiedMaintenanceOffer,
 };
 pub use state::{
     Admission, AppliedPlacement, ClockOrigin, Command, Completion, Condition, Config, Decision,

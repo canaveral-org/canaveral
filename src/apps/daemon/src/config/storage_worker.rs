@@ -3,7 +3,7 @@
 use super::local_storage_host;
 use crate::{
     host::NodeIdentity,
-    storage_host::{local::LocalVolumeDriver, StorageHost, StorageScan, StorageStep, VolumeHold},
+    storage_host::{StorageHost, StorageScan, StorageStep, VolumeHold, local::LocalVolumeDriver},
     watch::ChangeSignal,
 };
 use canaveral_domain::{

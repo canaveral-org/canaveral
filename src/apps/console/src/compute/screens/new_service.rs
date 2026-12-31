@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use canaveral_sdk::{
-    types::{Id, ImageLookup, ImagePlatform, Node},
     Error,
+    types::{Id, ImageLookup, ImagePlatform, Node},
 };
 use gpui_kit::{App, Context, Entity, Pixels, Subscription, Task, Window};
 
@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-use super::{change_dialog::Stage, permanent, sizing::Sizing, Navigate};
+use super::{Navigate, change_dialog::Stage, permanent, sizing::Sizing};
 
 #[path = "new_service_view.rs"]
 mod view;

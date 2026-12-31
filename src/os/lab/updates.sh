@@ -30,7 +30,10 @@ machine() { # NODE PORT [QEMU OPTION...]
     echo "note: the firmware stopped before the kernel, so this machine starts again from new"
     qemu=$(cat "$dir/qemu.pid")
     kill "$qemu"
-    for _ in $(seq 100); do runs "$qemu" || break; sleep 0.1; done
+    for _ in $(seq 100); do
+      runs "$qemu" || break
+      sleep 0.1
+    done
     if runs "$qemu"; then die "the machine that stopped does not end"; fi
     rm -f "$dir/qemu.pid" "$dir/serial.sock" "$dir/monitor/sock"
     mv "$dir/serial.log" "$dir/stopped.log"
@@ -70,7 +73,10 @@ follows() { # TRACK PORT
       later "$now"
     fi
     boot_probe "$version" "$off"
-    if [ "$1" = stable ]; then boot_console "$version"; blessed "$version"; fi
+    if [ "$1" = stable ]; then
+      boot_console "$version"
+      blessed "$version"
+    fi
     echo "ok: the $1 machine runs release $version"
   done
   booted 5 "$off"
@@ -84,7 +90,8 @@ part_stable() { follows stable 8083; }
 # Release 3 fails its check. It is undone and skipped, and a good one follows.
 part_failure() {
   machine failure 8084
-  publish 1; publish 3
+  publish 1
+  publish 3
   off=$(log_size "$node")
   follow dev
   node_wait "$node" "canaveral-health: FAIL" "$off" 900 || die "release 3 never started"
@@ -108,7 +115,8 @@ part_failure() {
 part_core() {
   [ -n "${CANAVERAL_OS_DAEMON:-}" ] || die "these images have no canaverald"
   machine core 8090
-  publish 1; publish 2
+  publish 1
+  publish 2
   off=$(log_size "$node")
   follow dev
   node_wait "$node" "canaveral-health: FAIL: canaverald did not reach its installed role" "$off" 900 || die "release 2 never started"
@@ -124,7 +132,8 @@ hangs() { # HOW MINUTES
   run "echo $1 > /var/lib/canaveral-break; $now" 600 || die "the update failed"
   # One try is enough to see it.
   run "mv /efi/EFI/Linux/canaveral_3+3-0.efi /efi/EFI/Linux/canaveral_3+1-0.efi && sync" >/dev/null || die "release 3 is not there"
-  reboot_node; off=$reboot_off
+  reboot_node
+  off=$reboot_off
   node_wait "$node" "canaveral-health: this release now " "$off" 300 || die "release 3 never started"
   hung=$(date +%s)
   node_wait "$node" "canaveral-health: OK release 1" "$off" "$(($2 * 60))" || die "the machine still hangs after $2 minutes"
@@ -133,13 +142,21 @@ hangs() { # HOW MINUTES
   [ "$(starts 3 "$off")" = 1 ] || die "expected one start of release 3"
   says "the machine says what happened" idle "Release 3 did not work on this machine, so release 1 runs again"
 }
-part_hang() { machine hang 8085; hangs wait 14; }
-part_freeze() { machine freeze 8086 -device i6300esb; hangs freeze 5; }
+part_hang() {
+  machine hang 8085
+  hangs wait 14
+}
+part_freeze() {
+  machine freeze 8086 -device i6300esb
+  hangs freeze 5
+}
 
 # What the user can choose: another track, an older release, the previous one.
 part_choices() {
   machine choices 8087
-  publish 1 stable; publish 2; publish 2 nightly
+  publish 1 stable
+  publish 2
+  publish 2 nightly
   follow nightly "night=$(hours 5 6)"
   run "$server" || die "the check failed"
   says "the nightly track waits for the night" waiting "Release 2 is available and is installed between"
@@ -177,7 +194,8 @@ part_choices() {
 # The way back is gone, or leads to a release that is damaged by now.
 part_back() {
   machine back 8091
-  publish 1; publish 2
+  publish 1
+  publish 2
   off=$(log_size "$node")
   follow dev
   booted 2 "$off"
@@ -187,7 +205,7 @@ part_back() {
   run "$server" || die "the check failed"
   expect "the machine can go back to release 1" "$(run "cat /run/canaveral-os/update.json")" '"previousVersion":"1"'
   # An update makes room first. Going back in the middle of it stops it.
-  echo "stall root-$lab_arch.raw 60" > "$mirror/.fault"
+  echo "stall root-$lab_arch.raw 60" >"$mirror/.fault"
   run "systemctl start --no-block canaveral-os-update-now.service" || die "cannot start the update"
   served "stall .*root-$lab_arch.raw"
   if run "systemctl start canaveral-os-go-back.service"; then die "the machine goes back to a release that is gone"; fi
@@ -219,20 +237,27 @@ prepare() { # NODE PORT
   publish 2
   files="SHA256SUMS SHA256SUMS.gpg root-$lab_arch.raw root-$lab_arch-verity.raw network-$lab_arch.raw boot-$lab_arch.efi"
   later "systemctl poweroff"
-  for _ in $(seq 120); do [ -f "$dir/qemu.pid" ] || break; sleep 1; done
+  for _ in $(seq 120); do
+    [ -f "$dir/qemu.pid" ] || break
+    sleep 1
+  done
   [ ! -f "$dir/qemu.pid" ] || die "the machine does not turn off"
   mv "$dir/disk.raw" "$dir/prepared.raw"
 }
 again() {
-  node_stop "$node"; sleep 1
+  node_stop "$node"
+  sleep 1
   cp --sparse=always "$dir/prepared.raw" "$dir/disk.raw"
   rm -f "$dir"/serial.* "$dir/monitor/sock" "$mirror/.fault"
-  : > "$mirror.log"
+  : >"$mirror.log"
   power_on
   booted 1 0
 }
 served() { # wait until the server says LINE
-  for _ in $(seq 600); do grep -q -- "$1" "$mirror.log" && return 0; sleep 0.1; done
+  for _ in $(seq 600); do
+    grep -q -- "$1" "$mirror.log" && return 0
+    sleep 0.1
+  done
   die "the machine never got that far: $1"
 }
 # After the cut the machine starts one of the two, and in the end release 2.
@@ -258,14 +283,14 @@ part_downloads() {
   prepare downloads 8088
   again
   for file in $files; do
-    echo "cut $file 60" > "$mirror/.fault"
+    echo "cut $file 60" >"$mirror/.fault"
     if run "$now" 600; then die "an update without all of $file worked"; fi
     says "a cut in $file is noticed" failed "This machine keeps running release 1"
     if boot_files | grep -q 'canaveral_2'; then die "release 2 can start without all of $file"; fi
   done
   for file in $files; do
     again
-    echo "stall $file 60" > "$mirror/.fault"
+    echo "stall $file 60" >"$mirror/.fault"
     run "systemctl start --no-block canaveral-os-update-now.service" || die "cannot start the update"
     served "stall .*$file"
     sleep 1
@@ -294,7 +319,12 @@ part_power() {
 [ $# -gt 0 ] || set -- dev nightly stable failure hang freeze choices back downloads power
 running=
 for part in "$@"; do
-  (step "$part"; began=$(date +%s); "part_$part"; echo "ok: $part, after $(($(date +%s) - began)) seconds") > "$work/$part.log" 2>&1 &
+  (
+    step "$part"
+    began=$(date +%s)
+    "part_$part"
+    echo "ok: $part, after $(($(date +%s) - began)) seconds"
+  ) >"$work/$part.log" 2>&1 &
   running="$running $part:$!"
 done
 # Stop all machines when somebody stops the trial.
@@ -304,5 +334,7 @@ for part in $running; do
   wait "${part#*:}" || failed="$failed ${part%:*}"
   cat "$work/${part%:*}.log"
 done
-[ -z "$failed" ] || { echo "FAIL:$failed" >&2; exit 1; }
+[ -z "$failed" ] || {
+  echo "FAIL:$failed" >&2; exit 1
+}
 step "PASS"

@@ -4,14 +4,13 @@
 #![cfg(target_os = "linux")]
 
 use canaveral_volume::{
-    linux,
-    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots, Writes},
     Attachment, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes, Outcome,
-    Request, VolumeId,
+    Request, VolumeId, linux,
+    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots, Writes},
 };
 use rustix::{
     fs,
-    mount::{mount, unmount, MountFlags, UnmountFlags},
+    mount::{MountFlags, UnmountFlags, mount, unmount},
 };
 use std::{
     collections::BTreeSet,
@@ -26,8 +25,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -328,7 +327,7 @@ fn a_busy_volume_is_cloned_where_the_filesystem_can() {
 
 /// Write in every way that a service can, for two seconds.
 fn write_in_every_way(path: &Path) {
-    use rustix::mm::{mmap, msync, munmap, MapFlags, MsyncFlags, ProtFlags};
+    use rustix::mm::{MapFlags, MsyncFlags, ProtFlags, mmap, msync, munmap};
     const MAPPED: usize = 1 << 20;
     let open = |name: &str, flags| {
         let flags = flags | fs::OFlags::CREATE | fs::OFlags::RDWR;

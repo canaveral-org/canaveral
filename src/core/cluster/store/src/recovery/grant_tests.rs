@@ -4,11 +4,11 @@
 //! epoch could restore, and a gated member of the new epoch installs a real
 //! one from the new leader's snapshot.
 
-use super::intake::{approval, operator_key, sign, NOW};
+use super::intake::{NOW, approval, operator_key, sign};
 use super::*;
 use crate::replication::{ConsensusGate, MembershipDomainEffect};
 use canaveral_domain::{
-    testing::ProtectedSequence, Applied, Command, LeasePosition, Mutation, Store as _,
+    Applied, Command, LeasePosition, Mutation, Store as _, testing::ProtectedSequence,
 };
 use std::path::Path;
 

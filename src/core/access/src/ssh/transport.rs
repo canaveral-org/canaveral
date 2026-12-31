@@ -2,13 +2,12 @@ use super::{CapabilityFuture, CapabilityResult};
 use canaveral_domain_environment::LeaseTarget;
 use canaveral_domain_foundation::{ErrorCode, ProjectScope};
 use russh::{
-    client,
+    Preferred, client,
     keys::{
         self,
         key::PrivateKeyWithHashAlg,
-        ssh_key::{private::Ed25519Keypair, Algorithm, Fingerprint, HashAlg},
+        ssh_key::{Algorithm, Fingerprint, HashAlg, private::Ed25519Keypair},
     },
-    Preferred,
 };
 use rustix::fs::{Mode, OFlags};
 use std::{

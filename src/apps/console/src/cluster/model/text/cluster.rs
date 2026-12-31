@@ -2,13 +2,13 @@
 //! the Placement screen says.
 
 use canaveral_sdk::{
+    ErrorCode,
     types::{
         ControlLogPosition, ControlSetConfirmation, ControlSetReport,
         ControlSetReportAwaitingConfirmationItem, ControlSetReportPendingKind,
         ControlSetReportProgressItem, ControlSetReportProgressItemPromotionBlocker, Id, JoinToken,
         JoinTokenState, PlacementDecision, PlacementExplanation, ResourceAmounts,
     },
-    ErrorCode,
 };
 
 use super::{

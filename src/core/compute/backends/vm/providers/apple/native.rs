@@ -1,14 +1,14 @@
 use super::*;
 use crate::{
-    apple_protocol::{self, FIFO_FRAME_LIMIT},
     Architecture, Limits,
+    apple_protocol::{self, FIFO_FRAME_LIMIT},
 };
 use std::{
     os::unix::process::CommandExt,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, LazyLock, Weak,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Instant,
@@ -112,41 +112,43 @@ impl ControlChannel {
 
     fn keepalive(channel: &Arc<Self>) -> io::Result<()> {
         let channel = Arc::downgrade(channel);
-        thread::Builder::new().spawn(move || loop {
-            thread::sleep(KEEPALIVE_INTERVAL);
-            let Some(channel) = channel.upgrade() else {
-                break;
-            };
-            if channel.broken.load(Ordering::Acquire) {
-                break;
-            }
-            // The helper measures idleness after an operation completes.
-            // A busy gate therefore needs no concurrent keepalive.
-            let Ok(_gate) = channel.gate.try_lock() else {
-                continue;
-            };
-            let result = channel.exchange_locked(
-                Frame {
-                    id: Uuid::new_v4().as_u64_pair().0,
-                    session: None,
-                    owner: None,
-                    message: Request::Hello {
-                        versions: vec![VERSION],
+        thread::Builder::new().spawn(move || {
+            loop {
+                thread::sleep(KEEPALIVE_INTERVAL);
+                let Some(channel) = channel.upgrade() else {
+                    break;
+                };
+                if channel.broken.load(Ordering::Acquire) {
+                    break;
+                }
+                // The helper measures idleness after an operation completes.
+                // A busy gate therefore needs no concurrent keepalive.
+                let Ok(_gate) = channel.gate.try_lock() else {
+                    continue;
+                };
+                let result = channel.exchange_locked(
+                    Frame {
+                        id: Uuid::new_v4().as_u64_pair().0,
+                        session: None,
+                        owner: None,
+                        message: Request::Hello {
+                            versions: vec![VERSION],
+                        },
                     },
-                },
-                KEEPALIVE_BOUND,
-            );
-            // The helper's supported versions are fixed for a run, so this
-            // renegotiates the version the session already uses.
-            if !matches!(
-                result,
-                Ok(Frame {
-                    message: Reply::Hello { version: VERSION },
-                    ..
-                })
-            ) {
-                channel.close();
-                break;
+                    KEEPALIVE_BOUND,
+                );
+                // The helper's supported versions are fixed for a run, so this
+                // renegotiates the version the session already uses.
+                if !matches!(
+                    result,
+                    Ok(Frame {
+                        message: Reply::Hello { version: VERSION },
+                        ..
+                    })
+                ) {
+                    channel.close();
+                    break;
+                }
             }
         })?;
         Ok(())
@@ -840,7 +842,7 @@ impl Backend for NativeBackend {
                 Ok(true) => {
                     return Err(DriverError::Refused(
                         ErrorCode::InstanceStillHasALiveProcess,
-                    ))
+                    ));
                 }
                 Err(_) => return Err(DriverError::Refused(ErrorCode::CannotVerifyProcessIdentity)),
             }

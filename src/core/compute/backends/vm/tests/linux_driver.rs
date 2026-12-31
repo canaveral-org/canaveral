@@ -4,14 +4,14 @@ fn main() {}
 #[cfg(target_os = "linux")]
 mod linux {
     use canaveral_vm::{
-        qemu::{run_helper, Config, Firmware, LastingDisk, QemuDriver, StartStep},
-        testing::{driver_conformance, Fixture, LaunchCut, RecoveryCut, StopCut},
         Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle, LastingBoot,
         Limits, NamespaceLink, Network, PinnedWindowsMedia, RunRef, StopOutcome, SupervisorToken,
         VmSpec, VmState, WindowsBoot, WindowsFirmware, WindowsPhase,
+        qemu::{Config, Firmware, LastingDisk, QemuDriver, StartStep, run_helper},
+        testing::{Fixture, LaunchCut, RecoveryCut, StopCut, driver_conformance},
     };
-    use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags, Signal};
-    use serde_json::{json, Value};
+    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+    use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
     use std::{
         ffi::OsString,
@@ -250,7 +250,7 @@ mod linux {
     }
 
     fn exited(fd: &rustix::fd::OwnedFd) -> bool {
-        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
         let mut fds = [PollFd::new(fd, PollFlags::IN)];
         poll(
             &mut fds,
@@ -473,10 +473,12 @@ mod linux {
                 Err(DriverError::Failed(ErrorCode::CannotLaunchWatchdog)),
                 "{name}"
             );
-            assert!(!driver
-                .instance_directory(id)
-                .join("fixture-read-base")
-                .exists());
+            assert!(
+                !driver
+                    .instance_directory(id)
+                    .join("fixture-read-base")
+                    .exists()
+            );
             assert_eq!(state(&driver, &instance), Ok(VmState::Stopped));
             driver.destroy(&instance).unwrap();
         }
@@ -668,7 +670,7 @@ mod linux {
         // Observe takes the same instance lock as the watchdog's halt-proof
         // path. Wait for the process independent of that lock so the test
         // does not turn its own observation into an unverified stop.
-        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
         let mut fds = [PollFd::new(&guest, PollFlags::IN)];
         let ceiling = Instant::now() + Duration::from_secs(8);
         loop {
@@ -1434,9 +1436,9 @@ mod linux {
         rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::CLOEXEC).unwrap();
         assert!(dir.join("fixture-fds-clean").exists());
         let descriptors = fs::read_dir(format!("/proc/{}/fd", watchdog_pid(&dir))).unwrap();
-        assert!(!descriptors.flatten().any(
-            |entry| fs::read_link(entry.path()).is_ok_and(|path| path.ends_with("fixture-fd"))
-        ));
+        assert!(!descriptors.flatten().any(|entry| {
+            fs::read_link(entry.path()).is_ok_and(|path| path.ends_with("fixture-fd"))
+        }));
         driver.force_stop(&run).unwrap();
     }
 
@@ -2411,9 +2413,11 @@ mod linux {
         let pos = arguments.iter().position(|arg| arg == "-qmp").unwrap();
         if arguments[pos + 1] == "stdio" {
             assert!(arguments.iter().any(|arg| arg == "pc-q35-8.2,smm=on"));
-            assert!(arguments
-                .iter()
-                .any(|arg| arg == "Skylake-Client-noTSX-IBRS,enforce"));
+            assert!(
+                arguments
+                    .iter()
+                    .any(|arg| arg == "Skylake-Client-noTSX-IBRS,enforce")
+            );
             let lines = io::stdin()
                 .lock()
                 .lines()

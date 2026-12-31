@@ -3,26 +3,25 @@
 use crate::permanent::{PermanentConfig, PermanentSpec};
 use canaveral_domain_container::service_launch_digest;
 pub use canaveral_domain_container::{
-    absolute_guest_path, environment_name_valid, environment_value_valid, folders_valid,
-    process_items_valid, service_volume_destination_valid, start_arguments_valid, ClientDoor,
-    ClientPrincipal, ClientTarget, DatabaseLaunch, EnvironmentVariable, HealthCheck, ImageName,
+    ClientDoor, ClientPrincipal, ClientTarget, DatabaseLaunch, EnvironmentVariable, HealthCheck,
+    INTERNET_READY_FEATURE, ImageName, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, MAX_TEMPORARY_FOLDERS,
     PinnedServiceImages, ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef,
-    RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint,
+    RegistryPlatform, RegistryRepository, RestartPolicy, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
+    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE,
+    SERVICE_INTERNET_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    SERVICE_SECRET_ENVIRONMENT_FEATURE, SERVICE_SECRETS_FEATURE, ServiceContainer, ServiceEndpoint,
     ServiceEndpointCursor, ServiceEndpointPage, ServiceImage, ServiceImages, ServiceModelRef,
     ServicePort, ServiceProbeReport, ServiceSecretRef, ServiceSpec, ServiceVolumeRef,
-    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES,
-    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, MAX_TEMPORARY_FOLDERS,
-    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
-    SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
-    TEMPORARY_FOLDER_BYTES,
+    TEMPORARY_FOLDER_BYTES, absolute_guest_path, environment_name_valid, environment_value_valid,
+    folders_valid, process_items_valid, service_volume_destination_valid, start_arguments_valid,
 };
 pub use canaveral_domain_container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 use canaveral_domain_foundation::Fingerprint;
 
 mod visit;
 pub use visit::{
-    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, VisitAction, VisitPlacement,
+    LostAction, LostPermit, VisitAction, VisitPlacement, plan_lost, plan_visit, slot_withdrawing,
 };
 
 pub fn container_launch_digest(spec: &PermanentSpec, images: &ServiceImages) -> Fingerprint {
@@ -44,7 +43,7 @@ mod tests {
     use super::*;
     use crate::{ErrorCode, ImageRef, PermanentConfig, Resources};
     use canaveral_domain_container::{
-        GUEST_PATH_MAX_BYTES, PROCESS_MAX_BYTES, PROCESS_MAX_ITEMS, PROCESS_MAX_ITEM_BYTES,
+        GUEST_PATH_MAX_BYTES, PROCESS_MAX_BYTES, PROCESS_MAX_ITEM_BYTES, PROCESS_MAX_ITEMS,
     };
     use serde_json::json;
     use uuid::Uuid;
@@ -167,9 +166,11 @@ mod tests {
 
         // A service without it is stored as before; `false` says the same.
         let mut encoded = serde_json::to_value(&closed).unwrap();
-        assert!(encoded["workload"]["config"]
-            .get("internetAccess")
-            .is_none());
+        assert!(
+            encoded["workload"]["config"]
+                .get("internetAccess")
+                .is_none()
+        );
         encoded["workload"]["config"]["internetAccess"] = json!(false);
         assert_eq!(
             PermanentSpec::decode_write(encoded.clone()).unwrap(),

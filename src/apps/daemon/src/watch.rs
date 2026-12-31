@@ -1,15 +1,15 @@
 use crate::{
+    ApiResult, Limits,
     api::State,
     auth,
     cursor::{Owner, Position},
     now,
     transport::ConnectionPermit,
-    ApiResult, Limits,
 };
 use axum::{
     extract::{
-        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         FromRequestParts,
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
     http::{header, request::Parts, uri::Authority},
     response::Response,
@@ -22,8 +22,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{watch, OwnedSemaphorePermit, Semaphore},
-    time::{interval_at, timeout, timeout_at, Instant, MissedTickBehavior},
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    time::{Instant, MissedTickBehavior, interval_at, timeout, timeout_at},
 };
 use uuid::Uuid;
 
@@ -562,7 +562,7 @@ fn token<S>(state: &State<S>, owner: Owner, scope: Scope, cursor: Cursor) -> Api
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{api::build_state, ApiConfig};
+    use crate::{ApiConfig, api::build_state};
 
     struct CheckpointStore;
 

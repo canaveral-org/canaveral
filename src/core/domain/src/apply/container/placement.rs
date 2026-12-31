@@ -4,8 +4,8 @@ use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
 use canaveral_domain_container::{
-    eligible, eligible_as, serves, serves_as, EXECUTOR_VOLUMES_FEATURE, HOST_EXECUTION_SLOTS,
-    MAX_SERVICE_REPLICAS,
+    EXECUTOR_VOLUMES_FEATURE, HOST_EXECUTION_SLOTS, MAX_SERVICE_REPLICAS, eligible, eligible_as,
+    serves, serves_as,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2358,7 +2358,7 @@ fn due_move(
                                 )? {
                                     match startup(replica) {
                                         None => {
-                                            return Ok(Some(ServiceMove::Trial { slot: replica }))
+                                            return Ok(Some(ServiceMove::Trial { slot: replica }));
                                         }
                                         Some(trial) if clock < trial.until => continue,
                                         Some(_) => {}

@@ -658,10 +658,12 @@ async fn lost_removal_and_binding_answers_read_the_project_before_any_retry(
             .iter()
             .position(|request| request.operation == "bindDatabase")
             .unwrap();
-        assert!(requests
-            .iter()
-            .skip(write + 1)
-            .any(|request| request.operation == resource));
+        assert!(
+            requests
+                .iter()
+                .skip(write + 1)
+                .any(|request| request.operation == resource)
+        );
     }
 }
 
@@ -669,7 +671,7 @@ async fn lost_removal_and_binding_answers_read_the_project_before_any_retry(
 async fn all_canvas_details_share_the_same_width_at_the_normal_window_size(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::{px, size, VisualTestContext};
+    use gpui_kit::{VisualTestContext, px, size};
 
     let fixture = Fixture::signed_in();
     let shop = Shop::new(12).with_databases().with_secrets();
@@ -1165,8 +1167,8 @@ async fn filling_the_missing_named_variable_replaces_the_incomplete_draft(cx: &m
     settle(cx);
     assert_eq!(operations(&fixture), ["editService"]);
     assert_eq!(
-        world.lock().unwrap().shop.services[0]["spec"]["workload"]["config"]["containers"][0]
-            ["environment"][1]["value"],
+        world.lock().unwrap().shop.services[0]["spec"]["workload"]["config"]["containers"][0]["environment"]
+            [1]["value"],
         "north"
     );
 }

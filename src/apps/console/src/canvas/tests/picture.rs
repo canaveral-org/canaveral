@@ -1,11 +1,10 @@
 //! The picture of one block, beside the block itself.
 
 use gpui_kit::{
-    div,
-    test::{TestQueryExt as _, TestWindowExt as _},
     App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, Size, StatefulInteractiveElement as _, Styled as _, TestAppContext,
-    TestSupportExt as _, Window,
+    TestSupportExt as _, Window, div,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 
 use crate::model::palette::Appearance;

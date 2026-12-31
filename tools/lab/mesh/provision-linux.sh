@@ -20,14 +20,20 @@ prepare needs IPv4 forwarding already enabled; its dry run only reports that.
 Run teardown with the same topology arguments after stopping the mesh worker.
 HELP
 }
-fail() { printf 'mesh provisioning: %s\n' "$*" >&2; exit 1; }
+fail() {
+  printf 'mesh provisioning: %s\n' "$*" >&2; exit 1
+}
 dry_run=false
 acknowledge_host_forwarding=false
 mode=${1:-}
 case "$mode" in
-  --help|-h) usage; exit 0 ;;
-  prepare|teardown) shift ;;
-  *) usage >&2; exit 2 ;;
+  --help | -h)
+    usage; exit 0
+    ;;
+  prepare | teardown) shift ;;
+  *)
+    usage >&2; exit 2
+    ;;
 esac
 namespace='' host_link='' installation='' node='' endpoint='' gateway=''
 peers='' peer_count=0
@@ -50,8 +56,12 @@ interface_name() { [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$ && $1 != lo ]]; }
 uuid() { [[ $1 =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ && $1 != 00000000-0000-0000-0000-000000000000 ]]; }
 while (($#)); do
   case "$1" in
-    --dry-run) dry_run=true; shift; continue ;;
-    --acknowledge-host-forwarding) acknowledge_host_forwarding=true; shift; continue ;;
+    --dry-run)
+      dry_run=true; shift; continue
+      ;;
+    --acknowledge-host-forwarding)
+      acknowledge_host_forwarding=true; shift; continue
+      ;;
     --namespace) field=namespace ;;
     --host-link) field=host_link ;;
     --installation) field=installation ;;
@@ -67,7 +77,8 @@ while (($#)); do
       peers+="$address=$hop"$'\n'
       peer_count=$((peer_count + 1))
       shift 2
-      continue ;;
+      continue
+      ;;
     *) fail "unknown option $1" ;;
   esac
   [[ -n ${2:-} && $2 != --* && -z ${!field} ]] || fail "missing or repeated $1"
@@ -82,7 +93,8 @@ unicast "$endpoint" && unicast "$gateway" && [[ $endpoint != "$gateway" ]] || fa
 ((peer_count > 0 && peer_count <= 64)) || fail 'provide between 1 and 64 peers'
 peers=$(printf '%s' "$peers" | LC_ALL=C sort)
 for peer in $peers; do
-  address=${peer%%=*}; hop=${peer#*=}
+  address=${peer%%=*}
+  hop=${peer#*=}
   [[ $address != "$endpoint" && $address != "$gateway" && $hop != "$endpoint" && $hop != "$gateway" && -z $(peer_hop "$hop") ]] ||
     fail 'an endpoint or gateway overlaps a peer or a next hop'
 done
@@ -151,7 +163,10 @@ if [[ $dry_run == false ]]; then
   exec 9>"$state_dir/.lock"
   flock -x 9
 fi
-run() { if [[ $dry_run == true ]]; then printf '%q ' "$@"; printf '\n'; else mesh_run "$@"; fi; }
+run() { if [[ $dry_run == true ]]; then
+  printf '%q ' "$@"
+  printf '\n'
+else mesh_run "$@"; fi; }
 
 namespace_exists() {
   local names
@@ -211,7 +226,8 @@ restore_routes() {
     restored=true
   fi
   for peer in $peers; do
-    address=${peer%%=*}; hop=${peer#*=}
+    address=${peer%%=*}
+    hop=${peer#*=}
     absent_route "$address" || continue
     direct_hop "$hop" >/dev/null || fail "next hop $hop is not directly reachable on a host link"
     run ip -4 route add "$address/32" via "$hop" proto "$route_protocol"
@@ -263,39 +279,45 @@ links=$(ip -j link show) || fail 'cannot inspect host links'
 if jq -e --arg name "$host_link" 'any(.[]; .ifname == $name)' <<<"$links" >/dev/null; then
   fail 'host link already exists without an ownership marker'
 fi
-if [[ $mode == teardown ]]; then printf 'mesh topology is already absent\n'; exit 0; fi
+if [[ $mode == teardown ]]; then
+  printf 'mesh topology is already absent\n'; exit 0
+fi
 
 route_table=$(ip -j -4 route show table all | jq -er '[.[] | .dst // "default"] | .[]') || fail 'cannot inspect host routes'
 sockets=$(ss -H -ntu) || fail 'cannot inspect host sockets'
 ipv4_number() {
   local a b c d
   IFS=. read -r a b c d <<<"$1"
-  printf '%u' "$(( (a << 24) | (b << 16) | (c << 8) | d ))"
+  printf '%u' "$(((a << 24) | (b << 16) | (c << 8) | d))"
 }
 check_unused() {
   local target=$1 route base width network number mask socket peer
   number=$(ipv4_number "$target")
   while IFS= read -r route; do
     [[ $route != default ]] || continue
-    base=${route%/*}; width=32
+    base=${route%/*}
+    width=32
     if [[ $route == */* ]]; then width=${route#*/}; fi
     if ! ipv4 "$base" || [[ ! $width =~ ^(0|[1-9][0-9]?)$ ]] || ((width > 32)); then
       fail "cannot interpret host route $route"
     fi
     network=$(ipv4_number "$base")
-    mask=$(( (0xffffffff << (32 - width)) & 0xffffffff ))
+    mask=$(((0xffffffff << (32 - width)) & 0xffffffff))
     (((number & mask) != (network & mask))) || fail "$target overlaps the existing host route $route"
   done <<<"$route_table"
   while read -r socket; do
     peer=${socket%:*}
-    peer=${peer#\[}; peer=${peer%\]}; peer=${peer#::ffff:}
+    peer=${peer#\[}
+    peer=${peer%\]}
+    peer=${peer#::ffff:}
     [[ $peer != "$target" ]] || fail "$target is in use by a host socket"
   done < <(awk '{print $NF}' <<<"$sockets")
 }
 check_unused "$endpoint"
 check_unused "$gateway"
 for peer in $peers; do
-  address=${peer%%=*}; hop=${peer#*=}
+  address=${peer%%=*}
+  hop=${peer#*=}
   check_unused "$address"
   hop_device=$(direct_hop "$hop") || fail "next hop $hop is not directly reachable on a host link"
   if [[ $dry_run == false ]]; then mesh_wait_link carrier "$hop_device"; fi
@@ -316,8 +338,10 @@ rollback() {
   fi
 }
 trap rollback EXIT
-run ip netns add "$namespace"; new_namespace=true
-run ip link add "$host_link" type veth peer name uplink netns "$namespace"; new_host_link=true
+run ip netns add "$namespace"
+new_namespace=true
+run ip link add "$host_link" type veth peer name uplink netns "$namespace"
+new_host_link=true
 run ip link set "$host_link" alias "$owner"
 for link in mesh-lan mesh-wan; do run ip -n "$namespace" link add "$link" type bridge; done
 run ip -n "$namespace" link add g-in type veth peer name g-out
@@ -343,7 +367,8 @@ run ip -n "$namespace" -4 route add "$gateway/32" dev mesh-lan scope link src "$
 run ip -4 route add "$endpoint/32" dev "$host_link" proto "$route_protocol" scope link
 new_endpoint=true
 for peer in $peers; do
-  address=${peer%%=*}; hop=${peer#*=}
+  address=${peer%%=*}
+  hop=${peer#*=}
   run ip -4 route add "$address/32" via "$hop" proto "$route_protocol"
   new_peers+="$peer"$'\n'
   run ip -n "$namespace" -4 route add "$address/32" via "$gateway" dev mesh-lan src "$endpoint"

@@ -1,6 +1,6 @@
 use super::{liveness, project_endpoints, recovery, *};
-use canaveral_container::{self as containers, registry, ContainerRuntime};
-use canaveral_domain::network::{disjoint_workload_range, HostProjectNetwork};
+use canaveral_container::{self as containers, ContainerRuntime, registry};
+use canaveral_domain::network::{HostProjectNetwork, disjoint_workload_range};
 use canaveral_network as network;
 use canaveral_supervisor::{self as ss, renewal as wire};
 use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
@@ -3538,11 +3538,7 @@ mod rate_limit_tests {
         let mut asked = 0;
         let answer = after_rate_limit(|| {
             asked += 1;
-            if asked < 3 {
-                limited()
-            } else {
-                Ok(asked)
-            }
+            if asked < 3 { limited() } else { Ok(asked) }
         });
         assert!(matches!(answer, Ok(3)));
         let mut asked = 0;
@@ -3556,11 +3552,13 @@ mod rate_limit_tests {
         ));
         assert_eq!(asked, 1);
         let mut asked = 0;
-        assert!(after_rate_limit(|| {
-            asked += 1;
-            limited()
-        })
-        .is_err());
+        assert!(
+            after_rate_limit(|| {
+                asked += 1;
+                limited()
+            })
+            .is_err()
+        );
         assert_eq!(asked, RATE_LIMIT_RETRIES + 1);
     }
 }

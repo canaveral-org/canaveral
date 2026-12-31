@@ -4,7 +4,7 @@ use super::*;
 use crate::testing::compute::vm_spec;
 use crate::{StackReleaseAction, StackReleaseResult};
 use canaveral_domain_cluster::{
-    LevelId, LevelKind, WaitReason, WaitingWork, WorkKind, WorkQueue, CRITICAL, HIGH, LOW, NORMAL,
+    CRITICAL, HIGH, LOW, LevelId, LevelKind, NORMAL, WaitReason, WaitingWork, WorkKind, WorkQueue,
 };
 
 fn work(tx: &MemoryTransaction, actor: Actor, project: ProjectScope) -> WorkQueue {
@@ -401,10 +401,12 @@ fn waiting_service_can_make_room_again_after_its_held_machine_is_lost() {
     let replacement = schedule_permanent(&mut before_expiry, service, 121).unwrap();
     assert_eq!(replacement.node_id, SECOND.node_id);
     assert_eq!(replacement.notices[0].request_id, other.id);
-    assert!(before_expiry
-        .get(&RecordKey::EphemeralHold(HOST.node_id))
-        .unwrap()
-        .is_none());
+    assert!(
+        before_expiry
+            .get(&RecordKey::EphemeralHold(HOST.node_id))
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         sandbox_row(&before_expiry, &victim).state,
         EphemeralState::Pausing
@@ -413,10 +415,11 @@ fn waiting_service_can_make_room_again_after_its_held_machine_is_lost() {
 
     maintenance::advance(&mut tx, hold.expires_at).unwrap();
     environment::maintain(&mut tx, hold.expires_at, true).unwrap();
-    assert!(tx
-        .get(&RecordKey::EphemeralHold(HOST.node_id))
-        .unwrap()
-        .is_none());
+    assert!(
+        tx.get(&RecordKey::EphemeralHold(HOST.node_id))
+            .unwrap()
+            .is_none()
+    );
     attest(&mut tx, SECOND);
     let replacement = schedule_permanent(&mut tx, service, 122).unwrap();
     assert_eq!(replacement.node_id, SECOND.node_id);
@@ -451,10 +454,11 @@ fn service_assignment_elsewhere_consumes_a_fenced_hold() {
     );
     attest(&mut tx, SECOND);
     assert_eq!(reserve_replica(&mut tx, service, 0), SECOND);
-    assert!(tx
-        .get(&RecordKey::EphemeralHold(HOST.node_id))
-        .unwrap()
-        .is_none());
+    assert!(
+        tx.get(&RecordKey::EphemeralHold(HOST.node_id))
+            .unwrap()
+            .is_none()
+    );
     fenced.cluster.placement.fenced = false;
     put_node(&mut tx, fenced);
     assert_eq!(sandbox_row(&tx, &victim).state, EphemeralState::Ready);
@@ -483,10 +487,11 @@ fn deleting_a_waiting_service_withdraws_its_fenced_hold() {
         ),
     ));
     assert_eq!(deleted.state, PermanentState::Deleting);
-    assert!(tx
-        .get(&RecordKey::EphemeralHold(HOST.node_id))
-        .unwrap()
-        .is_none());
+    assert!(
+        tx.get(&RecordKey::EphemeralHold(HOST.node_id))
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(sandbox_row(&tx, &victim).state, EphemeralState::Ready);
     environment::check_invariants(&tx).unwrap();
 }
@@ -510,10 +515,11 @@ fn restoring_a_waiting_service_withdraws_its_old_generation_hold() {
         permanent::row(&tx, service).ok().unwrap().generation,
         generation + 100
     );
-    assert!(tx
-        .get(&RecordKey::EphemeralHold(HOST.node_id))
-        .unwrap()
-        .is_none());
+    assert!(
+        tx.get(&RecordKey::EphemeralHold(HOST.node_id))
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(sandbox_row(&tx, &victim).state, EphemeralState::Ready);
     environment::check_invariants(&tx).unwrap();
 }
@@ -1115,10 +1121,12 @@ fn priority_stop_frees_only_the_needed_copy_and_keeps_its_reason() {
         at_committed_clock(&mut tx, schedule(122)),
         Applied::EphemeralHold(None)
     );
-    assert!(work(&tx, owner, project)
-        .running
-        .iter()
-        .all(|row| row.priority_interruption.is_none()));
+    assert!(
+        work(&tx, owner, project)
+            .running
+            .iter()
+            .all(|row| row.priority_interruption.is_none())
+    );
 
     let mut levels = PriorityLevels::default();
     let level = levels.rank(NORMAL).unwrap();
@@ -1201,10 +1209,12 @@ fn priority_stop_frees_only_the_needed_copy_and_keeps_its_reason() {
             && row.priority_interruption == Some(PriorityInterruption::Stopped)
     }));
     reserve_replica(&mut tx, second, 0);
-    assert!(work(&tx, owner, project)
-        .running
-        .iter()
-        .any(|row| { row.work.id == Some(first.id) && row.work.replica != replica }));
+    assert!(
+        work(&tx, owner, project)
+            .running
+            .iter()
+            .any(|row| { row.work.id == Some(first.id) && row.work.replica != replica })
+    );
 }
 
 #[test]
@@ -1312,18 +1322,24 @@ fn the_scheduler_keeps_default_app_database_and_vm_reservations() {
             .any(|row| { row.work.id == Some(challenger.id) && row.reason == WaitReason::Room }),
         "{before:?}"
     );
-    assert!(before
-        .running
-        .iter()
-        .any(|row| row.work.id == Some(app.id) && row.work.level.id == HIGH));
-    assert!(before
-        .running
-        .iter()
-        .any(|row| row.work.id == Some(db_service.id) && row.work.level.id == CRITICAL));
-    assert!(before
-        .running
-        .iter()
-        .any(|row| row.work.id == Some(vm.id) && row.work.level.id == HIGH));
+    assert!(
+        before
+            .running
+            .iter()
+            .any(|row| row.work.id == Some(app.id) && row.work.level.id == HIGH)
+    );
+    assert!(
+        before
+            .running
+            .iter()
+            .any(|row| row.work.id == Some(db_service.id) && row.work.level.id == CRITICAL)
+    );
+    assert!(
+        before
+            .running
+            .iter()
+            .any(|row| row.work.id == Some(vm.id) && row.work.level.id == HIGH)
+    );
     let outcome = at_committed_clock(
         &mut tx,
         command(
@@ -1508,13 +1524,15 @@ fn a_stack_release_waits_for_a_priority_stopped_copy_to_have_room() {
         }
         assert_eq!(cluster.serving(service).len(), 1);
         assert_eq!(cluster.serving(challenger).len(), 1);
-        assert!(work(&cluster.tx, owner, project)
-            .waiting
-            .iter()
-            .any(|copy| {
-                copy.work.id == Some(service.id)
-                    && copy.priority_interruption == Some(PriorityInterruption::Stopped)
-            }));
+        assert!(
+            work(&cluster.tx, owner, project)
+                .waiting
+                .iter()
+                .any(|copy| {
+                    copy.work.id == Some(service.id)
+                        && copy.priority_interruption == Some(PriorityInterruption::Stopped)
+                })
+        );
 
         let wanted = if rolling_back { first } else { third };
         let mut release = if rolling_back {

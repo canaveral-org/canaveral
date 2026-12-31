@@ -5,7 +5,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use canaveral_sdk_codegen::{check, write, CONTRACT, WRITE};
+use canaveral_sdk_codegen::{CONTRACT, WRITE, check, write};
 
 const USAGE: &str = "\
 usage: canaveral-sdk-codegen [--check] [--repo DIR]

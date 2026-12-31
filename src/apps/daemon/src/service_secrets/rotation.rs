@@ -1,7 +1,7 @@
 //! Advance the committed replacement. A new leader reads the same phase and
 //! uses that phase's keys from disk before submitting another command.
 
-use super::{unavailable, Custody, SecretContext};
+use super::{Custody, SecretContext, unavailable};
 use canaveral_domain::{
     Actor, Applied, Command, CommandV2, ErrorCode, Mutation, Outcome, Query, QueryKind,
     SecretsKeyChange, SecretsKeyId, SecretsKeyStep, SecretsRotation, SecretsRotationProblem,
@@ -378,7 +378,9 @@ impl Custody {
                     tracing::warn!(voters = ?waiting, "secrets key replacement is waiting for voters");
                 }
                 if lost {
-                    tracing::warn!("the previous secrets key is unavailable on every voter; enter the listed values again");
+                    tracing::warn!(
+                        "the previous secrets key is unavailable on every voter; enter the listed values again"
+                    );
                 }
                 Ok(())
             }

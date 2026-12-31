@@ -320,11 +320,28 @@ async fn shared_http_without_the_redirect_answers_only_the_authority() {
 async fn shared_http_bounds_headers_slow_reads_and_keep_alive() {
     let fixture = Fixture::new();
     for (wire, expected) in [
-        (format!("GET / HTTP/1.1\r\nHost: {NAME}\r\nX-Large: {}\r\n\r\n", "x".repeat(MAX_HEADER_BYTES)), "HTTP/1.1 431"),
-        (format!("GET / HTTP/1.1\r\nHost: {NAME}\r\nHost: other.example.com\r\n\r\n"), "HTTP/1.1 404"),
+        (
+            format!(
+                "GET / HTTP/1.1\r\nHost: {NAME}\r\nX-Large: {}\r\n\r\n",
+                "x".repeat(MAX_HEADER_BYTES)
+            ),
+            "HTTP/1.1 431",
+        ),
+        (
+            format!("GET / HTTP/1.1\r\nHost: {NAME}\r\nHost: other.example.com\r\n\r\n"),
+            "HTTP/1.1 404",
+        ),
         ("GET / HTTP/1.1\r\n\r\n".to_owned(), "HTTP/1.1 404"),
-        (format!("GET /one HTTP/1.1\r\nHost: {NAME}\r\n\r\nGET /two HTTP/1.1\r\nHost: {NAME}\r\n\r\n"), "HTTP/1.1 308"),
-        (format!("POST /one HTTP/1.1\r\nHost: {NAME}\r\nContent-Length: 1000000\r\n\r\n"), "HTTP/1.1 308"),
+        (
+            format!(
+                "GET /one HTTP/1.1\r\nHost: {NAME}\r\n\r\nGET /two HTTP/1.1\r\nHost: {NAME}\r\n\r\n"
+            ),
+            "HTTP/1.1 308",
+        ),
+        (
+            format!("POST /one HTTP/1.1\r\nHost: {NAME}\r\nContent-Length: 1000000\r\n\r\n"),
+            "HTTP/1.1 308",
+        ),
     ] {
         let (mut client, server) = tokio::io::duplex(MAX_HEADER_BYTES * 2);
         let task = tokio::spawn(serve(fixture.access(), server));
@@ -603,9 +620,11 @@ async fn shared_http_keeps_every_visitor_of_an_address_that_stays() {
         let late = nanos(MAX_SNAPSHOT_AGE);
         fixture.clock.now.store(late, Ordering::Relaxed);
         clients.push(TcpStream::connect(address).await.unwrap());
-        assert!(tokio::time::timeout(WATCH_INTERVAL * 4, &mut next)
-            .await
-            .is_err());
+        assert!(
+            tokio::time::timeout(WATCH_INTERVAL * 4, &mut next)
+                .await
+                .is_err()
+        );
     }
     assert_eq!(listeners.waiting.len(), 1);
     for _ in 0..ACCEPT_QUEUE {
@@ -694,8 +713,10 @@ async fn shared_http_two_nodes_answer_and_fenced_node_closes() {
         let address = bound.lock().unwrap()[&f.addresses[0]];
         serving.push((engine, address, get(address, &paths).await));
     }
-    let [(fenced, fenced_addr, first_response), (healthy, healthy_addr, second_response)] =
-        serving.as_slice()
+    let [
+        (fenced, fenced_addr, first_response),
+        (healthy, healthy_addr, second_response),
+    ] = serving.as_slice()
     else {
         panic!("two serving nodes expected");
     };
@@ -707,10 +728,12 @@ async fn shared_http_two_nodes_answer_and_fenced_node_closes() {
     revoked.hostname_challenges.clear();
     fenced.restrict(first.clock.boot, 0, revoked).await.unwrap();
     assert_eq!(fenced.challenge_acknowledgement().await.unwrap(), None);
-    assert!(tokio::time::timeout(LIMIT, TcpStream::connect(fenced_addr))
-        .await
-        .unwrap()
-        .is_err());
+    assert!(
+        tokio::time::timeout(LIMIT, TcpStream::connect(fenced_addr))
+            .await
+            .unwrap()
+            .is_err()
+    );
     assert_eq!(get(*healthy_addr, &paths).await, *second_response);
 
     let mut withdrawn = second.projection;

@@ -1,7 +1,7 @@
 //! What the Console says of the passwords and keys of a service.
 
 use super::permanent;
-use crate::model::secrets::{Used, PER_CONTAINER};
+use crate::model::secrets::{PER_CONTAINER, Used};
 use canaveral_sdk::types::{PermanentManager, ServiceResource};
 
 pub const SECTION: &str = "Secrets";
@@ -34,15 +34,12 @@ pub const READER_CHOICE: &str = "Container";
 
 pub const REPLACE: &str = "New value";
 pub const REPLACE_TITLE: &str = "Give a secret a new value";
-pub const REPLACE_INTRO: &str =
-    "Copies that run now keep the old value until they start again. Stop the service and start it again to give them the new one.";
+pub const REPLACE_INTRO: &str = "Copies that run now keep the old value until they start again. Stop the service and start it again to give them the new one.";
 
 pub const TAKE: &str = "Take away";
 pub const TAKE_TITLE: &str = "Take a secret from the service";
-pub const TAKE_INTRO: &str =
-    "This replaces every copy with one that does not have the secret. An app that needs it may not start.";
-pub const TAKE_LATER_INTRO: &str =
-    "The service does not have the secret when it starts again. An app that needs it may not start.";
+pub const TAKE_INTRO: &str = "This replaces every copy with one that does not have the secret. An app that needs it may not start.";
+pub const TAKE_LATER_INTRO: &str = "The service does not have the secret when it starts again. An app that needs it may not start.";
 
 pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete a secret";

@@ -670,7 +670,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compute::fake::{work, FakeAttachments, FakeMedia};
+    use crate::compute::fake::{FakeAttachments, FakeMedia, work};
     use canaveral_domain::{ImageRef, ProjectScope, Resources, VmBoot};
     use canaveral_vm::testing::{Injection, MemoryDriver, Operation, RecoveryCut};
 

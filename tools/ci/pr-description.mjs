@@ -34,14 +34,23 @@ function sections(markdown) {
 
 export function descriptionProblems(body, template, author) {
   if (exemptAuthors.includes(author)) return [];
-  const filled = new Set(sections(body ?? '').filter(section => section.filled)
-    .map(section => section.heading.toLowerCase()));
-  return sections(template).filter(section => !filled.has(section.heading.toLowerCase()))
-    .map(({ heading }) => 'Add content under a "## ' + heading + '" heading. See ' + templatePath + '.');
+  const filled = new Set(
+    sections(body ?? '')
+      .filter((section) => section.filled)
+      .map((section) => section.heading.toLowerCase()),
+  );
+  return sections(template)
+    .filter((section) => !filled.has(section.heading.toLowerCase()))
+    .map(
+      ({ heading }) =>
+        'Add content under a "## ' + heading + '" heading. See ' + templatePath + '.',
+    );
 }
 
 function annotation(message) {
-  return '::error::' + message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+  return (
+    '::error::' + message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+  );
 }
 
 function main(args, env) {
@@ -51,7 +60,11 @@ function main(args, env) {
       body = readFileSync(args[0] === '-' ? 0 : args[0], 'utf8');
     } else if (!args.length && env.GITHUB_EVENT_PATH) {
       const { pull_request: pr } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-      if (!pr || !(pr.body === null || typeof pr.body === 'string') || typeof pr.user?.login !== 'string') {
+      if (
+        !pr ||
+        !(pr.body === null || typeof pr.body === 'string') ||
+        typeof pr.user?.login !== 'string'
+      ) {
         throw new Error('Expected a pull_request body and author login in GITHUB_EVENT_PATH.');
       }
       body = pr.body;
@@ -67,9 +80,11 @@ function main(args, env) {
       if (env.GITHUB_ACTIONS === 'true') console.log(annotation(problem));
     }
     if (!problems.length) {
-      console.log(exemptAuthors.includes(author)
-        ? 'PR description check passed (Renovate is exempt).'
-        : 'PR description check passed.');
+      console.log(
+        exemptAuthors.includes(author)
+          ? 'PR description check passed (Renovate is exempt).'
+          : 'PR description check passed.',
+      );
     }
     return problems.length ? 1 : 0;
   } catch (error) {

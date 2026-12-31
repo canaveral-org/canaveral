@@ -128,8 +128,10 @@ fn the_report_follows_a_machine_from_the_drain_until_it_is_back() {
     let away = cluster.of(later, from);
     assert_eq!(away.not_back, [NotBackReason::NoContact]);
     assert_eq!(reasons(&away), []);
-    assert!(reasons(&cluster.of(later, other))
-        .contains(&(MaintenanceBlockReason::OtherNodeDown, Some(from.node_id))));
+    assert!(
+        reasons(&cluster.of(later, other))
+            .contains(&(MaintenanceBlockReason::OtherNodeDown, Some(from.node_id)))
+    );
 
     // Right after the start, older reports can still make it look ready.
     let started = later + 30;

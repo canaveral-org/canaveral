@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use canaveral_sdk::types::ServiceResource;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, App, AppContext as _, Context, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{

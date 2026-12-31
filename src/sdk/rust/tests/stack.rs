@@ -2,14 +2,14 @@
 //! project moves under it.
 
 use canaveral_sdk::{
+    Uuid,
     stack::{
-        read, resource_id, stack_id, Action, ApplyFailure, Choices, Done, File, Finish, Kind,
-        Reason, StackProject,
+        Action, ApplyFailure, Choices, Done, File, Finish, Kind, Reason, StackProject, read,
+        resource_id, stack_id,
     },
     testing::{FakeApi, FakeRequest, FakeResponse},
-    Uuid,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const ORGANISATION: Uuid = Uuid::from_u128(1);
 const PROJECT: Uuid = Uuid::from_u128(2);
@@ -323,9 +323,11 @@ async fn a_removal_releases_waits_and_deletes() {
     let sent = fixture.sent();
     assert_eq!(sent[0].body, json!({"manager": {"kind": "direct"}}));
     assert_eq!(sent.len(), 5);
-    assert!(sent[1..]
-        .iter()
-        .all(|request| request.expected_version == Some(4)));
+    assert!(
+        sent[1..]
+            .iter()
+            .all(|request| request.expected_version == Some(4))
+    );
 }
 
 /// The next run cannot know why nobody manages it, so the error says that it

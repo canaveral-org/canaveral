@@ -6,10 +6,14 @@
 # leftover launch state, or when the helper would not start in a desktop session.
 # CANAVERAL_CHECK_ROOT and CANAVERAL_CHECK_PATH exist only for portable tests.
 set -u
-PATH="${CANAVERAL_CHECK_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"; export PATH
+PATH="${CANAVERAL_CHECK_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+export PATH
 root="${CANAVERAL_CHECK_ROOT:-}"
 failures=0
-fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
+fail() {
+  echo "FAIL: $*" >&2
+  failures=$((failures + 1))
+}
 app="$root/Applications/Canaveral Assigned Guest.app"
 helper="/Applications/Canaveral Assigned Guest.app/Contents/MacOS/CanaveralAssignedGuest"
 agent="$root/Library/LaunchAgents/app.canaveral.assigned-guest.plist"
@@ -28,7 +32,7 @@ done
 
 for home in "$root"/Users/*; do
   [ -d "$home" ] || continue
-  case "$(basename "$home")" in Shared|Guest) continue ;; esac
+  case "$(basename "$home")" in Shared | Guest) continue ;; esac
   state="$home/Library/Application Support/Canaveral Guest"
   # Launch markers and journals belong to one launch only. A boot during preparation
   # leaves only the empty service lock, which carries no identity.
@@ -62,5 +66,7 @@ for setting in sleep displaysleep; do
 done
 [ -f "$root/private/var/db/.AppleSetupDone" ] || fail "Setup Assistant has not finished."
 
-if [ "$failures" -gt 0 ]; then echo "Image identity check failed ($failures)." >&2; exit 1; fi
+if [ "$failures" -gt 0 ]; then
+  echo "Image identity check failed ($failures)." >&2; exit 1
+fi
 echo "Image identity check passed for automatic login user $user."

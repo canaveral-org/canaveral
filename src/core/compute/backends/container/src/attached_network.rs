@@ -1,4 +1,4 @@
-use crate::{registry::RegistryProject, Execution, Id};
+use crate::{Execution, Id, registry::RegistryProject};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
 

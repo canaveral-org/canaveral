@@ -1898,7 +1898,7 @@ impl ContainerRuntime for Runtime {
         let exclusion = match self.engine.exclusion_inventory(&target) {
             Ok(ExclusionInventory::Absent) => ExclusionProof::Inventory,
             Ok(ExclusionInventory::Present) => {
-                return Ok(Outcome::Refused(Refusal::ExclusionVisible))
+                return Ok(Outcome::Refused(Refusal::ExclusionVisible));
             }
             Ok(ExclusionInventory::Unreachable) => {
                 let Some(evidence) = proof

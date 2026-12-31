@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use canaveral_sdk::testing::{FakeRequest, FakeStream};
-use common::{click, click_far_in_panel, dialog_open, DATABASE, NODE_ONE};
+use common::{DATABASE, NODE_ONE, click, click_far_in_panel, dialog_open};
 use gpui_kit::AnyWindowHandle;
 use serde_json::Value;
 

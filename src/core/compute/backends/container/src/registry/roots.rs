@@ -21,7 +21,7 @@ fn load() -> Result<Vec<Certificate>, PullError> {
             Ok(pem) => {
                 return checked(
                     Certificate::from_pem_bundle(&pem).map_err(|_| PullError::Transport)?,
-                )
+                );
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(PullError::Transport),

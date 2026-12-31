@@ -143,10 +143,12 @@ fn an_election_gives_recovery_time_to_prove_a_restored_copy_again() {
         ),
         "{ended:?}"
     );
-    assert!(ended
-        .steps
-        .iter()
-        .any(|step| step.action == Restored && step.at > deadline));
+    assert!(
+        ended
+            .steps
+            .iter()
+            .any(|step| step.action == Restored && step.at > deadline)
+    );
     assert_eq!(live(&cluster, cluster.service()).spec, good);
     assert_eq!(cluster.serving(cluster.service()).len(), 1);
 }
@@ -215,10 +217,12 @@ fn an_election_gives_the_old_volume_writer_time_to_prove_readiness_again() {
         ),
         "{ended:?}"
     );
-    assert!(ended
-        .steps
-        .iter()
-        .any(|step| step.service == "fixture" && step.action == Restored && step.at > deadline));
+    assert!(
+        ended
+            .steps
+            .iter()
+            .any(|step| step.service == "fixture" && step.action == Restored && step.at > deadline)
+    );
     assert_eq!(live(&cluster, donor).spec, writer);
     assert_eq!(cluster.serving(donor).len(), 1);
 }

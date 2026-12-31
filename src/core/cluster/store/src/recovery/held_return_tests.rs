@@ -325,7 +325,7 @@ pub(super) async fn rehearse(
 // ---------------------------------------------------------------------------
 // Regular tests on real keyed grants in private fixture stores.
 
-use super::rejoin_stage::return_lost::{enroll, enrolled_lone, Frozen};
+use super::rejoin_stage::return_lost::{Frozen, enroll, enrolled_lone};
 
 /// One survivor of two, holding one real keyed confirmation and its
 /// admission and no other hold, frozen on a planted roster whose lost

@@ -10,7 +10,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -455,9 +455,10 @@ mod tests {
             let path = Path::new("/nonexistent");
             assert!(host.clock().is_err());
             assert!(host.supervisor(path).is_err());
-            assert!(host
-                .simulator_tree(path, path, "u", TreeProbe::Observe)
-                .is_err());
+            assert!(
+                host.simulator_tree(path, path, "u", TreeProbe::Observe)
+                    .is_err()
+            );
             let launch = host.supervise(path, &serde_json::json!({})).unwrap_err();
             assert_ne!(launch.exit, Some(SUPERVISOR_REFUSED));
         }

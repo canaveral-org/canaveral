@@ -4,17 +4,17 @@
 use std::collections::HashSet;
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, rgb, svg, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _, px, rgb, svg,
 };
 
 use super::{
+    BlockView, GroupId, Refusal, Zoom,
     outline::told_apart,
     paint::OVERVIEW,
-    scene::{count, Item},
-    view::{surface, CanvasView, Gesture},
-    BlockView, GroupId, Refusal, Zoom,
+    scene::{Item, count},
+    view::{CanvasView, Gesture, surface},
 };
 use crate::{
     kit::{

@@ -1,17 +1,17 @@
 use super::{
-    admission, control::Epochs, control_state, save_control_state, timeout, unavailable, wire,
-    ConsensusGate, LeaderCommandAuthority, LogPosition, PendingLeaderCommand, Revision,
-    MAX_COMMAND_BYTES,
+    ConsensusGate, LeaderCommandAuthority, LogPosition, MAX_COMMAND_BYTES, PendingLeaderCommand,
+    Revision, admission, control::Epochs, control_state, save_control_state, timeout, unavailable,
+    wire,
 };
 use crate::{
-    database::raft_state,
-    raft::{LogId, Membership, Prepared, MEMBERSHIP},
-    records::Rows,
     SqliteStore, StoreMarker,
+    database::raft_state,
+    raft::{LogId, MEMBERSHIP, Membership, Prepared},
+    records::Rows,
 };
 use canaveral_domain::{
-    Applied, Command, ErrorCode, Mutation, NodeActor, NodeState, Outcome, StorageResult,
-    StoreError, MAX_MAINTENANCE_DURATION_NS,
+    Applied, Command, ErrorCode, MAX_MAINTENANCE_DURATION_NS, Mutation, NodeActor, NodeState,
+    Outcome, StorageResult, StoreError,
 };
 use futures_util::StreamExt;
 use rusqlite::Connection;

@@ -10,18 +10,18 @@ use gpui_kit::{
 };
 
 use super::{
+    ServicePanel, Tab,
     model::{deployments, facts::Where, text as words},
     view::said,
-    ServicePanel, Tab,
 };
 use crate::{
-    kit::{self, detail_panel, ButtonKind, ButtonState},
+    kit::{self, ButtonKind, ButtonState, detail_panel},
     model::{
         format,
         live::LiveState,
         look::Tone,
         services::{Copy, CopyState},
-        text::{services as list_words, TRY_AGAIN},
+        text::{TRY_AGAIN, services as list_words},
     },
 };
 

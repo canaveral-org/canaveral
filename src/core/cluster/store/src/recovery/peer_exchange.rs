@@ -37,14 +37,14 @@
 //! through [`RecoveryEntry::Enabled`], which only test builds have.
 
 use super::{
-    collected_receipts, intake, record_receipt, refusal_reason, CandidateProof, Receipt,
-    RecoveryEntry, StoreMarker, SurrenderError,
+    CandidateProof, Receipt, RecoveryEntry, StoreMarker, SurrenderError, collected_receipts,
+    intake, record_receipt, refusal_reason,
 };
 use crate::replication::{EnrolledPeers, Peer, PeerIdentity, TlsTransport, Transport};
 use canaveral_domain::SignedRecoveryApproval;
 use rustls::{
-    pki_types::{CertificateDer, PrivateKeyDer},
     RootCertStore,
+    pki_types::{CertificateDer, PrivateKeyDer},
 };
 use serde::{Deserialize, Serialize};
 use std::{future::Future, io, path::PathBuf, sync::Mutex, time::Duration};
@@ -287,7 +287,7 @@ impl Endpoint {
             _ => {
                 return Err(ExchangeError::Surrender(
                     SurrenderError::IncompleteSurrenders,
-                ))
+                ));
             }
         };
         match self.exchange(&Request::Received(receipt.clone())).await? {

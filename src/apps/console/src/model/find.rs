@@ -1,7 +1,7 @@
 //! Text matching for the window's search.
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
-use icu_properties::{props::GeneralCategory, CodePointMapData};
+use icu_properties::{CodePointMapData, props::GeneralCategory};
 
 fn fold(text: &str) -> String {
     use GeneralCategory::{EnclosingMark, NonspacingMark, SpacingMark};
@@ -77,13 +77,17 @@ mod tests {
         assert_eq!(Query::new("web").rank("The website", ""), Some(1));
         assert_eq!(Query::new("web").rank("Mywebsite", ""), Some(2));
         assert_eq!(Query::new("web").rank("Front", "Web"), Some(3));
-        assert!(Query::new("ecl CAF")
-            .rank("Éclair server", "Café Lab")
-            .is_some());
+        assert!(
+            Query::new("ecl CAF")
+                .rank("Éclair server", "Café Lab")
+                .is_some()
+        );
         assert!(Query::new("Ås").rank("A\u{30a}se", "").is_some());
         assert!(Query::new("tokyo").rank("Tokyo", "").is_some());
-        assert!(!Query::new("ecl second")
-            .rank("Éclair server", "Café Lab")
-            .is_some());
+        assert!(
+            !Query::new("ecl second")
+                .rank("Éclair server", "Café Lab")
+                .is_some()
+        );
     }
 }

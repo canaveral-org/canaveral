@@ -3,8 +3,8 @@
 use std::{collections::VecDeque, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Theme, ThemeConfig, ThemeConfigColors, ThemeMode},
     App, Context, Global, SharedString, Subscription, Window, WindowAppearance,
+    component::{ActiveTheme as _, Theme, ThemeConfig, ThemeConfigColors, ThemeMode},
 };
 
 use super::{system, text_size, theme_store::Store};
@@ -469,7 +469,7 @@ mod tests {
     #[gpui_kit::test]
     fn dark_fields_and_outline_buttons_keep_text_and_hints_readable(cx: &mut TestAppContext) {
         use crate::model::themes::BuiltIn;
-        use gpui_kit::{rgb, Rgba};
+        use gpui_kit::{Rgba, rgb};
 
         cx.update(|cx| {
             super::super::init(cx);
@@ -494,12 +494,14 @@ mod tests {
                             [pixel.r, pixel.g, pixel.b].map(|c| (c * 255.).round() as u32);
                         let actual = Rgb(r << 16 | g << 8 | b);
                         let expected = ground.towards(p.control_edge, DARK_FIELD_SHARE);
-                        assert!(actual
-                            .0
-                            .to_be_bytes()
-                            .into_iter()
-                            .zip(expected.0.to_be_bytes())
-                            .all(|(a, b)| a.abs_diff(b) <= 1));
+                        assert!(
+                            actual
+                                .0
+                                .to_be_bytes()
+                                .into_iter()
+                                .zip(expected.0.to_be_bytes())
+                                .all(|(a, b)| a.abs_diff(b) <= 1)
+                        );
                         assert!(
                             p.ink.contrast(actual) >= minimum,
                             "ink {built_in:?} {contrast:?}"

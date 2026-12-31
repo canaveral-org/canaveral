@@ -9,7 +9,7 @@ use canaveral_domain::{
     EphemeralLease, EphemeralRequest, EphemeralSpec, ImageSource, NodeBudgets, SIMULATOR_RESOURCES,
 };
 use canaveral_mobile::TreeState;
-use common::{memory_pages, World};
+use common::{World, memory_pages};
 use std::path::PathBuf;
 
 const PHONE: &str = "iPhone-17e@iOS-27-2";
@@ -812,7 +812,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     use canaveral_domain::LeaseTarget;
     use canaveral_domain_access::{RefusingConnector, TargetConnector};
     use canaverald::capability_lines::{CarriedConnector, CarriedTargets};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     let mac = Mac::new();
     let lease = request();

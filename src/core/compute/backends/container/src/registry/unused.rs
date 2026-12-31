@@ -2,8 +2,8 @@
 //! starts again without its registry. An image goes sooner when a new one
 //! needs the room, and one that no service has any more goes first.
 
-use super::local::{Checks, Registered, Store};
 use super::MARK;
+use super::local::{Checks, Registered, Store};
 use crate::Error;
 use canaveral_domain_container::ProjectImage;
 use std::cmp::Reverse;

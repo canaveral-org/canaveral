@@ -8,4 +8,4 @@ use canaveral_console::canvas::*;
 mod providers;
 
 #[allow(unused_imports)]
-pub use providers::{many, sample, Sample};
+pub use providers::{Sample, many, sample};

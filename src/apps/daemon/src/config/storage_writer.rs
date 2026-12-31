@@ -1,14 +1,14 @@
 //! Exercise writer grants and the storage host against one committed store.
 //! Each volume has one simulated mount shared by all competing slots.
 
-use super::{apply, commit, Fake, FakeVolumes, Fixture, Root, BLOCK};
+use super::{BLOCK, Fake, FakeVolumes, Fixture, Root, apply, commit};
 use crate::storage_host::{
     ServiceVolumeAction::{Prepare, Release},
     ServiceVolumeDriver, ServiceVolumeSet, ServiceVolumeSlot,
     ServiceVolumeStep::{Held, Pending, Ready, Rejected, Released},
     VolumeFault, VolumeHold,
 };
-use canaveral_container::{launch, AttachmentId, MemberName, VolumeMount};
+use canaveral_container::{AttachmentId, MemberName, VolumeMount, launch};
 use canaveral_domain::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

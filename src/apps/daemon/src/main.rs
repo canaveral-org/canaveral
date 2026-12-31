@@ -159,7 +159,7 @@ where
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 async fn serve_direct() -> std::io::Result<()> {
-    use canaverald::node_system::{direct::Door, SOCKET};
+    use canaverald::node_system::{SOCKET, direct::Door};
     use std::os::fd::AsFd;
     let _ = tracing::subscriber::set_global_default(supervisor_logger(std::io::stderr));
     let folder = std::env::var_os("CREDENTIALS_DIRECTORY")

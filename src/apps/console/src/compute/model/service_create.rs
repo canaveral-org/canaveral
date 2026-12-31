@@ -10,7 +10,7 @@ use canaveral_sdk::types::{
 use super::{
     errors::{self, Wording},
     format,
-    service_forms::{label, number, CheckEntry, MAX_COPIES, MAX_NAME},
+    service_forms::{CheckEntry, MAX_COPIES, MAX_NAME, label, number},
 };
 
 pub use super::service_forms::MAX_PORTS;
@@ -518,7 +518,7 @@ pub fn service(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -860,11 +860,13 @@ mod tests {
         assert!(command(&"é".repeat(129)).is_err());
         assert!(command(&format!("app {}", "é".repeat(2049))).is_err());
         assert!(command(&format!("app{}", " a".repeat(64))).is_err());
-        assert!(command(&format!(
-            "app{}",
-            format!(" {}", "a".repeat(4096)).repeat(4)
-        ))
-        .is_err());
+        assert!(
+            command(&format!(
+                "app{}",
+                format!(" {}", "a".repeat(4096)).repeat(4)
+            ))
+            .is_err()
+        );
 
         // An image that names no program needs one. Another problem that
         // stops it is nothing the form can solve.

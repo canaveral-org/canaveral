@@ -7,7 +7,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 function reconnect(rebuiltPingStatus = 0) {
-  return spawnSync('bash', ['-c', String.raw`
+  return spawnSync(
+    'bash',
+    [
+      '-c',
+      String.raw`
     set -euo pipefail
     source tools/lab/mesh/test-linux.sh
     expect_ping() {
@@ -15,12 +19,15 @@ function reconnect(rebuiltPingStatus = 0) {
       if [[ $1 == rebuilt ]]; then return "$REBUILT_PING_STATUS"; fi
     }
     expect_reconnect rebuilt 10.123.42.1 unchanged 10.123.42.2
-  `], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    encoding: 'utf8',
-    env: { ...process.env, REBUILT_PING_STATUS: String(rebuiltPingStatus) },
-    timeout: 5000,
-  });
+  `,
+    ],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      env: { ...process.env, REBUILT_PING_STATUS: String(rebuiltPingStatus) },
+      timeout: 5000,
+    },
+  );
 }
 
 test('a rebuilt WireGuard peer initiates before reverse delivery is tested', () => {
@@ -36,7 +43,11 @@ test('a rebuilt WireGuard peer initiates before reverse delivery is tested', () 
 });
 
 test('a restarted mesh fixture waits for its own ready and apply acknowledgements', () => {
-  const result = spawnSync('bash', ['-c', String.raw`
+  const result = spawnSync(
+    'bash',
+    [
+      '-c',
+      String.raw`
     set -euo pipefail
     source tools/lab/mesh/test-linux.sh
     scratch=$(mktemp -d)
@@ -53,18 +64,25 @@ test('a restarted mesh fixture waits for its own ready and apply acknowledgement
     sleep() { echo "missed reply at offset $offset" >&2; exit 1; }
     poll_log "$log" "$offset" '^OK apply 2$'
     echo "offset=$((offset))"
-  `], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    encoding: 'utf8',
-    timeout: 5000,
-  });
+  `,
+    ],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      timeout: 5000,
+    },
+  );
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(result.stdout, 'offset=1\n');
 });
 
 test('the fixture grants the acknowledged revision after drift recovery', () => {
-  const result = spawnSync('bash', ['-c', String.raw`
+  const result = spawnSync(
+    'bash',
+    [
+      '-c',
+      String.raw`
     set -euo pipefail
     source tools/lab/mesh/test-linux.sh
     scratch=$(mktemp -d)
@@ -74,11 +92,14 @@ test('the fixture grants the acknowledged revision after drift recovery', () => 
     gate_applied 1 5000
     printf '%s\n' 'OK apply 6' >>"$scratch/1.log"
     gate_applied 1 60000
-  `], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    encoding: 'utf8',
-    timeout: 5000,
-  });
+  `,
+    ],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      timeout: 5000,
+    },
+  );
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, '1: gate 5 5000\n1: gate 6 60000\n');
@@ -86,7 +107,11 @@ test('the fixture grants the acknowledged revision after drift recovery', () => 
 
 test('the drift probe uses a fresh capture only after the fence acknowledgement', () => {
   for (const pingStatus of [0, 1]) {
-    const result = spawnSync('bash', ['-c', String.raw`
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        String.raw`
       set -euo pipefail
       source tools/lab/mesh/test-linux.sh
       scratch=$(mktemp -d)
@@ -111,30 +136,39 @@ test('the drift probe uses a fresh capture only after the fence acknowledgement'
       }
       delivery_state() { :; }
       assert_drift_fence 2>&1
-    `], {
-      cwd: fileURLToPath(new URL('../..', import.meta.url)),
-      encoding: 'utf8',
-      env: { ...process.env, PING_STATUS: String(pingStatus) },
-      timeout: 5000,
-    });
+    `,
+      ],
+      {
+        cwd: fileURLToPath(new URL('../..', import.meta.url)),
+        encoding: 'utf8',
+        env: { ...process.env, PING_STATUS: String(pingStatus) },
+        timeout: 5000,
+      },
+    );
     assert.ifError(result.error);
     assert.equal(result.status, pingStatus === 1 ? 0 : 1, result.stderr);
-    assert.equal(result.stdout, [
-      'DRIFT_FENCE generation=17->18',
-      'capture start: drift-wire.log',
-      'probe',
-      'capture end: 42',
-      ...(pingStatus === 0 ? [
-        'WIRE_ASSERT_FAIL drift',
-        'expected 0 matching packets in drift-wire.log / captured 1',
-      ] : []),
-      '',
-    ].join('\n'));
+    assert.equal(
+      result.stdout,
+      [
+        'DRIFT_FENCE generation=17->18',
+        'capture start: drift-wire.log',
+        'probe',
+        'capture end: 42',
+        ...(pingStatus === 0
+          ? ['WIRE_ASSERT_FAIL drift', 'expected 0 matching packets in drift-wire.log / captured 1']
+          : []),
+        '',
+      ].join('\n'),
+    );
   }
 });
 
 test('capture readiness requires a fresh listening line for the interface', () => {
-  const result = spawnSync('bash', ['-c', String.raw`
+  const result = spawnSync(
+    'bash',
+    [
+      '-c',
+      String.raw`
     set -euo pipefail
     source tools/lab/mesh/test-linux.sh
     scratch=$(mktemp -d)
@@ -157,17 +191,24 @@ test('capture readiness requires a fresh listening line for the interface', () =
     start_capture "$log" mesh-ns uplink 'src host 198.18.123.1'
     grep -Fxq 'listening on uplink, live capture' "$log"
     wait "$capture"
-  `], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    encoding: 'utf8',
-    timeout: 5000,
-  });
+  `,
+    ],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      timeout: 5000,
+    },
+  );
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
 });
 
 test('a capture that hits its ceiling cannot pass a negative assertion', () => {
-  const result = spawnSync('bash', ['-c', String.raw`
+  const result = spawnSync(
+    'bash',
+    [
+      '-c',
+      String.raw`
     set -euo pipefail
     source tools/lab/mesh/test-linux.sh
     scratch=$(mktemp -d)
@@ -178,18 +219,25 @@ test('a capture that hits its ceiling cannot pass a negative assertion', () => {
     wait() { return 124; }
     if assert_capture drift "$log" 42 0; then exit 1; fi
     printf '%s\n' "$failure"
-  `], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    encoding: 'utf8',
-    timeout: 5000,
-  });
+  `,
+    ],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      timeout: 5000,
+    },
+  );
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /tcpdump status 124/);
 });
 
 test('failure footer identifies the assertion command status and stderr', () => {
-  const result = spawnSync('bash', ['-c', String.raw`
+  const result = spawnSync(
+    'bash',
+    [
+      '-c',
+      String.raw`
     set -euo pipefail
     source tools/lab/mesh/test-linux.sh
     assertion='grant requiring a newer revision blocks egress'
@@ -197,34 +245,58 @@ test('failure footer identifies the assertion command status and stderr', () => 
     failure_command='fixture node 1: gate 2 60000'
     failure_status=101
     report_failure 1 'load mesh TCX program: unreachable insn 22'
-  `], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    encoding: 'utf8',
-    timeout: 5000,
-  });
+  `,
+    ],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      timeout: 5000,
+    },
+  );
   assert.ifError(result.error);
   assert.equal(result.status, 0);
-  assert.equal(result.stderr, [
-    'FAILED: grant requiring a newer revision blocks egress: expected fixture success / exit 1',
-    'Command: fixture node 1: gate 2 60000',
-    'Exit status: 101',
-    'Stderr or capture output (last 14 lines):',
-    'load mesh TCX program: unreachable insn 22',
-    '',
-  ].join('\n'));
+  assert.equal(
+    result.stderr,
+    [
+      'FAILED: grant requiring a newer revision blocks egress: expected fixture success / exit 1',
+      'Command: fixture node 1: gate 2 60000',
+      'Exit status: 101',
+      'Stderr or capture output (last 14 lines):',
+      'load mesh TCX program: unreachable insn 22',
+      '',
+    ].join('\n'),
+  );
 });
 
-function provisioning({ mode = 'prepare', probe = 'ready', dryRun = true, args = [],
-  script = '' } = {}) {
+function provisioning({
+  mode = 'prepare',
+  probe = 'ready',
+  dryRun = true,
+  args = [],
+  script = '',
+} = {}) {
   const values = [
-    '--namespace', 'cvl-fixture-ns', '--host-link', 'cvl-fixt-host',
-    '--installation', '00000000-0000-0000-0000-000000000001',
-    '--node', '00000000-0000-0000-0000-000000000002',
-    '--endpoint', '198.18.124.1', '--gateway', '169.254.241.1',
-    '--peer', '198.18.124.2=192.0.2.2',
+    '--namespace',
+    'cvl-fixture-ns',
+    '--host-link',
+    'cvl-fixt-host',
+    '--installation',
+    '00000000-0000-0000-0000-000000000001',
+    '--node',
+    '00000000-0000-0000-0000-000000000002',
+    '--endpoint',
+    '198.18.124.1',
+    '--gateway',
+    '169.254.241.1',
+    '--peer',
+    '198.18.124.2=192.0.2.2',
     ...args,
   ];
-  return spawnSync('bash', ['-c', String.raw`
+  return spawnSync(
+    'bash',
+    [
+      '-c',
+      String.raw`
     ip() {
       case "$*" in
         'netns list') if [[ $PROBE == namespace ]]; then printf '%s\n' cvl-fixture-ns; fi ;;
@@ -268,12 +340,19 @@ function provisioning({ mode = 'prepare', probe = 'ready', dryRun = true, args =
     export -f ip ss sysctl nft iptables-legacy-save
     if [[ -n $SCRIPT ]]; then exec bash "$SCRIPT" "$@"; fi
     exec bash tools/lab/mesh/provision-linux.sh "$@"
-  `, 'fixture', mode, ...(dryRun ? ['--dry-run'] : []), ...values], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    encoding: 'utf8',
-    env: { ...process.env, PROBE: probe, SCRIPT: script },
-    timeout: 5000,
-  });
+  `,
+      'fixture',
+      mode,
+      ...(dryRun ? ['--dry-run'] : []),
+      ...values,
+    ],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      env: { ...process.env, PROBE: probe, SCRIPT: script },
+      timeout: 5000,
+    },
+  );
 }
 
 // The real prepare refuses a non-root caller before it reads forwarding, so
@@ -282,13 +361,19 @@ function preparePastRootCheck(probe) {
   const directory = mkdtempSync(join(tmpdir(), 'cvl-mesh-prepare-'));
   try {
     let text = readFileSync(new URL('../lab/mesh/provision-linux.sh', import.meta.url), 'utf8');
-    for (const [from, to] of [['$EUID != 0', '0 != 0'], ['state_dir=/run/canaveral-mesh', `state_dir='${directory}/state'`]]) {
+    for (const [from, to] of [
+      ['$EUID != 0', '0 != 0'],
+      ['state_dir=/run/canaveral-mesh', `state_dir='${directory}/state'`],
+    ]) {
       assert.equal(text.split(from).length, 2, from);
       text = text.replace(from, () => to);
     }
     const script = join(directory, 'provision-linux.sh');
     writeFileSync(script, text);
-    copyFileSync(new URL('../lab/mesh/linux-links.sh', import.meta.url), join(directory, 'linux-links.sh'));
+    copyFileSync(
+      new URL('../lab/mesh/linux-links.sh', import.meta.url),
+      join(directory, 'linux-links.sh'),
+    );
     return provisioning({ probe, dryRun: false, args: ['--acknowledge-host-forwarding'], script });
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -296,7 +381,11 @@ function preparePastRootCheck(probe) {
 }
 
 function linkWait(required, probe) {
-  return spawnSync('bash', ['-c', String.raw`
+  return spawnSync(
+    'bash',
+    [
+      '-c',
+      String.raw`
     set -euo pipefail
     source tools/lab/mesh/linux-links.sh
     waited=false
@@ -311,23 +400,40 @@ function linkWait(required, probe) {
     sleep() { waited=true; SECONDS=30; }
     mesh_wait_link "$1" test-link -n test-net
     mesh_run ip -n test-net -4 route add 198.18.124.1/32 via 192.0.2.1
-  `, 'fixture', required], {
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    encoding: 'utf8',
-    env: { ...process.env, PROBE: probe },
-    timeout: 5000,
-  });
+  `,
+      'fixture',
+      required,
+    ],
+    {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      env: { ...process.env, PROBE: probe },
+      timeout: 5000,
+    },
+  );
 }
 
 test('mesh provisioning dry run plans only owned links and exact routes', () => {
   const dryRun = provisioning();
   assert.ifError(dryRun.error);
   assert.equal(dryRun.status, 0, dryRun.stderr);
-  assert.match(dryRun.stdout, /link add cvl-fixt-host type veth peer name uplink netns cvl-fixture-ns/);
+  assert.match(
+    dryRun.stdout,
+    /link add cvl-fixt-host type veth peer name uplink netns cvl-fixture-ns/,
+  );
   assert.match(dryRun.stdout, /route add 198\.18\.124\.2\/32 via 192\.0\.2\.2 proto 99/);
-  assert.match(dryRun.stdout, /route add 198\.18\.124\.2\/32 via 169\.254\.241\.1 dev mesh-lan src 198\.18\.124\.1/);
-  assert.doesNotMatch(dryRun.stdout, /link set (eth0|g-in up|g-out up)|route (replace|del|flush)|sysctl/);
-  const steps = dryRun.stdout.trimEnd().split('\n').map((step) => step.trimEnd());
+  assert.match(
+    dryRun.stdout,
+    /route add 198\.18\.124\.2\/32 via 169\.254\.241\.1 dev mesh-lan src 198\.18\.124\.1/,
+  );
+  assert.doesNotMatch(
+    dryRun.stdout,
+    /link set (eth0|g-in up|g-out up)|route (replace|del|flush)|sysctl/,
+  );
+  const steps = dryRun.stdout
+    .trimEnd()
+    .split('\n')
+    .map((step) => step.trimEnd());
   const ordered = [
     'ip link set cvl-fixt-host up',
     'ip -n cvl-fixture-ns link set uplink up',
@@ -344,8 +450,12 @@ test('mesh provisioning dry run plans only owned links and exact routes', () => 
     assert.ok(index > previous, `missing or out of order: ${step}`);
     previous = index;
   }
-  const routeFailure = /mesh command failed \(exit 66\): ip -n test-net -4 route add 198\.18\.124\.1\/32 via 192\.0\.2\.1/;
-  for (const [required, probe] of [['admin', 'no-carrier'], ['carrier', 'delayed']]) {
+  const routeFailure =
+    /mesh command failed \(exit 66\): ip -n test-net -4 route add 198\.18\.124\.1\/32 via 192\.0\.2\.1/;
+  for (const [required, probe] of [
+    ['admin', 'no-carrier'],
+    ['carrier', 'delayed'],
+  ]) {
     const result = linkWait(required, probe);
     assert.ifError(result.error);
     assert.equal(result.status, 66, result.stderr);
@@ -354,30 +464,51 @@ test('mesh provisioning dry run plans only owned links and exact routes', () => 
   const noCarrier = linkWait('carrier', 'no-carrier');
   assert.ifError(noCarrier.error);
   assert.equal(noCarrier.status, 1, noCarrier.stderr);
-  assert.match(noCarrier.stderr, /mesh link did not reach carrier: ip -n test-net -j link show dev test-link/);
+  assert.match(
+    noCarrier.stderr,
+    /mesh link did not reach carrier: ip -n test-net -j link show dev test-link/,
+  );
   assert.doesNotMatch(noCarrier.stderr, routeFailure);
-  assert.match(provisioning({mode: 'teardown'}).stdout, /mesh topology is already absent/);
+  assert.match(provisioning({ mode: 'teardown' }).stdout, /mesh topology is already absent/);
   assert.match(dryRun.stdout, /Host IPv4 forwarding setting: 1/);
   assert.doesNotMatch(dryRun.stdout, /Unmet prerequisite/);
   const disabled = provisioning({ probe: 'disabled' });
   assert.ifError(disabled.error);
   assert.equal(disabled.status, 0, disabled.stderr);
   assert.match(disabled.stdout, /Host IPv4 forwarding setting: 0/);
-  assert.match(disabled.stdout, /Unmet prerequisite: host IPv4 forwarding must already be enabled\. prepare refuses until it is\./);
+  assert.match(
+    disabled.stdout,
+    /Unmet prerequisite: host IPv4 forwarding must already be enabled\. prepare refuses until it is\./,
+  );
   assert.match(disabled.stdout, /route add 198\.18\.124\.2\/32 via 192\.0\.2\.2 proto 99/);
   assert.doesNotMatch(disabled.stdout, /sysctl/);
-  assert.match(dryRun.stdout, /"family":"inet","table":"host","chain":"transit","priority":0,"policy":"drop"/);
+  assert.match(
+    dryRun.stdout,
+    /"family":"inet","table":"host","chain":"transit","priority":0,"policy":"drop"/,
+  );
   assert.match(dryRun.stdout, /Legacy iptables IPv4 FORWARD policies: filter ACCEPT/);
   assert.doesNotMatch(dryRun.stdout, /"family":"ip6"|"chain":"inputs"/);
-  assert.match(provisioning({probe: 'unfiltered'}).stdout, /nftables IPv4\/inet forward base chains: none/);
-  assert.match(provisioning({probe: 'unknown'}).stdout, /nftables IPv4\/inet forward base chains: unknown/);
+  assert.match(
+    provisioning({ probe: 'unfiltered' }).stdout,
+    /nftables IPv4\/inet forward base chains: none/,
+  );
+  assert.match(
+    provisioning({ probe: 'unknown' }).stdout,
+    /nftables IPv4\/inet forward base chains: unknown/,
+  );
   // The disposable wire fixtures name their own objects cvl-. The daemon's
   // mesh interface is a product name and keeps the old prefix.
-  for (const [script, product] of [['test-linux.sh', []], ['test-daemon-linux.sh', ['cnvwg0']]]) {
+  for (const [script, product] of [
+    ['test-linux.sh', []],
+    ['test-daemon-linux.sh', ['cnvwg0']],
+  ]) {
     const text = readFileSync(new URL(`../lab/mesh/${script}`, import.meta.url), 'utf8');
     assert.deepEqual([...new Set(text.match(/cnv[\w-]*/gi))], product, script);
     if (script === 'test-daemon-linux.sh') {
-      assert.match(text, /cli setup [^\n]*\\\n\s+--recovery-key-file "\$scratch\/recovery-key\.txt"/);
+      assert.match(
+        text,
+        /cli setup [^\n]*\\\n\s+--recovery-key-file "\$scratch\/recovery-key\.txt"/,
+      );
     }
   }
 });
@@ -431,7 +562,11 @@ test('mesh provisioning refuses to replace management routes or foreign devices'
 
 test('mesh provisioning checks numeric route ownership and reports drift', () => {
   function verify(routes, field = 'dev', value = 'cvl-fixt-host') {
-    return spawnSync('bash', ['-c', String.raw`
+    return spawnSync(
+      'bash',
+      [
+        '-c',
+        String.raw`
       set -euo pipefail
       source tools/lab/mesh/linux-links.sh
       ip() {
@@ -439,20 +574,47 @@ test('mesh provisioning checks numeric route ownership and reports drift', () =>
         printf '%s\n' "$ROUTES"
       }
       mesh_verify_ipv4_route 198.18.124.1 99 "$@"
-    `, 'fixture', field, value], {
-      cwd: fileURLToPath(new URL('../..', import.meta.url)),
-      encoding: 'utf8',
-      env: { ...process.env, ROUTES: JSON.stringify(routes) },
-      timeout: 5000,
-    });
+    `,
+        'fixture',
+        field,
+        value,
+      ],
+      {
+        cwd: fileURLToPath(new URL('../..', import.meta.url)),
+        encoding: 'utf8',
+        env: { ...process.env, ROUTES: JSON.stringify(routes) },
+        timeout: 5000,
+      },
+    );
   }
 
-  const owned = { dst: '198.18.124.1', dev: 'cvl-fixt-host', protocol: '99', scope: '253', type: 'unicast' };
+  const owned = {
+    dst: '198.18.124.1',
+    dev: 'cvl-fixt-host',
+    protocol: '99',
+    scope: '253',
+    type: 'unicast',
+  };
   const variations = [
     verify([owned]),
-    verify([{ metric: 20, ...owned, flags: ['onlink'], scope: 'link', type: 1,
-      dst: '198.18.124.1/32', prefsrc: '169.254.241.1', pref: 'medium', protocol: 99 }]),
-    verify([{ dst: owned.dst, gateway: '192.0.2.2', protocol: '99', dev: 'lab0' }], 'gateway', '192.0.2.2'),
+    verify([
+      {
+        metric: 20,
+        ...owned,
+        flags: ['onlink'],
+        scope: 'link',
+        type: 1,
+        dst: '198.18.124.1/32',
+        prefsrc: '169.254.241.1',
+        pref: 'medium',
+        protocol: 99,
+      },
+    ]),
+    verify(
+      [{ dst: owned.dst, gateway: '192.0.2.2', protocol: '99', dev: 'lab0' }],
+      'gateway',
+      '192.0.2.2',
+    ),
   ];
   for (const result of variations) {
     assert.ifError(result.error);
@@ -474,12 +636,17 @@ test('mesh provisioning checks numeric route ownership and reports drift', () =>
     const result = verify(routes);
     assert.ifError(result.error);
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /expected: one main-table unicast 198\.18\.124\.1\/32, protocol 99, dev cvl-fixt-host/);
+    assert.match(
+      result.stderr,
+      /expected: one main-table unicast 198\.18\.124\.1\/32, protocol 99, dev cvl-fixt-host/,
+    );
     assert.ok(result.stderr.includes('observed: ' + JSON.stringify(routes)), result.stderr);
   }
 
   const wrongGateway = verify(
-    [{ dst: owned.dst, gateway: '192.0.2.6', protocol: '99' }], 'gateway', '192.0.2.2',
+    [{ dst: owned.dst, gateway: '192.0.2.6', protocol: '99' }],
+    'gateway',
+    '192.0.2.2',
   );
   assert.ifError(wrongGateway.error);
   assert.equal(wrongGateway.status, 1, wrongGateway.stderr);
@@ -494,11 +661,23 @@ test('mesh provisioning accepts only the owned internet link beside its own', ()
   const verify = (extra) => {
     const links = [
       { ifname: 'lo' },
-      ...['mesh-lan', 'mesh-wan'].map((ifname) => ({ ifname, ifalias: 'own', linkinfo: { info_kind: 'bridge' } })),
-      ...['g-in', 'g-out', 'uplink'].map((ifname) => ({ ifname, ifalias: 'own', linkinfo: { info_kind: 'veth' } })),
+      ...['mesh-lan', 'mesh-wan'].map((ifname) => ({
+        ifname,
+        ifalias: 'own',
+        linkinfo: { info_kind: 'bridge' },
+      })),
+      ...['g-in', 'g-out', 'uplink'].map((ifname) => ({
+        ifname,
+        ifalias: 'own',
+        linkinfo: { info_kind: 'veth' },
+      })),
       extra,
     ];
-    return spawnSync('bash', ['-c', `
+    return spawnSync(
+      'bash',
+      [
+        '-c',
+        `
       set -euo pipefail
       owner=own namespace=mesh host_link=uplink
       fail() { echo "$*" >&2; exit 1; }
@@ -510,7 +689,10 @@ test('mesh provisioning accepts only the owned internet link beside its own', ()
       }
       ${checks}
       verify_links
-    `], { encoding: 'utf8', env: { ...process.env, LINKS: JSON.stringify(links) }, timeout: 5000 });
+    `,
+      ],
+      { encoding: 'utf8', env: { ...process.env, LINKS: JSON.stringify(links) }, timeout: 5000 },
+    );
   };
   const owned = {
     ifname: 'cvl-wan',

@@ -493,7 +493,11 @@ impl Linux {
         if link.ifalias.as_deref() != Some(&names.label) || !link.is_kind("bridge") {
             fixture_note(format_args!(
                 "bridge {} read-back: expected bridge with matching alias; kind matches={}, alias present={}, alias matches={}",
-                names.bridge, link.is_kind("bridge"), link.ifalias.is_some(), link.ifalias.as_deref() == Some(&names.label)));
+                names.bridge,
+                link.is_kind("bridge"),
+                link.ifalias.is_some(),
+                link.ifalias.as_deref() == Some(&names.label)
+            ));
             return Err(Error::Engine);
         }
         Ok(true)
@@ -515,8 +519,13 @@ impl Linux {
         {
             fixture_note(format_args!(
                 "port {} read-back: expected owned veth on {}; kind matches={}, alias present={}, alias matches={}, master matches={}",
-                port.name, names.bridge, link.is_kind("veth"), link.ifalias.is_some(),
-                link.ifalias.as_deref() == Some(&names.port_label(port)), link.master.as_deref() == Some(&names.bridge)));
+                port.name,
+                names.bridge,
+                link.is_kind("veth"),
+                link.ifalias.is_some(),
+                link.ifalias.as_deref() == Some(&names.port_label(port)),
+                link.master.as_deref() == Some(&names.bridge)
+            ));
             return Err(Error::Engine);
         }
         Ok(true)
@@ -686,7 +695,11 @@ impl Linux {
         if !matches!(verified, Ok(true)) && fixture_diagnostics() {
             // Generated syntax only. Never dump a foreign ruleset or the tool environment.
             let prefix = String::from_utf8_lossy(&content.as_bytes()[..content.len().min(8192)]);
-            fixture_note(format_args!("nft apply or verification failed for {}; rendered ({} bytes, up to 8192 shown):\n{prefix}", names.bridge, content.len()));
+            fixture_note(format_args!(
+                "nft apply or verification failed for {}; rendered ({} bytes, up to 8192 shown):\n{prefix}",
+                names.bridge,
+                content.len()
+            ));
         }
         if verified? {
             Ok(())
@@ -733,7 +746,10 @@ impl Linux {
                     (family, value)
                 })
                 .collect();
-            fixture_note(format_args!("nft {} read-back: expected bridge and inet signature {signature}; read family and digest {observed:?}", names.bridge));
+            fixture_note(format_args!(
+                "nft {} read-back: expected bridge and inet signature {signature}; read family and digest {observed:?}",
+                names.bridge
+            ));
         }
         Ok(verified)
     }
@@ -1265,7 +1281,11 @@ impl Engine for Linux {
             _ => self.verified(&names, after, PortReadBack::All)?,
         };
         if !verified {
-            fixture_note(format_args!("{} held: expected an up, owned bridge, the intended nft tables, and {} up, owned ports", names.bridge, after.endpoints.len()));
+            fixture_note(format_args!(
+                "{} held: expected an up, owned bridge, the intended nft tables, and {} up, owned ports",
+                names.bridge,
+                after.endpoints.len()
+            ));
             return Ok(Confirmation::Unknown);
         }
         self.bind_resolver(after)?;
@@ -1803,8 +1823,10 @@ fn routed_dns_listeners_share_a_changed_public_resolver_list() {
                 .collect::<Vec<_>>()
         );
     }
-    assert!(server
-        .use_public_resolvers(&[[127, 0, 0, 1].into()])
-        .is_err());
+    assert!(
+        server
+            .use_public_resolvers(&[[127, 0, 0, 1].into()])
+            .is_err()
+    );
     assert_eq!(listener.upstream.resolvers.read().unwrap().len(), 2);
 }

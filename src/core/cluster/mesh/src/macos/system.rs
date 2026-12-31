@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use super::{invalid, wire::MTU, OverlayPrefix};
+use super::{OverlayPrefix, invalid, wire::MTU};
 use crate::Tick;
 use std::ffi::{CStr, CString};
 use std::fs::File;
@@ -157,8 +157,13 @@ pub(super) fn network_step<T>(
     #[cfg(all(test, feature = "macos-wire-tests"))]
     if std::env::var_os("MESH_MACOS_HOSTED").is_some() {
         match &result {
-            Ok(_) => eprintln!("STEP {operation} interface={interface} destination={destination} errno=0"),
-            Err(error) => eprintln!("STEP {operation} interface={interface} destination={destination} errno={:?} error={error}", error.raw_os_error()),
+            Ok(_) => eprintln!(
+                "STEP {operation} interface={interface} destination={destination} errno=0"
+            ),
+            Err(error) => eprintln!(
+                "STEP {operation} interface={interface} destination={destination} errno={:?} error={error}",
+                error.raw_os_error()
+            ),
         }
     }
     result.map_err(|error| {
@@ -1512,8 +1517,8 @@ impl RoutingSocket {
                 let loopback = interface_index(c"lo0")?;
                 if !route.reject_covers(prefix, loopback) {
                     return Err(io::Error::other(format!(
-                    "expected unscoped static reject or blackhole on lo0 (index {loopback}) for {prefix:?}; got {route:?}"
-                )));
+                        "expected unscoped static reject or blackhole on lo0 (index {loopback}) for {prefix:?}; got {route:?}"
+                    )));
                 }
                 Ok(())
             },
@@ -2194,9 +2199,11 @@ mod tests {
     fn routing_table_dump_parses_every_live_entry() {
         // Reading the table needs no privilege. Every message must parse.
         let routes = dumped_routes(&route_table(libc::AF_INET).unwrap()).unwrap();
-        assert!(routes
-            .iter()
-            .any(|route| route.destination == IpAddr::from([127, 0, 0, 1])));
+        assert!(
+            routes
+                .iter()
+                .any(|route| route.destination == IpAddr::from([127, 0, 0, 1]))
+        );
         assert!(routes.iter().all(|route| route.destination.is_ipv4()));
         let routes = dumped_routes(&route_table(libc::AF_INET6).unwrap()).unwrap();
         assert!(routes.iter().all(|route| route.destination.is_ipv6()));

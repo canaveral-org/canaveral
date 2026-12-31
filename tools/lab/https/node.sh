@@ -11,7 +11,10 @@ ulimit -Hn 65536
 ulimit -Sn 1024
 index=$1
 disk=$scratch/host$index run=$scratch/host$index/run
-in_ns() { local ns=$1; shift; nsenter --net="/run/netns/$ns" -- "$@"; }
+in_ns() {
+  local ns=$1; shift
+  nsenter --net="/run/netns/$ns" -- "$@"
+}
 
 # What a real machine loses with its power.
 for directory in /run/netns /run/canaveral-mesh /run/canaveral-executor /run/containerd "$run"; do
@@ -38,7 +41,11 @@ keep() {
   done
 }
 export CANAVERAL_HOST_EXECUTOR_QUEUE=$disk/queue
-(umask 022; export PATH="$tools/bin:$PATH"; keep containerd "$tools/bin/containerd" --config "$disk/containerd.toml") &
+(
+  umask 022
+  export PATH="$tools/bin:$PATH"
+  keep containerd "$tools/bin/containerd" --config "$disk/containerd.toml"
+) &
 until "$tools/bin/ctr" --address "$run/containerd/containerd.sock" --timeout 1s version >/dev/null 2>&1; do sleep .2; done
 chmod 0600 "$run/containerd/containerd.sock"
 keep serve "$daemon" --output json serve --control false --host true --state-dir "$disk/state" --runtime-dir "$run/runtime" \

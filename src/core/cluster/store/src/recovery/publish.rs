@@ -71,11 +71,11 @@ use crate::{
     replication::{AppliedTrust, MembershipDomainEffect, PeerIdentity},
 };
 use canaveral_domain::{
-    persistence::{
-        installation_epoch, installation_row, mesh_fences, Reader, Record, RecordKey, Transaction,
-    },
     Collection, MeshFences, MeshRevision, MeshRevocation, Node, NodeActor, Object, Resource,
     Subject,
+    persistence::{
+        Reader, Record, RecordKey, Transaction, installation_epoch, installation_row, mesh_fences,
+    },
 };
 use openraft::vote::RaftLeaderId;
 use std::{

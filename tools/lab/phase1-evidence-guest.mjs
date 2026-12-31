@@ -1,15 +1,33 @@
+import { execFileSync as readClockSetting } from 'node:child_process';
 // Streamed to the Linux workers. /proc/uptime exposes CLOCK_BOOTTIME
 // truncated to centiseconds. Keep the two monotonic reads around it.
 import { readFileSync as readClockFile } from 'node:fs';
-import { execFileSync as readClockSetting } from 'node:child_process';
 
 export function phase1ClockDiscipline() {
   const options = { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 2000 };
   const processes = readClockSetting('/usr/bin/ps', ['-e', '-o', 'comm='], options);
-  const daemons = new Set(['systemd-timesyn', 'systemd-timesyncd', 'chronyd', 'chrony',
-    'ntpd', 'ntpsec', 'openntpd', 'ptp4l', 'phc2sys', 'timemaster', 'ts2phc']);
-  const time_daemons = [...new Set(processes.trim().split(/\s+/).filter(name => daemons.has(name))
-    .map(name => name === 'systemd-timesyn' ? 'systemd-timesyncd' : name))].sort();
+  const daemons = new Set([
+    'systemd-timesyn',
+    'systemd-timesyncd',
+    'chronyd',
+    'chrony',
+    'ntpd',
+    'ntpsec',
+    'openntpd',
+    'ptp4l',
+    'phc2sys',
+    'timemaster',
+    'ts2phc',
+  ]);
+  const time_daemons = [
+    ...new Set(
+      processes
+        .trim()
+        .split(/\s+/)
+        .filter((name) => daemons.has(name))
+        .map((name) => (name === 'systemd-timesyn' ? 'systemd-timesyncd' : name)),
+    ),
+  ].sort();
   const settings = readClockSetting('/usr/sbin/adjtimex', ['--print'], options);
   const tick = /^[ \t]*tick:[ \t]+(\d+)[ \t]*$/m.exec(settings);
   const frequency = /^[ \t]*frequency:[ \t]+(-?\d+)[ \t]*$/m.exec(settings);

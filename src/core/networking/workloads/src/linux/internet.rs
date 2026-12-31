@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::internet_rules::{
-    docker_exceptions, firewall_blocks, host_table, mesh_table, take_table, way, Handoff,
-    InternetBlock, Iptables, Way, HOST_LINK, LINK, TABLE,
+    HOST_LINK, Handoff, InternetBlock, Iptables, LINK, TABLE, Way, docker_exceptions,
+    firewall_blocks, host_table, mesh_table, take_table, way,
 };
 use serde_json::Value;
 

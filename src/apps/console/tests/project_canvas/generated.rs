@@ -91,10 +91,12 @@ fn set_variables(shop: &mut Shop, name: &str, values: &[(&str, &str)]) {
         .iter_mut()
         .find(|one| one["spec"]["name"] == name)
     {
-        service["spec"]["workload"]["config"]["containers"][0]["environment"] = json!(values
-            .iter()
-            .map(|(name, value)| json!({ "name": name, "value": value }))
-            .collect::<Vec<_>>());
+        service["spec"]["workload"]["config"]["containers"][0]["environment"] = json!(
+            values
+                .iter()
+                .map(|(name, value)| json!({ "name": name, "value": value }))
+                .collect::<Vec<_>>()
+        );
         change_version(service);
     }
 }
@@ -182,10 +184,11 @@ async fn scenario(cx: &mut TestAppContext, seed: u64) {
     shop.service("front", 1);
     let (a, b, c) = (r.yes(60), r.yes(50), r.yes(50));
     let set = |s: &mut Value, l: &[(&str, &str)]| {
-        s["spec"]["workload"]["config"]["containers"][0]["environment"] = json!(l
-            .iter()
-            .map(|(n, v)| json!({ "name": n, "value": v }))
-            .collect::<Vec<_>>())
+        s["spec"]["workload"]["config"]["containers"][0]["environment"] = json!(
+            l.iter()
+                .map(|(n, v)| json!({ "name": n, "value": v }))
+                .collect::<Vec<_>>()
+        )
     };
     set(
         &mut shop.services[0],

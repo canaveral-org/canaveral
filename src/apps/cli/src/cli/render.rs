@@ -4,7 +4,7 @@
 //! A command that lists something names its columns in a [`Listing`]. A command
 //! that prints rows of its own builds a [`Table`] directly.
 
-use super::{output::terminal_control, Output};
+use super::{Output, output::terminal_control};
 use serde_json::Value;
 use std::{
     fmt::Write as _,

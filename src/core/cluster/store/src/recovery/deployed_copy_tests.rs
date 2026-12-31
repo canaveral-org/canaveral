@@ -59,12 +59,12 @@
 //! The regular tests below run the same driver on private fixture stores in
 //! a private temporary root, and check the main refusals for unsafe input.
 
-use super::conversion_crash::{convert_in_child_and_kill, ChildStore, Request};
+use super::conversion_crash::{ChildStore, Request, convert_in_child_and_kill};
 use super::*;
 use crate::replication::renewal::origin_bound_cutoff;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use canaveral_domain::{
-    persistence::recovery_key, RecoveryApproval, RecoveryLogPosition, SignedRecoveryApproval,
+    RecoveryApproval, RecoveryLogPosition, SignedRecoveryApproval, persistence::recovery_key,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -3218,7 +3218,7 @@ async fn the_driver_reads_back_a_publication_that_carries_retained_renewals_and_
 
 #[tokio::test]
 async fn the_driver_starts_and_restarts_the_verified_publication() {
-    use crate::replication::renewal::{save_origin_bound_cutoff, RenewalInstant};
+    use crate::replication::renewal::{RenewalInstant, save_origin_bound_cutoff};
 
     let lone = lone_with_retained_history().await;
     let db = lone.db();
@@ -3472,7 +3472,11 @@ async fn the_read_back_refuses_a_published_store_that_departs_from_the_approved_
             "the published store issued dispatch authority of the new epoch",
         ),
         (
-            Box::new(|path| edit_control(path, &|state| state["vm_dispatch"] = serde_json::Value::Null)),
+            Box::new(|path| {
+                edit_control(path, &|state| {
+                    state["vm_dispatch"] = serde_json::Value::Null
+                })
+            }),
             "the published store does not carry the inherited dispatch capability unchanged",
         ),
         (
@@ -3644,9 +3648,11 @@ async fn the_driver_refuses_unsafe_inputs_and_preserves_every_original() {
         assert_eq!(result.err(), refusal(expected), "case {expected}");
         assert_eq!(root.snapshot(), before);
         assert!(!root.path().join(OUTPUT).exists());
-        assert!(entries(root.path())
-            .iter()
-            .all(|name| !name.starts_with(WORK)));
+        assert!(
+            entries(root.path())
+                .iter()
+                .all(|name| !name.starts_with(WORK))
+        );
     }
 
     // A directory that looks like the daemon's state is never used as root.

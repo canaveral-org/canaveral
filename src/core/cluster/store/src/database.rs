@@ -1,16 +1,16 @@
 use crate::{
-    records::Rows, recovery, snapshot, OpenError, OpenIdentity, OpenOptions, SnapshotLimits,
-    StoreMarker,
+    OpenError, OpenIdentity, OpenOptions, SnapshotLimits, StoreMarker, records::Rows, recovery,
+    snapshot,
 };
-use canaveral_domain::persistence::{installation_epoch, Reader, Record, RecordKey};
-use canaveral_domain::{Resource, StorageResult, StoreError, Subject, INITIAL_EPOCH};
+use canaveral_domain::persistence::{Reader, Record, RecordKey, installation_epoch};
+use canaveral_domain::{INITIAL_EPOCH, Resource, StorageResult, StoreError, Subject};
 use rusqlite::{
+    Connection, OptionalExtension, TransactionBehavior,
     config::DbConfig,
     params,
     trace::{TraceEvent, TraceEventCodes},
-    Connection, OptionalExtension, TransactionBehavior,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     cell::Cell,
     ffi::OsString,
@@ -19,8 +19,8 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -257,7 +257,7 @@ fn profile_writer_commits(connection: &mut Connection) -> rusqlite::Result<()> {
 fn writer_thread_cpu_time() -> Option<Duration> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use rustix::time::{clock_gettime, ClockId};
+        use rustix::time::{ClockId, clock_gettime};
         let now = clock_gettime(ClockId::ThreadCPUTime);
         Some(Duration::new(
             now.tv_sec.try_into().ok()?,

@@ -5,16 +5,16 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    div, point, px, AccessibleAction, App, Context, Div, InteractiveElement as _, IntoElement,
-    ParentElement, Role, Stateful, StatefulInteractiveElement, Styled, TestSupportExt as _,
-    WeakEntity, Window,
+    AccessibleAction, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement, Role,
+    Stateful, StatefulInteractiveElement, Styled, TestSupportExt as _, WeakEntity, Window, div,
+    point, px,
 };
 
 use super::{
-    geometry::{Place, Rect},
-    scene::{count, Frame, Item, Line, Node},
-    view::{CanvasView, Gesture},
     BlockRow, BlockView, ConnectionId, ConnectionState, Zoom,
+    geometry::{Place, Rect},
+    scene::{Frame, Item, Line, Node, count},
+    view::{CanvasView, Gesture},
 };
 
 /// Adds to each name that is there more than once which one of them it is.

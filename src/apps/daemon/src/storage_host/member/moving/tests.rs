@@ -2,8 +2,8 @@ use super::*;
 use crate::storage_host::{VolumeCall, VolumeDriver, VolumeEffect};
 use canaveral_domain::{VolumeEngineFloor, VolumeEvent};
 use canaveral_volume::{
-    snapshot, Confinement, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes,
-    Request as EngineRequest, VolumeId,
+    Confinement, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes,
+    Request as EngineRequest, VolumeId, snapshot,
 };
 use std::fs::{File, OpenOptions};
 use std::num::NonZeroU64;
@@ -384,10 +384,12 @@ async fn either_node_can_restart_at_any_turn() {
             .await;
         assert_eq!(control.sent(), control.received());
         assert!(source.content() == target.content());
-        assert!(!control
-            .reports
-            .iter()
-            .any(|(_, report)| matches!(report, VolumeMoveReport::Failed { .. })));
+        assert!(
+            !control
+                .reports
+                .iter()
+                .any(|(_, report)| matches!(report, VolumeMoveReport::Failed { .. }))
+        );
     }
 }
 

@@ -2,12 +2,12 @@
 //! cluster can do, and the bodies that create and change resources.
 
 use crate::{
-    live::{stack_id, Kind, Live, Manager, Resource, Secret},
     Architecture, Audience, Bytes, Container, Cpu, Health, Image, Item, Listener, Restart, Route,
     Service, Stack, Support, Volume,
+    live::{Kind, Live, Manager, Resource, Secret, stack_id},
 };
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -641,7 +641,7 @@ fn read_container(
             digest,
         },
         ImageConfig::Imported { .. } => {
-            return Err("an image that only this cluster knows, by its ID".into())
+            return Err("an image that only this cluster knows, by its ID".into());
         }
     };
     let secrets = container

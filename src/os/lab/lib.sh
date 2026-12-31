@@ -30,13 +30,16 @@ x86_guest() {
 plain_firmware() {
   case $lab_arch in
     arm64) lab_code=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd ;;
-    *) lab_code=/usr/share/OVMF/OVMF_CODE_4M.fd; lab_machine=q35 ;;
+    *)
+      lab_code=/usr/share/OVMF/OVMF_CODE_4M.fd
+      lab_machine=q35
+      ;;
   esac
   lab_secure=
   _d=$(node_dir "$1") && cp "$lab_vars" "$_d/vars.fd"
 }
 case $(uname -m) in
-  aarch64|arm64)
+  aarch64 | arm64)
     lab_arch=arm64
     lab_qemu=qemu-system-aarch64
     lab_machine=virt
@@ -45,7 +48,9 @@ case $(uname -m) in
     lab_vars=/usr/share/AAVMF/AAVMF_VARS.fd
     ;;
   x86_64) x86_guest ;;
-  *) echo "The OS lab needs an arm64 or x86-64 host" >&2; exit 2 ;;
+  *)
+    echo "The OS lab needs an arm64 or x86-64 host" >&2; exit 2
+    ;;
 esac
 
 # CANAVERAL_OS_EMULATE=1 boots without KVM, for one on a hosted arm64 runner.
@@ -59,10 +64,13 @@ fi
 # Keep the targeted build, caches and trial disks separate from the
 # native A/B scenario, even when both trials run on an x86-64 builder.
 x86_pair() {
-  case $work in /?*) ;; *) echo "CANAVERAL_OS_WORK must be an absolute path" >&2; exit 2 ;; esac
+  case $work in /?*) ;; *)
+    echo "CANAVERAL_OS_WORK must be an absolute path" >&2; exit 2
+    ;;
+  esac
   work=$work/pair-x86-64
   if [ -n "${CANAVERAL_OS_RELEASES:-}" ] || [ -L "$work" ] || [ -L "$work/releases" ] ||
-      [ -L "$work/tree" ] || [ -L "$work/cache" ] || [ -L "$work/broken" ]; then
+    [ -L "$work/tree" ] || [ -L "$work/cache" ] || [ -L "$work/broken" ]; then
     echo "The x86-64 pair requires its own release directory under CANAVERAL_OS_WORK" >&2
     exit 2
   fi
@@ -75,9 +83,14 @@ x86_pair() {
   fi
 }
 
-valid_name() { case $1 in ''|*[!A-Za-z0-9-]*) return 1 ;; esac; }
-valid_version() { case $1 in ''|.*|*[!A-Za-z0-9.-]*) return 1 ;; esac; }
-node_dir() { valid_name "$1" || { echo "invalid node name: $1" >&2; return 1; }; echo "$work/nodes/$1"; }
+valid_name() { case $1 in '' | *[!A-Za-z0-9-]*) return 1 ;; esac; }
+valid_version() { case $1 in '' | .* | *[!A-Za-z0-9.-]*) return 1 ;; esac; }
+node_dir() {
+  valid_name "$1" || {
+    echo "invalid node name: $1" >&2; return 1
+  }
+  echo "$work/nodes/$1"
+}
 
 # Give the guest its own persistent firmware variables for all trial boots.
 node_install() {
@@ -99,9 +112,17 @@ node_start() {
 # gets QEMU user networking, a host interface or a forwarded port.
 node_start_peer() {
   case $1 in
-    control) _server=on;  _mac=52:54:00:00:01:01 ;;
-    worker)  _server=off; _mac=52:54:00:00:01:02 ;;
-    *) echo "invalid peer: $1" >&2; return 1 ;;
+    control)
+      _server=on
+      _mac=52:54:00:00:01:01
+      ;;
+    worker)
+      _server=off
+      _mac=52:54:00:00:01:02
+      ;;
+    *)
+      echo "invalid peer: $1" >&2; return 1
+      ;;
   esac
   node_boot "$1" -netdev "stream,id=lan,server=$_server,addr.type=unix,addr.path=$work/link.sock" \
     -device "virtio-net-pci,netdev=lan,mac=$_mac"
@@ -147,14 +168,20 @@ node_send() {
 # wraps every shell prompt and command in OSC 3008 context marks.
 strip_escapes() { tr -d '\r' | sed 's/\x1b\[[0-9;=?!]*[a-zA-Z]//g; s/\x1b\][^\x07\x1b]*\(\x07\|\x1b\\\)//g'; }
 
-log_size() { _d=$(node_dir "$1") || return 1; wc -c < "$_d/serial.log" 2>/dev/null || echo 0; }
+log_size() {
+  _d=$(node_dir "$1") || return 1
+  wc -c <"$_d/serial.log" 2>/dev/null || echo 0
+}
 
 # Serial output of node NAME after byte OFFSET.
-node_log() { _d=$(node_dir "$1") || return 1; tail -c +"$(($2 + 1))" "$_d/serial.log" | strip_escapes; }
+node_log() {
+  _d=$(node_dir "$1") || return 1
+  tail -c +"$(($2 + 1))" "$_d/serial.log" | strip_escapes
+}
 
 # Wait until PATTERN appears in the serial log after byte OFFSET.
 node_wait() {
-  _end=$(( $(date +%s) + ${4:-300} ))
+  _end=$(($(date +%s) + ${4:-300}))
   while [ "$(date +%s)" -lt "$_end" ]; do
     node_log "$1" "${3:-0}" 2>/dev/null | grep -a -q -- "$2" && return 0
     sleep 2
@@ -175,7 +202,9 @@ sign() {
 
 # Put release VERSION on the server for TRACK, or for dev, and sign the list.
 publish() {
-  valid_version "$1" || { echo "invalid version: $1" >&2; return 1; }
+  valid_version "$1" || {
+    echo "invalid version: $1" >&2; return 1
+  }
   _track=${2:-dev}
   _folder=$(track_folder "$_track") || return 1
   mkdir -p "$_folder"
@@ -188,7 +217,7 @@ publish() {
   done
   for _f in "$releases/$1"/canaveral-*_"$1".raw; do
     # These are for new machines, not for updates.
-    case $_f in *-install_*|*-setup_*|*-memory-*) continue ;; esac
+    case $_f in *-install_* | *-setup_* | *-memory-*) continue ;; esac
     [ -e "$_f" ] || continue
     _pack=${_f##*/canaveral-}
     cp "$_f" "$_to.${_pack%%_*}-$lab_arch.raw" || return 1
@@ -201,14 +230,14 @@ publish() {
 decoy() {
   _folder=$(track_folder dev) || return 1
   mkdir -p "$_folder"
-  for _f in "$@"; do echo decoy > "$_folder/$_f"; done
+  for _f in "$@"; do echo decoy >"$_folder/$_f"; done
 }
 
 # Serve the mirror in the foreground of a background job we own.
 mirror_start() {
   mkdir -p "$mirror"
-  node "$lab_source/lab/server.mjs" "$mirror" "$mirror_port" >> "$mirror.log" &
-  echo $! > "$mirror.pid"
+  node "$lab_source/lab/server.mjs" "$mirror" "$mirror_port" >>"$mirror.log" &
+  echo $! >"$mirror.pid"
 }
 mirror_stop() {
   if [ -f "$mirror.pid" ]; then kill "$(cat "$mirror.pid")" 2>/dev/null || true; fi

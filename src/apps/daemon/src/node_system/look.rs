@@ -2,7 +2,7 @@
 
 use super::{
     details::{
-        service_name, Disk, Hardware, Log, LogLine, Network, Service, LINE_CHARS, LOG_LINES,
+        Disk, Hardware, LINE_CHARS, LOG_LINES, Log, LogLine, Network, Service, service_name,
     },
     plain,
 };
@@ -382,7 +382,10 @@ mod tests {
         for (name, text) in [
             ("sys/class/dmi/id/sys_vendor", "Example\n"),
             ("sys/class/dmi/id/product_name", "Machine 1\n"),
-            ("proc/cpuinfo", "processor\t: 0\nmodel name\t: CPU: fast\n\nprocessor\t: 1\nmodel name\t: CPU: fast\n"),
+            (
+                "proc/cpuinfo",
+                "processor\t: 0\nmodel name\t: CPU: fast\n\nprocessor\t: 1\nmodel name\t: CPU: fast\n",
+            ),
             ("proc/meminfo", "MemTotal:        1024 kB\n"),
             ("sys/block/sda/size", "8\n"),
             ("sys/block/sda/removable", "1\n"),

@@ -20,17 +20,17 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, nginx, open, press, settle,
+    BOARD, BUILDER, Fixture, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB, click, nginx, open,
+    press, settle,
     shop::Shop,
     visit,
     walk::{self, Node, Tree},
-    Fixture, BOARD, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
 };
 use gpui_kit::{
-    point, px, size,
-    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Focusable as _, InputEvent as _,
     Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
+    point, px, size,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 
 /// The screen to walk after `route`. A new screen does not compile until it
@@ -649,10 +649,11 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
     if text > 100 {
         press(cx, window, &["enter"]);
         let tree = Tree::read(cx, window);
-        assert!(tree
-            .nodes
-            .iter()
-            .any(|node| node.role == "Complementary" && node.name == "web"));
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|node| node.role == "Complementary" && node.name == "web")
+        );
         assert_eq!(
             cx.update(|cx| shell.read(cx).route()),
             Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap())
@@ -1129,10 +1130,12 @@ async fn a_waiting_change_keeps_the_narrow_service_panel_usable(cx: &mut TestApp
         .map(|node| node.name.clone());
     assert!(body_control.is_some_and(|name| name.starts_with("Copy ")));
     assert_eq!(walk::hidden_focus(cx, window), None);
-    assert!(Tree::read(cx, window)
-        .nodes
-        .iter()
-        .any(|node| node.name == "Review changes"));
+    assert!(
+        Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.name == "Review changes")
+    );
 }
 
 fn open_service_with_a_waiting_change(cx: &mut TestAppContext, window: AnyWindowHandle) {
@@ -1326,10 +1329,12 @@ async fn the_service_panel_keeps_keyboard_focus_when_waiting_changes_come_and_go
             press(cx, window, &["shift-tab"]);
 
             stage_volume_removal(cx, &shell);
-            assert!(Tree::read(cx, window)
-                .nodes
-                .iter()
-                .any(|node| node.name == "Review changes"));
+            assert!(
+                Tree::read(cx, window)
+                    .nodes
+                    .iter()
+                    .any(|node| node.name == "Review changes")
+            );
             check_focus(cx, "appeared");
             press(cx, window, &["tab"]);
             assert_eq!(Tree::read(cx, window).focus, Some(next.clone()), "{case}");
@@ -1356,10 +1361,12 @@ async fn the_service_panel_keeps_keyboard_focus_when_waiting_changes_come_and_go
             })
             .unwrap();
             settle(cx);
-            assert!(!Tree::read(cx, window)
-                .nodes
-                .iter()
-                .any(|node| node.name == "Review changes"));
+            assert!(
+                !Tree::read(cx, window)
+                    .nodes
+                    .iter()
+                    .any(|node| node.name == "Review changes")
+            );
             check_focus(cx, "disappeared");
             press(cx, window, &["tab"]);
             assert_eq!(Tree::read(cx, window).focus, Some(next), "{case}");
@@ -1716,7 +1723,7 @@ async fn the_settings_index_keeps_its_marked_entry_visible_when_resized(cx: &mut
 
 #[gpui_kit::test]
 async fn the_inline_settings_index_marks_the_section_at_the_top(cx: &mut TestAppContext) {
-    use canaveral_console::service_panel::model::text::{SETTINGS_INDEX, SETTING_NAMES};
+    use canaveral_console::service_panel::model::text::{SETTING_NAMES, SETTINGS_INDEX};
 
     let (_fixture, window) = service_panel_on_canvas(cx, false).await;
     click(cx, window, "Settings");

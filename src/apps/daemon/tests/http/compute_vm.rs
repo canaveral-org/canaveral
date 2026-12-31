@@ -4,14 +4,13 @@
 use super::reconcile_cases::ReconcileFixture;
 use super::*;
 use canaveral_vm::{
-    self as vm,
+    self as vm, Driver as _,
     testing::{Injection, LaunchCut, MemoryDriver, Operation as VmOperation, RecoveryCut},
-    Driver as _,
 };
 use canaverald::{
     compute::{
-        fake::{FakeAttachments as VmAttachmentsFake, FakeMedia},
         VmWorkloadDriver,
+        fake::{FakeAttachments as VmAttachmentsFake, FakeMedia},
     },
     reconcile::{ReconcileStep, Reconciler},
     workload_host::{
@@ -232,15 +231,19 @@ async fn a_stale_permit_never_boots_a_second_instance() {
 
     // A delayed effect of the old permit is refused and boots nothing.
     let mut driver = h.driver();
-    assert!(driver
-        .start(operation(first, DriverStep::Start))
-        .await
-        .is_err());
+    assert!(
+        driver
+            .start(operation(first, DriverStep::Start))
+            .await
+            .is_err()
+    );
     let spec = permanent_spec(PermanentKind::Vm);
-    assert!(driver
-        .create(operation(first, DriverStep::Create), &spec)
-        .await
-        .is_err());
+    assert!(
+        driver
+            .create(operation(first, DriverStep::Create), &spec)
+            .await
+            .is_err()
+    );
     assert_eq!(h.instances().len(), 1);
     let observed = driver.observe(first, None).await.unwrap();
     assert_eq!(observed.state, DriverState::Absent);

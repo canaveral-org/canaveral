@@ -3,8 +3,8 @@
 //! Each machine gets a key pair of its own, so whoever finds one file can reach
 //! one machine. The private half is saved before the machine hears of it.
 
-use super::{hex, problem, save_private, save_private_bytes, Failure};
-use base64::{engine::general_purpose::STANDARD, Engine};
+use super::{Failure, hex, problem, save_private, save_private_bytes};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use std::{

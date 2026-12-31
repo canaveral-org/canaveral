@@ -11,12 +11,12 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
+    ApiOrigin, CertificateProblem, ConnectionLink, LinkError, Uuid,
     stored::{ProfileName, StoreError},
     testing::FakeResponse,
-    ApiOrigin, CertificateProblem, ConnectionLink, LinkError, Uuid,
 };
 use common::{
-    click, field, open, operations, profiles, retype, settle, spoken, state, value, Fixture,
+    Fixture, click, field, open, operations, profiles, retype, settle, spoken, state, value,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;

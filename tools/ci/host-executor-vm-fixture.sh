@@ -4,7 +4,9 @@
 # that Canaveral installs.
 source tools/ci/container-fixture.sh
 
-test -e /dev/kvm || { echo "This host has no KVM" >&2; exit 1; }
+test -e /dev/kvm || {
+  echo "This host has no KVM" >&2; exit 1
+}
 # Kept between runs where the caller gives folders: the image is large.
 images=${CNV_VM_IMAGES:-$fixture/system-images}
 machine_engine=${CNV_VM_ENGINE:-$fixture/vm-engine}
@@ -17,7 +19,7 @@ sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
 cargo build -p canaveral-vm --features testing --example qemu-helper --locked
 helper=$(realpath -- "${CARGO_TARGET_DIR:-target}/debug/examples/qemu-helper")
 # Through a file: Node can crash while it reads a pipe that Cargo still writes to.
-cargo test -p canaverald --features native-host-fixture --bin canaverald --locked --no-run --message-format=json-render-diagnostics > "$downloads/messages.json"
+cargo test -p canaverald --features native-host-fixture --bin canaverald --locked --no-run --message-format=json-render-diagnostics >"$downloads/messages.json"
 test_bin=$(
   node -e '
     const messages = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => JSON.parse(line));

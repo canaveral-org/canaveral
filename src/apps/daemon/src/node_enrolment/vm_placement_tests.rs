@@ -1,12 +1,12 @@
 use super::super::renewal_replication_tests::{
-    connect_heartbeat, elected, four_vm_voters, four_vm_voters_with, renew_over_mtls,
-    send_heartbeat, TestVoter, CLUSTER,
+    CLUSTER, TestVoter, connect_heartbeat, elected, four_vm_voters, four_vm_voters_with,
+    renew_over_mtls, send_heartbeat,
 };
 use super::*;
 use crate::node_enrolment::{first_placement::VmClaim, member};
 use canaveral_supervisor::{BootClock, Timing, TimingLimits};
 use canaveral_vm::{
-    testing::MemoryDriver, Architecture, Boot, BootDisk, Driver, Network, VmSpec, VmState,
+    Architecture, Boot, BootDisk, Driver, Network, VmSpec, VmState, testing::MemoryDriver,
 };
 use canaverald::{
     compute::protected::{ProtectedRefusal, ProtectedVmHost},
@@ -103,11 +103,13 @@ async fn control_commits_the_reserved_vm_run_before_launch_and_renews_it_over_mt
         .lookup_renewal_confirmation(authority.term, &command)
         .await
         .unwrap();
-    assert!(store
-        .renewal_commit_evidence(receipt.applied)
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        store
+            .renewal_commit_evidence(receipt.applied)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let cutoff = store.renewal_cutoff().await.unwrap().unwrap();
     let submit = |report| {
         let id = Uuid::new_v4();
@@ -322,9 +324,10 @@ async fn a_lost_vm_start_grant_can_be_abandoned_after_supervisor_restart() {
     )
     .unwrap();
     host.supervise(driver, work, |binding| {
-        assert!(host
-            .confirmed_stop(binding, work, &admission, None)
-            .is_err());
+        assert!(
+            host.confirmed_stop(binding, work, &admission, None)
+                .is_err()
+        );
         assert!(matches!(
             host.launch_with_renewal(binding, work, &trust, |_| panic!("new reservation")),
             Err(ProtectedRefusal::AlreadyPlaced)
@@ -896,9 +899,11 @@ async fn supervise_during(
         .unwrap();
     let mut issuer = controller;
     issuer.node_id = Uuid::new_v4();
-    assert!(grant
-        .verified_vm(claim, subject, issuer, checkpoint)
-        .is_err());
+    assert!(
+        grant
+            .verified_vm(claim, subject, issuer, checkpoint)
+            .is_err()
+    );
     let retry = VmClaim {
         nonce: Uuid::new_v4(),
         retry: true,
@@ -916,9 +921,11 @@ async fn supervise_during(
             .0,
         admission
     );
-    assert!(second
-        .verified_vm(claim, subject, controller, checkpoint)
-        .is_err());
+    assert!(
+        second
+            .verified_vm(claim, subject, controller, checkpoint)
+            .is_err()
+    );
     let generation = heartbeat.execution.generation;
     let View::LeaseAdmission(recorded) = store
         .read(Query {
@@ -943,9 +950,11 @@ async fn supervise_during(
     assert_eq!(driver.observe(&instance).unwrap().state, VmState::Stopped);
     let mut other = claim;
     other.heartbeat.execution.generation = Uuid::new_v4();
-    assert!(grant
-        .verified_vm(other, subject, controller, checkpoint)
-        .is_err());
+    assert!(
+        grant
+            .verified_vm(other, subject, controller, checkpoint)
+            .is_err()
+    );
     assert!(contact(other).await.is_err());
     // On an assertion failure or a cancelled fixture the independent
     // supervisor must not be stranded waiting for a frozen driver clock.
@@ -1188,11 +1197,13 @@ async fn drained_vm_moves_between_enrolled_hosts_only_after_the_exact_remote_sto
         .lookup_renewal_confirmation(authority.term, &command)
         .await
         .unwrap();
-    assert!(store
-        .renewal_commit_evidence(receipt.applied)
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        store
+            .renewal_commit_evidence(receipt.applied)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let cutoff = store.renewal_cutoff().await.unwrap().unwrap();
     let assign = || Mutation::AssignPermanent {
         object: work.object,
@@ -1443,9 +1454,11 @@ async fn four_voters_accept_abandonment_after_the_initial_grant() {
         assert_eq!(receipt["outcome"], "granted");
     }
     let execution_generation = heartbeat.execution.generation;
-    assert!(admission_for_execution(store, execution_generation)
-        .await
-        .is_some());
+    assert!(
+        admission_for_execution(store, execution_generation)
+            .await
+            .is_some()
+    );
 
     let nonce = Uuid::new_v4();
     let reply = client
@@ -1642,7 +1655,10 @@ impl Partition<'_> {
         let command = renewal::prepare(fresh, self.roster, admission, authority).unwrap();
         eprintln!(
             "{cut:?}: voter {old} term {} lost quorum to voter {new} term {}, run {} simulated ns since granted heartbeat: fresh request {}",
-            authority.term, leader.term, fresh.execution.generation, fresh.request.sent.0 - last_granted.request.sent.0
+            authority.term,
+            leader.term,
+            fresh.execution.generation,
+            fresh.request.sent.0 - last_granted.request.sent.0
         );
         let attempt = Some(renewal::Attempt::with_budget(
             authority.term,

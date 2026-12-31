@@ -3,7 +3,7 @@
 mod common;
 
 use canaveral_console::{
-    api::{live, Session},
+    api::{Session, live},
     model::{
         errors,
         route::Route,
@@ -12,13 +12,13 @@ use canaveral_console::{
     screens::placement::PlacementScreen,
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse};
 use common::{
-    choose, click, click_far, contract, known, open, operations, press, retype, settle, spoken,
-    visit, Fixture, NODE_ONE, NODE_TWO,
+    Fixture, NODE_ONE, NODE_TWO, choose, click, click_far, contract, known, open, operations,
+    press, retype, settle, spoken, visit,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 async fn on_placement(
     cx: &mut TestAppContext,
@@ -317,10 +317,12 @@ async fn no_node_selected_says_why(cx: &mut TestAppContext) {
         .find(|request| request.operation == "explainPlacement")
         .unwrap();
     // Without them, the optional parameters keep the API's defaults.
-    assert!(asked
-        .query
-        .iter()
-        .all(|(name, _)| !["organisationId", "requiredNode"].contains(&name.as_str())));
+    assert!(
+        asked
+            .query
+            .iter()
+            .all(|(name, _)| !["organisationId", "requiredNode"].contains(&name.as_str()))
+    );
 }
 
 #[gpui_kit::test]

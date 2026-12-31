@@ -2,19 +2,18 @@
 
 use crate::kit::{ButtonKind, ButtonState};
 use gpui_kit::{
-    div, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Window,
+    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Window, div,
 };
 
 use crate::{
     kit::{
-        self,
+        self, Field, Gap, MainAction,
         theme::{self, Said},
-        Field, Gap, MainAction,
     },
     model::{
         palette::Appearance,
-        text::{appearance as words, CANCEL, TRY_AGAIN},
+        text::{CANCEL, TRY_AGAIN, appearance as words},
         themes::{BuiltIn, Choice, Mode, Theme, ThemeError},
     },
 };

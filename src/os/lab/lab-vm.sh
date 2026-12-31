@@ -31,28 +31,29 @@ provision() {
 }
 
 case "${1:-create}" in
-create)
-  core=$(cd "${CANAVERAL_CORE_SRC:-$repo/../..}" && pwd -P) || exit 1
-  if [ ! -f "$core/Cargo.lock" ]; then
-    echo "Set CANAVERAL_CORE_SRC to a Canaveral core checkout." >&2
-    exit 2
-  fi
-  mounts=$(jq -cn --arg os "$repo" --arg core "$core" \
-    '[{location:$os,mountPoint:"/src",writable:false},{location:$core,mountPoint:"/core",writable:false}]')
-  limactl create --tty=false --name "$name" --vm-type vz \
-    --cpus 8 --memory 16 --disk 80 \
-    --set ".nestedVirtualization=true | .mounts=$mounts" \
-    template:debian-13
-  limactl start --tty=false "$name"
-  provision
-  echo "lab VM $name ready; OS and core are mounted read-only at /src and /core"
-  ;;
-provision)
-  provision
-  ;;
-delete)
-  limactl delete --force "$name"
-  ;;
-*)
-  echo "usage: $0 [create|provision|delete]" >&2; exit 2 ;;
+  create)
+    core=$(cd "${CANAVERAL_CORE_SRC:-$repo/../..}" && pwd -P) || exit 1
+    if [ ! -f "$core/Cargo.lock" ]; then
+      echo "Set CANAVERAL_CORE_SRC to a Canaveral core checkout." >&2
+      exit 2
+    fi
+    mounts=$(jq -cn --arg os "$repo" --arg core "$core" \
+      '[{location:$os,mountPoint:"/src",writable:false},{location:$core,mountPoint:"/core",writable:false}]')
+    limactl create --tty=false --name "$name" --vm-type vz \
+      --cpus 8 --memory 16 --disk 80 \
+      --set ".nestedVirtualization=true | .mounts=$mounts" \
+      template:debian-13
+    limactl start --tty=false "$name"
+    provision
+    echo "lab VM $name ready; OS and core are mounted read-only at /src and /core"
+    ;;
+  provision)
+    provision
+    ;;
+  delete)
+    limactl delete --force "$name"
+    ;;
+  *)
+    echo "usage: $0 [create|provision|delete]" >&2; exit 2
+    ;;
 esac

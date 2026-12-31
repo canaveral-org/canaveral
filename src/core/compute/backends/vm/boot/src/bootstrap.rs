@@ -1,5 +1,5 @@
 //! Minimal PID1 path. Pure parsing/planning is portable; mounts are Linux-only.
-use canaveral_agent_protocol::boot::{boot_attempt, check_root_arguments, launch_serial, Result};
+use canaveral_agent_protocol::boot::{Result, boot_attempt, check_root_arguments, launch_serial};
 pub fn launch(s: &str) -> Result<uuid::Uuid> {
     check_root_arguments(s.trim_end_matches('\n'))?;
     boot_attempt(s)

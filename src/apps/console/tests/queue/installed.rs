@@ -1,11 +1,11 @@
 use canaveral_sdk::{
-    types::{EphemeralRequestRefusal, EphemeralState},
     Body, Uuid,
+    types::{EphemeralRequestRefusal, EphemeralState},
 };
 use serde_json::json;
 
-use super::{common, visit, words, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use super::{Route, TestAppContext, common, visit, words};
+use common::daemon::{Installation, next_poll, shows};
 
 #[gpui_kit::test]
 async fn the_queue_explains_a_request_refused_without_an_executor(cx: &mut TestAppContext) {

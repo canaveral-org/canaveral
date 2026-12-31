@@ -1,7 +1,7 @@
 //! How a service gets a volume in its panel, and loses it.
 
-use common::{single_service as one_copy, NODE_ONE, NODE_TWO, UPLOADS};
-use gpui_kit::{test::TestWindowExt as _, AppContext as _};
+use common::{NODE_ONE, NODE_TWO, UPLOADS, single_service as one_copy};
+use gpui_kit::{AppContext as _, test::TestWindowExt as _};
 
 use super::*;
 

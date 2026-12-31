@@ -11,7 +11,7 @@
 
 use super::super::super::held_return;
 use super::*;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -456,10 +456,12 @@ async fn a_guest_never_replaces_a_missing_boot_clock_with_fixture_time() {
     assert!(std::panic::catch_unwind(|| gate.set(1)).is_err());
     let missing = SeedWait::Guest(|| None);
     assert!(missing.first().is_err());
-    assert!(missing
-        .last(clock_sample(1, 0).unwrap(), 1, &mut Report::default())
-        .await
-        .is_err());
+    assert!(
+        missing
+            .last(clock_sample(1, 0).unwrap(), 1, &mut Report::default())
+            .await
+            .is_err()
+    );
     assert!(GuestWindow::begin(gate.renewal_clock()).is_err());
     let mut window = GuestWindow::begin(clock_sample(1, 0)).unwrap();
     assert!(window.observe(gate.renewal_clock()).is_err());
@@ -563,10 +565,12 @@ async fn the_return_companion_refuses_partial_or_oversized_frames_and_a_missing_
             let mut socket = source;
             let _ = socket.write_all(&frame).await;
         });
-        assert!(Companion(BufReader::new(target))
-            .read::<Confirmed>()
-            .await
-            .is_err());
+        assert!(
+            Companion(BufReader::new(target))
+                .read::<Confirmed>()
+                .await
+                .is_err()
+        );
         writer.await.unwrap();
     }
     let (source, target) = UnixStream::pair().unwrap();

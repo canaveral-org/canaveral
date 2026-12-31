@@ -7,8 +7,8 @@ use std::{
     os::unix::fs::DirBuilderExt as _,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU16, Ordering},
         Arc, Mutex, PoisonError,
+        atomic::{AtomicU16, Ordering},
     },
 };
 

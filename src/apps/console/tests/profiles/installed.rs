@@ -14,12 +14,12 @@ use canaveral_console::{
     model::{live::LiveState, session},
 };
 use canaveral_sdk::{
+    ApiOrigin, CanaveralClient, ClientOptions, Credentials, ErrorCode, ListOptions, Uuid,
     stored::{Profile, ProfileName, ProfileStore, StoreError},
     types::{
         Account, OrganisationListItem, OrganisationPut, SessionCreated, SessionPut,
         SessionPutDelivery, SetupRedeem, SetupRedeemNewAccount,
     },
-    ApiOrigin, CanaveralClient, ClientOptions, Credentials, ErrorCode, ListOptions, Uuid,
 };
 use gpui_kit::TestAppContext;
 use serde_json::Value;

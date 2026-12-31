@@ -1,8 +1,8 @@
 //! Shapes that the drawings of the kit are made of.
 
 use gpui_kit::{
-    component::ActiveTheme as _, fill, px, quad, size, transparent_black, App, BorderStyle, Bounds,
-    Hsla, Pixels, Point, Window,
+    App, BorderStyle, Bounds, Hsla, Pixels, Point, Window, component::ActiveTheme as _, fill, px,
+    quad, size, transparent_black,
 };
 
 use super::system::contrast;

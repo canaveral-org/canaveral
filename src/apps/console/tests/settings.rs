@@ -11,15 +11,15 @@ use canaveral_console::{
     screens::{change_dialog::Stage, settings::SettingsScreen},
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse};
 use common::{
-    click_far, click_far_in_panel, dialog_open, open, operations, retype, settle, spoken, visit,
-    Fixture, LAB, NODE_ONE, PROJECT,
+    Fixture, LAB, NODE_ONE, PROJECT, click_far, click_far_in_panel, dialog_open, open, operations,
+    retype, settle, spoken, visit,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const CLUSTER: (&str, Option<&str>) = ("listSettings", Some("listSettingChanges"));
 
@@ -400,9 +400,8 @@ async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut Test
 #[gpui_kit::test]
 async fn a_read_only_setting_wraps_its_explanation_and_opens_its_details(cx: &mut TestAppContext) {
     use gpui_kit::{
-        px, size,
+        Role, VisualTestContext, px, size,
         test::{TestQueryExt as _, TestWindowExt as _},
-        Role, VisualTestContext,
     };
 
     // Both explanations are the text of the daemon catalogue.

@@ -43,11 +43,11 @@
 //! refuses `collect` before anything is journaled.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use super::maintenance::{log_id, names, Activation, CallError, Offer, MAX_OFFER_CHALLENGES};
+use super::maintenance::{Activation, CallError, MAX_OFFER_CHALLENGES, Offer, log_id, names};
 use super::{Client, Exact, Operation, Reply, SessionView, Slot, State};
 use canaveral_domain::{
-    permanent_assignment, LeaseBinding, NodeActor, PermanentProtection, ProtectedExecution,
-    Version, MAX_MAINTENANCE_DURATION_NS,
+    LeaseBinding, MAX_MAINTENANCE_DURATION_NS, NodeActor, PermanentProtection, ProtectedExecution,
+    Version, permanent_assignment,
 };
 use canaveral_store::replication::{
     AppliedMaintenance, CommittedMaintenanceActivation, CommittedMaintenanceOffer,

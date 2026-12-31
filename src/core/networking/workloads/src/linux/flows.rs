@@ -81,7 +81,9 @@ mod tests {
         let mut tuple = [Ipv4Addr::new(192, 0, 2, 1); 4];
         tuple[index] = address;
         let [source, destination, reply_source, reply_destination] = tuple;
-        format!("udp 17 29 src={source} dst={destination} sport=42 dport=53 [UNREPLIED] src={reply_source} dst={reply_destination} sport=53 dport=42 mark=0 use=1\n")
+        format!(
+            "udp 17 29 src={source} dst={destination} sport=42 dport=53 [UNREPLIED] src={reply_source} dst={reply_destination} sport=53 dport=42 mark=0 use=1\n"
+        )
     }
 
     #[test]
@@ -92,14 +94,16 @@ mod tests {
         let initial = format!("{matching}{other}");
         let mut snapshots = [initial.as_bytes().to_vec(), other.into_bytes()].into_iter();
         let mut deleted = Vec::new();
-        assert!(drain(
-            subnet(),
-            || Ok(snapshots.next().unwrap()),
-            |field, ip| {
-                deleted.push((field.to_owned(), ip.to_string()));
-            }
-        )
-        .is_ok());
+        assert!(
+            drain(
+                subnet(),
+                || Ok(snapshots.next().unwrap()),
+                |field, ip| {
+                    deleted.push((field.to_owned(), ip.to_string()));
+                }
+            )
+            .is_ok()
+        );
         assert_eq!(
             deleted,
             [
@@ -144,14 +148,16 @@ mod tests {
             prefix: 32,
         };
         let mut output = [row(3, address).into_bytes(), Vec::new()].into_iter();
-        assert!(drain(
-            exact,
-            || Ok(output.next().unwrap()),
-            |field, ip| {
-                assert_eq!((field, ip), ("--reply-dst", address));
-            }
-        )
-        .is_ok());
+        assert!(
+            drain(
+                exact,
+                || Ok(output.next().unwrap()),
+                |field, ip| {
+                    assert_eq!((field, ip), ("--reply-dst", address));
+                }
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -173,13 +179,15 @@ mod tests {
             Err(DrainFailure::StillPresent)
         ));
         assert_eq!(deletions, MAX_DELETES);
-        assert!(drain(
-            subnet(),
-            || Ok(rows.borrow().concat().into_bytes()),
-            |_, _| {
-                rows.borrow_mut().clear();
-            }
-        )
-        .is_ok());
+        assert!(
+            drain(
+                subnet(),
+                || Ok(rows.borrow().concat().into_bytes()),
+                |_, _| {
+                    rows.borrow_mut().clear();
+                }
+            )
+            .is_ok()
+        );
     }
 }

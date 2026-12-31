@@ -1,12 +1,11 @@
 //! What the screen shows, and what a key does. It only draws text and makes
 //! requests, so a test can use it without a console.
 use crate::{
-    clean,
-    settings::{hex, Fixed, Settings, Wifi},
+    Answer, Request, clean,
+    settings::{Fixed, Settings, Wifi, hex},
     status::{Adapter, Status},
     terminal::Key,
     wifi::{Network, Security},
-    Answer, Request,
 };
 use std::net::IpAddr;
 
@@ -90,12 +89,30 @@ impl Form {
             kinds.push(Kind::Password);
         }
         kinds.extend([Kind::Address, Kind::Router, Kind::Dns]);
-        let fields = kinds.into_iter().map(|kind| Field { kind, text: String::new() }).collect();
-        Self { title, adapter: adapter.to_owned(), wifi, fields, at: 0, problem: String::new(), filled: String::new() }
+        let fields = kinds
+            .into_iter()
+            .map(|kind| Field {
+                kind,
+                text: String::new(),
+            })
+            .collect();
+        Self {
+            title,
+            adapter: adapter.to_owned(),
+            wifi,
+            fields,
+            at: 0,
+            problem: String::new(),
+            filled: String::new(),
+        }
     }
 
     fn text(&self, kind: Kind) -> &str {
-        self.fields.iter().find(|field| field.kind == kind).map(|field| field.text.as_str()).unwrap_or_default()
+        self.fields
+            .iter()
+            .find(|field| field.kind == kind)
+            .map(|field| field.text.as_str())
+            .unwrap_or_default()
     }
 
     /// With an address of its own the machine hears of no DNS server. Most
@@ -103,15 +120,26 @@ impl Form {
     /// something else.
     fn fill(&mut self) {
         let fixed = !self.text(Kind::Address).trim().is_empty();
-        let router = if fixed { self.text(Kind::Router).trim().to_owned() } else { String::new() };
-        if let Some(dns) = self.fields.iter_mut().find(|field| field.kind == Kind::Dns && field.text == self.filled) {
+        let router = if fixed {
+            self.text(Kind::Router).trim().to_owned()
+        } else {
+            String::new()
+        };
+        if let Some(dns) = self
+            .fields
+            .iter_mut()
+            .find(|field| field.kind == Kind::Dns && field.text == self.filled)
+        {
             dns.text.clone_from(&router);
             self.filled = router;
         }
     }
 
     fn settings(&self) -> Result<Settings, String> {
-        let address = |text: &str| text.parse::<IpAddr>().map_err(|_| format!("{text} is not an address."));
+        let address = |text: &str| {
+            text.parse::<IpAddr>()
+                .map_err(|_| format!("{text} is not an address."))
+        };
         let whole = self.text(Kind::Address).trim();
         let router = self.text(Kind::Router).trim();
         let fixed = match whole {
@@ -123,26 +151,44 @@ impl Form {
                 Some(Fixed {
                     address: address(own)?,
                     prefix: prefix.parse().map_err(|_| example)?,
-                    router: if router.is_empty() { None } else { Some(address(router)?) },
+                    router: if router.is_empty() {
+                        None
+                    } else {
+                        Some(address(router)?)
+                    },
                 })
             }
         };
-        let dns = self.text(Kind::Dns).split([' ', ',']).filter(|text| !text.is_empty());
+        let dns = self
+            .text(Kind::Dns)
+            .split([' ', ','])
+            .filter(|text| !text.is_empty());
         let dns: Vec<_> = dns.map(address).collect::<Result<_, _>>()?;
         if dns.is_empty() && fixed.as_ref().is_some_and(|fixed| fixed.router.is_some()) {
             return Err("Enter a DNS server too. Most routers are one.".into());
         }
         let wifi = self.wifi.as_ref().map(|network| Wifi {
-            network: network.clone().unwrap_or_else(|| hex(self.text(Kind::Name).as_bytes())),
-            password: Some(self.text(Kind::Password).to_owned()).filter(|password| !password.is_empty()),
+            network: network
+                .clone()
+                .unwrap_or_else(|| hex(self.text(Kind::Name).as_bytes())),
+            password: Some(self.text(Kind::Password).to_owned())
+                .filter(|password| !password.is_empty()),
         });
         // Only a network that the person named can turn out to need none.
         if self.wifi.as_ref().is_some_and(Option::is_some)
-            && self.fields.iter().any(|field| field.kind == Kind::Password && field.text.is_empty())
+            && self
+                .fields
+                .iter()
+                .any(|field| field.kind == Kind::Password && field.text.is_empty())
         {
             return Err("This network needs a password.".into());
         }
-        let settings = Settings { adapter: self.adapter.clone(), wifi, fixed, dns };
+        let settings = Settings {
+            adapter: self.adapter.clone(),
+            wifi,
+            fixed,
+            dns,
+        };
         settings.check().map(|()| settings)
     }
 }
@@ -166,7 +212,11 @@ impl Screen {
             Answer::Status(status) => self.status = status,
             Answer::Networks(found) => {
                 if let Some(Request::Scan { adapter }) = self.scanned() {
-                    self.view = View::Networks { adapter, found, at: 0 };
+                    self.view = View::Networks {
+                        adapter,
+                        found,
+                        at: 0,
+                    };
                 }
             }
             Answer::Connected => {
@@ -181,7 +231,12 @@ impl Screen {
                     View::Busy(_, form) => form.filter(|form| !form.fields.is_empty()),
                     _ => None,
                 };
-                self.view = View::Failed { text: clean(&text), may_keep, form, at: 0 };
+                self.view = View::Failed {
+                    text: clean(&text),
+                    may_keep,
+                    form,
+                    at: 0,
+                };
             }
         }
     }
@@ -189,9 +244,9 @@ impl Screen {
     /// The scan that the screen waits for. A form without fields stands for it.
     fn scanned(&self) -> Option<Request> {
         match &self.view {
-            View::Busy(_, Some(form)) if form.fields.is_empty() => {
-                Some(Request::Scan { adapter: form.adapter.clone() })
-            }
+            View::Busy(_, Some(form)) if form.fields.is_empty() => Some(Request::Scan {
+                adapter: form.adapter.clone(),
+            }),
             _ => None,
         }
     }
@@ -201,7 +256,13 @@ impl Screen {
             .status
             .adapters
             .iter()
-            .map(|adapter| if adapter.wifi { Choice::Wifi(adapter) } else { Choice::Cable(adapter) })
+            .map(|adapter| {
+                if adapter.wifi {
+                    Choice::Wifi(adapter)
+                } else {
+                    Choice::Cable(adapter)
+                }
+            })
             .collect();
         if self.status.changed {
             choices.push(Choice::Forget);
@@ -240,12 +301,18 @@ impl Screen {
                     Some(Choice::Wifi(adapter)) => {
                         let mut waiting = Form::new(String::new(), &adapter.id, None, false);
                         waiting.fields.clear();
-                        let request = Request::Scan { adapter: adapter.id.clone() };
-                        (View::Busy("Looking for Wi-Fi networks.".into(), Some(waiting)), Some(request))
+                        let request = Request::Scan {
+                            adapter: adapter.id.clone(),
+                        };
+                        (
+                            View::Busy("Looking for Wi-Fi networks.".into(), Some(waiting)),
+                            Some(request),
+                        )
                     }
-                    Some(Choice::Forget) => {
-                        (View::Busy("Going back to the automatic settings.".into(), None), Some(Request::Forget {}))
-                    }
+                    Some(Choice::Forget) => (
+                        View::Busy("Going back to the automatic settings.".into(), None),
+                        Some(Request::Forget {}),
+                    ),
                     None => (View::Home(at), None),
                 };
                 self.view = view;
@@ -257,13 +324,21 @@ impl Screen {
                 let at = step(at, key, found.len() + 1);
                 self.view = match (key, found.get(at)) {
                     (Key::Escape, _) => View::Home(0),
-                    (Key::Enter, None) => {
-                        View::Form(Form::new("Connect to another Wi-Fi network".into(), &adapter, Some(None), true))
-                    }
+                    (Key::Enter, None) => View::Form(Form::new(
+                        "Connect to another Wi-Fi network".into(),
+                        &adapter,
+                        Some(None),
+                        true,
+                    )),
                     (Key::Enter, Some(network)) if network.security != Security::Unsupported => {
                         let password = network.security == Security::Password;
                         let title = format!("Connect to {}", network.name);
-                        View::Form(Form::new(title, &adapter, Some(Some(network.id.clone())), password))
+                        View::Form(Form::new(
+                            title,
+                            &adapter,
+                            Some(Some(network.id.clone())),
+                            password,
+                        ))
                     }
                     _ => View::Networks { adapter, found, at },
                 };
@@ -288,14 +363,24 @@ impl Screen {
                 }
                 self.view = View::Form(form);
             }
-            View::Failed { text, may_keep, form, at } => {
+            View::Failed {
+                text,
+                may_keep,
+                form,
+                at,
+            } => {
                 let count = if may_keep && form.is_some() { 2 } else { 1 };
                 let at = step(at, key, count);
                 self.view = match (key, form) {
                     (Key::Enter | Key::Escape, None) | (Key::Escape, Some(_)) => View::Home(0),
                     (Key::Enter, Some(form)) if at == 1 => return self.submit(form, true),
                     (Key::Enter, Some(form)) => View::Form(form),
-                    (_, form) => View::Failed { text, may_keep, form, at },
+                    (_, form) => View::Failed {
+                        text,
+                        may_keep,
+                        form,
+                        at,
+                    },
                 };
             }
             View::Done(_) => {}
@@ -305,7 +390,11 @@ impl Screen {
     /// Lines for the console. A marked one is where the person is.
     pub fn draw(&self) -> Vec<(bool, String)> {
         let status = &self.status;
-        let kind = if status.medium { "install medium" } else { status.name.as_str() };
+        let kind = if status.medium {
+            "install medium"
+        } else {
+            status.name.as_str()
+        };
         let mut lines = vec![
             (false, format!(" Canaveral OS {}   {kind}", status.release)),
             (false, " ".to_owned() + &"-".repeat(WIDTH - 2)),
@@ -352,8 +441,12 @@ impl Screen {
             View::Home(at) => {
                 for (place, choice) in self.choices().iter().enumerate() {
                     let text = match choice {
-                        Choice::Cable(adapter) => format!("Set the address for the cable in {}", clean(&adapter.name)),
-                        Choice::Wifi(adapter) => format!("Connect to Wi-Fi with {}", clean(&adapter.name)),
+                        Choice::Cable(adapter) => {
+                            format!("Set the address for the cable in {}", clean(&adapter.name))
+                        }
+                        Choice::Wifi(adapter) => {
+                            format!("Connect to Wi-Fi with {}", clean(&adapter.name))
+                        }
                         Choice::Forget => "Go back to the automatic settings".to_owned(),
                     };
                     lines.push((place == *at, format!("  {text}  ")));
@@ -403,7 +496,9 @@ impl Screen {
                     lines.push((false, format!(" {}", form.problem)));
                 }
             }
-            View::Failed { may_keep, form, at, .. } => match form {
+            View::Failed {
+                may_keep, form, at, ..
+            } => match form {
                 Some(_) => {
                     lines.push((*at == 0, "  Change the settings  ".to_owned()));
                     if *may_keep {
@@ -417,9 +512,15 @@ impl Screen {
         lines.push((false, String::new()));
         lines.push((false, format!(" {help}")));
         if status.medium && matches!(self.view, View::Home(_)) && status.summary().0 {
-            lines.push((false, " On your own computer, `canaveral os machines` now finds this machine.".to_owned()));
+            lines.push((
+                false,
+                " On your own computer, `canaveral os machines` now finds this machine.".to_owned(),
+            ));
         }
-        lines.into_iter().map(|(marked, line)| (marked, line.chars().take(WIDTH).collect())).collect()
+        lines
+            .into_iter()
+            .map(|(marked, line)| (marked, line.chars().take(WIDTH).collect()))
+            .collect()
     }
 }
 

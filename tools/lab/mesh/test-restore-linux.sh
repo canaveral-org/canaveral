@@ -57,7 +57,9 @@ wait_for() {
   local limit=$((SECONDS + $1))
   shift
   until "$@"; do
-    ((SECONDS < limit)) || { printf 'Timed out: %s\n' "$*" >&2; return 1; }
+    ((SECONDS < limit)) || {
+      printf 'Timed out: %s\n' "$*" >&2; return 1
+    }
     sleep .5
   done
 }
@@ -67,7 +69,9 @@ ip link add "$tag" type bridge
 ip addr add "$net.1/24" dev "$tag"
 ip link set "$tag" up
 forwarding=$(sysctl -n net.ipv4.ip_forward)
-[[ $forwarding == 1 ]] || { echo 'Turn on net.ipv4.ip_forward first' >&2; exit 1; }
+[[ $forwarding == 1 ]] || {
+  echo 'Turn on net.ipv4.ip_forward first' >&2; exit 1
+}
 nft -f - <<N
 table ip $tag {
   chain out { type nat hook postrouting priority 100; ip saddr $net.0/24 oifname != "$tag" masquerade; }
@@ -224,7 +228,10 @@ disabled_plugins = ["io.containerd.cri.v1.images", "io.containerd.cri.v1.runtime
 [grpc]
   address = "$host/sockets/containerd.sock"
 C
-  (umask 022; become "$name" "$scratch/tools/containerd" --config "$dir/containerd.toml" >>"$scratch/$name-containerd.log" 2>&1) &
+  (
+    umask 022
+    become "$name" "$scratch/tools/containerd" --config "$dir/containerd.toml" >>"$scratch/$name-containerd.log" 2>&1
+  ) &
   pids+=("$!")
   wait_for 60 test -S "$host/sockets/containerd.sock"
   chmod 0600 "$host/sockets/containerd.sock"

@@ -1,5 +1,5 @@
 //! The keyboard and the text console of the machine.
-use nix::sys::termios::{cfmakeraw, tcflow, tcgetattr, tcsetattr, FlowArg, SetArg};
+use nix::sys::termios::{FlowArg, SetArg, cfmakeraw, tcflow, tcgetattr, tcsetattr};
 use std::os::fd::AsFd;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

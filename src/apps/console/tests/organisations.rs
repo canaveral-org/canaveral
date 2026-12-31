@@ -12,14 +12,14 @@ use canaveral_console::{
     screens::change_dialog::Stage,
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, organisations_state, retype, settle, spoken, state,
-    visit, Fixture, ADA, LAB,
+    ADA, Fixture, LAB, click, dialog_open, open, operations, organisations_state, retype, settle,
+    spoken, state, visit,
 };
 use gpui_kit::{
-    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, AppContext as _, Entity, Role, TestAppContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 use serde_json::json;
 

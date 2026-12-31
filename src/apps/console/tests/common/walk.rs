@@ -5,9 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
-    px,
+    AnyWindowHandle, AppContext as _, Bounds, Point, TestAppContext, px,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Bounds, Point, TestAppContext,
 };
 use serde_json::Value;
 

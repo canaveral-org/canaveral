@@ -1,5 +1,5 @@
 use super::*;
-use flate2::{write::DeflateEncoder, Compression};
+use flate2::{Compression, write::DeflateEncoder};
 use std::io::Write;
 
 const CLUSTER: usize = 1 << 16;

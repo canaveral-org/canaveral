@@ -7,7 +7,7 @@
 
 use crate::Cancellation;
 use reqwest::header::{CONTENT_ENCODING, CONTENT_RANGE, RANGE};
-use reqwest::{redirect, Client, Response, StatusCode, Url};
+use reqwest::{Client, Response, StatusCode, Url, redirect};
 use rustix::fs::{self, FlockOperation, Mode, OFlags};
 use sha2::{Digest as _, Sha256, Sha512};
 use std::fs::File;

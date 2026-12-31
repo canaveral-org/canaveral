@@ -169,10 +169,12 @@ async fn late_initial_loss_wait_runs_from_its_installation() {
 
     // The grant's own wait would end at 1105 s. The later installation wins.
     loss_clock(gate, 100, 1_105 * SECOND);
-    assert!(leader
-        .propose_leader_command(authority, leader_test_command())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, leader_test_command())
+            .await
+            .is_err()
+    );
     assert_admitted_at(&group, 0, 100, 1_050 * SECOND).await;
     group.close().await;
 }

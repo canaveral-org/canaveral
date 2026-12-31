@@ -7,21 +7,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{Id, ServiceReplicaLogsState, ServiceResource};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
-    FocusHandle, FollowMode, IntoElement, ListState, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FollowMode,
+    IntoElement, ListState, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
     api::{
-        live,
+        Live, Session, live,
         service_logs::{LogReader, ReadState},
-        Live, Session,
     },
     kit::{
-        self, log_view,
+        self, Gap, log_view,
         search::{SearchField, SearchKey},
-        Gap,
     },
     model::{live::LiveState, text::projects as words},
     service_panel::model::{

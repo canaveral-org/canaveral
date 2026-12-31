@@ -4,16 +4,28 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+
 import { main, planChecks } from './check-stack.mjs';
 
 function repository(t, files = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'canaveral-stack-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', [
-    '-c', 'core.hooksPath=' + join(cwd, 'no-hooks'),
-    '-c', 'commit.gpgsign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
-    ...args,
-  ], { cwd, encoding: 'utf8' }).trim();
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'core.hooksPath=' + join(cwd, 'no-hooks'),
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        ...args,
+      ],
+      { cwd, encoding: 'utf8' },
+    ).trim();
   const write = (path, contents) => {
     const file = join(cwd, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -33,22 +45,26 @@ function repository(t, files = {}) {
 
 function runStack(cwd, args = [], run = () => ({ status: 0 })) {
   const output = [];
-  const status = main(args, { cwd, run, log: line => output.push(line) });
+  const status = main(args, { cwd, run, log: (line) => output.push(line) });
   return { status, output: output.join('\n') };
 }
 
-test('plans checks once for the full multi-commit stack', t => {
+test('plans checks once for the full multi-commit stack', (t) => {
   const { cwd, base, commit } = repository(t, {
     'tools/lab/lab': 'old',
     'tools/lab/lab.test.mjs': '',
     'tools/ci/ci-plan.test.mjs': '',
   });
   commit({ 'tools/lab/lab': 'changed', 'tools/ci/ci-plan.mjs': 'first' });
-  const head = commit({ 'tools/lab/lab': 'old', 'tools/ci/ci-plan.mjs': 'second', 'README.md': 'changed' });
+  const head = commit({
+    'tools/lab/lab': 'old',
+    'tools/ci/ci-plan.mjs': 'second',
+    'README.md': 'changed',
+  });
   const { checks, paths } = planChecks(cwd, base, head);
   assert.deepEqual(paths, ['README.md', 'tools/ci/ci-plan.mjs', 'tools/lab/lab']);
   assert.deepEqual(checks[0].args, ['tools/ci/githooks.mjs', 'check-diff', base, head]);
-  const tests = checks.filter(check => check.args[0] === '--test');
+  const tests = checks.filter((check) => check.args[0] === '--test');
   assert.equal(tests.length, 1);
   assert.deepEqual(tests[0].args.slice(2), ['tools/ci/ci-plan.test.mjs', 'tools/lab/lab.test.mjs']);
   const result = runStack(cwd, ['--plan'], () => assert.fail('plan ran a check'));
@@ -60,7 +76,7 @@ test('plans checks once for the full multi-commit stack', t => {
   assert.match(result.output, /core\/lab-linux/);
 });
 
-test('rejects dirty and empty stacks and requires an integrated base for verification', t => {
+test('rejects dirty and empty stacks and requires an integrated base for verification', (t) => {
   const { cwd, base, git, write, commit } = repository(t);
   const unexpected = () => assert.fail('refused stack ran a check');
   commit();
@@ -85,11 +101,11 @@ test('rejects dirty and empty stacks and requires an integrated base for verific
   assert.deepEqual(integrated.paths, ['scratch.txt']);
 });
 
-test('reports command failure and refuses stale validation when HEAD changes', t => {
+test('reports command failure and refuses stale validation when HEAD changes', (t) => {
   const { cwd, base, commit, git } = repository(t);
   const head = commit({ 'README.md': 'changed' });
   const steps = [];
-  const failing = runStack(cwd, [base], check => {
+  const failing = runStack(cwd, [base], (check) => {
     steps.push(check.args);
     return { status: 7 };
   });
@@ -114,7 +130,7 @@ test('reports command failure and refuses stale validation when HEAD changes', t
   assert.match(passed.output, /Result: all 2 local checks passed/);
 });
 
-test('checks crate features, source coverage, dependency graphs and policies', t => {
+test('checks crate features, source coverage, dependency graphs and policies', (t) => {
   const image = 'src/core/compute/images';
   const install = 'src/apps/daemon/install';
   const { cwd, base, commit, git } = repository(t, {
@@ -122,20 +138,36 @@ test('checks crate features, source coverage, dependency graphs and policies', t
     [install + '/Cargo.toml']: '[package]\nname = "canaveral-install"\n',
     'src/apps/console/Cargo.toml': '[package]\nname = "canaveral-console"\n',
   });
-  const { checks } = planChecks(cwd, base, commit({
-    [image + '/src/lib.rs']: '// image', [install + '/src/lib.rs']: '// installer',
-  }));
+  const { checks } = planChecks(
+    cwd,
+    base,
+    commit({
+      [image + '/src/lib.rs']: '// image',
+      [install + '/src/lib.rs']: '// installer',
+    }),
+  );
   for (const name of ['canaveral-image-cache', 'canaveral-install']) {
     for (const cmd of ['clippy', 'test']) {
-      assert.ok(checks.some(({ args }) => args[0] === cmd && args.includes(name) && args.includes('--all-features')));
+      assert.ok(
+        checks.some(
+          ({ args }) => args[0] === cmd && args.includes(name) && args.includes('--all-features'),
+        ),
+      );
     }
   }
-  const covers = (list, tool) => list.filter(check => check.args[0] === 'tools/ci/' + tool + '.mjs').length;
+  const covers = (list, tool) =>
+    list.filter((check) => check.args[0] === 'tools/ci/' + tool + '.mjs').length;
   assert.equal(covers(checks, 'check-coverage'), 1);
   assert.equal(covers(checks, 'dependency-graph'), 1);
-  const policyRuns = list => list.filter(check => check.args[0] === 'deny');
+  const policyRuns = (list) => list.filter((check) => check.args[0] === 'deny');
   assert.deepEqual(policyRuns(checks), []);
-  for (const path of ['deny.toml', 'Cargo.toml', 'Cargo.lock', 'src/apps/console/Cargo.toml', 'src/core/api/openapi.yaml']) {
+  for (const path of [
+    'deny.toml',
+    'Cargo.toml',
+    'Cargo.lock',
+    'src/apps/console/Cargo.toml',
+    'src/core/api/openapi.yaml',
+  ]) {
     const previous = git('rev-parse', 'HEAD');
     const plan = planChecks(cwd, previous, commit({ [path]: '# changed' }));
     const api = path.endsWith('.yaml');
@@ -143,17 +175,24 @@ test('checks crate features, source coverage, dependency graphs and policies', t
     if (api) assert.equal(covers(plan.checks, 'check-coverage'), 1, path);
     const consolePolicy = api || path.includes('console');
     const policies = consolePolicy ? [] : ['advisories', 'licenses', 'sources', 'bans'];
-    assert.deepEqual(policyRuns(plan.checks), [{
-      command: 'cargo',
-      args: ['deny', '--locked', '--offline', 'check', ...policies],
-      directory: consolePolicy ? 'src/apps/console' : '.',
-    }], path);
+    assert.deepEqual(
+      policyRuns(plan.checks),
+      [
+        {
+          command: 'cargo',
+          args: ['deny', '--locked', '--offline', 'check', ...policies],
+          directory: consolePolicy ? 'src/apps/console' : '.',
+        },
+      ],
+      path,
+    );
   }
 });
 
-test('checks every crate when the workspace, compiler or lockfile changes alone', t => {
-  const workspace = (members, profile = '') => '[workspace]\nmembers = ' + JSON.stringify(members) + '\n' + profile;
-  const crate = name => '[package]\nname = "' + name + '"\n';
+test('checks every crate when the workspace, compiler or lockfile changes alone', (t) => {
+  const workspace = (members, profile = '') =>
+    '[workspace]\nmembers = ' + JSON.stringify(members) + '\n' + profile;
+  const crate = (name) => '[package]\nname = "' + name + '"\n';
   const { cwd, base, commit, git } = repository(t, {
     'Cargo.toml': workspace(['src/one', 'src/two']),
     'Cargo.lock': 'version = 4\n',
@@ -161,40 +200,72 @@ test('checks every crate when the workspace, compiler or lockfile changes alone'
     'src/two/Cargo.toml': crate('two'),
     'src/apps/console/Cargo.toml': crate('canaveral-console'),
   });
-  const checked = changes => {
+  const checked = (changes) => {
     git('reset', '-q', '--hard', base);
     const { checks } = planChecks(cwd, base, commit(changes));
-    return ['clippy', 'test'].map(kind => checks.filter(({ args, directory }) =>
-      directory === '.' && args[0] === kind && args[1] === '-p').map(({ args }) => args[2]));
+    return ['clippy', 'test'].map((kind) =>
+      checks
+        .filter(({ args, directory }) => directory === '.' && args[0] === kind && args[1] === '-p')
+        .map(({ args }) => args[2]),
+    );
   };
-  const every = [['one', 'two'], ['one', 'two']], first = [['one'], ['one']];
+  const every = [
+      ['one', 'two'],
+      ['one', 'two'],
+    ],
+    first = [['one'], ['one']];
   for (const changes of [
-    { 'Cargo.toml': workspace(['src/one', 'src/two'], '[profile.test.package.sha2]\nopt-level = 3\n') },
+    {
+      'Cargo.toml': workspace(
+        ['src/one', 'src/two'],
+        '[profile.test.package.sha2]\nopt-level = 3\n',
+      ),
+    },
     { 'Cargo.lock': 'version = 4\n# another version of a dependency\n' },
     { 'rust-toolchain.toml': '[toolchain]\nchannel = "1.99.1"\n' },
     { '.cargo/config.toml': '[build]\n' },
-  ]) assert.deepEqual(checked(changes), every, Object.keys(changes)[0]);
+  ])
+    assert.deepEqual(checked(changes), every, Object.keys(changes)[0]);
   assert.deepEqual(checked({ 'src/one/src/lib.rs': '// change' }), first);
-  assert.deepEqual(checked({ 'src/one/Cargo.toml': crate('one') + '[dependencies]\n', 'Cargo.lock': 'version = 4\n# added\n' }), first);
-  assert.deepEqual(checked({ 'Cargo.toml': workspace(['src/one', 'src/two', 'src/three']), 'src/three/Cargo.toml': crate('three') }),
-    [['three'], ['three']]);
+  assert.deepEqual(
+    checked({
+      'src/one/Cargo.toml': crate('one') + '[dependencies]\n',
+      'Cargo.lock': 'version = 4\n# added\n',
+    }),
+    first,
+  );
+  assert.deepEqual(
+    checked({
+      'Cargo.toml': workspace(['src/one', 'src/two', 'src/three']),
+      'src/three/Cargo.toml': crate('three'),
+    }),
+    [['three'], ['three']],
+  );
 });
 
-test('Canaveral OS gets its own checks and never joins the workspace', t => {
+test('Canaveral OS gets its own checks and never joins the workspace', (t) => {
   const { cwd, base, commit } = repository(t);
-  const plan = files => planChecks(cwd, base, commit(files)).checks;
+  const plan = (files) => planChecks(cwd, base, commit(files)).checks;
   const lab = plan({ 'src/os/lab/lib.sh': 'true' });
-  assert.deepEqual(lab.filter(check => check.directory !== '.'), [{ command: 'sh', args: ['dev', 'check'], directory: 'src/os' }]);
+  assert.deepEqual(
+    lab.filter((check) => check.directory !== '.'),
+    [{ command: 'sh', args: ['dev', 'check'], directory: 'src/os' }],
+  );
   const crate = plan({ 'src/os/setup/Cargo.toml': '[package]\nname = "canaveral-setup"\n' });
-  assert.deepEqual(crate.filter(check => check.directory === 'src/os/setup').map(check => check.args[0]), ['fmt', 'clippy', 'test']);
-  assert.ok(crate.every(check => !check.args.includes('canaveral-setup') && check.args[0] !== 'deny'));
+  assert.deepEqual(
+    crate.filter((check) => check.directory === 'src/os/setup').map((check) => check.args[0]),
+    ['fmt', 'clippy', 'test'],
+  );
+  assert.ok(
+    crate.every((check) => !check.args.includes('canaveral-setup') && check.args[0] !== 'deny'),
+  );
 });
 
-test('selects portable crate, CLI, Node, generated and Console checks', t => {
+test('selects portable crate, CLI, Node, generated and Console checks', (t) => {
   const vm = 'src/core/compute/backends/vm';
   const console = 'src/apps/console';
   const nodeFile = 'tools/ci/name with spaces ;.test.mjs';
-  const manifest = name => '[package]\nname = "' + name + '"\n[dependencies]\n';
+  const manifest = (name) => '[package]\nname = "' + name + '"\n[dependencies]\n';
   const { cwd, base, commit } = repository(t, {
     [vm + '/Cargo.toml']: manifest('canaveral-vm'),
     [console + '/Cargo.toml']: manifest('canaveral-console'),
@@ -216,25 +287,63 @@ test('selects portable crate, CLI, Node, generated and Console checks', t => {
     [nodeFile]: '',
   });
   const { checks } = planChecks(cwd, base, head);
-  const cargo = checks.filter(check => check.command === 'cargo');
-  assert.ok(cargo.some(check => check.directory === '.' && check.args.includes('fmt') &&
-    check.args.includes('canaveral-vm') && check.args.includes('canaveral-cli')));
-  const vmTests = cargo.find(check => check.args[0] === 'test' && check.args.includes('canaveral-vm'));
-  assert.deepEqual(vmTests.args.slice(4), ['--features', 'testing', '--lib', '--test', 'contract', '--test', 'apple_driver']);
-  assert.equal(cargo.filter(check => check.args[0] === 'test' && check.args.includes('canaveral-cli')).length, 1);
-  const daemon = cargo.findIndex(check => check.args[0] === 'test' && check.args.includes('canaverald'));
+  const cargo = checks.filter((check) => check.command === 'cargo');
+  assert.ok(
+    cargo.some(
+      (check) =>
+        check.directory === '.' &&
+        check.args.includes('fmt') &&
+        check.args.includes('canaveral-vm') &&
+        check.args.includes('canaveral-cli'),
+    ),
+  );
+  const vmTests = cargo.find(
+    (check) => check.args[0] === 'test' && check.args.includes('canaveral-vm'),
+  );
+  assert.deepEqual(vmTests.args.slice(4), [
+    '--features',
+    'testing',
+    '--lib',
+    '--test',
+    'contract',
+    '--test',
+    'apple_driver',
+  ]);
+  assert.equal(
+    cargo.filter((check) => check.args[0] === 'test' && check.args.includes('canaveral-cli'))
+      .length,
+    1,
+  );
+  const daemon = cargo.findIndex(
+    (check) => check.args[0] === 'test' && check.args.includes('canaverald'),
+  );
   assert.ok(daemon > 0);
   for (const binary of ['canaveral-agent-unverified-test', 'canaveral-cli']) {
-    assert.ok(cargo.slice(0, daemon).some(check => check.args[0] === 'build' && check.args.includes(binary)));
+    assert.ok(
+      cargo
+        .slice(0, daemon)
+        .some((check) => check.args[0] === 'build' && check.args.includes(binary)),
+    );
   }
-  assert.ok(cargo.some(check => check.directory === console && check.args.includes('--test=routes')));
-  assert.ok(cargo.every(check => !check.args.includes('--test=snapshot')));
-  assert.ok(checks.some(check => check.args.includes('tools/build/generate.mjs') && check.args.includes('--check')));
-  assert.ok(checks.some(check => check.args.includes('tools/ci/check-coverage.mjs') && check.args.includes('--sources')));
-  assert.ok(checks.some(check => check.command === 'actionlint'));
-  const js = checks.find(check => check.args[0] === '--test').args;
+  assert.ok(
+    cargo.some((check) => check.directory === console && check.args.includes('--test=routes')),
+  );
+  assert.ok(cargo.every((check) => !check.args.includes('--test=snapshot')));
+  assert.ok(
+    checks.some(
+      (check) => check.args.includes('tools/build/generate.mjs') && check.args.includes('--check'),
+    ),
+  );
+  assert.ok(
+    checks.some(
+      (check) =>
+        check.args.includes('tools/ci/check-coverage.mjs') && check.args.includes('--sources'),
+    ),
+  );
+  assert.ok(checks.some((check) => check.command === 'actionlint'));
+  const js = checks.find((check) => check.args[0] === '--test').args;
   assert.ok(js.includes('tools/build/linux-guest-builder/verified-mirror.test.mjs'));
   assert.ok(js.includes('tools/lab/lab.test.mjs'));
-  assert.equal(js.filter(arg => arg === nodeFile).length, 1);
-  assert.ok(checks.every(check => !['bash', 'sh', 'limactl', 'sudo'].includes(check.command)));
+  assert.equal(js.filter((arg) => arg === nodeFile).length, 1);
+  assert.ok(checks.every((check) => !['bash', 'sh', 'limactl', 'sudo'].includes(check.command)));
 });

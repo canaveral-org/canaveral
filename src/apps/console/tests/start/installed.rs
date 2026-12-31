@@ -2,16 +2,16 @@ use std::fs;
 
 use canaveral_console::{api, model::route::Route};
 use canaveral_sdk::{
+    ApiOrigin, CanaveralClient, ClientOptions, CredentialKind, Credentials, Secret, Uuid,
     generate_credential,
     stored::SessionStore,
     types::{OrganisationPut, ProjectPut, SetupGrant},
-    ApiOrigin, CanaveralClient, ClientOptions, CredentialKind, Credentials, Secret, Uuid,
 };
 use gpui_kit::TestAppContext;
 
 use super::common::{
     self,
-    daemon::{create_organisation, set_up_account, Daemon},
+    daemon::{Daemon, create_organisation, set_up_account},
 };
 
 /// An operator sees every organisation, and may read the projects of their

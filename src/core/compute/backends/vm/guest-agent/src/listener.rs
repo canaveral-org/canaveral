@@ -11,13 +11,13 @@
 //! address the kernel reports, and it keeps accepting while a channel is
 //! served, so that guests holding connections open do not occupy the backlog.
 
-use crate::{serve_with_tick, stdio::NonBlocking, ServedTarget, Shared};
-use canaveral_agent_protocol::{Fault, Result, IO_TIMEOUT};
+use crate::{ServedTarget, Shared, serve_with_tick, stdio::NonBlocking};
+use canaveral_agent_protocol::{Fault, IO_TIMEOUT, Result};
 use rustix::io::Errno;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::Duration;
-use tokio::io::{unix::AsyncFd, AsyncWriteExt, Interest};
+use tokio::io::{AsyncWriteExt, Interest, unix::AsyncFd};
 
 /// A listening stream socket and the rule for the peers it admits.
 pub struct Listener {
@@ -57,7 +57,7 @@ impl Listener {
                         Some(Errno::CONNABORTED | Errno::INTR)
                     ) =>
                 {
-                    continue
+                    continue;
                 }
                 Err(error) => return Err(error),
             };

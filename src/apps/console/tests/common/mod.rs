@@ -20,8 +20,8 @@ use canaveral_console::{
     api::Connection, bridge, init, kit::Field, screens::connection::ConnectionScreen, shell::Shell,
 };
 use gpui_kit::{
-    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, AppContext as _, Entity, Modifiers, Role, TestAppContext, VisualTestContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 
 pub use fixture::*;
@@ -470,7 +470,7 @@ pub fn assert_log_notice_fits(
 
 /// Reads earlier lines with phased trackpad gestures that begin over the log list.
 pub fn swipe_back_in_logs(cx: &mut TestAppContext, window: AnyWindowHandle, list: &'static str) {
-    use gpui_kit::{point, px, Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase};
+    use gpui_kit::{Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase, point, px};
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);

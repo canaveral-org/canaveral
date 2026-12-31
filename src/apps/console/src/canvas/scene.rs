@@ -11,11 +11,11 @@ use std::{
 use gpui_kit::point;
 
 use super::{
-    geometry::{End, Place, Rect, Route, GRID},
-    paint::Texts,
     Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockRow, BlockState, BlockView,
     BlockVisual, Canvas, ConnectionId, ConnectionState, DisplayEndpoint, DisplayNode, Endpoint,
     GroupId, Port, RemovalDraftId, RemovalState, Side, Tone, Zoom,
+    geometry::{End, GRID, Place, Rect, Route},
+    paint::Texts,
 };
 
 /// The measures of a block, in canvas units.

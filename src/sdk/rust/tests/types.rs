@@ -2,9 +2,9 @@
 //! contract and every body of the first-release exchange corpus decodes into
 //! its type, fits the contract and encodes back to the same JSON.
 
-use canaveral_sdk::types::{self, round_trip, Problem, ProjectRole, ServiceMemberOutput};
 use canaveral_sdk::ErrorCode;
-use serde_json::{json, Value};
+use canaveral_sdk::types::{self, Problem, ProjectRole, ServiceMemberOutput, round_trip};
+use serde_json::{Value, json};
 
 fn contract() -> Value {
     serde_yaml_ng::from_str(include_str!("../../../core/api/openapi.yaml")).unwrap()

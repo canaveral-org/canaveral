@@ -25,8 +25,8 @@ pub use host_namespace::{
 };
 #[cfg(target_os = "linux")]
 pub use native::{
-    check_namespace_routes, host_route, ownership_marker, LinuxAdapter, LinuxClock, LinuxConfig,
-    Transport,
+    LinuxAdapter, LinuxClock, LinuxConfig, Transport, check_namespace_routes, host_route,
+    ownership_marker,
 };
 #[cfg(target_os = "linux")]
 pub use netlink::RouteChanges;

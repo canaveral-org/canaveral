@@ -3,14 +3,14 @@
 
 use super::*;
 use crate::apply::container::placement;
-use crate::apply::environment::priority_preemption::{on_host, Room, Search, MAX_TRIALS};
+use crate::apply::environment::priority_preemption::{MAX_TRIALS, Room, Search, on_host};
 use crate::apply::network::Gate;
 use canaveral_domain_cluster::{
-    allocation, make_room, missing_room, KeptWork, LevelKind, MissingRoom, PlacementNode,
-    PriorityInterruption, PriorityLevels, RunningWork, WaitReason, WaitingWork, WorkKind,
-    WorkPriority, WorkQueue, WorkRef, MAX_WAITING_SLOTS,
+    KeptWork, LevelKind, MAX_WAITING_SLOTS, MissingRoom, PlacementNode, PriorityInterruption,
+    PriorityLevels, RunningWork, WaitReason, WaitingWork, WorkKind, WorkPriority, WorkQueue,
+    WorkRef, allocation, make_room, missing_room,
 };
-use mutation::{levels::ProjectLevels, PlacementHolds};
+use mutation::{PlacementHolds, levels::ProjectLevels};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most waiting work one answer explains, for borrowed work and for apps

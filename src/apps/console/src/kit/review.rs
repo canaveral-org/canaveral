@@ -1,17 +1,18 @@
 //! Groups, rows and actions for reviewing changes in a dialog.
 
 use gpui_kit::{
-    component::{Disableable as _, Sizable as _, StyledExt as _},
-    div,
-    prelude::FluentBuilder as _,
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     Window,
+    component::{Disableable as _, Sizable as _, StyledExt as _},
+    div,
+    prelude::FluentBuilder as _,
 };
 
 use super::{
-    button::{button_kind, ButtonKind},
-    card, column, line, measure, paragraphs, quiet_line, row, Gap, Symbol,
+    Gap, Symbol,
+    button::{ButtonKind, button_kind},
+    card, column, line, measure, paragraphs, quiet_line, row,
 };
 
 /// One resource and the changes that concern it.

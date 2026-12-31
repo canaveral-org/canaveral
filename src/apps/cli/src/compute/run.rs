@@ -3,7 +3,7 @@
 use super::{Api, Failure};
 use crate::cli::render;
 use canaveral_sdk::{Body, CapabilityCall, CapabilitySession, Credentials, ErrorCode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     cell::Cell,
     io::Write,
@@ -154,7 +154,7 @@ impl Run {
 /// The signals that end a run, each as the exit code that a shell gives.
 #[cfg(unix)]
 fn interrupted() -> mpsc::Receiver<u8> {
-    use tokio::signal::unix::{signal, SignalKind};
+    use tokio::signal::unix::{SignalKind, signal};
     let (send, stops) = mpsc::channel(1);
     let kinds = [
         SignalKind::interrupt(),

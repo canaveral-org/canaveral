@@ -3,13 +3,13 @@ mod common;
 
 use canaveral_mobile::*;
 use common::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use uuid::Uuid;
 
 type Machine = Assignment<AndroidDevice>;
@@ -171,7 +171,9 @@ fn a_lease_boots_isolated_becomes_ready_and_leaves_nothing() {
     let name = mine.device_name();
     assert_eq!(
         argv[1..9],
-        ["-avd", &*name, "-port", "5554", "-cores", "2", "-memory", "4096"]
+        [
+            "-avd", &*name, "-port", "5554", "-cores", "2", "-memory", "4096"
+        ]
     );
     assert!(argv.ends_with(&LEASE_ISOLATION_ARGUMENTS));
     {
@@ -183,10 +185,12 @@ fn a_lease_boots_isolated_becomes_ready_and_leaves_nothing() {
         for env in &state.environments {
             assert!(!env.contains_key("ANDROID_SERIAL") && !env.contains_key("ADB_SERVER_SOCKET"));
         }
-        assert!(request["env"]["ANDROID_AVD_HOME"]
-            .as_str()
-            .unwrap()
-            .ends_with("/d/avds"));
+        assert!(
+            request["env"]["ANDROID_AVD_HOME"]
+                .as_str()
+                .unwrap()
+                .ends_with("/d/avds")
+        );
     }
     let disk = fs::read_to_string(lab.file(&mine, "device.avd/config.ini")).unwrap();
     assert_eq!(disk, "hw.cpu.arch=arm64\ndisk.dataPartition.size=12G\n");
@@ -569,11 +573,7 @@ fn only_this_leases_fence_counts_and_it_counts_without_a_clock() {
     let report = lab.driver.refresh(&mine, Desired::Running, &|| {
         let now = grant(lease, 1, 240.0);
         let failing = lab.world.state().clock_fails;
-        if failing {
-            fenced(now)
-        } else {
-            now
-        }
+        if failing { fenced(now) } else { now }
     });
     assert!(report.unwrap().unwrap().fenced);
     lab.world.state().clock_fails = false;
@@ -1053,10 +1053,11 @@ fn a_device_is_never_handed_to_a_second_lease() {
     assert_eq!(code(lab.run(&second, now)), Code::Ownership);
     assert_eq!(code(lab.driver.stop(&second)), Code::Ownership);
     assert_eq!(code(lab.driver.forget(&second)), Code::Ownership);
-    assert!(lab
-        .world
-        .journal(first.machine_id, "deletion.json")
-        .exists());
+    assert!(
+        lab.world
+            .journal(first.machine_id, "deletion.json")
+            .exists()
+    );
     let (next, lease) = leased();
     lab.ready(&next, grant(lease, 1, 240.0));
     assert!(!lab.file(&next, "device.avd/data").exists());
@@ -1230,12 +1231,13 @@ fn a_directory_that_takes_the_storage_name_gets_nothing_and_launches_nothing() {
     );
     assert!(!moved.join("launch.json").exists());
     assert!(lab.world.state().processes.is_empty());
-    assert!(!lab
-        .world
-        .state()
-        .calls
-        .iter()
-        .any(|call| call.iter().any(|arg| arg.contains("supervise"))));
+    assert!(
+        !lab.world
+            .state()
+            .calls
+            .iter()
+            .any(|call| call.iter().any(|arg| arg.contains("supervise")))
+    );
 }
 
 #[test]
@@ -1343,12 +1345,13 @@ fn an_avd_home_that_takes_the_name_after_provisioning_launches_nothing() {
     assert!(lab.file(&mine, "avd-created.json").exists());
     assert!(!lab.file(&mine, "launch.json").exists());
     assert!(lab.world.state().processes.is_empty());
-    assert!(!lab
-        .world
-        .state()
-        .calls
-        .iter()
-        .any(|call| call.iter().any(|arg| arg.contains("supervise"))));
+    assert!(
+        !lab.world
+            .state()
+            .calls
+            .iter()
+            .any(|call| call.iter().any(|arg| arg.contains("supervise")))
+    );
 }
 
 /// An existing storage or journals root that group or others could change is refused at

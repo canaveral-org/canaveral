@@ -18,18 +18,18 @@ mod wire;
 mod write;
 mod yaml;
 
-pub use file::{read, File};
-pub use live::{made_as, resource_id, stack_id, Kind, Live, Manager, Resource, Secret, ATTEMPTS};
+pub use file::{File, read};
+pub use live::{ATTEMPTS, Kind, Live, Manager, Resource, Secret, made_as, resource_id, stack_id};
 pub use model::{
     Architecture, Audience, Bytes, Container, Cpu, Health, Image, Listener, Restart, Route,
     Service, Stack, Volume,
 };
 pub use plan::{
-    plan, Action, Blocker, Change, Choices, Consent, Item, Plan, Reason, Released, State, Step,
-    Support,
+    Action, Blocker, Change, Choices, Consent, Item, Plan, Reason, Released, State, Step, Support,
+    plan,
 };
-pub use wire::{change_body, create_body, Ids};
-pub use write::{export, write, Exported};
+pub use wire::{Ids, change_body, create_body};
+pub use write::{Exported, export, write};
 
 use std::fmt;
 

@@ -9,13 +9,13 @@ use canaveral_console::{
     model::{
         palette::{Appearance, Contrast, Rgb},
         route::Route,
-        text::{appearance as words, CANCEL, TRY_AGAIN},
+        text::{CANCEL, TRY_AGAIN, appearance as words},
         themes::{BuiltIn, Choice, Mode, Theme, Themes},
     },
 };
-use common::{open, press, said_aloud, settle, spoken, visit, walk, walk::Tree, Fixture};
+use common::{Fixture, open, press, said_aloud, settle, spoken, visit, walk, walk::Tree};
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, TestAppContext, VisualTestContext,
+    AnyWindowHandle, AppContext as _, TestAppContext, VisualTestContext, test::TestWindowExt as _,
 };
 
 fn focus(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {

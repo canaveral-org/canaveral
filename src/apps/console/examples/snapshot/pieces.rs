@@ -5,11 +5,11 @@ use std::rc::Rc;
 
 use canaveral_console::{
     kit::{self, Symbol},
-    model::look::{percent, Kind, Tone},
+    model::look::{Kind, Tone, percent},
 };
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Window, div,
 };
 
 pub struct Pieces;

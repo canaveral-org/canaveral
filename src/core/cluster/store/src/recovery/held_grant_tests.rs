@@ -20,7 +20,7 @@
 //! only. It neither qualifies timing nor makes any store eligible to run.
 
 use super::super::super::grant::{
-    committing_term, execution_epoch, keyed_grants, renewal, save_grant, Survivor as GrantSurvivor,
+    Survivor as GrantSurvivor, committing_term, execution_epoch, keyed_grants, renewal, save_grant,
 };
 use super::*;
 

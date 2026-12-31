@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use ring::{
     digest,
-    signature::{UnparsedPublicKey, ED25519},
+    signature::{ED25519, UnparsedPublicKey},
 };
 use serde_json::Value;
 

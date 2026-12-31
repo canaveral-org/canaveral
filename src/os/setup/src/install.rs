@@ -9,9 +9,9 @@
 use crate::{
     disks::{Disk, System},
     efi,
-    identity::{is_private, Identity, ID, KEY as MACHINE_KEY},
+    identity::{ID, Identity, KEY as MACHINE_KEY, is_private},
     names,
-    plan::{check_operator_keys, refusal, Data, Keep, New, Plan, Refusal},
+    plan::{Data, Keep, New, Plan, Refusal, check_operator_keys, refusal},
 };
 use serde::Deserialize;
 use std::{
@@ -23,7 +23,7 @@ use std::{
         fd::AsRawFd,
         unix::{
             ffi::OsStrExt,
-            fs::{chown, DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown},
         },
     },
     path::{Path, PathBuf},
@@ -94,10 +94,14 @@ pub fn install(
     prepare(plan, packs).map_err(|error| format!("could not prepare the files: {error}"))?;
     // That took a while. From here on the disk stays open, so its name cannot
     // go to another disk, and it must still be what was approved.
-    let held = system.hold(disk).map_err(|error| changed(disk, &format!(" ({error})")))?;
+    let held = system
+        .hold(disk)
+        .map_err(|error| changed(disk, &format!(" ({error})")))?;
     let held = held.ok_or_else(|| changed(disk, ""))?;
     let mut repart = Command::new("systemd-repart");
-    repart.args(["--dry-run=no", "--seed=random", "--json=short"]).arg(format!("--definitions={DEFINITIONS}"));
+    repart
+        .args(["--dry-run=no", "--seed=random", "--json=short"])
+        .arg(format!("--definitions={DEFINITIONS}"));
     let kept = match &plan.data {
         Data::Keep(keep) => {
             repart.args(["--empty=refuse", "--factory-reset=yes"]);
@@ -105,10 +109,17 @@ pub fn install(
         }
         Data::New(new) => {
             // A disk that was blank a moment ago must still be blank.
-            repart.arg(if disk.contents.blank { "--empty=require" } else { "--empty=force" });
+            repart.arg(if disk.contents.blank {
+                "--empty=require"
+            } else {
+                "--empty=force"
+            });
             if let Some(key) = &new.recovery_key {
                 write_key(key)?;
-                repart.arg(format!("--definitions={ENCRYPTED}")).arg(format!("--key-file={KEY}")).args(chip());
+                repart
+                    .arg(format!("--definitions={ENCRYPTED}"))
+                    .arg(format!("--key-file={KEY}"))
+                    .args(chip());
             }
             None
         }
@@ -118,19 +129,31 @@ pub fn install(
     let (kept, identity) = match kept {
         // A machine that keeps its data stays the same machine.
         Some((kept, identity)) => (Some(kept), identity),
-        None => (None, Identity::of(&state).map_err(|error| error.to_string())?),
+        None => (
+            None,
+            Identity::of(&state).map_err(|error| error.to_string())?,
+        ),
     };
     for (name, content) in identity.files() {
-        private(&state.join(name), &content).map_err(|error| format!("could not prepare the files: {error}"))?;
+        private(&state.join(name), &content)
+            .map_err(|error| format!("could not prepare the files: {error}"))?;
     }
-    step(Step::Writing { id: identity.id.clone(), key: identity.public()? });
+    step(Step::Writing {
+        id: identity.id.clone(),
+        key: identity.public()?,
+    });
     let table = run(repart.arg(format!("/dev/{}", disk.name)))?;
-    let made: Vec<Made> =
-        serde_json::from_str(&table).map_err(|_| "systemd-repart did not say which partitions it made")?;
+    let made: Vec<Made> = serde_json::from_str(&table)
+        .map_err(|_| "systemd-repart did not say which partitions it made")?;
     let partition = |label: &str| {
         made.iter()
             .find(|part| part.label == label)
-            .map(|part| (part.uuid.clone(), PathBuf::from(format!("/dev/disk/by-partuuid/{}", part.uuid))))
+            .map(|part| {
+                (
+                    part.uuid.clone(),
+                    PathBuf::from(format!("/dev/disk/by-partuuid/{}", part.uuid)),
+                )
+            })
             .ok_or(format!("the disk has no partition {label}"))
     };
     run(Command::new("udevadm").args(["settle", "--timeout=30"]))?;
@@ -138,13 +161,18 @@ pub fn install(
     step(Step::Verifying);
     let checksums = format!("canaveral-verity_{release}");
     for (source, label) in [
-        ("/dev/mapper/root".to_owned(), format!("canaveral_{release}")),
+        (
+            "/dev/mapper/root".to_owned(),
+            format!("canaveral_{release}"),
+        ),
         (format!("/dev/canaveral/{checksums}"), checksums),
     ] {
         if !same(Path::new(&source), &partition(&label)?.1)
             .map_err(|error| format!("could not read back what was written: {error}"))?
         {
-            return Err("the disk does not hold what was written to it, so it may be broken".into());
+            return Err(
+                "the disk does not hold what was written to it, so it may be broken".into(),
+            );
         }
     }
 
@@ -160,7 +188,10 @@ pub fn install(
     let (id, boot) = partition("esp")?;
     let known = with_mounted(&boot, "vfat", "umask=0077", |boot| {
         let install = |more: &[&str]| {
-            run(Command::new("bootctl").arg("install").arg(format!("--esp-path={}", boot.display())).args(more))
+            run(Command::new("bootctl")
+                .arg("install")
+                .arg(format!("--esp-path={}", boot.display()))
+                .args(more))
         };
         install(&["--no-variables"])?;
         // Some firmware refuses to note the disk, and still starts from it.
@@ -171,13 +202,20 @@ pub fn install(
     Ok(known
         .and_then(|_| efi::start_once_from(&id).map_err(|error| error.to_string()))
         .err()
-        .map(|error| format!("{error}. If the machine starts from the install medium again, remove the medium.")))
+        .map(|error| {
+            format!(
+                "{error}. If the machine starts from the install medium again, remove the medium."
+            )
+        }))
 }
 
 fn changed(disk: &Disk, why: &str) -> Trouble {
     Trouble::Refused(refusal(
         "disk_changed",
-        format!("The disk {} changed or went away since you looked at it{why}. Look at it again.", disk.id),
+        format!(
+            "The disk {} changed or went away since you looked at it{why}. Look at it again.",
+            disk.id
+        ),
     ))
 }
 
@@ -187,7 +225,10 @@ fn changed(disk: &Disk, why: &str) -> Trouble {
 /// files, or until open-state has unlocked the data.
 fn chip() -> [String; 2] {
     let zero = "0".repeat(64);
-    ["--tpm2-device=auto".into(), format!("--tpm2-pcrs=7:sha256+12:sha256={zero}+13:sha256={zero}+15:sha256={zero}")]
+    [
+        "--tpm2-device=auto".into(),
+        format!("--tpm2-pcrs=7:sha256+12:sha256={zero}+13:sha256={zero}+15:sha256={zero}"),
+    ]
 }
 
 /// The data of a machine that gets a new system.
@@ -204,9 +245,15 @@ impl Kept {
     /// Finds the key that opens the data, and tries the data with it. This only
     /// reads, so that a refusal leaves the disk as it was.
     fn find(disk: &Disk, keep: &Keep) -> Result<(Self, Identity), Trouble> {
-        let state = disk.state.as_ref().ok_or("the disk holds no data to keep")?;
-        let mut kept =
-            Self { partition: Path::new("/dev").join(&state.partition), encrypted: state.encrypted, operators: None };
+        let state = disk
+            .state
+            .as_ref()
+            .ok_or("the disk holds no data to keep")?;
+        let mut kept = Self {
+            partition: Path::new("/dev").join(&state.partition),
+            encrypted: state.encrypted,
+            operators: None,
+        };
         if kept.encrypted {
             let mut opens = false;
             for key in &keep.recovery_keys {
@@ -225,7 +272,11 @@ impl Kept {
         }
         // Linux repairs a file system even for somebody who only reads, unless
         // its device cannot be written. An encrypted one already is like that.
-        let options = if kept.encrypted { "ro,noload" } else { "ro,noload,loop" };
+        let options = if kept.encrypted {
+            "ro,noload"
+        } else {
+            "ro,noload,loop"
+        };
         let tried = kept.opened(true, |device| {
             with_mounted(device, "ext4", &format!("{FOREIGN},{options}"), |state| {
                 kept_identity(state, keep).map_err(|error| error.to_string())
@@ -242,12 +293,23 @@ impl Kept {
     }
 
     /// Does something with the device that holds the file system.
-    fn opened<T>(&self, read_only: bool, work: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    fn opened<T>(
+        &self,
+        read_only: bool,
+        work: impl FnOnce(&Path) -> Result<T, String>,
+    ) -> Result<T, String> {
         if !self.encrypted {
             return work(&self.partition);
         }
-        let options = if read_only { "luks,headless=true,tries=1,read-only" } else { "luks,headless=true,tries=1" };
-        run(Command::new("systemd-cryptsetup").args(["attach", Self::OPEN]).arg(&self.partition).args([KEY, options]))?;
+        let options = if read_only {
+            "luks,headless=true,tries=1,read-only"
+        } else {
+            "luks,headless=true,tries=1"
+        };
+        run(Command::new("systemd-cryptsetup")
+            .args(["attach", Self::OPEN])
+            .arg(&self.partition)
+            .args([KEY, options]))?;
         let done = work(&Path::new("/dev/mapper").join(Self::OPEN));
         let closed = run(Command::new("systemd-cryptsetup").args(["detach", Self::OPEN]));
         let done = done?;
@@ -260,14 +322,17 @@ impl Kept {
         let new = Path::new(WORK).join(STATE);
         self.opened(false, |device| {
             with_mounted(device, "ext4", FOREIGN, |state| {
-                give(&new, state, packs, release, self.operators.as_deref())
-                    .map_err(|error| format!("could not give the machine its driver packs and settings: {error}"))
+                give(&new, state, packs, release, self.operators.as_deref()).map_err(|error| {
+                    format!("could not give the machine its driver packs and settings: {error}")
+                })
             })
         })?;
         if self.encrypted {
             // First on its own. Together with a new key, systemd leaves the key
             // of another chip in place when it is for the same registers.
-            run(Command::new("systemd-cryptenroll").arg("--wipe-slot=tpm2").arg(&self.partition))?;
+            run(Command::new("systemd-cryptenroll")
+                .arg("--wipe-slot=tpm2")
+                .arg(&self.partition))?;
             run(Command::new("systemd-cryptenroll")
                 .arg(format!("--unlock-key-file={KEY}"))
                 .args(chip())
@@ -299,7 +364,10 @@ pub(crate) fn kept_identity(state: &Path, keep: &Keep) -> io::Result<(Identity, 
 fn usable_list(file: &Path) -> io::Result<Option<String>> {
     let list = String::from_utf8_lossy(&fs::read(file)?).into_owned();
     let keys: Vec<_> = list.lines().map(str::to_owned).collect();
-    Ok((is_private(file)? && !keys.is_empty() && check_operator_keys(&keys).is_ok()).then_some(list))
+    Ok(
+        (is_private(file)? && !keys.is_empty() && check_operator_keys(&keys).is_ok())
+            .then_some(list),
+    )
 }
 
 /// Whether not even root can change or remove this until somebody unlocks it.
@@ -308,7 +376,14 @@ fn is_locked(path: &Path) -> io::Result<bool> {
     let mut about = MaybeUninit::<libc::statx>::zeroed();
     // SAFETY: the name ends with a zero, and the kernel only fills `about`.
     let about = unsafe {
-        if libc::statx(libc::AT_FDCWD, name.as_ptr(), libc::AT_SYMLINK_NOFOLLOW, 0, about.as_mut_ptr()) != 0 {
+        if libc::statx(
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+            0,
+            about.as_mut_ptr(),
+        ) != 0
+        {
             return Err(io::Error::last_os_error());
         }
         about.assume_init()
@@ -319,7 +394,8 @@ fn is_locked(path: &Path) -> io::Result<bool> {
 /// The folder of Canaveral OS in the data of a machine. A disk from elsewhere
 /// can hold anything there, such as a link to the files of the medium.
 pub(crate) fn own_folder(state: &Path) -> io::Result<PathBuf> {
-    let is = |path: &Path, right: fn(&fs::Metadata) -> bool, kind| match fs::symlink_metadata(path) {
+    let is = |path: &Path, right: fn(&fs::Metadata) -> bool, kind| match fs::symlink_metadata(path)
+    {
         Ok(about) if right(&about) => match is_locked(path)? {
             true => Err(io::Error::other(format!(
                 "its {} is locked",
@@ -341,7 +417,11 @@ pub(crate) fn own_folder(state: &Path) -> io::Result<PathBuf> {
     }
     for file in SETTINGS.map(|name| own.join(name)) {
         for file in [&unfinished(&file), &file] {
-            is(file, |about| about.is_file() && about.len() < 1 << 20, "small file")?;
+            is(
+                file,
+                |about| about.is_file() && about.len() < 1 << 20,
+                "small file",
+            )?;
         }
     }
     // The old driver packs have to go, and nobody knows what is in a folder.
@@ -353,7 +433,9 @@ pub(crate) fn own_folder(state: &Path) -> io::Result<PathBuf> {
 
 fn inside(folder: &Path) -> io::Result<Vec<PathBuf>> {
     match fs::read_dir(folder) {
-        Ok(entries) => entries.map(|entry| entry.map(|entry| entry.path())).collect(),
+        Ok(entries) => entries
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect(),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
@@ -395,7 +477,11 @@ pub(crate) fn give(
             // The check only read the disk. After a power cut that can show an
             // older list than now, when Linux has repaired the file system. If
             // this one is no good, the operators of the older one keep access.
-            Err(_) if name == OPERATOR_KEYS && own.join(name).exists() && usable_list(&own.join(name))?.is_none() => {
+            Err(_)
+                if name == OPERATOR_KEYS
+                    && own.join(name).exists()
+                    && usable_list(&own.join(name))?.is_none() =>
+            {
                 match operators {
                     Some(list) => replace(&own.join(name), list)?,
                     None => fs::remove_file(own.join(name))?,
@@ -427,7 +513,8 @@ fn replace(path: &Path, content: &str) -> io::Result<()> {
 
 fn write_key(key: &str) -> Result<(), String> {
     let _ = fs::remove_file(KEY);
-    private(Path::new(KEY), key).map_err(|error| format!("could not prepare the recovery key: {error}"))
+    private(Path::new(KEY), key)
+        .map_err(|error| format!("could not prepare the recovery key: {error}"))
 }
 
 fn with_mounted<T>(
@@ -437,7 +524,10 @@ fn with_mounted<T>(
     work: impl FnOnce(&Path) -> Result<T, String>,
 ) -> Result<T, String> {
     fs::create_dir_all(MOUNT).map_err(|error| error.to_string())?;
-    run(Command::new("mount").args(["-t", kind, "-o", options]).arg(device).arg(MOUNT))?;
+    run(Command::new("mount")
+        .args(["-t", kind, "-o", options])
+        .arg(device)
+        .arg(MOUNT))?;
     let done = work(Path::new(MOUNT));
     let unmounted = run(Command::new("umount").arg(MOUNT));
     let done = done?;
@@ -476,7 +566,10 @@ fn prepare(plan: &Plan, packs: &[String]) -> io::Result<()> {
         Data::Keep(keep) => &keep.operator_keys,
     };
     if !operator_keys.is_empty() {
-        private(&state.join(OPERATOR_KEYS), &format!("{}\n", operator_keys.join("\n")))?;
+        private(
+            &state.join(OPERATOR_KEYS),
+            &format!("{}\n", operator_keys.join("\n")),
+        )?;
     }
     match fs::read_to_string(CONNECTION) {
         // The machine needs it again to reach its cluster.
@@ -490,7 +583,10 @@ fn prepare(plan: &Plan, packs: &[String]) -> io::Result<()> {
 fn start_with(new: &New, state: &Path) -> io::Result<()> {
     private(&state.join("name"), &format!("{}\n", new.name))?;
     if let Some(track) = new.track {
-        private(&state.join("update.conf"), &format!("track={}\n", track.name()))?;
+        private(
+            &state.join("update.conf"),
+            &format!("track={}\n", track.name()),
+        )?;
     }
     if let Some(code) = &new.join {
         let join = state.join("join");
@@ -502,7 +598,12 @@ fn start_with(new: &New, state: &Path) -> io::Result<()> {
 }
 
 fn private(path: &Path, content: &str) -> io::Result<()> {
-    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(content.as_bytes())
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(content.as_bytes())
 }
 
 /// Compares a partition with its copy, read from the disk and not from memory.
@@ -526,7 +627,9 @@ fn same(source: &Path, copy: &Path) -> io::Result<bool> {
 /// Runs a program, and returns its output or the end of what it complained.
 fn run(command: &mut Command) -> Result<String, String> {
     let name = command.get_program().to_string_lossy().into_owned();
-    let output = command.output().map_err(|error| format!("{name} did not start: {error}"))?;
+    let output = command
+        .output()
+        .map_err(|error| format!("{name} did not start: {error}"))?;
     let complaint = String::from_utf8_lossy(&output.stderr);
     eprint!("{complaint}");
     if !output.status.success() {

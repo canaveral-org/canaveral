@@ -2,7 +2,7 @@
 //! tools are shell scripts; the supervisor, its clock, locks, signals, process table and
 //! records are the real ones. No device is booted.
 use canaveral_mobile::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -443,7 +443,11 @@ printf '{"udid":"%s","state":"Booted"}' "$(/usr/bin/basename "$set"/*.device .de
                     "Pages speculative: 32768.\n",
                     "File-backed pages: 557056.\n",
                 ),
-                ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"] => "1\n",
+                [
+                    "/usr/sbin/sysctl",
+                    "-n",
+                    "kern.memorystatus_vm_pressure_level",
+                ] => "1\n",
                 ["/usr/bin/vm_stat" | "/usr/sbin/sysctl", ..] => {
                     panic!("unexpected admission command: {args:?}")
                 }

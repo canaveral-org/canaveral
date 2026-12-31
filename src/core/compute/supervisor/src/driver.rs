@@ -10,7 +10,7 @@ use canaveral_vm::{
 };
 use std::collections::VecDeque;
 use std::io::{self, Write};
-use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 use uuid::Uuid;
 

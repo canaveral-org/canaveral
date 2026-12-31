@@ -15,7 +15,7 @@
 //! writes or arms anything there.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use super::super::maintenance::{self as wire, installed_confirmation as installed, Decline};
+use super::super::maintenance::{self as wire, Decline, installed_confirmation as installed};
 use super::{Action, Binding, Driver, Exact, Live, Operation, Reply as SessionReply, Run, State};
 use canaveral_store::replication::{ConfirmationSolicitation, InstalledMaintenanceConfirmation};
 use canaveral_supervisor::{

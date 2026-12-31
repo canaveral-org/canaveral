@@ -13,17 +13,23 @@ import { fileURLToPath } from 'node:url';
 export function stripCode(text, mask = ' ') {
   const lines = text.split('\n');
   let fence = null;
-  const out = lines.map(line => {
+  const out = lines.map((line) => {
     const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
-      if (opening && opening[1][0] === fence[0] && opening[1].length >= fence.length && /^ {0,3}[`~]+\s*$/.test(line)) fence = null;
+      if (
+        opening &&
+        opening[1][0] === fence[0] &&
+        opening[1].length >= fence.length &&
+        /^ {0,3}[`~]+\s*$/.test(line)
+      )
+        fence = null;
       return '';
     }
     if (opening) {
       fence = opening[1];
       return '';
     }
-    return line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, match => mask.repeat(match.length));
+    return line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, (match) => mask.repeat(match.length));
   });
   return out.join('\n');
 }
@@ -54,59 +60,85 @@ export function anchors(text) {
       found.add(n === 0 ? base : base + '-' + n);
     }
   }
-  for (const match of stripped.matchAll(/<a\s[^>]*\b(?:id|name)\s*=\s*["']([^"']+)["']/gi)) found.add(match[1]);
+  for (const match of stripped.matchAll(/<a\s[^>]*\b(?:id|name)\s*=\s*["']([^"']+)["']/gi))
+    found.add(match[1]);
   return found;
 }
 
 // An inline link or image whose text, destination and title are on one line. A
 // bracket behind an odd number of backslashes is plain text, a link cannot hold
 // another link, and NUL stands for code that inlineLinks masks.
-const label = /\[(?:\\.|[^\\\][!]|!(?!\[)|!\[(?:\\.|[^\\\]])*\]|\[(?:\\.|[^\\\]])*\](?!\())*\]/.source;
-const destination = /(<(?:\\.|[^\\<>\0])*>|(?!<)(?:\\[^\0-\x20\x7f]|[^\0-\x20\x7f()\\]|\((?:\\[^\0-\x20\x7f]|[^\0-\x20\x7f()\\])*\))*)/.source;
+const label = /\[(?:\\.|[^\\\][!]|!(?!\[)|!\[(?:\\.|[^\\\]])*\]|\[(?:\\.|[^\\\]])*\](?!\())*\]/
+  .source;
+const destination =
+  /(<(?:\\.|[^\\<>\0])*>|(?!<)(?:\\[^\0-\x20\x7f]|[^\0-\x20\x7f()\\]|\((?:\\[^\0-\x20\x7f]|[^\0-\x20\x7f()\\])*\))*)/
+    .source;
 const title = /(?:"(?:\\.|[^\\"\0])*"|'(?:\\.|[^\\'\0])*'|\((?:\\.|[^\\()\0])*\))/.source;
 const unescaped = /(?<!(?<!\\)(?:\\\\)*\\)/.source;
 // Each run of blanks is taken whole, so a malformed link cannot split it in many ways.
 const blanks = /[ \t]*(?![ \t])/.source;
-const inline = new RegExp(`${unescaped}!?${label}\\(${blanks}${destination}(?:(?=[ \\t])${blanks}${title})?${blanks}\\)`, 'g');
-const unwrap = target => target.replace(/^<(.*)>$/, '$1');
+const inline = new RegExp(
+  `${unescaped}!?${label}\\(${blanks}${destination}(?:(?=[ \\t])${blanks}${title})?${blanks}\\)`,
+  'g',
+);
+const unwrap = (target) => target.replace(/^<(.*)>$/, '$1');
 
 // The destinations of the inline links, and `rest`, the text without them and
 // without code, so a caller can refuse links written in any other way. Images
 // and links with code in the destination or title stay in `rest`.
 export function inlineLinks(text) {
   const targets = [];
-  const rest = stripCode(text, '\0').split('\n').map(line => line.replace(inline, (link, target) => {
-    if (link.startsWith('!')) return link;
-    targets.push(unwrap(target));
-    return '';
-  })).join('\n');
-  return { targets: targets.filter(target => target !== ''), rest };
+  const rest = stripCode(text, '\0')
+    .split('\n')
+    .map((line) =>
+      line.replace(inline, (link, target) => {
+        if (link.startsWith('!')) return link;
+        targets.push(unwrap(target));
+        return '';
+      }),
+    )
+    .join('\n');
+  return { targets: targets.filter((target) => target !== ''), rest };
 }
 
 // Links as { line, target }: inline links and images, reference definitions
 // and HTML href attributes.
 export function links(text) {
   const found = [];
-  stripCode(text).split('\n').forEach((line, index) => {
-    const add = target => found.push({ line: index + 1, target });
-    for (const match of line.matchAll(inline)) add(unwrap(match[1]));
-    const definition = /^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)/.exec(line);
-    if (definition) add(unwrap(definition[1]));
-    for (const match of line.matchAll(/\bhref\s*=\s*["']([^"']*)["']/gi)) add(match[1]);
-  });
-  return found.filter(link => link.target !== '');
+  stripCode(text)
+    .split('\n')
+    .forEach((line, index) => {
+      const add = (target) => found.push({ line: index + 1, target });
+      for (const match of line.matchAll(inline)) add(unwrap(match[1]));
+      const definition = /^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)/.exec(line);
+      if (definition) add(unwrap(definition[1]));
+      for (const match of line.matchAll(/\bhref\s*=\s*["']([^"']*)["']/gi)) add(match[1]);
+    });
+  return found.filter((link) => link.target !== '');
 }
 
 // The usual repository files, how to install and use each program, generated
 // lists, tables that checks read, and notes on where fixtures came from.
 export const allowedDocs = new Set([
-  '.github/CODE_OF_CONDUCT.md', '.github/CONTRIBUTING.md', '.github/SECURITY.md', '.github/SUPPORT.md',
+  '.github/CODE_OF_CONDUCT.md',
+  '.github/CONTRIBUTING.md',
+  '.github/SECURITY.md',
+  '.github/SUPPORT.md',
   '.github/pull_request_template.md',
-  'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD_PARTY_NOTICES.md',
-  'docs/api-reference.md', 'docs/dependency-graph.md', 'docs/evidence.md', 'docs/ownership.md',
-  'src/apps/cli/README.md', 'src/apps/cli/src/mcp/README.md',
-  'src/apps/console/README.md', 'src/apps/console/THIRD_PARTY_NOTICES.md',
-  'src/apps/daemon/README.md', 'src/apps/daemon/install/README.md',
+  'AGENTS.md',
+  'CLAUDE.md',
+  'README.md',
+  'THIRD_PARTY_NOTICES.md',
+  'docs/api-reference.md',
+  'docs/dependency-graph.md',
+  'docs/evidence.md',
+  'docs/ownership.md',
+  'src/apps/cli/README.md',
+  'src/apps/cli/src/mcp/README.md',
+  'src/apps/console/README.md',
+  'src/apps/console/THIRD_PARTY_NOTICES.md',
+  'src/apps/daemon/README.md',
+  'src/apps/daemon/install/README.md',
   'src/core/api/fixtures/README.md',
   'src/core/cluster/mesh/src/macos/fixtures/README.md',
   'src/core/cluster/store/README.md',
@@ -117,8 +149,14 @@ export const allowedDocs = new Set([
 
 // Tracked documents that belong in Linear instead.
 export function unexpectedDocs(tracked, allowed = allowedDocs) {
-  return tracked.filter(path => /\.(?:md|mdx|mdown|mdwn|mkd|mkdn|mkdown|livemd|markdown|ronn|scd|rst|adoc|asciidoc)$/i.test(path) && !allowed.has(path))
-    .map(path => path + ': write documentation in Linear, not in the repository; see AGENTS.md');
+  return tracked
+    .filter(
+      (path) =>
+        /\.(?:md|mdx|mdown|mdwn|mkd|mkdn|mkdown|livemd|markdown|ronn|scd|rst|adoc|asciidoc)$/i.test(
+          path,
+        ) && !allowed.has(path),
+    )
+    .map((path) => path + ': write documentation in Linear, not in the repository; see AGENTS.md');
 }
 
 const scheme = /^[a-z][a-z\d+.-]*:/i;
@@ -136,11 +174,17 @@ export function linkProblem(file, target, tracked, read) {
   } catch {
     return 'malformed escape';
   }
-  const resolved = path === '' ? file : path.startsWith('/') ? path.slice(1) : posix.normalize(posix.join(posix.dirname(file), path));
+  const resolved =
+    path === ''
+      ? file
+      : path.startsWith('/')
+        ? path.slice(1)
+        : posix.normalize(posix.join(posix.dirname(file), path));
   if (resolved.startsWith('..')) return 'leaves the repository';
   const clean = resolved.replace(/\/$/, '') || '.';
   const isFile = tracked.has(clean);
-  const isDirectory = !isFile && (clean === '.' || [...tracked].some(entry => entry.startsWith(clean + '/')));
+  const isDirectory =
+    !isFile && (clean === '.' || [...tracked].some((entry) => entry.startsWith(clean + '/')));
   if (!isFile && !isDirectory) return 'no such tracked file or directory';
   if (fragment === '') return null;
   if (isDirectory) return 'an anchor on a directory';
@@ -151,15 +195,19 @@ export function linkProblem(file, target, tracked, read) {
     } catch {
       wanted = fragment;
     }
-    return anchors(read(clean)).has(wanted.toLowerCase()) || anchors(read(clean)).has(wanted) ? null : 'no such heading anchor';
+    return anchors(read(clean)).has(wanted.toLowerCase()) || anchors(read(clean)).has(wanted)
+      ? null
+      : 'no such heading anchor';
   }
-  return /^L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$/.test(fragment) ? null : 'unsupported anchor on a non-Markdown file';
+  return /^L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$/.test(fragment)
+    ? null
+    : 'unsupported anchor on a non-Markdown file';
 }
 
 export function checkLinks(tracked, read) {
   const set = new Set(tracked);
   const problems = [];
-  for (const file of tracked.filter(path => path.endsWith('.md'))) {
+  for (const file of tracked.filter((path) => path.endsWith('.md'))) {
     for (const { line, target } of links(read(file))) {
       const reason = linkProblem(file, target, set, read);
       if (reason) problems.push(file + ':' + line + ': ' + target + ': ' + reason);
@@ -169,14 +217,20 @@ export function checkLinks(tracked, read) {
 }
 
 export function trackedFiles(root) {
-  return execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 }).split('\0').filter(Boolean);
+  return execFileSync('git', ['ls-files', '-z'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 1 << 28,
+  })
+    .split('\0')
+    .filter(Boolean);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
   const tracked = trackedFiles(root);
   const cache = new Map();
-  const read = path => {
+  const read = (path) => {
     if (!cache.has(path)) cache.set(path, readFileSync(root + '/' + path, 'utf8'));
     return cache.get(path);
   };

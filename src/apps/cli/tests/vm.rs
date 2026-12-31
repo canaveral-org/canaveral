@@ -4,23 +4,23 @@
 #![cfg(unix)]
 
 use axum::{
+    Router,
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
         Path, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::{header, StatusCode},
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
-    Router,
 };
-use canaveral_sdk::{generate_credential, stored::SessionStore, ApiOrigin, CredentialKind};
-use serde_json::{json, Value};
+use canaveral_sdk::{ApiOrigin, CredentialKind, generate_credential, stored::SessionStore};
+use serde_json::{Value, json};
 use std::{
     os::unix::fs::PermissionsExt,
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -199,9 +199,11 @@ async fn ssh_and_scp_reach_the_machine_through_the_api() {
     assert_eq!(words[0], "ssh");
     assert!(words.contains(&"User=me"), "{output}");
     assert!(words.contains(&"StrictHostKeyChecking=accept-new"));
-    assert!(words
-        .iter()
-        .any(|word| word.starts_with("UserKnownHostsFile=\"") && word.ends_with("known_vms\"")));
+    assert!(
+        words
+            .iter()
+            .any(|word| word.starts_with("UserKnownHostsFile=\"") && word.ends_with("known_vms\""))
+    );
     assert_eq!(
         words[words.len() - 6..],
         ["--", VM, "ls", "-l", "/srv", "hello"]

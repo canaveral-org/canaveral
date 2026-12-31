@@ -36,12 +36,11 @@ use canaveral_sdk::{
 };
 use fixture::Fixture;
 use gpui_kit::{
-    div, platform, point, px, size,
-    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
     HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, ScrollDelta,
-    ScrollEvent, Styled as _, Window, WindowBounds,
+    ScrollEvent, Styled as _, Window, WindowBounds, div, platform, point, px, size,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 use image::RgbaImage;
 
@@ -1508,7 +1507,7 @@ const VMS: [(&str, &str); 3] = [
 ];
 
 fn answer_projects(fixture: &Fixture, count: usize) {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     const NAMES: [&str; 8] = [
         "Website",
         "Docs",

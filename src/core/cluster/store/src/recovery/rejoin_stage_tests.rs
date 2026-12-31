@@ -20,10 +20,9 @@ use crate::replication::{
     RejoinPromotionStep, RenewalInstant,
 };
 use canaveral_domain::{
-    eligible_control_learner,
-    persistence::{RejoinCertificate, RejoinCleanup, RejoinRequest},
     Actor, Applied, Command, ControlCaIssuer, ErrorCode, ExecutionLossBounds, LossTimingProfile,
-    LossTimingProvenance, MeshDrainBounds, Mutation, NodeState, Outcome,
+    LossTimingProvenance, MeshDrainBounds, Mutation, NodeState, Outcome, eligible_control_learner,
+    persistence::{RejoinCertificate, RejoinCleanup, RejoinRequest},
 };
 use std::sync::Mutex;
 

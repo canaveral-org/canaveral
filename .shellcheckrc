@@ -1,0 +1,12 @@
+# The rules for every shell script. `npm run lint` runs them.
+external-sources=true
+source-path=SCRIPTDIR
+enable=avoid-nullary-conditions
+enable=deprecate-which
+enable=quote-safe-variables
+enable=require-double-brackets
+enable=useless-use-of-cat
+# `check && check || fail` is the guard of these scripts. The last part always exits.
+disable=SC2015
+# Single quotes hold programs for a guest, awk, jq or node.
+disable=SC2016

@@ -4,13 +4,13 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    base::ElementExt as _, div, AnyElement, App, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window, base::ElementExt as _, div,
 };
 
 use crate::{
-    api::{live, Live, Session},
-    kit::{self, hue, timeline::Line, Description, Gap},
+    api::{Live, Session, live},
+    kit::{self, Description, Gap, hue, timeline::Line},
     model::{
         live::LiveState,
         look::Tone,

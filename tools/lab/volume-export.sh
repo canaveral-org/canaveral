@@ -111,10 +111,10 @@ emit() {
 
 # ------------------------------------------------- probes (tests replace these)
 is_root() { [[ $EUID -eq 0 ]]; }
-probe_meta() { stat -c '%F|%u|%g|%a|%h|%s' -- "$R$1" 2> /dev/null || true; }
+probe_meta() { stat -c '%F|%u|%g|%a|%h|%s' -- "$R$1" 2>/dev/null || true; }
 probe_devnum() { # block device -> major:minor in decimal, nothing otherwise
   local s
-  s=$(stat -c '%F|%t|%T' -- "$R$1" 2> /dev/null) || return 0
+  s=$(stat -c '%F|%t|%T' -- "$R$1" 2>/dev/null) || return 0
   if [[ $s =~ ^block\ special\ file\|([0-9a-f]+)\|([0-9a-f]+)$ ]]; then
     printf '%d:%d' "0x${BASH_REMATCH[1]}" "0x${BASH_REMATCH[2]}"
   fi
@@ -123,11 +123,15 @@ bounded() { timeout --kill-after=3 "$@"; }
 pause() { sleep "$1"; }
 cfs_mkdir() { mkdir -- "$R$1"; }
 cfs_rmdir() { rmdir -- "$R$1"; }
-cfg_write() { printf '%s\n' "$2" > "$R$1"; }
+cfg_write() { printf '%s\n' "$2" >"$R$1"; }
 
 # ----------------------------------------------------------------- helpers
-read_line() { local v=''; { IFS= read -r v || true; } 2> /dev/null < "$R$1" || true; printf '%s' "$v"; }
-canon_dir() { (cd -P -- "$1" 2> /dev/null && pwd -P); }
+read_line() {
+  local v=''
+  { IFS= read -r v || true; } 2>/dev/null <"$R$1" || true
+  printf '%s' "$v"
+}
+canon_dir() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 entries() { if [[ -d $R$1 ]]; then ls -A -- "$R$1"; fi; }
 csv() { sort -u | paste -sd, -; }
 private_file() { # kernel path, wanted size or *: root:root 0600, one link, not a symlink
@@ -178,7 +182,7 @@ guard_guest() {
   private_file "$marker" 0 || refuse "$marker is not an empty root:root 0600 regular file"
   # The compute probe runs check-attach under the same open lock. Flocking
   # its inherited file description again is safe and still requires the lock.
-  if [[ ! /proc/self/fd/8 -ef "$R$marker" ]]; then exec 8< "$R$marker"; fi
+  if [[ ! /proc/self/fd/8 -ef "$R$marker" ]]; then exec 8<"$R$marker"; fi
   flock -w 30 8 || refuse 'another lab operation holds this guest'
   [[ $(uname -r) == "$kernel_prefix"* ]] || refuse "the kernel is not $kernel_prefix*"
   [[ $(read_line /sys/module/drbd/version) == "$drbd_version" ]] || refuse "DRBD $drbd_version is required"
@@ -190,10 +194,10 @@ guard_guest() {
     END { exit !(total == 1 && good == 1 && onif == 1) }' ||
     refuse "$overlay_if must hold $want as its only address, on no other interface"
   local link
-  link=$(ip -d -o link show dev "$overlay_if" 2> /dev/null || true)
+  link=$(ip -d -o link show dev "$overlay_if" 2>/dev/null || true)
   [[ $link =~ $up_re && $link =~ $wg_re ]] || refuse "$overlay_if is not an up WireGuard interface"
-  [[ $(wg show "$overlay_if" listen-port 2> /dev/null) == "$wg_port" ]] || refuse 'the private link transport is not as provisioned'
-  [[ $(wg show "$overlay_if" peers 2> /dev/null | wc -l | tr -d ' ') == 2 ]] || refuse 'the private link must have exactly two peers'
+  [[ $(wg show "$overlay_if" listen-port 2>/dev/null) == "$wg_port" ]] || refuse 'the private link transport is not as provisioned'
+  [[ $(wg show "$overlay_if" peers 2>/dev/null | wc -l | tr -d ' ') == 2 ]] || refuse 'the private link must have exactly two peers'
   absent "$other_volume" || refuse 'another volume rehearsal has state on this guest'
 }
 guard_proof() {
@@ -219,8 +223,7 @@ guard_backing() {
   [[ -L $R$proof/backing && $(readlink -- "$R$proof/backing") == "$node" ]] || refuse "$proof/backing does not link $node"
   backs=$(losetup -ln -O NAME,BACK-FILE | awk -v f="$proof/disk" '$2 == f { print $1 }' | csv)
   [[ $backs == "$node" ]] || refuse "$proof/disk is not backed by exactly $node"
-  [[ $(drbdsetup show "$drbd_name" | awk '$1 == "disk" && $2 ~ /^".*";$/ { print substr($2, 2, length($2) - 3) }' | csv) == \
-    "$proof/backing" ]] || refuse "$drbd_name is not attached to $proof/backing"
+  [[ $(drbdsetup show "$drbd_name" | awk '$1 == "disk" && $2 ~ /^".*";$/ { print substr($2, 2, length($2) - 3) }' | csv) == "$proof/backing" ]] || refuse "$drbd_name is not attached to $proof/backing"
 }
 # Facts of the one DRBD resource: role|disk|quorum|open|primary peers.
 drbd_facts=''
@@ -228,14 +231,13 @@ drbd_size=0
 guard_drbd() {
   local all one
   all=$(drbdsetup status --json) || refuse 'DRBD status is unreadable'
-  [[ $(jq -r 'if type == "array" then [length, (.[0].name // "")] | map(tostring) | join(" ") else "x" end' <<< "$all") == \
-    "1 $drbd_name" ]] || refuse "$drbd_name must be the only DRBD resource"
+  [[ $(jq -r 'if type == "array" then [length, (.[0].name // "")] | map(tostring) | join(" ") else "x" end' <<<"$all") == "1 $drbd_name" ]] || refuse "$drbd_name must be the only DRBD resource"
   one=$(drbdsetup status "$drbd_name" --json --verbose --statistics) || refuse 'DRBD status is unreadable'
   drbd_facts=$(jq -r --arg n "$drbd_name" --argjson minor "$drbd_minor" '
     if type == "array" and length == 1 and .[0].name == $n and (.[0].devices | length) == 1 and .[0].devices[0].minor == $minor
     then .[0] | [.role, .devices[0]."disk-state", (.devices[0].quorum | tostring), (.devices[0].open | tostring),
       ([.connections[]? | select(."peer-role" == "Primary") | ."peer-node-id" | tostring] | join(","))] | join("|")
-    else "mismatch" end' <<< "$one") || refuse 'DRBD status is unreadable'
+    else "mismatch" end' <<<"$one") || refuse 'DRBD status is unreadable'
   [[ $drbd_facts != mismatch ]] || refuse "$drbd_name is not exactly one volume on minor $drbd_minor"
   [[ ! -L $R$drbd_dev && $(probe_devnum "$drbd_dev") == "$drbd_devnum" &&
     $(read_line /sys/block/drbd71/dev) == "$drbd_devnum" ]] || refuse "$drbd_dev is not block device $drbd_devnum"
@@ -243,7 +245,11 @@ guard_drbd() {
   [[ $drbd_size =~ ^[1-9][0-9]*$ ]] || refuse "$drbd_dev has no size"
   drbd_size=$((drbd_size * 512))
 }
-drbd_field() { local IFS='|' f; read -r -a f <<< "$drbd_facts"; printf '%s' "${f[$1]:-}"; }
+drbd_field() {
+  local IFS='|' f
+  read -r -a f <<<"$drbd_facts"
+  printf '%s' "${f[$1]:-}"
+}
 # On vol-c: the owner's copy as vol-c sees it. connection|peer role|peer disk.
 owner_seen() {
   drbdsetup status "$drbd_name" --json --verbose --statistics | jq -r --argjson id "$owner_node" '
@@ -253,23 +259,30 @@ owner_seen() {
 }
 
 # Mount ids, open descriptors, holders and swap entries of block devices.
-proc_files() { local f; for f in "$R"/proc/[0-9]*/"$1"; do if [[ -r $f ]]; then cat -- "$f" 2> /dev/null || true; fi; done; }
+proc_files() {
+  local f
+  for f in "$R"/proc/[0-9]*/"$1"; do if [[ -r $f ]]; then cat -- "$f" 2>/dev/null || true; fi; done
+}
 mounts_of() { # major:minor... -> distinct mounts, in every namespace
   proc_files mountinfo | awk -v want=" $* " 'index(want, " " $3 " ") { seen[$1] = 1 } END { n = 0; for (k in seen) n++; print n }'
 }
 fds_of() { # device paths... -> open descriptors of any process
   local expr=() d
   for d in "$@"; do expr+=(${expr[0]+-o} -lname "$d"); done
-  { find "$R"/proc/[0-9]*/fd -mindepth 1 -maxdepth 1 \( "${expr[@]}" \) 2> /dev/null || true; } | wc -l | tr -d ' '
+  { find "$R"/proc/[0-9]*/fd -mindepth 1 -maxdepth 1 \( "${expr[@]}" \) 2>/dev/null || true; } | wc -l | tr -d ' '
 }
-holders_of() { local n=0 b; for b in "$@"; do n=$((n + $(entries "/sys/class/block/$b/holders" | wc -l))); done; echo "$n"; }
+holders_of() {
+  local n=0 b
+  for b in "$@"; do n=$((n + $(entries "/sys/class/block/$b/holders" | wc -l))); done
+  echo "$n"
+}
 swaps_of() { # device paths...
-  { awk 'NR > 1 { print $1 }' "$R/proc/swaps" 2> /dev/null || true; } | awk -v want=" $* " 'index(want, " " $1 " ") { n++ } END { print n + 0 }'
+  { awk 'NR > 1 { print $1 }' "$R/proc/swaps" 2>/dev/null || true; } | awk -v want=" $* " 'index(want, " " $1 " ") { n++ } END { print n + 0 }'
 }
 listeners() { # every local address on the NVMe port
-  { ss -H -ltn 2> /dev/null || true; } | awk -v tail=":$nvme_port" '{ a = $4; if (substr(a, length(a) - length(tail) + 1) == tail) print a }' | csv
+  { ss -H -ltn 2>/dev/null || true; } | awk -v tail=":$nvme_port" '{ a = $4; if (substr(a, length(a) - length(tail) + 1) == tail) print a }' | csv
 }
-tcp_estab() { { ss -H -tn 2> /dev/null || true; } | awk '$1 == "ESTAB" { print $4, $5 }'; }
+tcp_estab() { { ss -H -tn 2>/dev/null || true; } | awk '$1 == "ESTAB" { print $4, $5 }'; }
 port_peers() { # on the owner: peer addresses established to any local address on the NVMe port
   tcp_estab | awk -v tail=":$nvme_port" '{ if (substr($1, length($1) - length(tail) + 1) == tail) { p = $2; sub(/:[0-9]+$/, "", p); print p } }' | csv
 }
@@ -278,12 +291,15 @@ estab_to_port() { # on vol-c: local remote pairs whose remote is on the NVMe por
 }
 
 # ----------------------------------------------------------------- state
-state_put() { printf '%s=%s\n' "$1" "$2" >> "$R$work/state"; }
+state_put() { printf '%s=%s\n' "$1" "$2" >>"$R$work/state"; }
 state_get() { awk -F= -v k="$1" '$1 == k { v = substr($0, length(k) + 2); f = 1 } END { if (f) print v }' "$R$work/state"; }
 new_state() { # kind
   absent "$work" || refuse "$work exists; finish the earlier $1 first"
   mkdir -m 0700 -- "$R$work"
-  (set -C; : > "$R$work/state")
+  (
+    set -C
+    : >"$R$work/state"
+  )
   if ! private_dir "$work" || ! private_file "$work/state" 0; then fail "$work is not private"; fi
   state_put run "$run"
   state_put owner "$owner"
@@ -333,9 +349,9 @@ owner_guards() { # open? (true|false|any)
 # Which nvmet entries exist, and whether every one of them is this run's.
 foreign_entries() { # -> names that are not ours (allowing only what state says we made)
   local made_host made_sub made_port e out=''
-  made_host=$(state_get made_host 2> /dev/null || true)
-  made_sub=$(state_get made_sub 2> /dev/null || true)
-  made_port=$(state_get made_port 2> /dev/null || true)
+  made_host=$(state_get made_host 2>/dev/null || true)
+  made_sub=$(state_get made_sub 2>/dev/null || true)
+  made_port=$(state_get made_port 2>/dev/null || true)
   while IFS= read -r e; do [[ -z $e || ($e == "$hostnqn" && $made_host == 1) ]] || out+=" host"; done < <(entries "$nvmet/hosts")
   while IFS= read -r e; do [[ -z $e || ($e == "$nqn" && $made_sub == 1) ]] || out+=" subsystem"; done < <(entries "$nvmet/subsystems")
   while IFS= read -r e; do [[ -z $e || ($e == "$port_id" && $made_port == 1) ]] || out+=" port"; done < <(entries "$nvmet/ports")
@@ -391,7 +407,7 @@ verb_export() {
   local sub port ns
   absent "$work" || refuse "$work exists; withdraw the earlier export first"
   owner_guards false
-  if ! modprobe nvmet 2> /dev/null || ! modprobe nvmet-tcp 2> /dev/null; then refuse 'nvmet-tcp cannot be loaded'; fi
+  if ! modprobe nvmet 2>/dev/null || ! modprobe nvmet-tcp 2>/dev/null; then refuse 'nvmet-tcp cannot be loaded'; fi
   grep -qs '^configfs /sys/kernel/config configfs ' "$R/proc/mounts" || refuse 'configfs is not mounted'
   local d
   for d in hosts subsystems ports; do
@@ -467,7 +483,10 @@ rollback_export() {
   if remove_export && wait_until 5 no_listener && drop_state; then rollback_result=clean; else rollback_result=residue; fi
 }
 no_listener() { [[ -z $(listeners) ]]; }
-drbd_closed() { guard_drbd; [[ $(drbd_field 3) == false ]]; }
+drbd_closed() {
+  guard_drbd
+  [[ $(drbd_field 3) == false ]]
+}
 
 verb_withdraw() {
   owner_guards any
@@ -506,7 +525,7 @@ c_guards() { # need the owner Primary? (1|0)
     refuse "$drbd_name on vol-c must be Secondary, Diskless and closed"
   [[ $(mounts_of "$drbd_devnum") == 0 && $(fds_of "$drbd_dev") == 0 ]] || refuse "$drbd_dev is in use on vol-c"
   [[ -z $(entries "$nvmet/subsystems") ]] || refuse 'vol-c exports NVMe subsystems'
-  [[ $(nvme version 2> /dev/null | head -n 1 || true) =~ $nvme_re ]] || refuse 'nvme-cli 2.8 is required'
+  [[ $(nvme version 2>/dev/null | head -n 1 || true) =~ $nvme_re ]] || refuse 'nvme-cli 2.8 is required'
   if [[ $1 == 1 ]]; then
     seen=$(owner_seen)
     [[ $seen == Connected:Primary:UpToDate ]] || refuse "vol-c does not see $owner as the connected UpToDate Primary"
@@ -599,7 +618,7 @@ emit_attach() { # result
   use=$(device_users)
   seen=$(owner_seen)
   [[ $seen == Connected:Primary:UpToDate ]] || fail 'owner changed during attachment'
-  IFS=: read -r _ owner_role owner_disk <<< "$seen"
+  IFS=: read -r _ owner_role owner_disk <<<"$seen"
   emit '{result: $result, controller: $ctrl, controller_state: "live", controller_id: 1, src_addr: (if $src == "" then null else $src end),
       device: $dev, size_bytes: $bytes, sectors: $sectors, logical_block_bytes: $lbs, blocks: $blocks, tcp_connections: $tcp,
       mounts: $mounts, users: $users,
@@ -616,13 +635,13 @@ verb_attach() {
   [[ -z $(entries /sys/class/nvme) && -z $(entries /sys/class/nvme-subsystem) ]] || refuse 'vol-c already has an NVMe controller'
   [[ -z $(estab_to_port) ]] || refuse "vol-c already has a connection to port $nvme_port"
   absent "$work" || refuse "$work exists; detach the earlier attachment first"
-  modprobe nvme-tcp 2> /dev/null || refuse 'nvme-tcp cannot be loaded'
+  modprobe nvme-tcp 2>/dev/null || refuse 'nvme-tcp cannot be loaded'
   new_state attach
   state_put phase connecting
   pending='attach'
   bounded 60 nvme connect -t tcp -a "$owner_addr" -s "$nvme_port" -w "$c_address" -n "$nqn" \
     --hostnqn "$hostnqn" --hostid "$host_uuid" --nr-io-queues=1 --ctrl-loss-tmo=600 --reconnect-delay=2 \
-    --keep-alive-tmo=5 > /dev/null || fail 'nvme connect failed'
+    --keep-alive-tmo=5 >/dev/null || fail 'nvme connect failed'
   ctrl=$(controllers_of)
   [[ $ctrl =~ ^nvme[0-9]+$ ]] || fail 'expected exactly one controller for the derived NQNs'
   state_put ctrl "$ctrl"
@@ -643,7 +662,7 @@ namespace_ready() {
 # Disconnect only controllers that carry this run's exact NQNs, by name.
 disconnect_ours() {
   local c
-  for c in $(controllers_of); do bounded 30 nvme disconnect --device="$c" > /dev/null 2>&1 || true; done
+  for c in $(controllers_of); do bounded 30 nvme disconnect --device="$c" >/dev/null 2>&1 || true; done
   wait_until 15 detached
 }
 detached() {
@@ -686,10 +705,10 @@ verb_detach() {
   local use
   use=$(device_users)
   [[ $use == '0 0' ]] || refuse "$dev is in use (mounts and users: $use); unmount and stop its users first"
-  bounded 30 nvme flush "/dev/$dev" > /dev/null || fail "$dev could not be flushed"
+  bounded 30 nvme flush "/dev/$dev" >/dev/null || fail "$dev could not be flushed"
   use=$(device_users)
   [[ $use == '0 0' ]] || fail "$dev came into use during detach"
-  bounded 30 nvme disconnect --device="$ctrl" > /dev/null || fail "$ctrl could not be disconnected"
+  bounded 30 nvme disconnect --device="$ctrl" >/dev/null || fail "$ctrl could not be disconnected"
   wait_until 15 detached || fail "$ctrl or $dev is still present"
   wait_until 10 no_port_links || fail "a connection to port $nvme_port survived the detach"
   drop_state || fail "$work could not be removed"

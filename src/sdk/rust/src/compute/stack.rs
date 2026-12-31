@@ -4,13 +4,13 @@
 //! resume from the resources and their stack managers.
 
 use crate::{
-    collect_pages, ApiResponse, Body, Call, CanaveralClient, Error, ErrorCode,
-    InvalidResponseError, ListOptions, ListStackReleasesOptions, UncertainReason,
+    ApiResponse, Body, Call, CanaveralClient, Error, ErrorCode, InvalidResponseError, ListOptions,
+    ListStackReleasesOptions, UncertainReason, collect_pages,
 };
 pub use canaveral_stack::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{fmt, time::Duration};
-use tokio::time::{sleep, timeout_at, Instant};
+use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 /// How long a change waits for hosts to let go of what it needs.
@@ -141,9 +141,8 @@ impl CanaveralClient {
     ) -> Result<StackProject, Error> {
         let contract = self.get_open_api().untyped().send().await?;
         let support = Support::of(contract.json());
-        let releases = contract.json()["paths"]
-            ["/organisations/{organisationId}/projects/{projectId}/stack-releases"]["post"]
-            ["operationId"]
+        let releases = contract.json()["paths"]["/organisations/{organisationId}/projects/{projectId}/stack-releases"]
+            ["post"]["operationId"]
             == "installStackRelease";
         let mut live = self.stack_live(organisation, project, support).await?;
         for route in &mut live.routes {

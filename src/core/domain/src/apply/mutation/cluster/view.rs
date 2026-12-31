@@ -415,7 +415,7 @@ impl ExecutionPermits for ClusterPermits {
 mod tests {
     use super::*;
     use crate::apply::cluster_tests::{
-        admitted_protected_execution, fixture, fixture_node, put_node, HOST,
+        HOST, admitted_protected_execution, fixture, fixture_node, put_node,
     };
     use crate::store::MemoryTransaction;
 

@@ -186,21 +186,25 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn stop_needs_task_absence_and_an_empty_cgroup() {
-        assert!(stop(
-            async || Ok(Task::Going),
-            async |_, _| panic!("must not signal an unconfirmed task"),
-            async || panic!("must not delete an unconfirmed task"),
-            || Ok(true),
-        )
-        .await
-        .is_err());
-        assert!(stop(
-            async || Ok(Task::Gone),
-            async |_, _| {},
-            async || {},
-            || Ok(false)
-        )
-        .await
-        .is_err());
+        assert!(
+            stop(
+                async || Ok(Task::Going),
+                async |_, _| panic!("must not signal an unconfirmed task"),
+                async || panic!("must not delete an unconfirmed task"),
+                || Ok(true),
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            stop(
+                async || Ok(Task::Gone),
+                async |_, _| {},
+                async || {},
+                || Ok(false)
+            )
+            .await
+            .is_err()
+        );
     }
 }

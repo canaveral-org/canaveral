@@ -1,16 +1,16 @@
 use crate::local;
 use canaveral_sdk::{
-    generate_credential, setup_account_id,
-    stored::{
-        read_ca_certificate, read_credential, ProfileName, ProfileStore, SessionStore, StoreError,
-    },
     ApiOrigin, Body, Call, CanaveralClient, CertificateProblem, ClientOptions, ConfigError,
     CredentialKind, Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
+    generate_credential, setup_account_id,
+    stored::{
+        ProfileName, ProfileStore, SessionStore, StoreError, read_ca_certificate, read_credential,
+    },
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use context::{ContextFile, Led, Place, Reference};
 use render::{Format, View};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fmt,
     io::{ErrorKind, IsTerminal},
@@ -462,7 +462,7 @@ impl Args {
             Operation::Status => return View::Text(overview::show),
             Operation::Work { .. } => return View::Text(work::show),
             Operation::RecoveryKey { command } if command.prints_document() => {
-                return View::Document
+                return View::Document;
             }
             Operation::Node { command, .. } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
@@ -2021,9 +2021,11 @@ mod outcome_tests {
         assert_eq!(problem["operationId"], json!(id));
         assert_eq!(problem["apiCode"], "unavailable");
         assert_eq!(problem["status"], 503);
-        assert!(failure
-            .to_string()
-            .contains(&format!("--operation-id {id}")));
+        assert!(
+            failure
+                .to_string()
+                .contains(&format!("--operation-id {id}"))
+        );
 
         // A proxy's answer without a problem, and a timeout.
         fake.reply(
@@ -2066,9 +2068,11 @@ mod outcome_tests {
         let failure = api.send(api.client.sign_out()).await.unwrap_err();
         assert_eq!(failure.exit_code(), 8);
         assert_eq!(failure.json()["operationId"], Value::Null);
-        assert!(failure
-            .to_string()
-            .ends_with("Read the current state before you repeat it."));
+        assert!(
+            failure
+                .to_string()
+                .ends_with("Read the current state before you repeat it.")
+        );
     }
 }
 

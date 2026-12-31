@@ -2,13 +2,12 @@
 //! its ready copies, and why something waits.
 
 use super::{
-    cluster, context, permanent,
+    Api, Failure, cluster, context, permanent,
     render::{self, Cell, Listing, Style, Table, Tone},
-    Api, Failure,
 };
-use canaveral_sdk::{collect_pages, ListOptions};
-use futures_util::{stream, StreamExt, TryStreamExt};
-use serde_json::{json, Value};
+use canaveral_sdk::{ListOptions, collect_pages};
+use futures_util::{StreamExt, TryStreamExt, stream};
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 use uuid::Uuid;
 

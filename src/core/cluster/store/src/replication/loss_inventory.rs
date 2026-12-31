@@ -1,7 +1,7 @@
 //! Local, fixed-epoch drain checks for a classified loss append.
-use super::{renewal, ConsensusGate, LogPosition, LossAdmission, RenewalCutoff, RenewalInstant};
+use super::{ConsensusGate, LogPosition, LossAdmission, RenewalCutoff, RenewalInstant, renewal};
 use crate::database::{decode, encode, sql_error};
-use canaveral_domain::{Command, ErrorCode, StorageResult, LEASE_DURATION_NS};
+use canaveral_domain::{Command, ErrorCode, LEASE_DURATION_NS, StorageResult};
 use rusqlite::{Connection, OptionalExtension};
 use uuid::Uuid;
 

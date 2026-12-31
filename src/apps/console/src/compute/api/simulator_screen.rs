@@ -8,19 +8,19 @@ use std::{
 };
 
 use canaveral_sdk::{
-    types::{EphemeralGeneration, EphemeralRequest, Id},
     CanaveralClient, CapabilityCall, CapabilitySession, Credentials, DisplayFrame, Error,
+    types::{EphemeralGeneration, EphemeralRequest, Id},
 };
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity,
 };
 use image::ImageFormat;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use super::{
-    changes::{client, report},
     Session,
+    changes::{client, report},
 };
 use crate::{
     bridge,
@@ -543,9 +543,8 @@ mod tests {
     use std::future::Future;
 
     use canaveral_sdk::{
-        generate_credential,
+        CredentialKind, generate_credential,
         testing::{FakeApi, FakeResponse},
-        CredentialKind,
     };
 
     use super::*;

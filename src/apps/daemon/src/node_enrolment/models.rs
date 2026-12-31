@@ -8,12 +8,12 @@
 
 use super::*;
 use canaveral_image_cache::{
+    Cancellation, Digest,
     download::{Checksum, DownloadError},
     models::{
-        hub::{ListedFile, ModelName, DOWNLOAD_HOSTS},
+        hub::{DOWNLOAD_HOSTS, ListedFile, ModelName},
         shelf::{Publisher, Shelf, WantedModel},
     },
-    Cancellation, Digest,
 };
 use canaveral_store::SqliteStore;
 use canaverald::ChangeSignal;

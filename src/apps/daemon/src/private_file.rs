@@ -10,7 +10,7 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
 }
 
 pub fn private_state_dir(path: &Path) -> io::Result<()> {
-    use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
+    use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
     let path = std::path::absolute(path)?;
     // macOS exposes these system directories through fixed root-owned aliases.
     #[cfg(target_os = "macos")]

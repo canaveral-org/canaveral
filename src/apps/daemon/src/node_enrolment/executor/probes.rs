@@ -200,7 +200,7 @@ fn http_healthy(reply: &[u8]) -> Option<bool> {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
+    use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
     use std::{
         fs::File,
         net::{Ipv4Addr, SocketAddr},
@@ -442,7 +442,7 @@ mod linux {
                 Some(true) => return Ok(()),
                 Some(false) => return Err(std::io::ErrorKind::InvalidData.into()),
                 None if stream.read_buf(&mut reply).await? == 0 => {
-                    return Err(std::io::ErrorKind::UnexpectedEof.into())
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
                 None => {}
             }

@@ -6,10 +6,10 @@
 //! protocols (allocation, reports, planning, copies and engine floors) are
 //! not part of the contract and are not served here.
 
-use super::{body, bounded_body, input::Decoded, Binding, Endpoint, Ids, Read, State};
-use crate::{diagnostics, ApiResult, SecretIntent};
-use axum::{extract::Request, http::Method, response::IntoResponse, Json};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use super::{Binding, Endpoint, Ids, Read, State, body, bounded_body, input::Decoded};
+use crate::{ApiResult, SecretIntent, diagnostics};
+use axum::{Json, extract::Request, http::Method, response::IntoResponse};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
 use canaveral_image_cache::models::hub::{Listing, LookupError, ModelName};
@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_server_whose_needs_cannot_be_placed_makes_no_database() {
-        use canaveral_plugin::{testing::QUEUE, Data, Plugin, Requirement};
+        use canaveral_plugin::{Data, Plugin, Requirement, testing::QUEUE};
         static MET: Plugin = Plugin {
             data: Data::OneWriter { folder: "/data" },
             needs: &[],
@@ -457,9 +457,11 @@ mod tests {
         assert_eq!(found.await.unwrap(), start(2));
         let none = the_one_sent_before(all(), |_| async { conflict() });
         assert_eq!(none.await.unwrap(), start(1));
-        assert!(the_one_sent_before(vec![], |_| async { Ok(()) })
-            .await
-            .is_err());
+        assert!(
+            the_one_sent_before(vec![], |_| async { Ok(()) })
+                .await
+                .is_err()
+        );
     }
 }
 
@@ -681,7 +683,7 @@ pub(super) async fn seal<S: Store>(
     match allowed {
         Ok(_) => {}
         Err(error) if !creates && error.0 == ErrorCode::Forbidden => {
-            return Err(ErrorCode::NotFound.into())
+            return Err(ErrorCode::NotFound.into());
         }
         Err(error) => return Err(error),
     }

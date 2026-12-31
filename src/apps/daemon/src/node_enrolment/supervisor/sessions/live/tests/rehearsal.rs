@@ -418,10 +418,11 @@ fn a_rehearsed_sleep_pauses_lets_the_watchdog_halt_and_wakes_after_the_deadline(
         assert_eq!(run.state(), State::Uncertain);
         run.advance_to(run.due);
         std::thread::sleep(Duration::from_millis(150));
-        assert!(run
-            .records()
-            .iter()
-            .all(|record| record["event"] != "empty"));
+        assert!(
+            run.records()
+                .iter()
+                .all(|record| record["event"] != "empty")
+        );
         run.trial.scope.store(2, Ordering::Release);
         let empty = run.wait_for("empty");
         run.check(&empty, Some(nonce));

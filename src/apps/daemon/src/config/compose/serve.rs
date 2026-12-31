@@ -4,7 +4,7 @@
 //! startup order and then runs them until shutdown.
 
 use super::{
-    drive_clock, enrol_bootstrap_host, open_store, ordinary_renewal, Paths, Settings, Signals,
+    Paths, Settings, Signals, drive_clock, enrol_bootstrap_host, open_store, ordinary_renewal,
 };
 use crate::{
     local,
@@ -13,13 +13,13 @@ use crate::{
     node_enrolment, private_file, state_backup,
 };
 use canaveral_domain::{ErrorCode, LossTimingProfile};
-use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
+use canaveral_store::{SnapshotLimits, SqliteStore, replication::MAX_COMMAND_BYTES};
 use canaverald::{
-    capability_lines::CarriedConnector, control_features::OrdinaryRenewal,
-    initialise_durable_with_loss_policy, serve_ports, ApiPorts, Bootstrap, BoundListener,
-    CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
+    ApiPorts, Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig,
+    LossBootstrap, capability_lines::CarriedConnector, control_features::OrdinaryRenewal,
+    initialise_durable_with_loss_policy, serve_ports,
 };
-use futures_util::{future::Shared, FutureExt};
+use futures_util::{FutureExt, future::Shared};
 use std::{
     fs::File,
     future::Future,
@@ -122,7 +122,9 @@ impl ResolvedServe {
         if api_advertise
             .is_some_and(|address| !control || address.port() == 0 || address.ip().is_unspecified())
         {
-            return Err(local("advertised API address requires a control listener and a concrete address and port"));
+            return Err(local(
+                "advertised API address requires a control listener and a concrete address and port",
+            ));
         }
         let host = flags.host.or(file.host).unwrap_or(true);
         let state = flags.state_dir.or(file.state_dir).unwrap_or(paths.state);

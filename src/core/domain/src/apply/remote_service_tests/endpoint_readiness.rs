@@ -517,16 +517,20 @@ fn first_empty_report_keeps_listeners_pending() {
         first.status,
         (IngressState::Pending, IngressReason::ListenerPending)
     );
-    assert!(published
-        .tx
-        .get(&RecordKey::IngressReportedStates(HOST))
-        .unwrap()
-        .is_some());
-    assert!(published
-        .tx
-        .get(&RecordKey::IngressReportUntil(HOST))
-        .unwrap()
-        .is_some());
+    assert!(
+        published
+            .tx
+            .get(&RecordKey::IngressReportedStates(HOST))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        published
+            .tx
+            .get(&RecordKey::IngressReportUntil(HOST))
+            .unwrap()
+            .is_some()
+    );
     // Repeating the empty report changes nothing a route can see.
     assert_eq!(published.seen().status, first.status);
 }
@@ -871,10 +875,11 @@ fn the_ready_set_is_bounded_by_the_service_replica_limit() {
     }
     let set = ready_set(&tx, service);
     assert_eq!(set.len(), usize::from(MAX_SERVICE_REPLICAS));
-    assert!(set
-        .iter()
-        .map(|ready| ready.replica)
-        .eq(0..MAX_SERVICE_REPLICAS));
+    assert!(
+        set.iter()
+            .map(|ready| ready.replica)
+            .eq(0..MAX_SERVICE_REPLICAS)
+    );
     assert_eq!(
         set.iter().map(|ready| ready.work).collect::<Vec<_>>(),
         works

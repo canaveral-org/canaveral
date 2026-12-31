@@ -1,4 +1,4 @@
-use crate::local::{snapshot, Boundary, MarkerState};
+use crate::local::{Boundary, MarkerState, snapshot};
 use crate::{Error, Refusal, Usage};
 use rustix::fs::{self, FileType, FlockOperation, Mode, OFlags, XattrFlags};
 use rustix::io::Errno;

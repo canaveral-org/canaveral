@@ -1,10 +1,10 @@
 use crate::apply::network::Gate;
 use crate::apply::permanent::*;
 use crate::apply::*;
+pub use canaveral_domain_container::{Health, running};
 use canaveral_domain_container::{
     healthy, last_seen, observed, observed_until, probe_check, valid_until,
 };
-pub use canaveral_domain_container::{running, Health};
 
 pub(super) fn health(reader: &impl Reader, permit: ReportPermit) -> StorageResult<Health> {
     Ok(super::health(&OwnerView::reader(reader), permit.id)?.unwrap_or_default())
