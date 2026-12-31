@@ -471,13 +471,10 @@ mod linux {
             Ok(settings)
         }
 
-        /// The executor itself looks for KVM and gets QEMU, as neither has to
-        /// be here when it starts. A machine's folder holds the socket of its
+        /// The executor itself looks for KVM, gets QEMU and makes the folders, as
+        /// none of them may keep it from starting. A machine's folder holds the socket of its
         /// screen, so its path has to stay short.
         fn virtual_machines(&self) -> io::Result<Value> {
-            for name in ["machines", "machine-images"] {
-                private_state_dir(&self.data(name))?;
-            }
             Ok(json!({
                 "root": self.data("machines"),
                 "imageRoot": self.data("machine-images"),
@@ -955,6 +952,9 @@ mod linux {
                 namespace: PathBuf::new(),
             };
             private_state_dir(&host.root.join("data")).unwrap();
+            // A damaged folder of virtual machines is no reason to stop here:
+            // containers do not need it.
+            std::fs::write(host.data("machine-images"), "").unwrap();
             let settings = host.virtual_machines().unwrap();
             let engine = host.root.join(ENGINE);
             assert_eq!(settings["engineRoot"], json!(engine));

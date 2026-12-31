@@ -182,10 +182,6 @@ impl Settings {
             })
     }
 
-    fn container_config(&self) -> Result<containers::ContainerdConfig, Failure> {
-        self.container_config_from(&RuntimeSource::Managed)
-    }
-
     fn container_config_from(
         &self,
         source: &RuntimeSource,
@@ -261,7 +257,7 @@ impl Settings {
     fn container_runtime(&self) -> Result<containers::Runtime, Failure> {
         containers::Runtime::open(
             &self.runtime_root,
-            self.container_config()?,
+            self.container_config_from(&RuntimeSource::read().map_err(engine_unavailable)?)?,
             &container_floors(),
         )
         .map_err(|_| local("host_executor_containerd_unavailable"))

@@ -1304,7 +1304,11 @@ pub(super) fn report_foreign_namespace(
     config: &std::path::Path,
     previous: Uuid,
 ) {
-    let command = clear_command(queue, config, previous);
+    // By hand it finds a supplied runtime only when it is told where that is.
+    let source = std::env::var_os("CANAVERAL_RUNTIME_DIRECTORY").map_or_else(String::new, |path| {
+        format!("CANAVERAL_RUNTIME_DIRECTORY='{}' ", path.display())
+    });
+    let command = source + &clear_command(queue, config, previous);
     tracing::error!(
         condition = NAMESPACE_FOREIGN,
         %previous,

@@ -3330,8 +3330,10 @@ fn volume_step(
         || run.first_dispatch.is_some()
         || run.sample.is_some()
         || progress(reader, work)?.is_some()
-        // A host without the runtime could only hold on to the disk.
-        || runtime_missing(node, &view.resource.spec)
+        // A host without the runtime could only hold on to the disk. One that
+        // was asked to attach it still says whether it did.
+        || (runtime_missing(node, &view.resource.spec)
+            && !storage::attaching(reader, work, grants)?)
         || !source_allowed(reader, quota, &view.resource)?
         || launch_images(reader, work.object, &view.resource.spec, work.generation())?.is_none()
     {

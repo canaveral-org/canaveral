@@ -131,6 +131,17 @@ impl ServiceWithVolume {
             },
         );
         assert!(matches!(attach, Applied::VolumeDispatch(_)), "{attach:?}");
+        // A host that loses its runtime now still answers this.
+        let features = fixture_node(&self.tx, SECOND).inventory.features;
+        for lost in [crate::VM_RUNTIME_ABSENT, crate::CONTAINER_RUNTIME_BROKEN] {
+            report_features(&mut self.tx, SECOND, &[lost]);
+            assert!(matches!(
+                self.volume_work(),
+                Some(RemoteVolumeWork::Prepare { .. })
+            ));
+        }
+        let features: Vec<_> = features.iter().map(String::as_str).collect();
+        report_features(&mut self.tx, SECOND, &features);
         assert!(matches!(
             self.report_volume(9, VolumeEvent::Attached),
             Applied::Resource(Resource::Volume(_))

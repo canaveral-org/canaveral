@@ -56,6 +56,8 @@ impl Images {
         if let Some(images) = &*opened {
             return Ok(images.clone());
         }
+        private_file::private_state_dir(&self.root)
+            .map_err(|error| unavailable("image folder")(&error))?;
         let images = NodeImages::open(
             &self.root,
             Limits {
