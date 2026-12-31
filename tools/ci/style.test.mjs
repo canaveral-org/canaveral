@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -144,6 +145,11 @@ test('a cached program runs only while it is the pinned file itself', async (t) 
   const program = await pinnedTool('tool', { cache, download, table });
   assert.equal(await pinnedTool('tool', { cache, download, table }), program);
   assert.equal(requests, 1);
+
+  // A mode that is good already stays, so a read-only cache works.
+  chmodSync(program, 0o555);
+  await pinnedTool('tool', { cache, download, table });
+  assert.equal(statSync(program).mode & 0o777, 0o555);
 
   chmodSync(program, 0o644);
   await pinnedTool('tool', { cache, download, table });

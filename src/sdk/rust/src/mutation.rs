@@ -164,6 +164,10 @@ impl UncertainMutationError {
     }
 }
 
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "the private `call` stays out of the output without a mark"
+)]
 impl fmt::Debug for UncertainMutationError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("UncertainMutationError")
@@ -174,7 +178,7 @@ impl fmt::Debug for UncertainMutationError {
             .field("retry_at", &self.retry_at)
             .field("cause", &self.cause)
             .field("can_retry", &self.can_retry())
-            .finish_non_exhaustive()
+            .finish()
     }
 }
 

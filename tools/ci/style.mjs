@@ -111,11 +111,12 @@ export async function pinnedTool(name, { cache, download = fetch, table = pins }
   const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
   // A download that is no archive is the program itself.
   const expected = asset.programSha256 ?? asset.sha256;
-  if (
-    lstatSync(program, { throwIfNoEntry: false })?.isFile() &&
-    digestOf(readFileSync(program)) === expected
-  ) {
-    chmodSync(program, 0o755);
+  const cached = lstatSync(program, { throwIfNoEntry: false });
+  if (cached?.isFile() && digestOf(readFileSync(program)) === expected) {
+    // Only when needed, because a shared cache can be read-only.
+    if ((cached.mode & 0o111) !== 0o111) {
+      chmodSync(program, 0o755);
+    }
     return program;
   }
   const bytes = await fetched(url + asset.file, download);
