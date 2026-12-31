@@ -1,10 +1,9 @@
 use canaveral_connection::{
-    answer, change,
+    Answer, Request, answer, change,
     screen::Screen,
     terminal::{keys, take_over, unlock},
-    Answer, Request,
 };
-use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
@@ -25,7 +24,9 @@ fn main() -> ExitCode {
         ["change"] => change::serve(io::stdin(), io::stdout()),
         ["clean-up"] => change::clean_up(),
         ["wifi", adapter] => answer::wifi(adapter),
-        _ => Err(io::Error::other("use screen, answer, restore, change, clean-up or wifi ADAPTER")),
+        _ => Err(io::Error::other(
+            "use screen, answer, restore, change, clean-up or wifi ADAPTER",
+        )),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -54,7 +55,11 @@ fn show() -> io::Result<()> {
     loop {
         let mut text = "\x1b[?25l\x1b[H".to_owned();
         for (marked, line) in screen.draw() {
-            text += &if marked { format!("\x1b[7m{line}\x1b[0m\x1b[K\r\n") } else { format!("{line}\x1b[K\r\n") };
+            text += &if marked {
+                format!("\x1b[7m{line}\x1b[0m\x1b[K\r\n")
+            } else {
+                format!("{line}\x1b[K\r\n")
+            };
         }
         unlock(console.as_fd())?;
         console.write_all((text + "\x1b[J").as_bytes())?;
@@ -64,9 +69,11 @@ fn show() -> io::Result<()> {
             ask(&Request::Look {})?;
             (waiting, looked) = (true, Some(Instant::now()));
         }
-        let mut ready =
-            [PollFd::new(keyboard.as_fd(), PollFlags::POLLIN), PollFd::new(socket.as_fd(), PollFlags::POLLIN)];
-        poll(&mut ready, PollTimeout::from(1000u16))?;
+        let mut ready = [
+            PollFd::new(keyboard.as_fd(), PollFlags::POLLIN),
+            PollFd::new(socket.as_fd(), PollFlags::POLLIN),
+        ];
+        poll(&mut ready, PollTimeout::from(1000_u16))?;
         let [typed, said] = ready.map(|one| one.revents().is_some_and(|events| !events.is_empty()));
         if said {
             let mut line = String::new();

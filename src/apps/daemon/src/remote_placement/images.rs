@@ -30,8 +30,8 @@ pub(super) const MAX_IMAGE_LOOKUPS: usize = 4;
 pub(super) const IMAGE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(8);
 pub(super) const IMAGE_RETRY_INITIAL: Duration = Duration::from_secs(4);
 pub(super) const IMAGE_RETRY_CAP: Duration = Duration::from_secs(60);
-pub(super) const SETTLED_RETRY_INITIAL: Duration = Duration::from_secs(5 * 60);
-pub(super) const SETTLED_RETRY_CAP: Duration = Duration::from_secs(60 * 60);
+pub(super) const SETTLED_RETRY_INITIAL: Duration = Duration::from_mins(5);
+pub(super) const SETTLED_RETRY_CAP: Duration = Duration::from_hours(1);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -287,7 +287,9 @@ pub(super) fn resolution_failure(
         ),
         PullError::Platform => format!("{image} has no version for {architecture}."),
         PullError::RateLimited => {
-            format!("The registry is limiting downloads of {image}. Canaveral tries again within the hour.")
+            format!(
+                "The registry is limiting downloads of {image}. Canaveral tries again within the hour."
+            )
         }
         PullError::Transport | PullError::Status | PullError::Timeout | PullError::Busy => {
             format!("The registry of {image} could not be reached. Canaveral tries again shortly.")

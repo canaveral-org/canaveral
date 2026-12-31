@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use canaveral_api_gen::{generate, Failure, Layout};
+use canaveral_api_gen::{Failure, Layout, generate};
 
 const DIR: &str = "src/core/api/tests/contract-probe";
 

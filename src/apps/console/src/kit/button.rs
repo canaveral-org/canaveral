@@ -2,19 +2,18 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use super::{in_points, look, measure, palette, Icon, OnSelect, Symbol};
+use super::{Icon, OnSelect, Symbol, in_points, look, measure, palette};
 use gpui_kit::{
-    anchored,
+    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Toggled, Window, anchored,
     base::A11yDisabledExt as _,
     component::{
-        button::{Button, ButtonCustomVariant, ButtonVariants as _},
         ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
+        button::{Button, ButtonCustomVariant, ButtonVariants as _},
     },
     deferred, div,
     prelude::FluentBuilder as _,
-    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Toggled, Window,
 };
 
 #[derive(Clone, Copy)]

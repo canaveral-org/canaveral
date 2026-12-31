@@ -451,7 +451,7 @@ fn cluster_vm_planning_requires_recent_contact_and_linux_host_only_capacity() {
             last_report_at: Some(at),
         })
         .into_write();
-        tx.put(key, record).unwrap()
+        tx.put(key, record).unwrap();
     };
     contact(&mut tx, HOST.incarnation, 54);
     assert!(blocked(&tx, 100));
@@ -807,10 +807,12 @@ fn permanent_lifecycle_matrix_uses_real_apply_and_observation_authority() {
         let created = resource_reply(run(&mut tx, command_create.clone()));
         assert_eq!(created.generation, 1);
         // Nothing claims an unresolved reference until resolution fails.
-        assert!(!created
-            .conditions
-            .iter()
-            .any(|condition| condition.kind == PermanentConditionType::ReferenceUnresolved));
+        assert!(
+            !created
+                .conditions
+                .iter()
+                .any(|condition| condition.kind == PermanentConditionType::ReferenceUnresolved)
+        );
         assert_eq!(created.spec, spec);
         assert_eq!(
             read_resource(&tx, operator, object),
@@ -853,10 +855,12 @@ fn permanent_lifecycle_matrix_uses_real_apply_and_observation_authority() {
         assert_eq!(edited.generation, 2);
         assert_eq!(edited.managed_by, manager);
         assert_eq!(edited.drift, Some(PermanentManager::Direct));
-        assert!(edited
-            .conditions
-            .iter()
-            .any(|condition| condition.kind == PermanentConditionType::ManagementDrift));
+        assert!(
+            edited
+                .conditions
+                .iter()
+                .any(|condition| condition.kind == PermanentConditionType::ManagementDrift)
+        );
         assert_eq!(
             run(
                 &mut tx,
@@ -966,10 +970,12 @@ fn permanent_lifecycle_matrix_uses_real_apply_and_observation_authority() {
                 }),
             ),
         ));
-        assert!(starting
-            .conditions
-            .iter()
-            .any(|condition| condition.kind == PermanentConditionType::ReadinessPending));
+        assert!(
+            starting
+                .conditions
+                .iter()
+                .any(|condition| condition.kind == PermanentConditionType::ReadinessPending)
+        );
         let report = ReplicaReport {
             sequence: 2,
             ..report
@@ -1043,10 +1049,12 @@ fn permanent_lifecycle_matrix_uses_real_apply_and_observation_authority() {
                 }),
             ),
         ));
-        assert!(unhealthy
-            .conditions
-            .iter()
-            .any(|condition| condition.kind == PermanentConditionType::NotReady));
+        assert!(
+            unhealthy
+                .conditions
+                .iter()
+                .any(|condition| condition.kind == PermanentConditionType::NotReady)
+        );
         assert_eq!(unhealthy.observed[0].restarts, 0);
         assert_eq!(
             mutation::cluster_view::ledger(&OwnerView::reader(&tx), HOST.node_id).unwrap(),
@@ -1093,10 +1101,12 @@ fn permanent_lifecycle_matrix_uses_real_apply_and_observation_authority() {
             ),
         ));
         assert_eq!(deleting.state, PermanentState::Deleting);
-        assert!(deleting
-            .conditions
-            .iter()
-            .any(|condition| condition.kind == PermanentConditionType::DeletionPending));
+        assert!(
+            deleting
+                .conditions
+                .iter()
+                .any(|condition| condition.kind == PermanentConditionType::DeletionPending)
+        );
         assert_eq!(
             run(
                 &mut tx,
@@ -1309,7 +1319,7 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
         );
         assert!(matches!(result, Applied::EphemeralPolicyChanged { .. }));
         let mut active = BTreeMap::<Object, PermanentResource>::new();
-        for step in 0..96u64 {
+        for step in 0..96_u64 {
             let project = [first, second][rng.next(2) as usize];
             let kind = [
                 PermanentKind::Vm,
@@ -1320,8 +1330,8 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
                 .keys()
                 .copied()
                 .nth(rng.next(active.len().max(1) as u64) as usize);
-            let (actor, version, mutation, target) = match indexed.filter(|_| rng.next(2) == 1) {
-                Some(object) => {
+            let (actor, version, mutation, target) =
+                if let Some(object) = indexed.filter(|_| rng.next(2) == 1) {
                     let before = &active[&object];
                     if before.state == PermanentState::Deleting {
                         (
@@ -1355,8 +1365,7 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
                             object,
                         )
                     }
-                }
-                None => {
+                } else {
                     let object = object(project, kind, u128::from(step) + 10_000);
                     (
                         owner,
@@ -1368,8 +1377,7 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
                         ),
                         object,
                     )
-                }
-            };
+                };
             let command = command(actor, step + 3, version, mutation);
             let result = run(&mut tx, command.clone());
             assert_eq!(run(&mut tx, command), result);
@@ -1380,10 +1388,12 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
                             value.version > last.version && value.generation >= last.generation
                         );
                     }
-                    assert!(value
-                        .observed
-                        .iter()
-                        .all(|report| report.generation <= value.generation));
+                    assert!(
+                        value
+                            .observed
+                            .iter()
+                            .all(|report| report.generation <= value.generation)
+                    );
                     active.insert(target, *value);
                 }
                 Applied::Empty => {
@@ -1416,9 +1426,11 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
                 assert!(expected.count <= 8);
             }
             for value in active.values() {
-                assert!(object_resource(&tx, project_object(value.project))
-                    .unwrap()
-                    .is_some());
+                assert!(
+                    object_resource(&tx, project_object(value.project))
+                        .unwrap()
+                        .is_some()
+                );
             }
         }
         for (index, (object, value)) in active.into_iter().enumerate() {
@@ -1526,7 +1538,7 @@ fn permanent_project_list_and_watch_are_bounded_at_scale() {
     let mut last = None;
     for member in 5..55 {
         let (owner, account) = put_person(&mut tx, member, false);
-        for child in 0..20u128 {
+        for child in 0..20_u128 {
             let number = u128::from(member) * 20 + child;
             let project = ProjectScope {
                 organisation_id: id(100_000 + number),
@@ -1537,7 +1549,7 @@ fn permanent_project_list_and_watch_are_bounded_at_scale() {
                 project,
                 &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
             );
-            for i in 0..10u64 {
+            for i in 0..10_u64 {
                 let object = object(project, PermanentKind::Vm, u128::from(i + 1));
                 resource_reply(run(
                     &mut tx,
@@ -1603,8 +1615,11 @@ fn permanent_project_list_and_watch_are_bounded_at_scale() {
     assert_eq!(batch.records.len(), 10);
     assert!(reader.change_rows.get() <= 4096);
     assert!(batch.records.iter().all(|record| matches!(record.subject, Subject::Object(object) if object.collection == collection)));
-    eprintln!("10,000 permanent resources across 1,000 projects: {list_time:?} list / {} rows, {watch_time:?} watch / {} retained rows",
-        reader.object_rows.get(), reader.change_rows.get());
+    eprintln!(
+        "10,000 permanent resources across 1,000 projects: {list_time:?} list / {} rows, {watch_time:?} watch / {} retained rows",
+        reader.object_rows.get(),
+        reader.change_rows.get()
+    );
 }
 
 #[test]
@@ -2001,7 +2016,7 @@ fn independent_permanent_writes_have_the_same_state_when_permuted() {
 fn permanent_invariant_check_detects_drifted_copies_and_orphans() {
     let (base, _, owner, project) = fixture_with_project();
     let object = object(project, PermanentKind::Vm, 30);
-    let mut tx = base.clone();
+    let mut tx = base;
     let created = resource_reply(run(
         &mut tx,
         command(
@@ -2202,7 +2217,7 @@ fn permanent_macos_guest_uses_the_same_mac_only_two_guest_limit() {
     ));
     host.inventory.platform = HostPlatform::Macos;
     put_node(&mut tx, host.clone());
-    for i in [1u64, 3] {
+    for i in [1_u64, 3] {
         let object = object(project, PermanentKind::Vm, u128::from(i + 1990));
         resource_reply(run(
             &mut tx,
@@ -2996,7 +3011,7 @@ fn tenancy_cannot_share_a_node_that_runs_direct_containers() {
     // No placement puts a direct container on a shared node either.
     let mut second = fixture_node(&tx, SECOND);
     second.cluster.roles.host.insert(HostRole::Container);
-    put_node(&mut tx, second.clone());
+    put_node(&mut tx, second);
     let mut direct = spec.placement_for(project, &host).unwrap();
     direct.required_node = Some(SECOND.node_id);
     assert_eq!(direct.workload_kind, WorkloadKind::General);
@@ -3023,12 +3038,14 @@ fn tenancy_cannot_share_a_node_that_runs_direct_containers() {
     );
     // A shared node holding a direct reservation breaks the state invariant.
     let mut bypass = tx.clone();
-    let mut shared = host.clone();
+    let mut shared = host;
     shared.cluster.tenancy = NodeTenancy::Shared;
     put_node(&mut bypass, shared);
-    assert!(crate::apply::permanent::check_invariants(&bypass)
-        .unwrap_err()
-        .contains("holds direct reservation"));
+    assert!(
+        crate::apply::permanent::check_invariants(&bypass)
+            .unwrap_err()
+            .contains("holds direct reservation")
+    );
     // Once the replica has stopped and its reservation is gone, the node
     // can be shared.
     resource_reply(observe(
@@ -3070,7 +3087,7 @@ fn permit_pins_its_compute_reservation_and_not_a_reused_one() {
     host.cluster.tenancy = NodeTenancy::Dedicated {
         organisation_id: project.organisation_id,
     };
-    put_node(&mut tx, host.clone());
+    put_node(&mut tx, host);
     let service = object(project, PermanentKind::Service, 1004);
     let spec = spec(PermanentKind::Service, 10);
     run(
@@ -3272,10 +3289,11 @@ fn report_sequence_stays_within_the_wire_limit() {
 
 fn permanent_seeds<const N: usize>(fixed: [u64; N]) -> Vec<u64> {
     match std::env::var("CANAVERAL_TEST_SEED") {
-        Ok(seed) => vec![seed
-            .parse::<u64>()
-            .expect("CANAVERAL_TEST_SEED is a u64")
-            .max(1)],
+        Ok(seed) => vec![
+            seed.parse::<u64>()
+                .expect("CANAVERAL_TEST_SEED is a u64")
+                .max(1),
+        ],
         Err(_) => fixed.into(),
     }
 }
@@ -3616,10 +3634,12 @@ fn fenced_scale_down_clears_the_retired_replica_and_its_uncertainty() {
     ));
     let downscaled = stored(&tx, service);
     assert!(downscaled.observed.is_empty());
-    assert!(!downscaled
-        .conditions
-        .iter()
-        .any(|condition| condition.kind == PermanentConditionType::HostUncertain));
+    assert!(
+        !downscaled
+            .conditions
+            .iter()
+            .any(|condition| condition.kind == PermanentConditionType::HostUncertain)
+    );
 }
 
 #[test]
@@ -4462,7 +4482,7 @@ fn terminal_reports_record_each_fact_once_and_leave_budgets_free() {
     });
     assert!(matches!(
         tx.get(&receipt).unwrap(),
-        Some(Record::Receipt { outcome, .. }) if outcome == first.clone().into()
+        Some(Record::Receipt { outcome, .. }) if outcome == first.into()
     ));
     let terminal_host = ReceiptBudget::Terminal(HOST);
     let terminal_control = ReceiptBudget::Terminal(CONTROL);
@@ -5143,9 +5163,11 @@ fn service_retirement_rejects_a_lower_ordinal_even_if_it_never_dispatched() {
         manager: PermanentManager::Direct,
     };
     let pending = resource_reply(run(&mut tx, command(owner, 2, Some(created.version), down)));
-    assert!(pending
-        .conditions
-        .contains(&PermanentConditionType::ScalingDown.condition()));
+    assert!(
+        pending
+            .conditions
+            .contains(&PermanentConditionType::ScalingDown.condition())
+    );
     let controller = Actor::Node(CONTROL);
     let finish = |replica| Mutation::FinishServiceScaleDown { object, replica };
     assert_eq!(
@@ -5159,10 +5181,12 @@ fn service_retirement_rejects_a_lower_ordinal_even_if_it_never_dispatched() {
         ));
     }
     let last = stored(&tx, object);
-    assert!(!last
-        .conditions
-        .iter()
-        .any(|entry| entry.kind == PermanentConditionType::ScalingDown));
+    assert!(
+        !last
+            .conditions
+            .iter()
+            .any(|entry| entry.kind == PermanentConditionType::ScalingDown)
+    );
 }
 
 fn service_probe_fixture(check: Option<HealthCheck>) -> (MemoryTransaction, Actor, PermanentWork) {
@@ -5823,9 +5847,11 @@ fn service_freshness_keeps_the_issuer_margin_and_expires_at_the_boundary() {
     );
     maintenance::advance(&mut at_boundary, at + 25).unwrap();
     probe(&mut at_boundary, 2);
-    assert!(service_endpoint_page(&at_boundary, work.object)
-        .items
-        .is_empty());
+    assert!(
+        service_endpoint_page(&at_boundary, work.object)
+            .items
+            .is_empty()
+    );
     maintenance::advance(&mut at_boundary, at + 26).unwrap();
     probe(&mut at_boundary, 3);
     assert_eq!(
@@ -5915,7 +5941,7 @@ fn frozen_clock_probe_failures_can_withdraw_but_cannot_flap() {
             Applied::Rejected(ErrorCode::PermanentReportStale)
         );
     }
-    assert!(tx == before_repeats);
+    assert_eq!(tx, before_repeats);
 }
 
 fn service_health_records(tx: &MemoryTransaction) -> usize {
@@ -6233,7 +6259,7 @@ fn drive_report_channel(seed: u64, channel: &ReportChannel) -> (MemoryTransactio
                     item.valid_until - page.clock >= SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS + 2,
                     "seed {seed} at {now}: {} seconds left",
                     item.valid_until - page.clock
-                )
+                );
             }
         }
     }

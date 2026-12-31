@@ -9,7 +9,9 @@ set -eu
 case $#:${1:-} in
   0:) ;;
   1:--x86-64) x86_pair ;;
-  *) echo "usage: pair.sh [--x86-64]" >&2; exit 2 ;;
+  *)
+    echo "usage: pair.sh [--x86-64]" >&2; exit 2
+    ;;
 esac
 
 # Keep both copies and the socket separate from the update lab and any

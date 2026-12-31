@@ -155,19 +155,23 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             let name: Name = "localhost".parse().unwrap();
-            assert!(AccessPolicy::default()
-                .resolve("localhost".parse().unwrap())
-                .await
-                .is_err());
+            assert!(
+                AccessPolicy::default()
+                    .resolve("localhost".parse().unwrap())
+                    .await
+                    .is_err()
+            );
             let addresses: Vec<_> = AccessPolicy::loopback_fixture()
                 .resolve(name)
                 .await
                 .unwrap()
                 .collect();
             assert!(!addresses.is_empty());
-            assert!(addresses
-                .iter()
-                .all(|address| address.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST)));
+            assert!(
+                addresses
+                    .iter()
+                    .all(|address| address.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST))
+            );
         });
     }
 }

@@ -1,7 +1,7 @@
 //! The apps a project shows to its members: a tile an admin chose for a
 //! service, and the little a member learns about it.
 
-use canaveral_domain_foundation::{label, Timestamp, Version};
+use canaveral_domain_foundation::{Timestamp, Version, label};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;

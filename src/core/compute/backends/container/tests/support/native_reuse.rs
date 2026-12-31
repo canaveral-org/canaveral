@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
-pub const CASE: &str = "a_pinned_image_starts_again_without_its_registry";
-pub const REBOOT_CASE: &str = "a_pinned_image_starts_after_a_reboot_without_its_registry";
+pub(crate) const CASE: &str = "a_pinned_image_starts_again_without_its_registry";
+pub(crate) const REBOOT_CASE: &str = "a_pinned_image_starts_after_a_reboot_without_its_registry";
 /// Where the first case leaves the pin for the second one.
 const PIN: &str = "reuse-pin.json";
 
@@ -122,7 +122,7 @@ impl Fixture<'_> {
     }
 }
 
-pub fn run(
+pub(crate) fn run(
     root: &Path,
     project: RegistryProject,
     request: &dyn Fn(u64) -> Request,
@@ -233,7 +233,7 @@ pub fn run(
 }
 
 /// The engine and its image store came back since [`run`], as after a reboot.
-pub fn after_reboot(
+pub(crate) fn after_reboot(
     root: &Path,
     project: RegistryProject,
     request: &dyn Fn(u64) -> Request,
@@ -253,7 +253,7 @@ pub fn after_reboot(
     fixture.end(&mut runtime, 7);
 
     // Nothing used it for six days, twice, with a start in between.
-    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    const DAY: Duration = Duration::from_hours(24);
     for permit in [8, 9] {
         assert_eq!(fixture.unused(&runtime).sweep(DAY).unwrap(), 0);
         assert_eq!(fixture.unused(&runtime).sweep(6 * DAY).unwrap(), 0);
@@ -289,7 +289,7 @@ pub fn after_reboot(
     fixture.ready(&runtime, &pin);
     assert_eq!(unused.make_room(bytes, &stopped).unwrap(), 1);
     assert_eq!(fixture.unpacked(), Vec::<PathBuf>::new());
-    assert!(ctr(root, &["content", "list", "--quiet"]).is_empty());
+    assert_eq!(ctr(root, &["content", "list", "--quiet"]), "");
     assert!(matches!(
         fixture.find(&runtime, project, &pin),
         LocalImage::Absent

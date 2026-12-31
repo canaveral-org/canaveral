@@ -326,9 +326,11 @@ pub(crate) fn write_fixture_health(
 ) -> StorageResult<()> {
     let health = observation.map(|(service, sample, now)| {
         let mut health = Health::default();
-        assert!(health
-            .observe(Some(service), true, sample, now.max(1), false)
-            .is_some_and(|(ready, _)| ready));
+        assert!(
+            health
+                .observe(Some(service), true, sample, now.max(1), false)
+                .is_some_and(|(ready, _)| ready)
+        );
         health
     });
     let (key, row) = stage_health(permit, health).into_write();
@@ -358,11 +360,13 @@ mod tests {
         for kind in [PermanentKind::Vm, PermanentKind::Route] {
             assert!(ServiceView::of(object(kind)).is_none(), "{kind:?}");
         }
-        assert!(ServiceView::of(Object {
-            collection: Collection::PermanentReconcile,
-            id: Uuid::from_u128(0xc7_0010),
-        })
-        .is_none());
+        assert!(
+            ServiceView::of(Object {
+                collection: Collection::PermanentReconcile,
+                id: Uuid::from_u128(0xc7_0010),
+            })
+            .is_none()
+        );
 
         let service = object(PermanentKind::Service);
         let view = ServiceView::of(service).unwrap();

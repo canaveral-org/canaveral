@@ -2,9 +2,9 @@ use super::*;
 use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{Change, CommandRules, Organisation, OrganisationState, OwnerSetup};
 use rusqlite::{
+    StatementStatus,
     hooks::{AuthAction, AuthContext, Authorization},
     trace::{TraceEvent, TraceEventCodes},
-    StatementStatus,
 };
 use std::sync::Mutex;
 

@@ -187,9 +187,11 @@ async fn a_second_voter_keeps_ephemeral_renew_and_explain_and_their_receipts() {
     fixture
         .leader
         .transition(
-            vec![[leader_identity.node_id, identity.node_id]
-                .into_iter()
-                .collect()],
+            vec![
+                [leader_identity.node_id, identity.node_id]
+                    .into_iter()
+                    .collect(),
+            ],
             added,
         )
         .await

@@ -4,9 +4,11 @@
 set -euo pipefail
 umask 077
 export PATH=/opt/canaveral-container-runtime/bin:/usr/sbin:/usr/bin:/sbin:/bin
-fail() { echo "service guest refused: $*" >&2; exit 1; }
+fail() {
+  echo "service guest refused: $*" >&2; exit 1
+}
 [[ $# == 5 && $2 =~ ^[0-9a-f]{16}$ && $3 == second &&
-   $4 == disposable-lab-volume-guests && $5 =~ ^[ab]$ ]] || fail arguments
+  $4 == disposable-lab-volume-guests && $5 =~ ^[ab]$ ]] || fail arguments
 verb=$1 run=$2 owner=$5
 [[ $EUID == 0 && $(hostname) == lima-cvl-lab-vol-c ]] || fail guest
 marker=/etc/canaveral-lab-guest
@@ -17,7 +19,7 @@ flock -w 30 8 || fail busy
 proof=/var/lib/cvl-drbd-proof
 root=/srv/cvl-pilot
 [[ -d $proof && $(realpath -e "$proof") == "$proof" && $(stat -c %u:%g:%a "$proof") == 0:0:700 &&
-   -f $proof/id && $(cat "$proof/id") == "$run" && $(cat "$proof/mode") == service ]] || fail trial
+  -f $proof/id && $(cat "$proof/id") == "$run" && $(cat "$proof/mode") == service ]] || fail trial
 # The service has no connection to the private deployment or its NAS. No
 # externally supplied directory, device, unit name or image is accepted.
 image=registry-1.docker.io/jellyfin/jellyfin@sha256:c9f6c6d162f8eedc7344a7c66fb4a2f1fe5c871322794ba477a38ca04add9405
@@ -91,8 +93,8 @@ identify() {
 mounted() {
   identify
   [[ $(findmnt -rnM "$root/config" -o SOURCE) == "$device" &&
-     $(findmnt -rnM "$root/config" -o FSTYPE) == ext4 &&
-     $(findmnt -rnM "$root/config" -o UUID) == "$(cat filesystem)" ]] || fail mount
+    $(findmnt -rnM "$root/config" -o FSTYPE) == ext4 &&
+    $(findmnt -rnM "$root/config" -o UUID) == "$(cat filesystem)" ]] || fail mount
   [[ $(stat -c %u:%g:%a config) == 65534:65534:700 ]] || fail owner
 }
 mount_volume() {
@@ -109,7 +111,10 @@ mount_volume() {
     [[ -z $signatures ]] || fail 'existing signature'
     cmp -n 8388608 "$device" /dev/zero || fail 'non-empty volume'
     uuid=$(cat /proc/sys/kernel/random/uuid)
-    (set -C; echo "$uuid" >filesystem)
+    (
+      set -C
+      echo "$uuid" >filesystem
+    )
     mkfs.ext4 -q -U "$uuid" -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 -m 0 "$device"
   else
     [[ -f filesystem && -f run/closed-1 && ! -e run/closed-2 && -f private/view ]] || fail 'first workload incomplete'
@@ -162,9 +167,9 @@ start() {
   if [[ $owner == a ]]; then
     media init >&2
     media movies >&2
-    local until_scanned=$((SECONDS+240))
+    local until_scanned=$((SECONDS + 240))
     until [[ $(media status) == 'health=Healthy admin=verified movies=1 episodes=0' ]]; do
-      (( SECONDS < until_scanned )) || fail 'library incomplete'
+      ((SECONDS < until_scanned)) || fail 'library incomplete'
       sleep 3
     done
   else
@@ -221,7 +226,9 @@ retire() {
   rmdir "$root"
   report clean
 }
-if [[ $verb == stage ]]; then stage; exit; fi
+if [[ $verb == stage ]]; then
+  stage; exit
+fi
 private
 case $verb in
   mount) mount_volume ;;
@@ -233,11 +240,14 @@ case $verb in
     media transcode >&2
     sync -f config
     verify_guest
-    report played ;;
+    report played
+    ;;
   verify)
-    mounted; verify_guest
+    mounted
+    verify_guest
     [[ $(media status) == 'health=Healthy admin=verified movies=1 episodes=0' ]] || fail 'expected library unavailable'
-    report healthy ;;
+    report healthy
+    ;;
   stop) stop ;;
   retire) retire ;;
   *) fail operation ;;

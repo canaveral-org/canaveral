@@ -6,8 +6,8 @@
 
 use super::Phase;
 use canaveral_domain::{
-    canonical_hostname, HostnameClaim, HostnameOrder, HostnameOrderFailure as Failure,
-    HostnameOrderState as State, HostnameState, Timestamp,
+    HostnameClaim, HostnameOrder, HostnameOrderFailure as Failure, HostnameOrderState as State,
+    HostnameState, Timestamp, canonical_hostname,
 };
 
 /// What the worker does with a claim before any authority request.

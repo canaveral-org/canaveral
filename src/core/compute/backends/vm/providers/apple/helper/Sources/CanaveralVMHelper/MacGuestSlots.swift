@@ -26,8 +26,8 @@ struct MacHostBoot: Codable, Equatable, Sendable {
     }
 }
 
-// Foundation may prefer the /var alias even after symlink resolution. Use the
-// physical path for descriptor walks and for deduplicating the owner inventory.
+/// Foundation may prefer the /var alias even after symlink resolution. Use the
+/// physical path for descriptor walks and for deduplicating the owner inventory.
 func physicalPath(_ path: URL) throws -> URL {
     guard let resolved = realpath(path.path, nil) else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
     defer { free(resolved) }
@@ -121,8 +121,12 @@ private final class MacSlotWatermark {
         var journalBytes = UUID().uuid
         let valid = withUnsafeMutableBytes(of: &bootBytes) { boot in
             withUnsafeMutableBytes(of: &journalBytes) { journal in
-                cnv_slot_read(anchor, &sequence, boot.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                              journal.baseAddress?.assumingMemoryBound(to: UInt8.self))
+                cnv_slot_read(
+                    anchor,
+                    &sequence,
+                    boot.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    journal.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                )
             }
         }
         guard valid else {
@@ -134,7 +138,7 @@ private final class MacSlotWatermark {
         let boot = UUID(uuid: bootBytes)
         let journal = UUID(uuid: journalBytes)
         self.boot = boot.isZero ? nil : boot
-        self.journalID = journal.isZero ? nil : journal
+        journalID = journal.isZero ? nil : journal
     }
 
     deinit { cnv_slot_close(anchor) }
@@ -142,8 +146,13 @@ private final class MacSlotWatermark {
     func advance(to next: UInt64, boot: UUID, journal: UUID) throws {
         let written = withUnsafeBytes(of: boot.uuid) { boot in
             withUnsafeBytes(of: journal.uuid) { journal in
-                cnv_slot_advance(anchor, sequence, next, boot.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                                 journal.baseAddress?.assumingMemoryBound(to: UInt8.self))
+                cnv_slot_advance(
+                    anchor,
+                    sequence,
+                    next,
+                    boot.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    journal.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                )
             }
         }
         guard written else { throw ConfigurationError.slotJournalUnavailable }
@@ -163,8 +172,11 @@ struct MacGuestSlots: Sendable {
     private var anchorPath: URL { anchors.appendingPathComponent("owners.json") }
 
     static func host() -> Self {
-        Self(directory: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".canaveral-macos-slots", isDirectory: true), watermark: "/cnv-mac-slots-\(geteuid())")
+        Self(
+            directory: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".canaveral-macos-slots", isDirectory: true),
+            watermark: "/cnv-mac-slots-\(geteuid())"
+        )
     }
 
     private func privateDirectory(_ path: URL, create: Bool = false) throws {
@@ -191,8 +203,11 @@ struct MacGuestSlots: Sendable {
 
     private func locked(create: Bool = false, _ change: (MacHostBoot) throws -> Void) throws {
         try privateDirectory(anchors, create: create)
-        let lock = open(anchors.appendingPathComponent("lock").path,
-                        O_RDWR | O_NOFOLLOW | O_CLOEXEC | (create ? O_CREAT : 0), 0o600)
+        let lock = open(
+            anchors.appendingPathComponent("lock").path,
+            O_RDWR | O_NOFOLLOW | O_CLOEXEC | (create ? O_CREAT : 0),
+            0o600
+        )
         guard lock >= 0 else { throw ConfigurationError.slotJournalUnavailable }
         defer { close(lock) }
         var info = stat()
@@ -224,7 +239,8 @@ struct MacGuestSlots: Sendable {
     }
 
     private func provenAnchor(_ current: MacHostBoot, watermark kernel: MacSlotWatermark) throws -> MacSlotJournal {
-        guard let journal = try anchor(current), let boot = journal.boot, !boot.isZero, let journalID = journal.journalID
+        guard let journal = try anchor(current), let boot = journal.boot, !boot.isZero,
+              let journalID = journal.journalID
         else { throw ConfigurationError.slotJournalUnavailable }
 
         if let kernelBoot = kernel.boot {
@@ -242,10 +258,15 @@ struct MacGuestSlots: Sendable {
         return journal
     }
 
-    private func commit(_ journal: inout MacSlotJournal, current: MacHostBoot,
-                        watermark kernel: MacSlotWatermark, publishJournal: Bool = true) throws {
+    private func commit(
+        _ journal: inout MacSlotJournal,
+        current: MacHostBoot,
+        watermark kernel: MacSlotWatermark,
+        publishJournal: Bool = true
+    ) throws {
         let latest = max(kernel.sequence, journal.sequence)
-        guard latest < UInt64.max, let journalID = journal.journalID else { throw ConfigurationError.slotJournalUnavailable }
+        guard latest < UInt64.max,
+              let journalID = journal.journalID else { throw ConfigurationError.slotJournalUnavailable }
         try kernel.advance(to: latest + 1, boot: current.boot, journal: journalID)
         journal.sequence = latest + 1
         journal.boot = current.boot
@@ -255,8 +276,10 @@ struct MacGuestSlots: Sendable {
         if publishJournal { try persistVMReceipt(journal, named: journalPath.lastPathComponent, in: directory) }
     }
 
-    private func transact(cleanup: Bool = false,
-                          _ change: (inout MacSlotJournal, MacHostBoot) throws -> Void) throws {
+    private func transact(
+        cleanup: Bool = false,
+        _ change: (inout MacSlotJournal, MacHostBoot) throws -> Void
+    ) throws {
         try locked { current in
             let kernel = try MacSlotWatermark(watermark)
             var journal = try provenAnchor(current, watermark: kernel)
@@ -280,7 +303,14 @@ struct MacGuestSlots: Sendable {
             var info = stat()
             guard lstat(journalPath.path, &info) != 0, errno == ENOENT
             else { throw ConfigurationError.slotJournalUnavailable }
-            var journal = try anchor(current) ?? MacSlotJournal(host: current.host, journalID: nil, sequence: 0, boot: nil, roots: [], reservations: [])
+            var journal = try anchor(current) ?? MacSlotJournal(
+                host: current.host,
+                journalID: nil,
+                sequence: 0,
+                boot: nil,
+                roots: [],
+                reservations: []
+            )
             let registered = try roots.map { path -> String in
                 guard path.hasPrefix("/") else { throw ConfigurationError.slotJournalUnavailable }
                 let location = try physicalPath(URL(fileURLWithPath: path))
@@ -293,14 +323,18 @@ struct MacGuestSlots: Sendable {
                 else { throw ConfigurationError.slotJournalUnavailable }
             }
             var blocked = try liveProcesses()
-            for slot in journal.reservations where !instanceStopProof(slot.run, in: URL(fileURLWithPath: slot.directory), current: current) {
+            for slot in journal.reservations where !instanceStopProof(
+                slot.run,
+                in: URL(fileURLWithPath: slot.directory),
+                current: current
+            ) {
                 blocked.append(slot.directory)
             }
             for path in Set(journal.roots + registered).sorted() {
                 let root = URL(fileURLWithPath: path)
                 // Roots with completed instances may have been removed. The
                 // independent reservation census above still covers lost state.
-                if lstat(path, &info) != 0 && errno == ENOENT { continue }
+                if lstat(path, &info) != 0, errno == ENOENT { continue }
                 try privateDirectory(root)
                 for instance in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
                     where UUID(uuidString: instance.lastPathComponent) != nil
@@ -369,15 +403,24 @@ struct MacGuestSlots: Sendable {
     }
 
     private func instanceStopProof(_ run: Reference, in instance: URL, current: MacHostBoot) -> Bool {
-        let proof = try? read(StopProof.self, at: instance.appendingPathComponent(StopProof.fileName(for: run.generation)))
+        let proof = try? read(
+            StopProof.self,
+            at: instance.appendingPathComponent(StopProof.fileName(for: run.generation))
+        )
         let process = try? read(MacStopHelperIdentity.self, at: instance.appendingPathComponent("helper-process.json"))
         let stopped = proof.flatMap { UUID(uuidString: $0.generation) } == run.generation
             && process?.generation == run.generation && process?.pid == proof?.helper_pid
-        let recovered = try? read(Reference.self, at: instance.appendingPathComponent(macRecoveryProofName(run.generation)))
-        let operatorStop = try? read(MacOperatorStop.self, at: instance.appendingPathComponent("macos-operator-stop.json"))
+        let recovered = try? read(
+            Reference.self,
+            at: instance.appendingPathComponent(macRecoveryProofName(run.generation))
+        )
+        let operatorStop = try? read(
+            MacOperatorStop.self,
+            at: instance.appendingPathComponent("macos-operator-stop.json")
+        )
         guard stopped || recovered == run || (operatorStop?.run == run && operatorStop?.session.host == current.host
-                    && operatorStop?.session.boot.isZero == false
-                    && operatorStop.map { MacOperatorStop.validReason($0.reason) } == true)
+            && operatorStop?.session.boot.isZero == false
+            && operatorStop.map { MacOperatorStop.validReason($0.reason) } == true)
         else { return false }
         // Finish a publication interrupted after rename but before directory sync.
         let fd = open(instance.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -426,16 +469,22 @@ struct MacGuestSlots: Sendable {
             else { throw ConfigurationError.slotJournalUnavailable }
             let root = try physicalPath(instance.deletingLastPathComponent()).path
             if !journal.roots.contains(root) { journal.roots.append(root) }
-            journal.reservations.append(MacSlotReservation(run: run, session: current, directory: instance.path, started: false))
+            journal.reservations.append(MacSlotReservation(
+                run: run,
+                session: current,
+                directory: instance.path,
+                started: false
+            ))
         }
     }
 
     func markStarted(_ run: Reference, in instance: URL) throws {
         try transact { journal, current in
-            guard let index = journal.reservations.firstIndex(where: { $0.run == run && $0.directory == instance.path }),
-                  journal.reservations[index].session == current,
-                  let owner = try owner(in: instance), owner.run == run, owner.session == current,
-                  !containsStopProof(journal.reservations[index], current: current)
+            guard let index = journal.reservations
+                .firstIndex(where: { $0.run == run && $0.directory == instance.path }),
+                journal.reservations[index].session == current,
+                let owner = try owner(in: instance), owner.run == run, owner.session == current,
+                !containsStopProof(journal.reservations[index], current: current)
             else { throw ConfigurationError.slotJournalUnavailable }
             journal.reservations[index].started = true
         }
@@ -473,8 +522,11 @@ struct MacGuestSlots: Sendable {
                     $0.run == run && $0.directory == instance.path
                 } == true
                 guard try anchored || owner(in: instance)?.run == run else { throw PolicyError.unproven }
-                try persistVMReceipt(MacOperatorStop(run: run, session: current, reason: reason),
-                                     named: "macos-operator-stop.json", in: instance)
+                try persistVMReceipt(
+                    MacOperatorStop(run: run, session: current, reason: reason),
+                    named: "macos-operator-stop.json",
+                    in: instance
+                )
             }
             if FileManager.default.fileExists(atPath: anchorPath.path) {
                 try? reconcile(run)
@@ -498,13 +550,16 @@ struct MacGuestSlots: Sendable {
             var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
             let result = proc_pidpath(pid, &path, UInt32(path.count))
             if result <= 0 {
-                if kill(pid, 0) != 0 && errno == ESRCH { return nil }
+                if kill(pid, 0) != 0, errno == ESRCH { return nil }
                 throw MacSlotProvisioningBlocked(evidence: ["unidentified account process (PID \(pid))"])
             }
-            let name = URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
-                .lastPathComponent
+            let name = URL(fileURLWithPath: String(
+                decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) },
+                as: UTF8.self
+            ))
+            .lastPathComponent
             guard name == selfName || name.hasPrefix("CanaveralVMHelper") || name.hasPrefix("CanaveralVMRunner")
-                    || name.hasPrefix("com.apple.Virtualization") || name == "VirtualMachine"
+                || name.hasPrefix("com.apple.Virtualization") || name == "VirtualMachine"
             else { return nil }
             return "\(name) (PID \(pid))"
         }
@@ -517,13 +572,17 @@ final class MacSlotLease {
     private let descriptor: Int32
 
     init(in directory: URL, create: Bool) throws {
-        let fd = open(directory.appendingPathComponent("macos-slot.lock").path,
-                      O_RDWR | O_NOFOLLOW | O_CLOEXEC | (create ? O_CREAT : 0), 0o600)
+        let fd = open(
+            directory.appendingPathComponent("macos-slot.lock").path,
+            O_RDWR | O_NOFOLLOW | O_CLOEXEC | (create ? O_CREAT : 0),
+            0o600
+        )
         guard fd >= 0 else { throw PolicyError.unproven }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_uid == geteuid(),
               info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o077 == 0,
-              flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+              flock(fd, LOCK_EX | LOCK_NB) == 0
+        else {
             close(fd)
             throw PolicyError.unproven
         }
@@ -532,7 +591,6 @@ final class MacSlotLease {
 
     deinit { close(descriptor) }
 }
-
 
 func macRecoveryProofName(_ generation: UUID) -> String {
     "macos-recovered-stop-\(generation.uuidString.lowercased()).json"

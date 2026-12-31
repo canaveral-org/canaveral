@@ -1,13 +1,13 @@
 //! Capability sessions: one ordered channel per lease, its registry and
 //! admission bounds, and the task that owns it until it closes.
 
-use super::authority::{monitor, monitor_lifecycle, LeaseAuthority};
-use super::dispatch::{run, Inputs};
+use super::authority::{LeaseAuthority, monitor, monitor_lifecycle};
+use super::dispatch::{Inputs, run};
 use super::{
-    lifecycle, network, ActiveProviders, CapabilityResult, LifecycleAuthority, LifecycleOperation,
-    LifecycleProvider, LocalCapabilityHop, TargetGrant, TargetKey, CAPABILITY_QUEUE_DEPTH,
+    ActiveProviders, CAPABILITY_QUEUE_DEPTH, CapabilityResult, LifecycleAuthority,
+    LifecycleOperation, LifecycleProvider, LocalCapabilityHop,
     MAX_CAPABILITY_ADVERTISEMENTS_PER_LEASE, MAX_CAPABILITY_SESSIONS,
-    MAX_CAPABILITY_SESSIONS_PER_ORGANISATION,
+    MAX_CAPABILITY_SESSIONS_PER_ORGANISATION, TargetGrant, TargetKey, lifecycle, network,
 };
 use canaveral_capability::{Reply, Request};
 use canaveral_domain_foundation::ErrorCode;
@@ -15,8 +15,8 @@ use canaveral_domain_identity::Verifier;
 use std::collections::BTreeMap;
 use std::future::pending;
 use std::num::NonZeroU64;
-use std::sync::{atomic::AtomicBool, Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, watch, Notify, OwnedSemaphorePermit, Semaphore};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 pub(super) struct Pending {

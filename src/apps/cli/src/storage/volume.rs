@@ -1,18 +1,17 @@
 use super::{
-    permanent,
+    Api, Failure, permanent,
     render::{self, Cell, Format, Listing, Style, Tone, View},
     resources::Page,
-    Api, Failure,
 };
 use canaveral_sdk::{
+    Body, PreviewVolumeMoveOptions, RemoveVolumeMoveCopyOptions,
     types::{
         PermanentWriteManager, PermanentWriteManagerDirect, PermanentWriteManagerStack,
         VolumeCreate, VolumePlacement,
     },
-    Body, PreviewVolumeMoveOptions, RemoveVolumeMoveCopyOptions,
 };
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -474,7 +473,7 @@ impl Command {
                     .untyped()
             }
             Self::Watch { cursor } => {
-                return permanent::watch(api, "volume", org, project, cursor).await
+                return permanent::watch(api, "volume", org, project, cursor).await;
             }
         };
         api.send(call).await

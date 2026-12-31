@@ -14,7 +14,8 @@ dir=$(node_dir "$node")
 step "1. start a blank machine from the medium"
 machine_new
 printf 'somebody else' | dd of="$dir/other.raw" conv=notrunc status=none
-target=$(digest "$dir/target.raw"); other=$(digest "$dir/other.raw")
+target=$(digest "$dir/target.raw")
+other=$(digest "$dir/other.raw")
 machine_start
 wait_for_medium 0
 jq -c '.machine, (.disks[] | {id, name, model, bytes, connection, refused, blank: .contents.blank})' "$dir/seen.json"
@@ -28,11 +29,16 @@ echo "ok: only somebody who knows the medium can find the machine"
 cp "$dir/keys/medium.json" "$dir/stranger/medium.json"
 if "$client" look "$dir/stranger" "$address" >/dev/null 2>&1; then die "a stranger gets an answer"; fi
 echo "ok: somebody without the operator's key learns nothing about it"
-plan STICK; refused disk_refused "the medium itself"
-plan OTHER; refused not_erased "a disk with something on it"
-plan TARGET '.disk.contents = "0000"'; refused disk_changed "a disk that changed"
-plan TARGET '.machine = "0000"'; refused machine_changed "another machine"
-plan TARGET '.start = "0000"'; refused restarted "an approval from an earlier start"
+plan STICK
+refused disk_refused "the medium itself"
+plan OTHER
+refused not_erased "a disk with something on it"
+plan TARGET '.disk.contents = "0000"'
+refused disk_changed "a disk that changed"
+plan TARGET '.machine = "0000"'
+refused machine_changed "another machine"
+plan TARGET '.start = "0000"'
+refused restarted "an approval from an earlier start"
 [ "$target" = "$(digest "$dir/target.raw")" ] && [ "$other" = "$(digest "$dir/other.raw")" ] || die "a refused plan changed a disk"
 echo "ok: both disks are unchanged"
 
@@ -83,7 +89,7 @@ mkdir "$dir/copy"
 mount -t ext4 -o "loop,offset=$start" "$dir/copy.raw" "$dir/copy"
 rm -r "$dir/copy/lib/canaveral-os/driver-packs"
 ln -s /efi/EFI/Linux "$dir/copy/lib/canaveral-os/driver-packs"
-exec 8> "$dir/copy/deleted-while-open"
+exec 8>"$dir/copy/deleted-while-open"
 rm "$dir/copy/deleted-while-open"
 sync -f "$dir/copy"
 cp --sparse=always "$dir/copy.raw" "$dir/other.raw"
@@ -93,7 +99,7 @@ rm "$dir/copy.raw"
 other=$(digest "$dir/other.raw")
 # On the first disk everybody can change the settings, as when another system wrote it.
 mount -t ext4 -o "loop,offset=$start" "$dir/target.raw" "$dir/copy"
-echo "ed25519 $(printf '%042d' 1)A= somebody" > "$dir/copy/lib/canaveral-os/operator-keys"
+echo "ed25519 $(printf '%042d' 1)A= somebody" >"$dir/copy/lib/canaveral-os/operator-keys"
 chown -R 1000:1000 "$dir/copy/lib/canaveral-os"
 chmod -R 777 "$dir/copy/lib/canaveral-os"
 umount "$dir/copy"
@@ -101,17 +107,21 @@ off=$(log_size "$node")
 # It stays off after the installation, because each start gives the settings to root too.
 machine_start -action reboot=shutdown
 wait_for_medium "$off"
-keep OTHER; refused unusable_data "data that leads out of its disk"
+keep OTHER
+refused unusable_data "data that leads out of its disk"
 keep TARGET
 target=$(digest "$dir/target.raw")
 refused unusable_data "a list of operators that everybody could change"
 [ "$target" = "$(digest "$dir/target.raw")" ] || die "the refusal changed the disk"
 operator="ed25519 $(printf '%042d' 2)A= me"
-jq --arg key "$operator" '.data.keep.operatorKeys = [$key]' "$dir/plan.json" > "$dir/plan.new"
+jq --arg key "$operator" '.data.keep.operatorKeys = [$key]' "$dir/plan.json" >"$dir/plan.new"
 mv "$dir/plan.new" "$dir/plan.json"
 off=$(log_size "$node")
 "$client" install "$dir/keys" "$address" "$dir/plan.json" || die "the installation failed"
-for _ in $(seq 120); do [ -f "$dir/qemu.pid" ] || break; sleep 1; done
+for _ in $(seq 120); do
+  [ -f "$dir/qemu.pid" ] || break
+  sleep 1
+done
 [ ! -f "$dir/qemu.pid" ] || die "the machine does not restart after the installation"
 mount -t ext4 -o "ro,loop,offset=$start" "$dir/target.raw" "$dir/copy"
 out=$(cd "$dir/copy/lib/canaveral-os" && stat -c '%a %u' . driver-packs machine-id machine-key operator-keys | sort -u | tr '\n' ' ')

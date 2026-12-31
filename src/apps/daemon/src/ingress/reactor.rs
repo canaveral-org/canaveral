@@ -549,7 +549,7 @@ impl Working {
         let task = tokio::spawn(async move {
             let _ = serve(stream, connector, clock, watch, publication, key).await;
         });
-        self.flows.push(Flow { key, task, project });
+        self.flows.push(Flow { key, project, task });
     }
 
     fn accept_web(&mut self, address: std::net::IpAddr, stream: TcpStream) {

@@ -13,8 +13,8 @@
 use crate::assignment::Ended;
 use crate::error::refuse;
 use crate::store::{
-    identity_of, inspect_at, open_directory_at, read_at, remove_tree_at, rename_held_at,
-    root_directory, save_at, stat_identity, sync_at, Binding, Directory, Layout,
+    Binding, Directory, Layout, identity_of, inspect_at, open_directory_at, read_at,
+    remove_tree_at, rename_held_at, root_directory, save_at, stat_identity, sync_at,
 };
 use crate::{Code, MobileError, Result};
 use rustix::fs::{self as fd, AtFlags, FileType};
@@ -47,13 +47,13 @@ struct Journal {
 
 /// A file outside the storage that names it, such as an AVD's `.ini`: a name in a
 /// directory that is opened through the same checks as the storage roots.
-pub struct Registration {
+pub(crate) struct Registration {
     pub directory: PathBuf,
     pub name: String,
 }
 
 /// One removal of one assignment's storage, with the AVD registration that goes with it.
-pub struct Removal<'a> {
+pub(crate) struct Removal<'a> {
     pub layout: &'a Layout,
     pub binding: &'a Binding,
     pub registration: Option<Registration>,
@@ -61,7 +61,7 @@ pub struct Removal<'a> {
 
 /// Deletes what the device's own tools have to delete, inside the given storage. It is
 /// called again after a crash, so it must accept work that is already done.
-pub type Dispose<'a> = &'a dyn Fn(&Directory) -> Result<()>;
+pub(crate) type Dispose<'a> = &'a dyn Fn(&Directory) -> Result<()>;
 
 const DELETION: &str = "deletion.json";
 const VERSION: u8 = 1;
@@ -113,7 +113,7 @@ fn named(parent: &File, name: &str) -> Result<Option<Named>> {
 
 /// The registration as the driver validated it: its checked directory, held, and the
 /// identity of the file it read there, or `None` when there was none.
-pub struct HeldRegistration {
+pub(crate) struct HeldRegistration {
     pub directory: File,
     pub identity: Option<String>,
 }
@@ -164,7 +164,7 @@ impl Removal<'_> {
     }
 
     /// Continues a removal that this request already journaled. True when it is finished.
-    pub fn resume(&self, request: Uuid, dispose: Dispose) -> Result<bool> {
+    pub(crate) fn resume(&self, request: Uuid, dispose: Dispose) -> Result<bool> {
         let Some(directory) = self.layout.journal_directory(self.binding.machine_id)? else {
             return Ok(false);
         };
@@ -185,7 +185,7 @@ impl Removal<'_> {
     /// in `storage`, the directory it found and checked, or `None` when nothing was ever
     /// created. `registration` is what the caller validated of the registration; without
     /// it there must be none. Both must still be what the caller checked.
-    pub fn remove(
+    pub(crate) fn remove(
         &self,
         request: Uuid,
         ended: Ended,
@@ -238,7 +238,7 @@ impl Removal<'_> {
     }
 
     /// A removal was started, so the device is proven stopped and must never boot again.
-    pub fn begun(&self) -> Result<bool> {
+    pub(crate) fn begun(&self) -> Result<bool> {
         match self.layout.journal_directory(self.binding.machine_id)? {
             Some(directory) => Ok(read_journal(&directory, self.binding)?.is_some()),
             None => Ok(false),
@@ -329,7 +329,7 @@ impl Removal<'_> {
     }
 
     /// Drops the journals of a finished removal, after a last look that nothing came back.
-    pub fn forget(&self) -> Result<()> {
+    pub(crate) fn forget(&self) -> Result<()> {
         let held = self.layout.journal_held(self.binding.machine_id)?;
         let journal = match &held {
             Some((_, directory)) => read_journal(directory, self.binding)?,

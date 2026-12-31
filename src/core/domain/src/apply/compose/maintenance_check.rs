@@ -1,13 +1,13 @@
 //! Whether each machine can go down now, and whether it is back afterwards.
 //! It reads each owner's own rules and explains them. It changes nothing.
 
-use super::work_queue::{permanent_work, running, Ranks, Sight};
+use super::work_queue::{Ranks, Sight, permanent_work, running};
 use super::*;
 use crate::apply::container::{moves, placement, readiness};
 use crate::apply::network::Gate;
 use canaveral_domain_cluster::{
-    allocation, Leaving, LeavingWork, MaintenanceBlockReason, MaintenanceBlocker, NodeMaintenance,
-    NodeMaintenanceReport, NodeSoftware, PlacementNode, Presence, WorkRef,
+    Leaving, LeavingWork, MaintenanceBlockReason, MaintenanceBlocker, NodeMaintenance,
+    NodeMaintenanceReport, NodeSoftware, PlacementNode, Presence, WorkRef, allocation,
 };
 use canaveral_domain_container::SERVICE_OBSERVATION_STALE_SECONDS;
 use std::collections::BTreeMap;

@@ -4,13 +4,13 @@ use super::{
 };
 use crate::storage_host::{StorageHostError, VolumeCall, VolumeDriver};
 use canaveral_domain::{
-    volume_consumer_id, volume_engine_id, volume_object, Actor, Applied, Batch, Collection,
-    Command, Cursor, Mutation, NodeActor, Object, Outcome, PermanentConfig, PermanentExecution,
-    PermanentKind, PermanentManager, PermanentProtection, PermanentResource, PermanentSpec,
-    PermanentState, PermanentWork, ProjectScope, Query, QueryKind, ReadResult, ReportPermit, Scope,
-    ServiceSpec, StorageResult, Store, StoreError, Versioned, View, Volume, VolumeAccess,
-    VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure, VolumeOperation,
-    VolumePlacement, VolumeRequirements, VolumeSpec, VolumeState,
+    Actor, Applied, Batch, Collection, Command, Cursor, Mutation, NodeActor, Object, Outcome,
+    PermanentConfig, PermanentExecution, PermanentKind, PermanentManager, PermanentProtection,
+    PermanentResource, PermanentSpec, PermanentState, PermanentWork, ProjectScope, Query,
+    QueryKind, ReadResult, ReportPermit, Scope, ServiceSpec, StorageResult, Store, StoreError,
+    Versioned, View, Volume, VolumeAccess, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
+    VolumeEvent, VolumeExposure, VolumeOperation, VolumePlacement, VolumeRequirements, VolumeSpec,
+    VolumeState, volume_consumer_id, volume_engine_id, volume_object,
 };
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -225,7 +225,7 @@ impl Store for Fixture {
                     ATTACH if state.stopped => {
                         return Ok(Outcome::V1(Applied::Rejected(
                             ErrorCode::PermanentReportStale,
-                        )))
+                        )));
                     }
                     VolumeOperation::Detach if !state.stopped => {
                         return Ok(Outcome::V1(Applied::Rejected(ErrorCode::VolumeNotReady)));
@@ -395,7 +395,7 @@ impl ServiceVolumeDriver for Driver {
         Ok(copy.epoch)
     }
 
-    fn mount_writer(&self, holder: &mut u64, _: &()) -> Result<(), VolumeFault> {
+    fn mount_writer(&self, holder: &mut u64, (): &()) -> Result<(), VolumeFault> {
         assert_eq!(*holder, 2);
         let mut effects = self.0.lock().unwrap();
         if let Some(fault) = effects.mount_error.take() {

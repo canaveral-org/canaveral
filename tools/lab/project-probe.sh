@@ -29,7 +29,9 @@ bad_usage() {
   exit 2
 }
 
-if [[ $# == 1 && $1 == --help ]]; then usage; exit 0; fi
+if [[ $# == 1 && $1 == --help ]]; then
+  usage; exit 0
+fi
 [[ $# -ge 3 && $# -le 5 ]] || bad_usage 'expected GUEST CONTAINERD_NAMESPACE SERVICE_ID [QUERIES [INTERVAL]]'
 guest=$1
 namespace=$2
@@ -39,13 +41,13 @@ interval=${5:-3}
 [[ $namespace =~ ^org-[0-9a-f]{32}$ ]] || bad_usage 'invalid containerd namespace'
 [[ $service =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
   bad_usage 'invalid service ID'
-if [[ ! $queries =~ ^[1-9][0-9]{0,3}$ ]] || (( queries > 3600 )); then
+if [[ ! $queries =~ ^[1-9][0-9]{0,3}$ ]] || ((queries > 3600)); then
   bad_usage 'QUERIES must be 1-3600'
 fi
 [[ $interval =~ ^([0-9]{1,2})(\.([0-9]{1,3}))?$ ]] || bad_usage 'INTERVAL must be 0.1-10 seconds'
 fraction=${BASH_REMATCH[3]}000
-interval_ms=$(( 10#${BASH_REMATCH[1]} * 1000 + 10#${fraction:0:3} ))
-(( interval_ms >= 100 && interval_ms <= 10000 )) || bad_usage 'INTERVAL must be 0.1-10 seconds'
+interval_ms=$((10#${BASH_REMATCH[1]} * 1000 + 10#${fraction:0:3}))
+((interval_ms >= 100 && interval_ms <= 10000)) || bad_usage 'INTERVAL must be 0.1-10 seconds'
 socket=${CANAVERAL_LAB_CONTAINERD_SOCKET:-/var/lib/canaveral-host/run/containerd.sock}
 ctr=${CANAVERAL_LAB_CTR:-/opt/canaveral-container-runtime/bin/ctr}
 [[ $socket == /* && $ctr == /* ]] || bad_usage 'socket and ctr paths must be absolute'

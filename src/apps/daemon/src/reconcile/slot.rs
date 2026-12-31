@@ -119,7 +119,7 @@ pub(super) fn plan_slot(input: &SlotInput) -> SlotAction {
                 match view.volumes.access {
                     VolumeAccess::Blocked(reason) => return SlotAction::Blocked(reason),
                     VolumeAccess::RequiresAttachment => {
-                        return SlotAction::GrantAttachments(execution)
+                        return SlotAction::GrantAttachments(execution);
                     }
                     VolumeAccess::Ready => {}
                 }

@@ -6,7 +6,9 @@
 # lab/build.sh takes them with CANAVERAL_OS_DAEMON, CANAVERAL_OS_CONNECTION,
 # CANAVERAL_OS_SETUP and CANAVERAL_CORE_SRC=FOLDER/core.
 set -eu
-[ $# -eq 2 ] || { sed -n '5p' "$0" >&2; exit 2; }
+[ $# -eq 2 ] || {
+  sed -n '5p' "$0" >&2; exit 2
+}
 core=$(cd "$1" && pwd -P)
 mkdir -p "$2"
 out=$(cd "$2" && pwd -P)
@@ -23,7 +25,8 @@ trap 'rm -rf "$build"' EXIT
       --manifest-path "$src/$crate/Cargo.toml" --target-dir "$build/$crate"
     install -m 0755 "$build/$crate/$target/release/canaveral-$crate" "$out/"
   done
-) & ours=$!
+) &
+ours=$!
 
 # canaverald, with the compiler that Canaveral pins.
 RUSTUP_HOME=$build/rustup CARGO_HOME=$build/cargo

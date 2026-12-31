@@ -94,7 +94,7 @@ enum ControlState: Equatable {
 
     var session: UUID? {
         switch self {
-        case .unconfirmed(let session, _), .attached(let session): session
+        case let .unconfirmed(session, _), let .attached(session): session
         default: nil
         }
     }
@@ -137,6 +137,7 @@ enum ControlState: Equatable {
     var makeGuest: @MainActor (Spec, URL, FileHandle) throws -> any Guest = {
         try VirtualGuest(spec: $0, directory: $1, preparedDisk: $2)
     }
+
     private(set) var fifoTask: Task<Void, Never>?
     private var watchedPID: Int32?
     private var parentToken: UUID?
@@ -153,12 +154,15 @@ enum ControlState: Equatable {
     private let macSlots: MacGuestSlots
     private let makeMacGuest: @MainActor (Spec, URL, Reference) async throws -> any Guest
 
-    init(rendezvous: Rendezvous,
-         directory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
-         now: @escaping @Sendable () -> UInt64 = continuousNanoseconds,
-         exitAfterSelfStop: @escaping @MainActor () -> Void = {},
-         macSlots: MacGuestSlots = .host(),
-         makeMacGuest: @escaping @MainActor (Spec, URL, Reference) async throws -> any Guest = Service.virtualMacGuest) {
+    init(
+        rendezvous: Rendezvous,
+        directory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
+        now: @escaping @Sendable () -> UInt64 = continuousNanoseconds,
+        exitAfterSelfStop: @escaping @MainActor () -> Void = {},
+        macSlots: MacGuestSlots = .host(),
+        makeMacGuest: @escaping @MainActor (Spec, URL, Reference) async throws -> any Guest = Service
+            .virtualMacGuest
+    ) {
         self.rendezvous = rendezvous
         self.directory = directory
         self.now = now
@@ -169,10 +173,10 @@ enum ControlState: Equatable {
 
     static func virtualMacGuest(_ spec: Spec, _ directory: URL, _ run: Reference) async throws -> any Guest {
         #if arch(arm64)
-        let media = try await MacGuestMaterial.prepare(spec, in: directory, run: run)
-        return try VirtualGuest(spec: spec, directory: directory, preparedDisk: media.disk, macMedia: media)
+            let media = try await MacGuestMaterial.prepare(spec, in: directory, run: run)
+            return try VirtualGuest(spec: spec, directory: directory, preparedDisk: media.disk, macMedia: media)
         #else
-        throw ConfigurationError.wrongOS
+            throw ConfigurationError.wrongOS
         #endif
     }
 
@@ -237,7 +241,7 @@ enum ControlState: Equatable {
             let version: UInt16 = 2
             guard body?.versions?.contains(version) == true
             else { return try Reply.frame(id: request.id, .unknown) }
-            if case .unconfirmed(let session, _) = control {
+            if case let .unconfirmed(session, _) = control {
                 control = .attached(session)
                 supervisor?.reattach()
             }
@@ -257,11 +261,13 @@ enum ControlState: Equatable {
         }
         if request.message.kind == .configure {
             guard run.generation == rendezvous.generation else { return try failureReply("stale_run") }
-            guard transport == .standardIO, supervisor == nil, let spec = body?.spec, let supervised = body?.supervised else {
+            guard transport == .standardIO, supervisor == nil, let spec = body?.spec,
+                  let supervised = body?.supervised
+            else {
                 return try failureReply("instance_ownership_or_spec_differs")
             }
             let verifier = body?.supervisor_verifier
-            if verifier != nil && !supervised {
+            if verifier != nil, !supervised {
                 return try failureReply("protected_helper_protocol_unsupported")
             }
             if let error = ownerRefusal(verifier, token: request.owner) {
@@ -269,7 +275,7 @@ enum ControlState: Equatable {
             }
             guard spec.isKnown else { return try Reply.frame(id: request.id, .unknown) }
             let restore = spec.macOSRestore != nil
-            if restore && (verifier == nil || !supervised) {
+            if restore, verifier == nil || !supervised {
                 return try failureReply("supervisor_token_required")
             }
             do {
@@ -294,14 +300,19 @@ enum ControlState: Equatable {
                 guard control == .launch, fence.permitsResume else {
                     return try failureReply("instance_stop_is_in_progress")
                 }
-                self.reference = run
-                self.supervisorVerifier = verifier
-                self.supervisor = Supervisor(guest: guest, supervised: supervised, now: now, beforeExecution: { [weak self] in
-                    if restore {
-                        guard let self else { throw PolicyError.unproven }
-                        try self.macSlots.markStarted(run, in: self.directory)
+                reference = run
+                supervisorVerifier = verifier
+                self.supervisor = Supervisor(
+                    guest: guest,
+                    supervised: supervised,
+                    now: now,
+                    beforeExecution: { [weak self] in
+                        if restore {
+                            guard let self else { throw PolicyError.unproven }
+                            try macSlots.markStarted(run, in: directory)
+                        }
                     }
-                })
+                )
                 startFIFO()
             } catch PolicyError.installOutcomeUnavailable {
                 control = .stopping
@@ -313,7 +324,10 @@ enum ControlState: Equatable {
                 fence.stopPending()
                 let proved = await finishStop()
                 let refusals: [ConfigurationError] = [.guestLimit, .slotJournalUnavailable, .restoreCloneUnavailable]
-                return try failureReply(failure.rawValue, kind: proved ? (refusals.contains(failure) ? "Refused" : "Failed") : "OutcomeUnknown")
+                return try failureReply(
+                    failure.rawValue,
+                    kind: proved ? (refusals.contains(failure) ? "Refused" : "Failed") : "OutcomeUnknown"
+                )
             } catch {
                 control = .stopping
                 fence.stopPending()
@@ -326,11 +340,12 @@ enum ControlState: Equatable {
         }
         guard let supervisor, reference == run else { return try failureReply("stale_run") }
         if request.message.kind != .observe,
-           let error = ownerRefusal(supervisorVerifier, token: request.owner) {
+           let error = ownerRefusal(supervisorVerifier, token: request.owner)
+        {
             return try failureReply(error)
         }
         // A protected run executes only through arm, then resume.
-        if request.message.kind == .start && supervisorVerifier != nil {
+        if request.message.kind == .start, supervisorVerifier != nil {
             return try failureReply("deadline_required")
         }
         let generation = run.generation.uuidString.lowercased()
@@ -377,7 +392,10 @@ enum ControlState: Equatable {
         } catch let failure as ConfigurationError {
             return try failureReply(failure.rawValue)
         } catch let failure as PolicyError {
-            return try failureReply(failure.rawValue, kind: [.unproven, .installOutcomeUnavailable].contains(failure) ? "OutcomeUnknown" : "Refused")
+            return try failureReply(
+                failure.rawValue,
+                kind: [.unproven, .installOutcomeUnavailable].contains(failure) ? "OutcomeUnknown" : "Refused"
+            )
         } catch {
             return try failureReply("hypervisor_did_not_change_state", kind: "OutcomeUnknown")
         }
@@ -428,8 +446,7 @@ enum ControlState: Equatable {
         guard !stopInProgress else { return false }
         stopInProgress = true
         defer { stopInProgress = false }
-        guard !stagingGuest, await supervisor?.forceStop() ?? true else { return false }
-        guard fence.confirmStop() else { return false }
+        guard !stagingGuest, await supervisor?.forceStop() ?? true, fence.confirmStop() else { return false }
         do { try writeStoppedProof() } catch { return false }
         control = .stopped
         return true
@@ -533,7 +550,7 @@ enum ControlState: Equatable {
         if retryFIFOAt.map({ now() >= $0 }) == true, control != .stopping { startFIFO() }
         if supervisor?.needsFence == true || control == .stopping {
             await terminate()
-        } else if case .unconfirmed(_, let until) = control, now() >= until {
+        } else if case let .unconfirmed(_, until) = control, now() >= until {
             await detach()
         } else if !operationInProgress, idleUntil.map({ now() >= $0 }) == true {
             await detach()
@@ -548,14 +565,19 @@ enum ControlState: Equatable {
     /// parent's PID and the launch generation. The service is built only from
     /// a rendezvous for that generation in the private instance directory;
     /// anything else returns nil and the helper exits without proof.
-    @MainActor static func launch(arguments: [String], directory: URL,
-                                  exitAfterSelfStop: @escaping @MainActor () -> Void = {})
-        -> (parent: Int32, service: Service)? {
+    @MainActor static func launch(
+        arguments: [String],
+        directory: URL,
+        exitAfterSelfStop: @escaping @MainActor () -> Void = {}
+    )
+        -> (parent: Int32, service: Service)?
+    {
         guard arguments.count == 3, let parent = Int32(arguments[1]), parent > 1,
               let generation = UUID(uuidString: arguments[2]),
               Rendezvous.privateDirectory(directory.path),
               let rendezvous = try? Rendezvous.read(
-                  path: directory.appendingPathComponent("attach.json").path, launchedFor: generation)
+                  path: directory.appendingPathComponent("attach.json").path, launchedFor: generation
+              )
         else { return nil }
         return (parent, Service(rendezvous: rendezvous, directory: directory, exitAfterSelfStop: exitAfterSelfStop))
     }
@@ -565,41 +587,64 @@ enum ControlState: Equatable {
         if CommandLine.arguments.dropFirst().first == "--restore-staging-policy" {
             let policies = Spec.RestoreBoot.Image.StagingPolicy.allCases
             #if arch(arm64)
-            if CommandLine.arguments.count == 2 {
-                for policy in policies { print(policy.rawValue) }
-                return
-            }
-            if CommandLine.arguments.count == 3, policies.contains(where: { $0.rawValue == CommandLine.arguments[2] }) {
-                return
-            }
+                if CommandLine.arguments.count == 2 {
+                    for policy in policies { print(policy.rawValue) }
+                    return
+                }
+                if CommandLine.arguments.count == 3,
+                   policies.contains(where: { $0.rawValue == CommandLine.arguments[2] })
+                {
+                    return
+                }
             #else
-            _ = policies
+                _ = policies
             #endif
             exit(2)
         }
         if CommandLine.arguments.count == 2 {
             let mode = CommandLine.arguments[1]
-            if ["--macos-init-empty-slots", "--macos-recover-unstarted", "--macos-reconcile-slot", "--macos-verify-reboot", "--macos-attest-stopped"].contains(mode) {
+            if [
+                "--macos-init-empty-slots",
+                "--macos-recover-unstarted",
+                "--macos-reconcile-slot",
+                "--macos-verify-reboot",
+                "--macos-attest-stopped",
+            ].contains(mode) {
                 do {
                     let slots = MacGuestSlots.host()
                     let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
                     switch mode {
                     case "--macos-init-empty-slots":
                         struct Inventory: Decodable { let roots: [String] }
-                        let inventory = try JSONDecoder().decode(Inventory.self, from: FileHandle.standardInput.readDataToEndOfFile())
+                        let inventory = try JSONDecoder().decode(
+                            Inventory.self,
+                            from: FileHandle.standardInput.readDataToEndOfFile()
+                        )
                         try slots.initializeEmpty(roots: inventory.roots)
                     case "--macos-recover-unstarted":
-                        let run = try JSONDecoder().decode(Reference.self, from: FileHandle.standardInput.readDataToEndOfFile())
+                        let run = try JSONDecoder().decode(
+                            Reference.self,
+                            from: FileHandle.standardInput.readDataToEndOfFile()
+                        )
                         try slots.recoverUnstarted(run, in: directory)
                     case "--macos-verify-reboot":
-                        let run = try JSONDecoder().decode(Reference.self, from: FileHandle.standardInput.readDataToEndOfFile())
+                        let run = try JSONDecoder().decode(
+                            Reference.self,
+                            from: FileHandle.standardInput.readDataToEndOfFile()
+                        )
                         try slots.verifyReboot(run, in: directory)
                     case "--macos-reconcile-slot":
-                        let run = try JSONDecoder().decode(Reference.self, from: FileHandle.standardInput.readDataToEndOfFile())
+                        let run = try JSONDecoder().decode(
+                            Reference.self,
+                            from: FileHandle.standardInput.readDataToEndOfFile()
+                        )
                         try slots.reconcile(run)
                     default:
                         struct Attestation: Decodable { let run: Reference; let reason: String }
-                        let input = try JSONDecoder().decode(Attestation.self, from: FileHandle.standardInput.readDataToEndOfFile())
+                        let input = try JSONDecoder().decode(
+                            Attestation.self,
+                            from: FileHandle.standardInput.readDataToEndOfFile()
+                        )
                         try slots.attestStopped(input.run, in: directory, reason: input.reason)
                     }
                     exit(0)
@@ -630,8 +675,11 @@ enum ControlState: Equatable {
             } catch { exit(5) }
         }
         let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        guard let (parent, service) = launch(arguments: CommandLine.arguments, directory: directory,
-                                             exitAfterSelfStop: { exit(0) })
+        guard let (parent, service) = launch(
+            arguments: CommandLine.arguments,
+            directory: directory,
+            exitAfterSelfStop: { exit(0) }
+        )
         else { exit(2) }
         signal(SIGPIPE, SIG_IGN)
         guard service.watchParent(parent), getppid() == parent else { exit(2) }

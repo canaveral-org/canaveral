@@ -1,4 +1,5 @@
 use canaveral_sdk::{
+    CredentialKind, Credentials, Error, ErrorCode, GetServiceLogsOptions, GetServiceOptions, Uuid,
     generate_credential,
     types::{
         CanvasKind, CanvasPlace, DatabaseBinding, DatabaseSpec, OrganisationMemberPut,
@@ -6,11 +7,10 @@ use canaveral_sdk::{
         PermanentWriteManagerDirect, PermanentWriteManagerStack, ProjectCanvas, ProjectMemberPatch,
         ProjectMemberPut, ProjectRole, RouteWrite, ServiceWrite, SetupGrant,
     },
-    CredentialKind, Credentials, Error, ErrorCode, GetServiceLogsOptions, GetServiceOptions, Uuid,
 };
 
-use super::{common, json, TestAppContext};
-use common::daemon::{service_spec, set_up_account, Installation};
+use super::{TestAppContext, common, json};
+use common::daemon::{Installation, service_spec, set_up_account};
 
 fn check<T>(
     action: &str,
@@ -27,7 +27,7 @@ fn check<T>(
 }
 
 #[gpui_kit::test]
-async fn the_daemon_checks_canvas_operations_for_a_member_and_an_admin(_: &mut TestAppContext) {
+fn the_daemon_checks_canvas_operations_for_a_member_and_an_admin(_: &mut TestAppContext) {
     let lab = Installation::new();
     let admin = &lab.client;
     let organisation = lab.organisation();
@@ -253,7 +253,8 @@ async fn the_daemon_checks_canvas_operations_for_a_member_and_an_admin(_: &mut T
     .unwrap()
     .value;
     assert_eq!(promoted.role, ProjectRole::Admin);
-    assert!(lab
-        .read(viewer.get_project_canvas(organisation, project))
-        .is_ok());
+    assert!(
+        lab.read(viewer.get_project_canvas(organisation, project))
+            .is_ok()
+    );
 }

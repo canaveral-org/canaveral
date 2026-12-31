@@ -165,9 +165,9 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Cursor;
     use crate::apply::OwnerView;
     use crate::store::MemoryTransaction;
-    use crate::Cursor;
 
     #[test]
     fn owner_view_reads_staged_writes_over_the_reader() {

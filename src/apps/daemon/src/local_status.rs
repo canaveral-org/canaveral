@@ -3,14 +3,14 @@ use canaveral_domain::{
     Actor, CredentialKind, LossTimingProfile, LossTimingProvenance, Query, QueryKind, Store, View,
 };
 use canaveral_store::{
-    replication::{
-        ControlSnapshot, LossPinSummary, OrdinaryRenewalStatus, PeerIdentity, RenewalRosterPin,
-        LOSS_PIN_SUMMARY_LIMIT,
-    },
     SqliteStore,
+    replication::{
+        ControlSnapshot, LOSS_PIN_SUMMARY_LIMIT, LossPinSummary, OrdinaryRenewalStatus,
+        PeerIdentity, RenewalRosterPin,
+    },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fs::{self, File, TryLockError},
     io::{self, Read},
@@ -535,9 +535,11 @@ impl Monitor {
 pub(crate) fn store_path(state: &Path) -> Result<PathBuf, Failure> {
     for suffix in ["", "-wal", "-shm", "-journal", "-lock"] {
         match fs::symlink_metadata(state.join(format!("{STORE_FILE}{suffix}"))) {
-            Ok(_) => return Err(local(
-                "old flat-layout store in state directory: use a new --state-dir for a fresh installation or reopen this state with the earlier daemon",
-            )),
+            Ok(_) => {
+                return Err(local(
+                    "old flat-layout store in state directory: use a new --state-dir for a fresh installation or reopen this state with the earlier daemon",
+                ));
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return Err(local("could not check for an old flat-layout store")),
         }
@@ -551,7 +553,7 @@ pub(crate) fn store_path(state: &Path) -> Result<PathBuf, Failure> {
         Ok(_) => {
             return Err(local(
                 "store directory must be owned by this user with mode 0700",
-            ))
+            ));
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return Err(local("could not inspect the store directory")),
@@ -608,7 +610,7 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
             Ok(()) => false,
             Err(TryLockError::WouldBlock) => true,
             Err(TryLockError::Error(_)) => {
-                return Err(local("could not inspect the local status lock"))
+                return Err(local("could not inspect the local status lock"));
             }
         },
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
@@ -844,9 +846,11 @@ mod tests {
         );
         assert_ne!(sha256, LAB_PROFILE_SHA256);
         assert_eq!(sha256.len(), 64);
-        assert!(sha256
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(
+            sha256
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        );
         let mut native = profile;
         native.provenance = LossTimingProvenance::MeasuredNative;
         assert_eq!(
@@ -912,10 +916,12 @@ mod tests {
             "ordinary_renewal_disabled"
         );
         let placement = &inspect(&state, &runtime).unwrap()["containerPlacement"];
-        assert!(placement["message"]
-            .as_str()
-            .unwrap()
-            .contains(&Uuid::from_u128(42).to_string()));
+        assert!(
+            placement["message"]
+                .as_str()
+                .unwrap()
+                .contains(&Uuid::from_u128(42).to_string())
+        );
         write(Some(LossTiming::Absent), 0);
         assert_eq!(loss_timing(), Some(json!({"status": "absent"})));
         // A failed read and a stale report both leave the field out.
@@ -923,10 +929,12 @@ mod tests {
         assert_eq!(loss_timing(), None);
         write(Some(applied.clone()), 60);
         assert_eq!(loss_timing(), None);
-        assert!(inspect(&state, &runtime)
-            .unwrap()
-            .get("containerPlacement")
-            .is_none());
+        assert!(
+            inspect(&state, &runtime)
+                .unwrap()
+                .get("containerPlacement")
+                .is_none()
+        );
         write(Some(applied), 0);
         drop(lock);
         assert_eq!(loss_timing(), None);

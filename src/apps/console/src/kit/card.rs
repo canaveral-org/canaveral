@@ -1,6 +1,6 @@
 //! The surface that the blocks of the canvas and the cards of the map share.
 
-use gpui_kit::{div, App, Div, Hsla, Styled as _};
+use gpui_kit::{App, Div, Hsla, Styled as _, div};
 
 use super::{look::hsla, measure, palette};
 

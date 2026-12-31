@@ -26,7 +26,7 @@
 //! [`SurrenderError::PublicationWitnessInvalid`]. It detects damage, not an
 //! adversary who can write the candidate's directory.
 
-use super::{unavailable, PublishReceipt, SurrenderError};
+use super::{PublishReceipt, SurrenderError, unavailable};
 use crate::StoreMarker;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -190,8 +190,8 @@ pub(in crate::recovery) fn write(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+        options.mode(0o600)
+    };
     let mut file = options.open(&temporary).map_err(|_| unavailable())?;
     file.write_all(&bytes).map_err(|_| unavailable())?;
     file.sync_all().map_err(|_| unavailable())?;

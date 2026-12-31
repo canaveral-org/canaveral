@@ -22,8 +22,8 @@ use records::{
 // Pruning Identity's expired records, for the receipt sweep and the
 // coordinator.
 pub(super) use grant::{
-    authorize, in_project, organisation_active, project_admin_names, project_member_role,
-    project_membership, require_project, Grant,
+    Grant, authorize, in_project, organisation_active, project_admin_names, project_member_role,
+    project_membership, require_project,
 };
 pub(super) use prune::{bootstrap_setup_active, prune_session, prune_setup, prune_target};
 pub(super) mod client_devices;
@@ -197,9 +197,7 @@ pub(super) fn identify_under(
                     let active = organisation(reader, key.project.organisation_id)?
                         .is_some_and(|org| org.state == OrganisationState::Active)
                         && object_resource(reader, project_object(key.project))?.is_some();
-                    if !active {
-                        Identity::Revoked
-                    } else {
+                    if active {
                         Identity::Key {
                             object,
                             read: key.actions.contains(&KeyAction::ProjectRead),
@@ -209,6 +207,8 @@ pub(super) fn identify_under(
                             secret_write: key.actions.contains(&KeyAction::SecretWrite),
                             client_connect: key.actions.contains(&KeyAction::ClientConnect),
                         }
+                    } else {
+                        Identity::Revoked
                     }
                 }
                 None => Identity::Revoked,

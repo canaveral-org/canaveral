@@ -12,7 +12,10 @@
 set -eu
 . "$(dirname "$0")/lib.sh"
 kind=${1:-cable}
-case $kind in cable|wifi) ;; *) echo "usage: connection-scenario.sh cable | wifi" >&2; exit 2 ;; esac
+case $kind in cable | wifi) ;; *)
+  echo "usage: connection-scenario.sh cable | wifi" >&2; exit 2
+  ;;
+esac
 node=connection-1
 . "$(dirname "$0")/steps.sh"
 # shellcheck disable=SC2034 # for machine.sh and cluster.sh
@@ -22,14 +25,15 @@ dir=$(node_dir "$node")
 . "$(dirname "$0")/machine.sh"
 keyboard=$(dirname "$0")/keyboard.mjs
 # The settings of the Wi-Fi network. Both are a trial for the quoting.
-network='Lab "5 GHz"'; password='it'"'"'s "quoted" #1'
+network='Lab "5 GHz"'
+password='it'"'"'s "quoted" #1'
 
 os() { env -i "PATH=$PATH" "HOME=$dir/home" "$CANAVERAL_OS_CLI" --output json os "$@"; }
 type_keys() { node "$keyboard" "$dir/qmp.sock" "$@" || die "the keyboard does not work"; }
 # What is on the first screen, as lines.
 read_screen() {
-  run "stty size < /dev/tty1; tr '\\0' ' ' < /dev/vcs1; echo" 20 > "$dir/vcs" || return 1
-  tail -n +2 "$dir/vcs" | fold -w "$(head -n 1 "$dir/vcs" | cut -d ' ' -f 2)" | sed 's/ *$//' > "$dir/screen.txt"
+  run "stty size < /dev/tty1; tr '\\0' ' ' < /dev/vcs1; echo" 20 >"$dir/vcs" || return 1
+  tail -n +2 "$dir/vcs" | fold -w "$(head -n 1 "$dir/vcs" | cut -d ' ' -f 2)" | sed 's/ *$//' >"$dir/screen.txt"
 }
 shows() { # shows "description" "text" [TRIES]
   for _ in $(seq "${3:-12}"); do
@@ -63,7 +67,7 @@ if [ "$kind" = wifi ]; then
       case ${library##*/} in libc.so.*) ;; *) cp -L "$library" "$tools/lib/" ;; esac
     done
   done
-  cat > "$tools/hostapd.conf" <<CONF
+  cat >"$tools/hostapd.conf" <<CONF
 interface=wlan1
 bridge=br0
 driver=nl80211
@@ -76,7 +80,7 @@ rsn_pairwise=CCMP
 ieee80211w=1
 wpa_passphrase=$password
 CONF
-  cat > "$tools/dhcp.conf" <<CONF
+  cat >"$tools/dhcp.conf" <<CONF
 interface br0
 start 192.0.2.30
 end 192.0.2.40
@@ -86,7 +90,7 @@ lease_file /run/air.leases
 pidfile /run/air.pid
 CONF
   # The wired port goes to the access point. The machine keeps one Wi-Fi adapter.
-  cat > "$tools/air.sh" <<'AIR'
+  cat >"$tools/air.sh" <<'AIR'
 set -eu
 cd /run/tools
 export LD_LIBRARY_PATH=$PWD/lib PATH=$PWD/bin:$PATH
@@ -136,7 +140,8 @@ start
 node_wait "$node" "canaveral-setup: waiting for the operator" 0 "$boot_limit" || die "the medium did not start"
 boot_console 1
 make_air
-if [ "$kind" = wifi ]; then shows "the screen says what is wrong" "This machine is not connected to Wi-Fi."
+if [ "$kind" = wifi ]; then
+  shows "the screen says what is wrong" "This machine is not connected to Wi-Fi."
 else shows "the screen says what is wrong" "The cable is connected, but the network gives this machine no address." 40; fi
 if [ -n "$joins" ]; then found=$(os machines | jq '.items | length'); else found=$("$client" find "$dir/keys" 192.0.2.255 | wc -l); fi
 [ "$found" = 0 ] || die "the machine has a network already"
@@ -205,19 +210,22 @@ run "systemd-run --quiet --wait --property=PrivateDevices=yes --property=BindRea
 step "4. install it over that connection${joins:+, and let it join}"
 if [ -n "$joins" ]; then
   for _ in $(seq 20); do
-    os machines > "$dir/machines.json" && [ "$(jq '.items | length' "$dir/machines.json")" = 1 ] && break
+    os machines >"$dir/machines.json" && [ "$(jq '.items | length' "$dir/machines.json")" = 1 ] && break
     sleep 1
   done
   [ "$(jq '.items | length' "$dir/machines.json")" = 1 ] || die "the operator does not find the machine"
   jq -c '.items[] | {address, networks: .machine.networks, driverPacks: .machine.driverPacks}' "$dir/machines.json"
   approval=$(jq -r '.items[0].disks[] | select(.id | contains("TARGET")) | .approval' "$dir/machines.json")
   cluster_start || die "the test cluster does not start"
-  cluster_cli join-token create --name node-1 > "$dir/code.json" || die "no join code"
+  cluster_cli join-token create --name node-1 >"$dir/code.json" || die "no join code"
   off=$(log_size "$node")
   jq -r .joinString "$dir/code.json" | os install "$approval" --name node-1 --join-code-file - || die "the installation failed"
 else
   rm -f "$dir/seen.json"
-  for _ in $(seq 20); do look && break; sleep 1; done
+  for _ in $(seq 20); do
+    look && break
+    sleep 1
+  done
   [ -s "$dir/seen.json" ] || die "the operator does not find the machine"
   plan TARGET
   off=$(log_size "$node")
@@ -230,7 +238,10 @@ node_wait "$node" "bash-[0-9.]*# " "$again" "$boot_limit" || die "the machine ha
 boot_console 1
 make_air
 if [ -n "$joins" ]; then
-  for _ in $(seq 120); do [ "$(cluster_node node-1)" != active ] || break; sleep 1; done
+  for _ in $(seq 120); do
+    [ "$(cluster_node node-1)" != active ] || break
+    sleep 1
+  done
   run "networkctl --no-pager; journalctl -b -o cat --no-pager -u canaveral-join.service -u 'canaveral-wifi@*' -u canaveral-connection-restore.service | tail -n 40" || true
   expect "the machine joined the cluster" "$(cluster_node node-1)" '^active$'
 else

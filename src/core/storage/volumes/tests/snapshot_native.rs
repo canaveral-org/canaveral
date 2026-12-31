@@ -4,14 +4,13 @@
 #![cfg(target_os = "linux")]
 
 use canaveral_volume::{
-    linux,
-    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots, Writes},
     Attachment, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes, Outcome,
-    Request, VolumeId,
+    Request, VolumeId, linux,
+    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots, Writes},
 };
 use rustix::{
     fs,
-    mount::{mount, unmount, MountFlags, UnmountFlags},
+    mount::{MountFlags, UnmountFlags, mount, unmount},
 };
 use std::{
     collections::BTreeSet,
@@ -26,8 +25,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -310,7 +309,7 @@ fn snapshot_under_load(filesystem: &str, clones: bool) {
     let second = records(&restored.path.join("second"));
     assert!(first == second || first == second + 1, "{first} {second}");
     assert!((before..=after).contains(&second), "{second}");
-    assert!(std::fs::read(restored.path.join("large")).unwrap() == fill);
+    assert_eq!(std::fs::read(restored.path.join("large")).unwrap(), fill);
 }
 
 #[test]
@@ -328,7 +327,7 @@ fn a_busy_volume_is_cloned_where_the_filesystem_can() {
 
 /// Write in every way that a service can, for two seconds.
 fn write_in_every_way(path: &Path) {
-    use rustix::mm::{mmap, msync, munmap, MapFlags, MsyncFlags, ProtFlags};
+    use rustix::mm::{MapFlags, MsyncFlags, ProtFlags, mmap, msync, munmap};
     const MAPPED: usize = 1 << 20;
     let open = |name: &str, flags| {
         let flags = flags | fs::OFlags::CREATE | fs::OFlags::RDWR;
@@ -426,7 +425,10 @@ fn the_kernel_names_every_write_to_the_disk_of_a_volume() {
     let many = volume.path.join("many");
     std::fs::write(&many, vec![7; 16 << 20]).unwrap();
     let disk = File::from(volume.writer.disk().unwrap().try_clone_to_owned().unwrap());
-    // As a process that ended while it followed the disk.
+    #[expect(
+        clippy::mem_forget,
+        reason = "stands in for a process that ended while following"
+    )]
     std::mem::forget(volume.follow().unwrap());
     let mut writes = volume.follow().unwrap();
     volume.freeze().unwrap();

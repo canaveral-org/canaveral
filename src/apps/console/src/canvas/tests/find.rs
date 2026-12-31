@@ -1,9 +1,8 @@
 //! Finding a block, and the map of what is out of sight.
 
 use gpui_kit::{
-    point, px, size,
+    App, Modifiers, Role, TestAppContext, Window, point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
-    App, Modifiers, Role, TestAppContext, Window,
 };
 
 use super::{
@@ -12,7 +11,7 @@ use super::{
         scene::Item,
         view::CanvasEvent,
     },
-    view::{click, drag, keys, right_click, stage, Stage},
+    view::{Stage, click, drag, keys, right_click, stage},
     *,
 };
 use crate::kit;

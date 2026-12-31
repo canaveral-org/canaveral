@@ -75,7 +75,7 @@ enum Decision {
 pub(crate) struct Publication(Mutex<Decision>, watch::Sender<bool>);
 
 impl Publication {
-    pub fn cancel(&self) {
+    pub(crate) fn cancel(&self) {
         let mut decision = self.0.lock().unwrap();
         if *decision == Decision::Pending {
             *decision = Decision::Cancelled;
@@ -83,7 +83,7 @@ impl Publication {
         }
     }
 
-    pub fn claim(&self) -> bool {
+    pub(crate) fn claim(&self) -> bool {
         let mut decision = self.0.lock().unwrap();
         if *decision != Decision::Pending {
             return false;
@@ -92,11 +92,11 @@ impl Publication {
         true
     }
 
-    pub fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         *self.1.borrow()
     }
 
-    pub async fn cancelled(&self) {
+    pub(crate) async fn cancelled(&self) {
         let _ = self.1.subscribe().wait_for(|cancelled| *cancelled).await;
     }
 }

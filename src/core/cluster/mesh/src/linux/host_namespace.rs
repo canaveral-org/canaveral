@@ -1,5 +1,5 @@
 //! The network namespace a host keeps for its mesh and project containers.
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "talks to the system through its C interface")]
 
 use super::host_link::{any_namespace, inside, open_namespace};
 use super::{context, gate::KernelGate, netlink, wire};

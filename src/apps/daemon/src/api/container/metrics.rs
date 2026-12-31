@@ -6,7 +6,7 @@
 use super::output::{placement_routes, read};
 use crate::{
     api::*,
-    metrics::{describe_copy, options, Hub},
+    metrics::{Hub, describe_copy, options},
 };
 use std::collections::BTreeMap;
 

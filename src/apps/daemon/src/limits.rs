@@ -104,10 +104,12 @@ mod tests {
         ] {
             assert!(!invalid.valid(), "{invalid:?}");
         }
-        assert!(Limits {
-            request_timeout: defaults.body_timeout,
-            ..defaults
-        }
-        .valid());
+        assert!(
+            Limits {
+                request_timeout: defaults.body_timeout,
+                ..defaults
+            }
+            .valid()
+        );
     }
 }

@@ -116,12 +116,15 @@ impl Changes {
         Self(Path::new(RUN).join("network.json"))
     }
 
-    pub fn last(&self) -> Option<Change> {
+    pub(crate) fn last(&self) -> Option<Change> {
         serde_json::from_slice(&fs::read(&self.0).ok()?).ok()
     }
 
-    pub fn write(&self, change: &Change) -> io::Result<()> {
-        eprintln!("canaveral-connection: network change {} is {:?}", change.id, change.state);
+    pub(crate) fn write(&self, change: &Change) -> io::Result<()> {
+        eprintln!(
+            "canaveral-connection: network change {} is {:?}",
+            change.id, change.state
+        );
         settings::replace(&self.0, &serde_json::to_string(change)?, 0o600)
     }
 
@@ -132,38 +135,64 @@ impl Changes {
 
     /// Ends a change with `put`, which uses the saved settings again. When that
     /// fails, the next call does it again.
-    pub fn go_back(&self, id: &str, why: &str, put: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    pub(crate) fn go_back(
+        &self,
+        id: &str,
+        why: &str,
+        put: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         let change = self.last();
         // Somebody chose other settings since then.
-        if change.as_ref().is_some_and(|change| change.id != id || !change.in_use) {
+        if change
+            .as_ref()
+            .is_some_and(|change| change.id != id || !change.in_use)
+        {
             return Ok(());
         }
-        let undone = change.map(|change| Change { state: State::Undone, message: Some(why.into()), ..change });
+        let undone = change.map(|change| Change {
+            state: State::Undone,
+            message: Some(why.into()),
+            ..change
+        });
         // First, because nobody may keep settings that the machine gives up.
         let told = undone.as_ref().map_or(Ok(()), |undone| self.write(undone));
         put()?;
         told?;
-        undone.map_or(Ok(()), |undone| self.write(&Change { in_use: false, ..undone }))
+        undone.map_or(Ok(()), |undone| {
+            self.write(&Change {
+                in_use: false,
+                ..undone
+            })
+        })
     }
 
     /// Whether a change with this name began before, and is not undone.
-    pub fn known(&self, id: &str) -> Option<bool> {
-        self.last().filter(|last| last.id == id).map(|last| last.state != State::Undone)
+    pub(crate) fn known(&self, id: &str) -> Option<bool> {
+        self.last()
+            .filter(|last| last.id == id)
+            .map(|last| last.state != State::Undone)
     }
 
     /// Starts a change, or says why not. With the lock, nobody else tries one
     /// that has not got as far as waiting.
-    pub fn begin(&self, id: &str, run: &str) -> io::Result<Option<()>> {
+    pub(crate) fn begin(&self, id: &str, run: &str) -> io::Result<Option<()>> {
         if self.last().is_some_and(|last| last.state == State::Waiting) {
             return Ok(None);
         }
-        self.write(&Change { id: id.into(), state: State::Trying, message: None, run: run.into(), in_use: true })?;
+        self.write(&Change {
+            id: id.into(),
+            state: State::Trying,
+            message: None,
+            run: run.into(),
+            in_use: true,
+        })?;
         Ok(Some(()))
     }
 
     /// The change, if it still waits for somebody to keep it.
     fn waiting(&self, id: &str) -> Option<Change> {
-        self.last().filter(|last| last.id == id && last.state == State::Waiting)
+        self.last()
+            .filter(|last| last.id == id && last.state == State::Waiting)
     }
 }
 
@@ -171,7 +200,10 @@ impl From<&Settings> for Wanted {
     fn from(used: &Settings) -> Self {
         Self {
             port: used.adapter.clone(),
-            address: used.fixed.as_ref().map(|fixed| format!("{}/{}", fixed.address, fixed.prefix)),
+            address: used
+                .fixed
+                .as_ref()
+                .map(|fixed| format!("{}/{}", fixed.address, fixed.prefix)),
             router: used.fixed.as_ref().and_then(|fixed| fixed.router),
             name_servers: used.dns.clone(),
         }
@@ -180,20 +212,28 @@ impl From<&Settings> for Wanted {
 
 impl Wanted {
     /// The whole settings, with the Wi-Fi network that this adapter has now.
-    pub fn settings(&self, now: Option<&Settings>) -> Result<Settings, String> {
+    pub(crate) fn settings(&self, now: Option<&Settings>) -> Result<Settings, String> {
         let fixed = match self.address.as_deref() {
-            None if self.router.is_some() => return Err("A router needs an address of this machine.".into()),
+            None if self.router.is_some() => {
+                return Err("A router needs an address of this machine.".into());
+            }
             None => None,
             Some(text) => {
                 let parts = text.split_once('/').and_then(|(address, prefix)| {
-                    Some(Fixed { address: address.parse().ok()?, prefix: prefix.parse().ok()?, router: self.router })
+                    Some(Fixed {
+                        address: address.parse().ok()?,
+                        prefix: prefix.parse().ok()?,
+                        router: self.router,
+                    })
                 });
                 Some(parts.ok_or("This is not an address with the length of its prefix.")?)
             }
         };
         let settings = Settings {
             adapter: self.port.clone(),
-            wifi: now.filter(|now| now.adapter == self.port).and_then(|now| now.wifi.clone()),
+            wifi: now
+                .filter(|now| now.adapter == self.port)
+                .and_then(|now| now.wifi.clone()),
             fixed,
             dns: self.name_servers.clone(),
         };
@@ -205,7 +245,8 @@ impl Wanted {
 pub fn serve(from: impl Read, mut to: impl Write) -> io::Result<()> {
     let mut line = Vec::new();
     io::BufReader::new(from.take(LONGEST_REQUEST)).read_until(b'\n', &mut line)?;
-    let request = serde_json::from_slice(&line).map_err(|_| io::Error::other("this is not a request"))?;
+    let request =
+        serde_json::from_slice(&line).map_err(|_| io::Error::other("this is not a request"))?;
     let mut say = |said: Said| {
         let mut line = serde_json::to_vec(&said)?;
         line.push(b'\n');
@@ -218,12 +259,20 @@ pub fn serve(from: impl Read, mut to: impl Write) -> io::Result<()> {
             let change = changes.last();
             say(Said::Network(Network {
                 settings: status::current().as_ref().map(Wanted::from),
-                change: change.map(|Change { id, state, message, .. }| Shown { id, state, message }),
+                change: change.map(
+                    |Change {
+                         id, state, message, ..
+                     }| Shown { id, state, message },
+                ),
             }))
         }
         Asked::Keep { id } => say(keep(&changes, &id)?),
         Asked::Try { id, settings } => {
-            if id.len() != 36 || !id.bytes().all(|letter| letter == b'-' || letter.is_ascii_hexdigit()) {
+            if id.len() != 36
+                || !id
+                    .bytes()
+                    .all(|letter| letter == b'-' || letter.is_ascii_hexdigit())
+            {
                 return Err(io::Error::other("this change has no usable name"));
             }
             // A repeat of the request, also while its first one still tries.
@@ -233,37 +282,49 @@ pub fn serve(from: impl Read, mut to: impl Write) -> io::Result<()> {
                 None => {}
             }
             // The screen, or another change, may be trying settings now.
-            let Some(alone) = answer::alone_now()? else { return say(Said::Busy) };
+            let Some(alone) = answer::alone_now()? else {
+                return say(Said::Busy);
+            };
             let run = std::env::var("INVOCATION_ID").unwrap_or_default();
-            match changes.begin(&id, &run)? {
-                None => say(Said::Busy),
-                Some(()) => {
-                    // Without a caller the change goes on. Nobody keeps it then.
-                    let _ = say(Said::Accepted);
-                    sleep(BEFORE);
-                    if let Err(why) = attempt(settings.as_ref()) {
-                        return go_back(&changes, &id, &why, alone);
-                    }
-                    let trying = changes.last().ok_or(io::ErrorKind::NotFound)?;
-                    changes.write(&Change { state: State::Waiting, ..trying })?;
-                    drop(alone);
-                    wait(&changes, &id)
+            if changes.begin(&id, &run)?.is_none() {
+                say(Said::Busy)
+            } else {
+                // Without a caller the change goes on. Nobody keeps it then.
+                let _ = say(Said::Accepted);
+                sleep(BEFORE);
+                if let Err(why) = attempt(settings.as_ref()) {
+                    return go_back(&changes, &id, &why, alone);
                 }
+                let trying = changes.last().ok_or(io::ErrorKind::NotFound)?;
+                changes.write(&Change {
+                    state: State::Waiting,
+                    ..trying
+                })?;
+                drop(alone);
+                wait(&changes, &id)
             }
         }
     }
 }
 
 fn keep(changes: &Changes, id: &str) -> io::Result<Said> {
-    let Some(_alone) = answer::alone_now()? else { return Ok(Said::Busy) };
-    let Some(change) = changes.last().filter(|last| last.id == id) else { return Ok(Said::Changed) };
+    let Some(_alone) = answer::alone_now()? else {
+        return Ok(Said::Busy);
+    };
+    let Some(change) = changes.last().filter(|last| last.id == id) else {
+        return Ok(Said::Changed);
+    };
     Ok(match change.state {
         State::Trying => Said::Busy,
         State::Undone => Said::Changed,
         State::Kept => Said::Accepted,
         State::Waiting => {
             answer::save(status::current().as_ref())?;
-            changes.write(&Change { state: State::Kept, in_use: false, ..change })?;
+            changes.write(&Change {
+                state: State::Kept,
+                in_use: false,
+                ..change
+            })?;
             Said::Accepted
         }
     })
@@ -272,7 +333,9 @@ fn keep(changes: &Changes, id: &str) -> io::Result<Said> {
 /// Uses the settings, and says why they do not work.
 fn attempt(wanted: Option<&Wanted>) -> Result<(), String> {
     let now = status::current();
-    let settings = wanted.map(|wanted| wanted.settings(now.as_ref())).transpose()?;
+    let settings = wanted
+        .map(|wanted| wanted.settings(now.as_ref()))
+        .transpose()?;
     let tried = match &settings {
         Some(settings) => answer::try_out(settings, SETTLE),
         None => answer::try_automatic(SETTLE),
@@ -330,7 +393,10 @@ pub fn clean_up() -> io::Result<()> {
     match changes.left_by(&run) {
         Some(change) => {
             // It can have stopped while it went back for another reason.
-            let why = change.message.as_deref().unwrap_or("The attempt stopped before its end.");
+            let why = change
+                .message
+                .as_deref()
+                .unwrap_or("The attempt stopped before its end.");
             go_back(&changes, &change.id, why, alone)
         }
         None => Ok(()),
@@ -341,7 +407,13 @@ pub fn clean_up() -> io::Result<()> {
 /// Whoever calls this holds the lock.
 pub(crate) fn replaced() -> io::Result<()> {
     let changes = Changes::here();
-    let Some(change) = changes.last().filter(|last| last.in_use) else { return Ok(()) };
+    let Some(change) = changes.last().filter(|last| last.in_use) else {
+        return Ok(());
+    };
     // Those settings are in use now, so there is nothing to put back.
-    changes.go_back(&change.id, "Somebody chose other settings at the machine itself.", || Ok(()))
+    changes.go_back(
+        &change.id,
+        "Somebody chose other settings at the machine itself.",
+        || Ok(()),
+    )
 }

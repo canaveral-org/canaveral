@@ -1,9 +1,9 @@
 use crate::{
-    disk::{self, boundary, stage_name, take_lock, Binding, Disk, Mark, JOURNAL},
-    journal::{Deletion, Download, Entry, Journal, Request},
-    origin::Publication,
     Cancellation, Classification, Digest, Error, Exposure, Floors, ImageId, Limits, Observation,
     OperationId, Origin, ProjectUsage, Recovery, Revision,
+    disk::{self, Binding, Disk, JOURNAL, Mark, boundary, stage_name, take_lock},
+    journal::{Deletion, Download, Entry, Journal, Request},
+    origin::Publication,
 };
 use rustix::fs::{self, FallocateFlags, FlockOperation};
 use rustix::io::Errno;
@@ -189,12 +189,11 @@ impl Cache {
             return Err(Error::Invalid);
         }
         let (disk, mark) = Disk::acquire(path, false)?;
-        let (mark, journal) = match mark {
-            Some(mark) => (mark, Journal::decode(&disk.checkpoint(mark, true)?)?),
-            None => {
-                let journal = Journal::default();
-                (Self::initialize(&disk, &journal)?, journal)
-            }
+        let (mark, journal) = if let Some(mark) = mark {
+            (mark, Journal::decode(&disk.checkpoint(mark, true)?)?)
+        } else {
+            let journal = Journal::default();
+            (Self::initialize(&disk, &journal)?, journal)
         };
         disk.finish_initialization()?;
         let cache = Self::new(disk, limits, mark, journal);

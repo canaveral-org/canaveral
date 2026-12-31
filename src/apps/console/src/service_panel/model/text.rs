@@ -375,9 +375,7 @@ pub fn image(image: &canaveral_sdk::types::ServiceImage) -> String {
 
 pub fn stopped_at(copy: u64, machine: Option<&str>) -> String {
     let copy = words::error_of(&[copy]);
-    let machine = machine
-        .map(|name| format!(" on {name}"))
-        .unwrap_or_default();
+    let machine = machine.map_or_default(|name| format!(" on {name}"));
     format!("{copy} stopped{machine}.")
 }
 

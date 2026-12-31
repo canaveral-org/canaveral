@@ -1,17 +1,17 @@
 use super::{addresses, budget, claim, delegated, limits, route_project, routes, save_claim};
-use crate::apply::network::{hostname, ports, tunnel, EndpointGrants};
+use crate::apply::network::{EndpointGrants, hostname, ports, tunnel};
 use crate::apply::{
-    committed_project_network, maintenance, permanent, Applied, Decision, Identity, Plan, Reader,
-    Record, RecordKey,
+    Applied, Decision, Identity, Plan, Reader, Record, RecordKey, committed_project_network,
+    maintenance, permanent,
 };
 use crate::network::ProjectNetwork;
 use crate::{
-    issuer_deadline, ErrorCode, IngressBackend, IngressClaim, IngressObservation,
-    IngressObservations, IngressPreparation, IngressProjection, IngressPublication, IngressReason,
-    IngressRetirement, IngressRuntimeState, NodeActor, Object, PermanentConfig, PermanentState,
+    ErrorCode, INGRESS_GRANT_SECONDS, INGRESS_OBSERVATION_SECONDS, INGRESS_PROJECTION_VERSION,
+    IngressBackend, IngressClaim, IngressObservation, IngressObservations, IngressPreparation,
+    IngressProjection, IngressPublication, IngressReason, IngressRetirement, IngressRuntimeState,
+    MAX_INGRESS_LISTENERS_PER_NODE, NodeActor, Object, PermanentConfig, PermanentState,
     ProjectScope, RouteAudience, RouteBackend, RouteListener, StorageResult, StoreError, Timestamp,
-    Version, INGRESS_GRANT_SECONDS, INGRESS_OBSERVATION_SECONDS, INGRESS_PROJECTION_VERSION,
-    MAX_INGRESS_LISTENERS_PER_NODE,
+    Version, issuer_deadline,
 };
 use std::collections::BTreeMap;
 
@@ -554,16 +554,16 @@ pub(super) fn observed_reason(
             // Only a hostname reports these.
             IngressRuntimeState::CertificatePending | IngressRuntimeState::ListenerPending => {}
             IngressRuntimeState::ListenerAddressInUse => {
-                return Ok(Some(IngressReason::ListenerAddressInUse))
+                return Ok(Some(IngressReason::ListenerAddressInUse));
             }
             IngressRuntimeState::DescriptorLimitInsufficient => {
-                return Ok(Some(IngressReason::DescriptorLimitInsufficient))
+                return Ok(Some(IngressReason::DescriptorLimitInsufficient));
             }
             IngressRuntimeState::ProjectConnectionShareExhausted => {
-                return Ok(Some(IngressReason::ProjectConnectionShareExhausted))
+                return Ok(Some(IngressReason::ProjectConnectionShareExhausted));
             }
             IngressRuntimeState::NodeConnectionLimitExhausted => {
-                return Ok(Some(IngressReason::NodeConnectionLimitExhausted))
+                return Ok(Some(IngressReason::NodeConnectionLimitExhausted));
             }
         }
     }
@@ -695,16 +695,18 @@ mod tests {
         }
         let last = (20 * interval).div_ceil(1_000);
         tick(&mut tx, last + INGRESS_OBSERVATION_SECONDS);
-        assert!(observed_reason(&tx, &claims[0])
-            .unwrap_or_else(|_| panic!("expected readable status"))
-            .is_none());
+        assert!(
+            observed_reason(&tx, &claims[0])
+                .unwrap_or_else(|_| panic!("expected readable status"))
+                .is_none()
+        );
     }
 
     mod endpoint_grants {
         use super::*;
         use crate::apply::network::ports::FakeEndpoints;
-        use crate::network::testing::{candidate, NetworkBuilder};
         use crate::network::EndpointCandidate;
+        use crate::network::testing::{NetworkBuilder, candidate};
 
         const FIRST: NodeActor = NodeActor {
             node_id: Uuid::from_u128(0x10),

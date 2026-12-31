@@ -1,6 +1,6 @@
 //! Keep the native Unix socket paths short and cleanup exact to the permit.
-use super::{fs, io, private_file, Fingerprint, Path, PathBuf, Slot};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use super::{Fingerprint, Path, PathBuf, Slot, fs, io, private_file};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
 fn owned_path(root: &Path, slot: Slot) -> PathBuf {
     let encoded = serialize(slot);

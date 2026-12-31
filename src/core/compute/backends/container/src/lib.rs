@@ -48,19 +48,19 @@ pub use attached_volumes::{GUEST_UID, RAMFS_MAGIC};
 pub use native::OutputReader;
 #[cfg(target_os = "linux")]
 pub use native::{
-    may_give, CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget,
-    StopWatchdog, VerifiedTool, LAUNCHER,
+    CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget, LAUNCHER,
+    StopWatchdog, VerifiedTool, may_give,
 };
 pub use output::{
-    read_runs, MemberOutput, RunLog, StreamTail, CONTAINER_LOG_BYTES, STREAM_TAIL_BYTES,
+    CONTAINER_LOG_BYTES, MemberOutput, RunLog, STREAM_TAIL_BYTES, StreamTail, read_runs,
 };
 #[cfg(any(target_os = "linux", test))]
-pub use pinned::{fetch_pinned, install_pinned_runtime, use_set, PinnedRuntime};
+pub use pinned::{PinnedRuntime, fetch_pinned, install_pinned_runtime, use_set};
 #[cfg(any(target_os = "linux", test))]
 pub use runtime::{ImagePreparer, Runtime, UnusedImages};
 pub use spec::*;
 pub use stop_proof::{StopChallenge, SupervisorStopProof};
-pub use usage::{interface_totals, NetworkTotals};
+pub use usage::{NetworkTotals, interface_totals};
 #[cfg(target_os = "linux")]
 pub use usage::{ReplicaUsage, UsageReader};
 

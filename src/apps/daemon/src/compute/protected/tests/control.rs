@@ -1,13 +1,13 @@
 use super::{HOST, INSTALLATION, LEASE_EPOCH};
 use crate::{
-    control_proof::{attest, Checkpoint, CheckpointEvidence, Position, Proof, Refusal},
+    control_proof::{Checkpoint, CheckpointEvidence, Position, Proof, Refusal, attest},
     control_renewal::{HostRenewalTrust, RosterHandoff},
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use canaveral_domain::PublicControlCa;
 use canaveral_supervisor::renewal::{Heartbeat, LogId, Message, RenewalGrant, VerifiedEnvelope};
 use rcgen::{
-    BasicConstraints, CertificateParams, IsCa, KeyPair, SigningKey, PKCS_ECDSA_P256_SHA256,
+    BasicConstraints, CertificateParams, IsCa, KeyPair, PKCS_ECDSA_P256_SHA256, SigningKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;

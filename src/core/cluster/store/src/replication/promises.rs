@@ -1,18 +1,18 @@
 //! Replica-local holds. A snapshot carries the sender's committed state;
 //! the receiver's promise journal remains in its own SQLite database.
 use super::{
-    control, Configuration, ConsensusGate, GateState, LossSubject, PeerIdentity, RenewalInstant,
-    Revision,
+    Configuration, ConsensusGate, GateState, LossSubject, PeerIdentity, RenewalInstant, Revision,
+    control,
 };
 use crate::{
-    database::{raft_state, save_raft_state, sql_error},
-    raft::{Membership, Vote, MEMBERSHIP, VOTE},
-    records::Rows,
     Database, SqliteStore,
+    database::{raft_state, save_raft_state, sql_error},
+    raft::{MEMBERSHIP, Membership, VOTE, Vote},
+    records::Rows,
 };
 use canaveral_domain::{
-    persistence::{protected_host_failover, RenewalRosterEvidence},
-    ProtectedExecution, StorageResult, StoreError, LEASE_DURATION_NS,
+    LEASE_DURATION_NS, ProtectedExecution, StorageResult, StoreError,
+    persistence::{RenewalRosterEvidence, protected_host_failover},
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -662,7 +662,7 @@ impl super::Replication {
         revision: Revision,
     ) -> StorageResult<bool> {
         use super::wire::{Request, Response};
-        use futures_util::{stream::FuturesUnordered, StreamExt};
+        use futures_util::{StreamExt, stream::FuturesUnordered};
         let roster = self
             .database
             .read_connection(move |connection| raft_state::<Membership>(connection, MEMBERSHIP))

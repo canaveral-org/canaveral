@@ -14,8 +14,8 @@ use std::{
     io,
     os::fd::AsFd,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
     },
 };
 

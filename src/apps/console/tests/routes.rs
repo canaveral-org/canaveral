@@ -14,15 +14,15 @@ use canaveral_console::{
     screens::{change_dialog::ChangeDialog, change_dialog::Stage, route::RouteScreen},
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, DATABASE, LAB,
-    LEASED, NODE_ONE, PROJECT, SERVICE, WEB,
+    DATABASE, Fixture, LAB, LEASED, NODE_ONE, PROJECT, SERVICE, WEB, click, dialog_open, open,
+    operations, retype, settle, spoken, visit,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Ada Example, signed in, on the Routes screen, which shows the routes of
 /// Example Website.

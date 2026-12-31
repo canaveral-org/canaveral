@@ -6,7 +6,7 @@
 //! and programs behind the same address that are signed in. This only decides
 //! what is worth a read: every request still settles its caller as before.
 
-use crate::{api::State, auth::Prefix, ApiError, ApiResult};
+use crate::{ApiError, ApiResult, api::State, auth::Prefix};
 use canaveral_domain::{Actor, ErrorCode, QueryKind, Store, Verifier};
 use std::{
     collections::BTreeMap,
@@ -223,7 +223,7 @@ mod tests {
     }
 
     fn burst(entries: &mut Entries, source: Prefix, at: Instant) -> u32 {
-        (0..)
+        (0..=u32::MAX)
             .find(|_| entries.pass(source, verifier(), at).is_err())
             .unwrap()
     }

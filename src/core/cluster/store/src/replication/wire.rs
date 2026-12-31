@@ -1,11 +1,11 @@
 use super::{
-    invalid, refused, Peer, PeerIdentity, Replication, MAX_APPEND_BYTES, MAX_APPEND_ENTRIES,
-    MAX_FRAME_BYTES, RPC_TIMEOUT, SNAPSHOT_CHUNK, SNAPSHOT_TIMEOUT,
+    MAX_APPEND_BYTES, MAX_APPEND_ENTRIES, MAX_FRAME_BYTES, Peer, PeerIdentity, RPC_TIMEOUT,
+    Replication, SNAPSHOT_CHUNK, SNAPSHOT_TIMEOUT, invalid, refused,
 };
 use crate::{
+    SnapshotLimits, StoreMarker,
     raft::{LogId, Types, Vote},
     snapshot::{self, Meta, Snapshot},
-    SnapshotLimits, StoreMarker,
 };
 use canaveral_domain::{Command, Outcome};
 use openraft::raft::{
@@ -24,7 +24,10 @@ const SNAPSHOT_BYTES: u8 = 2;
 const KEEPALIVE: u8 = 3;
 
 #[derive(Serialize, Deserialize)]
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only a few exist at a time, so a box saves nothing"
+)]
 pub(super) enum Request {
     Vote {
         request: VoteRequest<Types>,
@@ -72,7 +75,7 @@ pub(super) enum Request {
 
 impl Request {
     /// A legacy connection must not transmit or decode these payloads.
-    pub fn requires_vm_dispatch(&self) -> bool {
+    pub(super) fn requires_vm_dispatch(&self) -> bool {
         match self {
             Self::Append(request, _) => request
                 .entries
@@ -82,7 +85,7 @@ impl Request {
             _ => false,
         }
     }
-    pub fn is_snapshot(&self) -> bool {
+    pub(super) fn is_snapshot(&self) -> bool {
         match self {
             Self::SnapshotBegin { .. } | Self::SnapshotChunk { .. } | Self::SnapshotFinish => true,
             Self::Vote { .. }
@@ -103,7 +106,10 @@ impl Request {
 }
 
 #[derive(Serialize, Deserialize)]
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only a few exist at a time, so a box saves nothing"
+)]
 pub(super) enum Response {
     Vote(VoteResponse<Types>),
     Append(StreamAppendResult<Types>, Option<LogId>),
@@ -150,7 +156,7 @@ impl Envelope {
         }
     }
 
-    pub fn parse(bytes: &[u8]) -> io::Result<Self> {
+    pub(super) fn parse(bytes: &[u8]) -> io::Result<Self> {
         if bytes.len() < HEADER_BYTES || bytes.len() > MAX_FRAME_BYTES || &bytes[..4] != MAGIC {
             return Err(invalid());
         }
@@ -169,7 +175,7 @@ impl Envelope {
         ))
     }
 
-    pub fn check(&self, source: PeerIdentity, destination: PeerIdentity) -> io::Result<()> {
+    pub(super) fn check(&self, source: PeerIdentity, destination: PeerIdentity) -> io::Result<()> {
         destination.refuse_old_epoch(self.source)?;
         destination.refuse_old_epoch(self.destination)?;
         if self.source != source || self.destination != destination {
@@ -178,23 +184,23 @@ impl Envelope {
         Ok(())
     }
 
-    pub fn is_keepalive(&self) -> bool {
+    pub(super) fn is_keepalive(&self) -> bool {
         self.kind == KEEPALIVE
     }
 
-    pub fn keepalive(local: PeerIdentity, peer: PeerIdentity) -> Vec<u8> {
+    pub(super) fn keepalive(local: PeerIdentity, peer: PeerIdentity) -> Vec<u8> {
         Self::new(0, local, peer, KEEPALIVE).header(0)
     }
 
-    pub fn is_response(&self) -> bool {
+    pub(super) fn is_response(&self) -> bool {
         self.kind == RESPONSE
     }
 
-    pub fn response(&self, frame: &[u8]) -> io::Result<Response> {
+    pub(super) fn response(&self, frame: &[u8]) -> io::Result<Response> {
         decode(&frame[HEADER_BYTES..])
     }
 
-    pub fn request(&self, frame: Vec<u8>) -> io::Result<Request> {
+    pub(super) fn request(&self, frame: Vec<u8>) -> io::Result<Request> {
         let body = &frame[HEADER_BYTES..];
         if self.kind == SNAPSHOT_BYTES {
             if !(9..=SNAPSHOT_CHUNK + 8).contains(&body.len()) {
@@ -224,7 +230,7 @@ impl Envelope {
         frame
     }
 
-    pub fn encode_request(
+    pub(super) fn encode_request(
         id: u64,
         local: PeerIdentity,
         peer: PeerIdentity,
@@ -243,7 +249,7 @@ impl Envelope {
             other => {
                 let bound = match &other {
                     Request::Append(request, _) if request.entries.len() > MAX_APPEND_ENTRIES => {
-                        return Err(invalid())
+                        return Err(invalid());
                     }
                     Request::Append(..) => MAX_APPEND_BYTES,
                     _ => MAX_FRAME_BYTES - HEADER_BYTES,
@@ -256,7 +262,7 @@ impl Envelope {
         Ok(frame)
     }
 
-    pub fn encode_response(
+    pub(super) fn encode_response(
         id: u64,
         local: PeerIdentity,
         peer: PeerIdentity,
@@ -348,7 +354,7 @@ pub(super) struct ReceiveSnapshot {
 }
 
 impl ReceiveSnapshot {
-    pub async fn begin(
+    pub(super) async fn begin(
         directory: std::path::PathBuf,
         vote: Vote,
         meta: Meta,
@@ -373,7 +379,12 @@ impl ReceiveSnapshot {
         })
     }
 
-    pub async fn write(&mut self, offset: u64, bytes: &[u8], now: Instant) -> io::Result<()> {
+    pub(super) async fn write(
+        &mut self,
+        offset: u64,
+        bytes: &[u8],
+        now: Instant,
+    ) -> io::Result<()> {
         if now.duration_since(self.started) >= SNAPSHOT_TIMEOUT
             || offset != self.written
             || bytes.len() as u64 > self.size - self.written
@@ -385,7 +396,7 @@ impl ReceiveSnapshot {
         Ok(())
     }
 
-    pub async fn finish(
+    pub(super) async fn finish(
         mut self,
         marker: StoreMarker,
         sender: PeerIdentity,
@@ -604,10 +615,7 @@ fn current_frame_golden() {
     assert_eq!(parsed.id, 7);
     parsed.check(local, peer).unwrap();
     assert!(parsed.check(peer, local).is_err());
-    assert!(matches!(
-        parsed.request(request.clone()).unwrap(),
-        Request::Barrier
-    ));
+    assert!(matches!(parsed.request(request).unwrap(), Request::Barrier));
 
     let parsed = Envelope::parse(&response).unwrap();
     assert!(parsed.is_response());

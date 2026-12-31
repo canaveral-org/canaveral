@@ -1,10 +1,10 @@
 //! Versions can change when a machine reports, without anyone editing a resource.
 
-use canaveral_sdk::{types::Id, Call, Error, ErrorCode};
+use canaveral_sdk::{Call, Error, ErrorCode, types::Id};
 use gpui_kit::{App, AsyncApp};
 use serde_json::Value;
 
-use super::{expired, Session};
+use super::{Session, expired};
 use crate::bridge;
 
 /// The version the person is editing, and what they saw at that version.
@@ -164,7 +164,7 @@ mod tests {
             "move": null,
         });
         let revision = Revision::from_read(&before).unwrap();
-        let mut report = before.clone();
+        let mut report = before;
         report["version"] = json!(7);
         report["observed"] = json!({ "sizeBytes": 1000, "attached": false });
         assert!(revision.same_settings(&Revision::from_read(&report).unwrap()));

@@ -117,7 +117,7 @@ async fn upgraded_voters_agree_on_earlier_entries_and_never_adopt_an_uncommitted
 #[tokio::test(start_paused = true)]
 async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
     use crate::format::before_admins_build;
-    use crate::tests::project_roles::{role_history, schema_59_entry, MEMBER};
+    use crate::tests::project_roles::{MEMBER, role_history, schema_59_entry};
     use canaveral_domain::{Actor, Command, Mutation, Query, QueryKind, Resource, View};
 
     let mut group = Group::start(309, 3).await;
@@ -260,8 +260,8 @@ async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
 async fn voters_agree_on_settings_and_refuse_one_under_an_earlier_rule() {
     use crate::format::before_settings;
     use canaveral_domain::{
-        settings::{edit, SettingsPlace},
         CommandRules, Mutation,
+        settings::{SettingsPlace, edit},
     };
 
     let mut group = Group::start(311, 3).await;

@@ -1,8 +1,8 @@
-use super::{engine_pin, SandboxRemains, AGENT_PORT, REST_PORT};
+use super::{AGENT_PORT, REST_PORT, SandboxRemains, engine_pin};
 use crate::{
-    qemu::{self, wire},
     Architecture, ContinuousInstant, Driver, DriverError, ErrorCode, InstanceHandle, Limits,
     Observation, Prepared, Probe, Result, RunRef, StopOutcome, SupervisorToken, VmSpec,
+    qemu::{self, wire},
 };
 use std::{
     io::{self, Read, Write},
@@ -294,7 +294,7 @@ fn handshake(mut stream: UnixStream, port: u32, deadline: Instant) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustix::net::{socketpair, AddressFamily, SocketFlags, SocketType};
+    use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 
     #[test]
     fn the_connect_line_is_one_write() {

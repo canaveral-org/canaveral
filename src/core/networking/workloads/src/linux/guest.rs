@@ -5,8 +5,8 @@
 //! gives up the address and passes frames between the interface and a tap
 //! device, which the hypervisor opens. The guest then holds the attachment's
 //! address, and every rule of the host applies to it as to a container.
-use super::{peer_name, Linux, Names, NetNamespace};
-use crate::{policy, AttachmentHandle, Error, ProjectNetworks};
+use super::{Linux, Names, NetNamespace, peer_name};
+use crate::{AttachmentHandle, Error, ProjectNetworks, policy};
 use std::net::Ipv4Addr;
 
 const TAP: &str = "guest0";

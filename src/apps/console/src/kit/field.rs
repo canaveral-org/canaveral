@@ -2,21 +2,21 @@
 
 use super::measure;
 use super::{in_points, scroll_to, text_size, theme};
-use crate::model::text::{pasted, PASTE_LOST};
+use crate::model::text::{PASTE_LOST, pasted};
 use canaveral_sdk::Secret;
 use gpui_kit::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window,
     component::{
+        ActiveTheme as _,
         input::{
             IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
         },
         label::Label,
-        ActiveTheme as _,
     },
     div,
     prelude::FluentBuilder as _,
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -202,7 +202,7 @@ impl Field {
                 input.update(cx, |state, cx| state.set_value(text, window, cx));
             }
             FieldState::Multiline(input) => {
-                input.update(cx, |state, cx| state.set_value(text, window, cx))
+                input.update(cx, |state, cx| state.set_value(text, window, cx));
             }
         }
     }

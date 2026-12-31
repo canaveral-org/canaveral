@@ -1,8 +1,8 @@
 use crate::access::accept_resilient;
 use crate::auth::Prefix;
 use crate::{
-    api::{build, ApiPorts},
     ApiConfig, ChangeSignal, Limits,
+    api::{ApiPorts, build},
 };
 use axum::extract::ConnectInfo;
 use canaveral_domain::{ErrorCode, Problem, Store};
@@ -23,7 +23,7 @@ use tokio::{
     net::TcpListener,
     sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
-    time::{timeout, Instant},
+    time::{Instant, timeout},
 };
 use tokio_rustls::TlsAcceptor;
 
@@ -67,24 +67,24 @@ impl BoundListener {
             (None, None) => {
                 return Err(
                     "a non-loopback listener requires TLS certificate and private key paths".into(),
-                )
+                );
             }
             _ => return Err("configure both the TLS certificate and private key paths".into()),
         };
         let listener = TcpListener::bind(config.bind).await?;
         let scheme = if tls.is_some() { "https" } else { "http" };
-        let origin = match config.origin {
-            Some(origin) => {
-                let url = url::Url::parse(&origin).map_err(|_| "invalid configured origin")?;
-                if url.scheme() != scheme || url.origin().ascii_serialization() != origin {
-                    return Err("origin must be an HTTP(S) origin with the listener's scheme, without a path".into());
-                }
-                origin
+        let origin = if let Some(origin) = config.origin {
+            let url = url::Url::parse(&origin).map_err(|_| "invalid configured origin")?;
+            if url.scheme() != scheme || url.origin().ascii_serialization() != origin {
+                return Err(
+                    "origin must be an HTTP(S) origin with the listener's scheme, without a path"
+                        .into(),
+                );
             }
-            None => {
-                let url = url::Url::parse(&format!("{scheme}://{}", listener.local_addr()?))?;
-                url.origin().ascii_serialization()
-            }
+            origin
+        } else {
+            let url = url::Url::parse(&format!("{scheme}://{}", listener.local_addr()?))?;
+            url.origin().ascii_serialization()
         };
         let api = ApiConfig {
             origin,
@@ -105,7 +105,7 @@ impl BoundListener {
 }
 
 fn load_tls(cert: PathBuf, key: PathBuf) -> Result<TlsAcceptor, ServerError> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     let invalid = |_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -146,7 +146,7 @@ pub async fn serve_ports<S: Store + 'static>(
     let mut retry_at = tokio::time::Instant::now();
     loop {
         tokio::select! {
-            _ = &mut shutdown => break,
+            () = &mut shutdown => break,
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
             (mut stream, peer) = accept_resilient(|| listener.listener.accept(), &mut retry_at) => {
                 let Some(permit) = slots.take(peer.ip()) else {

@@ -2,10 +2,10 @@
 
 use super::*;
 use canaveral_capability::{
-    ByteRange, Bytes, Manifest, Recording, RecordingId, RecordingRead, RecordingReady, CHUNK_BYTES,
+    ByteRange, Bytes, CHUNK_BYTES, Manifest, Recording, RecordingId, RecordingRead, RecordingReady,
 };
 use std::time::Duration;
-use tokio::sync::{oneshot, Semaphore};
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinHandle;
 
 /// A recording that nobody stops ends after this. It takes about 300 MB.
@@ -131,7 +131,7 @@ impl SimulatorControl {
             ended.map_err(|_| Error::Io)??;
             film.state = State::Stopped;
         }
-        if let State::Stopped = film.state {
+        if matches!(film.state, State::Stopped) {
             let path = film.path.clone();
             let manifest = tokio::task::spawn_blocking(move || measure(&path))
                 .await

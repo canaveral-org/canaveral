@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use canaveral_console::{canvas::BlockId, model::palette::Appearance};
 use gpui_kit::{
-    point, px, test::TestWindowExt as _, App, Focusable as _, Modifiers, PinchEvent, PlatformInput,
-    Result, ScrollDelta, ScrollEvent, TouchPhase, Window,
+    App, Focusable as _, Modifiers, PinchEvent, PlatformInput, Result, ScrollDelta, ScrollEvent,
+    TouchPhase, Window, point, px, test::TestWindowExt as _,
 };
 
 use crate::{render, samples};
@@ -16,7 +16,7 @@ const LINES: u64 = 1_000;
 const FRAMES: usize = 240;
 const SIZE: (u16, u16) = (1728, 1080);
 
-pub fn run() -> Result<()> {
+pub(crate) fn run() -> Result<()> {
     if cfg!(debug_assertions) {
         println!("This is not a release build, so the times say little.");
     }

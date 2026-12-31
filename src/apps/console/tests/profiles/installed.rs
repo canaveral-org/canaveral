@@ -14,12 +14,12 @@ use canaveral_console::{
     model::{live::LiveState, session},
 };
 use canaveral_sdk::{
+    ApiOrigin, CanaveralClient, ClientOptions, Credentials, ErrorCode, ListOptions, Uuid,
     stored::{Profile, ProfileName, ProfileStore, StoreError},
     types::{
         Account, OrganisationListItem, OrganisationPut, SessionCreated, SessionPut,
         SessionPutDelivery, SetupRedeem, SetupRedeemNewAccount,
     },
-    ApiOrigin, CanaveralClient, ClientOptions, Credentials, ErrorCode, ListOptions, Uuid,
 };
 use gpui_kit::TestAppContext;
 use serde_json::Value;
@@ -168,7 +168,7 @@ async fn seed(work: &Path, address: SocketAddr, name: ProfileName, label: &str) 
 }
 
 #[gpui_kit::test]
-async fn switches_real_installations_and_signs_out(cx: &mut TestAppContext) {
+fn switches_real_installations_and_signs_out(cx: &mut TestAppContext) {
     let work = private_folder();
     let first_work = work.path().join("first");
     let second_work = work.path().join("second");
@@ -224,7 +224,7 @@ async fn switches_real_installations_and_signs_out(cx: &mut TestAppContext) {
         assert_eq!(
             organisations.read(cx).state(),
             &LiveState::Loaded(first.organisations)
-        )
+        );
     });
 
     cx.update(|cx| {
@@ -245,7 +245,7 @@ async fn switches_real_installations_and_signs_out(cx: &mut TestAppContext) {
         assert_eq!(
             organisations.read(cx).state(),
             &LiveState::Loaded(second.organisations)
-        )
+        );
     });
 
     cx.update(|cx| Session::global(cx).update(cx, Session::sign_out));

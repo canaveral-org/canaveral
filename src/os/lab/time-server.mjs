@@ -8,15 +8,17 @@ const timestamp = () => {
   const now = Date.now();
   const bytes = Buffer.alloc(8);
   bytes.writeUInt32BE(Math.floor(now / 1000) + secondsFrom1900, 0);
-  bytes.writeUInt32BE(Math.floor((now % 1000) / 1000 * 2 ** 32), 4);
+  bytes.writeUInt32BE(Math.floor(((now % 1000) / 1000) * 2 ** 32), 4);
   return bytes;
 };
 
 const server = createSocket('udp4');
 server.on('message', (request, from) => {
-  if (request.length < 48) return;
+  if (request.length < 48) {
+    return;
+  }
   const reply = Buffer.alloc(48);
-  reply[0] = 4 << 3 | 4; // version 4, server
+  reply[0] = (4 << 3) | 4; // version 4, server
   reply[1] = 1; // has its own clock
   reply[3] = 0xec; // about a microsecond
   reply.write('LOCL', 12, 'latin1');

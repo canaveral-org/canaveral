@@ -14,17 +14,17 @@ pub mod testing;
 use crate::{NodeActor, PermanentWork, ProjectScope, Reader, StorageResult};
 use std::net::Ipv4Addr;
 
-pub use canaveral_domain_network::project::{
-    disjoint_workload_range, HostProjectNetwork, ProjectNetwork, ProjectNetworkSlice,
-    RetiredProjectAddress, MAX_HOST_PROJECT_NETWORKS,
-};
 pub(crate) use canaveral_domain_network::project::{
-    ingress_address_conflicts, Slice, ENDPOINT_OFFSETS, HOST_SLOTS,
+    ENDPOINT_OFFSETS, HOST_SLOTS, Slice, ingress_address_conflicts,
+};
+pub use canaveral_domain_network::project::{
+    HostProjectNetwork, MAX_HOST_PROJECT_NETWORKS, ProjectNetwork, ProjectNetworkSlice,
+    RetiredProjectAddress, disjoint_workload_range,
 };
 pub(crate) use endpoints::endpoint_snapshot;
 pub use endpoints::{
-    EndpointCandidate, ProjectEndpoint, ProjectEndpointAliases, ProjectEndpointSnapshot,
-    MAX_PROJECT_ENDPOINTS,
+    EndpointCandidate, MAX_PROJECT_ENDPOINTS, ProjectEndpoint, ProjectEndpointAliases,
+    ProjectEndpointSnapshot,
 };
 pub use mesh::MeshPlacementAdmission;
 pub use route::admit_hostnames;

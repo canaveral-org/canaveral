@@ -5,7 +5,7 @@
 
 use http_body_util::BodyExt;
 use hyper::body::{Body, Bytes, Frame};
-use hyper::{client::conn::http2, Request};
+use hyper::{Request, client::conn::http2};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use prost::Message;
 use std::convert::Infallible;

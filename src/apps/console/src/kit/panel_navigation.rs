@@ -2,12 +2,12 @@
 
 use super::measure;
 use gpui_kit::{
-    base::{A11yDisabledExt as _, ObservedElement, StyledExt as _},
-    canvas, div,
-    prelude::FluentBuilder as _,
     AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, Orientation, ParentElement as _, RenderOnce, Role, ScrollHandle, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    base::{A11yDisabledExt as _, ObservedElement, StyledExt as _},
+    canvas, div,
+    prelude::FluentBuilder as _,
 };
 use std::rc::Rc;
 
@@ -247,7 +247,7 @@ pub(super) fn index_link(
         .hover(move |item| item.bg(hover))
         .child(div().id("settings-index-label").test_support().child(name));
     super::pressable(id, name, surface, move |_, window, cx| {
-        on_select(window, cx)
+        on_select(window, cx);
     })
     .chosen(current)
 }

@@ -45,7 +45,7 @@ again() { if [ "${tpm:-no}" = yes ]; then keep TARGET "$(cat "$dir/recovery-key"
 
 step "start a blank machine from the medium"
 machine_new
-[ "${tpm:-no}" = no ] || recovery_key > "$dir/recovery-key"
+[ "${tpm:-no}" = no ] || recovery_key >"$dir/recovery-key"
 off=0
 machine_start
 wait_for_medium 0

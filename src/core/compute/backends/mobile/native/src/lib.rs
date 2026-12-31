@@ -13,8 +13,8 @@ mod socket_owner;
 use std::{io::Write, process::ExitCode};
 #[cfg(unix)]
 mod unix {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    use serde_json::{json, Value};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde_json::{Value, json};
     use std::collections::{BTreeSet, HashMap};
     use std::ffi::{CStr, CString};
     use std::fs::{File, Metadata};
@@ -81,10 +81,14 @@ mod unix {
         if fd < 0 {
             return Err(io::Error::last_os_error().into());
         }
+        // SAFETY: callers pass the result of a call that just returned a new descriptor, so nothing
+        // else owns `fd`, and it is not negative here.
         Ok(unsafe { File::from_raw_fd(fd) })
     }
     fn open_at(parent: &File, component: &str, flags: i32) -> Result<File> {
         let component = name(component)?;
+        // SAFETY: `component` is a NUL-terminated name that outlives the call, `parent` is open,
+        // and the mode that O_CREAT needs is passed.
         opened(unsafe {
             libc::openat(
                 parent.as_raw_fd(),
@@ -98,6 +102,7 @@ mod unix {
         if !path.starts_with('/') {
             return fail("Container root must be absolute");
         }
+        // SAFETY: the path is a NUL-terminated literal, and without O_CREAT open needs no mode.
         let mut dir = opened(unsafe {
             libc::open(
                 c"/".as_ptr(),
@@ -126,6 +131,8 @@ mod unix {
     fn exists(parent: &File, component: &str) -> Result<bool> {
         let component = name(component)?;
         let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `component` is NUL-terminated, `parent` is open, and fstatat writes only one
+        // stat, for which `metadata` has room.
         if unsafe {
             libc::fstatat(
                 parent.as_raw_fd(),
@@ -191,6 +198,8 @@ mod unix {
             }
             let from = name(&self.name)?;
             let to = name(destination)?;
+            // SAFETY: both names are NUL-terminated and live, and `self.parent` is an open
+            // directory.
             if unsafe {
                 libc::renameat(
                     self.parent.as_raw_fd(),
@@ -212,6 +221,7 @@ mod unix {
         fn cleanup(&self) -> Result<()> {
             if self.owned()? {
                 let n = name(&self.name)?;
+                // SAFETY: `n` is NUL-terminated and live, and `self.parent` is an open directory.
                 if unsafe { libc::unlinkat(self.parent.as_raw_fd(), n.as_ptr(), 0) } != 0 {
                     return Err(io::Error::last_os_error().into());
                 }
@@ -228,6 +238,8 @@ mod unix {
             }
             let from = name(&self.name)?;
             let to = name(destination)?;
+            // SAFETY: both names are NUL-terminated and live, and `self.parent` is an open
+            // directory.
             if unsafe {
                 libc::linkat(
                     self.parent.as_raw_fd(),
@@ -272,28 +284,38 @@ mod unix {
         }
     }
     fn iterate_directory(parent: &File, mut visit: impl FnMut(&str) -> Result<bool>) -> Result<()> {
+        // SAFETY: dup takes only a descriptor number, and `parent` keeps it open.
         let fd = unsafe { libc::dup(parent.as_raw_fd()) };
         if fd < 0 {
             return Err(io::Error::last_os_error().into());
         }
+        // SAFETY: `fd` is the new duplicate made above. On success the stream takes it over, and
+        // this function does not use it again.
         let dir = unsafe { libc::fdopendir(fd) };
         if dir.is_null() {
+            // SAFETY: fdopendir failed, so it did not take `fd`, and this is its only close.
             unsafe { libc::close(fd) };
             return Err(io::Error::last_os_error().into());
         }
         struct Directory(*mut libc::DIR);
         impl Drop for Directory {
             fn drop(&mut self) {
+                // SAFETY: the guard is the only owner of this non-null stream from fdopendir, so it
+                // is closed once, after the last use of `dir`.
                 unsafe { libc::closedir(self.0) };
             }
         }
         let _guard = Directory(dir);
+        // SAFETY: `dir` is a non-null open stream that `_guard` closes only at the end.
         unsafe { libc::rewinddir(dir) };
         loop {
+            // SAFETY: `dir` is an open stream that only this loop reads.
             let entry = unsafe { libc::readdir(dir) };
             if entry.is_null() {
                 return Ok(());
             }
+            // SAFETY: `entry` is a non-null record with a NUL-terminated d_name. It stays valid
+            // until the next readdir on this stream, after the last use of `name`.
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_str()?;
             if name != "." && name != ".." && !visit(name)? {
                 return Ok(());
@@ -304,6 +326,8 @@ mod unix {
     fn entry_mode(parent: &File, entry: &str) -> Result<libc::mode_t> {
         let name = name(entry)?;
         let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `name` is NUL-terminated, `parent` is open, and fstatat writes only one stat, for
+        // which `metadata` has room.
         if unsafe {
             libc::fstatat(
                 parent.as_raw_fd(),
@@ -315,6 +339,7 @@ mod unix {
         {
             return Err(io::Error::last_os_error().into());
         }
+        // SAFETY: fstatat returned 0, so it filled in `metadata`.
         Ok(unsafe { metadata.assume_init() }.st_mode & libc::S_IFMT)
     }
 
@@ -389,9 +414,11 @@ mod unix {
                 ws_xpixel: 0,
                 ws_ypixel: 0,
             };
+            // SAFETY: `master` and `winsize` are live during the call, and forkpty accepts null for
+            // the name and the terminal settings. `pty` mode has started no other threads.
             let pid = unsafe {
                 libc::forkpty(
-                    &mut master,
+                    &raw mut master,
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
                     &raw mut winsize,
@@ -401,26 +428,30 @@ mod unix {
                 return Err(io::Error::last_os_error().into());
             }
             if pid == 0 {
+                // SAFETY: `strings` and the null-terminated `pointers` were built before the fork
+                // and stay live in the child, which calls only execvp and _exit.
                 unsafe {
                     libc::execvp(strings[0].as_ptr(), pointers.as_ptr());
                     libc::_exit(127);
                 }
             }
             let file = opened(master)?;
+            // SAFETY: F_GETFL takes no argument, and `file` owns the open terminal.
             let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
             if flags < 0
+                // SAFETY: F_SETFL takes an integer, and `file` owns the open terminal.
                 || unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) }
                     < 0
             {
+                // SAFETY: `pid` is our unreaped child, and waitpid accepts a null status pointer.
                 unsafe {
                     libc::kill(pid, libc::SIGKILL);
-                    libc::waitpid(pid, std::ptr::null_mut(), 0);
-                }
+                    libc::waitpid(pid, std::ptr::null_mut(), 0)
+                };
                 return Err(io::Error::last_os_error().into());
             }
-            unsafe {
-                libc::fcntl(file.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
-            }
+            // SAFETY: F_SETFD takes an integer, and `file` owns the open terminal.
+            unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
             Ok(Self {
                 master: file,
                 pid: Some(pid),
@@ -430,7 +461,8 @@ mod unix {
         fn reap(&mut self) -> Result<()> {
             if let Some(pid) = self.pid {
                 let mut status = 0;
-                let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+                // SAFETY: waitpid writes only `status`, a live integer.
+                let result = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
                 if result == pid {
                     self.pid = None;
                     self.exit_code = Some(if libc::WIFEXITED(status) {
@@ -445,7 +477,7 @@ mod unix {
             Ok(())
         }
         fn read(&mut self) -> Result<Value> {
-            let mut buffer = vec![0u8; 65536];
+            let mut buffer = vec![0_u8; 65536];
             let count = match self.master.read(&mut buffer) {
                 Ok(n) => n,
                 Err(e)
@@ -473,7 +505,7 @@ mod unix {
                     Ok(0) => return fail("PTY write refused"),
                     Ok(n) => offset += n,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(10))
+                        std::thread::sleep(Duration::from_millis(10));
                     }
                     Err(e) => return Err(e.into()),
                 }
@@ -490,6 +522,7 @@ mod unix {
                 ws_xpixel: 0,
                 ws_ypixel: 0,
             };
+            // SAFETY: TIOCSWINSZ reads one winsize, and `size` is live; `self.master` is open.
             if unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) } < 0 {
                 return Err(io::Error::last_os_error().into());
             }
@@ -501,19 +534,20 @@ mod unix {
             let _ = self.reap();
             if let Some(pid) = self.pid {
                 // This is our unreaped direct child. Never signal a PID recovered from a receipt.
-                unsafe {
-                    libc::kill(pid, libc::SIGTERM);
-                }
+                // SAFETY: kill takes no pointers, and this child is not reaped yet.
+                unsafe { libc::kill(pid, libc::SIGTERM) };
                 let deadline = Instant::now() + Duration::from_secs(2);
                 while self.pid.is_some() && Instant::now() < deadline {
                     let _ = self.reap();
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 if self.pid.is_some() {
+                    // SAFETY: the child is still unreaped, and waitpid accepts a null status
+                    // pointer.
                     unsafe {
                         libc::kill(pid, libc::SIGKILL);
-                        libc::waitpid(pid, std::ptr::null_mut(), 0);
-                    }
+                        libc::waitpid(pid, std::ptr::null_mut(), 0)
+                    };
                     self.pid = None;
                 }
             }
@@ -685,7 +719,7 @@ mod unix {
                     let parent = self.dir(v)?.try_clone()?;
                     let file = open_at(&parent, &n, libc::O_RDONLY)?;
                     let initial = file.metadata()?;
-                    if !initial.is_file() || initial.len() > 9007199254740991 {
+                    if !initial.is_file() || initial.len() > 9_007_199_254_740_991 {
                         return fail("Download requires a regular file with safe length");
                     }
                     let size = initial.len();
@@ -731,7 +765,7 @@ mod unix {
             }
         }
     }
-    pub fn run(args: Vec<String>) -> Result<()> {
+    pub(crate) fn run(args: Vec<String>) -> Result<()> {
         let mode = args
             .first()
             .map(String::as_str)
@@ -802,16 +836,17 @@ mod unix {
                     events: libc::POLLIN,
                     revents: 0,
                 };
-                if unsafe { libc::poll(&mut fd, 1, 20000) } <= 0 {
+                // SAFETY: `fd` is one live pollfd, which matches the count of 1.
+                if unsafe { libc::poll(&raw mut fd, 1, 20000) } <= 0 {
                     break;
                 }
             }
             let mut line = vec![];
-            let count = (&mut input).take(1048577).read_until(b'\n', &mut line)?;
+            let count = (&mut input).take(1_048_577).read_until(b'\n', &mut line)?;
             if count == 0 {
                 break;
             }
-            if count > 1048576 || line.last() != Some(&b'\n') {
+            if count > 1_048_576 || line.last() != Some(&b'\n') {
                 return fail("Private request exceeds envelope");
             }
             let value: Value = serde_json::from_slice(&line)?;
@@ -844,10 +879,15 @@ mod unix {
             fn mach_timebase_info(info: *mut Timebase) -> libc::c_int;
         }
         let mut scale = Timebase { numer: 0, denom: 0 };
-        if unsafe { mach_timebase_info(&mut scale) } != 0 || scale.numer == 0 || scale.denom == 0 {
+        // SAFETY: `scale` is live and has the layout of mach_timebase_info_data_t.
+        if unsafe { mach_timebase_info(&raw mut scale) } != 0
+            || scale.numer == 0
+            || scale.denom == 0
+        {
             return fail("Continuous native clock unavailable");
         }
         Ok(
+            // SAFETY: mach_continuous_time takes no arguments and only reads a clock.
             unsafe { mach_continuous_time() } as f64 * f64::from(scale.numer)
                 / f64::from(scale.denom)
                 / 1_000_000_000.0,
@@ -856,9 +896,11 @@ mod unix {
     #[cfg(target_os = "linux")]
     fn elapsed() -> Result<f64> {
         let mut stamp = std::mem::MaybeUninit::<libc::timespec>::uninit();
+        // SAFETY: clock_gettime writes one timespec, for which `stamp` has room.
         if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, stamp.as_mut_ptr()) } != 0 {
             return Err(io::Error::last_os_error().into());
         }
+        // SAFETY: clock_gettime returned 0, so it filled in `stamp`.
         let stamp = unsafe { stamp.assume_init() };
         Ok(stamp.tv_sec as f64 + stamp.tv_nsec as f64 / 1_000_000_000.0)
     }
@@ -1027,15 +1069,14 @@ pub fn lease_helper() -> Option<ExitCode> {
 
 #[cfg(unix)]
 fn run(args: Vec<String>) -> ExitCode {
-    match unix::run(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => {
-            // The reader may be gone, and the program around this must not panic for that.
-            let _ = writeln!(
-                std::io::stderr(),
-                "Scoped mobile helper failed; inspect private state before retrying."
-            );
-            ExitCode::FAILURE
-        }
+    if matches!(unix::run(args), Ok(())) {
+        ExitCode::SUCCESS
+    } else {
+        // The reader may be gone, and the program around this must not panic for that.
+        let _ = writeln!(
+            std::io::stderr(),
+            "Scoped mobile helper failed; inspect private state before retrying."
+        );
+        ExitCode::FAILURE
     }
 }

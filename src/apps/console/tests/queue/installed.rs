@@ -1,11 +1,11 @@
 use canaveral_sdk::{
-    types::{EphemeralRequestRefusal, EphemeralState},
     Body, Uuid,
+    types::{EphemeralRequestRefusal, EphemeralState},
 };
 use serde_json::json;
 
-use super::{common, visit, words, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use super::{Route, TestAppContext, common, visit, words};
+use common::daemon::{Installation, next_poll, shows};
 
 #[gpui_kit::test]
 async fn the_queue_explains_a_request_refused_without_an_executor(cx: &mut TestAppContext) {
@@ -22,7 +22,7 @@ async fn the_queue_explains_a_request_refused_without_an_executor(cx: &mut TestA
     installation.read(client.submit_ephemeral(organisation, project, id, Body::raw(json!({
         "kind": "linux_sandbox", "workloadKind": "general",
         "image": image, "imageSource": "installation", "architecture": "aarch64",
-        "resources": { "cpuMillicores": 1000, "memoryBytes": 1073741824, "diskBytes": 1073741824, "gpuMemoryBytes": 0 },
+        "resources": { "cpuMillicores": 1000, "memoryBytes": 1_073_741_824, "diskBytes": 1_073_741_824, "gpuMemoryBytes": 0 },
         "durationSeconds": 3600, "access": [], "priority": 1, "preemptible": false
     })))).unwrap();
     let refused = installation

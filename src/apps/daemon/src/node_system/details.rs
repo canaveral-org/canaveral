@@ -122,8 +122,8 @@ fn word(text: &str) -> bool {
     fits(text, 256)
 }
 
-fn words(text: &Option<String>) -> bool {
-    text.as_deref().is_none_or(word)
+fn words(text: Option<&str>) -> bool {
+    text.is_none_or(word)
 }
 
 /// A number that every client can read.
@@ -136,9 +136,9 @@ impl Service {
         service_name(&self.name)
             && word(&self.description)
             && word(&self.state)
-            && words(&self.reason)
+            && words(self.reason.as_deref())
             && self.started_at.is_none_or(number)
-            && words(&self.start_id)
+            && words(self.start_id.as_deref())
     }
 }
 
@@ -151,7 +151,7 @@ impl Log {
         self.lines.len() <= usize::from(LOG_LINES)
             && self.lines.iter().all(|line| {
                 number(line.at)
-                    && words(&line.from)
+                    && words(line.from.as_deref())
                     && line.level.is_none_or(|level| level <= 7)
                     && fits(&line.text, LINE_CHARS)
             })
@@ -160,9 +160,9 @@ impl Log {
 
 impl Hardware {
     pub fn valid(&self) -> bool {
-        words(&self.model)
-            && words(&self.firmware)
-            && words(&self.processor)
+        words(self.model.as_deref())
+            && words(self.firmware.as_deref())
+            && words(self.processor.as_deref())
             && [self.memory_bytes, self.space_bytes, self.free_bytes]
                 .into_iter()
                 .all(number)
@@ -170,13 +170,13 @@ impl Hardware {
             && self
                 .disks
                 .iter()
-                .all(|disk| word(&disk.name) && words(&disk.model) && number(disk.bytes))
+                .all(|disk| word(&disk.name) && words(disk.model.as_deref()) && number(disk.bytes))
             && self.networks.len() <= ITEMS
             && self.networks.iter().all(|network| {
                 word(&network.name)
                     && word(&network.kind)
                     && word(&network.state)
-                    && words(&network.hardware_address)
+                    && words(network.hardware_address.as_deref())
                     && [&network.addresses, &network.gateways, &network.name_servers]
                         .into_iter()
                         .all(|list| list.len() <= ITEMS && list.iter().all(|text| word(text)))

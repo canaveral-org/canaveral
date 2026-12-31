@@ -4,10 +4,10 @@ use rcgen::{
     SanType,
 };
 use rustls::{
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
     RootCertStore,
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::Write,
     os::unix::{fs::OpenOptionsExt, process::ExitStatusExt},
@@ -29,7 +29,7 @@ const LIMIT: Duration = Duration::from_secs(240);
 struct DomainRemovalFixture;
 
 impl MembershipDomainEffect for DomainRemovalFixture {
-    fn version(&self) -> &str {
+    fn version(&self) -> &'static str {
         "test-removal/1"
     }
 
@@ -643,8 +643,7 @@ async fn tls_child() {
                 let base = request["base"].as_u64().unwrap();
                 let target = request["node"]
                     .as_str()
-                    .map(|id| id.parse().unwrap())
-                    .unwrap_or(store.identity().node_id);
+                    .map_or(store.identity().node_id, |id| id.parse().unwrap());
                 write_inventory(&store, target, count, size, base, SEED).await;
                 json!({"index":store.health().await.unwrap().last_applied})
             }
@@ -922,7 +921,7 @@ async fn tls_trial(measure: bool, crash_seed: u64) {
 }
 
 async fn refuse_foreign_certificates(fixture: &Fixture, leader: &mut Process) {
-    use rustls::{pki_types::ServerName, ClientConfig};
+    use rustls::{ClientConfig, pki_types::ServerName};
     use tokio::{io::AsyncReadExt, net::TcpStream};
     let target = leader.peer.clone();
     let rogue_ca = named_issuer("Untrusted TLS fixture CA");
@@ -1063,10 +1062,12 @@ async fn learner_intent_refuses_reissued_ca_and_duplicate_leaf_keys() {
         );
         assert!(store.view().await.unwrap().pending.is_none());
     }
-    assert!(store
-        .prepare_membership(grant(other_ca, leaf_pin()))
-        .await
-        .is_ok());
+    assert!(
+        store
+            .prepare_membership(grant(other_ca, leaf_pin()))
+            .await
+            .is_ok()
+    );
     store.shutdown().await.unwrap();
 }
 
@@ -1279,9 +1280,11 @@ async fn learner_keeps_admitted_issuers_until_replay_reaches_its_admission() {
         term: admitted.term + 1,
         ..admitted
     };
-    assert!(transport
-        .apply_trust(&applied(Some(forked), &with_leader))
-        .is_err());
+    assert!(
+        transport
+            .apply_trust(&applied(Some(forked), &with_leader))
+            .is_err()
+    );
     assert!(reaches(&transport).await);
     // At the admission, applied trust governs, here dropping the leader.
     transport
@@ -1439,8 +1442,8 @@ async fn tls_leader(members: &[TlsMember], candidates: [usize; 2]) -> usize {
 /// both the lane and the transport.
 #[tokio::test]
 async fn tls_learner_catches_up_through_its_pinned_admission() {
-    use canaveral_domain::PublicControlCa;
     use PeerRole::{Connection, Consensus, Control, Member};
+    use canaveral_domain::PublicControlCa;
     let raft = [("connection", Connection), ("consensus", Consensus)];
     let authority = [("member", Member), ("control", Control)];
     let roles = [raft[0], raft[1], authority[0], authority[1]];
@@ -1736,9 +1739,11 @@ async fn tls_learner_catches_up_through_its_pinned_admission() {
     applied_through(members[3].store(), admitted.index).await;
     let lane = members[3].store().replication.as_ref().unwrap();
     let (committed, _) = lane.memberships(false).await.unwrap();
-    assert!(committed
-        .log_id()
-        .is_some_and(|id| id.index >= admitted.index));
+    assert!(
+        committed
+            .log_id()
+            .is_some_and(|id| id.index >= admitted.index)
+    );
     // The departed founder, though still a configured seed, is refused.
     for (name, role) in roles {
         assert!(
@@ -1805,16 +1810,20 @@ async fn tls_learner_catches_up_through_its_pinned_admission() {
         );
     }
     // Applied trust, not the seed, now governs the learner's transport.
-    assert!(members[3]
-        .transport
-        .open(&members[other].peer())
-        .await
-        .is_err());
-    assert!(members[3]
-        .transport
-        .open(&members[leader].peer())
-        .await
-        .is_ok());
+    assert!(
+        members[3]
+            .transport
+            .open(&members[other].peer())
+            .await
+            .is_err()
+    );
+    assert!(
+        members[3]
+            .transport
+            .open(&members[leader].peer())
+            .await
+            .is_ok()
+    );
     for member in members.iter_mut().rev() {
         if let Some(store) = member.store.take() {
             store.shutdown().await.unwrap();
@@ -1956,7 +1965,7 @@ async fn open_channel_closes_when_a_certificate_expires() {
 
 #[tokio::test]
 async fn frames_in_flight_end_when_a_certificate_expires() {
-    use rustls::{pki_types::ServerName, ClientConfig};
+    use rustls::{ClientConfig, pki_types::ServerName};
     use tokio::net::TcpStream;
     let seed = 211;
     let ca = issuer();
@@ -2316,7 +2325,7 @@ async fn control_membership_sigkill_preserves_atomic_trust() {
 /// expected peer.
 #[tokio::test]
 async fn tls_admits_only_the_local_epoch() {
-    use rustls::{pki_types::ServerName, ClientConfig};
+    use rustls::{ClientConfig, pki_types::ServerName};
     use tokio::net::TcpStream;
     let ca = issuer();
     let identity = |node, epoch| PeerIdentity {
@@ -2401,7 +2410,7 @@ async fn tls_admits_only_the_local_epoch() {
 
 #[tokio::test]
 async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
-    use rustls::{pki_types::ServerName, server::WebPkiClientVerifier, ClientConfig, ServerConfig};
+    use rustls::{ClientConfig, ServerConfig, pki_types::ServerName, server::WebPkiClientVerifier};
     let fixture = Fixture::new();
     let ca = roots(fixture.issuer.der().clone());
     let own = fixture.identities[0];
@@ -3038,7 +3047,7 @@ async fn enrolled_tls_accepts_only_the_primary_and_unretired_alternate_keys() {
 
 #[tokio::test]
 async fn authenticated_legacy_alpn_never_claims_dispatch_support() {
-    use rustls::{server::WebPkiClientVerifier, ServerConfig};
+    use rustls::{ServerConfig, server::WebPkiClientVerifier};
 
     let fixture = Fixture::new();
     let ca = roots(fixture.issuer.der().clone());

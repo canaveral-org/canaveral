@@ -11,7 +11,7 @@ rm -rf /run/extensions
 mkdir -p /run/extensions
 while read -r digest file; do
   [ -e "$packs/$file" ] || continue
-  if [ "$(sha256sum < "$packs/$file" | cut -d " " -f 1)" = "$digest" ]; then
+  if [ "$(sha256sum <"$packs/$file" | cut -d " " -f 1)" = "$digest" ]; then
     ln -s "$packs/$file" "/run/extensions/$file"
     continue
   fi
@@ -19,4 +19,4 @@ while read -r digest file; do
   echo "$warning" >&2
   # Not every machine has the console.
   echo "$warning" >/dev/console || true
-done < /usr/lib/canaveral-os/driver-packs.sha256
+done </usr/lib/canaveral-os/driver-packs.sha256

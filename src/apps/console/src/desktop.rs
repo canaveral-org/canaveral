@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::{px, size, App, AsyncApp, Bounds, Pixels, Size, SystemNotification, WindowBounds};
+use gpui_kit::{App, AsyncApp, Bounds, Pixels, Size, SystemNotification, WindowBounds, px, size};
 
 use crate::model::text;
 

@@ -4,11 +4,11 @@ use canaveral_sdk::types::{
     CanvasPlace, HostnameStatus, Id, Node, RouteResource, SecretResource, ServiceResource,
     VmResource, VolumeResource,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
     layout::arrange,
-    map::{service_draft, Answers, Line, Map, Thing},
+    map::{Answers, Line, Map, Thing, service_draft},
     outline::Outline,
     provider::ProjectBlocks,
     text,
@@ -87,10 +87,12 @@ fn database_lines_follow_the_saved_connection_and_backing_volume() {
     let map = make(&database);
     assert_eq!(map.lines, BTreeSet::from([connected, stores]));
     assert_eq!(state(&map, db), (Tone::Idle, text::DATABASE_UNKNOWN));
-    assert!(map.blocks[&data]
-        .rows
-        .iter()
-        .any(|row| matches!(row, BlockRow::Text { value, .. } if value == "orders")));
+    assert!(
+        map.blocks[&data]
+            .rows
+            .iter()
+            .any(|row| matches!(row, BlockRow::Text { value, .. } if value == "orders"))
+    );
     database.service_id = Some(id(2, 9));
     let map = make(&database);
     assert_eq!(map.lines, BTreeSet::from([stores]));
@@ -317,7 +319,7 @@ fn value<'a>(map: &'a Map, thing: Thing, name: &str) -> Option<&'a str> {
         BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
             Some((name.as_str(), value))
         }
-        _ => None,
+        BlockRow::Chart(_) => None,
     });
     let facts = map.facts[&thing].iter().map(|(name, value)| (*name, value));
     rows.chain(facts)
@@ -933,7 +935,7 @@ fn the_canvas_follows_the_project() {
     let api = Thing::Service(id(2, 2));
     let saved = BTreeMap::from([(web, before[&api])]);
     let map = project.map();
-    blocks.show(map.clone(), &saved, &mut canvas).unwrap();
+    blocks.show(map, &saved, &mut canvas).unwrap();
     let after = places(&blocks, &canvas);
     assert_eq!(after[&web], before[&api]);
     assert_eq!(overlaps(&drawing, &after), []);
@@ -1229,10 +1231,12 @@ fn a_miniature_is_the_canvas_in_small() {
     };
     let web = named("web");
     assert!(miniature.lines.is_empty());
-    assert!(!miniature
-        .blocks
-        .iter()
-        .any(|block| matches!(block.name.as_str(), "shop.example" | "data-1")));
+    assert!(
+        !miniature
+            .blocks
+            .iter()
+            .any(|block| matches!(block.name.as_str(), "shop.example" | "data-1"))
+    );
     let place = places[&Thing::Service(id(2, 1))];
     let block = &miniature.blocks[web];
     assert_eq!((block.x, block.y), (place.x, place.y));

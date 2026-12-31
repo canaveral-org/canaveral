@@ -64,7 +64,7 @@
 
 use super::*;
 use crate::node_enrolment::supervisor::sessions::maintenance::{
-    installed_confirmation, log_id, Activation, Offer,
+    Activation, Offer, installed_confirmation, log_id,
 };
 use canaveral_store::replication::{
     AuthenticatedMaintenanceAcknowledgement, AuthenticatedMaintenanceConfirmation,
@@ -174,8 +174,8 @@ impl Scenario {
 }
 
 #[test]
-fn separate_supervisor_keeps_its_ordinary_lease_when_the_relay_dies_before_the_last_acknowledgement(
-) {
+fn separate_supervisor_keeps_its_ordinary_lease_when_the_relay_dies_before_the_last_acknowledgement()
+ {
     exercise::<Portable>(
         module_path!(),
         "separate_supervisor_keeps_its_ordinary_lease_when_the_relay_dies_before_the_last_acknowledgement",
@@ -740,132 +740,130 @@ async fn control(
     let generation = renewal::execution(next).execution_generation;
     let mut admitted = None;
     let mut gate = None;
-    let activation = match absent {
+    let activation = if let Some(other) = absent {
         // It is not the last one, so nothing is proposed.
-        Some(other) => {
-            assert_eq!(acknowledgements.missing(), [other]);
-            assert!(store
+        assert_eq!(acknowledgements.missing(), [other]);
+        assert!(
+            store
                 .commit_maintenance_activation(leader, &acknowledgements)
                 .await
                 .unwrap()
-                .is_none());
-            None
-        }
+                .is_none()
+        );
+        None
+    } else {
         // It is the only one: the store commits the activation, and the
         // supervisor installs it as the reply to one solicitation.
-        None => {
-            assert!(acknowledgements.complete());
-            let activation = store
-                .commit_maintenance_activation(leader, &acknowledgements)
-                .await
-                .unwrap()
-                .expect("the store refused the activation");
-            assert_eq!(activation.offer, committed.position);
-            assert_eq!(
-                store.applied_maintenance_activations().await.unwrap(),
-                std::slice::from_ref(&activation)
+        assert!(acknowledgements.complete());
+        let activation = store
+            .commit_maintenance_activation(leader, &acknowledgements)
+            .await
+            .unwrap()
+            .expect("the store refused the activation");
+        assert_eq!(activation.offer, committed.position);
+        assert_eq!(
+            store.applied_maintenance_activations().await.unwrap(),
+            std::slice::from_ref(&activation)
+        );
+        let relayed = Activation::from_committed(&activation, offer.clone()).unwrap();
+        // Where the restart is the test, the store's own gate issues the
+        // solicitation on a continuous boot-clock sample taken before it
+        // is sent, and counts the reply. Elsewhere it is a fresh UUID.
+        let mut collection = None;
+        let solicitation = if scenario == Scenario::Restarted {
+            // Fresh authority and applied state for the collection. The
+            // one live protected execution in the applied inventory must
+            // be exactly the one the store admitted.
+            let authority = store.leader_command_authority().await.unwrap();
+            let applied = store.applied_maintenance().await.unwrap();
+            assert_eq!(applied.offer(), Some(&committed));
+            assert_eq!(applied.activation(), Some(&activation));
+            admitted = Some(
+                admission_for_execution(&store, generation)
+                    .await
+                    .expect("the execution has no committed admission"),
             );
-            let relayed = Activation::from_committed(&activation, offer.clone()).unwrap();
-            // Where the restart is the test, the store's own gate issues the
-            // solicitation on a continuous boot-clock sample taken before it
-            // is sent, and counts the reply. Elsewhere it is a fresh UUID.
-            let mut collection = None;
-            let solicitation = if scenario == Scenario::Restarted {
-                // Fresh authority and applied state for the collection. The
-                // one live protected execution in the applied inventory must
-                // be exactly the one the store admitted.
-                let authority = store.leader_command_authority().await.unwrap();
-                let applied = store.applied_maintenance().await.unwrap();
-                assert_eq!(applied.offer(), Some(&committed));
-                assert_eq!(applied.activation(), Some(&activation));
-                admitted = Some(
-                    admission_for_execution(&store, generation)
-                        .await
-                        .expect("the execution has no committed admission"),
-                );
-                let live = admitted.as_ref().unwrap().execution;
-                assert_eq!(live.node, host);
-                assert_eq!(live.execution_generation, generation);
-                assert_eq!(
-                    applied.protected_executions().copied().collect::<Vec<_>>(),
-                    [live]
-                );
-                assert!(applied.in_flight_placements().is_empty());
-                let mut gate = PlannedShutdownConfirmations::new(authority, &applied)
-                    .expect("the gate refused the applied activation");
-                let asked = gate.solicit(host, request.id, instant(&clock)).unwrap();
-                collection = Some((gate, asked));
-                SolicitationId::new(asked.id.get()).unwrap()
-            } else {
-                SolicitationId::new(Uuid::new_v4()).unwrap()
-            };
-            put(&mut wire, &(relayed, solicitation)).await;
-            let confirmation: MaintenanceConfirmation =
-                read_frame(&mut wire, REQUEST_LIMIT).await.unwrap();
-            let received = instant(&clock);
-            assert_eq!(confirmation.solicitation, solicitation);
-            assert_eq!(confirmation.execution, request.execution);
-            assert_eq!(confirmation.origin, request.origin);
-            let installed = confirmation.installed;
-            assert_eq!(installed.offer, log_id(committed.position));
-            assert_eq!(installed.activation, log_id(activation.position));
-            assert_eq!(installed.request, request.id);
-            assert_eq!(installed.challenges, prepared.challenges);
-            assert_eq!(installed.deadline, prepared.deadline);
-            if let Some((mut counting, asked)) = collection {
-                let counted = installed_confirmation(confirmation)
-                    .expect("the supervisor bound a nil solicitation");
-                assert_eq!(counted.solicitation.get(), asked.id.get());
-                // Nothing counts before the host's own reply does.
-                let missing = Err(PlannedShutdownBlock::Missing(host));
-                let (decided, _) = decision(&store, &counting, &clock, Some(TIMING), OUTAGE).await;
-                assert_eq!(decided, missing);
-                if let Some(other) = outsider.as_mut() {
-                    // Another enrolled host relays the confirmation on its
-                    // own authenticated channel. The gate refuses another
-                    // sender and keeps the solicitation outstanding.
-                    let (wrong, relayed): (NodeActor, MaintenanceConfirmation) =
-                        other.relay(&confirmation).await;
-                    assert_eq!(relayed, confirmation);
-                    assert_ne!(wrong, sender);
-                    assert_eq!(
-                        counting.record(
-                            AuthenticatedMaintenanceConfirmation::from_authenticated(
-                                wrong,
-                                asked,
-                                installed_confirmation(relayed).unwrap(),
-                            ),
-                            received,
-                        ),
-                        Err(MaintenanceConfirmationError::OtherSender)
-                    );
-                    let (decided, _) =
-                        decision(&store, &counting, &clock, Some(TIMING), OUTAGE).await;
-                    assert_eq!(decided, missing);
-                }
-                // The channel's own host counts, once. Its reply is used up.
+            let live = admitted.as_ref().unwrap().execution;
+            assert_eq!(live.node, host);
+            assert_eq!(live.execution_generation, generation);
+            assert_eq!(
+                applied.protected_executions().copied().collect::<Vec<_>>(),
+                [live]
+            );
+            assert!(applied.in_flight_placements().is_empty());
+            let mut gate = PlannedShutdownConfirmations::new(authority, &applied)
+                .expect("the gate refused the applied activation");
+            let asked = gate.solicit(host, request.id, instant(&clock)).unwrap();
+            collection = Some((gate, asked));
+            SolicitationId::new(asked.id.get()).unwrap()
+        } else {
+            SolicitationId::new(Uuid::new_v4()).unwrap()
+        };
+        put(&mut wire, &(relayed, solicitation)).await;
+        let confirmation: MaintenanceConfirmation =
+            read_frame(&mut wire, REQUEST_LIMIT).await.unwrap();
+        let received = instant(&clock);
+        assert_eq!(confirmation.solicitation, solicitation);
+        assert_eq!(confirmation.execution, request.execution);
+        assert_eq!(confirmation.origin, request.origin);
+        let installed = confirmation.installed;
+        assert_eq!(installed.offer, log_id(committed.position));
+        assert_eq!(installed.activation, log_id(activation.position));
+        assert_eq!(installed.request, request.id);
+        assert_eq!(installed.challenges, prepared.challenges);
+        assert_eq!(installed.deadline, prepared.deadline);
+        if let Some((mut counting, asked)) = collection {
+            let counted = installed_confirmation(confirmation)
+                .expect("the supervisor bound a nil solicitation");
+            assert_eq!(counted.solicitation.get(), asked.id.get());
+            // Nothing counts before the host's own reply does.
+            let missing = Err(PlannedShutdownBlock::Missing(host));
+            let (decided, _) = decision(&store, &counting, &clock, Some(TIMING), OUTAGE).await;
+            assert_eq!(decided, missing);
+            if let Some(other) = outsider.as_mut() {
+                // Another enrolled host relays the confirmation on its
+                // own authenticated channel. The gate refuses another
+                // sender and keeps the solicitation outstanding.
+                let (wrong, relayed): (NodeActor, MaintenanceConfirmation) =
+                    other.relay(&confirmation).await;
+                assert_eq!(relayed, confirmation);
+                assert_ne!(wrong, sender);
                 assert_eq!(
                     counting.record(
                         AuthenticatedMaintenanceConfirmation::from_authenticated(
-                            sender, asked, counted,
+                            wrong,
+                            asked,
+                            installed_confirmation(relayed).unwrap(),
                         ),
                         received,
                     ),
-                    Ok(true)
+                    Err(MaintenanceConfirmationError::OtherSender)
                 );
-                assert_eq!(
-                    counting.record(
-                        AuthenticatedMaintenanceConfirmation::from_authenticated(
-                            sender, asked, counted,
-                        ),
-                        instant(&clock),
-                    ),
-                    Err(MaintenanceConfirmationError::Unsolicited)
-                );
-                gate = Some((counting, counted));
+                let (decided, _) = decision(&store, &counting, &clock, Some(TIMING), OUTAGE).await;
+                assert_eq!(decided, missing);
             }
-            Some(activation)
+            // The channel's own host counts, once. Its reply is used up.
+            assert_eq!(
+                counting.record(
+                    AuthenticatedMaintenanceConfirmation::from_authenticated(
+                        sender, asked, counted,
+                    ),
+                    received,
+                ),
+                Ok(true)
+            );
+            assert_eq!(
+                counting.record(
+                    AuthenticatedMaintenanceConfirmation::from_authenticated(
+                        sender, asked, counted,
+                    ),
+                    instant(&clock),
+                ),
+                Err(MaintenanceConfirmationError::Unsolicited)
+            );
+            gate = Some((counting, counted));
         }
+        Some(activation)
     };
     let activations: Vec<_> = activation.clone().into_iter().collect();
 

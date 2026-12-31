@@ -1,7 +1,7 @@
-use super::document::{check_digest, manifest_type, Blob};
-use super::{digest, valid_digest, PullError, RegistryClient, Repository, MANIFEST_ACCEPT};
+use super::document::{Blob, check_digest, manifest_type};
+use super::{MANIFEST_ACCEPT, PullError, RegistryClient, Repository, digest, valid_digest};
 use reqwest::header::{
-    HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, LOCATION,
+    ACCEPT, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION,
     WWW_AUTHENTICATE,
 };
 use reqwest::{Response, StatusCode, Url};

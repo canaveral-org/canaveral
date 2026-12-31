@@ -6,10 +6,10 @@
 
 use super::*;
 use crate::node_system::{
-    details::LogRequest, network, Answer, GoBack, Hours, Hub, Install, Order, Outcome,
-    ServiceOrder, System, Track, UpdateSettings, CURRENT,
+    Answer, CURRENT, GoBack, Hours, Hub, Install, Order, Outcome, ServiceOrder, System, Track,
+    UpdateSettings, details::LogRequest, network,
 };
-use axum::{response::IntoResponse, Json};
+use axum::{Json, response::IntoResponse};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -325,9 +325,10 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
             "busy",
             "The machine is about to restart or shut down, or still tries other network settings. Nothing was added.",
         ),
-        Outcome::Answered(Answer::Refused) => {
-            ("refused", "The machine could not start it. Nothing was done.")
-        }
+        Outcome::Answered(Answer::Refused) => (
+            "refused",
+            "The machine could not start it. Nothing was done.",
+        ),
         Outcome::Undelivered => (
             "undelivered",
             "The machine did not collect the request. This request did nothing.",

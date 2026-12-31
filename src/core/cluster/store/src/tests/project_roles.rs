@@ -2,7 +2,7 @@
 //! Its log entries keep the rule they were written under.
 
 use super::*;
-use crate::format::{before_gate, SCHEMA_VERSION, SNAPSHOT_FORMAT};
+use crate::format::{SCHEMA_VERSION, SNAPSHOT_FORMAT, before_gate};
 use crate::raft::Prepared;
 use canaveral_domain::{
     CommandRules, ImageRef, PermanentConfig, PermanentManager, PermanentSpec, PermanentState,
@@ -730,8 +730,10 @@ async fn role_changes_survive_removal_restart_and_snapshot_install() {
         panic!("missing first admin");
     };
     let other_history = role_history(&store, other).await;
-    let [Resource::ProjectRoleChange(other_removal), Resource::ProjectRoleChange(other_first)] =
-        other_history.as_slice()
+    let [
+        Resource::ProjectRoleChange(other_removal),
+        Resource::ProjectRoleChange(other_first),
+    ] = other_history.as_slice()
     else {
         panic!("missing history for the other project");
     };

@@ -2,12 +2,12 @@
 //! offers them.
 
 use axum::{
-    response::{IntoResponse, Response},
     Json,
+    response::{IntoResponse, Response},
 };
 use canaveral_domain::MAX_SERVED_DATABASE_NAME;
 use canaveral_plugin::{Action, Plugin, Registry, Room};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// A name is one DNS label.
 const LONGEST_NAME: usize = 63;

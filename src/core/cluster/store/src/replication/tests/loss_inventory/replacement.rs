@@ -4,9 +4,9 @@ use crate::{
     tests::{command, operator},
 };
 use canaveral_domain::{
-    persistence::{record_protected_host_loss, Record, RecordKey, Transaction},
     ExecutionLossBounds, LossTimingProfile, LossTimingProvenance, MeshDrainBounds, Mutation,
     NodeBudgets, ProtectedHostLiveness, Resources,
+    persistence::{Record, RecordKey, Transaction, record_protected_host_loss},
 };
 
 #[tokio::test(start_paused = true)]
@@ -126,11 +126,13 @@ async fn replacement_applies_with_committed_placement_class(clustered: bool) {
         apply_without_failover(store, revoke.clone()).await,
         Applied::Rejected(canaveral_domain::ErrorCode::Forbidden).into()
     );
-    assert!(store
-        .mesh_exclusion(target, || None)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .mesh_exclusion(target, || None)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         store.write_mesh_fence(revoke).await.unwrap(),
         Applied::Empty.into()
@@ -165,11 +167,13 @@ async fn replacement_applies_with_committed_placement_class(clustered: bool) {
     let after_cluster = store.read_control_snapshot().await.unwrap().unwrap();
     assert_eq!(after_cluster.nodes, before_cluster.nodes);
     assert_eq!(after_cluster.cursor, before_cluster.cursor);
-    assert!(store
-        .stateless_replacement_receipt(source)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .stateless_replacement_receipt(source)
+            .await
+            .unwrap()
+            .is_none()
+    );
     for node in snapshot
         .nodes
         .iter()
@@ -188,11 +192,13 @@ async fn replacement_applies_with_committed_placement_class(clustered: bool) {
         apply_without_failover(store, replace(loss, revocation, ack())).await,
         Applied::Rejected(canaveral_domain::ErrorCode::Forbidden).into()
     );
-    assert!(store
-        .stateless_replacement_receipt(source)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .stateless_replacement_receipt(source)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(store.enable_vm_dispatch().await.unwrap());
 
     let release_current: MeshFenceCommand = serde_json::from_value(serde_json::json!({
@@ -267,11 +273,13 @@ async fn replacement_applies_with_committed_placement_class(clustered: bool) {
                 .unwrap(),
             ReplacementStep::Refused(canaveral_domain::ErrorCode::NoEligibleNode),
         );
-        assert!(store
-            .stateless_replacement_receipt(source)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .stateless_replacement_receipt(source)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let mut inventory = snapshot
             .nodes
             .iter()
@@ -589,9 +597,11 @@ async fn committed_joint_loss_closes_authority_with_mixed_local_settings() {
                 .unwrap(),
         );
     }
-    assert!(closures[0]
-        .as_ref()
-        .is_some_and(|loss| loss.closes_authority()));
+    assert!(
+        closures[0]
+            .as_ref()
+            .is_some_and(|loss| loss.closes_authority())
+    );
     assert_eq!(closures[0], closures[1]);
 
     group.close().await;
@@ -799,11 +809,13 @@ async fn lost_vm_delete_and_edit_release_without_placing_the_old_generation() {
         };
         assert!(after.reservation.is_none());
         assert!(!after.runnable);
-        assert!(store
-            .stateless_replacement_receipt(source)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .stateless_replacement_receipt(source)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             store
                 .read(Query {
@@ -1045,7 +1057,7 @@ async fn a_dispatched_permit_without_an_admission_can_be_withdrawn() {
 #[tokio::test(start_paused = true)]
 async fn legacy_vm_entries_and_snapshots_keep_local_placement() {
     use crate::{database::decode, raft::Backend};
-    use canaveral_domain::{persistence::Reader, PermanentProtection, PermanentWork, Subject};
+    use canaveral_domain::{PermanentProtection, PermanentWork, Subject, persistence::Reader};
     use openraft::storage::RaftStateMachine;
 
     let work: PermanentWork = decode(include_bytes!("legacy-vm/work.json")).unwrap();
@@ -1076,9 +1088,10 @@ async fn legacy_vm_entries_and_snapshots_keep_local_placement() {
         .unwrap();
     let admission = db
         .snapshot(move |rows| {
-            assert!(rows
-                .get(&RecordKey::PermanentProtection(work.object))?
-                .is_none());
+            assert!(
+                rows.get(&RecordKey::PermanentProtection(work.object))?
+                    .is_none()
+            );
             let View::PermanentExecution(execution) = canaveral_domain::read_view(
                 rows,
                 Query {

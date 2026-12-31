@@ -139,7 +139,7 @@ pub fn standing(vm: &VmResource) -> (Tone, String) {
         Some(PermanentReplicaState::Stopped) => (Tone::Danger, "Stopped"),
         Some(PermanentReplicaState::Uncertain) => (Tone::Warning, "Its machine does not answer"),
         Some(PermanentReplicaState::Unknown(other)) => {
-            return (Tone::Idle, format!("Other state ({other})"))
+            return (Tone::Idle, format!("Other state ({other})"));
         }
     };
     (tone, words.into())

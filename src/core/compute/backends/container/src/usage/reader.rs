@@ -1,4 +1,4 @@
-use super::{interface_totals, NetworkTotals};
+use super::{NetworkTotals, interface_totals};
 use crate::Execution;
 use std::{
     fs::{self, File},

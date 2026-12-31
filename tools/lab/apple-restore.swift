@@ -15,7 +15,7 @@ enum RestoreError: Error {
             switch error {
             case RestoreError.differentVolume:
                 report("The restore and staging directory must be on the same volume.")
-            case RestoreError.cloneRefused(let code):
+            case let RestoreError.cloneRefused(code):
                 report("Restore clonefile failed with errno \(code).")
             default:
                 report("Apple restore metadata or arguments could not be validated.")
@@ -65,7 +65,9 @@ enum RestoreError: Error {
         guard let config = image.mostFeaturefulSupportedConfiguration,
               config.hardwareModel.isSupported else { throw RestoreError.unsupported }
         let version = image.operatingSystemVersion
-        print("macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion) build \(image.buildVersion)")
+        print(
+            "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion) build \(image.buildVersion)"
+        )
         print("Minimum CPU count: \(config.minimumSupportedCPUCount)")
         print("Minimum memory bytes: \(config.minimumSupportedMemorySize)")
     }

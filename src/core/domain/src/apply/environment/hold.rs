@@ -448,32 +448,30 @@ fn assignment_hold(
     at: Timestamp,
     command: &Mutation,
 ) -> Decision<Option<Hold>> {
-    let hold = match active_hold(reader, node, at)? {
-        Some(hold) => Some(hold),
-        None => {
-            let reference = match command {
-                Mutation::AssignPermanent {
-                    object, replica, ..
-                } => {
-                    let workload = permanent_assignment(*object, *replica);
-                    records::get(reader, &PlacementKey::new(workload))?
-                }
-                Mutation::AdmitEphemeral { expected, .. }
-                | Mutation::AdmitOfferedEphemeral { expected, .. } => {
-                    let object = request_object(expected.project, expected.request_id);
-                    records::get(reader, &TriggerKey::new(object))?
-                }
-                _ => None,
-            };
-            match reference {
-                Some(reference) => {
-                    // This is cleanup for the request being placed. An
-                    // expired or fenced reservation no longer chooses its host.
-                    resolve_stored_hold(reader, reference)?
-                        .filter(|hold| hold.priority_node.is_some())
-                }
-                None => None,
+    let hold = if let Some(hold) = active_hold(reader, node, at)? {
+        Some(hold)
+    } else {
+        let reference = match command {
+            Mutation::AssignPermanent {
+                object, replica, ..
+            } => {
+                let workload = permanent_assignment(*object, *replica);
+                records::get(reader, &PlacementKey::new(workload))?
             }
+            Mutation::AdmitEphemeral { expected, .. }
+            | Mutation::AdmitOfferedEphemeral { expected, .. } => {
+                let object = request_object(expected.project, expected.request_id);
+                records::get(reader, &TriggerKey::new(object))?
+            }
+            _ => None,
+        };
+        match reference {
+            Some(reference) => {
+                // This is cleanup for the request being placed. An
+                // expired or fenced reservation no longer chooses its host.
+                resolve_stored_hold(reader, reference)?.filter(|hold| hold.priority_node.is_some())
+            }
+            None => None,
         }
     };
     let Some(hold) = hold else {

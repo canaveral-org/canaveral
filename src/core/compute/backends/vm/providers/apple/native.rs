@@ -1,14 +1,14 @@
 use super::*;
 use crate::{
-    apple_protocol::{self, FIFO_FRAME_LIMIT},
     Architecture, Limits,
+    apple_protocol::{self, FIFO_FRAME_LIMIT},
 };
 use std::{
     os::unix::process::CommandExt,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, LazyLock, Weak,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Instant,
@@ -75,10 +75,10 @@ impl Process {
     /// watched helper is never reaped by this process.
     fn reaped(&self) -> bool {
         match self {
-            Process::Child { child, .. } => child
+            Self::Child { child, .. } => child
                 .lock()
                 .is_ok_and(|mut child| child_reaped(&mut child).unwrap_or(false)),
-            Process::Watched(..) => false,
+            Self::Watched(..) => false,
         }
     }
 }
@@ -112,41 +112,43 @@ impl ControlChannel {
 
     fn keepalive(channel: &Arc<Self>) -> io::Result<()> {
         let channel = Arc::downgrade(channel);
-        thread::Builder::new().spawn(move || loop {
-            thread::sleep(KEEPALIVE_INTERVAL);
-            let Some(channel) = channel.upgrade() else {
-                break;
-            };
-            if channel.broken.load(Ordering::Acquire) {
-                break;
-            }
-            // The helper measures idleness after an operation completes.
-            // A busy gate therefore needs no concurrent keepalive.
-            let Ok(_gate) = channel.gate.try_lock() else {
-                continue;
-            };
-            let result = channel.exchange_locked(
-                Frame {
-                    id: Uuid::new_v4().as_u64_pair().0,
-                    session: None,
-                    owner: None,
-                    message: Request::Hello {
-                        versions: vec![VERSION],
+        thread::Builder::new().spawn(move || {
+            loop {
+                thread::sleep(KEEPALIVE_INTERVAL);
+                let Some(channel) = channel.upgrade() else {
+                    break;
+                };
+                if channel.broken.load(Ordering::Acquire) {
+                    break;
+                }
+                // The helper measures idleness after an operation completes.
+                // A busy gate therefore needs no concurrent keepalive.
+                let Ok(_gate) = channel.gate.try_lock() else {
+                    continue;
+                };
+                let result = channel.exchange_locked(
+                    Frame {
+                        id: Uuid::new_v4().as_u64_pair().0,
+                        session: None,
+                        owner: None,
+                        message: Request::Hello {
+                            versions: vec![VERSION],
+                        },
                     },
-                },
-                KEEPALIVE_BOUND,
-            );
-            // The helper's supported versions are fixed for a run, so this
-            // renegotiates the version the session already uses.
-            if !matches!(
-                result,
-                Ok(Frame {
-                    message: Reply::Hello { version: VERSION },
-                    ..
-                })
-            ) {
-                channel.close();
-                break;
+                    KEEPALIVE_BOUND,
+                );
+                // The helper's supported versions are fixed for a run, so this
+                // renegotiates the version the session already uses.
+                if !matches!(
+                    result,
+                    Ok(Frame {
+                        message: Reply::Hello { version: VERSION },
+                        ..
+                    })
+                ) {
+                    channel.close();
+                    break;
+                }
             }
         })?;
         Ok(())
@@ -167,7 +169,7 @@ impl ControlChannel {
                 },
                 &frame,
             )
-            .and_then(|_| {
+            .and_then(|()| {
                 apple_protocol::read(Budgeted {
                     file: output,
                     deadline,
@@ -576,8 +578,8 @@ impl Backend for NativeBackend {
         let ok = unsafe {
             libc::sysctlbyname(
                 c"kern.hv_support".as_ptr(),
-                (&mut supported as *mut libc::c_int).cast(),
-                &mut size,
+                (&raw mut supported).cast(),
+                &raw mut size,
                 std::ptr::null_mut(),
                 0,
             )
@@ -616,7 +618,7 @@ impl Backend for NativeBackend {
         let mut scale = Timebase { numer: 0, denom: 0 };
         // SAFETY: the OS writes a timebase into valid storage and returns a clock count.
         let ticks = unsafe {
-            if mach_timebase_info(&mut scale) != 0 || scale.denom == 0 {
+            if mach_timebase_info(&raw mut scale) != 0 || scale.denom == 0 {
                 return Err(DriverError::Failed(ErrorCode::DeadlineUnsupported));
             }
             mach_continuous_time()
@@ -690,8 +692,8 @@ impl Backend for NativeBackend {
                     }
                 }
                 Ok(())
-            });
-        }
+            })
+        };
         // std reaps a child whose exec failed before spawn returns an error,
         // so an error here means no helper process exists for this generation.
         let mut child = command
@@ -708,7 +710,7 @@ impl Backend for NativeBackend {
                     &(run.generation, helper),
                 )
             });
-        let wire = record_identity.and_then(|_| {
+        let wire = record_identity.and_then(|()| {
             let input = child.stdin.take().ok_or_else(unknown)?;
             let output = child.stdout.take().ok_or_else(unknown)?;
             use std::os::fd::AsRawFd;
@@ -840,7 +842,7 @@ impl Backend for NativeBackend {
                 Ok(true) => {
                     return Err(DriverError::Refused(
                         ErrorCode::InstanceStillHasALiveProcess,
-                    ))
+                    ));
                 }
                 Err(_) => return Err(DriverError::Refused(ErrorCode::CannotVerifyProcessIdentity)),
             }
@@ -923,7 +925,7 @@ impl NativeBackend {
                 match child.try_wait() {
                     Ok(Some(status)) if status.success() => return Ok(()),
                     Ok(None) if Instant::now() < deadline => {
-                        thread::sleep(Duration::from_millis(5))
+                        thread::sleep(Duration::from_millis(5));
                     }
                     _ => {
                         let _ = child.kill();
@@ -1029,7 +1031,7 @@ trait Reapable {
 
 impl Reapable for Process {
     fn reaped(&self) -> bool {
-        Process::reaped(self)
+        Self::reaped(self)
     }
 }
 
@@ -1339,7 +1341,7 @@ fn host_identity() -> Result<Uuid> {
         tv_nsec: 0,
     };
     // SAFETY: Darwin writes exactly one 16-byte UUID into the buffer.
-    let status = unsafe { libc::gethostuuid(buffer.as_mut_ptr(), &timeout) };
+    let status = unsafe { libc::gethostuuid(buffer.as_mut_ptr(), &raw const timeout) };
     let identity = Uuid::from_bytes(buffer);
     if status != 0 || identity.is_nil() {
         return Err(unknown());
@@ -1348,14 +1350,14 @@ fn host_identity() -> Result<Uuid> {
 }
 
 fn boot_session() -> Result<Uuid> {
-    let mut buffer = [0u8; 64];
+    let mut buffer = [0_u8; 64];
     let mut size = buffer.len();
     // SAFETY: sysctl receives writable storage of exactly the supplied size.
     let status = unsafe {
         libc::sysctlbyname(
             c"kern.bootsessionuuid".as_ptr(),
             buffer.as_mut_ptr().cast(),
-            &mut size,
+            &raw mut size,
             std::ptr::null_mut(),
             0,
         )
@@ -1385,9 +1387,9 @@ fn private_directory(path: &Path) -> io::Result<()> {
 
 fn private_fifo_metadata(info: &fs::Metadata) -> io::Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    // SAFETY: geteuid has no arguments or preconditions.
     if !info.file_type().is_fifo()
         || info.mode() & 0o077 != 0
+        // SAFETY: geteuid has no arguments or preconditions.
         || info.uid() != unsafe { libc::geteuid() }
     {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -1460,7 +1462,7 @@ impl<T> Budgeted<'_, T> {
             }
             match call(self.file) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(2))
+                    thread::sleep(Duration::from_millis(2));
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
                 result => return result,
@@ -1488,7 +1490,7 @@ impl FifoChannel {
     fn discard_stale_replies(&mut self) -> io::Result<()> {
         use io::Read;
         self.verify()?;
-        let mut junk = [0u8; 4096];
+        let mut junk = [0_u8; 4096];
         for _ in 0..256 {
             match self.reply.read(&mut junk) {
                 Ok(0) => return Ok(()),
@@ -1809,7 +1811,7 @@ mod tests {
             .unwrap();
         let directory = root.path();
         let set = |path: &Path, mode: u32| {
-            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
         };
         let (input, output) = (directory.join("attach.in"), directory.join("attach.out"));
 

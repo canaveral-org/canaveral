@@ -5,20 +5,20 @@
 //! a local receipt for the drain it requested, so a later run can finish it.
 
 use super::{
-    render::{self, Cell, Listing, Tone},
     Api, Failure,
+    render::{self, Cell, Listing, Tone},
 };
 use crate::local;
 use canaveral_sdk::{
+    Body, ListOptions,
     types::{
         LeavingHow, MaintenanceBlockReason, NodeMaintenance, NodeMaintenanceReport, NotBackReason,
         RunningProgram, WorkRef,
     },
-    Body, ListOptions,
 };
 use clap::Args;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -151,7 +151,9 @@ impl<'a> DrainReceipts<'a> {
 
     fn warn(&mut self, say: &mut dyn FnMut(&str)) {
         if !std::mem::replace(&mut self.warned, true) {
-            say("Could not update the local drain receipt. The upgrade can continue while this command stays open.");
+            say(
+                "Could not update the local drain receipt. The upgrade can continue while this command stays open.",
+            );
         }
     }
 }
@@ -498,12 +500,12 @@ fn check_state_format(
             Some(_) => {
                 return Err(local(
                     "the new version stores the cluster's state differently. Control machines with the old and the new version cannot work together, so these machines cannot be updated one at a time",
-                ))
+                ));
             }
             None => {
                 return Err(local(
                     "a control machine does not say how it stores the cluster's state, because its version is too old. Update the control machines by hand this time",
-                ))
+                ));
             }
         }
     }
@@ -1046,7 +1048,7 @@ mod tests {
             FakeResponse::new(200, json!({"id": id(99)})),
         );
         for report in reports {
-            let reply = match &report[..] {
+            let reply = match &*report {
                 [] => FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
                 nodes => {
                     let pending = nodes.iter().filter(|node| node["installerPending"] == true)
@@ -1080,7 +1082,7 @@ mod tests {
         let mut lines = Vec::new();
         let result = upgrade(arguments)
             .follow(&api, Duration::ZERO, &mut |line| {
-                lines.push(line.to_owned())
+                lines.push(line.to_owned());
             })
             .await;
         let changes = fake
@@ -1249,13 +1251,17 @@ mod tests {
         let control = json!({"control": true});
         let both = || vec![node(1), second(control.clone())];
         assert!(refused(&[], both()).await.contains("--state-format"));
-        assert!(refused(&["--state-format", "71"], both())
-            .await
-            .contains("cannot work together"));
+        assert!(
+            refused(&["--state-format", "71"], both())
+                .await
+                .contains("cannot work together")
+        );
         let silent = second(json!({"control": true, "software": {}}));
-        assert!(refused(&["--state-format", "70"], vec![node(1), silent])
-            .await
-            .contains("too old"));
+        assert!(
+            refused(&["--state-format", "70"], vec![node(1), silent])
+                .await
+                .contains("too old")
+        );
         // With the same format, and with one control machine, it plans.
         for (arguments, nodes) in [
             (&["--state-format", "70", "--plan"][..], both()),

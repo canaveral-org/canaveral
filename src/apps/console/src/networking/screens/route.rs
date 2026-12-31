@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Kind, Live, Published, Session, WithSpec},
+    api::{self, Kind, Live, Published, Session, WithSpec, live},
     kit::{self, ButtonKind, ButtonState, Gap, OnSelect},
     model::{
         live::LiveState,
@@ -28,13 +28,13 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, Done, Form},
-    permanent::{self, field, Reload},
-    routes::{
-        known_services, route_choices, route_fields, route_form, service_names, standing,
-        target_id, Services, Shown,
-    },
     Navigate,
+    change_dialog::{self, Change, ChangeDialog, Done, Form},
+    permanent::{self, Reload, field},
+    routes::{
+        Services, Shown, known_services, route_choices, route_fields, route_form, service_names,
+        standing, target_id,
+    },
 };
 
 /// What the route publishes, read once its listener is known.
@@ -575,11 +575,10 @@ impl RouteScreen {
             })
             .collect();
         let record = kit::setting_rows("dns-record", "DNS record", rows, cx);
-        let mut content =
-            vec![
-                kit::wide_section("dns-instruction", instruction.clone(), record, cx)
-                    .into_any_element(),
-            ];
+        let mut content = vec![
+            kit::wide_section("dns-instruction", instruction.clone(), record, cx)
+                .into_any_element(),
+        ];
         content.extend(
             words::last_check(status)
                 .map(|check| kit::quiet_line("last-check", check, cx).into_any_element()),

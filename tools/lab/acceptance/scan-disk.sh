@@ -10,7 +10,9 @@ export CVL_SCAN_PATTERN=$scratch/pattern
 
 if (($# == 0)); then
   for required in /var/lib/canaveral-core /etc/canaveral-core /var/lib/.canaveral-core-install.json; do
-    if [[ ! -e $required ]]; then printf 'read_error path=%q\n' "$required"; exit 2; fi
+    if [[ ! -e $required ]]; then
+      printf 'read_error path=%q\n' "$required"; exit 2
+    fi
   done
   set -- /var/lib/canaveral-core /etc/canaveral-core /var/lib/.canaveral-core-install.json
   if [[ -d /var/lib/canaveral-containers ]]; then set -- "$@" /var/lib/canaveral-containers; fi
@@ -64,7 +66,9 @@ awk '
   { print }
   END { printf "files_scanned=%d nsfs_skipped=%d\n", scanned, namespaces }
 ' "$scratch/out"
-if grep -q '^read_error ' "$scratch/out"; then result=2
-elif grep -q '^match ' "$scratch/out" && ((result == 0)); then result=3
+if grep -q '^read_error ' "$scratch/out"; then
+  result=2
+elif grep -q '^match ' "$scratch/out" && ((result == 0)); then
+  result=3
 fi
 exit "$result"

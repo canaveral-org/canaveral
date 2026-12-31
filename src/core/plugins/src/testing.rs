@@ -2,8 +2,8 @@
 //! different kinds that keep them.
 
 use crate::{
-    name, Action, Blob, Capacity, Data, Endpoint, Image, Plugin, Ready, Requirement, Room, Server,
-    State, Stop,
+    Action, Blob, Capacity, Data, Endpoint, Image, Plugin, Ready, Requirement, Room, Server, State,
+    Stop, name,
 };
 
 /// Panics with the promise that `plugin` breaks.

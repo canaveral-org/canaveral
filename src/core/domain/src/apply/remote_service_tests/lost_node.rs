@@ -4,7 +4,7 @@
 
 use super::stop::{drive, edit, execution, held, only, report, running, start, stop, tick, work};
 use super::*;
-use crate::container::{plan_lost, LostAction, LostPermit};
+use crate::container::{LostAction, LostPermit, plan_lost};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const OPERATOR: fn() -> Actor = || Actor::Session(verifier(1));

@@ -1,12 +1,12 @@
 use super::{loss_inventory::placed_group, maintenance::collected, *};
 use crate::replication::planned_shutdown::challenge_digest;
-use canaveral_domain::{
-    permanent_assignment, testing::compute::VmExecutionFixture, testing::ProtectedSequence,
-    Applied, NodeActor, ProtectedExecution, LEASE_DURATION_NS,
-};
-use std::collections::BTreeMap;
 use MaintenanceConfirmationError as ConfirmError;
 use PlannedShutdownBlock as Block;
+use canaveral_domain::{
+    Applied, LEASE_DURATION_NS, NodeActor, ProtectedExecution, permanent_assignment,
+    testing::ProtectedSequence, testing::compute::VmExecutionFixture,
+};
+use std::collections::BTreeMap;
 
 type Change<'a> = &'a dyn Fn(&mut InstalledMaintenanceConfirmation);
 type Gate = PlannedShutdownConfirmations;
@@ -390,7 +390,7 @@ fn planned_shutdown_counts_only_exact_authenticated_live_confirmations() {
         &|c| c.execution.generation = Uuid::from_u128(64_102),
         &|c| {
             c.execution.generation =
-                protected(narrow_host(), Uuid::from_u128(63_003)).execution_generation
+                protected(narrow_host(), Uuid::from_u128(63_003)).execution_generation;
         },
         &|c| c.origin.supervisor = 2,
         &|c| c.origin.boot = Uuid::from_u128(64_103),
@@ -506,7 +506,7 @@ fn planned_shutdown_accepts_only_solicited_correlated_replies() {
     );
     let echoes: [&dyn Fn(&mut ConfirmationSolicitation); 3] =
         [&|s| s.offer.index = 29, &|s| s.activation.term = 6, &|s| {
-            s.request = second
+            s.request = second;
         }];
     for change in echoes {
         let mut echo = solicit(&mut gate, wide_host(), first, 0);
@@ -1482,9 +1482,10 @@ async fn planned_shutdown_reads_applied_coverage_and_recollects_under_a_new_lead
     );
     let mut gate = Gate::new(authority, &current).unwrap();
     confirm_all(&mut gate, &current, &successor, 0, 0);
-    assert!(gate
-        .decide(authority, &current, timing, outage, now)
-        .is_ok());
+    assert!(
+        gate.decide(authority, &current, timing, outage, now)
+            .is_ok()
+    );
 
     // The new leader inherits the activation but none of the confirmations
     // or solicitations.

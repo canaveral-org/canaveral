@@ -1,8 +1,8 @@
 //! An organisation's images in containerd, for [`crate::registry::local`].
-use super::{required, snapshot_key, wire as w, Shared, ROOT, SNAPSHOTTER};
-use crate::registry::local::{Layer, Registered, Store};
-use crate::registry::Archive;
+use super::{ROOT, SNAPSHOTTER, Shared, required, snapshot_key, wire as w};
 use crate::Error;
+use crate::registry::Archive;
+use crate::registry::local::{Layer, Registered, Store};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use uuid::Uuid;

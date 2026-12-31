@@ -11,14 +11,22 @@ import { join, normalize } from 'node:path';
 import { Transform } from 'node:stream';
 
 const [folder, port] = process.argv.slice(2);
-if (!port) throw new Error('Usage: server.mjs FOLDER PORT');
+if (!port) {
+  throw new Error('Usage: server.mjs FOLDER PORT');
+}
 const fault = () => {
-  try { return readFileSync(join(folder, '.fault'), 'utf8').trim().split(' '); } catch { return []; }
+  try {
+    return readFileSync(join(folder, '.fault'), 'utf8').trim().split(' ');
+  } catch {
+    return [];
+  }
 };
 
 createServer((request, response) => {
   const path = normalize(decodeURIComponent(new URL(request.url, 'http://lab').pathname));
-  if (!path.startsWith('/file/')) return response.writeHead(302, { location: `/file${path}` }).end();
+  if (!path.startsWith('/file/')) {
+    return response.writeHead(302, { location: `/file${path}` }).end();
+  }
   const name = path.slice('/file/'.length);
   const file = join(folder, name);
   const size = statSync(file, { throwIfNoEntry: false })?.isFile() ? statSync(file).size : null;
@@ -33,13 +41,22 @@ createServer((request, response) => {
     response.on('finish', () => console.log(`done ${name}`));
     return createReadStream(file).pipe(response);
   }
-  let left = Math.floor(size * percent / 100);
-  createReadStream(file, { end: Math.max(left - 1, 0) }).pipe(new Transform({
-    transform(block, _, next) { left -= block.length; next(null, block); },
-    // The rest never comes. The connection stays open, or it ends.
-    flush() {
-      console.log(`${kind} ${name}`);
-      if (kind === 'cut') setTimeout(() => response.destroy(), 200);
-    },
-  })).pipe(response, { end: false });
+  let left = Math.floor((size * percent) / 100);
+  createReadStream(file, { end: Math.max(left - 1, 0) })
+    .pipe(
+      new Transform({
+        transform(block, _, next) {
+          left -= block.length;
+          next(null, block);
+        },
+        // The rest never comes. The connection stays open, or it ends.
+        flush() {
+          console.log(`${kind} ${name}`);
+          if (kind === 'cut') {
+            setTimeout(() => response.destroy(), 200);
+          }
+        },
+      }),
+    )
+    .pipe(response, { end: false });
 }).listen(Number(port), '127.0.0.1');

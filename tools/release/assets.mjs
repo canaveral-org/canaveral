@@ -10,7 +10,12 @@ export const PACKAGES = { canaverald: 'canaverald', canaveral: 'canaveral-cli' }
  * that needs a newer one.
  */
 export const TARGETS = {
-  'linux-x86_64': { os: 'linux', arch: 'x86_64', triple: 'x86_64-unknown-linux-gnu', glibc: '2.36' },
+  'linux-x86_64': {
+    os: 'linux',
+    arch: 'x86_64',
+    triple: 'x86_64-unknown-linux-gnu',
+    glibc: '2.36',
+  },
   'linux-arm64': { os: 'linux', arch: 'arm64', triple: 'aarch64-unknown-linux-gnu', glibc: '2.36' },
   'macos-arm64': { os: 'macos', arch: 'arm64', triple: 'aarch64-apple-darwin', macos: '15.0' },
 };
@@ -45,15 +50,19 @@ export function signingIdentity(version) {
 
 export function archiveRoot(version, target) {
   parseVersion(version);
-  if (!Object.hasOwn(TARGETS, target)) throw new Error(`Unknown release target ${target}.`);
+  if (!Object.hasOwn(TARGETS, target)) {
+    throw new Error(`Unknown release target ${target}.`);
+  }
   return `canaveral-${version}-${target}`;
 }
-export const archiveName = (version, target) => archiveRoot(version, target) + '.tar.gz';
-export const sbomName = (version, target) => archiveName(version, target) + '.cdx.json';
+export const archiveName = (version, target) => `${archiveRoot(version, target)}.tar.gz`;
+export const sbomName = (version, target) => `${archiveName(version, target)}.cdx.json`;
 
 /** Every file SHA256SUMS must list, in the order it lists them. */
 export function coveredAssets(version, extras = EXTRA_ASSETS) {
   const names = [RECORD, ...Object.keys(extras)];
-  for (const target of Object.keys(TARGETS)) names.push(archiveName(version, target), sbomName(version, target));
-  return names.sort();
+  for (const target of Object.keys(TARGETS)) {
+    names.push(archiveName(version, target), sbomName(version, target));
+  }
+  return names.toSorted();
 }

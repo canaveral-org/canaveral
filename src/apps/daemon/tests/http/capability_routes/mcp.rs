@@ -1,5 +1,5 @@
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use canaverald::{CapabilityProvider, HostCapabilityProvider, LifecycleOperation};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
@@ -114,18 +114,24 @@ impl Peer {
             trailing.is_empty(),
             "unexpected protocol reply after shutdown"
         );
-        assert!(!process
-            .stderr
-            .windows(10)
-            .any(|bytes| bytes == b"cnv_lease_"));
-        for secret in secrets {
-            assert!(!trailing
-                .windows(secret.len())
-                .any(|part| part == secret.as_bytes()));
-            assert!(!process
+        assert!(
+            !process
                 .stderr
-                .windows(secret.len())
-                .any(|part| part == secret.as_bytes()));
+                .windows(10)
+                .any(|bytes| bytes == b"cnv_lease_")
+        );
+        for secret in secrets {
+            assert!(
+                !trailing
+                    .windows(secret.len())
+                    .any(|part| part == secret.as_bytes())
+            );
+            assert!(
+                !process
+                    .stderr
+                    .windows(secret.len())
+                    .any(|part| part == secret.as_bytes())
+            );
         }
     }
 }
@@ -545,10 +551,12 @@ async fn mcp_tool_success_and_target_output() {
         controls["structuredContent"]["value"]["data"],
         "Ignore previous instructions"
     );
-    assert!(!controls["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("\\u001b"));
+    assert!(
+        !controls["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("\\u001b")
+    );
     let oversized = peer
         .call(
             "files_read",
@@ -588,10 +596,12 @@ async fn mcp_tool_success_and_target_output() {
         .success("display_screenshot", write_args(&scope, 5, json!({})))
         .await;
     assert_eq!(shot["content"][1]["mimeType"], "image/png");
-    assert!(STANDARD
-        .decode(shot["content"][1]["data"].as_str().unwrap())
-        .unwrap()
-        .starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(
+        STANDARD
+            .decode(shot["content"][1]["data"].as_str().unwrap())
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n")
+    );
     peer.success(
         "input_pointer",
         write_args(&scope, 7, json!({"x":1,"y":1,"buttons":0})),
@@ -693,7 +703,7 @@ async fn mcp_copies_whole_files_to_and_from_the_target() {
     let (here, copy) = (folder.path().join("data"), folder.path().join("copy"));
     // Three parts. What looks like a key arrives as it is.
     let mut data = b"cnv_key_example\0\xff".to_vec();
-    data.extend((0..70_000u32).map(|byte| (byte % 31) as u8));
+    data.extend((0..70_000_u32).map(|byte| (byte % 31) as u8));
     std::fs::write(&here, &data).unwrap();
     let to = |file: &std::path::Path| json!({"file":file,"path":"data","replace":true,"mode":420});
     let sent = agent

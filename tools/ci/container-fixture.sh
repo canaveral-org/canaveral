@@ -15,7 +15,6 @@ engine=
 cgroup="/sys/fs/cgroup/canaveral-${fixture##*.}"
 cgroup=${cgroup,,}
 
-
 fixture_ctr() {
   sudo -n "$fixture/bin/ctr" --address "$socket" --timeout 5s --namespace "$namespace" "$@"
 }
@@ -23,14 +22,14 @@ cleanup_container_fixture() {
   local result=$?
   trap - EXIT
   if [[ -n "$engine" ]]; then
-    if (( result != 0 )) || [[ ${CNV_CONTAINER_FIXTURE_LOGS:-0} == 1 ]]; then
+    if ((result != 0)) || [[ ${CNV_CONTAINER_FIXTURE_LOGS:-0} == 1 ]]; then
       # Keep the shim files that remain. Containerd also forwards live shim logs.
       printf '%s\n' '--- shim and runc diagnostics ---' >&2
       sudo find "$fixture/state" -type f \( -name log.json -o -name log \) \
         -print -exec tail -c 8192 -- {} \; >&2 || true
       sudo tail -c 8192 -- "$fixture/runc.stderr" >&2 || true
     fi
-    if (( result != 0 )); then
+    if ((result != 0)); then
       local task
       while IFS= read -r task; do
         [[ -n "$task" ]] || continue
@@ -40,11 +39,11 @@ cleanup_container_fixture() {
     fi
     sudo -n kill -TERM "$engine" 2>/dev/null || true
     wait "$engine" 2>/dev/null || true
-    if (( result != 0 )) || [[ ${CNV_CONTAINER_FIXTURE_LOGS:-0} == 1 ]]; then
+    if ((result != 0)) || [[ ${CNV_CONTAINER_FIXTURE_LOGS:-0} == 1 ]]; then
       printf '%s\n' '--- containerd and forwarded shim logs ---' >&2
       cat "$downloads/engine.log" >&2
     fi
-    if (( result != 0 )); then
+    if ((result != 0)); then
       sudo tail -c 4096 -- "$fixture/runc.stderr" 2>/dev/null |
         awk 'NF && $0 != "fixture rejected runc create before execution" { line=$0 }
              END { if (line != "") print "Final runc/workload stderr: " line }' >&2 || true
@@ -88,7 +87,7 @@ fetch_pin() {
   digest=$(jq -er --arg arch "$arch" --arg name "$name" '.[$arch][] | select(.name == $name) | .sha256' "$pins")
   bytes=$(jq -er --arg arch "$arch" --arg name "$name" '.[$arch][] | select(.name == $name) | .bytes' "$pins")
   curl --fail --location --retry 2 --retry-all-errors --max-time 120 --output "$downloads/$name" "$url"
-  test "$(wc -c < "$downloads/$name" | tr -d ' ')" = "$bytes"
+  test "$(wc -c <"$downloads/$name" | tr -d ' ')" = "$bytes"
   printf '%s  %s\n' "$digest" "$downloads/$name" | sha256sum --check
 }
 fetch_pin containerd
@@ -114,7 +113,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
   -keyout "$downloads/registry-ca.key" -out "$downloads/registry-ca.pem"
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -subj /CN=127.0.0.1 -keyout "$downloads/registry.key" -out "$downloads/registry.csr"
-printf '%s\n' 'subjectAltName=IP:127.0.0.1,DNS:registry.canaveral.test' 'extendedKeyUsage=serverAuth' > "$downloads/registry.ext"
+printf '%s\n' 'subjectAltName=IP:127.0.0.1,DNS:registry.canaveral.test' 'extendedKeyUsage=serverAuth' >"$downloads/registry.ext"
 openssl x509 -req -CA "$downloads/registry-ca.pem" -CAkey "$downloads/registry-ca.key" \
   -CAcreateserial -days 1 -in "$downloads/registry.csr" -extfile "$downloads/registry.ext" \
   -outform DER -out "$downloads/registry-cert.der"
@@ -185,7 +184,7 @@ start_container_engine() {
   engine=$!
   local deadline=$((SECONDS + 30))
   until fixture_ctr version >/dev/null 2>&1; do
-    kill -0 "$engine" && (( SECONDS < deadline )) || exit 1
+    kill -0 "$engine" && ((SECONDS < deadline)) || exit 1
   done
   sudo chmod 0600 "$socket"
 }

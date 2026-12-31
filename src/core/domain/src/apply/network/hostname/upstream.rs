@@ -184,7 +184,7 @@ pub(super) fn release(
     };
     match retirement {
         Some(revision) => {
-            project_network::retire_attachment(plan, reader, project, attachment, revision)?
+            project_network::retire_attachment(plan, reader, project, attachment, revision)?;
         }
         None => project_network::release_fenced_attachment(plan, reader, project, attachment)?,
     }

@@ -49,7 +49,7 @@ pub(crate) fn read(text: &str, problems: &mut Vec<Problem>) -> Result<Node, Prob
                 return Err(Problem::new(
                     line,
                     "a file describes one stack, so it cannot have a second document",
-                ))
+                ));
             }
             event => root = Some(reader.node(event, line, 0)?),
         }

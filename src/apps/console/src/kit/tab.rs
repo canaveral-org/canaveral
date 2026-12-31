@@ -1,9 +1,9 @@
 //! One appearance for each tab of a page or panel.
 
 use gpui_kit::{
-    base::ObservedElement, component::ActiveTheme as _, div, App, Div, FocusHandle,
-    InteractiveElement as _, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _,
+    App, Div, FocusHandle, InteractiveElement as _, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, base::ObservedElement,
+    component::ActiveTheme as _, div,
 };
 
 use super::{colors, measure};

@@ -6,7 +6,7 @@ source "$here/group-F.sh"
 source "$here/container-counts.sh"
 
 recovery_page() {
-  [[ $(curl --fail --silent --max-time 4 --cacert "$CVL_REGISTRY/ca.pem"     --resolve "recovery.example.com:443:$1" https://recovery.example.com/cgi-bin/page) == api-online ]]
+  [[ $(curl --fail --silent --max-time 4 --cacert "$CVL_REGISTRY/ca.pem" --resolve "recovery.example.com:443:$1" https://recovery.example.com/cgi-bin/page) == api-online ]]
 }
 ready_stack() { replicas_ready web 3 && replicas_ready api 2; }
 
@@ -71,7 +71,7 @@ watch_counts() {
   while :; do
     line=
     for slot in 4 5 6; do
-      address=${addresses[slot-4]}
+      address=${addresses[slot - 4]}
       count=$(running_tasks "$address" 2>/dev/null) && [[ $count =~ ^[0-9]+$ ]] || count='?'
       line+="${line:+,}n$slot:$count"
     done
@@ -133,7 +133,9 @@ scenario() {
 
   publication() {
     wait_for 150 ready_stack || return
-    if ! wait_for 120 hosts_serving; then show_pages; return 1; fi
+    if ! wait_for 120 hosts_serving; then
+      show_pages; return 1
+    fi
     wait_for 30 same_task_counts || return
     printf 'services=2 ready_web=3 ready_api=2 answering_addresses=3 tasks=%s' "$(task_counts)"
   }

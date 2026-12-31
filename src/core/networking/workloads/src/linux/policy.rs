@@ -1,8 +1,8 @@
-use crate::{Deadline, Egress, Endpoint, EndpointState, Error, Subnet, SSH_PORT};
+use crate::{Deadline, Egress, Endpoint, EndpointState, Error, SSH_PORT, Subnet};
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-pub(crate) use crate::address::{public, INTERNAL};
+pub(crate) use crate::address::{INTERNAL, public};
 
 /// DNS queries one source may send each second, with the same burst. The
 /// resolver applies the same budget per attachment.
@@ -239,8 +239,12 @@ impl Filter<'_> {
             // its packets skip connection tracking. The table is shared by
             // every project on the host: flows one project opens to its
             // other hosts must not use up the entries another project needs.
-            mesh_ingress = format!("  iifname \"{b}\" ip saddr {subnet} ip daddr {project} ip daddr != {subnet} notrack\n  iifname \"{mesh}\" ip saddr {project} ip saddr != {subnet} ip daddr {subnet} notrack accept\n");
-            mesh_forwarding = format!("  iifname \"{b}\" oifname \"{mesh}\" ip saddr {subnet} ip daddr {project} ip daddr != {subnet} accept\n  iifname \"{mesh}\" oifname \"{b}\" ip saddr {project} ip saddr != {subnet} ip daddr {subnet} accept\n");
+            mesh_ingress = format!(
+                "  iifname \"{b}\" ip saddr {subnet} ip daddr {project} ip daddr != {subnet} notrack\n  iifname \"{mesh}\" ip saddr {project} ip saddr != {subnet} ip daddr {subnet} notrack accept\n"
+            );
+            mesh_forwarding = format!(
+                "  iifname \"{b}\" oifname \"{mesh}\" ip saddr {subnet} ip daddr {project} ip daddr != {subnet} accept\n  iifname \"{mesh}\" oifname \"{b}\" ip saddr {project} ip saddr != {subnet} ip daddr {subnet} accept\n"
+            );
         }
         writeln!(rules, " chain address_guard {{ type filter hook prerouting priority raw; policy accept;\n{mesh_ingress}  iifname != \"{b}\" ip saddr {subnet} drop\n  iifname != \"{b}\" ip daddr {subnet} drop\n }}").expect("String writes");
         let dns = self.dns_port;
@@ -461,12 +465,14 @@ mod tests {
         }
         // Connection state is read on the uplink path, by the resolver's
         // limits, and for the answers of a virtual machine to its own host.
-        assert!(slice
-            .lines()
-            .filter(|line| line.contains(" ct "))
-            .all(|line| line.contains("\"wan0\"")
-                || line.contains("dport 53")
-                || line.ends_with("tcp sport 22 ct state established accept")));
+        assert!(
+            slice
+                .lines()
+                .filter(|line| line.contains(" ct "))
+                .all(|line| line.contains("\"wan0\"")
+                    || line.contains("dport 53")
+                    || line.ends_with("tcp sport 22 ct state established accept"))
+        );
         assert!(!boundary.contains(" ct "));
     }
 
@@ -554,7 +560,9 @@ mod tests {
     #[test]
     fn routed_guards_allow_only_dns_and_explicit_public_egress() {
         let text = render(&[port(2, Egress::None, None), port(3, Egress::Outbound, None)]);
-        assert!(text.contains("iifname != \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 drop"));
+        assert!(text.contains(
+            "iifname != \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 drop"
+        ));
         assert!(text.contains("iifname \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 accept\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp sport 22 ct state established accept\n  iifname \"cbtest\" drop"));
         assert!(text.contains("elements = { 10.161.0.3 }; }"));
         assert!(text.contains(", 93.184.216.36 }"));
@@ -589,9 +597,11 @@ mod tests {
         assert_eq!(NO_UPLINK, "cvl-no-uplink");
         assert_eq!(NO_UPLINK_BEFORE_CVL, "cnv-no-uplink");
         // Both fit an interface name, so a link could take either.
-        assert!([NO_UPLINK, NO_UPLINK_BEFORE_CVL]
-            .iter()
-            .all(|name| name.len() <= 15));
+        assert!(
+            [NO_UPLINK, NO_UPLINK_BEFORE_CVL]
+                .iter()
+                .all(|name| name.len() <= 15)
+        );
         for name in [NO_UPLINK, NO_UPLINK_BEFORE_CVL] {
             assert!(reserved_uplink(name), "{name}");
             assert!(uplink_placeholder_taken(["lo", "eth0", name]), "{name}");

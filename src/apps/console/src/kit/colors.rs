@@ -1,6 +1,6 @@
 //! The colours that a drawing outside the kit needs, by their job.
 
-use gpui_kit::{component::ActiveTheme as _, App, Hsla};
+use gpui_kit::{App, Hsla, component::ActiveTheme as _};
 
 pub struct Colors {
     pub ink: Hsla,

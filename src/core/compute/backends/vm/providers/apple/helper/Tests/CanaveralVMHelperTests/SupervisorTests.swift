@@ -1,7 +1,7 @@
 import Darwin
-@testable import CanaveralVMHelperCore
 import Foundation
 import XCTest
+@testable import CanaveralVMHelperCore
 
 private final class Clock: @unchecked Sendable {
     private let lock = NSLock()
@@ -40,6 +40,7 @@ private final class Clock: @unchecked Sendable {
         guard completed else { throw PolicyError.installFailed }
         if let completedInstallError { throw completedInstallError }
     }
+
     func cancelInstallation() { events.append("cancel install") }
     func recordInstallation(_ phase: InstallPhase, reason: PolicyError?) throws {
         if failingOutcome == phase {
@@ -49,6 +50,7 @@ private final class Clock: @unchecked Sendable {
         installationRecords.append(phase)
         if phase == .installed { requiresInstallation = false }
     }
+
     func start() async throws { events.append("start"); state = .running }
     func pause() async throws {
         events.append("pause")
@@ -60,6 +62,7 @@ private final class Clock: @unchecked Sendable {
         }
         if provePause { state = .paused }
     }
+
     func resume() async throws { events.append("resume"); state = .running }
     func stop() async throws {
         events.append("stop")
@@ -218,6 +221,7 @@ final class SupervisorTests: XCTestCase {
         XCTAssertTrue(stopped)
         XCTAssertEqual(guest.events, ["install", "start", "pause", "resume", "stop"])
     }
+
     @MainActor func testStartsOnlyAfterArmingAndRejectsLowerEpoch() async throws {
         let clock = Clock()
         let guest = FakeGuest()
@@ -394,8 +398,12 @@ extension SupervisorTests {
         let clock = Clock()
         let stopping = DispatchSemaphore(value: 0)
         let expired = DispatchSemaphore(value: 0)
-        let lease = FenceWatch(now: clock.get, notice: { stopping.signal() },
-                               hardExit: { expired.signal() }, automatic: false)
+        let lease = FenceWatch(
+            now: clock.get,
+            notice: { stopping.signal() },
+            hardExit: { expired.signal() },
+            automatic: false
+        )
         try lease.arm(instant: 30, epoch: 2)
         try lease.arm(instant: 60, epoch: 2)
         XCTAssertThrowsError(try lease.arm(instant: UInt64.max, epoch: 1))
@@ -428,8 +436,9 @@ extension SupervisorTests {
     }
 }
 
+@MainActor
 extension SupervisorTests {
-    @MainActor func testFailedMacInstallDoesNotLookConfigured() async throws {
+    func testFailedMacInstallDoesNotLookConfigured() async throws {
         let guest = FakeGuest()
         guest.requiresInstallation = true
         let now = Clock()

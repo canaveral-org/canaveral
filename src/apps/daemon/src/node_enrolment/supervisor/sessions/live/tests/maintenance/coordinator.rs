@@ -9,18 +9,18 @@ use super::*;
 use crate::node_enrolment::control::renewal_tests::{admit_heartbeat, placed_cluster_vm_store};
 use crate::node_enrolment::read_frame;
 use crate::node_enrolment::supervisor::sessions::{
+    Client, EXCHANGE, Response,
     coordinator::{self, Mismatch, OfferMismatch, Pinned, Round, Unpinned},
     maintenance::{CallError, Decline},
-    Client, Response, EXCHANGE,
 };
 use canaveral_domain::PermanentWork;
+use canaveral_store::SqliteStore;
 use canaveral_store::replication::{
     AppliedMaintenance, AuthenticatedMaintenanceAcknowledgement, CommittedMaintenanceOffer,
     ConfirmationSolicitation, LeaderCommandAuthority, MaintenanceAcknowledgement,
     MaintenanceAcknowledgements, MaintenanceHostRequests, MaintenanceProposal,
     PlannedShutdownConfirmations, SolicitationId as StoreSolicitationId,
 };
-use canaveral_store::SqliteStore;
 use std::sync::Mutex;
 use tokio::{net::UnixListener, runtime::Runtime};
 
@@ -640,10 +640,12 @@ fn concurrent_rounds_and_a_session_lost_midway_yield_no_acknowledgement() {
         Err(Call(b.key.slot(), CallError::Uncertain))
     );
     let prepared = host.journals();
-    assert!(prepared
-        .iter()
-        .zip(&replaced)
-        .all(|(prepared, replaced)| prepared != replaced));
+    assert!(
+        prepared
+            .iter()
+            .zip(&replaced)
+            .all(|(prepared, replaced)| prepared != replaced)
+    );
     assert_eq!(
         collect().unwrap_err(),
         Call(a.key.slot(), CallError::Declined(Decline::Declined))

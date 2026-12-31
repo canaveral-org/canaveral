@@ -1,6 +1,6 @@
 use super::{liveness, project_endpoints, recovery, *};
-use canaveral_container::{self as containers, registry, ContainerRuntime};
-use canaveral_domain::network::{disjoint_workload_range, HostProjectNetwork};
+use canaveral_container::{self as containers, ContainerRuntime, registry};
+use canaveral_domain::network::{HostProjectNetwork, disjoint_workload_range};
 use canaveral_network as network;
 use canaveral_supervisor::{self as ss, renewal as wire};
 use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
@@ -567,7 +567,7 @@ fn start_dns(
             ),
             Err(error) => tracing::debug!(%error, "project DNS unavailable"),
             Ok(_) if failing.swap(false, Ordering::AcqRel) => {
-                tracing::warn!("project DNS available again")
+                tracing::warn!("project DNS available again");
             }
             Ok(_) => {}
         }
@@ -2038,7 +2038,10 @@ impl Host {
         ran.and(cleanup)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     fn resume(
         &self,
         intent: &Intent,
@@ -2167,7 +2170,10 @@ impl Host {
         ran
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     fn prepare_and_run(
         &mut self,
         intent: &Intent,
@@ -2190,26 +2196,25 @@ impl Host {
             network::Egress::None => None,
         };
         // Only services get the secrets that they name.
-        let (mut containers, secrets) = match driver.machine() {
-            Some(_) => (None, None),
-            None => {
-                let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
-                    return Err(local("host_executor_workload_unsupported"));
-                };
-                let (directory, mounts) = self
-                    .secrets_directory(service, scope, driver.execution, private)?
-                    .unzip();
-                let models = self.mount_models(service, scope, driver.execution, private)?;
-                let ready = self.ready_images(
-                    intent,
-                    service,
-                    scope,
-                    driver.execution,
-                    (mounts.unwrap_or_default(), models),
-                    launch,
-                )?;
-                (Some(ready), directory.map(|directory| (directory, service)))
-            }
+        let (mut containers, secrets) = if driver.machine().is_some() {
+            (None, None)
+        } else {
+            let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
+                return Err(local("host_executor_workload_unsupported"));
+            };
+            let (directory, mounts) = self
+                .secrets_directory(service, scope, driver.execution, private)?
+                .unzip();
+            let models = self.mount_models(service, scope, driver.execution, private)?;
+            let ready = self.ready_images(
+                intent,
+                service,
+                scope,
+                driver.execution,
+                (mounts.unwrap_or_default(), models),
+                launch,
+            )?;
+            (Some(ready), directory.map(|directory| (directory, service)))
         };
         if let Some(asking) = &asking {
             asking.opened(internet::OPENING)?;
@@ -2225,9 +2230,7 @@ impl Host {
         let attachment = intent.generation.try_into().map_err(engine_unavailable)?;
         let subnet = {
             let mut managed = self.networks()?;
-            let Networks {
-                controller, floors, ..
-            } = &mut *managed;
+            let Networks { controller, floors } = &mut *managed;
             if let Some(subnet) = controller
                 .active_subnet(network_id, floors)
                 .map_err(engine_unavailable)?
@@ -2516,9 +2519,7 @@ impl Host {
             let certified = attachment_deadline(report.origin.boot, due)?;
             if certified.millis > installed.millis {
                 let mut managed = self.networks()?;
-                let Networks {
-                    controller, floors, ..
-                } = &mut *managed;
+                let Networks { controller, floors } = &mut *managed;
                 let result = controller.renew_deadline(handle, installed, certified, floors);
                 drop(managed);
                 let after = if matches!(result, Ok(network::Outcome::Updated)) {
@@ -2849,7 +2850,7 @@ impl Host {
                 // hazards come from unsharing file tables or credentials. A new
                 // network namespace on this dedicated thread has none, so keep
                 // the safe call instead of adding `unsafe`.
-                #[allow(deprecated)]
+                #[allow(deprecated, reason = "the hazards of unshare do not apply here")]
                 rustix::thread::unshare(rustix::thread::UnshareFlags::NEWNET)?;
                 rustix::mount::mount_bind("/proc/thread-self/ns/net", &target)
             })
@@ -2902,7 +2903,7 @@ impl Host {
         };
         let client = self.registry_client(scope)?;
         let mut pulled = BTreeMap::new();
-        let mut received = 0u64;
+        let mut received = 0_u64;
         let mut last_progress: Option<Instant> = None;
         // Translation checks members in order and stops at the first image
         // not yet pulled, so each image is pulled only once every earlier
@@ -2930,40 +2931,39 @@ impl Host {
                         .ok_or_else(|| local("host_executor_committed_image_missing"))?;
                     let pin = registry::ResolvedImage::from(pin);
                     let found = self.local_image(&pin, scope, execution).await?;
-                    let ready = match found {
-                        Some(ready) => ready,
-                        None => {
-                            let mut bytes = 0;
-                            let image = client
-                                .pull_observing(&pin, |layer_bytes| {
-                                    bytes = layer_bytes;
-                                    let sample = self.queue.sample().filter(|(_, now)| {
-                                        last_progress.is_none_or(|last| {
-                                            now.0.saturating_sub(last.0) >= 30_000_000_000
-                                        })
-                                    });
-                                    if let Some((boot, now)) = sample {
-                                        let result = RemoteResult::Downloading {
-                                            bytes: received.saturating_add(layer_bytes),
-                                        };
-                                        if self
-                                            .write_receipt(
-                                                intent,
-                                                boot,
-                                                Instant(now.0.saturating_add(45_000_000_000)),
-                                                result,
-                                            )
-                                            .is_ok()
-                                        {
-                                            last_progress = Some(now);
-                                        }
+                    let ready = if let Some(ready) = found {
+                        ready
+                    } else {
+                        let mut bytes = 0;
+                        let image = client
+                            .pull_observing(&pin, |layer_bytes| {
+                                bytes = layer_bytes;
+                                let sample = self.queue.sample().filter(|(_, now)| {
+                                    last_progress.is_none_or(|last| {
+                                        now.0.saturating_sub(last.0) >= 30_000_000_000
+                                    })
+                                });
+                                if let Some((boot, now)) = sample {
+                                    let result = RemoteResult::Downloading {
+                                        bytes: received.saturating_add(layer_bytes),
+                                    };
+                                    if self
+                                        .write_receipt(
+                                            intent,
+                                            boot,
+                                            Instant(now.0.saturating_add(45_000_000_000)),
+                                            result,
+                                        )
+                                        .is_ok()
+                                    {
+                                        last_progress = Some(now);
                                     }
-                                })
-                                .await
-                                .map_err(|_| local("host_executor_registry_pull_refused"))?;
-                            received = received.saturating_add(bytes);
-                            image
-                        }
+                                }
+                            })
+                            .await
+                            .map_err(|_| local("host_executor_registry_pull_refused"))?;
+                        received = received.saturating_add(bytes);
+                        image
                     };
                     pulled.insert(image, ready);
                 }
@@ -3047,7 +3047,10 @@ impl Host {
     /// Rewrites the `Started` receipt so it stays current across a call that
     /// can block for `blocking`, counted from the tick that last observed the
     /// task running, and never past the lease or the cutoff.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     fn keep_started(
         &self,
         intent: &Intent,
@@ -3153,7 +3156,10 @@ impl Host {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     fn cleanup(
         &mut self,
         intent: &Intent,
@@ -3489,7 +3495,7 @@ fn refusal_condition(error: &Failure) -> &'static str {
         Failure::Local(condition) => condition,
         Failure::Api(code) => code.code(),
         Failure::Network => "host_executor_authority_unreachable",
-        _ => "host_executor_preparation_refused",
+        Failure::Startup(_) => "host_executor_preparation_refused",
     }
 }
 
@@ -3538,11 +3544,7 @@ mod rate_limit_tests {
         let mut asked = 0;
         let answer = after_rate_limit(|| {
             asked += 1;
-            if asked < 3 {
-                limited()
-            } else {
-                Ok(asked)
-            }
+            if asked < 3 { limited() } else { Ok(asked) }
         });
         assert!(matches!(answer, Ok(3)));
         let mut asked = 0;
@@ -3556,11 +3558,13 @@ mod rate_limit_tests {
         ));
         assert_eq!(asked, 1);
         let mut asked = 0;
-        assert!(after_rate_limit(|| {
-            asked += 1;
-            limited()
-        })
-        .is_err());
+        assert!(
+            after_rate_limit(|| {
+                asked += 1;
+                limited()
+            })
+            .is_err()
+        );
         assert_eq!(asked, RATE_LIMIT_RETRIES + 1);
     }
 }

@@ -4,16 +4,16 @@
 //! them, whatever clock origin the candidate's controlled clock reports,
 //! including an origin a cloned or restored machine reused.
 
-use super::intake::{approval, operator_key, sign, NOW};
+use super::intake::{NOW, approval, operator_key, sign};
 use super::*;
 use crate::replication::{
-    loss_history::{anchored_authority, save_test_anchor},
-    renewal::{
-        origin_bound_cutoff, origin_bound_journal, save_origin_bound_cutoff,
-        save_origin_bound_journal, OriginBoundCutoff, OriginBoundJournal,
-    },
     ConsensusGate, LeaderCommandAuthority, LossSubject, MembershipDomainEffect, PromiseRequest,
     PromiseScope, RenewalCutoff,
+    loss_history::{anchored_authority, save_test_anchor},
+    renewal::{
+        OriginBoundCutoff, OriginBoundJournal, origin_bound_cutoff, origin_bound_journal,
+        save_origin_bound_cutoff, save_origin_bound_journal,
+    },
 };
 use std::{path::Path, sync::Mutex};
 
@@ -54,7 +54,7 @@ impl ConsensusGate for ClockGate {
 struct ControlEffect;
 
 impl MembershipDomainEffect for ControlEffect {
-    fn version(&self) -> &str {
+    fn version(&self) -> &'static str {
         "test-control-role/1"
     }
 

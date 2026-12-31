@@ -1,28 +1,28 @@
 use super::{
-    control::{control_state, trust_configuration},
-    transport::deadline,
     Configuration, LeaderCommand, LeaderCommandAuthority, LeaderCommandReceipt, LogPosition,
     PeerIdentity, Replication, Revision,
+    control::{control_state, trust_configuration},
+    transport::deadline,
 };
 use crate::{
-    database::{decode, encode, raft_state, save_raft_state, sql_error, sql_index},
-    raft::{Entry, LogId, Membership, Payload, Prepared, Types, Vote, MEMBERSHIP, VOTE},
-    records::Rows,
     Database, SqliteStore,
+    database::{decode, encode, raft_state, save_raft_state, sql_error, sql_index},
+    raft::{Entry, LogId, MEMBERSHIP, Membership, Payload, Prepared, Types, VOTE, Vote},
+    records::Rows,
 };
 use canaveral_domain::{
-    persistence::RenewalRosterEvidence, Actor, Applied, Command, ErrorCode, Fingerprint,
-    LeaseAdmission, LeasePosition, Outcome, Query, QueryKind, StorageResult, StoreError, View,
+    Actor, Applied, Command, ErrorCode, Fingerprint, LeaseAdmission, LeasePosition, Outcome, Query,
+    QueryKind, StorageResult, StoreError, View, persistence::RenewalRosterEvidence,
 };
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use openraft::{
+    RaftMetrics, RaftState, ReadPolicy,
     async_runtime::watch::WatchReceiver,
     errors::{LinearizableReadError, RaftError},
     type_config::TypeConfigExt,
     vote::RaftLeaderId,
-    RaftMetrics, RaftState, ReadPolicy,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
@@ -262,7 +262,7 @@ fn snapshot_renewal_history_checks_epoch_and_full_leadership() {
     assert!(history.valid(next, based(4, 8).epochs(), log(Uuid::from_u128(9), 4)));
     assert!(!history.valid(next, based(3, 8).epochs(), log(Uuid::from_u128(9), 4)));
     assert!(!history.valid(next, based(4, 7).epochs(), log(Uuid::from_u128(9), 4)));
-    let mut retagged = history.clone();
+    let mut retagged = history;
     retagged.recent[0].authority.leader.epoch = 2;
     assert!(!retagged.valid(next, based(4, 8).epochs(), log(Uuid::from_u128(9), 4)));
     assert!(!retagged.valid(next, none.epochs(), log(node_id, 3)));
@@ -918,7 +918,7 @@ pub(crate) fn supersede(tx: &Connection, through: LogId) -> StorageResult<()> {
     }
     forget_copied_clock(tx)?;
     super::promises::forget_copied_clock(tx)?;
-    super::save_pending(tx, &None)?;
+    super::save_pending(tx, None)?;
     super::loss_retention::installed(tx, through.index)?;
     super::loss_history::supersede(tx)
 }
@@ -957,7 +957,7 @@ pub(crate) fn save_origin_bound_cutoff(
 
 #[cfg(test)]
 pub(crate) use super::promises::{
-    origin_bound_journal, save_origin_bound_journal, OriginBoundJournal,
+    OriginBoundJournal, origin_bound_journal, save_origin_bound_journal,
 };
 
 pub(crate) fn lease_aware(db: &Database) -> bool {
@@ -2235,7 +2235,7 @@ fn prepare_signing(
         return Ok(Err(RenewalError::ConfirmationUnavailable));
     }
     Ok(Ok(Signing {
-        command: grant.command.clone(),
+        command: grant.command,
         applied,
         cutoff,
         cutoff_revision: state.cutoff_revision,

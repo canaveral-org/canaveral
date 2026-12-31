@@ -11,12 +11,12 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{DatabaseResource, Id, Node, Plugin, VolumeResource};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Render, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, IntoElement,
+    ParentElement as _, Render, Subscription, WeakEntity, Window, div,
 };
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{self, ButtonKind, ButtonState, MainAction, Symbol},
     model::{
         databases::{self, ServiceName},
@@ -25,7 +25,7 @@ use crate::{
         look::{Kind, Tone},
         route::Route,
         text::{databases as words, volumes as volume_words},
-        volumes::{volume_rows, VolumeRow},
+        volumes::{VolumeRow, volume_rows},
     },
     screens::Navigate,
 };
@@ -494,7 +494,7 @@ impl DatabasesScreen {
         };
         let reload = reload_databases(organisation, project);
         let version = database.version;
-        let name = database.spec.name.clone();
+        let name = database.spec.name;
         let mut form = Form::default();
         let mut change = Change::new(
             words::DELETE_TITLE,
@@ -697,8 +697,8 @@ impl DatabasesScreen {
                 };
                 let services = names
                     .as_ref()
-                    .filter(|names| !ServiceName::offered(names).is_empty())
-                    .is_none()
+                    .as_ref()
+                    .is_none_or(|names| ServiceName::offered(names).is_empty())
                     .then(|| self.services_state(chosen, cx));
                 kit::page("database-page")
                     .children(problem)
@@ -771,7 +771,7 @@ impl DatabasesScreen {
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |volumes| {
-                let nodes = nodes.map(Vec::as_slice).unwrap_or_default();
+                let nodes = nodes.map_or_default(Vec::as_slice);
                 let cards = volume_rows(volumes, services.as_deref(), nodes)
                     .iter()
                     .map(volume_card)
@@ -904,13 +904,15 @@ fn card(
         let id = ElementId::Name(format!("database-state-{id}").into());
         kit::status(id, tone, words, cx).wraps().into_any_element()
     });
-    let mut parts = vec![kit::card_head(
-        Symbol::Kind(Kind::Database),
-        database.spec.name.clone(),
-        words::version(database, plugins),
-        cx,
-    )
-    .into_any_element()];
+    let mut parts = vec![
+        kit::card_head(
+            Symbol::Kind(Kind::Database),
+            database.spec.name.clone(),
+            words::version(database, plugins),
+            cx,
+        )
+        .into_any_element(),
+    ];
     parts.extend(state);
     match words::disk(database) {
         None => {}

@@ -2,9 +2,9 @@
 
 use super::measure;
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, point, App, Bounds, ElementId, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathBuilder, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    canvas, component::ActiveTheme as _, div, point,
 };
 
 /// One line of a chart, in parts where something was not measured. Its places
@@ -150,7 +150,7 @@ fn paint(bounds: Bounds<Pixels>, line: &Line, color: Hsla, window: &mut Window) 
                 point(left + measure::DOUBLE_EDGE, alone.y),
             ];
         }
-        let [start, rest @ ..] = &places[..] else {
+        let [start, rest @ ..] = &*places else {
             continue;
         };
         stroke.move_to(*start);

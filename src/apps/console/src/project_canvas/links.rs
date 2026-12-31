@@ -13,7 +13,7 @@ use super::{
     text,
 };
 use crate::{
-    api::{self, live, MutationId, MutationState, Mutations},
+    api::{self, MutationId, MutationState, Mutations, live},
     canvas::{ConnectionId, Refusal},
     model::errors::{self, Wording},
 };
@@ -33,7 +33,7 @@ pub(super) struct Binding {
 }
 
 impl Binding {
-    pub fn line(self) -> Option<Line> {
+    pub(super) fn line(self) -> Option<Line> {
         let service = self.service.or(self.before)?;
         Some(Line {
             from: Thing::Service(service),
@@ -41,7 +41,7 @@ impl Binding {
         })
     }
 
-    pub fn removes(self) -> bool {
+    pub(super) fn removes(self) -> bool {
         self.service.is_none()
     }
 }
@@ -62,7 +62,7 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    pub fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         matches!(self.state, State::Sent(..))
             || matches!(self.state, State::Reading(read) if !read.expired)
     }
@@ -84,7 +84,7 @@ impl Bindings {
         self.applying.clear();
     }
 
-    pub fn add(&mut self, binding: Binding) {
+    pub(super) fn add(&mut self, binding: Binding) {
         if binding.before == binding.service {
             return;
         }
@@ -103,7 +103,7 @@ impl Bindings {
         self.drafts.remove(&database);
     }
 
-    pub fn read(&mut self, saved: &str) {
+    pub(super) fn read(&mut self, saved: &str) {
         let endpoint = |word: &str| {
             if word == "-" {
                 Some(None)
@@ -129,7 +129,7 @@ impl Bindings {
         }
     }
 
-    pub fn write(&self, out: &mut String) {
+    pub(super) fn write(&self, out: &mut String) {
         use std::fmt::Write as _;
         let endpoint = |id: Option<Id>| id.map_or_else(|| "-".into(), |id| id.to_string());
         for draft in self.drafts.values() {
@@ -184,7 +184,7 @@ impl ProjectCanvas {
             return true;
         }
         self.on_blocks(cx, |blocks, canvas| {
-            blocks.withdraw_binding(line, false, canvas)
+            blocks.withdraw_binding(line, false, canvas);
         });
         true
     }
@@ -243,7 +243,7 @@ impl ProjectCanvas {
         if let Some(previous) = earlier.map(|earlier| earlier.binding) {
             if let Some(line) = previous.line() {
                 self.on_blocks(cx, |blocks, canvas| {
-                    blocks.withdraw_binding(line, previous.removes(), canvas)
+                    blocks.withdraw_binding(line, previous.removes(), canvas);
                 });
             }
             self.waiting.bindings.remove(database);
@@ -309,7 +309,7 @@ impl ProjectCanvas {
         self.release_taken_back(Thing::Database(database), cx);
         if let Some(line) = binding.line() {
             self.on_blocks(cx, |blocks, canvas| {
-                blocks.withdraw_binding(line, binding.removes(), canvas)
+                blocks.withdraw_binding(line, binding.removes(), canvas);
             });
         }
         self.draw(cx);

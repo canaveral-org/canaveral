@@ -18,13 +18,13 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
+    ConfigError,
     stored::{ProfileName, StoreError},
     testing::FakeResponse,
-    ConfigError,
 };
 use common::{
-    choose, click, field, focused, open, operations, profiles, retype, settle, spoken, state,
-    type_into, value, Fixture,
+    Fixture, choose, click, field, focused, open, operations, profiles, retype, settle, spoken,
+    state, type_into, value,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::Value;
@@ -272,11 +272,13 @@ async fn a_refused_sign_out_keeps_the_profile(cx: &mut TestAppContext) {
     let index = index_of(cx, "work");
     choose(cx, window, ("more", index), text::REMOVE_FROM_HERE);
     click(cx, window, "confirm-remove");
-    assert!(fixture
-        .profiles
-        .get(&ProfileName::new("work").unwrap())
-        .unwrap()
-        .is_some());
+    assert!(
+        fixture
+            .profiles
+            .get(&ProfileName::new("work").unwrap())
+            .unwrap()
+            .is_some()
+    );
     assert!(profiles(cx).iter().any(|row| row.name == "work"));
 }
 
@@ -324,11 +326,13 @@ async fn the_profile_in_use_is_not_removed_while_a_request_is_out(cx: &mut TestA
     cx.run_until_parked();
     let attempt = cx.update(|cx| session.read(cx).attempt().clone());
     assert_eq!(attempt, model::Attempt::Failed(errors::PROFILE_BUSY));
-    assert!(fixture
-        .profiles
-        .get(&ProfileName::default_profile())
-        .unwrap()
-        .is_some());
+    assert!(
+        fixture
+            .profiles
+            .get(&ProfileName::default_profile())
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[gpui_kit::test]

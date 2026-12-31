@@ -5,7 +5,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use canaveral_api_gen::{check, write, Layout};
+use canaveral_api_gen::{Layout, check, write};
 
 const USAGE: &str = "\
 usage: canaveral-api-gen <write|check> [--repo DIR] [--root FILE] [--fragments PATTERN]
@@ -76,21 +76,19 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let repo = match repo {
-        Some(repo) => repo,
-        None => {
-            let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            match find_repo(&cwd, &layout.root) {
-                Some(repo) => repo,
-                None => {
-                    eprintln!(
-                        "canaveral-api-gen: no {} above {}; pass --repo",
-                        layout.root,
-                        cwd.display()
-                    );
-                    return ExitCode::from(2);
-                }
-            }
+    let repo = if let Some(repo) = repo {
+        repo
+    } else {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        if let Some(repo) = find_repo(&cwd, &layout.root) {
+            repo
+        } else {
+            eprintln!(
+                "canaveral-api-gen: no {} above {}; pass --repo",
+                layout.root,
+                cwd.display()
+            );
+            return ExitCode::from(2);
         }
     };
 

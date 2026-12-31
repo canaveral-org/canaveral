@@ -5,7 +5,7 @@ use gpui_kit::{App, Context, Window};
 
 use super::{applying::Send, map::Thing, screen::ProjectCanvas, text};
 use crate::{
-    api::{self, live, MutationId, MutationState, Mutations, Revision},
+    api::{self, MutationId, MutationState, Mutations, Revision, live},
     canvas::Refusal,
     kit,
     model::{
@@ -33,7 +33,7 @@ pub(crate) struct Removal {
 }
 
 impl Removal {
-    pub fn read(line: &str, place: (Id, Id)) -> Option<Self> {
+    pub(crate) fn read(line: &str, place: (Id, Id)) -> Option<Self> {
         let words: Vec<_> = line.split_ascii_whitespace().collect();
         let ["remove", kind, id, version] = words.as_slice() else {
             return None;
@@ -63,7 +63,7 @@ impl Removal {
             || (!matches!(self.thing, Thing::Volume(_)) && self.revision.same_settings(current))
     }
 
-    pub fn written(&self) -> String {
+    pub(crate) fn written(&self) -> String {
         let (kind, id) = match self.thing {
             Thing::Service(id) => ("service", id),
             Thing::Route(id) => ("address", id),
@@ -92,11 +92,11 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    pub fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         matches!(self.state, State::Sent(_) | State::Reading)
     }
 
-    pub fn can_take_back(&self) -> bool {
+    pub(super) fn can_take_back(&self) -> bool {
         !matches!(
             self.state,
             State::Sent(_) | State::Reading | State::Removing

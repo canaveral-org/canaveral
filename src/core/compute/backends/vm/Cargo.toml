@@ -46,3 +46,6 @@ harness = false
 name = "firecracker_native"
 harness = false
 required-features = ["testing"]
+
+[lints]
+workspace = true

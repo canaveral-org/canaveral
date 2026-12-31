@@ -1,8 +1,8 @@
 use super::*;
 use crate::node_enrolment::control::mesh_members as members;
 use canaveral_mesh::{
-    memory::{Fault, MemoryAdapter, MemoryHandle, OverlayPacket},
     FileRevisionStore, InterfaceConfig, RevisionState,
+    memory::{Fault, MemoryAdapter, MemoryHandle, OverlayPacket},
 };
 use std::{cell::Cell, io, os::unix::fs::MetadataExt, rc::Rc};
 
@@ -389,10 +389,10 @@ fn plan_binding_replay_and_deadline_keep_the_gate_closed() {
             (|plan: &mut Plan| plan.recipient.node_id = Uuid::from_u128(8)) as fn(&mut Plan),
         ),
         ("incarnation", |plan: &mut Plan| {
-            plan.recipient.incarnation += 1
+            plan.recipient.incarnation += 1;
         }),
         ("installation", |plan: &mut Plan| {
-            plan.scope.installation = Uuid::from_u128(8)
+            plan.scope.installation = Uuid::from_u128(8);
         }),
         ("epoch", |plan: &mut Plan| plan.scope.epoch += 1),
         ("nonce", |plan: &mut Plan| plan.nonce = Uuid::from_u128(8)),
@@ -913,15 +913,17 @@ fn durable_mesh_identity_rotates_without_disclosing_the_private_key() {
     let restored = IdentityFile::open_or_create(&directory, local, None).unwrap();
     assert_eq!(restored.key.previous_public, Some(public));
     assert!(restored.key.first_use && restored.key.pending);
-    assert!(IdentityFile::open_or_create(
-        &directory,
-        SubjectId {
-            incarnation: 2,
-            ..local
-        },
-        None
-    )
-    .is_err());
+    assert!(
+        IdentityFile::open_or_create(
+            &directory,
+            SubjectId {
+                incarnation: 2,
+                ..local
+            },
+            None
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -1553,7 +1555,7 @@ fn a_missing_underlay_route_is_named_and_marks_its_paths_unverified() {
     let mut underlay = Underlay::default();
     let mut check = |at: Duration| {
         let mut status = status();
-        let (_, events) = conditions(|| underlay.check(local, &mut status, lookup, start + at));
+        let ((), events) = conditions(|| underlay.check(local, &mut status, lookup, start + at));
         (status, events)
     };
     let flags = |status: &Status| {

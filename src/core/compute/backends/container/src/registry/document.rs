@@ -1,4 +1,4 @@
-use super::{digest, valid_digest, ImageProcess, ImageProcessRefusal, PullError, PullLimits};
+use super::{ImageProcess, ImageProcessRefusal, PullError, PullLimits, digest, valid_digest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

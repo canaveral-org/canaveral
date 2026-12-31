@@ -1,20 +1,20 @@
 //! Snapshots and restores on the worker. They can take minutes, so one at a
 //! time runs beside the volume work, which only opens the volume for it.
-use super::super::local::{snapshots, LocalVolumeDriver};
-use super::{snapshots::before, Reply, Request, SnapshotTask, SnapshotWork};
+use super::super::local::{LocalVolumeDriver, snapshots};
+use super::{Reply, Request, SnapshotTask, SnapshotWork, snapshots::before};
 use canaveral_domain::{
-    ErrorCode, VolumeEngineFloor, VolumeSnapshotFailure, VolumeSnapshotReport,
-    VolumeSnapshotResult, MAX_SNAPSHOT_PAUSE_SECONDS,
+    ErrorCode, MAX_SNAPSHOT_PAUSE_SECONDS, VolumeEngineFloor, VolumeSnapshotFailure,
+    VolumeSnapshotReport, VolumeSnapshotResult,
 };
 use canaveral_volume::{
-    snapshot::{Freeze, Snapshot, SnapshotError, SnapshotId, Target},
     Error, Refusal,
+    snapshot::{Freeze, Snapshot, SnapshotError, SnapshotId, Target},
 };
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},
@@ -587,7 +587,7 @@ mod tests {
         assert!(result.stored_bytes >= 4096 && result.taken_at > 0);
 
         let (call, floor) = node.provision(3);
-        assert!(node.read(&call) != node.read(&source));
+        assert_ne!(node.read(&call), node.read(&source));
         let mut waited = false;
         loop {
             match node.fill(&call, &floor) {
@@ -598,7 +598,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(waited);
-        assert!(node.read(&call) == node.read(&source));
+        assert_eq!(node.read(&call), node.read(&source));
         // The answer can get lost. The volume itself says that it is filled.
         while !matches!(node.fill(&call, &floor), Ok(Filling::Done)) {
             tokio::time::sleep(Duration::from_millis(5)).await;

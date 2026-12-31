@@ -1,5 +1,5 @@
 use super::*;
-use canaveral_capability::{conformance, Error, Operation};
+use canaveral_capability::{Error, Operation, conformance};
 use canaveral_domain_environment::LeaseScope;
 use canaveral_domain_foundation::{NodeActor, ProjectScope};
 use std::sync::atomic::{AtomicUsize, Ordering};

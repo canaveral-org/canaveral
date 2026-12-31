@@ -76,16 +76,70 @@ jobs:
       matrix:
         include:
           # Hosted arm64 runners have no KVM, so QEMU emulates the processor.
-          - { arch: arm64, trial: scenario, runner: ubuntu-24.04-arm, emulate: 1, qemu: qemu-system-arm qemu-efi-aarch64 }
-          - { arch: x86-64, trial: scenario, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf }
+          - {
+              arch: arm64,
+              trial: scenario,
+              runner: ubuntu-24.04-arm,
+              emulate: 1,
+              qemu: qemu-system-arm qemu-efi-aarch64,
+            }
+          - {
+              arch: x86-64,
+              trial: scenario,
+              runner: ubuntu-24.04,
+              emulate: 0,
+              qemu: qemu-system-x86 ovmf,
+            }
           # A machine takes these decisions in the same way on arm64.
-          - { arch: x86-64, trial: signing, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf }
-          - { arch: x86-64, trial: setup, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf }
-          - { arch: x86-64, trial: connection, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf hostapd iw }
-          - { arch: x86-64, trial: encryption, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf swtpm cryptsetup-bin }
-          - { arch: x86-64, trial: memory, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf }
-          - { arch: x86-64, trial: updates, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf }
-          - { arch: x86-64, trial: release, runner: ubuntu-24.04, emulate: 0, qemu: qemu-system-x86 ovmf }
+          - {
+              arch: x86-64,
+              trial: signing,
+              runner: ubuntu-24.04,
+              emulate: 0,
+              qemu: qemu-system-x86 ovmf,
+            }
+          - {
+              arch: x86-64,
+              trial: setup,
+              runner: ubuntu-24.04,
+              emulate: 0,
+              qemu: qemu-system-x86 ovmf,
+            }
+          - {
+              arch: x86-64,
+              trial: connection,
+              runner: ubuntu-24.04,
+              emulate: 0,
+              qemu: qemu-system-x86 ovmf hostapd iw,
+            }
+          - {
+              arch: x86-64,
+              trial: encryption,
+              runner: ubuntu-24.04,
+              emulate: 0,
+              qemu: qemu-system-x86 ovmf swtpm cryptsetup-bin,
+            }
+          - {
+              arch: x86-64,
+              trial: memory,
+              runner: ubuntu-24.04,
+              emulate: 0,
+              qemu: qemu-system-x86 ovmf,
+            }
+          - {
+              arch: x86-64,
+              trial: updates,
+              runner: ubuntu-24.04,
+              emulate: 0,
+              qemu: qemu-system-x86 ovmf,
+            }
+          - {
+              arch: x86-64,
+              trial: release,
+              runner: ubuntu-24.04,
+              emulate: 0,
+              qemu: qemu-system-x86 ovmf,
+            }
     name: ${{ matrix.trial }} (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45

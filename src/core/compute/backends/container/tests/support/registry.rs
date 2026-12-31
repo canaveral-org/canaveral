@@ -1,18 +1,18 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-pub struct Registry {
+pub(crate) struct Registry {
     pub address: SocketAddr,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Registry {
-    pub fn spawn(serve: impl Fn(TcpStream) + Send + 'static) -> Self {
+    pub(crate) fn spawn(serve: impl Fn(TcpStream) + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -54,12 +54,12 @@ impl Drop for Registry {
     }
 }
 
-pub struct Request {
+pub(crate) struct Request {
     pub path: String,
     pub authorization: Option<String>,
 }
 
-pub fn request(stream: &mut impl Read) -> Option<Request> {
+pub(crate) fn request(stream: &mut impl Read) -> Option<Request> {
     let mut headers = BufReader::new(stream);
     let mut line = String::new();
     if headers.read_line(&mut line).ok()? == 0 {
@@ -83,7 +83,7 @@ pub fn request(stream: &mut impl Read) -> Option<Request> {
     })
 }
 
-pub fn reply(
+pub(crate) fn reply(
     output: &mut impl Write,
     status: u16,
     headers: &[(&str, &str)],

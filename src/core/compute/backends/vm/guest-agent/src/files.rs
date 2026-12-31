@@ -860,7 +860,10 @@ pub(crate) enum Refusal {
 }
 
 impl Files {
-    pub fn new(path: &OsPath, precondition: Precondition) -> std::result::Result<Self, Refusal> {
+    pub(crate) fn new(
+        path: &OsPath,
+        precondition: Precondition,
+    ) -> std::result::Result<Self, Refusal> {
         let root = Root::open(path).map_err(Refusal::Open)?;
         match precondition {
             Precondition::Verify => match root.mount_root() {
@@ -879,7 +882,11 @@ impl Files {
         })
     }
 
-    pub fn enable_managed_staging(&mut self, workspace: &OsPath, parent: &OsPath) -> Result<()> {
+    pub(crate) fn enable_managed_staging(
+        &mut self,
+        workspace: &OsPath,
+        parent: &OsPath,
+    ) -> Result<()> {
         self.managed = Some(PrivateStages::open(workspace, parent, &self.root)?);
         Ok(())
     }
@@ -895,7 +902,7 @@ impl Files {
         Ok(files)
     }
 
-    pub fn directory(&self, path: &str) -> Result<File> {
+    pub(crate) fn directory(&self, path: &str) -> Result<File> {
         let file = self.root.lookup(path, DIRECTORY)?;
         if fs::fstat(&file).map_err(os_error)?.st_dev != self.root.identity.st_dev {
             return Err(Error::InvalidPath);
@@ -903,14 +910,14 @@ impl Files {
         Ok(file)
     }
 
-    pub fn tick(&mut self, now: Instant) {
+    pub(crate) fn tick(&mut self, now: Instant) {
         self.uploads
             .retain(|_, transfer| transfer.lifetime.live(now));
         self.downloads
             .retain(|_, transfer| transfer.lifetime.live(now));
     }
 
-    pub fn clear_transfers(&mut self) {
+    pub(crate) fn clear_transfers(&mut self) {
         self.uploads.clear();
         self.downloads.clear();
         if let Some(stages) = &self.managed {
@@ -925,7 +932,7 @@ impl Files {
         Ok(Lifetime::new(limits.idle_ms, limits.absolute_ms))
     }
 
-    pub fn list(&self, args: List, limits: &Limits) -> Result<Page<FileInfo>> {
+    pub(crate) fn list(&self, args: List, limits: &Limits) -> Result<Page<FileInfo>> {
         let cap = chunk_limit(args.limit, limits.list_entries)?;
         let fd = self.root.lookup(&args.path, DIRECTORY)?;
         let stat = fs::fstat(&fd).map_err(os_error)?;
@@ -995,7 +1002,7 @@ impl Files {
         )
     }
 
-    pub fn stat(&self, path: &str) -> Result<FileInfo> {
+    pub(crate) fn stat(&self, path: &str) -> Result<FileInfo> {
         if path.is_empty() {
             return self.root.info("", &self.root.identity);
         }
@@ -1004,7 +1011,7 @@ impl Files {
         self.root.info(name, &stat)
     }
 
-    pub fn read(&self, args: Read, limits: &Limits) -> Result<ByteRange> {
+    pub(crate) fn read(&self, args: Read, limits: &Limits) -> Result<ByteRange> {
         let mut file = self.root.regular(&args.path)?;
         let length = file.metadata().map_err(io_error)?.len();
         if length > limits.file_bytes {
@@ -1013,7 +1020,7 @@ impl Files {
         read_file(&mut file, length, args.offset, args.limit, limits)
     }
 
-    pub fn write(&self, args: Write, limits: &Limits) -> Result<Written> {
+    pub(crate) fn write(&self, args: Write, limits: &Limits) -> Result<Written> {
         let mode = file_mode(args.mode)?;
         let bytes = args.data.as_slice();
         if bytes.len() > limits.chunk_bytes as usize || bytes.len() as u64 > limits.file_bytes {
@@ -1051,14 +1058,14 @@ impl Files {
         }
     }
 
-    pub fn mkdir(&self, args: Mkdir) -> Result<Empty> {
+    pub(crate) fn mkdir(&self, args: Mkdir) -> Result<Empty> {
         let (parent, name) = self.root.parent(&args.path)?;
         fs::mkdirat(&parent, name, file_mode(args.mode)?).map_err(os_error)?;
         parent.sync_all().map_err(io_error)?;
         Ok(Empty {})
     }
 
-    pub fn delete(&self, path: &str) -> Result<Empty> {
+    pub(crate) fn delete(&self, path: &str) -> Result<Empty> {
         let (parent, name) = self.root.parent(path)?;
         let checked = self.root.checked_leaf(&parent, name).map_err(os_error)?;
         self.root.remove(&parent, name, &checked)?;
@@ -1066,7 +1073,7 @@ impl Files {
         Ok(Empty {})
     }
 
-    pub fn upload(
+    pub(crate) fn upload(
         &mut self,
         args: Upload,
         identity: u64,
@@ -1213,7 +1220,7 @@ impl Files {
         let mut upload = self.take_upload(transfer.transfer)?;
         Ok(Box::new(move |cancelled| {
             upload.value.verify(Some(cancelled))?;
-            Ok(Box::new(move |files: &mut Files| {
+            Ok(Box::new(move |files: &mut Self| {
                 upload.lifetime.check_absolute()?;
                 files.finish_upload(transfer.transfer, upload)
             }))
@@ -1229,7 +1236,7 @@ impl Files {
         let snapshot = self.snapshot(args, limits)?;
         Ok(Box::new(move |cancelled| {
             let mut snapshot = snapshot.copy(Some(cancelled))?;
-            Ok(Box::new(move |files: &mut Files| {
+            Ok(Box::new(move |files: &mut Self| {
                 snapshot.lifetime.check_absolute()?;
                 snapshot.lifetime.touch();
                 files.finish_download(identity, snapshot)
@@ -1237,7 +1244,7 @@ impl Files {
         }))
     }
 
-    pub fn download(
+    pub(crate) fn download(
         &mut self,
         args: Download,
         identity: u64,
@@ -1700,7 +1707,7 @@ mod tests {
                 .unwrap();
             // The test owns a duplicate of the staging descriptor. In a
             // named-staging adapter this models an independent writer.
-            let stage = &files.uploads.get(&id).unwrap().value.stage.file;
+            let stage = &files.uploads[&id].value.stage.file;
             stage.write_all_at(tamper, 0).unwrap();
             assert_eq!(
                 files.upload(Upload::Finish(TransferId { transfer: id }), id + 4, &limits),
@@ -1717,7 +1724,7 @@ mod managed_stage_tests {
 
     #[test]
     fn managed_stage_refuses_symlinks_and_writable_parents_before_sweeping() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
 
         let workspace = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
         let private = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();

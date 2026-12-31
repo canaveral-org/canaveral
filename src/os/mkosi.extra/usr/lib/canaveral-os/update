@@ -33,7 +33,7 @@ setting() { [ ! -e "$settings" ] || sed -n "s/^$1=//p" "$settings" | tail -n 1; 
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
 choices() { [ ! -e "$settings" ] || cat "$settings"; }
 skipped() { [ -e "$state/skipped" ] && grep -Fqx -- "$1" "$state/skipped"; }
-skip() { skipped "$1" || echo "$1" >> "$state/skipped"; }
+skip() { skipped "$1" || echo "$1" >>"$state/skipped"; }
 # The boot file of a system that runs from memory is the whole release.
 form=boot
 case " $(cat /proc/cmdline) " in
@@ -49,9 +49,11 @@ look_around() {
   previous='' pending='' failed='' trial=true lowered=false own=''
   for file in "$boot"/canaveral_*.efi; do
     [ -e "$file" ] || continue
-    name=${file##*/canaveral_}; name=${name%.efi}
-    version=${name%%+*}; tries=${name#"$version"}
-    case $version in ''|*[!0-9.]*) continue ;; esac
+    name=${file##*/canaveral_}
+    name=${name%.efi}
+    version=${name%%+*}
+    tries=${name#"$version"}
+    case $version in '' | *[!0-9.]*) continue ;; esac
     if [ "$version" = "$running" ]; then
       own=$file
       case $tries in
@@ -59,14 +61,20 @@ look_around() {
         +0-10) trial=false lowered=true ;;
         # The release that it made room for did not work. This one did before,
         # so it is not on trial again.
-        +0-[1-9][0-9]) trial=false own=$boot/canaveral_$running.efi; mv "$file" "$own" ;;
+        +0-[1-9][0-9])
+          trial=false own=$boot/canaveral_$running.efi
+          mv "$file" "$own"
+          ;;
       esac
       continue
     fi
     case $tries in
-      ''|+0-[1-9][0-9]) previous=$version ;;
+      '' | +0-[1-9][0-9]) previous=$version ;;
       # It used up all its tries, so it does not work here.
-      +0-*) failed=$version; skip "$version" ;;
+      +0-*)
+        failed=$version
+        skip "$version"
+        ;;
       *) pending=$version ;;
     esac
   done
@@ -91,7 +99,7 @@ status() { # STATE MESSAGE
     [ -z "$pending" ] || printf ',"pendingVersion":"%s"' "$pending"
     [ ! -e "$run/checked" ] || printf ',"checkedAt":%s' "$(cat "$run/checked")"
     echo '}'
-  } > "$run/update.json.new"
+  } >"$run/update.json.new"
   mv "$run/update.json.new" "$run/update.json"
 }
 say() { echo "canaveral-update: $*" >&2; }
@@ -102,14 +110,29 @@ look_again() {
   exec 8>&-
   case $action in --status) exec sh "$0" --status ;; *) exec sh "$0" ;; esac
 }
-finish() { if changed; then look_again; fi; say "$2"; status "$1" "$2"; exit 0; }
-refuse() { if changed; then look_again; fi; say "refused: $*"; status failed "Refused: $*"; exit 1; }
-give_up() { if changed; then look_again; fi; say "$*"; status failed "$*"; exit 1; }
+finish() {
+  if changed; then look_again; fi
+  say "$2"
+  status "$1" "$2"; exit 0
+}
+refuse() {
+  if changed; then look_again; fi
+  say "refused: $*"
+  status failed "Refused: $*"; exit 1
+}
+give_up() {
+  if changed; then look_again; fi
+  say "$*"
+  status failed "$*"; exit 1
+}
 # Whoever changes the settings holds this lock, also canaverald.
-lock_settings() { exec 8> "$run/update-settings.lock"; flock 8; }
+lock_settings() {
+  exec 8>"$run/update-settings.lock"
+  flock 8
+}
 # "older" counts once. Everything else that somebody chose stays.
 forget_older() {
-  sed '/^older=/d' "$settings" > "$settings.new"
+  sed '/^older=/d' "$settings" >"$settings.new"
   mv "$settings.new" "$settings"
   chosen=$(choices)
 }
@@ -118,7 +141,10 @@ restart() {
   status restart-needed "$1"
   [ "$(setting restart)" != no ] || exit 0
   # canaverald takes no other restart or shutdown while this is there.
-  (set -C; echo update > "$run/restart") 2>/dev/null || :
+  (
+    set -C
+    echo update >"$run/restart"
+  ) 2>/dev/null || :
   # The unit belongs to the control interface, which then can still answer.
   if systemctl -q cat canaveral-os-restart.timer 2>/dev/null; then
     systemctl start --no-block canaveral-os-restart.timer
@@ -132,10 +158,11 @@ restart() {
 starts_next() {
   set -- "Release $pending is installed and starts at the next restart."
   case $action in
-    --now|--go-back)
+    --now | --go-back)
       lock_settings
       if changed; then look_again; fi
-      restart "$1" ;;
+      restart "$1"
+      ;;
   esac
   finish restart-needed "$1"
 }
@@ -160,18 +187,18 @@ chosen=$(choices)
 track=$(setting track)
 install=$(setting install)
 case $track in
-  ''|dev|nightly|stable) ;;
+  '' | dev | nightly | stable) ;;
   *) unknown_track=yes track= ;;
 esac
 # Nothing gets into the status file unchecked.
 case $install in
-  ''|at-once|night|approval) ;;
+  '' | at-once | night | approval) ;;
   *) unknown_moment=yes install=approval ;;
 esac
 if [ -z "$install" ]; then
   case $track in dev) install=at-once ;; nightly) install=night ;; *) install=approval ;; esac
 fi
-exec 9> "$run/update.lock"
+exec 9>"$run/update.lock"
 case $action in
   # Only one at a time. The next one from the timer comes soon enough.
   '') flock -n 9 || exit 0 ;;
@@ -181,9 +208,12 @@ case $action in
     until flock -n 9; do
       systemctl stop canaveral-os-update.service canaveral-os-update-now.service
       sleep 1
-    done ;;
+    done
+    ;;
   --status) flock -n 9 || exit 0 ;;
-  *) sed -n '5,8p' "$0" >&2; exit 2 ;;
+  *)
+    sed -n '5,8p' "$0" >&2; exit 2
+    ;;
 esac
 look_around
 # Whatever goes wrong below, the status never stays at an action that ended.
@@ -193,7 +223,7 @@ trap 'exit 1' INT TERM
 if [ "$form" = nothing ]; then
   trial=false
   set -- "This machine keeps nothing, so what it starts from decides its release."
-  case $action in ''|--status) finish idle "$1" ;; *) give_up "$1" ;; esac
+  case $action in '' | --status) finish idle "$1" ;; *) give_up "$1" ;; esac
 fi
 # This release has made room for another one. Nothing changes that any more.
 if [ "$lowered" = true ] && [ -n "$pending" ]; then starts_next; fi
@@ -221,7 +251,7 @@ source=$(setting source)
 [ -n "$source" ] || source=$(cat "$here/update-source")
 case $source in
   *[!A-Za-z0-9._:/~-]*) refuse "the address of the update server is not valid." ;;
-  http://*|https://*) ;;
+  http://* | https://*) ;;
   *) refuse "the address of the update server is not valid." ;;
 esac
 folder=${source%/}/$(cat "$here/tracks/$track/folder")
@@ -235,7 +265,7 @@ mount --bind "$here/tracks/$track/keys.gpg" /usr/lib/systemd/import-pubring.gpg
 
 # The list says which files exist and what they contain.
 list=$work/list
-if ! /usr/lib/systemd/systemd-pull raw --direct --verify=signature "$folder/SHA256SUMS" - > "$list" 2> "$work/log"; then
+if ! /usr/lib/systemd/systemd-pull raw --direct --verify=signature "$folder/SHA256SUMS" - >"$list" 2>"$work/log"; then
   cat "$work/log" >&2
   if grep -q 'Signature verification failed' "$work/log"; then
     refuse "nobody who may publish for the $track track signed the update list."
@@ -247,10 +277,10 @@ fi
 expires=$(sed -n 's/^[0-9a-f]\{64\}  expires-\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]\)$/\1/p' "$list" | sort | head -n 1)
 [ -n "$expires" ] || refuse "the update list has no end date."
 [ "$(date -u +%Y%m%d)" -le "$(echo "$expires" | tr -d -)" ] || refuse "the update list was valid until $expires."
-sed -n "s/^[0-9a-f]\{64\}  canaveral-${track}_\([0-9][0-9.]*\)\.$form-$arch\.efi\$/\1/p" "$list" | sort -V > "$work/releases"
+sed -n "s/^[0-9a-f]\{64\}  canaveral-${track}_\([0-9][0-9.]*\)\.$form-$arch\.efi\$/\1/p" "$list" | sort -V >"$work/releases"
 newest=$(tail -n 1 "$work/releases")
 [ -n "$newest" ] || refuse "the update list has no release for the $track track on this kind of machine."
-date +%s > "$run/checked"
+date +%s >"$run/checked"
 if [ "$(setting older)" = yes ] && ! newer "$running" "$newest"; then
   # This track is not behind, so there is nothing older to take.
   lock_settings
@@ -262,7 +292,7 @@ fi
 next=
 while read -r version; do
   if newer "$version" "$running" && ! skipped "$version"; then next=$version; fi
-done < "$work/releases"
+done <"$work/releases"
 older=false
 if [ -z "$next" ]; then
   # The server no longer offers it, or someone went back to it.
@@ -294,7 +324,8 @@ if [ "$action" != --now ]; then
         [ "$hour" -ge "$from" ] && [ "$hour" -lt "$to" ]
       else
         [ "$hour" -ge "$from" ] || [ "$hour" -lt "$to" ]
-      fi || wait_with "Release $next is available and is installed between $from:00 and $to:00 UTC." ;;
+      fi || wait_with "Release $next is available and is installed between $from:00 and $to:00 UTC."
+      ;;
   esac
 fi
 
@@ -306,9 +337,10 @@ for transfer in "$here"/transfers/*.transfer; do
     15-driver-*)
       pack=${name#15-driver-}
       set -- "$state"/driver-packs/canaveral-"${pack%.transfer}"_*.raw
-      [ -e "$1" ] || continue ;;
+      [ -e "$1" ] || continue
+      ;;
   esac
-  sed "s|{folder}|$folder/|; s|{track}|$track|; s|{form}|$form|" "$transfer" > "$work/definitions/$name"
+  sed "s|{folder}|$folder/|; s|{track}|$track|; s|{form}|$form|" "$transfer" >"$work/definitions/$name"
 done
 say "installing release $next of the $track track"
 here_before=false

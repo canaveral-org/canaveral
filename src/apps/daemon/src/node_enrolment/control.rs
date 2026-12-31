@@ -2,19 +2,19 @@ use super::*;
 use canaveral_domain::network::MeshPlacementAdmission;
 use canaveral_store::{Identity, SqliteStore};
 use canaverald::{
+    ChangeSignal,
     control_features::OrdinaryRenewal,
     control_proof::{self, CheckpointEvidence},
-    ChangeSignal,
 };
 use rcgen::{BasicConstraints, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyUsagePurpose, SanType};
 use rustls::{
+    CertificateError, DigitallySignedStruct, DistinguishedName, SignatureScheme,
     client::danger::HandshakeSignatureValid,
     pki_types::UnixTime,
     server::{
-        danger::{ClientCertVerified, ClientCertVerifier},
         WebPkiClientVerifier,
+        danger::{ClientCertVerified, ClientCertVerifier},
     },
-    CertificateError, DigitallySignedStruct, DistinguishedName, SignatureScheme,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -888,10 +888,10 @@ pub(crate) async fn listen(
                 renewal_lane.drain().await;
                 return;
             }
-            _ = async {
+            () = async {
                 tokio::select! {
                     _ = refresh.tick() => {}
-                    _ = async {
+                    () = async {
                         if let Some(changes) = &mut changes { let _ = changes.changed().await; }
                         else { std::future::pending::<()>().await; }
                     } => {}
@@ -950,17 +950,14 @@ pub(crate) async fn listen(
                     snapshot = None;
                     continue;
                 }
-                if server_key.as_ref().is_none_or(|(issued, _)| issued.elapsed() >= Duration::from_secs(1800)) {
-                    match ca.server_key() {
-                        Ok(key) => {
-                            server_key = Some((Instant::now(), key));
-                            snapshot = None;
-                        }
-                        Err(_) => {
-                            tracing::error!("could not issue the enrolment TLS server certificate; retrying");
-                            snapshot = None;
-                            continue;
-                        }
+                if server_key.as_ref().is_none_or(|(issued, _)| issued.elapsed() >= Duration::from_mins(30)) {
+                    if let Ok(key) = ca.server_key() {
+                        server_key = Some((Instant::now(), key));
+                        snapshot = None;
+                    } else {
+                        tracing::error!("could not issue the enrolment TLS server certificate; retrying");
+                        snapshot = None;
+                        continue;
                     }
                 }
                 if snapshot.as_ref().is_none_or(|(old, previous_basis, _)| *previous_basis != basis || old.revision != current.revision
@@ -1495,9 +1492,9 @@ impl Prefix {
         match peer.to_canonical() {
             std::net::IpAddr::V4(address) => {
                 let [a, b, c, _] = address.octets();
-                Prefix::V4([a, b, c])
+                Self::V4([a, b, c])
             }
-            std::net::IpAddr::V6(address) => Prefix::V6(address.octets()[..8].try_into().unwrap()),
+            std::net::IpAddr::V6(address) => Self::V6(address.octets()[..8].try_into().unwrap()),
         }
     }
 }
@@ -2064,7 +2061,7 @@ async fn connection(
                         }
                         return Ok(());
                     },
-                    _ = tokio::time::sleep(budget) => (renewal::Refused::Unavailable.reply(), Some("budget_expired")),
+                    () = tokio::time::sleep(budget) => (renewal::Refused::Unavailable.reply(), Some("budget_expired")),
                     answer = renewal_reply(services, basis, &chain, &envelope, attempt) => answer,
                 }
             }
@@ -2989,7 +2986,7 @@ async fn public_dns_resolvers(
     controller: NodeActor,
     replicated: bool,
 ) -> Result<Vec<std::net::Ipv4Addr>, Failure> {
-    use canaveral_domain::settings::{SettingsPlace, PUBLIC_DNS_RESOLVERS};
+    use canaveral_domain::settings::{PUBLIC_DNS_RESOLVERS, SettingsPlace};
     let kind = QueryKind::Settings(SettingsPlace::Cluster);
     let view = if replicated {
         leader_view(store, controller, kind).await?
@@ -3295,11 +3292,11 @@ where
     RF: std::future::Future<Output = Result<C, Failure>>,
     S: FnMut(u64) -> SF,
     SF: std::future::Future<
-        Output = Result<
-            Option<Vec<canaveral_domain::network::ProjectNetworkSlice>>,
-            canaveral_domain::StoreError,
+            Output = Result<
+                Option<Vec<canaveral_domain::network::ProjectNetworkSlice>>,
+                canaveral_domain::StoreError,
+            >,
         >,
-    >,
 {
     let mut retries = 0;
     loop {
@@ -3890,10 +3887,12 @@ pub(super) mod tests {
         let failure = || async { Err::<Option<()>, _>(crypto_error()) };
         assert!(try_control_ca(&mut retry_at, failure).await.is_err());
         for _ in 0..5 {
-            assert!(try_control_ca(&mut retry_at, failure)
-                .await
-                .unwrap()
-                .is_none());
+            assert!(
+                try_control_ca(&mut retry_at, failure)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
         }
         tokio::time::advance(CONTROL_CA_RETRY_PAUSE).await;
         assert_eq!(
@@ -3974,7 +3973,7 @@ pub(super) mod tests {
     fn a_store_cause_is_named_once_per_change_for_each_request_kind() {
         use crate::node_enrolment::mesh::tests::conditions;
         let named = StoreUnavailable::default();
-        let (_, logged) = conditions(|| {
+        let ((), logged) = conditions(|| {
             assert!(named.answered(REPORT, Some("writer_busy")));
             assert!(!named.answered(REPORT, Some("writer_busy")));
             // Each request kind keeps its own stretch.
@@ -4092,7 +4091,7 @@ pub(super) mod tests {
     fn the_local_mesh_plan_is_named_apart_from_hosts() {
         use crate::node_enrolment::mesh::tests::conditions;
         let named = StoreUnavailable::default();
-        let (_, logged) = conditions(|| {
+        let ((), logged) = conditions(|| {
             assert!(named.answered(MESH_PLAN, Some(MESH_POSITION_MOVED)));
             assert!(named.answered(LOCAL_MESH_PLAN, Some(MESH_POSITION_MOVED)));
             assert!(!named.answered(LOCAL_MESH_PLAN, Some(MESH_POSITION_MOVED)));
@@ -4370,14 +4369,16 @@ pub(super) mod tests {
         let (subject, enrolled) = current.authenticate(&leaf).unwrap();
         let mut request = b_mesh.request([15; 32], b_addr);
         request.floor = Some(current.mesh_revision);
-        assert!(issue_authenticated_mesh(
-            &current,
-            subject,
-            &enrolled,
-            &authority.certificate,
-            &request
-        )
-        .is_ok());
+        assert!(
+            issue_authenticated_mesh(
+                &current,
+                subject,
+                &enrolled,
+                &authority.certificate,
+                &request
+            )
+            .is_ok()
+        );
         request.floor = Some(current.mesh_revision + 1);
         assert!(matches!(
             issue_mesh(&current, subject, &request),
@@ -4435,15 +4436,17 @@ pub(super) mod tests {
             .await
             .unwrap();
         a_mesh.receive(plan).unwrap();
-        assert!(fetch(
-            endpoint,
-            &trusted,
-            &a_key,
-            &a,
-            a_mesh.request([14; 32], a_addr)
-        )
-        .await
-        .is_err());
+        assert!(
+            fetch(
+                endpoint,
+                &trusted,
+                &a_key,
+                &a,
+                a_mesh.request([14; 32], a_addr)
+            )
+            .await
+            .is_err()
+        );
         let plan = fetch(
             endpoint,
             &trusted,
@@ -4506,15 +4509,17 @@ pub(super) mod tests {
         b_mesh.receive(plan).unwrap();
         assert!(b_mesh.peers().is_empty());
         assert!(!b_mesh.packet(a.subject.node_id, [16; 32], 1));
-        assert!(fetch(
-            endpoint,
-            &trusted,
-            &a_key,
-            &a,
-            a_mesh.request([16; 32], a_addr)
-        )
-        .await
-        .is_err());
+        assert!(
+            fetch(
+                endpoint,
+                &trusted,
+                &a_key,
+                &a,
+                a_mesh.request([16; 32], a_addr)
+            )
+            .await
+            .is_err()
+        );
         let _ = stop.send(());
         task.await.unwrap();
         Arc::try_unwrap(store)
@@ -4552,10 +4557,12 @@ pub(super) mod tests {
                 result
             }
         };
-        assert!(limits
-            .attest_placement(grant, 10, commit(Err(Failure::Network)))
-            .await
-            .is_err());
+        assert!(
+            limits
+                .attest_placement(grant, 10, commit(Err(Failure::Network)))
+                .await
+                .is_err()
+        );
         assert!(!limits.recent_placement_attestation(grant, 10));
         limits
             .attest_placement(grant, 10, commit(Ok(Applied::Empty)))
@@ -5209,11 +5216,11 @@ pub(super) mod tests {
                     | PlacementCase::ClosedVolumeRemoval
             );
         let registry_test = matches!(case, PlacementCase::Registry | PlacementCase::Change);
-        use crate::node_enrolment::member::{contact_placement, MemberState};
-        use crate::remote_placement::{boot_time, submit, PlacementReconciler};
+        use crate::node_enrolment::member::{MemberState, contact_placement};
+        use crate::remote_placement::{PlacementReconciler, boot_time, submit};
         use std::cell::Cell;
 
-        use super::renewal_replication_tests::{volume_voters, CLUSTER};
+        use super::renewal_replication_tests::{CLUSTER, volume_voters};
         let replicated = matches!(case, PlacementCase::ScheduledVolumeWithVoters);
         let scheduled = replicated || matches!(case, PlacementCase::ScheduledVolume);
         let _cluster = if replicated {
@@ -5600,7 +5607,7 @@ pub(super) mod tests {
                     match contact_placement(&state, signing, poll(), probe.clone()).await {
                         Ok(placement::Reply::Dispatch { dispatch: None, .. }) => break,
                         Err(Failure::Network | Failure::Local(_)) => {
-                            tokio::time::sleep(Duration::from_millis(25)).await
+                            tokio::time::sleep(Duration::from_millis(25)).await;
                         }
                         Err(error) => panic!("unexpected initial dispatch error: {error:?}"),
                         Ok(_) => panic!("unexpected initial dispatch reply"),
@@ -6372,7 +6379,7 @@ pub(super) mod tests {
                 {
                     Ok(placement::Reply::Dispatch { dispatch: None, .. }) => break,
                     Err(Failure::Network | Failure::Local(_)) => {
-                        tokio::time::sleep(Duration::from_millis(25)).await
+                        tokio::time::sleep(Duration::from_millis(25)).await;
                     }
                     _ => panic!("replacement received stale placement"),
                 }
@@ -6786,10 +6793,12 @@ pub(super) mod tests {
                 }
             })
         };
-        assert!(planner
-            .step_with_resolver(store, false, None, &mut resolve)
-            .await
-            .unwrap());
+        assert!(
+            planner
+                .step_with_resolver(store, false, None, &mut resolve)
+                .await
+                .unwrap()
+        );
         let view = store
             .read(Query {
                 actor: operator,
@@ -7116,12 +7125,14 @@ pub(super) mod tests {
         let prefix = Prefix::of("192.0.2.1".parse().unwrap());
         for _ in 0..15 {
             let mut slots: Vec<_> = (0..4).map(|_| pool.try_acquire(prefix).unwrap()).collect();
-            assert!(pool
-                .try_acquire(Prefix::of("::ffff:192.0.2.2".parse().unwrap()))
-                .is_none());
-            assert!(pool
-                .try_acquire(Prefix::of("198.51.100.1".parse().unwrap()))
-                .is_some());
+            assert!(
+                pool.try_acquire(Prefix::of("::ffff:192.0.2.2".parse().unwrap()))
+                    .is_none()
+            );
+            assert!(
+                pool.try_acquire(Prefix::of("198.51.100.1".parse().unwrap()))
+                    .is_some()
+            );
             slots.pop();
             assert!(pool.try_acquire(prefix).is_some());
             drop(slots);
@@ -8133,7 +8144,7 @@ pub(super) mod tests {
                 let mut claim =
                     reanchor_request(visitor.get_ref().1, issued.subject, &original_key);
                 let expected = if attempt <= 64 {
-                    *claim.proof().unwrap() = STANDARD.encode([0u8; 64]);
+                    *claim.proof().unwrap() = STANDARD.encode([0_u8; 64]);
                     ErrorCode::InvalidCredentials
                 } else {
                     // This proof would succeed if it reached verification.
@@ -8174,9 +8185,11 @@ pub(super) mod tests {
             cluster: snapshot,
         };
         let presented = leaf_der(&issued.certificate).unwrap();
-        assert!(verifier
-            .verify_client_cert(&presented, &[], UnixTime::now())
-            .is_ok());
+        assert!(
+            verifier
+                .verify_client_cert(&presented, &[], UnixTime::now())
+                .is_ok()
+        );
         let (_, _, expires) = decode_claim(&presented).unwrap();
         let after = UnixTime::since_unix_epoch(Duration::from_secs(expires + 1));
         assert!(verifier.verify_client_cert(&presented, &[], after).is_err());
@@ -8203,13 +8216,15 @@ pub(super) mod tests {
             let forged = control_authority
                 .issue(subject, &original_key, 600)
                 .unwrap();
-            assert!(verifier
-                .verify_client_cert(
-                    &leaf_der(&forged.certificate).unwrap(),
-                    &[],
-                    UnixTime::now()
-                )
-                .is_err());
+            assert!(
+                verifier
+                    .verify_client_cert(
+                        &leaf_der(&forged.certificate).unwrap(),
+                        &[],
+                        UnixTime::now()
+                    )
+                    .is_err()
+            );
         }
         let mut rotated_bundle = cluster(&store).await.unwrap();
         rotated_bundle
@@ -8230,9 +8245,11 @@ pub(super) mod tests {
             webpki: rotated_bundle.client_verifier().unwrap(),
             cluster: rotated_bundle,
         };
-        assert!(trust
-            .verify_client_cert(&presented, &[], UnixTime::now())
-            .is_err());
+        assert!(
+            trust
+                .verify_client_cert(&presented, &[], UnixTime::now())
+                .is_err()
+        );
 
         let mut oversized = connect(&[endpoint], &trusted, None).await.unwrap();
         oversized
@@ -8271,16 +8288,18 @@ pub(super) mod tests {
         )
         .await
         .unwrap();
-        assert!(exchange(
-            &mut pre_rotation,
-            &Request::Report {
-                inventory: inventory.clone(),
-                renew: false,
-                confirmed: None,
-            }
-        )
-        .await
-        .is_err());
+        assert!(
+            exchange(
+                &mut pre_rotation,
+                &Request::Report {
+                    inventory: inventory.clone(),
+                    renew: false,
+                    confirmed: None,
+                }
+            )
+            .await
+            .is_err()
+        );
         let Outcome::V1(applied) = store
             .propose(Command::V2(CommandV2 {
                 actor: operator,
@@ -8315,24 +8334,28 @@ pub(super) mod tests {
         {
             // TLS 1.3 may send the client's finished flight before receiving the
             // server's fatal alert. No authenticated response may follow.
-            assert!(exchange(
-                &mut refused,
-                &Request::Report {
-                    inventory,
-                    renew: false,
-                    confirmed: None,
-                }
-            )
-            .await
-            .is_err());
+            assert!(
+                exchange(
+                    &mut refused,
+                    &Request::Report {
+                        inventory,
+                        renew: false,
+                        confirmed: None,
+                    }
+                )
+                .await
+                .is_err()
+            );
         }
 
         // Scan the public projection and the replicated store files before and
         // after checkpointing WAL. The private control CA file is excluded.
         for node in cluster(&store).await.unwrap().nodes {
-            assert!(!serde_json::to_string(&node)
-                .unwrap()
-                .contains(&private_value));
+            assert!(
+                !serde_json::to_string(&node)
+                    .unwrap()
+                    .contains(&private_value)
+            );
         }
         let View::WatchCheckpoint(grant) = store
             .read(Query {
@@ -8363,9 +8386,11 @@ pub(super) mod tests {
             .unwrap();
         assert!(changes.records.iter().any(|change| matches!(&change.change,
             Change::Upsert { resource: Resource::Node(node) } if node.cluster.control_ca.is_some())));
-        assert!(!serde_json::to_string(&changes.records)
-            .unwrap()
-            .contains(&private_value));
+        assert!(
+            !serde_json::to_string(&changes.records)
+                .unwrap()
+                .contains(&private_value)
+        );
         let pkcs8 = STANDARD.decode(&private_value).unwrap();
         let scan = || {
             for path in [&db, &temp.path().join("store.sqlite3-wal")] {
@@ -8380,13 +8405,15 @@ pub(super) mod tests {
             }
         };
         scan();
-        assert!(tokio::time::timeout(
-            DEADLINE + Duration::from_secs(2),
-            read_frame::<Reply>(&mut slow, REPLY_LIMIT)
-        )
-        .await
-        .expect("slow request did not close")
-        .is_err());
+        assert!(
+            tokio::time::timeout(
+                DEADLINE + Duration::from_secs(2),
+                read_frame::<Reply>(&mut slow, REPLY_LIMIT)
+            )
+            .await
+            .expect("slow request did not close")
+            .is_err()
+        );
         let _ = stop.send(());
         transport.await.unwrap();
         Arc::try_unwrap(store)

@@ -1,11 +1,11 @@
 use super::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -304,7 +304,10 @@ fn pull_exposes_process_defaults_from_pinned_config() {
         );
         assert_eq!(
             process.environment,
-            BTreeMap::from([("FLAG".into(), "".into()), ("LINE".into(), "a=b".into())])
+            BTreeMap::from([
+                ("FLAG".into(), String::new()),
+                ("LINE".into(), "a=b".into())
+            ])
         );
     });
 }
@@ -530,9 +533,11 @@ fn moved_tag_and_index_remain_pinned_to_native_linux_bytes() {
                 let mut entry = entry.unwrap();
                 let mut contents = Vec::new();
                 entry.read_to_end(&mut contents).unwrap();
-                assert!(staged
-                    .insert(entry.path().unwrap().into_owned(), contents)
-                    .is_none());
+                assert!(
+                    staged
+                        .insert(entry.path().unwrap().into_owned(), contents)
+                        .is_none()
+                );
             }
             let layer = format!("blobs/sha256/{}", &digest(&first.layer)[7..]);
             assert_eq!(staged[std::path::Path::new(&layer)], first.layer);
@@ -747,11 +752,12 @@ fn resolves_digest_for_requested_remote_linux_architecture() {
                 .await
                 .unwrap();
             assert!(pin.root_digest().unwrap().as_str().ends_with(&root_digest));
-            assert!(pin
-                .image_digest()
-                .unwrap()
-                .as_str()
-                .ends_with(&digest(&manifest)));
+            assert!(
+                pin.image_digest()
+                    .unwrap()
+                    .as_str()
+                    .ends_with(&digest(&manifest))
+            );
         }
         error(
             client.resolve_for_architecture(&source, "riscv64").await,
@@ -1002,7 +1008,11 @@ fn interrupted_and_hostile_transfers_leave_no_stage_and_can_restart() {
                         let _ = fixture::reply(&mut stream, 200, &[("Content-Type", kind)], &wrong);
                     }
                     "oversize" | "over-declared" => {
-                        let _ = write!(stream, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: {kind}\r\n\r\n{:x}\r\n", body.len() + 1);
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: {kind}\r\n\r\n{:x}\r\n",
+                            body.len() + 1
+                        );
                         let _ = stream.write_all(&body);
                         let _ = stream.write_all(b"x\r\n0\r\n\r\n");
                     }
@@ -1110,9 +1120,11 @@ fn project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect() {
                 return;
             };
             if request.path.starts_with("/token?") {
-                assert!(request
-                    .path
-                    .contains("scope=repository%3Aacme%2Fapp%3Apull"));
+                assert!(
+                    request
+                        .path
+                        .contains("scope=repository%3Aacme%2Fapp%3Apull")
+                );
                 let response =
                     if request.authorization.as_deref() == Some("Basic Zml4dHVyZTpleGFtcGxl") {
                         br#"{"token":"fixture-token"}"#.as_slice()
@@ -1122,7 +1134,9 @@ fn project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect() {
                 let _ = fixture::reply(&mut stream, 200, &[], response);
             } else if request.authorization.as_deref() != Some("Bearer fixture-token") {
                 let authority = stream.local_addr().unwrap();
-                let challenge = format!("Bearer realm=\"http://{authority}/token\",service=\"fixture\",scope=\"repository:acme/app:pull\"");
+                let challenge = format!(
+                    "Bearer realm=\"http://{authority}/token\",service=\"fixture\",scope=\"repository:acme/app:pull\""
+                );
                 let _ = fixture::reply(&mut stream, 401, &[("WWW-Authenticate", &challenge)], &[]);
             } else if request.path == redirect_blob {
                 let _ = fixture::reply(&mut stream, 307, &[("Location", &destination)], &[]);
@@ -1163,9 +1177,11 @@ fn project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect() {
                     return;
                 };
                 if request.path.starts_with("/token") {
-                    assert!(request
-                        .path
-                        .contains("scope=repository%3Aacme%2Fapp%3Apull"));
+                    assert!(
+                        request
+                            .path
+                            .contains("scope=repository%3Aacme%2Fapp%3Apull")
+                    );
                     calls.fetch_add(1, Ordering::SeqCst);
                     let _ = fixture::reply(&mut stream, 401, &[], &[]);
                 } else {
@@ -1287,7 +1303,10 @@ fn waits_for_complete_body_and_times_out_a_slow_or_endless_registry() {
                     return;
                 };
                 if partial {
-                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: {MANIFEST}\r\n\r\n1\r\n{{\r\n");
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: {MANIFEST}\r\n\r\n1\r\n{{\r\n"
+                    );
                 }
                 if let Some(arrived) = arrived.lock().unwrap().take() {
                     let _ = arrived.send(());
@@ -1564,10 +1583,12 @@ fn foreign_challenge_is_ignored_and_login_stays_at_exact_token_url() {
                 return;
             };
             if request.path.starts_with("/token?") {
-                assert!(request
-                    .authorization
-                    .as_deref()
-                    .is_some_and(|x| x.starts_with("Basic ")));
+                assert!(
+                    request
+                        .authorization
+                        .as_deref()
+                        .is_some_and(|x| x.starts_with("Basic "))
+                );
                 let _ = fixture::reply(&mut stream, 302, &[("Location", "/after-token")], &[]);
             } else if request.path == "/after-token" {
                 assert!(request.authorization.is_none(), "forwarded a Basic login");

@@ -51,7 +51,7 @@ renewal_service() {
 
 renewal_task_unchanged() {
   local tasks attempt
-  for ((attempt=1; attempt<=3; attempt++)); do
+  for ((attempt = 1; attempt <= 3; attempt++)); do
     if tasks=$(renewal_task "$1"); then
       if grep -Fxq -- "$2" <<<"$tasks"; then return 0; fi
       printf 'original task no longer running on %s\n' "$1" >&2
@@ -68,7 +68,7 @@ renewal_task_unchanged() {
 use_control() {
   local address=$1 attempt
   kill "${record_api_tunnel:-${CVL_API_TUNNEL:?}}" 2>/dev/null || true
-  for ((attempt=0; attempt<10; attempt++)); do
+  for ((attempt = 0; attempt < 10; attempt++)); do
     "$CVL_SSH" "$address" --forward "$CVL_PORT" "$CVL_PORT" >"$scratch/api-tunnel.log" 2>&1 </dev/null &
     record_api_tunnel=$!
     sleep 2
@@ -88,7 +88,7 @@ renewal_voter_report() {
 
 renewal_trace_voter() {
   local name=$1 address=$2 cut=$3 outage=$4 leader=$5 term=$6 report seen=0 attempt
-  for ((attempt=1; attempt<=40; attempt++)); do
+  for ((attempt = 1; attempt <= 40; attempt++)); do
     if report=$(renewal_voter_report "$address" "$outage" "$leader" "$term"); then
       seen=$(now_ms)
       break
@@ -124,7 +124,7 @@ renewal_during_control_outage() {
   local fault=0 task_failed=0 name="renewal-$1" stop="$scratch/renewal-$1-stop"
   local trace=${CVL_RENEWAL_TRACE:-$scratch/renewal-trace.log}
   operation=$(node -p 'require("node:crypto").randomUUID()') || return 1
-  for ((attempt=1; attempt<=3; attempt++)); do
+  for ((attempt = 1; attempt <= 3; attempt++)); do
     wait_for_control 20 || continue
     before=$(settled_control_term) || continue
     read -r leader term < <(jq -er 'join(" ")' <<<"$before") || continue
@@ -178,11 +178,11 @@ renewal_during_control_outage() {
       fault=1
     fi
     while :; do
-      if ((!task_failed)) && ! renewal_task_unchanged "$host" "$task"; then
+      if ((! task_failed)) && ! renewal_task_unchanged "$host" "$task"; then
         task_failed=1
         fault=1
       fi
-      if (( $(now_ms) >= until )); then break; fi
+      if (($(now_ms) >= until)); then break; fi
       sleep 3
     done
     ended=$(now_ms)
@@ -203,7 +203,7 @@ renewal_during_control_outage() {
       printf 'default ordinary renewal was not ready after voter %s returned\n' "$address" >&2
       fault=1
     fi
-    if ((!task_failed)) && ! renewal_task_unchanged "$host" "$task"; then fault=1; fi
+    if ((! task_failed)) && ! renewal_task_unchanged "$host" "$task"; then fault=1; fi
     if ! wait_for 20 renewal_page "$marker"; then
       printf 'original HTTP boot marker did not return after voter %s came back\n' "$address" >&2
       fault=1

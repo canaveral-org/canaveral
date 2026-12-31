@@ -1,13 +1,13 @@
 //! A narrow control adapter running inside the existing watchdog's workload
 //! cgroup. The lifecycle protocol stays internal to the driver.
 use super::{
-    args, owned_dir, process, quiet_command, read_owner, read_run, wire, BootInstant, QMP_SOCKET,
+    BootInstant, QMP_SOCKET, args, owned_dir, process, quiet_command, read_owner, read_run, wire,
 };
 use crate::{
-    firecracker::{engine_pin, render_config, Runtime, TAP},
     Boot, Network, VmSpec,
+    firecracker::{Runtime, TAP, engine_pin, render_config},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -390,48 +390,53 @@ fn control(socket: UnixStream, child: &mut Child) -> io::Result<bool> {
         let request: Value = serde_json::from_slice(&wire::read_line(&mut reader, deadline)?)?;
         let command = request["execute"].as_str().ok_or_else(invalid)?;
         let pid = child.id();
-        let reply = match command {
-            "qmp_capabilities" => Ok(json!({})),
-            "query-status" => api(pid, "GET", "/", &Value::Null, deadline).and_then(|state| {
-                match state["state"].as_str() {
-                    Some("Not started") => Ok(json!({"running": false, "status": "prelaunch"})),
-                    Some("Running") => Ok(json!({"running": true, "status": "running"})),
-                    Some("Paused") => Ok(json!({"running": false, "status": "paused"})),
-                    _ => Err(invalid()),
-                }
-            }),
-            "cont" => api(pid, "GET", "/", &Value::Null, deadline).and_then(|state| {
-                match state["state"].as_str() {
-                    Some("Not started") => api(
-                        pid,
-                        "PUT",
-                        "/actions",
-                        &json!({"action_type": "InstanceStart"}),
-                        deadline,
-                    ),
-                    Some("Paused") => {
-                        api(pid, "PATCH", "/vm", &json!({"state": "Resumed"}), deadline)
+        let reply =
+            match command {
+                "qmp_capabilities" => Ok(json!({})),
+                "query-status" => api(pid, "GET", "/", &Value::Null, deadline).and_then(|state| {
+                    match state["state"].as_str() {
+                        Some("Not started") => Ok(json!({"running": false, "status": "prelaunch"})),
+                        Some("Running") => Ok(json!({"running": true, "status": "running"})),
+                        Some("Paused") => Ok(json!({"running": false, "status": "paused"})),
+                        _ => Err(invalid()),
                     }
-                    Some("Running") => Ok(Value::Null),
-                    _ => Err(invalid()),
+                }),
+                "cont" => {
+                    api(pid, "GET", "/", &Value::Null, deadline).and_then(|state| {
+                        match state["state"].as_str() {
+                            Some("Not started") => api(
+                                pid,
+                                "PUT",
+                                "/actions",
+                                &json!({"action_type": "InstanceStart"}),
+                                deadline,
+                            ),
+                            Some("Paused") => {
+                                api(pid, "PATCH", "/vm", &json!({"state": "Resumed"}), deadline)
+                            }
+                            Some("Running") => Ok(Value::Null),
+                            _ => Err(invalid()),
+                        }
+                    })
                 }
-            }),
-            "stop" => api(pid, "GET", "/", &Value::Null, deadline).and_then(|state| {
-                match state["state"].as_str() {
-                    Some("Running") => {
-                        api(pid, "PATCH", "/vm", &json!({"state": "Paused"}), deadline)
-                    }
-                    Some("Not started" | "Paused") => Ok(Value::Null),
-                    _ => Err(invalid()),
+                "stop" => {
+                    api(pid, "GET", "/", &Value::Null, deadline).and_then(|state| {
+                        match state["state"].as_str() {
+                            Some("Running") => {
+                                api(pid, "PATCH", "/vm", &json!({"state": "Paused"}), deadline)
+                            }
+                            Some("Not started" | "Paused") => Ok(Value::Null),
+                            _ => Err(invalid()),
+                        }
+                    })
                 }
-            }),
-            "quit" => {
-                child.kill()?;
-                child.wait()?;
-                return Ok(true);
-            }
-            _ => Err(io::ErrorKind::Unsupported.into()),
-        };
+                "quit" => {
+                    child.kill()?;
+                    child.wait()?;
+                    return Ok(true);
+                }
+                _ => Err(io::ErrorKind::Unsupported.into()),
+            };
         let mut frame = match reply {
             Ok(reply) => json!({"return": reply}),
             Err(_) => json!({"error": {"class": "GenericError", "desc": "sandbox control failed"}}),
@@ -526,10 +531,12 @@ mod ip_tests {
             .unwrap();
             assert_eq!(path, Path::new(expected));
         }
-        assert!(find_system_ip(|path| {
-            assert!(SYSTEM_IP.contains(&path.to_str().unwrap()));
-            Err::<(), _>(io::ErrorKind::PermissionDenied.into())
-        })
-        .is_err());
+        assert!(
+            find_system_ip(|path| {
+                assert!(SYSTEM_IP.contains(&path.to_str().unwrap()));
+                Err::<(), _>(io::ErrorKind::PermissionDenied.into())
+            })
+            .is_err()
+        );
     }
 }

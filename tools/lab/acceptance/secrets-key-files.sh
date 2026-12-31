@@ -17,7 +17,8 @@ case "$mode" in
       fingerprint "$key"
     else
       fingerprint "$key.offered"
-    fi ;;
+    fi
+    ;;
   retired)
     IFS= read -r previous
     [[ $previous =~ ^[0-9a-f]{64}$ ]]
@@ -31,12 +32,15 @@ case "$mode" in
       else
         [[ -f $path && ! -L $path ]] || continue
         # A temporary file may disappear while it is read.
-        observed=$(fingerprint "$path") || { [[ -e $path ]] && exit 1; continue; }
+        observed=$(fingerprint "$path") || {
+          [[ -e $path ]] && exit 1; continue
+        }
       fi
       if [[ $observed == "$previous" ]]; then
         printf 'retired secrets key is still present\n' >&2
         exit 1
       fi
-    done ;;
+    done
+    ;;
   *) exit 2 ;;
 esac

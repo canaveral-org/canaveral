@@ -3,14 +3,14 @@ use std::{fs, net::TcpStream, time::Duration};
 use crate::common::private_folder;
 use canaveral_console::{api, model::route::Route};
 use canaveral_sdk::{
+    ApiOrigin, CanaveralClient, ClientOptions, CredentialKind, Credentials, Secret, Uuid,
     generate_credential,
     stored::SessionStore,
     types::{Id, OrganisationMember, OrganisationMemberPut, OrganisationRole, SetupGrant},
-    ApiOrigin, CanaveralClient, ClientOptions, CredentialKind, Credentials, Secret, Uuid,
 };
 use gpui_kit::TestAppContext;
 
-use super::common::daemon::{create_organisation, set_up_account, Daemon};
+use super::common::daemon::{Daemon, create_organisation, set_up_account};
 
 async fn invite_member(operator: &CanaveralClient, organisation: Id) -> (Id, Secret) {
     let invitation = generate_credential(CredentialKind::Setup).unwrap();

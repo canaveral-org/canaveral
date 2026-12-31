@@ -23,7 +23,10 @@ if [ "${1:-}" = build ]; then
   exit
 fi
 
-cleanup() { node_stop "$node"; mirror_stop; }
+cleanup() {
+  node_stop "$node"
+  mirror_stop
+}
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 cleanup
@@ -61,7 +64,7 @@ rm "$folder/SHA256SUMS.gpg"
 refused "a list without a signature" "the update list is not signed"
 nobody="nobody who may publish for the dev track signed the update list"
 sign dev
-printf '%064d  more\n' 0 >> "$folder/SHA256SUMS"
+printf '%064d  more\n' 0 >>"$folder/SHA256SUMS"
 refused "a list that changed after it was signed" "$nobody"
 sign dev "$work/other-keys/list-dev.key"
 refused "a list signed with a key that the machine does not know" "$nobody"
@@ -69,7 +72,7 @@ sign dev "" 2026-01-01
 refused "a list from long ago" "the update list was valid until 2026-01-01"
 publish 2 nightly
 rm -r "$folder"
-cp -r "$(track_folder nightly)" "$folder"
+cp -R "$(track_folder nightly)" "$folder"
 refused "the list of the nightly track" "the update list has no release for the dev track"
 rm -r "$folder"
 publish 2 stable
@@ -90,7 +93,8 @@ update
 # firmware can stop at its menu after it refused a file. Someone then turns the
 # machine off and on.
 refuses_to_start() {
-  reboot_node; off=$reboot_off
+  reboot_node
+  off=$reboot_off
   for resets in 0 1 2 3 4; do
     [ "$resets" = 0 ] || monitor system_reset
     if node_wait "$node" "canaveral-health: OK release $1" "$off" 90 2>/dev/null; then break; fi
@@ -111,7 +115,8 @@ run "rm $boot*.efi && /usr/lib/systemd/systemd-pull raw --direct --verify=no htt
   die "cannot replace the boot file"
 refuses_to_start 1 2 "a boot file signed with a key that it does not know"
 run "rm $boot*.efi && mv /var/lib/good.efi $boot+3-0.efi && sync" >/dev/null || die "cannot put the boot file back"
-reboot_node; off=$reboot_off
+reboot_node
+off=$reboot_off
 booted 2 "$off"
 blessed 2
 
@@ -123,7 +128,7 @@ evil=/run/disk/lib/extensions/evil/usr/lib
 run "mkdir -p /run/disk && mount --bind /var /run/disk && mkdir -p $evil/extension-release.d && echo ID=_any > $evil/extension-release.d/extension-release.evil && touch $evil/evil && umount /run/disk" >/dev/null ||
   die "cannot leave an extension"
 mkdir -p "$work/evil/usr/lib/extension-release.d"
-echo ID=_any > "$work/evil/usr/lib/extension-release.d/extension-release.canaveral-evil_2"
+echo ID=_any >"$work/evil/usr/lib/extension-release.d/extension-release.canaveral-evil_2"
 touch "$work/evil/usr/lib/evil"
 rm -f "$work/mirror/evil.raw"
 mkfs.erofs --quiet "$work/mirror/evil.raw" "$work/evil"
@@ -132,7 +137,8 @@ printf '[Service]\nExecStart=/bin/true\n' |
 fetch="/usr/lib/systemd/systemd-pull raw --direct --verify=no http://10.0.2.2:$mirror_port"
 run "mkdir -p /efi/loader/credentials /var/lib/canaveral-os/driver-packs && $fetch/evil.raw /var/lib/canaveral-os/driver-packs/canaveral-evil_2.raw && $fetch/evil.cred /efi/loader/credentials/systemd.extra-unit.evil.service.cred && sync" >/dev/null ||
   die "cannot leave a pack and settings"
-reboot_node; off=$reboot_off
+reboot_node
+off=$reboot_off
 booted 2 "$off"
 out=$(run "ls -d /usr/lib/evil; systemctl cat evil.service; ls /run/extensions /run/credentials/*; true")
 if printf '%s\n' "$out" | grep -q '^/usr/lib/evil\|^ExecStart=/bin/true'; then die "the machine uses unsigned files: $out"; fi
@@ -141,8 +147,8 @@ echo "ok: the machine uses no unsigned files from its disk"
 step "5. change the system that runs"
 # The kernel keeps checksums that it has read. Let it read them again from the disk.
 run "echo 0 > /sys/module/dm_bufio/parameters/retain_bytes" >/dev/null || die "cannot change how many checksums the kernel keeps"
-bytes=$(wc -c < "$folder/canaveral-dev_2.root-$lab_arch.raw")
-checksums=$(wc -c < "$folder/canaveral-dev_2.root-$lab_arch-verity.raw")
+bytes=$(wc -c <"$folder/canaveral-dev_2.root-$lab_arch.raw")
+checksums=$(wc -c <"$folder/canaveral-dev_2.root-$lab_arch-verity.raw")
 read_all="echo 3 > /proc/sys/vm/drop_caches; sleep 1; cat /dev/mapper/root > /dev/null"
 run "$read_all" >/dev/null || die "the system partition is not readable"
 for part in "canaveral_2 $((bytes / 8192))" "canaveral-verity_2 $((checksums / 8192))"; do
@@ -165,12 +171,13 @@ step "6. change release 4 before its first start"
 publish 4
 update
 boot=/efi/EFI/Linux/canaveral_4
-bytes=$(wc -c < "$folder/canaveral-dev_4.root-$lab_arch.raw")
-checksums=$(wc -c < "$folder/canaveral-dev_4.root-$lab_arch-verity.raw")
+bytes=$(wc -c <"$folder/canaveral-dev_4.root-$lab_arch.raw")
+checksums=$(wc -c <"$folder/canaveral-dev_4.root-$lab_arch-verity.raw")
 run "head -c $bytes /dev/canaveral/canaveral_4 > /var/lib/slot && head -c $checksums /dev/canaveral/canaveral-verity_4 > /var/lib/checksums" ||
   die "cannot keep a copy of release 4"
 falls_back() {
-  reboot_node; off=$reboot_off
+  reboot_node
+  off=$reboot_off
   booted 2 "$off"
   [ "$(starts 4 "$off")" = 3 ] || die "expected 3 starts of release 4"
   if node_log "$node" "$off" | grep -a -q "canaveral-health: OK release 4"; then die "release 4 passed its check"; fi
@@ -195,7 +202,8 @@ run "cat /var/lib/slot > /dev/canaveral/canaveral_4 && cat /var/lib/checksums > 
   die "cannot repair release 4"
 
 step "7. move to new keys through the update to release 4"
-reboot_node; off=$reboot_off
+reboot_node
+off=$reboot_off
 booted 4 "$off"
 blessed 4
 expect "Secure Boot is on with the new boot key" "$(run "bootctl status")" 'Secure Boot: enabled (user)'
@@ -209,7 +217,8 @@ try_update || die "release 4 does not accept the spare key: $update_out"
 expect "the spare key counts" "$update_out" "Release 4 is the newest"
 publish 5
 update
-reboot_node; off=$reboot_off
+reboot_node
+off=$reboot_off
 booted 5 "$off"
 blessed 5
 rm "$(track_folder dev)"/canaveral-dev_5.*

@@ -6,19 +6,19 @@ use crate::kit::{ButtonKind, ButtonState};
 use std::{collections::HashMap, rc::Rc};
 
 use canaveral_sdk::{
-    types::{Id, Node, NodeState, NodeUsage},
     Error, ErrorCode,
+    types::{Id, Node, NodeState, NodeUsage},
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
-    IntoElement, ParentElement as _, Render, SharedString, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
+    Render, SharedString, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{
         self, hue, machine_map, machine_panel,
-        timeline::{timeline, Line},
+        timeline::{Line, timeline},
     },
     model::{
         errors::Wording,
@@ -35,9 +35,9 @@ use crate::{
 };
 
 use super::{
+    Navigate,
     change_dialog::{self, Change, ChangeDialog, Content, FieldSpec, Form},
     settings::SettingsScreen,
-    Navigate,
 };
 
 /// The reads, made once an operator is signed in.

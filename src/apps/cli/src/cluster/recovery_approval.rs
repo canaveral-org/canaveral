@@ -2,11 +2,11 @@
 //! (D124). This runs on the operator's machine and needs no connection: each
 //! survivor verifies the signature against its own copy of the public key.
 
-use super::{local, open_key_text, parse_key, Failure, PRIVATE_KEY_LINE};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use super::{Failure, PRIVATE_KEY_LINE, local, open_key_text, parse_key};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::Signer;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 use uuid::Uuid;
 

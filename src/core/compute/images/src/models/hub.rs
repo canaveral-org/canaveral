@@ -2,7 +2,7 @@
 //! file is downloaded.
 
 use crate::Digest;
-use reqwest::{header::CONTENT_LENGTH, Client, StatusCode};
+use reqwest::{Client, StatusCode, header::CONTENT_LENGTH};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -141,7 +141,7 @@ impl Hub {
             StatusCode::OK => {}
             // The publisher answers 401 for a name that does not exist too.
             StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(LookupError::NotFound)
+                return Err(LookupError::NotFound);
             }
             // The publisher redirects a name that moved or that it spells
             // with other capitals. Asking again would not help.

@@ -3,7 +3,7 @@
 mod cli;
 
 use clap::Parser;
-use cli::{render::Format, Args, Failure, Output};
+use cli::{Args, Failure, Output, render::Format};
 use std::{
     io::{ErrorKind, Write},
     process::ExitCode,

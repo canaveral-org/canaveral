@@ -12,13 +12,13 @@ use canaveral_console::{
     screens::change_dialog::{ChangeDialog, Stage},
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse};
 use common::{
-    click, click_far, dialog_open, open, operations, retype, settle, spoken, visit, Fixture,
-    NODE_ONE, NODE_TWO,
+    Fixture, NODE_ONE, NODE_TWO, click, click_far, dialog_open, open, operations, retype, settle,
+    spoken, visit,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 async fn on_nodes(
     cx: &mut TestAppContext,

@@ -1,7 +1,7 @@
 //! The generated types refuse what the contract refuses.
 
 use canaveral_api::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn refused<T: serde::de::DeserializeOwned + Validate + std::fmt::Debug>(value: Value) -> String {
     match from_value::<T>(value.clone()) {
@@ -61,7 +61,7 @@ fn requests_refuse_unknown_fields_bounds_and_constants() {
     version["version"] = json!(2);
     refused::<CapabilityRequest>(version);
 
-    refused::<CapabilityRequest>(request("files.unknown", read.clone()));
+    refused::<CapabilityRequest>(request("files.unknown", read));
     // A numbered operation needs its mutation number, and it is at least one.
     let write = json!({"path": "a", "offset": 0, "data": ""});
     refused::<CapabilityRequest>(request("files.write", write.clone()));

@@ -7,14 +7,23 @@
 # Output: releases/VERSION/ in the work directory or its pair-x86-64 subdirectory.
 set -eu
 version=${1:-}
-case $version in ''|.*|*[!A-Za-z0-9.-]*) echo "invalid version: $version" >&2; exit 2 ;; esac
+case $version in '' | .* | *[!A-Za-z0-9.-]*)
+  echo "invalid version: $version" >&2; exit 2
+  ;;
+esac
 shift
 target=
-if [ "${1:-}" = --x86-64 ]; then target=x86-64; shift; fi
+if [ "${1:-}" = --x86-64 ]; then
+  target=x86-64; shift
+fi
 lab=--lab
-if [ "${1:-}" = --product ]; then lab=; shift; fi
+if [ "${1:-}" = --product ]; then
+  lab=; shift
+fi
 broken=${CANAVERAL_OS_BROKEN:-}
-if [ "${1:-}" = --broken ]; then broken=1; shift; fi
+if [ "${1:-}" = --broken ]; then
+  broken=1; shift
+fi
 measure=0
 policy=
 case $#:${1:-} in
@@ -26,16 +35,28 @@ case $#:${1:-} in
     if [ ! -f "$policy" ] || [ ! -r "$policy" ]; then
       echo "Image policy is missing or unreadable: $policy" >&2
       exit 2
-    fi ;;
-  *) echo "usage: build.sh VERSION [--x86-64] [--product] [--broken] [--measure | --policy FILE]" >&2; exit 2 ;;
+    fi
+    ;;
+  *)
+    echo "usage: build.sh VERSION [--x86-64] [--product] [--broken] [--measure | --policy FILE]" >&2; exit 2
+    ;;
 esac
 src=${CANAVERAL_OS_SRC:-$(cd "$(dirname "$0")/.." && pwd -P)}
-[ -f "$src/mkosi.conf" ] || { echo "Canaveral OS source has no mkosi.conf: $src" >&2; exit 2; }
+[ -f "$src/mkosi.conf" ] || {
+  echo "Canaveral OS source has no mkosi.conf: $src" >&2; exit 2
+}
 src=$(cd "$src" && pwd -P)
+# shellcheck source=lib.sh
 . "$src/lab/lib.sh"
-case $work in /?*) ;; *) echo "CANAVERAL_OS_WORK must be an absolute path" >&2; exit 2 ;; esac
+case $work in /?*) ;; *)
+  echo "CANAVERAL_OS_WORK must be an absolute path" >&2; exit 2
+  ;;
+esac
 if [ "$target" = x86-64 ]; then x86_pair; fi
-case $keys in /?*) ;; *) echo "CANAVERAL_OS_KEYS must be an absolute path" >&2; exit 2 ;; esac
+case $keys in /?*) ;; *)
+  echo "CANAVERAL_OS_KEYS must be an absolute path" >&2; exit 2
+  ;;
+esac
 if ! command -v node >/dev/null; then
   echo "Checking the split image requires Node.js on the builder" >&2
   exit 2
@@ -46,7 +67,7 @@ if [ "$measure" = 1 ]; then
     exit 2
   fi
   if ! node -e 'process.exit(typeof require("node:zlib").zstdDecompressSync === "function" ? 0 : 1)' &&
-      ! command -v zstd >/dev/null; then
+    ! command -v zstd >/dev/null; then
     echo "Measuring an image requires zstd on the builder when Node.js lacks it" >&2
     exit 2
   fi
@@ -103,10 +124,10 @@ install -m 0755 "$src/lab/omit-root-kernel.sh" "$work/tree/mkosi.finalize.d/50-o
 mkdir -p "$work/tree/mkosi.extra/usr/lib/canaveral-os"
 install -m 0755 "$connection" "$work/tree/mkosi.extra/usr/lib/canaveral-os/canaveral-connection"
 licenses() { node "$src/tools/build/rust-licenses.mjs" "$src/$1" "$rust"; }
-licenses connection > "$work/tree/mkosi.extra/usr/lib/canaveral-os/canaveral-connection.licenses"
+licenses connection >"$work/tree/mkosi.extra/usr/lib/canaveral-os/canaveral-connection.licenses"
 mkdir -p "$work/tree/mkosi.setup"
 install -m 0755 "$setup" "$work/tree/mkosi.setup/canaveral-setup"
-licenses setup > "$work/tree/mkosi.setup/canaveral-setup.licenses"
+licenses setup >"$work/tree/mkosi.setup/canaveral-setup.licenses"
 cp -R "$src/setup/repart.d" "$src/setup/encrypted.d" "$work/tree/mkosi.setup/"
 # The lab signs with keys of its own, which only this work directory knows.
 [ -e "$keys" ] || sh "$src/tools/signing/make-keys.sh" make "$keys"
@@ -130,11 +151,11 @@ if [ -n "$daemon" ]; then
   # or public fallback servers on isolated links.
   ln -s /run/systemd/resolve/resolv.conf "$tree/etc/resolv.conf"
   printf '%s\n' '[Resolve]' 'FallbackDNS=' 'DNSStubListener=no' 'LLMNR=no' 'MulticastDNS=no' \
-    > "$tree/usr/lib/systemd/resolved.conf.d/10-canaveral.conf"
+    >"$tree/usr/lib/systemd/resolved.conf.d/10-canaveral.conf"
   # On first boot the separate /var is empty. Let tmpfiles create /var/tmp
   # before resolved enters its private mount namespace.
   printf '%s\n' '[Unit]' 'After=systemd-tmpfiles-setup.service' \
-    > "$units/systemd-resolved.service.d/10-canaveral.conf"
+    >"$units/systemd-resolved.service.d/10-canaveral.conf"
   install -m 0755 "$daemon" "$tree/usr/lib/canaveral-core/canaverald"
   if [ "$target" = x86-64 ] && ! is_x86 "$tree/usr/lib/canaveral-core/canaverald"; then
     echo "The x86-64 trial needs an x86-64 canaverald" >&2
@@ -146,15 +167,15 @@ if [ -n "$daemon" ]; then
   # A real node gets its name when it joins a cluster, so its image has none.
   config='{}'
   [ -z "$lab" ] || config='{"installation_name":"Canaveral OS lab","node_name":"canaveral-os-lab"}'
-  printf '%s\n' "$config" > "$tree/etc/canaveral-core/config.json"
+  printf '%s\n' "$config" >"$tree/etc/canaveral-core/config.json"
   printf '%s\n' '[Unit]' 'Wants=canaveral-core.service' 'After=canaveral-core.service' \
-    '[Service]' 'Environment=CANAVERAL_HEALTH_CORE=1' > "$units/canaveral-health.service.d/core.conf"
+    '[Service]' 'Environment=CANAVERAL_HEALTH_CORE=1' >"$units/canaveral-health.service.d/core.conf"
 fi
 if [ "$broken" = 1 ]; then
   # A deliberately bad release: identical except that its health probe fails, or
   # does what the machine has in a file.
   mkdir -p "$work/broken/usr/lib/canaveral-os"
-  cat > "$work/broken/usr/lib/canaveral-os/break-health" <<'BREAK'
+  cat >"$work/broken/usr/lib/canaveral-os/break-health" <<'BREAK'
 case $(cat /var/lib/canaveral-break 2>/dev/null) in
   wait) say "this release now waits forever"; sleep infinity ;;
   freeze) say "this release now stops the kernel"; sleep 1; echo 0 > /proc/sys/kernel/panic; echo c > /proc/sysrq-trigger ;;
@@ -181,16 +202,19 @@ set -- "$out"/canaveral-*_"$version".raw
 [ -e "$1" ] || shift
 node "$src/lab/check-core-size.mjs" "$variant" "$lab_arch" "$root_slot" "$boot_file" "$@"
 # shellcheck disable=SC2086 # nothing, or one word
+# shellcheck disable=SC2248 # $lab is one option or nothing.
 node --no-warnings "$src/lab/check-core-files.mjs" $lab "$root_slot" "$boot_file" "$@"
 if [ "$measure" = 1 ]; then
   set --
   if [ -n "$policy" ]; then set -- --policy "$policy"; fi
   node "$src/tools/build/debian-os.mjs" measure "$root_slot" "$boot_file" \
-    --inventory "$out/inventory.json" "$@" > "$out/measurement.json"
+    --inventory "$out/inventory.json" "$@" >"$out/measurement.json"
   expected=$lab_arch
   if [ "$lab_arch" = x86-64 ]; then expected=amd64; fi
   jq -e --arg arch "$expected" '.architecture == $arch' "$out/measurement.json" >/dev/null ||
-    { echo "Boot image architecture does not match $lab_arch" >&2; exit 1; }
+    {
+      echo "Boot image architecture does not match $lab_arch" >&2; exit 1
+    }
 fi
 release=$work/releases/$version
 rm -rf "$release"

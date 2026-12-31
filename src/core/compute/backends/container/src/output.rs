@@ -30,10 +30,10 @@
 //! let _ = format!("{}", output.member);
 //! ```
 
-pub use canaveral_domain_container::output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
+pub use canaveral_domain_container::output::{MemberOutput, STREAM_TAIL_BYTES, StreamTail};
 
 mod log;
-pub use log::{read_runs, RunLog, CONTAINER_LOG_BYTES};
+pub use log::{CONTAINER_LOG_BYTES, RunLog, read_runs};
 
 #[cfg(any(target_os = "linux", test))]
 mod ring {

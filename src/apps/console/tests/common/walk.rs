@@ -5,9 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
-    px,
+    AnyWindowHandle, AppContext as _, Bounds, Point, TestAppContext, px,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Bounds, Point, TestAppContext,
 };
 use serde_json::Value;
 
@@ -51,7 +50,7 @@ const STATEFUL: &[&str] = &["CheckBox", "RadioButton", "Switch"];
 
 /// A node of the tree that a screen reader gets.
 #[derive(Clone, Debug)]
-pub struct Node {
+pub(crate) struct Node {
     pub id: String,
     pub role: String,
     pub name: String,
@@ -73,7 +72,7 @@ impl Node {
     }
 
     /// A disabled control offers nothing to do.
-    pub fn is_enabled(&self) -> bool {
+    pub(crate) fn is_enabled(&self) -> bool {
         self.actions
             .iter()
             .any(|action| action == "Click" || action == "Focus")
@@ -85,7 +84,7 @@ impl Node {
 }
 
 /// The tree of the last frame, in reading order.
-pub struct Tree {
+pub(crate) struct Tree {
     pub nodes: Vec<Node>,
     pub focus: Option<String>,
     /// What the arrow keys mark in the element with the focus, which a screen
@@ -95,7 +94,7 @@ pub struct Tree {
 }
 
 impl Tree {
-    pub fn read(cx: &mut TestAppContext, window: AnyWindowHandle) -> Self {
+    pub(crate) fn read(cx: &mut TestAppContext, window: AnyWindowHandle) -> Self {
         let json: Value = serde_json::from_str(&super::spoken(cx, window)).unwrap();
         let mut nodes = Vec::new();
         collect(
@@ -116,12 +115,12 @@ impl Tree {
         }
     }
 
-    pub fn node(&self, id: &str) -> Option<&Node> {
+    pub(crate) fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|node| node.id == id)
     }
 
     /// The value paired with a label inside a particular card or section.
-    pub fn field(&self, scope: &str, label: &str) -> Option<&str> {
+    pub(crate) fn field(&self, scope: &str, label: &str) -> Option<&str> {
         let element = format!("Name({scope:?})");
         let scope = self.nodes.iter().find(|node| node.element == element)?;
         let mut children = self
@@ -135,7 +134,7 @@ impl Tree {
             .map(|node| node.name.as_str())
     }
 
-    pub fn focused(&self) -> Option<&Node> {
+    pub(crate) fn focused(&self) -> Option<&Node> {
         self.node(self.focus.as_deref()?)
     }
 
@@ -164,7 +163,7 @@ impl Tree {
 
     /// The dialog on top, which holds the keyboard until it closes. The
     /// component library also calls what floats around a menu a dialog.
-    pub fn dialog(&self) -> Option<&Node> {
+    pub(crate) fn dialog(&self) -> Option<&Node> {
         let menu = self.menu();
         self.nodes.iter().rev().find(|node| {
             (node.role == "Dialog" || node.role == "AlertDialog")
@@ -173,12 +172,12 @@ impl Tree {
     }
 
     /// The menu that is open.
-    pub fn menu(&self) -> Option<&Node> {
+    pub(crate) fn menu(&self) -> Option<&Node> {
         self.nodes.iter().find(|node| node.role == "Menu")
     }
 
     /// What a person can use now: the whole window, or the dialog on top.
-    pub fn usable(&self) -> Vec<&Node> {
+    pub(crate) fn usable(&self) -> Vec<&Node> {
         match self.dialog() {
             None => self.nodes.iter().collect(),
             Some(dialog) => {
@@ -210,8 +209,7 @@ fn collect(nodes: &Value, short: &str, parent: Option<&str>, out: &mut Vec<Node>
         parent: parent.map(str::to_owned),
         actions: aria["on_action"]
             .as_array()
-            .map(|actions| actions.iter().map(text).collect())
-            .unwrap_or_default(),
+            .map_or_default(|actions| actions.iter().map(text).collect()),
         selected: aria["selected"].as_bool() == Some(true),
         has_state: aria.get("toggled").is_some() || aria.get("selected").is_some(),
     });
@@ -230,7 +228,7 @@ fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
 }
 
 /// Why the control with the focus cannot be seen, if it cannot.
-pub fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+pub(crate) fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let elements = window.elements();
@@ -269,7 +267,7 @@ pub fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<
 }
 
 /// The areas that scroll and show too little at a time to read in.
-pub fn too_low(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+pub(crate) fn too_low(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let least = window.viewport_size().height / 4.;
@@ -366,7 +364,7 @@ fn arrow_through(
 
 /// Everything wrong with what is on the screen now, or in the dialog on top.
 /// Leaves the focus on the first Tab stop.
-pub fn problems(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+pub(crate) fn problems(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
     let tree = Tree::read(cx, window);
     let mut problems = Vec::new();
     if let Some(dialog) = tree.dialog() {
@@ -432,7 +430,7 @@ pub fn problems(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String>
 
 /// Everything wrong with the menu that `key` opened on `button`, which is open
 /// now. Leaves it closed.
-pub fn menu_problems(
+pub(crate) fn menu_problems(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     button: &Node,
@@ -549,7 +547,7 @@ fn out_of_order(tree: &Tree, stops: &[String]) -> Vec<String> {
 
 /// Presses Tab until the control with this name and element has the focus.
 /// Returns whether it was reached.
-pub fn go_to(cx: &mut TestAppContext, window: AnyWindowHandle, target: &Node) -> bool {
+pub(crate) fn go_to(cx: &mut TestAppContext, window: AnyWindowHandle, target: &Node) -> bool {
     let mut seen = HashSet::new();
     for _ in 0..MOST_STOPS {
         let tree = Tree::read(cx, window);
@@ -571,7 +569,7 @@ pub fn go_to(cx: &mut TestAppContext, window: AnyWindowHandle, target: &Node) ->
 }
 
 /// The buttons a person can press in the content of the screen.
-pub fn buttons(tree: &Tree) -> Vec<Node> {
+pub(crate) fn buttons(tree: &Tree) -> Vec<Node> {
     let Some(main) = tree.nodes.iter().find(|node| node.role == "Main") else {
         return Vec::new();
     };

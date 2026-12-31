@@ -13,7 +13,7 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, state, value, visit, Fixture,
+    Fixture, click, dialog_open, open, operations, retype, settle, spoken, state, value, visit,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;

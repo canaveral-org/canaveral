@@ -4,8 +4,8 @@
 //! removes its contents relative to that descriptor. A mismatch is refused
 //! and left in place.
 use crate::{
-    qemu_owner::{OwnedDirectory, OwnedPath},
     DriverError, ErrorCode, Result,
+    qemu_owner::{OwnedDirectory, OwnedPath},
 };
 use rustix::{
     fs::{self as fd_fs, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, StatxFlags},

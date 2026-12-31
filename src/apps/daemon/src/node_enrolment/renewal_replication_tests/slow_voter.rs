@@ -2,7 +2,7 @@
 
 use super::*;
 use canaveral_store::replication::{PromotionBlocker, WRITE_TIME_LIMIT};
-use canaverald::{control_membership::execute, ControlMembershipRequest};
+use canaverald::{ControlMembershipRequest, control_membership::execute};
 
 /// A voter became a learner and was cut off for a moment, so the leader
 /// waited in vain for its answers. A request for its vote is refused, and the

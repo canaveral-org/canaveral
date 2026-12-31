@@ -187,7 +187,7 @@ pub static ICONS: [AppIcon; 16] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     const ID: &str = "9b000000-0000-4000-8000-000000000001";
 

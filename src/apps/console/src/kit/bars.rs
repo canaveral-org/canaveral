@@ -5,16 +5,16 @@ use super::measure;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    anchored,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
+    PathBuilder, Pixels, Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, anchored,
     base::{A11yDisabledExt as _, ObservedElement},
     canvas,
     component::{ActiveTheme as _, StyledExt as _},
     deferred, div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
-    PathBuilder, Pixels, Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    px,
 };
 
 use crate::model::{
@@ -23,10 +23,9 @@ use crate::model::{
 };
 
 use super::{
-    arrows,
-    look::{hsla, palette, Symbol},
+    OnSelect, arrows,
+    look::{Symbol, hsla, palette},
     system::is_lined,
-    OnSelect,
 };
 
 /// The line around a place. What is chosen has one when its tone alone would
@@ -86,13 +85,13 @@ fn stop(places: &[Place], window: &Window) -> usize {
 }
 
 type FrameControl = ObservedElement<Stateful<Div>>;
-pub const INSET: Rems = measure::SM;
+pub(crate) const INSET: Rems = measure::SM;
 
-pub fn narrow_bar(window: &Window, cx: &App) -> bool {
+pub(crate) fn narrow_bar(window: &Window, cx: &App) -> bool {
     super::text_size::in_points(window.viewport_size().width, cx) < super::measure::WIDE_WINDOW
 }
 
-pub fn chrome(cx: &App) -> Hsla {
+pub(crate) fn chrome(cx: &App) -> Hsla {
     hsla(palette(cx).chrome)
 }
 
@@ -255,7 +254,7 @@ fn anchored_menu_button(
     (button, wrap)
 }
 
-pub struct ClusterControl<'a> {
+pub(crate) struct ClusterControl<'a> {
     pub title: &'a str,
     pub full: &'a str,
     pub tone: Tone,
@@ -361,7 +360,7 @@ pub(crate) fn cluster_button(
         .child(wrap(button))
 }
 
-pub struct AccountControl<'a> {
+pub(crate) struct AccountControl<'a> {
     pub me: Option<&'a str>,
     pub narrow: bool,
     pub expanded: bool,
@@ -547,11 +546,7 @@ pub(crate) fn rocket_button(
 }
 
 fn screen_gutter(in_project: bool) -> Rems {
-    if in_project {
-        measure::LG
-    } else {
-        measure::XL
-    }
+    if in_project { measure::LG } else { measure::XL }
 }
 
 pub(crate) fn screen_inset(content: impl IntoElement, in_project: bool) -> Div {
@@ -708,7 +703,7 @@ pub(crate) fn history_button(
     }
 }
 
-pub fn rail_tip(
+pub(crate) fn rail_tip(
     button: FrameControl,
     name: SharedString,
     focus: &FocusHandle,
@@ -1180,7 +1175,7 @@ pub fn heading(
         }))
 }
 
-pub fn find_button(
+pub(crate) fn find_button(
     compact: bool,
     focus: &FocusHandle,
     window: &Window,

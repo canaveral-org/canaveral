@@ -7,7 +7,7 @@
 
 use crate::Cancellation;
 use reqwest::header::{CONTENT_ENCODING, CONTENT_RANGE, RANGE};
-use reqwest::{redirect, Client, Response, StatusCode, Url};
+use reqwest::{Client, Response, StatusCode, Url, redirect};
 use rustix::fs::{self, FlockOperation, Mode, OFlags};
 use sha2::{Digest as _, Sha256, Sha512};
 use std::fs::File;
@@ -488,9 +488,8 @@ impl Downloader {
                 Some(refusal) => Interrupted::Stop(refusal.into()),
                 None => Interrupted::Retry(DownloadError::Unreachable),
             })?;
-        let total = match self.accept(&response, partial).await? {
-            Some(total) => total,
-            None => return Err(Interrupted::Retry(DownloadError::BadAnswer)),
+        let Some(total) = self.accept(&response, partial).await? else {
+            return Err(Interrupted::Retry(DownloadError::BadAnswer));
         };
         let total = match (total, request.size) {
             (Some(found), Some(expected)) if found != expected => {

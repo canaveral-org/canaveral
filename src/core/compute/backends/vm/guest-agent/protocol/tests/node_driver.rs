@@ -444,10 +444,10 @@ fn handshake_offers_and_accepts_only_implemented_contract_versions() {
         node.outgoing(&current).unwrap();
         assert_eq!(node.incoming(&ready(unoffered)), Err(Fault::Version));
     }
-    assert!(serde_json::from_value::<Message>(
-        json!({"type":"ping","nonce":1,"v2_only_field":true})
-    )
-    .is_err());
+    assert!(
+        serde_json::from_value::<Message>(json!({"type":"ping","nonce":1,"v2_only_field":true}))
+            .is_err()
+    );
 
     let mut node = Session::new(Side::Node, binding()).unwrap();
     node.outgoing(&current).unwrap();

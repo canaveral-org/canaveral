@@ -1,5 +1,5 @@
 //! The keyboard and the text console of the machine.
-use nix::sys::termios::{cfmakeraw, tcflow, tcgetattr, tcsetattr, FlowArg, SetArg};
+use nix::sys::termios::{FlowArg, SetArg, cfmakeraw, tcflow, tcgetattr, tcsetattr};
 use std::os::fd::AsFd;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub fn keys(mut bytes: &[u8]) -> Vec<Key> {
                 [b'[' | b'O', rest @ ..] => {
                     let end = rest.iter().position(|byte| (0x40..=0x7e).contains(byte));
                     match end.map(|end| (&rest[..end], rest[end])) {
-                        Some((b"", b'A')) | Some((b"", b'Z')) => keys.push(Key::Up),
+                        Some((b"", b'A' | b'Z')) => keys.push(Key::Up),
                         Some((b"", b'B')) => keys.push(Key::Down),
                         _ => {}
                     }

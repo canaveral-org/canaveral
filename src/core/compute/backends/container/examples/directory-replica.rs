@@ -395,11 +395,13 @@ mod pilot {
             assert!(failure.to_string().contains("cleanup failed: stop held"));
         }
         let mut closed = false;
-        assert!(require_created(Ok(Outcome::Held), || {
-            closed = true;
-            Ok(())
-        })
-        .is_err());
+        assert!(
+            require_created(Ok(Outcome::Held), || {
+                closed = true;
+                Ok(())
+            })
+            .is_err()
+        );
         assert!(closed);
         let unexpected = || panic!("a definitive result needs no recovery");
         require_created(Ok(Outcome::Applied(Effect::Create)), unexpected).unwrap();

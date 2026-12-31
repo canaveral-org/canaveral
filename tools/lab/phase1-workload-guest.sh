@@ -9,7 +9,9 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-die() { printf 'lab workload: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab workload: %s\n' "$1" >&2; exit 1
+}
 base=/opt/canaveral-lab-managed
 state=/var/lib/canaveral-core
 operator="$state/lab-operator"
@@ -21,7 +23,9 @@ uuid_re='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 as_daemon() { runuser -u "$account" -- "$@"; }
 
 privileged=false
-if [[ ${1:-} == --privileged && $EUID == 0 ]]; then privileged=true; shift; fi
+if [[ ${1:-} == --privileged && $EUID == 0 ]]; then
+  privileged=true; shift
+fi
 # The build, slot, mesh endpoint, management address, installation and node
 # all come from the deployment receipt the Mac checked.
 [[ $# -ge 7 && $1 =~ ^[0-9a-f]{64}$ && $2 == cvl-lab-c1 && $3 == 198.18.124.1 &&
@@ -34,7 +38,7 @@ case $operation in
   inventory) [[ $# == 0 ]] ;;
   status) [[ $# == 4 && $1 =~ $uuid_re && $2 =~ $uuid_re && $3 =~ $uuid_re && $4 =~ $uuid_re ]] ;;
   create) [[ $# == 5 && $1 =~ $uuid_re && $2 =~ $uuid_re && $3 =~ $uuid_re && $4 =~ $uuid_re &&
-    ( $5 == none || $5 =~ $uuid_re ) ]] ;;
+    ($5 == none || $5 =~ $uuid_re) ]] ;;
   *) false ;;
 esac || die 'invalid workload operation or arguments'
 runtime="$PWD/runtimes/$pin"
@@ -104,13 +108,13 @@ problem=
 call() {
   local status=0
   problem=
-  cli "$@" > "$scratch/out" 2> "$scratch/err" || status=$?
+  cli "$@" >"$scratch/out" 2>"$scratch/err" || status=$?
   ((status != 0)) || return 0
   problem=$(jq -Rrs --argjson exit "$status" '
     [split("\n")[] | fromjson? | objects | select(.code | type == "string" and test("^[a-z_]{1,64}$"))] |
     last | if . == null then "unknown"
       elif .code == "not_found" then (if .status == 404 and $exit == 4 then "not_found" else "unknown" end)
-      else .code end' < "$scratch/err" 2>/dev/null) || problem=unknown
+      else .code end' <"$scratch/err" 2>/dev/null) || problem=unknown
   return 1
 }
 # Succeeds when found, fails when not found; ends the run on any other refusal.
@@ -135,7 +139,7 @@ private_input() {
   [[ -n $group ]] || group=$(id -g "$account")
   input_path=$(mktemp "$operator/request.XXXXXXXX")
   cleanup+=("$input_path")
-  cat > "$input_path"
+  cat >"$input_path"
   chown "$account:$group" "$input_path"
   printf -v "$1" '%s' "$input_path"
 }
@@ -164,18 +168,18 @@ prepare_host() {
   need 'read the host node' node show "$id"
   shown=$(jq -ce '{version, state:.cluster.state, roles:.cluster.roles, budgets:.cluster.budgets}' "$scratch/out") ||
     die 'unexpected host node'
-  jq -e '.state == "active" and .roles.control == false and .roles.host == ["vm"]' <<< "$shown" >/dev/null ||
+  jq -e '.state == "active" and .roles.control == false and .roles.host == ["vm"]' <<<"$shown" >/dev/null ||
     die 'the budget host is not an active VM host'
-  permanent=$(jq -c .budgets.permanent <<< "$shown")
-  if jq -e --argjson want "$initial_budget" '. == $want' <<< "$permanent" >/dev/null; then
+  permanent=$(jq -c .budgets.permanent <<<"$shown")
+  if jq -e --argjson want "$initial_budget" '. == $want' <<<"$permanent" >/dev/null; then
     host_status="kept"
     return
   fi
-  jq -e --argjson zero "$zero_budget" '. == $zero' <<< "$permanent" >/dev/null ||
+  jq -e --argjson zero "$zero_budget" '. == $zero' <<<"$permanent" >/dev/null ||
     die 'refusing to replace a nonzero permanent budget on the host'
-  budgets=$(jq -c --argjson want "$initial_budget" '.budgets | .permanent = $want' <<< "$shown")
-  private_input budgets_file <<< "$budgets"
-  need 'set the host budget' node update "$id" --version "$(jq -r .version <<< "$shown")" --budgets-file "$budgets_file"
+  budgets=$(jq -c --argjson want "$initial_budget" '.budgets | .permanent = $want' <<<"$shown")
+  private_input budgets_file <<<"$budgets"
+  need 'set the host budget' node update "$id" --version "$(jq -r .version <<<"$shown")" --budgets-file "$budgets_file"
   need 'read the host node' node show "$id"
   jq -e --argjson want "$budgets" '.cluster.budgets == $want' "$scratch/out" >/dev/null ||
     die 'the host budget differs after the update'
@@ -229,11 +233,11 @@ case $operation in
       usage=$(jq -c --arg id "$id" --argjson usage "$usage" \
         '$usage + [{nodeId:$id, ledgerRevision, permanent:(.permanent | {configured, reserved, free})}]' \
         "$scratch/out") || die 'unexpected node usage'
-    done < <(jq -r '.[] | select(.roles.host | index("vm")) | .id' <<< "$nodes")
+    done < <(jq -r '.[] | select(.roles.host | index("vm")) | .id' <<<"$nodes")
     org=$(read_org "$org_id")
     project='{"found":false}' vm='{"found":false}'
-    if jq -e .found <<< "$org" >/dev/null; then project=$(read_project "$org_id" "$project_id"); fi
-    if jq -e .found <<< "$project" >/dev/null; then vm=$(read_vm "$org_id" "$project_id" "$vm_id" "$spec"); fi
+    if jq -e .found <<<"$org" >/dev/null; then project=$(read_project "$org_id" "$project_id"); fi
+    if jq -e .found <<<"$project" >/dev/null; then vm=$(read_vm "$org_id" "$project_id" "$vm_id" "$spec"); fi
     jq -cn --argjson nodes "$nodes" --argjson usage "$usage" --argjson org "$org" \
       --argjson project "$project" --argjson vm "$vm" \
       '{nodes:$nodes, usage:$usage, organisation:$org, project:$project, vm:$vm}'
@@ -245,35 +249,35 @@ case $operation in
 
     org_status=exists
     org=$(read_org "$org_id")
-    if ! jq -e .found <<< "$org" >/dev/null; then
+    if ! jq -e .found <<<"$org" >/dev/null; then
       need 'create the organisation' org create labvm --id "$org_id" --self-owner
       org=$(read_org "$org_id")
       org_status=created
     fi
-    jq -e '.found and .matches' <<< "$org" >/dev/null ||
+    jq -e '.found and .matches' <<<"$org" >/dev/null ||
       die 'the organisation exists with a different identity or name'
 
     project_status=exists
     project=$(read_project "$org_id" "$project_id")
-    if ! jq -e .found <<< "$project" >/dev/null; then
+    if ! jq -e .found <<<"$project" >/dev/null; then
       need 'create the project' project --organisation "$org_id" create labvm --id "$project_id"
       project=$(read_project "$org_id" "$project_id")
       project_status=created
     fi
-    jq -e '.found and .matches' <<< "$project" >/dev/null ||
+    jq -e '.found and .matches' <<<"$project" >/dev/null ||
       die 'the project exists with a different identity or name'
 
     vm_status=exists
     vm=$(read_vm "$org_id" "$project_id" "$vm_id" "$spec")
-    if ! jq -e .found <<< "$vm" >/dev/null; then
-      private_input spec_file <<< "$spec"
+    if ! jq -e .found <<<"$vm" >/dev/null; then
+      private_input spec_file <<<"$spec"
       need 'create the VM' permanent --organisation "$org_id" --project "$project_id" \
         vm create "$vm_id" --spec "$spec_file"
       vm=$(read_vm "$org_id" "$project_id" "$vm_id" "$spec")
       vm_status=created
     fi
-    jq -e '.found and .matches' <<< "$vm" >/dev/null || die 'the VM exists in another scope'
-    jq -e .specMatches <<< "$vm" >/dev/null || die 'the existing VM has a different spec'
+    jq -e '.found and .matches' <<<"$vm" >/dev/null || die 'the VM exists in another scope'
+    jq -e .specMatches <<<"$vm" >/dev/null || die 'the existing VM has a different spec'
     jq -cn --arg host "$host_status" --arg org "$org_status" --arg project "$project_status" \
       --arg status "$vm_status" --argjson vm "$vm" '{host:$host, organisation:$org, project:$project,
         vm:({status:$status} + ($vm | {generation, state, conditions, observed}))}'

@@ -49,11 +49,11 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
-    pub fn current(&self) -> Option<Path> {
+    pub(crate) fn current(&self) -> Option<Path> {
         self.current
     }
 
-    pub fn retain_candidates(&mut self, peer: &Peer, plan: &PeerPlan) {
+    pub(crate) fn retain_candidates(&mut self, peer: &Peer, plan: &PeerPlan) {
         self.direct
             .retain(|endpoint, _| is_candidate(peer, plan, Path::Direct(*endpoint)));
         self.relay = self
@@ -62,7 +62,7 @@ impl Selection {
         self.current = self.current.filter(|path| is_candidate(peer, plan, *path));
     }
 
-    pub fn observe(&mut self, path: Path, sent_at: Tick) {
+    pub(crate) fn observe(&mut self, path: Path, sent_at: Tick) {
         match path {
             Path::Direct(endpoint) => {
                 let seen = self.direct.entry(endpoint).or_default();
@@ -76,7 +76,7 @@ impl Selection {
         }
     }
 
-    pub fn choose(&self, now: Tick) -> Option<Path> {
+    pub(crate) fn choose(&self, now: Tick) -> Option<Path> {
         if self
             .changed_at
             .is_some_and(|then| now.saturating_sub(then) < PATH_HOLD_DOWN)
@@ -100,7 +100,7 @@ impl Selection {
             })
     }
 
-    pub fn commit(&mut self, now: Tick, path: Option<Path>) {
+    pub(crate) fn commit(&mut self, now: Tick, path: Option<Path>) {
         self.changed_at = Some(now);
         self.current = path;
     }

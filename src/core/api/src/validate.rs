@@ -42,9 +42,9 @@ pub enum Check {
     /// The JSON texts of the allowed values.
     Enum(&'static [&'static str]),
     /// Every check of at least one list holds.
-    Any(&'static [&'static [Check]]),
+    Any(&'static [&'static [Self]]),
     /// Every check holds for each array item.
-    Items(&'static [Check]),
+    Items(&'static [Self]),
 }
 
 /// A value that breaks the contract, with the JSON Pointer of the value.
@@ -219,18 +219,17 @@ fn int(number: &Number) -> Option<i128> {
 
 /// `number` compared with `bound`.
 fn compare(number: &Number, bound: Num) -> std::cmp::Ordering {
-    match (int(number), bound) {
-        (Some(value), Num::Int(bound)) => value.cmp(&bound),
-        _ => {
-            let value = number.as_f64().unwrap_or(f64::NAN);
-            let bound = match bound {
-                Num::Int(bound) => bound as f64,
-                Num::Float(bound) => bound,
-            };
-            value
-                .partial_cmp(&bound)
-                .unwrap_or(std::cmp::Ordering::Less)
-        }
+    if let (Some(value), Num::Int(bound)) = (int(number), bound) {
+        value.cmp(&bound)
+    } else {
+        let value = number.as_f64().unwrap_or(f64::NAN);
+        let bound = match bound {
+            Num::Int(bound) => bound as f64,
+            Num::Float(bound) => bound,
+        };
+        value
+            .partial_cmp(&bound)
+            .unwrap_or(std::cmp::Ordering::Less)
     }
 }
 
@@ -353,8 +352,8 @@ mod tests {
     #[test]
     fn bounds_are_exact_for_64_bit_integers() {
         let max = Value::from(u64::MAX);
-        assert!(json_value(&max, &[Check::Maximum(Num::Int(u64::MAX as i128))]).is_ok());
-        assert!(json_value(&max, &[Check::Maximum(Num::Int(u64::MAX as i128 - 1))]).is_err());
+        assert!(json_value(&max, &[Check::Maximum(Num::Int(i128::from(u64::MAX)))]).is_ok());
+        assert!(json_value(&max, &[Check::Maximum(Num::Int(i128::from(u64::MAX) - 1))]).is_err());
         assert!(json_value(&Value::from(-1), &[Check::Minimum(Num::Int(0))]).is_err());
         assert!(json_value(&Value::Null, &[Check::Minimum(Num::Int(0))]).is_ok());
     }

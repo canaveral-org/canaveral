@@ -3,24 +3,25 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    component::{
-        button::{Button, ButtonVariants as _},
-        label::Label,
-        ActiveTheme as _, Icon, IconName, StyledExt as _,
-    },
-    div, point,
-    prelude::FluentBuilder as _,
-    relative, AnyElement, App, Bounds, ClickEvent, DefiniteLength, Div, ElementId, Entity, Hsla,
+    AnyElement, App, Bounds, ClickEvent, DefiniteLength, Div, ElementId, Entity, Hsla,
     InteractiveElement as _, IntoElement, ParentElement, PathBuilder, Pixels, Rems, RenderOnce,
     Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
+    component::{
+        ActiveTheme as _, Icon, IconName, StyledExt as _,
+        button::{Button, ButtonVariants as _},
+        label::Label,
+    },
+    div, point,
+    prelude::FluentBuilder as _,
+    relative,
 };
 
 use super::{
-    look::{hsla, palette, symbol_tile, Symbol},
-    measure,
-    miniature::{miniature, Picture},
     OnSelect,
+    look::{Symbol, hsla, palette, symbol_tile},
+    measure,
+    miniature::{Picture, miniature},
 };
 use crate::model::text;
 
@@ -184,16 +185,18 @@ impl Card {
     }
 
     pub fn project_preview(self, title: impl Into<SharedString>) -> Self {
-        let mut children = vec![div()
-            .px(measure::SM)
-            .pt(measure::SM)
-            .child(
-                div()
-                    .id("project-card-title")
-                    .test_support()
-                    .child(card_title(title)),
-            )
-            .into_any_element()];
+        let mut children = vec![
+            div()
+                .px(measure::SM)
+                .pt(measure::SM)
+                .child(
+                    div()
+                        .id("project-card-title")
+                        .test_support()
+                        .child(card_title(title)),
+                )
+                .into_any_element(),
+        ];
         children.extend(self.children);
         Self {
             preview: true,

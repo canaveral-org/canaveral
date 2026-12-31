@@ -11,9 +11,9 @@
 
 use super::*;
 use crate::{
+    INITIAL_EPOCH, MeshFences, MeshRevision, MeshRevocation,
     apply::compose::{RejoinCertificate, RejoinCleanup, RejoinRequest},
     persistence::{installation_epoch, mesh_fences},
-    MeshFences, MeshRevision, MeshRevocation, INITIAL_EPOCH,
 };
 
 /// What `Join` decided.
@@ -248,7 +248,7 @@ pub(in crate::apply) fn promote(
     if value.cluster.state != NodeState::Joining {
         return Err(ErrorCode::NodeNotActive.into());
     }
-    if !recovery.is_some_and(|fence| fence.cleaned.is_none())
+    if recovery.is_none_or(|fence| fence.cleaned.is_some())
         || value.cluster.roles.control
         || value.cluster.control_ca.is_some()
     {

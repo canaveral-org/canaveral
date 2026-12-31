@@ -1,5 +1,5 @@
 use super::*;
-use canaverald::container_output::{Relay, Slot, Tail, FRAME_BYTES, POLL_WAIT};
+use canaverald::container_output::{FRAME_BYTES, POLL_WAIT, Relay, Slot, Tail};
 
 pub(super) const RETAINED_SLOTS: usize = 32;
 pub(super) const OFFER_BYTES: usize = 32 * 1024;
@@ -102,7 +102,7 @@ pub(super) async fn serve(
             for read in job.reads {
                 let Answer { slot, tail } = tokio::select! {
                     // A session outlives a reader that went away.
-                    _ = job.answer.closed(), if !session => return Ok(()),
+                    () = job.answer.closed(), if !session => return Ok(()),
                     answer = read_frame(stream, FRAME_BYTES) => answer?,
                 };
                 if slot != read.slot || !tail.valid_host_reply(&read) {
@@ -157,8 +157,8 @@ async fn expired(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use canaveral_container::{read_runs, RunLog};
-    use canaveral_domain::container_output::{LogPage, LogStream, LOG_PAGE_BYTES};
+    use canaveral_container::{RunLog, read_runs};
+    use canaveral_domain::container_output::{LOG_PAGE_BYTES, LogPage, LogStream};
     use canaverald::container_output::{LogRead, Read, RelayFailure};
 
     const NODE: NodeActor = NodeActor {
@@ -401,7 +401,7 @@ mod tests {
             match case {
                 0 => assert!(server.is_ok() && matches!(result, Err(RelayFailure::Unreachable))),
                 1 | 2 => {
-                    assert!(server.is_err() && matches!(result, Err(RelayFailure::Unreachable)))
+                    assert!(server.is_err() && matches!(result, Err(RelayFailure::Unreachable)));
                 }
                 _ => assert!(
                     server.is_ok() && matches!(result.unwrap().as_slice(), [Tail::TailGone])
@@ -409,19 +409,21 @@ mod tests {
             }
         }
         let (mut stream, _) = tokio::io::duplex(8);
-        assert!(serve(
-            &mut stream,
-            &MemoryStore::default(),
-            &Relay::default(),
-            node,
-            node,
-            Uuid::from_u128(6),
-            Poll {
-                retained: vec![slot],
-                session: false
-            }
-        )
-        .await
-        .is_err());
+        assert!(
+            serve(
+                &mut stream,
+                &MemoryStore::default(),
+                &Relay::default(),
+                node,
+                node,
+                Uuid::from_u128(6),
+                Poll {
+                    retained: vec![slot],
+                    session: false
+                }
+            )
+            .await
+            .is_err()
+        );
     }
 }

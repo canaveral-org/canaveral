@@ -20,8 +20,8 @@ pub struct Entry {
     pub mode: u32,
 }
 
-pub const ROOT: (u32, u32) = (0, 0);
-pub const MAX_BINARY: usize = 256 * 1024 * 1024;
+pub(crate) const ROOT: (u32, u32) = (0, 0);
+pub(crate) const MAX_BINARY: usize = 256 * 1024 * 1024;
 
 /// The most that one error repeats of what a program said.
 pub(crate) const DIAGNOSTIC_LIMIT: usize = 1024;

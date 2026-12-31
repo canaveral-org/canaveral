@@ -1,8 +1,8 @@
 //! listNodeMetrics and getNodeMetrics: what machines really use.
 
 use super::*;
-use crate::metrics::{describe_machine, options, Hub};
-use axum::{response::IntoResponse, Json};
+use crate::metrics::{Hub, describe_machine, options};
+use axum::{Json, response::IntoResponse};
 
 pub(super) async fn all<S: Store>(
     state: &State<S>,

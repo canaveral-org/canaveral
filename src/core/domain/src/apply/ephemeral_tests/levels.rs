@@ -3,8 +3,8 @@
 use super::*;
 use crate::apply::mutation::levels as store;
 use canaveral_domain_cluster::{
-    GivesWay, LevelEdit, LevelId, LevelKind, PriorityLevels, PriorityLevelsEdit, Replaced,
-    CRITICAL, HIGH, KEEP_ROOM_AFTER_SECONDS, LOW, NORMAL,
+    CRITICAL, GivesWay, HIGH, KEEP_ROOM_AFTER_SECONDS, LOW, LevelEdit, LevelId, LevelKind, NORMAL,
+    PriorityLevels, PriorityLevelsEdit, Replaced,
 };
 
 const START: Timestamp = 10;

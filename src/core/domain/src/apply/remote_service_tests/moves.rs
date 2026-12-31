@@ -5,7 +5,7 @@
 //! rebuilt controller would decide the same.
 
 use super::*;
-use crate::container::{plan_visit, VisitAction, VisitPlacement, MAX_SERVICE_REPLICAS};
+use crate::container::{MAX_SERVICE_REPLICAS, VisitAction, VisitPlacement, plan_visit};
 use canaveral_domain_container::SETTLE_SECONDS;
 
 pub(super) struct Cluster {
@@ -855,10 +855,12 @@ fn every_copy_of_a_service_keeps_serving_while_two_hosts_drain() {
     cluster.settle(6);
     assert_eq!(cluster.reserved(SECOND), 0);
     assert_eq!(cluster.moves(), ServiceMoves::default());
-    assert!(cluster
-        .serving(cluster.service())
-        .iter()
-        .all(|(_, node)| *node == THIRD));
+    assert!(
+        cluster
+            .serving(cluster.service())
+            .iter()
+            .all(|(_, node)| *node == THIRD)
+    );
 }
 
 /// The host with the extra copy drains as well, at any moment of the move.

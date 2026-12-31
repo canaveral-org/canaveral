@@ -239,9 +239,11 @@ fn a_managed_volume_records_drift_and_is_not_deleted() {
     let drifted = f.volume(object);
     assert_eq!(drifted.managed_by, stack);
     assert_eq!(drifted.drift, Some(PermanentManager::Direct));
-    assert!(drifted
-        .conditions
-        .contains(&VolumeCondition::ManagementDrift));
+    assert!(
+        drifted
+            .conditions
+            .contains(&VolumeCondition::ManagementDrift)
+    );
     assert_eq!(f.edit(object, None, Some(12288), stack), refused);
     assert_eq!(f.delete(object), refused);
 

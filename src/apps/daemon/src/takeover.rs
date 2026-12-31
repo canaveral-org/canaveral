@@ -224,7 +224,7 @@ fn takeover(
                     Some(path) => containers.push((text(Path::new(path))?, place.into())),
                     None if setting == "volumeRoot" => {}
                     None => {
-                        return Err(refused(format!("{} has no {setting}", executor.display())))
+                        return Err(refused(format!("{} has no {setting}", executor.display())));
                     }
                 }
             }
@@ -237,7 +237,7 @@ fn takeover(
         _ => {
             return Err(refused(
                 "--adopt needs executor, queue and imageDisk together, or none of them",
-            ))
+            ));
         }
     }
     Ok(Takeover {
@@ -420,9 +420,11 @@ mod tests {
         }
         assert!(!message.contains("service-c"), "{message}");
         assert!(message.contains("disable the services of the earlier setup"));
-        assert!(refusal(Turn::GiveBack)
-            .unwrap()
-            .contains("Enable the services of the earlier setup"));
+        assert!(
+            refusal(Turn::GiveBack)
+                .unwrap()
+                .contains("Enable the services of the earlier setup")
+        );
 
         // The executor confirmed that both are gone.
         write("7-execution.json", json!({"done": true}));

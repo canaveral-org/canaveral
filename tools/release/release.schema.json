@@ -59,9 +59,17 @@
       "additionalProperties": false,
       "required": ["schema", "raft", "snapshot"],
       "properties": {
-        "schema": { "description": "SQLite schema and state format.", "type": "integer", "minimum": 1 },
+        "schema": {
+          "description": "SQLite schema and state format.",
+          "type": "integer",
+          "minimum": 1
+        },
         "raft": { "description": "Raft log entry format.", "type": "integer", "minimum": 1 },
-        "snapshot": { "description": "Snapshot stream marker.", "type": "string", "pattern": "^[A-Z0-9]{1,16}$" }
+        "snapshot": {
+          "description": "Snapshot stream marker.",
+          "type": "string",
+          "pattern": "^[A-Z0-9]{1,16}$"
+        }
       }
     }
   }

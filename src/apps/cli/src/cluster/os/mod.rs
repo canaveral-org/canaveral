@@ -12,7 +12,7 @@ use super::Failure;
 use canaveral_sdk::stored::state_directory;
 use clap::Subcommand;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, ErrorKind, Read, Write},

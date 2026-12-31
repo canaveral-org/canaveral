@@ -8,9 +8,9 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::testing::{FakeRequest, FakeResponse};
-use common::{click, dialog_open, open, retype, settle, spoken, visit, Fixture, KEY, LAB, PROJECT};
+use common::{Fixture, KEY, LAB, PROJECT, click, dialog_open, open, retype, settle, spoken, visit};
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Ada Example on the screen of Example Website.
 async fn on_website(

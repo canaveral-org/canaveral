@@ -96,28 +96,37 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{Query, RawPathParams};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
-use axum::routing::{on, MethodFilter};
-use axum::Router;
+use axum::routing::{MethodFilter, on};
 
-pub use canaveral_api::{from_value, validate, Error, Invalid, Validate};
+pub use canaveral_api::{Error, Invalid, Validate, from_value, validate};
 
 #[path = "../../../src/operation.rs"]
 pub mod operation;
 #[path = "../../../src/server.rs"]
 pub mod server;
 
-#[allow(clippy::all, dead_code, unused_imports)]
+#[allow(
+    clippy::all,
+    clippy::nursery,
+    clippy::pedantic,
+    clippy::restriction,
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "A generator owns this code"
+)]
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 }
 
 pub use generated::calls::*;
 pub use generated::types::*;
-pub use operation::{operation, Operation, OperationId, OPERATIONS};
+pub use operation::{OPERATIONS, Operation, OperationId, operation};
 
 use server::{BoxedCall, Context, RawRequest, RawResponse, Registrar};
 

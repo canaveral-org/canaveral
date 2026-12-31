@@ -97,9 +97,11 @@ impl Settings {
         let namespace = self.namespace.clone();
         std::thread::Builder::new()
             .name("bridge-filter".into())
-            .spawn(move || loop {
-                std::thread::sleep(BRIDGE_FILTER_CHECK);
-                restore_bridge_filter(&namespace);
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(BRIDGE_FILTER_CHECK);
+                    restore_bridge_filter(&namespace);
+                }
             })
             .map(|_| ())
             .map_err(engine_unavailable)

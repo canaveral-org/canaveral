@@ -3,8 +3,8 @@
 # It records its arguments, models the instance files Lima 2.3 writes on
 # create and reports an effective configuration that tests can patch.
 set -euo pipefail
-printf '%s\0' "$@" >> "$LAB_TEST_CALLS"
-compgen -e | grep -E '^LIMA(CTL)?_' | grep -vx LIMA_HOME >> "$LAB_TEST_CALLS.env" || true
+printf '%s\0' "$@" >>"$LAB_TEST_CALLS"
+compgen -e | grep -E '^LIMA(CTL)?_' | grep -vx LIMA_HOME >>"$LAB_TEST_CALLS.env" || true
 if [[ ${1:-} == --tty=false ]]; then shift; fi
 verb=$1
 shift
@@ -12,7 +12,7 @@ gib=1073741824
 
 hang() {
   if [[ ${LAB_TEST_HANG:-} == "$1" ]]; then
-    : > "$LAB_TEST_HANG_MARKER"
+    : >"$LAB_TEST_HANG_MARKER"
     exec sleep 60
   fi
 }
@@ -48,35 +48,53 @@ describe() {
 case $verb in
   create)
     name='' template='' cpus=4 memory=6 disk=30 nested=true
-    while (( $# )); do
+    while (($#)); do
       case $1 in
-        --name) name=$2; shift 2 ;;
-        --cpus=*) cpus=${1#*=}; shift ;;
-        --memory=*) memory=${1#*=}; shift ;;
-        --disk=*) disk=${1#*=}; shift ;;
-        --nested-virt=*) nested=${1#*=}; shift ;;
-        *) template=$1; shift ;;
+        --name)
+          name=$2; shift 2
+          ;;
+        --cpus=*)
+          cpus=${1#*=}; shift
+          ;;
+        --memory=*)
+          memory=${1#*=}; shift
+          ;;
+        --disk=*)
+          disk=${1#*=}; shift
+          ;;
+        --nested-virt=*)
+          nested=${1#*=}; shift
+          ;;
+        *)
+          template=$1; shift
+          ;;
       esac
     done
-    pwd -P > "$LAB_TEST_CALLS.cwd"
-    if [[ -e $LIMA_HOME/$name ]]; then echo "instance $name already exists" >&2; exit 1; fi
+    pwd -P >"$LAB_TEST_CALLS.cwd"
+    if [[ -e $LIMA_HOME/$name ]]; then
+      echo "instance $name already exists" >&2; exit 1
+    fi
     mkdir -m 0700 "$LIMA_HOME/$name"
     cp "$template" "$LIMA_HOME/$name/lima.yaml"
     if [[ -n ${LAB_TEST_FOREIGN_CREATE:-} ]]; then
-      sed '/^message:/d' "$template" > "$LIMA_HOME/$name/lima.yaml"
+      sed '/^message:/d' "$template" >"$LIMA_HOME/$name/lima.yaml"
     fi
     printf '{"cpus":%d,"memory":%d,"disk":%d,"nested":%s}' \
-      "$cpus" $((memory * gib)) $((disk * gib)) "$nested" > "$LIMA_HOME/$name/.test-shape"
-    if [[ -n ${LAB_TEST_CREATE_PATCH:-} ]]; then printf '%s' "$LAB_TEST_CREATE_PATCH" > "$LIMA_HOME/$name/.test-patch"; fi
+      "$cpus" $((memory * gib)) $((disk * gib)) "$nested" >"$LIMA_HOME/$name/.test-shape"
+    if [[ -n ${LAB_TEST_CREATE_PATCH:-} ]]; then printf '%s' "$LAB_TEST_CREATE_PATCH" >"$LIMA_HOME/$name/.test-patch"; fi
     hang create
     # Lima 2.3 removes the instance directory when create fails.
-    if [[ ${LAB_TEST_FAIL:-} == create ]]; then rm -rf -- "${LIMA_HOME:?}/$name"; exit 9; fi
+    if [[ ${LAB_TEST_FAIL:-} == create ]]; then
+      rm -rf -- "${LIMA_HOME:?}/$name"; exit 9
+    fi
     ;;
   list)
     fail list
     [[ ${1:-} == --json ]] || exit 2
-    if (( $# == 2 )); then
-      [[ -f $LIMA_HOME/$2/lima.yaml ]] || { echo "instance $2 not found" >&2; exit 1; }
+    if (($# == 2)); then
+      [[ -f $LIMA_HOME/$2/lima.yaml ]] || {
+        echo "instance $2 not found" >&2; exit 1
+      }
       describe "$LIMA_HOME/$2"
     else
       {
@@ -86,7 +104,10 @@ case $verb in
       } | jq -c "${LAB_TEST_INVENTORY_PATCH:-.}"
     fi
     ;;
-  start) hang start; fail start ;;
+  start)
+    hang start
+    fail start
+    ;;
   stop) fail stop ;;
   delete)
     [[ $1 != -* ]] || exit 2
@@ -108,13 +129,13 @@ case $verb in
           esac
           ;;
         route) ;;
-        group-check|group-routes)
+        group-check | group-routes)
           printf '2026-12-16T10:00:00.001000000Z uptime=60.00 id=%s %s\n' "$2" "$1"
           ;;
         group-start)
-          : > "$LIMA_HOME/cut-$2-$guest"
+          : >"$LIMA_HOME/cut-$2-$guest"
           hang "group-start-$guest"
-          if [[ ${LAB_TEST_GROUP_SIGNAL:-} == "$guest" ]]; then : > "$LAB_TEST_HANG_MARKER"; fi
+          if [[ ${LAB_TEST_GROUP_SIGNAL:-} == "$guest" ]]; then : >"$LAB_TEST_HANG_MARKER"; fi
           printf '2026-12-16T10:00:00.002000000Z uptime=60.00 id=%s ready\n' "$2"
           ;;
         group-stop)
@@ -133,12 +154,12 @@ case $verb in
           fail "fault-$3"
           if [[ $3 == guest-power-off ]]; then
             printf '2026-12-16T10:00:02.000000000Z uptime=91.00 id=%s poweroff_scheduled method=/usr/bin/systemctl poweroff --force --force --no-wall\n' "$2"
-            if [[ ${LAB_TEST_FAULT_KEEP_RUNNING:-} != 1 ]]; then echo Stopped > "$LIMA_HOME/$guest/.test-status"; fi
+            if [[ ${LAB_TEST_FAULT_KEEP_RUNNING:-} != 1 ]]; then echo Stopped >"$LIMA_HOME/$guest/.test-status"; fi
           else
             printf '2026-12-16T10:00:02.000000000Z uptime=91.00 id=%s applied\n' "$2"
             if [[ -n ${LAB_TEST_FAULT_ACTIVE:-} ]]; then
-              : > "$LAB_TEST_FAULT_ACTIVE"
-              for ((attempt=0; attempt<150; attempt++)); do
+              : >"$LAB_TEST_FAULT_ACTIVE"
+              for ((attempt = 0; attempt < 150; attempt++)); do
                 [[ ! -e $LAB_TEST_FAULT_ACTIVE ]] && break
                 sleep 0.1
               done
@@ -156,7 +177,7 @@ case $verb in
       hang provision
       fail provision
       # Record what the provisioning shell would read on its standard input.
-      cat > "$LAB_TEST_PROVISION_INPUT"
+      cat >"$LAB_TEST_PROVISION_INPUT"
     fi
     if [[ ${LAB_TEST_COMMAND_STATUS:-0} != 0 ]]; then
       printf 'guest stdout\n'
@@ -193,11 +214,11 @@ case $verb in
           [[ -d $LIMA_HOME/.canaveral-lab-active-probe && ! -e $LIMA_HOME/.canaveral-lab-lock ]] || exit 2
           probe=maintenance-probe
           evidence=$LAB_TEST_MAINTENANCE_JSON
-          jq -e --arg expected "${11}" '.case == $expected' <<< "$evidence" >/dev/null || exit 2
+          jq -e --arg expected "${11}" '.case == $expected' <<<"$evidence" >/dev/null || exit 2
           set -- "${@:1:9}" "${@:13}"
         fi
         [[ $6 == /bin/bash && $7 == -c && $# == 17 && $5 == cvl-lab-h[12] ]] || exit 2
-        cat > "$LAB_TEST_ARCHIVE"
+        cat >"$LAB_TEST_ARCHIVE"
         hang "$probe"
         fail "$probe"
         jq -cn --arg id "${10}" --arg pin "${11}" --arg kernel "${12}" --arg initrd "${13}" \
@@ -216,17 +237,19 @@ case $verb in
         cd "$LIMA_HOME/$5"
         exec "$6" "${@:7}"
       fi
-      [[ $6 == /bin/bash && $7 == -c && $9 == stage-guest && ( $# == 16 || $# == 17 ) ]] || exit 2
-      cat > "$LAB_TEST_ARCHIVE"
+      [[ $6 == /bin/bash && $7 == -c && $9 == stage-guest && ($# == 16 || $# == 17) ]] || exit 2
+      cat >"$LAB_TEST_ARCHIVE"
       hang stage
       fail stage
-      if [[ -n ${LAB_TEST_STAGE_REPLY:-} ]]; then printf '%s\n' "$LAB_TEST_STAGE_REPLY"; exit; fi
+      if [[ -n ${LAB_TEST_STAGE_REPLY:-} ]]; then
+        printf '%s\n' "$LAB_TEST_STAGE_REPLY"; exit
+      fi
       head -c "${12}" "$LAB_TEST_ARCHIVE" |
         jq -c --arg pin "${11}" '{commit,target,version:.versions.canaverald,build_sha256:$pin}'
       exit
     fi
     if [[ $2 == /opt/canaveral-lab ]]; then
-      cat > "$LAB_TEST_ARCHIVE"
+      cat >"$LAB_TEST_ARCHIVE"
     fi
     ;;
 esac

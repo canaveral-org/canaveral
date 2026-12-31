@@ -2,7 +2,7 @@
 //! other way out than its tunnel. No host forwards, translates or has a
 //! route to the other mesh.
 use super::*;
-use crate::linux::{ownership_marker, LinuxAdapter, LinuxClock, LinuxConfig, Transport};
+use crate::linux::{LinuxAdapter, LinuxClock, LinuxConfig, Transport, ownership_marker};
 use crate::{
     ContinuousClock, FileRevisionStore, Gate, InterfaceConfig, Mesh, Path as MeshPath,
     PathEvidence, Peer, PeerIdentity, PeerPlan, PrivateKey, PublicKey, Scope,

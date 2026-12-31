@@ -1,24 +1,24 @@
 use super::{
     acquire_writer, attach_request, committed_dispatch, detach_request,
     filesystem::{
-        flush_or_hold, invalid, not_held, prepare_ext4, private_mount, volume_mounts, MOUNT_PREFIX,
+        MOUNT_PREFIX, flush_or_hold, invalid, not_held, prepare_ext4, private_mount, volume_mounts,
     },
     grow_request,
 };
 use crate::storage_host::{
-    local::{diverged, fault, floors, nonzero, LocalVolumeDriver},
-    service::WriterJob,
     HostResult, ServiceVolumeAdmission, ServiceVolumeDriver, ServiceVolumeRuns, ServiceVolumeScan,
     ServiceVolumeSet, ServiceVolumeStep, StorageHost, VolumeFault,
+    local::{LocalVolumeDriver, diverged, fault, floors, nonzero},
+    service::WriterJob,
 };
 use canaveral_container::{
-    registry::RegistryProject, Execution, MemberName, Runtime, VerifiedTool, VolumeMount,
+    Execution, MemberName, Runtime, VerifiedTool, VolumeMount, registry::RegistryProject,
 };
 use canaveral_domain::{
-    permanent_assignment, NodeActor, Object, PermanentWork, Store, VolumeCopy, VolumeEngineFloor,
-    VolumeEvent, VolumeUsage,
+    NodeActor, Object, PermanentWork, Store, VolumeCopy, VolumeEngineFloor, VolumeEvent,
+    VolumeUsage, permanent_assignment,
 };
-use canaveral_volume::{linux, snapshot, Attachment, CopyFloor, Outcome, Refusal};
+use canaveral_volume::{Attachment, CopyFloor, Outcome, Refusal, linux, snapshot};
 use rustix::{
     fs::{self, AtFlags, Mode, OFlags, StatxFlags},
     mount::{self, MountFlags, UnmountFlags},
@@ -633,26 +633,25 @@ fn io_fault(error: io::Error) -> VolumeFault {
 /// Needs root, loop devices, `mke2fs` and a mount namespace of its own.
 #[cfg(all(test, feature = "native-host-fixture"))]
 mod native {
-    use super::{attach_request, format_ext4, io_fault, ServiceMount, ServiceVolume};
+    use super::{ServiceMount, ServiceVolume, attach_request, format_ext4, io_fault};
     use crate::storage_host::{
+        VolumeDriver, VolumeFault,
         local::{
+            LIMITS, LocalVolumeDriver,
             service::tests::{attach_in, attached_copy, fixture},
-            LocalVolumeDriver, LIMITS,
         },
         service::{Pauses, WriterJob},
-        VolumeDriver, VolumeFault,
     };
     use canaveral_container::VerifiedTool;
     use canaveral_domain::{
-        volume_consumer_id, volume_engine_id, volume_object, PermanentWork, ReportPermit,
-        VolumeCopy, VolumeDispatch,
+        PermanentWork, ReportPermit, VolumeCopy, VolumeDispatch, volume_consumer_id,
+        volume_engine_id, volume_object,
     };
     use canaveral_volume::{
-        linux,
+        Exposure, Floors, Identity, Limits, LocalVolumes, Outcome, Refusal, Request, linux,
         snapshot::{Freeze, SnapshotId, Snapshots},
-        Exposure, Floors, Identity, Limits, LocalVolumes, Outcome, Refusal, Request,
     };
-    use ring::digest::{digest, SHA256};
+    use ring::digest::{SHA256, digest};
     use rustix::{
         fs::{self, FallocateFlags},
         mount::{self, UnmountFlags},
@@ -667,8 +666,8 @@ mod native {
         },
         path::{Path, PathBuf},
         sync::{
-            atomic::{AtomicBool, Ordering},
             Arc,
+            atomic::{AtomicBool, Ordering},
         },
         time::Duration,
     };

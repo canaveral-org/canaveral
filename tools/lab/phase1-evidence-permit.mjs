@@ -6,8 +6,10 @@ export function destinationPermitBoundary() {
   let prefixSize = 0;
   let remaining = 0;
   let frames = 0;
-  return data => {
-    if (data === null) throw new Error('Missing destination permit');
+  return (data) => {
+    if (data === null) {
+      throw new Error('Missing destination permit');
+    }
     const bytes = Buffer.from(data, 'base64');
     let offset = 0;
     while (offset < bytes.length) {
@@ -15,16 +17,22 @@ export function destinationPermitBoundary() {
         const copied = bytes.copy(prefix, prefixSize, offset);
         prefixSize += copied;
         offset += copied;
-        if (prefixSize < prefix.length) return false;
+        if (prefixSize < prefix.length) {
+          return false;
+        }
         prefixSize = 0;
         remaining = prefix.readUInt32BE();
         const limit = (frames === 0 ? 16 : 128) * 1024;
-        if (!remaining || remaining > limit) throw new Error('Invalid destination setup stream frame');
+        if (!remaining || remaining > limit) {
+          throw new Error('Invalid destination setup stream frame');
+        }
       }
       const count = Math.min(remaining, bytes.length - offset);
       remaining -= count;
       offset += count;
-      if (remaining === 0 && ++frames === 2) return true;
+      if (remaining === 0 && ++frames === 2) {
+        return true;
+      }
     }
     return false;
   };

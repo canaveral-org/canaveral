@@ -1,16 +1,16 @@
 use super::{
-    tests::{cut, interval, ORIGIN, SECOND},
+    tests::{ORIGIN, SECOND, cut, interval},
     *,
 };
 use crate::node_enrolment::control::{
-    renewal_replication_tests::{elected, LossVoters, TestVoter, CLUSTER},
+    renewal_replication_tests::{CLUSTER, LossVoters, TestVoter, elected},
     renewal_tests::{
         admit_with_permit, enrol_vm_hosts, ensure_vm_capacity, heartbeat_for, place_host_vm,
     },
 };
 use canaveral_domain::{ExecutionLossBounds, MeshDrainBounds, Query, QueryKind, Store, View};
 use canaveral_store::replication::MemoryNetwork;
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{Arc, atomic::Ordering};
 
 mod enablement;
 
@@ -283,11 +283,13 @@ async fn silence_to_replacement_survives_turnover_and_reopen() {
             .unwrap(),
         ReplacementStep::WaitingForMesh
     );
-    assert!(stores[fencing]
-        .stateless_replacement_receipt(source_execution)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        stores[fencing]
+            .stateless_replacement_receipt(source_execution)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     let placing = turn_over(&voters, &mut stores, &network, &simulation, fencing).await;
     let store = &stores[placing];

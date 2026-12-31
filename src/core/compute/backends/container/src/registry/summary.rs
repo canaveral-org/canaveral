@@ -1,6 +1,6 @@
 //! What an image asks for, read from its manifest and configuration alone.
 
-use super::document::{image_process_with_mounts, manifest_type, Document, ImageConfiguration};
+use super::document::{Document, ImageConfiguration, image_process_with_mounts, manifest_type};
 use super::{
     Blob, ImageProcess, ImageProcessRefusal, Platform, PullError, PullLimits, RegistryClient,
     RegistryReference, Session,

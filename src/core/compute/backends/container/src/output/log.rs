@@ -1,12 +1,12 @@
 //! The recent lines of one run of a replica's containers, in memory only.
 use canaveral_domain_container::output::{
-    LogLine, LogPosition, LogRun, LogStream, LOG_LINE_BYTES, LOG_LINE_COST,
+    LOG_LINE_BYTES, LOG_LINE_COST, LogLine, LogPosition, LogRun, LogStream,
 };
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicU64, Ordering},
     },
 };
 use uuid::Uuid;

@@ -3,7 +3,9 @@
 # shellcheck disable=SC2154,SC2034 # node comes from the scenario, reboot_off goes to it
 
 step() { printf '\n== %s\n' "$*"; }
-die() { echo "FAIL: $*" >&2; exit 1; }
+die() {
+  echo "FAIL: $*" >&2; exit 1
+}
 
 # Run a shell line on the node, print its output, and fail unless both the
 # serial round trip and the command succeed. The output starts at a marker
@@ -11,7 +13,8 @@ die() { echo "FAIL: $*" >&2; exit 1; }
 # loses a line, so one that does not start is sent again, after Ctrl-U clears
 # what did arrive. The shell remembers the tag and never runs a line twice.
 run() {
-  run_off=$(log_size "$node"); run_tag="__done_$(date +%s%N)"
+  run_off=$(log_size "$node")
+  run_tag="__done_$(date +%s%N)"
   run_line="[ \"\$lab\" = $run_tag ] || { lab=$run_tag; echo; echo begin$run_tag; $1; echo $run_tag rc=\$?; }"
   node_send "$node" "$run_line" || return 1
   if ! node_wait "$node" "^begin$run_tag\$" "$run_off" 20 2>/dev/null; then
@@ -41,7 +44,10 @@ boot_probe() {
   # A plain OS success must not pass a trial that requested a running core.
   probe="canaveral-health: OK release $1"
   if [ -n "${CANAVERAL_OS_DAEMON:-}" ]; then probe="$probe with canaverald"; fi
-  node_wait "$node" "$probe" "$2" "${boot_limit:-900}" || { machine_state; die "release $1 did not pass its probe"; }
+  node_wait "$node" "$probe" "$2" "${boot_limit:-900}" || {
+    machine_state
+    die "release $1 did not pass its probe"
+  }
 }
 # Whether a machine that has just started is stuck in its firmware, which
 # sometimes happens on a busy host, always at the same place. It is when there is
@@ -59,7 +65,8 @@ firmware_stuck() {
   [ "$(log_size "$node")" = "$stuck_size" ] || return 1
   if node_log "$node" 0 | grep -a -q "Linux version"; then return 1; fi
   machine_state
-  echo "the machine said before it stopped:"; node_log "$node" 0 | tail -n 20
+  echo "the machine said before it stopped:"
+  node_log "$node" 0 | tail -n 20
 }
 # Whether QEMU still runs, and where its processors are, for a machine that says nothing.
 machine_state() {
@@ -70,7 +77,7 @@ machine_state() {
     printf 'info status\ninfo cpus\ninfo registers\n' | socat -t 2 - "UNIX-CONNECT:$_d/monitor/sock" | grep -a 'status\|CPU\|IP='
 }
 boot_console() {
-  booted_end=$(( $(date +%s) + ${boot_limit:-120} ))
+  booted_end=$(($(date +%s) + ${boot_limit:-120}))
   until run "stty -echo && echo 4 > /proc/sys/kernel/printk" 10 >/dev/null 2>&1; do
     [ "$(date +%s)" -lt "$booted_end" ] || die "no shell on release $1"
     # A line that arrived in part can leave the shell waiting for a closing
@@ -132,4 +139,7 @@ starts() { node_log "$node" "$2" | grep -a -c "Kernel command line: .*/canaveral
 monitor() { echo "$1" | socat -t 2 - "UNIX-CONNECT:$(node_dir "$node")/monitor/sock" >/dev/null; }
 # Run a shell line that ends the shell it is typed in, once that has answered.
 later() { run "(sleep 3; $1) & true" >/dev/null || die "the node did not take: $1"; }
-reboot_node() { reboot_off=$(log_size "$node"); later "systemctl reboot"; }
+reboot_node() {
+  reboot_off=$(log_size "$node")
+  later "systemctl reboot"
+}

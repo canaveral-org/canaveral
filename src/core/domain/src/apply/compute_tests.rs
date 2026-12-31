@@ -6,10 +6,10 @@
 use crate::apply::*;
 use crate::cluster_records::protected::check_admission;
 use crate::store::MemoryTransaction;
-use crate::testing::compute::{vm_object, VmExecutionFixture, VmExecutionPlan};
+use crate::testing::compute::{VmExecutionFixture, VmExecutionPlan, vm_object};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     OnceLock,
+    atomic::{AtomicU64, Ordering},
 };
 
 const AT: Timestamp = 1_000;
@@ -813,9 +813,11 @@ fn cleaning_an_unobserved_admitted_vm_requires_absence_evidence() {
         update_vm(&mut world.tx, work, PermanentRunUpdate::Cleaned),
         Applied::Rejected(ErrorCode::PermanentBusy)
     );
-    assert!(permanent::runs(&world.tx, vm.object)
-        .unwrap()
-        .contains_key(&work.permit.id));
+    assert!(
+        permanent::runs(&world.tx, vm.object)
+            .unwrap()
+            .contains_key(&work.permit.id)
+    );
     assert_eq!(lease_admission(&world.tx, id).unwrap(), Some(admission));
 
     let update = |execution| PermanentRunUpdate::AbandonVmStart {
@@ -1037,13 +1039,15 @@ fn execution_and_node_fences_retire_only_the_excluded_vm_admissions() {
             lease_admission(&world.tx, admission.execution.execution_generation).unwrap(),
             None
         );
-        assert!(world
-            .tx
-            .get(&RecordKey::PermanentReservation(permanent_assignment(
-                vm.object, vm.replica
-            )))
-            .unwrap()
-            .is_none());
+        assert!(
+            world
+                .tx
+                .get(&RecordKey::PermanentReservation(permanent_assignment(
+                    vm.object, vm.replica
+                )))
+                .unwrap()
+                .is_none()
+        );
     }
 }
 
@@ -1121,11 +1125,13 @@ fn the_vm_view_stages_only_vm_records_as_compute() {
     for kind in [PermanentKind::Service, PermanentKind::Route] {
         assert!(super::VmView::of(object(kind)).is_none(), "{kind:?}");
     }
-    assert!(super::VmView::of(Object {
-        collection: Collection::PermanentReconcile,
-        id: Uuid::from_u128(0xc0_0010),
-    })
-    .is_none());
+    assert!(
+        super::VmView::of(Object {
+            collection: Collection::PermanentReconcile,
+            id: Uuid::from_u128(0xc0_0010),
+        })
+        .is_none()
+    );
 
     let vm = object(PermanentKind::Vm);
     let view = super::VmView::of(vm).unwrap();

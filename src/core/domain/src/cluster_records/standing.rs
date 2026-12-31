@@ -4,9 +4,9 @@
 //! Container read these typed facts inside their own apply transaction
 //! instead of the Cluster records.
 use crate::{
-    permanent_assignment, HostRole, Node, NodeActor, NodeState, Object, PermanentKind,
-    PermanentReservation, PermanentWork, Reader, Record, RecordKey, ReportPermit, StorageResult,
-    StoreError, Version,
+    HostRole, Node, NodeActor, NodeState, Object, PermanentKind, PermanentReservation,
+    PermanentWork, Reader, Record, RecordKey, ReportPermit, StorageResult, StoreError, Version,
+    permanent_assignment,
 };
 use std::collections::BTreeSet;
 
@@ -244,26 +244,36 @@ mod tests {
 
         let mut draining = node();
         draining.cluster.placement.draining = true;
-        assert!(!execution_standing(&empty, &draining, ACTOR, 5)
-            .unwrap()
-            .admits(permit(5), PermanentKind::Vm));
+        assert!(
+            !execution_standing(&empty, &draining, ACTOR, 5)
+                .unwrap()
+                .admits(permit(5), PermanentKind::Vm)
+        );
         // A service stays until control withdraws the copy itself.
-        assert!(execution_standing(&marked, &draining, ACTOR, 8)
-            .unwrap()
-            .admits(permit(8), PermanentKind::Service));
-        assert!(!execution_standing(&marked, &draining, ACTOR, 7)
-            .unwrap()
-            .admits(permit(7), PermanentKind::Service));
+        assert!(
+            execution_standing(&marked, &draining, ACTOR, 8)
+                .unwrap()
+                .admits(permit(8), PermanentKind::Service)
+        );
+        assert!(
+            !execution_standing(&marked, &draining, ACTOR, 7)
+                .unwrap()
+                .admits(permit(7), PermanentKind::Service)
+        );
         let mut fenced = node();
         fenced.cluster.placement.fenced = true;
-        assert!(!execution_standing(&empty, &fenced, ACTOR, 5)
-            .unwrap()
-            .admits(permit(5), PermanentKind::Vm));
+        assert!(
+            !execution_standing(&empty, &fenced, ACTOR, 5)
+                .unwrap()
+                .admits(permit(5), PermanentKind::Vm)
+        );
         let mut inactive = node();
         inactive.cluster.state = NodeState::Joining;
-        assert!(!execution_standing(&empty, &inactive, ACTOR, 5)
-            .unwrap()
-            .admits(permit(5), PermanentKind::Vm));
+        assert!(
+            !execution_standing(&empty, &inactive, ACTOR, 5)
+                .unwrap()
+                .admits(permit(5), PermanentKind::Vm)
+        );
 
         let corrupt =
             MemoryTransaction::from_rows([(RecordKey::PermanentFence(ACTOR), Record::Pruned)]);

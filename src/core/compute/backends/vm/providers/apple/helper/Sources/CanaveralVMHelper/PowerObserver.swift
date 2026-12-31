@@ -7,9 +7,9 @@ import CanaveralVMHelperPower
     private var lastWake: UInt64 = 0
     nonisolated let fence: FenceWatch
 
-    init(service: Service) { self.service = service; self.fence = service.fence }
+    init(service: Service) { self.service = service; fence = service.fence }
 
-    // The executable installs this process-lifetime registration once.
+    /// The executable installs this process-lifetime registration once.
     func install() -> Bool {
         watch = canaveral_power_watch(Unmanaged.passUnretained(self).toOpaque()) { context, sleeping, token in
             guard let context else { return }

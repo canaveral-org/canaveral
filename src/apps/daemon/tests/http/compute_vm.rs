@@ -4,14 +4,13 @@
 use super::reconcile_cases::ReconcileFixture;
 use super::*;
 use canaveral_vm::{
-    self as vm,
+    self as vm, Driver as _,
     testing::{Injection, LaunchCut, MemoryDriver, Operation as VmOperation, RecoveryCut},
-    Driver as _,
 };
 use canaverald::{
     compute::{
-        fake::{FakeAttachments as VmAttachmentsFake, FakeMedia},
         VmWorkloadDriver,
+        fake::{FakeAttachments as VmAttachmentsFake, FakeMedia},
     },
     reconcile::{ReconcileStep, Reconciler},
     workload_host::{
@@ -114,7 +113,7 @@ impl Host {
 
     /// The engine's view of the only instance.
     fn physical(&self) -> vm::Observation {
-        let [instance] = &self.instances()[..] else {
+        let [instance] = &*self.instances() else {
             panic!("expected one instance: {:?}", self.instances());
         };
         self.memory.observe(&instance.instance).unwrap()
@@ -225,22 +224,26 @@ async fn a_stale_permit_never_boots_a_second_instance() {
     h.passes(&mut controller, 12).await;
     assert_ne!(second.permit, first.permit);
     assert_eq!(h.state().await, Some(ReplicaState::Ready));
-    let [instance] = &h.instances()[..] else {
+    let [instance] = &*h.instances() else {
         panic!("one instance expected");
     };
     assert_ne!(instance.instance.id, old.id);
 
     // A delayed effect of the old permit is refused and boots nothing.
     let mut driver = h.driver();
-    assert!(driver
-        .start(operation(first, DriverStep::Start))
-        .await
-        .is_err());
+    assert!(
+        driver
+            .start(operation(first, DriverStep::Start))
+            .await
+            .is_err()
+    );
     let spec = permanent_spec(PermanentKind::Vm);
-    assert!(driver
-        .create(operation(first, DriverStep::Create), &spec)
-        .await
-        .is_err());
+    assert!(
+        driver
+            .create(operation(first, DriverStep::Create), &spec)
+            .await
+            .is_err()
+    );
     assert_eq!(h.instances().len(), 1);
     let observed = driver.observe(first, None).await.unwrap();
     assert_eq!(observed.state, DriverState::Absent);

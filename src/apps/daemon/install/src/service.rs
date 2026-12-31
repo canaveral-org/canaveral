@@ -1,7 +1,7 @@
 use crate::{
+    Deployment, Error, Host, InstallMode, Kind, Layout, Platform, Result,
     host::{command, output_text},
     layout::{LABEL, LAUNCH_TARGET, NETWORK_UNIT},
-    Deployment, Error, Host, InstallMode, Kind, Layout, Platform, Result,
 };
 use serde::Deserialize;
 use std::{

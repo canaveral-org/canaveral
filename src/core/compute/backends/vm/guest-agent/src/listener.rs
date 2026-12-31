@@ -11,13 +11,13 @@
 //! address the kernel reports, and it keeps accepting while a channel is
 //! served, so that guests holding connections open do not occupy the backlog.
 
-use crate::{serve_with_tick, stdio::NonBlocking, ServedTarget, Shared};
-use canaveral_agent_protocol::{Fault, Result, IO_TIMEOUT};
+use crate::{ServedTarget, Shared, serve_with_tick, stdio::NonBlocking};
+use canaveral_agent_protocol::{Fault, IO_TIMEOUT, Result};
 use rustix::io::Errno;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::Duration;
-use tokio::io::{unix::AsyncFd, AsyncWriteExt, Interest};
+use tokio::io::{AsyncWriteExt, Interest, unix::AsyncFd};
 
 /// A listening stream socket and the rule for the peers it admits.
 pub struct Listener {
@@ -57,7 +57,7 @@ impl Listener {
                         Some(Errno::CONNABORTED | Errno::INTR)
                     ) =>
                 {
-                    continue
+                    continue;
                 }
                 Err(error) => return Err(error),
             };
@@ -102,15 +102,16 @@ pub async fn serve_listener<T: ServedTarget + Send + 'static>(
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut waiting = None;
     loop {
-        let stream = match waiting.take() {
-            Some(stream) => stream,
-            None => tokio::select! {
+        let stream = if let Some(stream) = waiting.take() {
+            stream
+        } else {
+            tokio::select! {
                 _ = ticks.tick() => {
                     target.tick().await?;
                     continue;
                 }
                 accepted = listener.accept() => accepted.map_err(|_| Fault::Io)?,
-            },
+            }
         };
         let channel = serve_connection(target, stream, generation, interval);
         tokio::pin!(channel);
@@ -158,7 +159,7 @@ pub(crate) mod vsock {
         )
     }
 
-    pub fn listen(port: u32) -> io::Result<OwnedFd> {
+    pub(crate) fn listen(port: u32) -> io::Result<OwnedFd> {
         // SAFETY: `socket` takes integers only.
         let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
         if fd < 0 {
@@ -174,6 +175,7 @@ pub(crate) mod vsock {
         // SAFETY: `address` is an initialized `sockaddr_vm` of `length`
         // bytes, and the descriptor is open.
         if unsafe { libc::bind(fd, std::ptr::from_ref(&address).cast(), length) } != 0
+            // SAFETY: `listen` takes integers only, and `socket` keeps `fd` open.
             || unsafe { libc::listen(fd, BACKLOG) } != 0
         {
             return Err(io::Error::last_os_error());
@@ -182,7 +184,7 @@ pub(crate) mod vsock {
     }
 
     /// Whether the kernel reports the host as the connection's peer.
-    pub fn peer_is_host(stream: BorrowedFd<'_>) -> bool {
+    pub(crate) fn peer_is_host(stream: BorrowedFd<'_>) -> bool {
         let (mut peer, expected) = address();
         let mut length = expected;
         // SAFETY: `peer` is writable for `length` bytes, and the descriptor
@@ -191,7 +193,7 @@ pub(crate) mod vsock {
             libc::getpeername(
                 stream.as_raw_fd(),
                 std::ptr::from_mut(&mut peer).cast(),
-                &mut length,
+                &raw mut length,
             )
         };
         found == 0

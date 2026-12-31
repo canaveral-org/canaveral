@@ -2,7 +2,7 @@ use super::*;
 use canaveral_container::fetch_pinned;
 use nix::unistd::{Group, User};
 use rustix::{
-    fs::{flock, FlockOperation},
+    fs::{FlockOperation, flock},
     process::{Gid, Uid},
 };
 use std::{
@@ -112,7 +112,9 @@ pub fn install(ingress_uid: u32) -> io::Result<()> {
     if verified(&program, bytes, sha).is_ok() {
         return Ok(());
     }
-    let url = format!("https://github.com/cloudflare/cloudflared/releases/download/{VERSION}/cloudflared-linux-{arch}");
+    let url = format!(
+        "https://github.com/cloudflare/cloudflared/releases/download/{VERSION}/cloudflared-linux-{arch}"
+    );
     let data = fetch_pinned(&[url], bytes, sha)?;
     let mut staging = tempfile::NamedTempFile::new_in(PROGRAMS)?;
     staging.write_all(&data)?;

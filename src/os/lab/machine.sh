@@ -16,21 +16,25 @@ cargo build --quiet --release --locked --manifest-path "$(dirname "$0")/../setup
 cleanup() {
   node_stop "$node"
   [ -z "${joins:-}" ] || cluster_stop
-  if [ -f "$dir/dhcp.pid" ]; then kill "$(cat "$dir/dhcp.pid")" 2>/dev/null || true; rm -f "$dir/dhcp.pid"; fi
+  if [ -f "$dir/dhcp.pid" ]; then
+    kill "$(cat "$dir/dhcp.pid")" 2>/dev/null || true
+    rm -f "$dir/dhcp.pid"
+  fi
   ip link delete "$lan" 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 node_stop "$node"
-rm -rf "$dir"; mkdir -p "$dir"
+rm -rf "$dir"
+mkdir -p "$dir"
 cp "$lab_vars" "$dir/vars.fd"
 ip tuntap add dev "$lan" mode tap
 ip address add 192.0.2.1/24 dev "$lan"
 ip link set "$lan" up
 printf '%s\n' "interface $lan" "start 192.0.2.10" "end 192.0.2.20" "option subnet 255.255.255.0" \
-  "lease_file $dir/leases" "pidfile $dir/dhcp.pid" > "$dir/dhcp.conf"
-: > "$dir/leases"
+  "lease_file $dir/leases" "pidfile $dir/dhcp.pid" >"$dir/dhcp.conf"
+: >"$dir/leases"
 # With lan_dhcp=no the network gives nobody an address.
 [ "${lan_dhcp:-yes}" = no ] || udhcpd "$dir/dhcp.conf"
 
@@ -77,16 +81,21 @@ machine_start() {
     -qmp "unix:$dir/qmp.sock,server=on,wait=off" -serial chardev:s0 -display none -monitor none -daemonize -pidfile "$dir/qemu.pid"
   machine_pid=$(cat "$dir/qemu.pid")
 }
-digest() { sha256sum < "$1" | cut -d ' ' -f 1; }
+digest() { sha256sum <"$1" | cut -d ' ' -f 1; }
 # Finds the machine by its medium, and asks what it is.
 look() {
-  address=$("$client" find "$dir/keys" 192.0.2.255) && [ -n "$address" ] || { echo "nobody answers" > "$dir/look.log"; return 1; }
-  "$client" look "$dir/keys" "$address" > "$dir/seen.json" 2>"$dir/look.log"
+  address=$("$client" find "$dir/keys" 192.0.2.255) && [ -n "$address" ] || {
+    echo "nobody answers" >"$dir/look.log"; return 1
+  }
+  "$client" look "$dir/keys" "$address" >"$dir/seen.json" 2>"$dir/look.log"
 }
 wait_for_medium() {
   medium_off=$1
   node_wait "$node" "canaveral-setup: waiting for the operator" "$medium_off" "$boot_limit" || die "the medium did not start"
-  for _ in $(seq 60); do look && return 0; sleep 2; done
+  for _ in $(seq 60); do
+    look && return 0
+    sleep 2
+  done
   die "the machine does not answer: $(cat "$dir/look.log")"
 }
 # The approval of the disk with serial number $1, with a change to it from $2.
@@ -96,7 +105,7 @@ plan() {
     start, machine: .identity, release,
     data: {new: ({name: "node-1"} + if $key == "" then {} else {recoveryKey: $key} end)},
     disk: {id: $disk.id, bytes: $disk.bytes, contents: $disk.contents.digest, erase: false}
-  } '"${2:+| $2}" "$dir/seen.json" > "$dir/plan.json"
+  } '"${2:+| $2}" "$dir/seen.json" >"$dir/plan.json"
 }
 # Keeps the data on the disk with serial number $1, with the recovery keys after it.
 keep() {
@@ -109,7 +118,10 @@ recovery_key() {
 }
 # Carries out plan.json, and keeps what the machine said.
 carry_out() {
-  "$client" install "$dir/keys" "$address" "$dir/plan.json" > "$dir/said" || { cat "$dir/said"; die "the installation failed"; }
+  "$client" install "$dir/keys" "$address" "$dir/plan.json" >"$dir/said" || {
+    cat "$dir/said"
+    die "the installation failed"
+  }
   cat "$dir/said"
 }
 # identified "OPERATOR KEY": the machine has the name and the key that it showed
@@ -127,19 +139,23 @@ identified() {
   expect "the machine has the key that it showed" "$shown" "^$(tail -n 1 "$dir/said" | jq -r '[.machineId, .machineKey] | join(" ")') $1 600 0\$"
   # This function just showed it on the console, but nothing did before.
   secret_key=$(printf '%s\n' "$out" | sed -n 2p)
-  if { cat "$dir/said"; head -c "$before" "$dir/serial.log" | tail -c +"$((off + 1))"; } | grep -a -q -F -e "$secret_key"; then
+  if {
+    cat "$dir/said"
+    head -c "$before" "$dir/serial.log" | tail -c +"$((off + 1))"
+  } | grep -a -q -F -e "$secret_key"; then
     die "the installation shows the key of the machine"
   fi
 }
 refused() { # refused CODE "description"
-  if "$client" install "$dir/keys" "$address" "$dir/plan.json" > "$dir/answer"; then die "$2 was accepted"; fi
+  if "$client" install "$dir/keys" "$address" "$dir/plan.json" >"$dir/answer"; then die "$2 was accepted"; fi
   expect "$2 is refused" "$(cat "$dir/answer")" "\"code\":\"$1\""
 }
 
 # Starts what plan or keep prepared, and cuts the power $2 seconds after it reaches stage $1.
 cut_at() {
-  : > "$dir/progress"
-  "$client" install "$dir/keys" "$address" "$dir/plan.json" > "$dir/progress" 2>&1 & asking=$!
+  : >"$dir/progress"
+  "$client" install "$dir/keys" "$address" "$dir/plan.json" >"$dir/progress" 2>&1 &
+  asking=$!
   for _ in $(seq 1200); do
     grep -q "\"stage\":\"$1\"" "$dir/progress" && break
     kill -0 "$asking" 2>/dev/null || die "the installation ended before the power went: $(cat "$dir/progress")"
@@ -156,7 +172,10 @@ cut_at() {
 # Waits until the machine is off.
 turn_off() {
   later "systemctl poweroff"
-  for _ in $(seq 120); do [ -f "$dir/qemu.pid" ] || return 0; sleep 1; done
+  for _ in $(seq 120); do
+    [ -f "$dir/qemu.pid" ] || return 0
+    sleep 1
+  done
   die "the machine does not turn off"
 }
 

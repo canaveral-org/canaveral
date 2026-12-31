@@ -12,7 +12,7 @@ const fn table() -> [u32; 256] {
         let mut crc = n as u32;
         let mut bit = 0;
         while bit < 8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
+            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
             bit += 1;
         }
         entries[n] = crc;
@@ -24,7 +24,7 @@ const fn table() -> [u32; 256] {
 const CRC: [u32; 256] = table();
 
 fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = !0u32;
+    let mut crc = !0_u32;
     for byte in bytes {
         crc = (crc >> 8) ^ CRC[((crc as u8) ^ byte) as usize];
     }

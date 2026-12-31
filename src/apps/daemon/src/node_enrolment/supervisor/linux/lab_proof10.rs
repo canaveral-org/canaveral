@@ -19,7 +19,7 @@
 
 use super::*;
 use crate::node_enrolment::lab_proof10::{
-    lab_guest, H1_HOST, H1_VALUE, TEST_ONLY_MAINTENANCE_BOUND,
+    H1_HOST, H1_VALUE, TEST_ONLY_MAINTENANCE_BOUND, lab_guest,
 };
 
 const MODULE: &str = "node_enrolment::supervisor::linux::lab_proof10";

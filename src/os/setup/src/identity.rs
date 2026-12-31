@@ -16,8 +16,8 @@ pub struct Identity {
 /// file that is not there has nothing to hide.
 pub(crate) fn is_private(file: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(file) {
-        // SAFETY: this only returns a number.
         Ok(about) => Ok(about.is_file()
+            // SAFETY: this only returns a number.
             && about.uid() == unsafe { libc::geteuid() }
             && about.mode() & 0o077 == 0
             && about.nlink() == 1),
@@ -31,7 +31,10 @@ impl Identity {
     /// also makes a new key when others could read or change the old one.
     pub fn of(folder: &Path) -> io::Result<Self> {
         let read = |name| match fs::read(folder.join(name)) {
-            Ok(bytes) => Ok(String::from_utf8(bytes).unwrap_or_default().trim_end().to_owned()),
+            Ok(bytes) => Ok(String::from_utf8(bytes)
+                .unwrap_or_default()
+                .trim_end()
+                .to_owned()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
             Err(error) => Err(error),
         };
@@ -39,7 +42,9 @@ impl Identity {
         if !keys::is_id(&id) {
             id = keys::hex(&keys::random::<16>());
         }
-        if !is_private(&folder.join(KEY))? || keys::from_hex(&key).is_none_or(|seed| keys::hex(&seed) != key) {
+        if !is_private(&folder.join(KEY))?
+            || keys::from_hex(&key).is_none_or(|seed| keys::hex(&seed) != key)
+        {
             key = keys::hex(&keys::random::<32>());
         }
         Ok(Self { id, key })
@@ -51,6 +56,9 @@ impl Identity {
     }
 
     pub(crate) fn files(&self) -> [(&'static str, String); 2] {
-        [(ID, format!("{}\n", self.id)), (KEY, format!("{}\n", self.key))]
+        [
+            (ID, format!("{}\n", self.id)),
+            (KEY, format!("{}\n", self.key)),
+        ]
     }
 }

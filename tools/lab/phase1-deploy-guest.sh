@@ -5,7 +5,9 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-die() { printf 'lab deploy: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab deploy: %s\n' "$1" >&2; exit 1
+}
 base=/opt/canaveral-lab-managed
 state=/var/lib/canaveral-core
 operator="$state/lab-operator"
@@ -42,7 +44,7 @@ provision_mesh() {
   peers=$(jq -er '.peers[]' "$topology") || die 'invalid mesh peers'
   route=(--namespace "$namespace" --host-link cvl-mesh-host --gateway 169.254.241.1
     --installation "$installation" --node "$node" --endpoint "$mesh_endpoint")
-  while IFS= read -r peer; do route+=(--peer "$peer"); done <<< "$peers"
+  while IFS= read -r peer; do route+=(--peer "$peer"); done <<<"$peers"
   if [[ $mode == prepare ]]; then route+=(--acknowledge-host-forwarding); fi
   bash "$base/provision-linux.sh" "$mode" "${route[@]}"
 }
@@ -76,7 +78,7 @@ render_peer_routes() {
   while IFS= read -r peer; do
     [[ $peer =~ $pair && ${peer%%=*} != "$own" ]] || return 1
     printf '[Route]\nDestination=%s/32\nGateway=%s\nProtocol=99\n' "${peer%%=*}" "${peer#*=}"
-  done <<< "$peers"
+  done <<<"$peers"
 }
 # Whether the published file is exactly the root-owned one rendered in $1.
 owned_peer_routes() {
@@ -109,7 +111,7 @@ publish_peer_routes() (
     ip -j -4 route get "$hop" |
       jq -e 'length == 1 and (.[0] | .dev == "eth0" and .gateway == null and (.type // "unicast") == "unicast")' >/dev/null ||
       die 'mesh peer next hop is not directly reachable on eth0'
-  done <<< "$hops"
+  done <<<"$hops"
   [[ -d $parent && ! -L $parent && $(stat -c '%u:%a' -- "$parent") =~ $root_only ]] ||
     die 'unexpected networkd runtime directory'
   if ! exists "$peer_routes_dir"; then mkdir -m 0755 -- "$peer_routes_dir"; fi
@@ -123,7 +125,7 @@ publish_peer_routes() (
   # publishes a complete file and never replaces one.
   temporary=$(mktemp "$peer_routes_dir/.cvl-peer-routes.XXXXXXXX")
   trap 'rm -f -- "$temporary"' EXIT
-  printf '%s\n' "$content" > "$temporary"
+  printf '%s\n' "$content" >"$temporary"
   chmod 0644 "$temporary"
   ln -T "$temporary" "$peer_routes"
 )
@@ -165,7 +167,9 @@ mesh_worker() {
 
 if [[ $# == 1 && $1 == mesh-worker && $EUID == 0 ]]; then mesh_worker; fi
 privileged=false
-if [[ ${1:-} == --privileged && $EUID == 0 ]]; then privileged=true; shift; fi
+if [[ ${1:-} == --privileged && $EUID == 0 ]]; then
+  privileged=true; shift
+fi
 [[ $# -ge 4 && $1 =~ ^[0-9a-f]{64}$ && $2 =~ ^cvl-lab-(c[1-4]|h[12])$ &&
   $3 =~ ^198\.18\.124\.[1-6]$ ]] || die 'expected a build digest and phase1 slot'
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 ]] || die 'requires a Linux ARM64 guest'
@@ -200,7 +204,7 @@ verify_staged() {
     [[ $name =~ ^(canaverald|canaveral|qemu-helper|qemu-native|vm-supervisor)$ && -x $runtime/$name ]] ||
       die 'invalid staged executable'
     verify "$runtime/$name" "$size" "$expected"
-  done <<< "$inventory"
+  done <<<"$inventory"
 }
 verify() {
   local file=$1 size=$2 expected=$3 actual
@@ -230,10 +234,22 @@ lab_raft_cuts=false
 lab_loss_timing_profile=false
 while [[ ${1:-} == --* ]]; do
   case "$1" in
-    --ordinary-renewal) [[ $name == cvl-lab-c[1-4] ]] || die 'renewal requires control'; ordinary_renewal=true ;;
-    --protected-host-failover) [[ $name == cvl-lab-c1 ]] || die 'failover requires the seed'; protected_host_failover=true ;;
-    --lab-loss-timing) [[ $name == cvl-lab-c1 ]] || die 'lab loss timing requires the seed'; loss_timing_lab=true ;;
-    --lab-raft-cuts) [[ $name == cvl-lab-c[1-4] ]] || die 'lab Raft cuts require control'; lab_raft_cuts=true ;;
+    --ordinary-renewal)
+      [[ $name == cvl-lab-c[1-4] ]] || die 'renewal requires control'
+      ordinary_renewal=true
+      ;;
+    --protected-host-failover)
+      [[ $name == cvl-lab-c1 ]] || die 'failover requires the seed'
+      protected_host_failover=true
+      ;;
+    --lab-loss-timing)
+      [[ $name == cvl-lab-c1 ]] || die 'lab loss timing requires the seed'
+      loss_timing_lab=true
+      ;;
+    --lab-raft-cuts)
+      [[ $name == cvl-lab-c[1-4] ]] || die 'lab Raft cuts require control'
+      lab_raft_cuts=true
+      ;;
     --lab-loss-profile)
       [[ $name == cvl-lab-c[1-4] ]] || die 'the lab loss timing profile requires control'
       lab_loss_timing_profile=true
@@ -306,7 +322,7 @@ reset_deployment() (
   local removed=()
   [[ $# == 0 ]] || die 'reset takes no guest arguments'
   if ! exists "$base"; then
-    for path in "$mesh_marker" "$state" "$daemon" /etc/canaveral-core /var/lib/.canaveral-core-install.json       "/etc/systemd/system/$unit" "$unit_path" "$enabled_path" "$peer_routes"; do
+    for path in "$mesh_marker" "$state" "$daemon" /etc/canaveral-core /var/lib/.canaveral-core-install.json "/etc/systemd/system/$unit" "$unit_path" "$enabled_path" "$peer_routes"; do
       ! exists "$path" || die 'reset refuses an unmanaged installation'
     done
     remove_build_scratch
@@ -333,7 +349,7 @@ reset_deployment() (
   for path in "$base"/* "$base"/.[!.]* "$base"/..?*; do
     exists "$path" || continue
     case ${path##*/} in
-      owner|mesh.json|deploy.sh|provision-linux.sh|linux-links.sh)
+      owner | mesh.json | deploy.sh | provision-linux.sh | linux-links.sh)
         [[ -f $path && ! -L $path ]] || die 'unexpected managed file'
         removed+=("$path")
         ;;
@@ -414,8 +430,10 @@ api="127.0.0.1:740${endpoint##*.}"
 raft="$address:7101"
 enrolment="$address:7444"
 mode=host-join
-if [[ $name == cvl-lab-c1 ]]; then mode=bootstrap
-elif [[ $name == cvl-lab-c* ]]; then mode=control-join
+if [[ $name == cvl-lab-c1 ]]; then
+  mode=bootstrap
+elif [[ $name == cvl-lab-c* ]]; then
+  mode=control-join
 fi
 owner_stamp() {
   jq_object --arg pin "$1" --arg name "$name" --arg address "$address" \
@@ -449,19 +467,21 @@ fi
 if exists "$daemon"; then
   read -r actual _ < <(sha256sum -- "$daemon")
   [[ $actual == "$(jq -er '.binaries[] | select(.name == "canaverald").sha256' "$manifest")" ||
-    ( $replacing_build == true && $actual == "$previous_binary" ) ]] ||
+    ($replacing_build == true && $actual == "$previous_binary") ]] ||
     die 'installed daemon differs from the requested build'
 fi
 
 identify() {
   local file=$1 fields=$2
-  if ! exists "$file"; then printf 'null\n'; return; fi
+  if ! exists "$file"; then
+    printf 'null\n'; return
+  fi
   as_daemon jq -ce "$fields" "$file"
 }
 replica=$(identify "$state/identity.json" '{installation_id:.installationId,node_id:.nodeId,epoch,replicated}')
 member=$(identify "$state/node-enrolment.json" '{installation_id,node_id,phase:.phase.state}')
 if [[ $replica != null ]]; then
-  jq -e --arg mode "$mode" '.replicated == true and $mode != "host-join"' <<< "$replica" >/dev/null ||
+  jq -e --arg mode "$mode" '.replicated == true and $mode != "host-join"' <<<"$replica" >/dev/null ||
     die 'guest already holds an unexpected control store'
 fi
 
@@ -516,7 +536,7 @@ installed() {
 claim() {
   if ! exists "$base"; then
     install -d -m 0755 "$base"
-    printf '%s\n' "$stamp" > "$base/owner"
+    printf '%s\n' "$stamp" >"$base/owner"
   fi
 }
 install_daemon() (
@@ -538,7 +558,7 @@ install_daemon() (
       # An absent CLI is recoverable by operator setup and accepted by reset.
       rm -- "$base/canaveral"
     fi
-    printf '%s\n' "$stamp" > "$scratch/owner"
+    printf '%s\n' "$stamp" >"$scratch/owner"
     mv -T -- "$scratch/owner" "$base/owner"
     if exists "$scratch/canaveral"; then
       mv -T -- "$scratch/canaveral" "$base/canaveral"
@@ -555,9 +575,12 @@ setup_account_id() {
   # Match the SDK's setup_account_id so we can record the login ID before
   # redemption consumes the credential, even if its response is lost.
   local hash variant
-  hash=$({ printf 'canaveral/account/v1\0'; tr -d '\r\n' < "$1" | openssl dgst -sha256 -binary; } |
+  hash=$({
+    printf 'canaveral/account/v1\0'
+    tr -d '\r\n' <"$1" | openssl dgst -sha256 -binary
+  } |
     sha256sum) || return
-  printf -v variant '%x' "$(( (16#${hash:16:1} & 3) | 8 ))"
+  printf -v variant '%x' "$(((16#${hash:16:1} & 3) | 8))"
   printf '%s-%s-8%s-%s%s-%s\n' "${hash:0:8}" "${hash:8:4}" "${hash:13:3}" \
     "$variant" "${hash:17:3}" "${hash:20:12}"
 }
@@ -627,7 +650,7 @@ with_request() (
   group=$(daemon_group) || exit
   request=$(mktemp "$operator/request.XXXXXXXX") || exit
   trap 'rm -f -- "$request"' EXIT
-  cat > "$request" && chown "$account:$group" "$request" || exit
+  cat >"$request" && chown "$account:$group" "$request" || exit
   cli "$@" "$request"
 )
 cli_error() {
@@ -645,14 +668,14 @@ provision_vm_placement() (
   group=$(id -g "$supervisor") || die 'could not resolve the supervisor primary group'
   scratch=$(mktemp -d /var/lib/.canaveral-lab-vm.XXXXXXXX)
   trap 'rm -rf -- "${scratch:?}"' EXIT
-  head -c 204472321 > "$scratch/transfer.json"
+  head -c 204472321 >"$scratch/transfer.json"
   [[ $(stat -c %s "$scratch/transfer.json") -le 204472320 ]] || die 'VM media transfer exceeds the limit'
   kernel=$(jq -er '.kernel_sha256 | select(test("^[a-f0-9]{64}$"))' "$scratch/transfer.json")
   initrd=$(jq -er '.initrd_sha256 | select(test("^[a-f0-9]{64}$"))' "$scratch/transfer.json")
   mkdir "$scratch/media"
-  jq -er .kernel "$scratch/transfer.json" | base64 -d > "$scratch/media/Image"
-  jq -er .initrd "$scratch/transfer.json" | base64 -d > "$scratch/media/initrd"
-  head -c 1048576 /dev/zero > "$scratch/media/base.raw"
+  jq -er .kernel "$scratch/transfer.json" | base64 -d >"$scratch/media/Image"
+  jq -er .initrd "$scratch/transfer.json" | base64 -d >"$scratch/media/initrd"
+  head -c 1048576 /dev/zero >"$scratch/media/base.raw"
   verify "$scratch/media/Image" "$(stat -c %s "$scratch/media/Image")" "$kernel"
   verify "$scratch/media/initrd" "$(stat -c %s "$scratch/media/initrd")" "$initrd"
   media="$directory/lab-media-$kernel-$initrd"
@@ -669,7 +692,7 @@ provision_vm_placement() (
       .images = [{project:$input.project,id:$input.image,media:{
         architecture:"aarch64",disk:pin("base.raw"; $base),
         kernel:pin("Image"; $input.kernel_sha256),initrd:pin("initrd"; $input.initrd_sha256),
-        command_line:"console=ttyAMA0 rdinit=/init"}}]' > "$scratch/placement.json"
+        command_line:"console=ttyAMA0 rdinit=/init"}}]' >"$scratch/placement.json"
   if exists "$media"; then
     [[ -d $media && ! -L $media ]] || die 'invalid provisioned VM media directory'
     for file in Image initrd base.raw; do
@@ -704,9 +727,9 @@ renewal_restart() {
     die 'renewal pin preparation requires a control voter with ordinary renewal'
   fi
   [[ $(installed) == active ]] || die 'renewal pin preparation requires the active managed service'
-  jq -e '.replicated == true' <<< "$replica" >/dev/null 2>&1 ||
+  jq -e '.replicated == true' <<<"$replica" >/dev/null 2>&1 ||
     die 'renewal pin preparation requires a replicated control store'
-  node=$(jq -er .node_id <<< "$replica") || die 'invalid control identity'
+  node=$(jq -er .node_id <<<"$replica") || die 'invalid control identity'
   for service in canaveral-supervisor.service canaveral-host-executor.service; do
     ! systemctl is-active --quiet "$service" || die 'refusing to restart a guest that runs a workload service'
   done
@@ -719,7 +742,7 @@ renewal_restart() {
     if .renewalRosterPin != null then "pinned"
     elif .raftLeader.status != "known" then "leaderless"
     elif .raftLeader.nodeId == $node then "leader"
-    else "restart" end' <<< "$status") || die 'invalid local control status'
+    else "restart" end' <<<"$status") || die 'invalid local control status'
   case $decision in
     pinned) jq_object '{restarted:false}' ;;
     leaderless) die 'refusing to restart a voter without a known leader' ;;
@@ -742,12 +765,12 @@ lab_controls() {
   [[ $# == 0 ]] || die 'lab-controls takes no arguments'
   [[ $(installed) == active ]] || die 'lab control verification requires the active managed service'
   settings=$(installed_lab_settings)
-  cuts=$(jq -r .lab_raft_cuts <<< "$settings")
+  cuts=$(jq -r .lab_raft_cuts <<<"$settings")
   [[ -f $unit_file && ! -L $unit_file ]] || die 'unexpected managed unit file'
   mentions=$(grep -c CANAVERAL_LAB_RAFT_CUTS -- "$unit_file" || true)
   exact=$(grep -Fxc Environment=CANAVERAL_LAB_RAFT_CUTS=1 -- "$unit_file" || true)
   environment=$(systemctl show -p Environment --value "$unit") || die 'could not read the managed unit environment'
-  if grep -Fxq CANAVERAL_LAB_RAFT_CUTS=1 <<< "${environment// /$'\n'}"; then loaded=true; fi
+  if grep -Fxq CANAVERAL_LAB_RAFT_CUTS=1 <<<"${environment// /$'\n'}"; then loaded=true; fi
   pid=$(systemctl show -p MainPID --value "$unit")
   [[ $pid =~ ^[1-9][0-9]*$ ]] || die 'unexpected managed daemon process'
   if grep -zFxq CANAVERAL_LAB_RAFT_CUTS=1 -- "/proc/$pid/environ"; then running=true; fi
@@ -767,8 +790,8 @@ lab_controls() {
 proof4_clock() {
   local settings tick frequency daemons
   settings=$(adjtimex --print)
-  tick=$(awk '$1 == "tick:" {print $2}' <<< "$settings")
-  frequency=$(awk '$1 == "frequency:" {print $2}' <<< "$settings")
+  tick=$(awk '$1 == "tick:" {print $2}' <<<"$settings")
+  frequency=$(awk '$1 == "frequency:" {print $2}' <<<"$settings")
   daemons=$(ps -e -o comm= | jq -Rsc 'split("\n") | map(select(test(
     "^(systemd-timesyn(c|cd)?|chronyd?|ntpd?|ntpsec|openntpd|ptp4l|phc2sys|timemaster|ts2phc)$"))) |
     map(if startswith("systemd-timesyn") then "systemd-timesyncd" else . end) | unique')
@@ -895,11 +918,20 @@ case "$operation" in
       jq_object --arg service "$service" '{service_state:$service}'
     fi
     ;;
-  stage) install_daemon --stage; echo '{}' ;;
-  install) install_daemon; echo '{}' ;;
+  stage)
+    install_daemon --stage
+    echo '{}'
+    ;;
+  install)
+    install_daemon
+    echo '{}'
+    ;;
   vm-placement) provision_vm_placement ;;
   lab-controls) lab_controls "$@" ;;
-  renewal-restart) [[ $# == 0 ]] || die 'renewal pin preparation takes no arguments'; renewal_restart ;;
+  renewal-restart)
+    [[ $# == 0 ]] || die 'renewal pin preparation takes no arguments'
+    renewal_restart
+    ;;
   proof4-clock) proof4_clock ;;
   proof4-cut) proof4_cut "$@" ;;
   proof4-rules)
@@ -918,7 +950,7 @@ case "$operation" in
     ;;
   proof4-receipts)
     [[ $1 =~ ^[0-9a-f-]{36}$ && $2 =~ ^[0-9]{10}$ &&
-      ( -z ${3:-} || $3 =~ ^[0-9a-f-]{36}$ ) ]] || die 'invalid receipt selector'
+      (-z ${3:-} || $3 =~ ^[0-9a-f-]{36}$) ]] || die 'invalid receipt selector'
     journalctl -b -u "$unit" --since="@$2" -o cat --no-pager |
       jq -Rsc --arg workload "$1" --arg execution "${3:-}" '[split("\n")[] | fromjson? |
         select(.target == "canaveral::heartbeat_receipt") |
@@ -960,9 +992,9 @@ case "$operation" in
     ;;
   grant-control)
     node=$(cli node show "$1" 2>/dev/null) || die 'could not read the enrolled node'
-    if ! jq -e .cluster.roles.control <<< "$node" >/dev/null; then
+    if ! jq -e .cluster.roles.control <<<"$node" >/dev/null; then
       printf '%s\n' '{"control":true,"host":[]}' |
-        with_request node update "$1" --version "$(jq -er .version <<< "$node")" --roles-file >/dev/null 2>&1 ||
+        with_request node update "$1" --version "$(jq -er .version <<<"$node")" --roles-file >/dev/null 2>&1 ||
         die 'could not grant the control role'
     fi
     echo '{}'
@@ -976,19 +1008,21 @@ case "$operation" in
       {UpdateEndpoints:{identity:($identity | {installation_id,node_id,epoch,incarnation:1}),
         endpoints:{replication:[$raft],enrolment:[$enrolment],api:$api}}}'
     ;;
-  membership|membership-receipt)
+  membership | membership-receipt)
     response=$(mktemp "$run/lab-cli.XXXXXXXX")
     trap 'rm -f -- "$response"' EXIT
     if errors=$(with_request --operation-id "$1" node membership 3>&1 >"$response" 2>&3 3>&-); then
       jq -ce 'select(.withdrawn != true) | {position}' "$response" ||
         die 'the membership request was withdrawn or returned an invalid receipt'
     else
-      code=$(cli_error <<< "$errors") || code=
+      code=$(cli_error <<<"$errors") || code=
       case "$code" in
         operation_conflict)
-          if [[ $operation == membership-receipt ]]; then echo '{"missing":true}'; else echo '{"retry":true}'; fi ;;
-        control_checkpoint_required|control_leader_required|control_quorum_unavailable|unavailable|network_error|outcome_unknown)
-          echo '{"retry":true}' ;;
+          if [[ $operation == membership-receipt ]]; then echo '{"missing":true}'; else echo '{"retry":true}'; fi
+          ;;
+        control_checkpoint_required | control_leader_required | control_quorum_unavailable | unavailable | network_error | outcome_unknown)
+          echo '{"retry":true}'
+          ;;
         *) die 'the daemon refused the membership request' ;;
       esac
     fi
@@ -1004,7 +1038,7 @@ case "$operation" in
         exit
       fi
     fi
-    if [[ $(cli_error <<< "$errors") =~ ^(unavailable|network_error)$ ]]; then
+    if [[ $(cli_error <<<"$errors") =~ ^(unavailable|network_error)$ ]]; then
       echo '{}'
     else
       die 'could not read the control roster with the lab operator session'
@@ -1022,20 +1056,20 @@ case "$operation" in
       select(($slots | length) >= 3 and ($slots | length) <= 6 and ($slots | unique | length) == ($slots | length) and
         $slots == [range(1; ($slots | length) - 1)] + [5, 6]) |
       select(([.peers[] | split("=")[1]] | unique | length) == (.peers | length)) |
-      del(.scripts) + {endpoint:$endpoint}' <<< "$mesh_input") ||
+      del(.scripts) + {endpoint:$endpoint}' <<<"$mesh_input") ||
       die 'mesh peers do not form a lab topology'
     if exists "$base/mesh.json"; then
       [[ $(cat "$base/mesh.json") == "$topology" ]] || die 'mesh topology differs from the deployed guest'
     else
       for script in provision-linux.sh linux-links.sh; do
-        jq -er --arg script "$script" '.scripts[$script]' <<< "$mesh_input" | base64 -d > "$base/$script"
+        jq -er --arg script "$script" '.scripts[$script]' <<<"$mesh_input" | base64 -d >"$base/$script"
       done
-      printf '%s\n' "$BASH_EXECUTION_STRING" > "$base/deploy.sh"
+      printf '%s\n' "$BASH_EXECUTION_STRING" >"$base/deploy.sh"
       [[ ! -L /etc/systemd/system/$worker ]] || die 'unexpected mesh worker unit'
       # The core unit owns the runtime directory containing mesh.sock.
       # PartOf propagates explicit restarts. On a crash, BindsTo with After
       # also stops a worker whose listening socket has been unlinked.
-      cat > "/etc/systemd/system/$worker" <<EOF
+      cat >"/etc/systemd/system/$worker" <<EOF
 [Unit]
 After=network-online.target $unit
 Wants=network-online.target
@@ -1051,7 +1085,7 @@ RestartSec=2
 WantedBy=$unit
 EOF
       systemctl daemon-reload
-      printf '%s\n' "$topology" > "$base/mesh.json"
+      printf '%s\n' "$topology" >"$base/mesh.json"
     fi
     systemctl is-enabled --quiet "$worker" || systemctl enable "$worker" >&2
     systemctl start "$worker"
@@ -1065,8 +1099,8 @@ EOF
       die 'expected one overlay address per mesh peer'
     while read -r peer; do
       ip netns exec "$namespace" ping -6 -n -I cnvwg0 -c 1 -W 2 "$peer" >/dev/null
-    done <<< "$addresses"
-    jq -Rnc '{reachable:[inputs]}' <<< "$addresses"
+    done <<<"$addresses"
+    jq -Rnc '{reachable:[inputs]}' <<<"$addresses"
     ;;
   *) die 'unknown deploy operation' ;;
 esac

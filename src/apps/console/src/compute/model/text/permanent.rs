@@ -322,7 +322,7 @@ mod tests {
             reason: "ordinary_renewal_disabled".into(),
             message: Some("Control machine 42 has ordinary renewal disabled.".into()),
             r#type: PermanentConditionType::RenewalUnavailable,
-            ..blocked.clone()
+            ..blocked
         };
         assert_eq!(
             condition(&inactive),

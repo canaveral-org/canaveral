@@ -10,18 +10,18 @@
 //! or sends anything. A clearance is evidence for one decision at one
 //! controller sample, not authority.
 use super::{
-    maintenance, CommittedMaintenanceActivation, CommittedMaintenanceOffer, LeaderCommandAuthority,
-    LogPosition, RenewalInstant, Revision,
+    CommittedMaintenanceActivation, CommittedMaintenanceOffer, LeaderCommandAuthority, LogPosition,
+    RenewalInstant, Revision, maintenance,
 };
 use crate::{
-    database::{decode, raft_state, sql_error},
-    raft::{self, Membership, MEMBERSHIP},
-    records::Rows,
     SqliteStore, StoreMarker,
+    database::{decode, raft_state, sql_error},
+    raft::{self, MEMBERSHIP, Membership},
+    records::Rows,
 };
 use canaveral_domain::{
-    persistence::{installation_epoch, Record, RecordKey},
     LeaseBinding, NodeActor, ProtectedExecution, StorageResult, StoreError, Version,
+    persistence::{Record, RecordKey, installation_epoch},
 };
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -146,11 +146,7 @@ pub struct SolicitationId(Uuid);
 impl SolicitationId {
     /// `None` for the nil ID.
     pub const fn new(id: Uuid) -> Option<Self> {
-        if id.is_nil() {
-            None
-        } else {
-            Some(Self(id))
-        }
+        if id.is_nil() { None } else { Some(Self(id)) }
     }
 
     pub const fn get(self) -> Uuid {

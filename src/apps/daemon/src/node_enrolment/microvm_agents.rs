@@ -4,7 +4,7 @@
 
 use super::*;
 use canaveral_domain::LeaseTarget;
-use canaverald::{ephemeral_scheduler::Offers, AgentConnection, CapabilityFuture, TargetConnector};
+use canaverald::{AgentConnection, CapabilityFuture, TargetConnector, ephemeral_scheduler::Offers};
 use std::{collections::BTreeMap, num::NonZeroU64, sync::Mutex, time::Instant};
 use tokio::{net::TcpStream, sync::oneshot};
 

@@ -396,7 +396,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Call, Answer> {
 }
 
 #[cfg(target_os = "linux")]
-pub use crate::native::keeper::{end_all, run, Client, Failure};
+pub use crate::native::keeper::{Client, Failure, end_all, run};
 
 #[cfg(test)]
 mod tests;

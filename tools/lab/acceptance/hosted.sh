@@ -17,7 +17,7 @@ controls=${CVL_CONTROL_NODES:-3}
 hosts=${CVL_HOST_NODES:-3}
 [[ $controls =~ ^[1-3]$ && $hosts =~ ^[0-3]$ ]] || exit 2
 if [[ $group_script == "$here/groups.sh" ]]; then
-  case "$choice" in [A-M]|guests) ;; *) exit 2 ;; esac
+  case "$choice" in [A-M] | guests) ;; *) exit 2 ;; esac
 else
   [[ $choice =~ ^[a-z][a-z-]*$ ]] || exit 2
 fi
@@ -69,7 +69,7 @@ cleanup() {
   if ((status != 0)); then
     printf '{"preflight":"%s","status":"fail","exit":%d}\n' "$phase" "$status" >&3
     echo "Hosted acceptance stopped in phase $phase${failed_guest:+ at $failed_guest}." >&2
-    for ((slot=1; slot<=guest_count; slot++)); do
+    for ((slot = 1; slot <= guest_count; slot++)); do
       guest=$scratch/n$slot
       [[ -d $guest ]] || continue
       alive=false
@@ -77,7 +77,7 @@ cleanup() {
       if [[ -s $guest/qemu.pid ]] && kill -0 "$(cat "$guest/qemu.pid")" 2>/dev/null; then alive=true; fi
       step=not-started
       if [[ -s $guest/step ]]; then step=$(cat "$guest/step"); fi
-      printf 'guest=%s.%d step=%s qemu_alive=%s\n' "$subnet" "$((slot+10))" "$step" "$alive" >&2
+      printf 'guest=%s.%d step=%s qemu_alive=%s\n' "$subnet" "$((slot + 10))" "$step" "$alive" >&2
       if [[ -s $guest/pressure.log ]]; then
         awk '/^leader / {
           if ($2 == "unknown") { unknown++; next }
@@ -90,12 +90,12 @@ cleanup() {
         node "$here/diagnostics.mjs" "$guest"/{qemu,serial,ssh,cloud-init,apt}.log >&2
       fi
       if $alive && [[ $phase == cluster || $phase == groups ]]; then
-        timeout 15 "$CVL_SSH" "$subnet.$((slot+10))" sudo -n journalctl --no-pager -n 50 \
+        timeout 15 "$CVL_SSH" "$subnet.$((slot + 10))" sudo -n journalctl --no-pager -n 50 \
           -u canaveral-core.service -u canaveral-executor.service -u canaveral-containerd.service \
           </dev/null >"$guest/daemon.log" 2>&1
         node "$here/diagnostics.mjs" "$guest/daemon.log" >&2
         if [[ $choice == K && $slot == 4 ]]; then
-          timeout 15 "$CVL_SSH" "$subnet.$((slot+10))" sudo -n journalctl --no-pager -n 50 \
+          timeout 15 "$CVL_SSH" "$subnet.$((slot + 10))" sudo -n journalctl --no-pager -n 50 \
             -u cvl-acceptance-microvm.service </dev/null >"$guest/microvm.log" 2>&1
           node "$here/diagnostics.mjs" "$guest/microvm.log" >&2
         fi
@@ -154,14 +154,14 @@ phase=image
 image=ubuntu-24.04-server-cloudimg-amd64.img
 curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 240 \
   "https://cloud-images.ubuntu.com/releases/noble/release-20261017/$image" -o "$scratch/$image"
-( cd "$scratch" && printf '%s  %s\n' 04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94 "$image" | sha256sum -c --status )
+(cd "$scratch" && printf '%s  %s\n' 04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94 "$image" | sha256sum -c --status)
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/key"
 export CVL_MASK=$here/mask.sh
 bash "$CVL_MASK" <"$scratch/key"
 export CVL_SSH_KEY=$scratch/key CVL_SSH_HOSTS=$scratch/known-hosts
 export CVL_SSH=$here/ssh.sh CVL_POWER=$here/power.sh CVL_TEST_TMP=$scratch CVL_RESULTS=$report
 nodes=()
-for ((slot=1; slot<=guest_count; slot++)); do nodes+=("$subnet.$((slot+10))"); done
+for ((slot = 1; slot <= guest_count; slot++)); do nodes+=("$subnet.$((slot + 10))"); done
 export CVL_NODES="${nodes[*]}"
 if ! $quick; then
   export CVL_CLI=$CVL_BUILD_DIR/canaveral CVL_DAEMON=$CVL_BUILD_DIR/canaverald
@@ -188,47 +188,47 @@ if ! $quick; then
     phase='PostgreSQL packages'
     sudo -n apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
   fi
-phase=registry
-export CVL_REGISTRY=$scratch/registry
-export CVL_IMAGE
-CVL_IMAGE=$(bash "$here/registry.sh" "$CVL_REGISTRY")
-for key in ca authority registry; do bash "$CVL_MASK" <"$CVL_REGISTRY/$key.key"; done
-# The first certificate is short, so group F also sees a forced renewal. An
-# order needs every host of the hostname. Groups I and M switch a host off,
-# so their first certificate has to outlast the outage.
-leaf_seconds=150
-[[ $choice != [IM] ]] || leaf_seconds=3600
-# The fixture also binds DNS on port 53. Keep its process unprivileged.
-cp -- "$(command -v node)" "$scratch/fixture-node"
-sudo -n setcap cap_net_bind_service=ep "$scratch/fixture-node"
-"$scratch/fixture-node" "$here/../https/outside.mjs" "$CVL_REGISTRY" "$subnet.1" "$registry" "$leaf_seconds" >"$scratch/registry.log" 2>&1 &
-pids+=("$!")
-for attempt in {1..20}; do
-  if curl --silent --fail --max-time 2 --cacert "$CVL_REGISTRY/ca.pem" \
-    --resolve "registry.example.com:5000:$registry" https://registry.example.com:5000/v2/ >/dev/null; then break; fi
-  ((attempt < 20)) || exit 1
-  sleep 1
-done
-if [[ $choice == L ]]; then
-  export CVL_RELEASE_REGISTRY_ADDR=$registry
-  node "$here/release-registry.mjs" "$CVL_REGISTRY" "$registry" >"$scratch/release-registry.log" 2>&1 &
+  phase=registry
+  export CVL_REGISTRY=$scratch/registry
+  export CVL_IMAGE
+  CVL_IMAGE=$(bash "$here/registry.sh" "$CVL_REGISTRY")
+  for key in ca authority registry; do bash "$CVL_MASK" <"$CVL_REGISTRY/$key.key"; done
+  # The first certificate is short, so group F also sees a forced renewal. An
+  # order needs every host of the hostname. Groups I and M switch a host off,
+  # so their first certificate has to outlast the outage.
+  leaf_seconds=150
+  [[ $choice != [IM] ]] || leaf_seconds=3600
+  # The fixture also binds DNS on port 53. Keep its process unprivileged.
+  cp -- "$(command -v node)" "$scratch/fixture-node"
+  sudo -n setcap cap_net_bind_service=ep "$scratch/fixture-node"
+  "$scratch/fixture-node" "$here/../https/outside.mjs" "$CVL_REGISTRY" "$subnet.1" "$registry" "$leaf_seconds" >"$scratch/registry.log" 2>&1 &
   pids+=("$!")
   for attempt in {1..20}; do
     if curl --silent --fail --max-time 2 --cacert "$CVL_REGISTRY/ca.pem" \
-      --resolve "registry.example.com:5001:$registry" https://registry.example.com:5001/v2/ >/dev/null; then break; fi
+      --resolve "registry.example.com:5000:$registry" https://registry.example.com:5000/v2/ >/dev/null; then break; fi
     ((attempt < 20)) || exit 1
     sleep 1
   done
-fi
+  if [[ $choice == L ]]; then
+    export CVL_RELEASE_REGISTRY_ADDR=$registry
+    node "$here/release-registry.mjs" "$CVL_REGISTRY" "$registry" >"$scratch/release-registry.log" 2>&1 &
+    pids+=("$!")
+    for attempt in {1..20}; do
+      if curl --silent --fail --max-time 2 --cacert "$CVL_REGISTRY/ca.pem" \
+        --resolve "registry.example.com:5001:$registry" https://registry.example.com:5001/v2/ >/dev/null; then break; fi
+      ((attempt < 20)) || exit 1
+      sleep 1
+    done
+  fi
 fi
 
 phase=guests
 export CVL_HOST_CPUS=1
-case "$choice" in A|G|H|L) CVL_HOST_CPUS=2 ;; esac
+case "$choice" in A | G | H | L) CVL_HOST_CPUS=2 ;; esac
 cache=unsafe
 # Keep the production guest flush semantics in data, node-loss and upgrade
 # rehearsals. In G, power.sh kills QEMU while the runner stays up.
-case "$choice" in B|G|H|I|J|L|M) cache=writeback ;; esac
+case "$choice" in B | G | H | I | J | L | M) cache=writeback ;; esac
 slot=0
 for address in $CVL_NODES; do
   slot=$((slot + 1))
@@ -237,7 +237,10 @@ for address in $CVL_NODES; do
   memory=3072
   cpus=$CVL_HOST_CPUS
   if [[ $choice == K && $slot == 4 ]]; then cpus=3; fi
-  if ((slot <= controls)); then memory=1400; cpus=1; fi
+  if ((slot <= controls)); then
+    memory=1400
+    cpus=1
+  fi
   tap=cvlacc$slot
   sudo -n ip tuntap add "$tap" mode tap user "$(id -un)"
   taps+=("$tap")
@@ -287,8 +290,8 @@ CLOUD
 done
 while :; do
   complete=0
-  for ((slot=1; slot<=guest_count; slot++)); do
-    failed_guest="$subnet.$((slot+10))"
+  for ((slot = 1; slot <= guest_count; slot++)); do
+    failed_guest="$subnet.$((slot + 10))"
     if ! kill -0 "${vms[slot]}" 2>/dev/null; then
       printf 'QEMU exited while waiting for guest %s.\n' "$failed_guest" >&2
       exit 1
@@ -316,8 +319,8 @@ done
 failed_guest=
 
 phase=cluster
-for ((slot=1; slot<=guest_count; slot++)); do
-  sample_guest "$subnet.$((slot+10))" >"$scratch/n$slot/pressure.log" 2>&1 &
+for ((slot = 1; slot <= guest_count; slot++)); do
+  sample_guest "$subnet.$((slot + 10))" >"$scratch/n$slot/pressure.log" 2>&1 &
   pids+=("$!")
 done
 export CVL_PORT=19440 CVL_SESSION=$scratch/session.json
@@ -349,7 +352,8 @@ if [[ $choice == K ]]; then
           {noticeSeenAt,noticeDeadline,pauseSeenAt,higherAdmittedAt,resumedAt,bootBefore,bootAfter,sameLease,filesKept,equalInterruptions}')
       jq -cn --arg measurement "$evidence" \
         '{preflight:"runner microVM fallback",status:"pass",measurement:$measurement}' | tee -a /dev/fd/3 >&4
-      exit 0 ;;
+      exit 0
+      ;;
     *) exit "$status" ;;
   esac
 fi

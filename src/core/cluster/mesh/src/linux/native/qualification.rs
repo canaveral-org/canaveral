@@ -36,46 +36,44 @@ fn linux_kernel_preflight() {
         .is_some();
     }
 
-    match preflight(
+    if let Some(mut gate) = preflight(
         "BPF hash maps, bpffs pins and state read/write",
         KernelGate::open(&pins.join("kernel-preflight")),
     ) {
-        Some(mut gate) => {
-            if let Some(index) = index {
-                let grant = (|| {
-                    gate.protect("probe-in", index, program::INGRESS, program::Mode::Release)?;
-                    gate.protect(
-                        "probe-out",
-                        index,
-                        program::EGRESS,
-                        program::Mode::Tag {
-                            accepts_relay: true,
-                        },
-                    )?;
-                    gate.stamp(Some(AppliedRevision {
-                        epoch: 1,
-                        revision: 1,
-                    }))?;
-                    gate.open_grant(Gate {
-                        deadline: boot_time()? + Duration::from_secs(2),
-                        required_revision: 1,
-                        epoch: 1,
-                    })
-                })();
-                passed &=
-                    preflight("TCX permit ordering and BPF boot-time helper", grant).is_some();
-                passed &= preflight(
-                    "BPF_PROG_RUN renewal commit reads the kernel boot clock",
-                    renewal_commit(&gate),
-                )
-                .is_some();
-            }
-            passed &= preflight("remove preflight BPF pins and links", gate.remove()).is_some();
+        if let Some(index) = index {
+            let grant = (|| {
+                gate.protect("probe-in", index, program::INGRESS, program::Mode::Release)?;
+                gate.protect(
+                    "probe-out",
+                    index,
+                    program::EGRESS,
+                    program::Mode::Tag {
+                        accepts_relay: true,
+                    },
+                )?;
+                gate.stamp(Some(AppliedRevision {
+                    epoch: 1,
+                    revision: 1,
+                }))?;
+                gate.open_grant(Gate {
+                    deadline: boot_time()? + Duration::from_secs(2),
+                    required_revision: 1,
+                    epoch: 1,
+                })
+            })();
+            passed &= preflight("TCX permit ordering and BPF boot-time helper", grant).is_some();
+            passed &= preflight(
+                "BPF_PROG_RUN renewal commit reads the kernel boot clock",
+                renewal_commit(&gate),
+            )
+            .is_some();
         }
-        None => {
-            println!("PREFLIGHT TCX permit ordering and BPF boot-time helper unavailable for testing without pinned maps");
-            passed = false;
-        }
+        passed &= preflight("remove preflight BPF pins and links", gate.remove()).is_some();
+    } else {
+        println!(
+            "PREFLIGHT TCX permit ordering and BPF boot-time helper unavailable for testing without pinned maps"
+        );
+        passed = false;
     }
     assert!(
         passed,
@@ -182,10 +180,10 @@ fn linux_wire_fixture() {
         // Linux capability ABI v3: header (version, pid) and two zeroed
         // effective/permitted/inheritable groups. This disposable child
         // cannot regain any of the privileges it drops.
-        let mut header = [0x2008_0522u32, 0];
-        let capabilities = [0u32; 6];
-        // SAFETY: both arrays match the UAPI representation and stay live.
+        let mut header = [0x2008_0522_u32, 0];
+        let capabilities = [0_u32; 6];
         assert_eq!(
+            // SAFETY: both arrays match the UAPI representation and stay live during the call.
             unsafe { libc::syscall(libc::SYS_capset, header.as_mut_ptr(), capabilities.as_ptr()) },
             0
         );
@@ -396,26 +394,30 @@ fn linux_wire_fixture() {
                 let listener = SocketAddr::from(([198, 18, 123, node], 4505));
                 let destination = SocketAddr::from(([198, 18, 123, 2], 4506));
                 mesh.adapter.bind_relay(listener).unwrap();
-                assert!(mesh
-                    .adapter
-                    .send_relay(RelayDatagram {
-                        registration: Registration {
-                            scope,
-                            relay: id,
-                            revision: stamp.revision,
-                            pair,
-                            sequence: 1,
-                            listener,
-                            endpoints: [destination, SocketAddr::from(([198, 18, 123, 3], 4506))],
-                            deadline: clock.now() + Duration::from_millis(ttl.parse().unwrap()),
-                        },
-                        enforced: stamp,
-                        gate,
-                        direction: crate::Direction::SecondToFirst,
-                        destination,
-                        payload: b"canaveral opaque wire fixture",
-                    })
-                    .unwrap());
+                assert!(
+                    mesh.adapter
+                        .send_relay(RelayDatagram {
+                            registration: Registration {
+                                scope,
+                                relay: id,
+                                revision: stamp.revision,
+                                pair,
+                                sequence: 1,
+                                listener,
+                                endpoints: [
+                                    destination,
+                                    SocketAddr::from(([198, 18, 123, 3], 4506))
+                                ],
+                                deadline: clock.now() + Duration::from_millis(ttl.parse().unwrap()),
+                            },
+                            enforced: stamp,
+                            gate,
+                            direction: crate::Direction::SecondToFirst,
+                            destination,
+                            payload: b"canaveral opaque wire fixture",
+                        })
+                        .unwrap()
+                );
                 println!("OK relay");
             }
             ["close"] => {

@@ -16,7 +16,7 @@ pub(crate) enum Request {
 }
 
 impl Request {
-    pub fn project(&self) -> Uuid {
+    pub(crate) fn project(&self) -> Uuid {
         match self {
             Self::Fetch(id, _) | Self::Pin(id, ..) | Self::Unpin(id, _) | Self::Collect(id) => {
                 id.project
@@ -36,7 +36,7 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    pub fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         self.quarantine.map_or_else(
             || self.id.name(),
             |nonce| format!(".image-quarantine-{nonce}"),
@@ -55,7 +55,7 @@ pub(crate) struct Download {
 }
 
 impl Download {
-    pub fn request(&self) -> Request {
+    pub(crate) fn request(&self) -> Request {
         Request::Fetch(self.id, self.revision)
     }
 }
@@ -79,13 +79,13 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
-    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, Error> {
         let mut bytes = MAGIC.to_vec();
         serde_json::to_writer(&mut bytes, self).map_err(|_| Error::Journal)?;
         Ok(bytes)
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let journal: Self =
             serde_json::from_slice(bytes.strip_prefix(MAGIC).ok_or(Error::Journal)?)
                 .map_err(|_| Error::Journal)?;
@@ -119,14 +119,19 @@ impl Journal {
         Ok(journal)
     }
 
-    pub fn remember(&mut self, operation: OperationId, request: Request) {
+    pub(crate) fn remember(&mut self, operation: OperationId, request: Request) {
         self.receipts
             .entry(request.project())
             .or_default()
             .insert(operation, request);
     }
 
-    pub fn finish_fetch(&mut self, work: Download, binding: Binding, quarantine: Option<Uuid>) {
+    pub(crate) fn finish_fetch(
+        &mut self,
+        work: Download,
+        binding: Binding,
+        quarantine: Option<Uuid>,
+    ) {
         if quarantine.is_none() {
             let request = work.request();
             for op in &work.operations {
@@ -143,7 +148,7 @@ impl Journal {
         });
     }
 
-    pub fn finish_delete(&mut self, deletion: Deletion) {
+    pub(crate) fn finish_delete(&mut self, deletion: Deletion) {
         self.entries.retain(|entry| entry.id != deletion.id);
         self.remember(deletion.operation, Request::Collect(deletion.id));
         self.deleting = None;

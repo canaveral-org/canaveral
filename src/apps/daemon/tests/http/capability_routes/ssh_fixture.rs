@@ -1,8 +1,9 @@
 use super::*;
 use canaverald::{SshEndpoint, SshSocket};
 use russh::{
+    Channel, ChannelId, Sig,
     keys::{self, ssh_key::private::Ed25519Keypair},
-    server, Channel, ChannelId, Sig,
+    server,
 };
 use russh_sftp::{protocol as sftp, server as sftp_server};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -100,7 +101,7 @@ enum Listener {
 }
 
 impl FixtureSsh {
-    pub async fn new(user: keys::PublicKey, unix: bool) -> Self {
+    pub(super) async fn new(user: keys::PublicKey, unix: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("workspace");
         std::fs::create_dir(&root).unwrap();

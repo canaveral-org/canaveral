@@ -1,12 +1,12 @@
 use super::*;
 use canaveral_domain::{EphemeralLease, EphemeralSpec, NetworkAccess, Resources};
 use canaveral_vm::{
-    testing::{Injection, MemoryDriver, Operation},
     BootDisk, Limits,
+    testing::{Injection, MemoryDriver, Operation},
 };
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Clone)]

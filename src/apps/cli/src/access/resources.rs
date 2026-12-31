@@ -1,15 +1,15 @@
 use super::{
-    completion,
+    Api, Failure, completion,
     context::{self, Reference},
     render::{self, Cell, Listing, Tone},
-    token, Api, Failure,
+    token,
 };
 use crate::local;
 use canaveral_sdk::{
-    types::KeyAction, Body, CredentialKind, ErrorCode, ListGrantCandidatesOptions, ListOptions,
+    Body, CredentialKind, ErrorCode, ListGrantCandidatesOptions, ListOptions, types::KeyAction,
 };
 use clap::{Args, Subcommand, ValueEnum};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 #[derive(Args, Default)]
@@ -151,7 +151,7 @@ impl Org {
         matches!(self, Self::List(_)).then_some(&ORGANISATIONS)
     }
 
-    pub async fn run(self, api: &Api) -> Result<Value, Failure> {
+    pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
         let client = &api.client;
         match self {
             Self::Create {
@@ -286,8 +286,14 @@ pub(super) enum Member {
 pub(super) fn role_note(member: &Value) -> Option<String> {
     let name = render::safe(member["displayName"].as_str().unwrap_or("This person"));
     let (role, allows) = match member["role"].as_str()? {
-        "admin" => ("an admin", "They can build in it, read its logs, and manage its people, secrets and keys, including who may publish addresses."),
-        "member" => ("a member", "They can use its apps, borrow environments and see what runs in it. They cannot build in it, read its logs, or manage its people and keys. Project keys keep working until someone deletes them."),
+        "admin" => (
+            "an admin",
+            "They can build in it, read its logs, and manage its people, secrets and keys, including who may publish addresses.",
+        ),
+        "member" => (
+            "a member",
+            "They can use its apps, borrow environments and see what runs in it. They cannot build in it, read its logs, or manage its people and keys. Project keys keep working until someone deletes them.",
+        ),
         _ => return None,
     };
     Some(format!("{name} is now {role} of this project. {allows}"))
@@ -304,11 +310,11 @@ impl Member {
     }
 
     /// Whether this gives someone a role.
-    pub fn sets_role(&self) -> bool {
+    pub(super) fn sets_role(&self) -> bool {
         matches!(self, Self::Create { .. } | Self::Update { .. })
     }
 
-    pub async fn run(
+    pub(super) async fn run(
         self,
         api: &Api,
         organisation: Uuid,
@@ -467,7 +473,7 @@ impl Project {
         matches!(self, Self::List(_)).then_some(&PROJECTS)
     }
 
-    pub async fn run(self, api: &Api, org: Uuid) -> Result<Value, Failure> {
+    pub(super) async fn run(self, api: &Api, org: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
             Self::Create {
@@ -550,7 +556,7 @@ impl Key {
         matches!(self, Self::List(_)).then_some(&KEYS)
     }
 
-    pub async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
+    pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
             Self::Create {

@@ -54,7 +54,7 @@ impl ServiceName {
     pub fn disambiguate(services: &mut [Self]) {
         let mut counts = std::collections::HashMap::new();
         for service in services.iter() {
-            *counts.entry(service.name.clone()).or_insert(0usize) += 1;
+            *counts.entry(service.name.clone()).or_insert(0_usize) += 1;
         }
         for service in services {
             if counts[&service.name] > 1 {
@@ -168,7 +168,7 @@ pub fn binding(
 #[cfg(test)]
 pub(crate) fn test_engines() -> Vec<Plugin> {
     let room =
-        serde_json::json!({ "cpuMillicores": 1, "memoryBytes": 1, "sizeBytes": 10u64 << 30 });
+        serde_json::json!({ "cpuMillicores": 1, "memoryBytes": 1, "sizeBytes": 10_u64 << 30 });
     serde_json::from_value(serde_json::json!([
         { "name": "test_server", "title": "Test Server", "summary": "One with a server.",
           "group": "database", "longestName": 60, "endpoints": [], "actions": ["stop"],

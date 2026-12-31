@@ -10,14 +10,14 @@ use std::{
 
 use canaveral_sdk::types::{Id, Node, NodeMetrics, NodeUsage};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div,
 };
 
 use crate::{
     api::{self, Live},
-    kit::{self, hue, machine_map, tile::tile, Icon},
+    kit::{self, Icon, hue, machine_map, tile::tile},
     model::{
         errors::Wording,
         live::LiveState,

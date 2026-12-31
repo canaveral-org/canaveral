@@ -6,7 +6,7 @@ use crate::workload_host::{
     WorkloadDriver,
 };
 use canaveral_domain::{
-    testing::compute::{vm_object, VmExecutionPlan, VM_CPU_MILLICORES},
+    testing::compute::{VM_CPU_MILLICORES, VmExecutionPlan, vm_object},
     *,
 };
 use std::sync::{Arc, Mutex};

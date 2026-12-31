@@ -1,17 +1,16 @@
 use super::{
-    mix, refused,
-    transport::{deadline, Channel},
+    DIAL_TIMEOUT, FRAME_TIMEOUT, MAX_IN_FLIGHT, MAX_PEERS, Peer, PeerIdentity, RPC_TIMEOUT,
+    Replication, SNAPSHOT_TIMEOUT, mix, refused,
+    transport::{Channel, deadline},
     unavailable,
     wire::{Envelope, Request, Response},
-    Peer, PeerIdentity, Replication, DIAL_TIMEOUT, FRAME_TIMEOUT, MAX_IN_FLIGHT, MAX_PEERS,
-    RPC_TIMEOUT, SNAPSHOT_TIMEOUT,
 };
 use std::{
     collections::HashMap,
     io,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -59,7 +58,7 @@ struct Dial {
 }
 
 impl Sessions {
-    pub fn suffix_cooldown(&self, peer: Uuid, now: Instant) -> io::Result<Duration> {
+    pub(super) fn suffix_cooldown(&self, peer: Uuid, now: Instant) -> io::Result<Duration> {
         Ok(self
             .link(peer)?
             .append_backoff
@@ -68,7 +67,7 @@ impl Sessions {
             .remaining(now))
     }
 
-    pub fn suffix_result(&self, peer: Uuid, now: Instant, deferred: bool) -> io::Result<()> {
+    pub(super) fn suffix_result(&self, peer: Uuid, now: Instant, deferred: bool) -> io::Result<()> {
         let link = self.link(peer)?;
         let mut backoff = link.append_backoff.lock().unwrap();
         if deferred {
@@ -104,7 +103,7 @@ impl Sessions {
         Ok(links.peers.entry(id).or_default().clone())
     }
 
-    pub fn register(
+    pub(super) fn register(
         &self,
         lane: &Arc<Replication>,
         channel: Channel,
@@ -130,7 +129,11 @@ impl Sessions {
         Ok(session)
     }
 
-    pub async fn connect(&self, lane: &Arc<Replication>, peer: &Peer) -> io::Result<Arc<Session>> {
+    pub(super) async fn connect(
+        &self,
+        lane: &Arc<Replication>,
+        peer: &Peer,
+    ) -> io::Result<Arc<Session>> {
         let link = self.link(peer.identity.node_id)?;
         let existing = || {
             link.session
@@ -180,7 +183,7 @@ impl Sessions {
         result
     }
 
-    pub fn stop(&self) {
+    pub(super) fn stop(&self) {
         let mut links = self.0.lock().unwrap();
         links.stopped = true;
         for link in links.peers.drain().map(|(_, link)| link) {
@@ -361,7 +364,7 @@ impl Session {
                 let frame = tokio::select! {
                     biased;
                     _ = stop_writer.wait_for(|closed| *closed) => break,
-                    _ = clock.sleep(keepalive_at.saturating_duration_since(clock.now())) => {
+                    () = clock.sleep(keepalive_at.saturating_duration_since(clock.now())) => {
                         Some(OutboundFrame::keepalive(local, writer.peer))
                     }
                     result = output.recv() => result,
@@ -488,7 +491,7 @@ impl Session {
         self.replies.lock().unwrap().clear();
     }
 
-    pub async fn call(
+    pub(super) async fn call(
         &self,
         lane: &Replication,
         request: Request,
@@ -512,8 +515,8 @@ impl Session {
             if self.closed() || pending.len() == MAX_IN_FLIGHT {
                 return Err(unavailable());
             }
-            pending.insert(id, reply);
-        }
+            pending.insert(id, reply)
+        };
         let _reservation = Reservation { session: self, id };
         let frame = OutboundFrame::request(id, lane.local, self.peer, request)?;
         self.tx.try_send(frame).map_err(|_| unavailable())?;
@@ -595,10 +598,12 @@ async fn pending_requests_are_bounded_and_cancel_releases_capacity() {
         pending.push(call);
     }
     outgoing.recv().await.unwrap();
-    assert!(session
-        .call(lane, Request::Progress, RPC_TIMEOUT)
-        .await
-        .is_err());
+    assert!(
+        session
+            .call(lane, Request::Progress, RPC_TIMEOUT)
+            .await
+            .is_err()
+    );
     drop(pending.pop());
     let mut call = Box::pin(session.call(lane, Request::Progress, RPC_TIMEOUT));
     assert!(matches!(poll!(&mut call), Poll::Pending));
@@ -612,11 +617,11 @@ async fn pending_requests_are_bounded_and_cancel_releases_capacity() {
 #[tokio::test(start_paused = true)]
 async fn legacy_channels_cannot_send_feature_entries_or_activated_snapshots() {
     use super::{
-        tests::vm_dispatch::clustered_create, MemoryNetwork, ReplicationOptions, TokioClock,
+        MemoryNetwork, ReplicationOptions, TokioClock, tests::vm_dispatch::clustered_create,
     };
     use crate::{
-        raft::{Entry, LogId, Payload, Prepared, Vote},
         OpenOptions, SqliteStore,
+        raft::{Entry, LogId, Payload, Prepared, Vote},
     };
     use openraft::{raft::AppendEntriesRequest, vote::RaftLeaderId};
 

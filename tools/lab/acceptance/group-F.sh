@@ -74,12 +74,16 @@ renewal() {
   wait_for 150 replicas_ready web 2 || return
   wait_for 150 page_secure || return
   first=$(serial) || return
-  for ((attempt=1; attempt<=330; attempt++)); do
-    [[ $(https_answer) == acceptance ]] || { printf 'requests=%d failures=1' "$attempt"; return 1; }
+  for ((attempt = 1; attempt <= 330; attempt++)); do
+    [[ $(https_answer) == acceptance ]] || {
+      printf 'requests=%d failures=1' "$attempt"; return 1
+    }
     current=$(serial) || return
     # Go on with the new certificate for a while, it could be the broken one.
     if [[ $current != "$first" ]]; then after=$((after + 1)); fi
-    if ((after == 20)); then printf 'requests=%d failures=0 certificates=2 after_renewal=20' "$attempt"; return; fi
+    if ((after == 20)); then
+      printf 'requests=%d failures=0 certificates=2 after_renewal=20' "$attempt"; return
+    fi
     sleep .5
   done
   return 1
@@ -87,7 +91,8 @@ renewal() {
 refuse_duplicate() {
   local second=$scratch/second.json other service id result=0
   other=$(api --output json project --organisation "$org" create second-hostname | jq -er .id) || return
-  ( project=$other
+  (
+    project=$other
     grant_ingress && apply "$app" >/dev/null && service=$(cli service show web | jq -er .id) || exit 1
     route_spec "$service" free second-acceptance.example.com >"$second" || exit 1
     id=$(cat /proc/sys/kernel/random/uuid) || exit 1
@@ -108,7 +113,7 @@ refuse_duplicate() {
 withdraw() {
   ingress_write hostname_cli withdraw "$route" --generation "$generation" >/dev/null || return
   local attempt
-  for ((attempt=0;attempt<45;attempt++)); do
+  for ((attempt = 0; attempt < 45; attempt++)); do
     if hostname_cli status "$route" | jq -e '.state == "released" and .readyNodes == []' >/dev/null; then
       if "$CVL_SSH" "$host_address" true </dev/null; then
         if ! LC_ALL=C timeout 4 bash -c 'exec 9<>"/dev/tcp/$1/443"' bash "$host_address" 2>"$scratch/withdraw.err" &&

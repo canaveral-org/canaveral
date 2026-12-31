@@ -24,7 +24,7 @@ pub enum Change {
 }
 
 /// A line by its ends: the service and the volume.
-pub type Ends = (Id, Id);
+pub(super) type Ends = (Id, Id);
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stage {
@@ -37,7 +37,7 @@ enum Stage {
 
 /// Every change that waits, by its line.
 #[derive(Default)]
-pub struct Changes(
+pub(super) struct Changes(
     BTreeMap<Ends, (Change, Stage)>,
     Hidden,
     BTreeMap<Ends, Folder>,
@@ -48,7 +48,7 @@ pub struct Changes(
 type Hidden = BTreeSet<Ends>;
 
 impl Changes {
-    pub fn add(&mut self, line: Ends, change: Change) {
+    pub(super) fn add(&mut self, line: Ends, change: Change) {
         self.0.insert(line, (change, Stage::Draft));
         self.1.remove(&line);
     }
@@ -57,7 +57,7 @@ impl Changes {
     /// of its own, with what it does, the service, the volume, the folder and the
     /// container.
     /// `None` when nothing waits.
-    pub fn written(&self) -> Option<String> {
+    pub(super) fn written(&self) -> Option<String> {
         let lines = self
             .0
             .iter()
@@ -83,7 +83,7 @@ impl Changes {
 
     /// Adds the changes of [`Self::written`] that are not here. What cannot be
     /// read is left out.
-    pub fn read(&mut self, written: &str) {
+    pub(super) fn read(&mut self, written: &str) {
         for (line, change) in written.lines().filter_map(read_line) {
             if !self.has(line) {
                 self.add(line, change);
@@ -122,14 +122,14 @@ impl Changes {
     }
 
     /// Hears which lines the canvas has drawn, when it was asked for all.
-    pub fn shown(&mut self, drawn: &BTreeSet<Ends>) {
+    pub(super) fn shown(&mut self, drawn: &BTreeSet<Ends>) {
         let lines = self.0.keys().copied();
         self.1 = lines.filter(|line| !drawn.contains(line)).collect();
     }
 
     /// Forgets the changes whose line is not among `drawn` any more. One that
     /// could not be drawn was not taken back.
-    pub fn keep(&mut self, drawn: &BTreeSet<Ends>) {
+    pub(super) fn keep(&mut self, drawn: &BTreeSet<Ends>) {
         let hidden = &self.1;
         self.0.retain(|line, (_, stage)| {
             drawn.contains(line) || hidden.contains(line) || matches!(stage, Stage::Conflict(_))
@@ -137,13 +137,13 @@ impl Changes {
         self.2.retain(|line, _| self.0.contains_key(line));
     }
 
-    pub fn remove(&mut self, line: Ends) {
+    pub(super) fn remove(&mut self, line: Ends) {
         self.0.remove(&line);
         self.2.remove(&line);
     }
 
     /// Every change by its line, to go through while they change.
-    pub fn all(&self) -> Vec<(Ends, Change)> {
+    pub(super) fn all(&self) -> Vec<(Ends, Change)> {
         let all = self.0.iter();
         all.map(|(line, (change, _))| (*line, change.clone()))
             .collect()
@@ -162,40 +162,40 @@ impl Changes {
     }
 
     /// The lines of this service that change.
-    pub fn lines(&self, service: Id) -> Vec<Ends> {
+    pub(super) fn lines(&self, service: Id) -> Vec<Ends> {
         let ours = self.0.keys().filter(|(of, _)| *of == service);
         ours.copied().collect()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    pub fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.0.len()
     }
 
     #[cfg(test)]
-    pub fn is_sending(&self) -> bool {
+    pub(super) fn is_sending(&self) -> bool {
         self.0.values().any(|(_, stage)| *stage == Stage::Sending)
     }
 
-    pub fn has(&self, line: Ends) -> bool {
+    pub(super) fn has(&self, line: Ends) -> bool {
         self.0.contains_key(&line)
     }
 
     /// Whether a service is about to get this volume.
-    pub fn attaches(&self, volume: Id) -> bool {
+    pub(super) fn attaches(&self, volume: Id) -> bool {
         let mut changes = self.0.iter();
         changes.any(|((_, of), (change, _))| *of == volume && matches!(change, Change::Attach(_)))
     }
 
     /// The services that change, each once.
-    pub fn services(&self) -> BTreeSet<Id> {
+    pub(super) fn services(&self) -> BTreeSet<Id> {
         self.0.keys().map(|(service, _)| *service).collect()
     }
 
-    pub fn ready_services(&self) -> BTreeSet<Id> {
+    pub(super) fn ready_services(&self) -> BTreeSet<Id> {
         self.0
             .keys()
             .filter(|line| self.ready(**line))
@@ -203,34 +203,34 @@ impl Changes {
             .collect()
     }
 
-    pub fn ready(&self, line: Ends) -> bool {
+    pub(super) fn ready(&self, line: Ends) -> bool {
         self.0
             .get(&line)
             .is_some_and(|(_, stage)| matches!(stage, Stage::Draft | Stage::Failed(_)))
     }
 
-    pub fn saving(&self, line: Ends) -> bool {
+    pub(super) fn saving(&self, line: Ends) -> bool {
         self.0
             .get(&line)
             .is_some_and(|(_, stage)| *stage == Stage::Sending)
     }
 
-    pub fn conflict(&self, line: Ends) -> Option<&str> {
+    pub(super) fn conflict(&self, line: Ends) -> Option<&str> {
         match self.0.get(&line).map(|(_, stage)| stage) {
             Some(Stage::Conflict(why)) => Some(why),
             _ => None,
         }
     }
 
-    pub fn mark_conflict(&mut self, line: Ends, why: String) {
+    pub(super) fn mark_conflict(&mut self, line: Ends, why: String) {
         self.set(&[line], &Stage::Conflict(why));
     }
 
-    pub fn baseline(&self, line: Ends) -> Option<&Folder> {
+    pub(super) fn baseline(&self, line: Ends) -> Option<&Folder> {
         self.2.get(&line)
     }
 
-    pub fn rebase(&mut self, line: Ends, folder: Option<Folder>) {
+    pub(super) fn rebase(&mut self, line: Ends, folder: Option<Folder>) {
         self.set(&[line], &Stage::Draft);
         if let Some(folder) = folder {
             self.2.insert(line, folder);
@@ -239,21 +239,21 @@ impl Changes {
         }
     }
 
-    pub fn sendable(&self, service: Id) -> impl Iterator<Item = (Id, &Change)> {
+    pub(super) fn sendable(&self, service: Id) -> impl Iterator<Item = (Id, &Change)> {
         self.0.iter().filter_map(move |(&line, (change, _))| {
             (line.0 == service && self.ready(line)).then_some((line.1, change))
         })
     }
 
     /// What changes for this service, by volume.
-    pub fn of(&self, service: Id) -> Vec<(Id, &Change)> {
+    pub(super) fn of(&self, service: Id) -> Vec<(Id, &Change)> {
         let ours = self.0.iter().filter(|((of, _), _)| *of == service);
         ours.map(|((_, volume), (change, _))| (*volume, change))
             .collect()
     }
 
     /// The edit of this service is on its way.
-    pub fn send(&mut self, service: Id, include: impl Fn(Id) -> bool) {
+    pub(super) fn send(&mut self, service: Id, include: impl Fn(Id) -> bool) {
         let lines: Vec<_> = self
             .sendable(service)
             .filter(|(volume, _)| include(*volume))
@@ -264,7 +264,7 @@ impl Changes {
 
     /// The edit of this service did not happen, so its changes wait again.
     /// Answers which those are.
-    pub fn fail(&mut self, service: Id, why: &str) -> Vec<Ends> {
+    pub(super) fn fail(&mut self, service: Id, why: &str) -> Vec<Ends> {
         let mut lines = self.sent(service);
         if lines.is_empty() {
             // It was refused before it was sent.
@@ -287,7 +287,7 @@ impl Changes {
 
     /// The edit of this service happened. Answers which lines changed.
     #[cfg(test)]
-    pub fn applied(&mut self, service: Id) -> Vec<Ends> {
+    pub(super) fn applied(&mut self, service: Id) -> Vec<Ends> {
         let done = self.sent(service);
         for line in &done {
             self.remove(*line);
@@ -304,14 +304,14 @@ impl Changes {
     }
 
     /// Why the last edit of this service failed.
-    pub fn failure(&self, service: Id) -> Option<&str> {
+    pub(super) fn failure(&self, service: Id) -> Option<&str> {
         self.0.iter().find_map(|((of, _), (_, stage))| match stage {
             Stage::Failed(why) if *of == service => Some(why.as_str()),
             _ => None,
         })
     }
 
-    pub fn failure_for(&self, line: Ends) -> Option<&str> {
+    pub(super) fn failure_for(&self, line: Ends) -> Option<&str> {
         match self.0.get(&line).map(|(_, stage)| stage) {
             Some(Stage::Failed(why)) => Some(why),
             _ => None,
@@ -355,7 +355,11 @@ fn held(service: &ServiceResource, container: &str, changes: &Changes) -> Option
 
 /// The folders of a container that a volume cannot take: those that hold a
 /// volume, and those that another draft is for.
-pub fn taken(service: &ServiceResource, container: &str, changes: &Changes) -> BTreeSet<String> {
+pub(super) fn taken(
+    service: &ServiceResource,
+    container: &str,
+    changes: &Changes,
+) -> BTreeSet<String> {
     let mut taken = held(service, container, changes).unwrap_or_default();
     for (_, change) in changes.of(service.id) {
         match change {
@@ -369,7 +373,7 @@ pub fn taken(service: &ServiceResource, container: &str, changes: &Changes) -> B
 }
 
 /// Whether the folder of a draft can still be had, as the service is now.
-pub fn fits(
+pub(super) fn fits(
     service: &ServiceResource,
     folder: &Folder,
     changes: &Changes,
@@ -382,7 +386,7 @@ pub fn fits(
 }
 
 /// A folder that is free, to start from.
-pub fn free(taken: &BTreeSet<String>) -> String {
+pub(super) fn free(taken: &BTreeSet<String>) -> String {
     let first = std::iter::once("/data".to_owned());
     let more = (2..).map(|number| format!("/data-{number}"));
     first
@@ -393,7 +397,7 @@ pub fn free(taken: &BTreeSet<String>) -> String {
 
 /// Why a volume cannot be in this folder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BadFolder {
+pub(crate) enum BadFolder {
     /// It is not one folder at the top, in small letters.
     Form,
     /// The system of the container is in it.
@@ -430,7 +434,7 @@ const SYSTEM: [&str; 19] = [
 ];
 
 /// The folder that someone typed, such as "/data" or "data".
-pub fn folder(typed: &str, taken: &BTreeSet<String>) -> Result<String, BadFolder> {
+pub(super) fn folder(typed: &str, taken: &BTreeSet<String>) -> Result<String, BadFolder> {
     let typed = typed.trim();
     let name = typed.strip_prefix('/').unwrap_or(typed);
     let name = name.strip_suffix('/').unwrap_or(name);

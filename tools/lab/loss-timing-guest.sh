@@ -20,7 +20,9 @@ account=canaveral-core
 proc=/proc
 variable=CANAVERAL_CORE_LOSS_TIMING_PROFILE
 
-die() { printf 'lab loss-timing: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab loss-timing: %s\n' "$1" >&2; exit 1
+}
 
 verify_owner() {
   local pin=$1 name=$2 address=$3
@@ -41,7 +43,7 @@ identity() {
   fi || die 'cannot read the daemon identity'
 }
 
-field() { sed -n "s/^$1=//p" <<< "$2"; }
+field() { sed -n "s/^$1=//p" <<<"$2"; }
 
 # Reports presence only: never the values of the daemon's environment.
 unit_state() {
@@ -57,7 +59,7 @@ unit_state() {
     if grep -qz "^$variable=" "$proc/$pid/environ"; then process=true; fi
   fi
   environment=$(systemctl show-environment) || die 'cannot read the service manager environment'
-  if grep -q "^$variable=" <<< "$environment"; then manager=true; fi
+  if grep -q "^$variable=" <<<"$environment"; then manager=true; fi
   if jq -e 'has("loss_timing_profile")' "$config" >/dev/null 2>&1; then configured=true; fi
   jq -cn --arg active "$active" --argjson fragment "$([[ $fragment == "/etc/systemd/system/$unit" ]] && echo true || echo false)" \
     --argjson drop_ins "$([[ -z $drop_ins ]] && echo false || echo true)" \

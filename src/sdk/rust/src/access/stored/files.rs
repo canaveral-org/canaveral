@@ -6,7 +6,7 @@
 //! nobody else can change it, unless its sticky bit stops others from
 //! replacing a file they do not own, as on `/tmp`.
 
-use super::{acl, StoreError};
+use super::{StoreError, acl};
 use std::{
     fmt,
     fs::{DirBuilder, File, Metadata, OpenOptions, TryLockError},
@@ -96,7 +96,7 @@ pub(super) fn read_private(path: &Path, checked: Checked) -> io::Result<Zeroizin
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     private_file(&file, &file.metadata()?)?;
-    if let Checked::Directory = checked {
+    if matches!(checked, Checked::Directory) {
         private_directory(&std::fs::metadata(parent(path))?)?;
     }
     read_small(file)
@@ -138,13 +138,19 @@ pub(super) fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
 
 /// A lock on a directory. Changes hold it exclusively and reads share it. It
 /// is released when dropped, also when the program ends.
-pub(super) struct Lock(#[allow(dead_code)] File);
+pub(super) struct Lock(
+    #[allow(
+        dead_code,
+        reason = "held, never read: dropping the file ends the lock"
+    )]
+    File,
+);
 
 impl Lock {
     /// Lock `directory`. A change creates the directory; a read of one that
     /// is not there has nothing to lock. `otherwise` reports a failure that
     /// is neither of the directory's owner nor of a busy lock.
-    pub fn directory(
+    pub(super) fn directory(
         directory: &Path,
         exclusive: bool,
         otherwise: StoreError,

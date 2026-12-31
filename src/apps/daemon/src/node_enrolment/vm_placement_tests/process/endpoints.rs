@@ -117,7 +117,7 @@ impl Drop for BoundPath {
 
 #[tokio::test]
 async fn move_endpoints_require_private_distinct_sockets() {
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

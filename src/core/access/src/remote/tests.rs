@@ -1,6 +1,6 @@
 use super::testing::*;
 use super::*;
-use crate::{wire, AgentConnection, RefusingConnector, TargetConnector};
+use crate::{AgentConnection, RefusingConnector, TargetConnector, wire};
 use canaveral_domain_identity::CredentialKind;
 use std::sync::atomic::Ordering::SeqCst;
 
@@ -919,11 +919,12 @@ async fn stalled_host_data_listener_keeps_control_slots_available() {
     .unwrap();
 
     let endpoint = lab.client.data_endpoint.as_ref().unwrap()(HOST).unwrap();
-    assert!(lab
-        .client
-        .connect_to(HOST, endpoint, data::REUSE_ALPN)
-        .await
-        .is_err());
+    assert!(
+        lab.client
+            .connect_to(HOST, endpoint, data::REUSE_ALPN)
+            .await
+            .is_err()
+    );
     let abort = upload_call(
         channel,
         Some(2),
@@ -952,13 +953,15 @@ async fn transient_bulk_failure_preserves_guest_until_authority_is_revoked() {
 
     lab.store.bulk_unavailable.store(true, SeqCst);
     lab.changes.send_replace(());
-    assert!(timeout(
-        CAPABILITY_CONNECT_TIMEOUT,
-        lane.transport().unwrap().read_u8()
-    )
-    .await
-    .unwrap()
-    .is_err());
+    assert!(
+        timeout(
+            CAPABILITY_CONNECT_TIMEOUT,
+            lane.transport().unwrap().read_u8()
+        )
+        .await
+        .unwrap()
+        .is_err()
+    );
     drop(lane);
     // The data lane has closed. Leave the failure active through an
     // independent retained-transfer check before trying the same session.
@@ -1049,11 +1052,13 @@ async fn cached_lane_refuses_host_removed_from_client_trust() {
         nodes[1].cluster.identity.enrolment_public_key =
             nodes[2].cluster.identity.enrolment_public_key.clone();
     }
-    assert!(tls::Cluster::load(&*lab.client.state)
-        .await
-        .unwrap()
-        .host(HOST)
-        .is_ok());
+    assert!(
+        tls::Cluster::load(&*lab.client.state)
+            .await
+            .unwrap()
+            .host(HOST)
+            .is_ok()
+    );
     let status = upload_call(
         channel,
         None,
@@ -1507,9 +1512,11 @@ async fn real_agent_relay(upload: bool) {
         .await
         .unwrap()
         .unwrap();
-    assert!(timeout(CAPABILITY_CONNECT_TIMEOUT, child.wait())
-        .await
-        .unwrap()
-        .unwrap()
-        .success());
+    assert!(
+        timeout(CAPABILITY_CONNECT_TIMEOUT, child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
 }

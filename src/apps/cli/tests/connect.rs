@@ -2,17 +2,17 @@
 //! connection through it, and an API that accepts or refuses.
 
 use axum::{
+    Router,
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
         State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
-    Router,
 };
-use canaveral_sdk::{generate_credential, stored::SessionStore, ApiOrigin, CredentialKind};
-use serde_json::{json, Value};
+use canaveral_sdk::{ApiOrigin, CredentialKind, generate_credential, stored::SessionStore};
+use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     process::Stdio,
@@ -421,9 +421,10 @@ async fn connect_works_with_a_key_that_may_only_connect() {
         json!({"event": "connected"})
     );
     let seen = fixture.api.seen.lock().unwrap();
-    assert!(seen
-        .iter()
-        .all(|(used, port)| *used == authorization && port == "http"));
+    assert!(
+        seen.iter()
+            .all(|(used, port)| *used == authorization && port == "http")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

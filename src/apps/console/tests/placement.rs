@@ -3,7 +3,7 @@
 mod common;
 
 use canaveral_console::{
-    api::{live, Session},
+    api::{Session, live},
     model::{
         errors,
         route::Route,
@@ -12,13 +12,13 @@ use canaveral_console::{
     screens::placement::PlacementScreen,
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse};
 use common::{
-    choose, click, click_far, contract, known, open, operations, press, retype, settle, spoken,
-    visit, Fixture, NODE_ONE, NODE_TWO,
+    Fixture, NODE_ONE, NODE_TWO, choose, click, click_far, contract, known, open, operations,
+    press, retype, settle, spoken, visit,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 async fn on_placement(
     cx: &mut TestAppContext,
@@ -113,7 +113,7 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
         .into_iter()
         .find(|request| request.operation == "explainPlacement")
         .unwrap();
-    let mut query = asked.query.clone();
+    let mut query = asked.query;
     query.sort();
     let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
     let mut expected = vec![
@@ -149,7 +149,6 @@ fn last_query(fixture: &Fixture) -> Vec<(String, String)> {
         .rfind(|request| request.operation == "explainPlacement")
         .expect("a question")
         .query
-        .clone()
 }
 
 fn value_of<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -255,7 +254,7 @@ async fn another_installation_starts_without_the_choices_of_the_last(cx: &mut Te
     fixture.answer_nodes();
     fixture.answer_organisations();
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx));
     });
     settle(cx);
     let screen = screen(cx, &shell);
@@ -317,10 +316,12 @@ async fn no_node_selected_says_why(cx: &mut TestAppContext) {
         .find(|request| request.operation == "explainPlacement")
         .unwrap();
     // Without them, the optional parameters keep the API's defaults.
-    assert!(asked
-        .query
-        .iter()
-        .all(|(name, _)| !["organisationId", "requiredNode"].contains(&name.as_str())));
+    assert!(
+        asked
+            .query
+            .iter()
+            .all(|(name, _)| !["organisationId", "requiredNode"].contains(&name.as_str()))
+    );
 }
 
 #[gpui_kit::test]

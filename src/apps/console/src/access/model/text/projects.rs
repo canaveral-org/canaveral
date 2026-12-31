@@ -191,8 +191,7 @@ pub const KEYS_LIST: &str = "Project keys";
 pub const KEYS_LOADING: &str = "Loading keys…";
 pub const KEYS_EMPTY: &str = "This project has no key.";
 pub const NEW_KEY: &str = "New key";
-pub const NEW_KEY_INTRO: &str =
-    "A program uses a project key to reach this project. The key is shown once, after the installation has registered it.";
+pub const NEW_KEY_INTRO: &str = "A program uses a project key to reach this project. The key is shown once, after the installation has registered it.";
 pub const KEY_NAME: &str = "Key name";
 pub const KEY_ACTIONS: &str = "What the key may do";
 pub const KEY_CREATE: &str = "Create key";

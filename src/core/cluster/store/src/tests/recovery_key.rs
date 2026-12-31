@@ -1,7 +1,7 @@
 //! The installation recovery key lifecycle through a real store (D124).
 
 use super::*;
-use canaveral_domain::{recovery_key_fingerprint, rotation_message, RecoveryKeyStatus};
+use canaveral_domain::{RecoveryKeyStatus, recovery_key_fingerprint, rotation_message};
 use ed25519_dalek::{Signer, SigningKey};
 
 /// A deterministic test key pair. Real keys come from the operator's CLI.

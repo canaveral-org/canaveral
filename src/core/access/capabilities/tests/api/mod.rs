@@ -7,7 +7,7 @@
 //! operation, field and bound that only one side states.
 
 use canaveral_capability::*;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A bound that only one side states. The API states all but the last, and
@@ -559,7 +559,7 @@ fn battery() -> Vec<Value> {
     ]);
     // The longest data and up to four bytes more, with each padding.
     for bytes in CHUNK_BYTES - 2..=CHUNK_BYTES + 4 {
-        use base64::{engine::general_purpose::STANDARD, Engine};
+        use base64::{Engine, engine::general_purpose::STANDARD};
         values.push(json!(STANDARD.encode(vec![0; bytes])));
     }
     values

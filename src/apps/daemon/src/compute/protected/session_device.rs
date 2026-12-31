@@ -5,15 +5,15 @@ use crate::compute::{
 };
 use canaveral_domain::VmSpec;
 use canaveral_supervisor::{
-    renewal::ConfigurationInput, AppliedPlacement, Config as Supervision, DriverBinding, FileStore,
-    FirstPlacement, Store,
-};
-#[cfg(target_os = "linux")]
-use canaveral_vm::{
-    qemu::{Config, QemuDriver},
-    Limits,
+    AppliedPlacement, Config as Supervision, DriverBinding, FileStore, FirstPlacement, Store,
+    renewal::ConfigurationInput,
 };
 use canaveral_vm::{Boot, BootDisk, InstanceHandle, Network, RunRef, StopOutcome, SupervisorToken};
+#[cfg(target_os = "linux")]
+use canaveral_vm::{
+    Limits,
+    qemu::{Config, QemuDriver},
+};
 use serde::Deserialize;
 use std::{
     fs,
@@ -168,7 +168,7 @@ impl Device<NativeDriver> {
         trust: ConfigurationInput<'_>,
     ) -> io::Result<Self> {
         let driver = open_driver(applied.target.installation, root, &spec.0)?;
-        Device::prepare_with(root, applied, spec, trust, driver)
+        Self::prepare_with(root, applied, spec, trust, driver)
     }
 
     /// The installed daemon can re-exec itself to supervise QEMU. The Linux
@@ -187,7 +187,7 @@ impl Device<NativeDriver> {
             &spec.0,
             "/usr/lib/canaveral-core/canaveral-supervisor".into(),
         )?;
-        Device::prepare_with(root, applied, spec, trust, driver)
+        Self::prepare_with(root, applied, spec, trust, driver)
     }
 }
 

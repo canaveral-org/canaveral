@@ -10,7 +10,7 @@
 //! exclusive lock while it fills it.
 
 use crate::disk::{exclusive, full_sync, marker, try_exclusive, usage};
-use crate::local::snapshot::{restored, Restore};
+use crate::local::snapshot::{Restore, restored};
 use crate::local::{Identity, MarkerState};
 use crate::{Error, Floors, LocalVolumes, Refusal};
 use rustix::fs::{self, FlockOperation, SeekFrom};
@@ -20,8 +20,8 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::FileExt;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     OnceLock,
+    atomic::{AtomicBool, Ordering},
 };
 use uuid::Uuid;
 

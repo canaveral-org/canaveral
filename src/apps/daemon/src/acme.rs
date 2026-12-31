@@ -1,7 +1,7 @@
 //! ACME I/O for the certificate order driver. The caller owns committed
 //! intent, wrapping keys, challenge acknowledgements and retry scheduling.
 
-use canaveral_domain::{canonical_hostname, HostnameOrderFailure as Failure};
+use canaveral_domain::{HostnameOrderFailure as Failure, canonical_hostname};
 use instant_acme::{
     Account, AuthorizationStatus, Challenge, ChallengeType, Identifier, Key, LetsEncrypt, NewOrder,
     Order, OrderStatus, Problem,
@@ -650,11 +650,7 @@ fn check_chain(mut chain: &str, hostname: &str) -> Result<(), AuthorityError> {
         }
         chain = std::str::from_utf8(rest).map_err(|_| invalid)?;
     }
-    if leaf {
-        Err(invalid)
-    } else {
-        Ok(())
-    }
+    if leaf { Err(invalid) } else { Ok(()) }
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 // Built as an example of canaveral-vm at the given ref.
 use canaveral_vm::{
-    apple::{AppleDriver, NativeBackend},
     Architecture, Boot, BootDisk, Driver, InstanceHandle, Network, SupervisorToken, VmSpec,
     VmState,
+    apple::{AppleDriver, NativeBackend},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -278,7 +278,9 @@ impl Trial {
                 )?;
                 Ok(Some((now_ms()?, stopped.helper_pid)))
             })?;
-            println!("Generation-matched framework stop from helper {helper_pid} observed at {stop_at} ms.");
+            println!(
+                "Generation-matched framework stop from helper {helper_pid} observed at {stop_at} ms."
+            );
             drop(socket);
             let state = successor.observe(&ready.instance)?.state;
             if state != VmState::Stopped {
@@ -379,7 +381,7 @@ fn probe_vsock(path: &PathBuf, mode: Mode) -> io::Result<UnixStream> {
             _ => {
                 return Err(io::Error::other(
                     "relay did not retain the guest write half",
-                ))
+                ));
             }
         }
     }

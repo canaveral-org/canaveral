@@ -1,7 +1,7 @@
 use canaveral_setup::{
     disks::{Disk, System},
     find, install,
-    keys::{hex, random, Medium},
+    keys::{Medium, hex, random},
     link::PORT,
     machine::Machine,
     plan::Plan,
@@ -20,7 +20,10 @@ struct ThisMachine {
 
 impl Host for ThisMachine {
     fn look(&self) -> io::Result<(Machine, Vec<Disk>)> {
-        Ok((Machine::read(&self.system, &self.packs), self.system.disks()?))
+        Ok((
+            Machine::read(&self.system, &self.packs),
+            self.system.disks()?,
+        ))
     }
 
     fn install(
@@ -41,19 +44,22 @@ impl Host for ThisMachine {
 }
 
 fn serve() -> Result<(), String> {
-    let settings =
-        fs::read(Medium::PARTITION).map_err(|error| format!("the settings of this medium cannot be read: {error}"))?;
+    let settings = fs::read(Medium::PARTITION)
+        .map_err(|error| format!("the settings of this medium cannot be read: {error}"))?;
     let medium = Medium::parse(&settings)?;
     let release = fs::read_to_string("/usr/lib/os-release")
         .ok()
         .and_then(|text| {
-            let line = text.lines().find_map(|line| line.strip_prefix("IMAGE_VERSION="))?;
+            let line = text
+                .lines()
+                .find_map(|line| line.strip_prefix("IMAGE_VERSION="))?;
             Some(line.trim_matches('"').to_owned())
         })
         .ok_or("the medium does not name its release")?;
     let packs = fs::read_to_string("/usr/lib/canaveral-os/driver-packs.modules")
         .map_err(|error| format!("the medium does not list its drivers: {error}"))?;
-    let listener = TcpListener::bind(("::", PORT)).map_err(|error| format!("cannot listen: {error}"))?;
+    let listener =
+        TcpListener::bind(("::", PORT)).map_err(|error| format!("cannot listen: {error}"))?;
     // Without this the operator can still type the address.
     match UdpSocket::bind(("::", PORT)) {
         Ok(socket) => {
@@ -62,9 +68,20 @@ fn serve() -> Result<(), String> {
         }
         Err(error) => eprintln!("canaveral-setup: this machine cannot be found by itself: {error}"),
     }
-    eprintln!("canaveral-setup: waiting for the operator of medium {}", medium.id);
-    Setup::new(ThisMachine { system: System::default(), packs }, medium, hex(&random::<16>()), release)
-        .listen(&listener)
+    eprintln!(
+        "canaveral-setup: waiting for the operator of medium {}",
+        medium.id
+    );
+    Setup::new(
+        ThisMachine {
+            system: System::default(),
+            packs,
+        },
+        medium,
+        hex(&random::<16>()),
+        release,
+    )
+    .listen(&listener)
 }
 
 fn main() {

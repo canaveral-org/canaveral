@@ -34,7 +34,14 @@ canaveral-capability = { path = "../../../../access/capabilities" }
 canaveral-agent-protocol = { path = "protocol" }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread", "time", "sync", "net"] }
+tokio = { version = "1", features = [
+  "io-util",
+  "macros",
+  "rt-multi-thread",
+  "time",
+  "sync",
+  "net",
+] }
 uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -49,3 +56,6 @@ rustix = { version = "1", features = ["mount", "thread"] }
 canaveral-agent = { path = ".", features = ["unverified-workspace"] }
 tokio = { version = "1", features = ["process", "test-util"] }
 tempfile = "3"
+
+[lints]
+workspace = true

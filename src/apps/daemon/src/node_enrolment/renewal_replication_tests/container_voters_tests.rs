@@ -5,8 +5,8 @@ use super::{
     super::renewal_tests::{
         fixture_node,
         project_endpoint_tests::{
-            attest_host, container_host, container_inventory, fixture_service, offer_service,
-            MESH_KEY,
+            MESH_KEY, attest_host, container_host, container_inventory, fixture_service,
+            offer_service,
         },
     },
     *,
@@ -15,26 +15,24 @@ use crate::{
     node_enrolment::{
         first_placement,
         member::{
-            self,
+            self, HeartbeatWorker,
             host_trust::{Identity, Pin},
-            HeartbeatWorker,
         },
     },
     remote_placement::submit_at,
 };
 use canaveral_supervisor::{
-    self as ss,
+    self as ss, BootClock, ClockOrigin, Request as LeaseRequest,
     renewal::{Execution, LeaseDuration, LogId, RenewalGrant, Roster, VerifiedEnvelope},
-    BootClock, ClockOrigin, Request as LeaseRequest,
 };
 use canaveral_vm::{
-    testing::MemoryDriver, Architecture, Boot, BootDisk, Driver, Network, SupervisorToken, VmSpec,
-    VmState,
+    Architecture, Boot, BootDisk, Driver, Network, SupervisorToken, VmSpec, VmState,
+    testing::MemoryDriver,
 };
 use canaverald::{
-    control_membership::{self, ServicesAtRisk},
-    control_renewal::{roster_from_verified_checkpoint, AuthorityEpoch, HostRenewalTrust},
     ControlMembershipRequest, MembershipRefusal,
+    control_membership::{self, ServicesAtRisk},
+    control_renewal::{AuthorityEpoch, HostRenewalTrust, roster_from_verified_checkpoint},
 };
 
 const EPOCH: AuthorityEpoch = AuthorityEpoch::BOOTSTRAP;
@@ -95,7 +93,7 @@ impl Container<'_> {
     }
 
     async fn heartbeat(&mut self) -> Heartbeat {
-        self.advance_to(sample_clock(&self.clock).await.1 .0);
+        self.advance_to(sample_clock(&self.clock).await.1.0);
         self.binding.renewal_client().record_request(None).unwrap()
     }
 
@@ -220,8 +218,8 @@ impl Container<'_> {
     /// Keep moving the real lease past the deadline set before an outage.
     async fn renew_past_original_deadline(&mut self, step: &str) {
         let original = self.due();
-        let until = sample_clock(&self.clock).await.1 .0 + LEASE_DURATION_NS + 1_000_000_000;
-        while sample_clock(&self.clock).await.1 .0 < until {
+        let until = sample_clock(&self.clock).await.1.0 + LEASE_DURATION_NS + 1_000_000_000;
+        while sample_clock(&self.clock).await.1.0 < until {
             self.renew(step).await;
             tokio::time::sleep(Duration::from_secs(8)).await;
         }
@@ -1224,7 +1222,7 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
 #[tokio::test]
 async fn public_dns_settings_reach_the_executor_and_survive_a_control_outage() {
     use crate::node_enrolment::executor::public_dns::ResolverSettings;
-    use canaveral_domain::settings::{edit, SettingsPlace, PUBLIC_DNS_RESOLVERS};
+    use canaveral_domain::settings::{PUBLIC_DNS_RESOLVERS, SettingsPlace, edit};
     use std::net::Ipv4Addr;
 
     let _cluster = CLUSTER.lock().await;
@@ -1364,10 +1362,12 @@ async fn public_dns_settings_reach_the_executor_and_survive_a_control_outage() {
         incarnation: subject.incarnation + 1,
         ..subject
     };
-    assert!(ResolverSettings::open(&queue, another)
-        .unwrap()
-        .resolvers()
-        .is_empty());
+    assert!(
+        ResolverSettings::open(&queue, another)
+            .unwrap()
+            .resolvers()
+            .is_empty()
+    );
     Arc::try_unwrap(store)
         .ok()
         .unwrap()

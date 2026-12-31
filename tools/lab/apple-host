@@ -49,15 +49,15 @@ inventory() {
         select(all(.cpus, .memory; type == "number" and . > 0 and . == floor)) |
         select(.vmType | type == "string" and length > 0) |
         {dir: $dir, cpus, memory, vmType}
-      ' <<< "$entry" || return 2
+      ' <<<"$entry" || return 2
     else
       row=$(jq -esr --arg guest "$guest" 'select(length == 1) | .[0] |
         select(.name == $guest and (.cpus | type) == "number" and (.memory | type) == "number") |
-        [.name, .cpus, .memory, .vmType] | @tsv' <<< "$entry") || return 2
+        [.name, .cpus, .memory, .vmType] | @tsv' <<<"$entry") || return 2
       printf 'Active Lima guest (name, CPUs, memory bytes, driver): %s\n' "$row"
     fi
     lima_dirs+=("$directory")
-  done <<< "$snapshot"
+  done <<<"$snapshot"
   while read -r pid command; do
     if [[ $command =~ ^([^[:space:]]*/)?CanaveralVMHelper([[:space:]]|$) ]]; then
       printf 'Another Canaveral VM helper is active (PID %s).\n' "$pid" >&2
@@ -67,13 +67,15 @@ inventory() {
     matched=false
     files=$(/usr/sbin/lsof -nP -a -p "$pid" -Fn 2>/dev/null) || files=''
     for row in ${lima_dirs[@]+"${lima_dirs[@]}"}; do
-      if [[ $files == *"n$row/"* ]]; then matched=true; break; fi
+      if [[ $files == *"n$row/"* ]]; then
+        matched=true; break
+      fi
     done
     if ! $matched; then
       printf 'VM process PID %s could not be identified as a Lima Linux guest.\n' "$pid" >&2
       return 1
     fi
-  done <<< "$snapshot"
+  done <<<"$snapshot"
   if [[ $1 == text && ${#lima_dirs[@]} == 0 ]]; then printf '%s\n' 'No other VM detected.'; fi
 }
 
@@ -99,7 +101,7 @@ installer_cpu_budget() {
       printf "CPU budget: %s logical CPUs, %.0f active Lima vCPUs, %s guest vCPUs, 4 reserved for the host (%.0f required).\n",
         logical, active, cpus, active + cpus + 4
       exit !(active + cpus + 4 <= logical)
-    }' <<< "$guests"
+    }' <<<"$guests"
 }
 
 disk_space() {
@@ -124,7 +126,7 @@ installer_disk_budget() {
   restore_id=${BASH_REMATCH[1]}
   permissions=${BASH_REMATCH[2]}
   restore_bytes=${BASH_REMATCH[3]}
-  if (( (8#$permissions & 0222) != 0 )); then
+  if (((8#$permissions & 0222) != 0)); then
     printf '%s\n' 'The source image must be read-only.' >&2
     status=1
   fi
@@ -136,8 +138,8 @@ installer_disk_budget() {
     printf '%s\n' 'Disk budget unavailable: cannot read free disk space.' >&2
     return 1
   fi
-  read -r internal_disk internal_free <<< "$internal_space"
-  read -r external_disk external_free <<< "$external_space"
+  read -r internal_disk internal_free <<<"$internal_space"
+  read -r external_disk external_free <<<"$external_space"
   if [[ ! $internal_disk =~ $disk_device || ! $external_disk =~ $disk_device || $internal_disk == "$external_disk" ]] ||
     ! internal_flag=$(diskutil info -plist "$internal_disk" | plutil -extract Internal raw -expect bool -) ||
     ! external_flag=$(diskutil info -plist "$external_disk" | plutil -extract Internal raw -expect bool -) ||
@@ -301,7 +303,7 @@ slot_preflight() {
       status=1
     fi
   fi
-  if (( status == 0 )); then
+  if ((status == 0)); then
     printf '%s\n' 'Result: file shape is eligible for helper verification only.'
   else
     printf '%s\n' 'Result: file shape is not eligible for helper verification.'
@@ -329,7 +331,7 @@ case ${1:-} in
       plan=macos-copy-plan
       shift
     fi
-    if [[ -z ${1:-} || $1 == --* || $# -gt 2 || ( $# == 2 && $2 != --compact ) ]]; then
+    if [[ -z ${1:-} || $1 == --* || $# -gt 2 || ($# == 2 && $2 != --compact) ]]; then
       printf '%s\n' 'Usage: tools/lab/apple-host installer-plan (IPSW | --from-disk RAW_DISK) [--compact]' >&2
       exit 2
     fi

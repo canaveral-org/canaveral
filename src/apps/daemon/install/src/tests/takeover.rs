@@ -172,7 +172,7 @@ fn a_takeover_is_refused_before_anything_changes() {
         ),
     ] {
         assert!(install(deployment, takeover).is_err());
-        assert!(host.snapshot() == before);
+        assert_eq!(host.snapshot(), before);
     }
 
     // Data goes back only where nothing took its place, and only if it came
@@ -223,7 +223,7 @@ fn a_node_keeps_what_the_earlier_setup_could_not_continue() {
             installer.uninstall(removal),
             Err(Error::Invalid(_))
         ));
-        assert!(host.snapshot() == before);
+        assert_eq!(host.snapshot(), before);
     };
 
     // The setup it came from had no volumes, so nothing would take this one.
@@ -263,10 +263,11 @@ fn a_node_keeps_what_the_earlier_setup_could_not_continue() {
     refused(Removal::KeepState);
     host.remove_file(&volume).unwrap();
     installer.uninstall(Removal::KeepState).unwrap();
-    assert!(host
-        .entry("/srv/node/state/identity.json")
-        .unwrap()
-        .is_some());
+    assert!(
+        host.entry("/srv/node/state/identity.json")
+            .unwrap()
+            .is_some()
+    );
     assert!(host.entry(layout::CONTAINERS).unwrap().is_none());
 }
 

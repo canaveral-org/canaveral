@@ -1,11 +1,11 @@
 use super::{
-    bounded_command, refused, timeout, unavailable, GateEntry, LogPosition, PeerIdentity,
-    Replication, Revision,
+    GateEntry, LogPosition, PeerIdentity, Replication, Revision, bounded_command, refused, timeout,
+    unavailable,
 };
 use crate::{
-    database::{raft_state, save_raft_state},
-    raft::{LogId, Membership, Prepared, MEMBERSHIP},
     SqliteStore,
+    database::{raft_state, save_raft_state},
+    raft::{LogId, MEMBERSHIP, Membership, Prepared},
 };
 use canaveral_domain::{Actor, Applied, Command, ErrorCode, Outcome, StorageResult, StoreError};
 use futures_util::StreamExt;
@@ -113,9 +113,9 @@ pub(crate) fn pending(connection: &Connection) -> StorageResult<Option<PendingLe
 
 pub(crate) fn save_pending(
     connection: &Connection,
-    pending: &Option<PendingLeaderCommand>,
+    pending: Option<&PendingLeaderCommand>,
 ) -> StorageResult<()> {
-    save_raft_state(connection, PENDING, pending)
+    save_raft_state(connection, PENDING, &pending)
 }
 
 pub(crate) fn pending_survives(pending: &PendingLeaderCommand, id: LogId) -> bool {
@@ -181,7 +181,7 @@ impl SqliteStore {
     ) -> StorageResult<LeaderCommandReceipt> {
         self.propose_leader_command_with_guard(authority, command, ())
             .await
-            .map(|(_, receipt)| receipt)
+            .map(|((), receipt)| receipt)
             .map_err(|_| StoreError::Unavailable)
     }
 

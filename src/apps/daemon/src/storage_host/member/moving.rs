@@ -7,19 +7,19 @@
 //!
 //! Nothing here decides which copy is the volume. A half only reads a copy,
 //! or fills one that never had a writer while it holds that copy's lock.
-use super::super::local::{content, LocalVolumeDriver, MoveFault};
+use super::super::local::{LocalVolumeDriver, MoveFault, content};
 use super::{Reply, Request};
 use canaveral_domain::{
     ErrorCode, Fingerprint, NodeActor, VolumeMoveFailure, VolumeMoveJob, VolumeMovePass,
     VolumeMoveProof, VolumeMoveReport, VolumeMoveSide,
 };
 use canaveral_volume::{Copied, CopySource, CopyTarget, Error, Pass, Refusal};
-use ring::digest::{digest, SHA256};
+use ring::digest::{SHA256, digest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};

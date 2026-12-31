@@ -3,8 +3,8 @@ use std::net::{IpAddr, SocketAddr};
 
 mod budget;
 mod projection;
-pub(in crate::apply::network) use budget::cleanup as cleanup_budget;
 pub use budget::IngressBudget;
+pub(in crate::apply::network) use budget::cleanup as cleanup_budget;
 pub(in crate::apply::network) use projection::{backends, reported_state};
 
 pub(in crate::apply::network) fn route_project(route: Object) -> Decision<ProjectScope> {
@@ -249,7 +249,7 @@ pub(in crate::apply::network) fn validate_address(
                 return Err(ErrorCode::IngressMeshAddress.into());
             }
         }
-        _ => {}
+        IpAddr::V4(_) => {}
     }
     Ok(())
 }
@@ -385,17 +385,15 @@ fn status(
             IngressReason::BindAddressRevoked
         } else if !backend_exists(grants, value.project, &spec.backend)? {
             IngressReason::BackendUnresolved
+        } else if let Some(observed) = projection::observed_reason(reader, &claim)? {
+            observed
+        } else if match budget_transition {
+            Some(pending) => pending,
+            None => budget::transitioning(reader, value.project)?,
+        } {
+            IngressReason::ConnectionSharePending
         } else {
-            if let Some(observed) = projection::observed_reason(reader, &claim)? {
-                observed
-            } else if match budget_transition {
-                Some(pending) => pending,
-                None => budget::transitioning(reader, value.project)?,
-            } {
-                IngressReason::ConnectionSharePending
-            } else {
-                IngressReason::ListenerPending
-            }
+            IngressReason::ListenerPending
         }
     };
     Ok(status_with(&claim, reason))
@@ -1349,9 +1347,10 @@ mod tests {
         ));
         let plan = confirm(&tx, Identity::Internal, route, node, 7, clock + 10, true)
             .unwrap_or_else(|_| panic!("fenced claim should now be releasable"));
-        assert!(plan
-            .writes
-            .contains(&(RecordKey::IngressPort(9000), Record::Pruned)));
+        assert!(
+            plan.writes
+                .contains(&(RecordKey::IngressPort(9000), Record::Pruned))
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! role lives in `cluster_records::control`.
 
 use crate::{Node, NodeActor, NodeState, PublicControlCa};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 /// The version of the control-role effect every replica must provision. It
 /// is recorded with each applied membership change, so it changes only with
@@ -80,7 +80,7 @@ mod tests {
         node.cluster.incarnation = incarnation;
         node.cluster.state = NodeState::Active;
         node.cluster.roles.control = true;
-        node.cluster.identity.enrolment_public_key = Some(STANDARD.encode([7u8; 4]));
+        node.cluster.identity.enrolment_public_key = Some(STANDARD.encode([7_u8; 4]));
         node
     }
 
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn cluster_control_learner_needs_an_active_control_row_and_its_pin() {
         let id = Uuid::from_u128(8);
-        let pin = [7u8; 4];
+        let pin = [7_u8; 4];
         let mut row = node(id, 1);
         let eligible = |row: &Node, peer, ca: &PublicControlCa, pin: Option<&[u8]>| {
             eligible_control_learner(Some(row), peer, ca, pin)
@@ -149,7 +149,7 @@ mod tests {
         let mut after = before.clone();
         after.cluster.roles.control = false;
         assert!(control_authority_lost(&before, &after));
-        let mut inactive = before.clone();
+        let mut inactive = before;
         inactive.cluster.state = NodeState::Removed;
         inactive.cluster.roles.control = false;
         assert!(!control_authority_lost(&inactive, &inactive));

@@ -22,7 +22,9 @@ pub fn listen(socket: &UdpSocket, medium: &str) -> io::Result<()> {
     let mut said = [0; 128];
     loop {
         // An error here is about one sender, such as a closed port.
-        let Ok((length, from)) = socket.recv_from(&mut said) else { continue };
+        let Ok((length, from)) = socket.recv_from(&mut said) else {
+            continue;
+        };
         if said[..length] == *question.as_bytes() {
             let _ = socket.send_to(answer.as_bytes(), from);
         }
@@ -40,15 +42,27 @@ mod tests {
         let address = machine.local_addr().unwrap();
         std::thread::spawn(move || listen(&machine, "aa11"));
         let operator = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        operator.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        operator
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
         let mut said = [0; 128];
-        for wrong in [question("bb22"), question("aa1"), "canaveral-setup/1 find\n".into(), String::new()] {
+        for wrong in [
+            question("bb22"),
+            question("aa1"),
+            "canaveral-setup/1 find\n".into(),
+            String::new(),
+        ] {
             operator.send_to(wrong.as_bytes(), address).unwrap();
             assert!(operator.recv_from(&mut said).is_err(), "{wrong:?}");
         }
-        operator.send_to(question("aa11").as_bytes(), address).unwrap();
+        operator
+            .send_to(question("aa11").as_bytes(), address)
+            .unwrap();
         let (length, from) = operator.recv_from(&mut said).unwrap();
-        assert_eq!((&said[..length], from), (answer("aa11").as_bytes(), address));
+        assert_eq!(
+            (&said[..length], from),
+            (answer("aa11").as_bytes(), address)
+        );
         assert!(answer("aa11").len() <= question("aa11").len());
     }
 }

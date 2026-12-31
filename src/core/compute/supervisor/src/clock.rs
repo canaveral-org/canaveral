@@ -64,7 +64,7 @@ mod native {
             tv_nsec: 0,
         };
         // SAFETY: the OS writes a timespec into valid storage.
-        if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut time) } != 0 {
+        if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut time) } != 0 {
             return None;
         }
         u64::try_from(time.tv_sec)
@@ -79,14 +79,14 @@ mod native {
     use uuid::Uuid;
 
     pub(super) fn boot() -> Option<Uuid> {
-        let mut buffer = [0u8; 64];
+        let mut buffer = [0_u8; 64];
         let mut size = buffer.len();
         // SAFETY: the OS receives a buffer of exactly the supplied size.
         if unsafe {
             libc::sysctlbyname(
                 c"kern.bootsessionuuid".as_ptr(),
                 buffer.as_mut_ptr().cast(),
-                &mut size,
+                &raw mut size,
                 std::ptr::null_mut(),
                 0,
             )
@@ -111,9 +111,9 @@ mod native {
             fn mach_continuous_time() -> u64;
             fn mach_timebase_info(info: *mut Timebase) -> i32;
         }
-        // SAFETY: the OS writes a timebase into valid storage.
         let mut scale = Timebase { numer: 0, denom: 0 };
-        if unsafe { mach_timebase_info(&mut scale) } != 0 {
+        // SAFETY: the OS writes a timebase into `scale`, which is live and has its layout.
+        if unsafe { mach_timebase_info(&raw mut scale) } != 0 {
             return None;
         }
         // SAFETY: this clock reading takes no arguments.

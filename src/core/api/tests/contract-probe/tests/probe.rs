@@ -1,7 +1,7 @@
 //! The probe served through the generated registration. Every expectation
 //! here is written by hand: none reads the generated table or bundle.
 
-use axum::body::{to_bytes, Body};
+use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
 

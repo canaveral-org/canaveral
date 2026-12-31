@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
-use canaveral_api::{operation, OperationId, OPERATIONS};
+use canaveral_api::{OPERATIONS, OperationId, operation};
 use serde_json::Value;
 
 const METHODS: [&str; 8] = [

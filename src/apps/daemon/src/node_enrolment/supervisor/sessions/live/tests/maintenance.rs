@@ -3,9 +3,9 @@
 use super::super::maintenance::{Failure, Gate};
 use super::*;
 use canaveral_supervisor::{
-    renewal::{LogId, RenewalGrant},
     MaintenanceClockBound, MaintenanceRefusal, MaintenanceRequest, SolicitationId, Store,
     VerifiedMaintenanceActivation, VerifiedMaintenanceOffer,
+    renewal::{LogId, RenewalGrant},
 };
 use canaverald::compute::protected::session_device::MemoryDriver;
 use std::sync::atomic::Ordering;
@@ -183,9 +183,11 @@ fn a_closed_gate_collects_prepares_and_installs_nothing() {
             .install_maintenance(exact, activate(offer), solicitation()),
         Err(Failure::Closed)
     );
-    assert!(!authority_path(&trial, exact)
-        .with_extension("maintenance")
-        .exists());
+    assert!(
+        !authority_path(&trial, exact)
+            .with_extension("maintenance")
+            .exists()
+    );
     assert_eq!(live_deadline(&mut trial, exact), ordinary);
     assert_eq!(durable_deadline(&trial, exact), Some(ordinary));
 }

@@ -16,3 +16,6 @@ uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]
 canaveral-domain = { path = "../../domain" }
+
+[lints]
+workspace = true

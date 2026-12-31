@@ -4,10 +4,10 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc, thread, time::Duration};
 
 #[path = "../../tests/common/fixture.rs"]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 mod fixture;
 #[path = "../../tests/common/shop.rs"]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 mod shop;
 
 #[path = "canvas_reference.rs"]
@@ -36,18 +36,17 @@ use canaveral_sdk::{
 };
 use fixture::Fixture;
 use gpui_kit::{
-    div, platform, point, px, size,
-    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
     HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, ScrollDelta,
-    ScrollEvent, Styled as _, Window, WindowBounds,
+    ScrollEvent, Styled as _, Window, WindowBounds, div, platform, point, px, size,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 use image::RgbaImage;
 
 /// The session to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FakeSession {
+pub(crate) enum FakeSession {
     /// There is no profile and no account on this computer yet.
     FirstUse,
     /// Nobody has signed in to the profile in use. Two profiles are saved.
@@ -71,7 +70,7 @@ pub enum FakeSession {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FakeApp {
+pub(crate) enum FakeApp {
     Closed,
     Connecting,
     Open,
@@ -87,7 +86,7 @@ pub enum FakeApp {
     )
 )]
 #[derive(Clone, Debug)]
-pub enum Step {
+pub(crate) enum Step {
     Press(String),
     /// Clicks the last control with this name.
     Click(String),
@@ -127,7 +126,7 @@ pub enum Step {
     allow(dead_code, reason = "The renderer CLI supplies these states.")
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DetailRead {
+pub(crate) enum DetailRead {
     Loading,
     Missing,
     Refused,
@@ -352,7 +351,7 @@ fn long_project_log() -> serde_json::Value {
 
 /// How the service of the fake API does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FakeService {
+pub(crate) enum FakeService {
     /// One copy does well, one starts, one is broken and one has no node.
     Mixed,
     Healthy,
@@ -412,7 +411,7 @@ impl FakeService {
 }
 
 /// What to draw.
-pub struct Snapshot {
+pub(crate) struct Snapshot {
     pub route: Route,
     pub appearance: Appearance,
     pub contrast: Contrast,
@@ -455,7 +454,7 @@ pub struct Snapshot {
 /// `route` its HTTPS route. With
 /// the identifiers of an organisation, a project and a thing after the name,
 /// such as `node:ID` or `vm:ID/ID/ID`, it is a screen of a real installation.
-pub fn detail(name: &str) -> Option<Route> {
+pub(crate) fn detail(name: &str) -> Option<Route> {
     if let Some((name, ids)) = name.split_once(':') {
         let ids: Vec<_> = ids
             .split('/')
@@ -511,14 +510,14 @@ pub fn detail(name: &str) -> Option<Route> {
 }
 
 /// Draws every shared piece of the kit on one sheet, instead of a screen.
-pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
+pub(crate) fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
     let fixture = Fixture::signed_out();
     let (mut cx, window, _) = open(fixture.connection(), snapshot, pieces::Pieces::build)?;
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
 }
 
-pub fn render_parts(snapshot: &Snapshot) -> Result<RgbaImage> {
+pub(crate) fn render_parts(snapshot: &Snapshot) -> Result<RgbaImage> {
     let fixture = Fixture::signed_out();
     let (mut cx, window, _) = open(fixture.connection(), snapshot, parts::Parts::build)?;
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
@@ -574,7 +573,7 @@ fn reference_logs() -> serde_json::Value {
     )
 }
 
-pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
+pub(crate) fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let read = detail_read(snapshot);
     if read.is_some()
         && (!matches!(snapshot.session, FakeSession::SignedIn)
@@ -1349,7 +1348,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 let web = view.read(cx).selection().next().unwrap();
                 view.update(cx, |view, cx| {
                     view.update(cx, |canvas| {
-                        *canvas = canvas_reference::graph(web, broken_reference)
+                        *canvas = canvas_reference::graph(web, broken_reference);
                     });
                     view.zoom_to(1., cx);
                 });
@@ -1393,13 +1392,13 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 canvas.update(cx, |canvas, cx| match step {
                     Step::SelectVolumeBlock => {
                         let volume = shop.volumes[0]["id"].as_str().unwrap();
-                        canvas.select(Thing::Volume(volume.parse().unwrap()), cx)
+                        canvas.select(Thing::Volume(volume.parse().unwrap()), cx);
                     }
                     Step::SelectDatabase => {
-                        canvas.select(Thing::Database(fixture::ORDERS.parse().unwrap()), cx)
+                        canvas.select(Thing::Database(fixture::ORDERS.parse().unwrap()), cx);
                     }
                     Step::SelectManagedService => {
-                        canvas.select(Thing::Service(fixture::SERVICE.parse().unwrap()), cx)
+                        canvas.select(Thing::Service(fixture::SERVICE.parse().unwrap()), cx);
                     }
                     Step::RecheckAccess => canvas.reopened(cx),
                     _ => unreachable!(),
@@ -1407,7 +1406,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             });
             cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
             if matches!(step, Step::SelectManagedService | Step::SelectDatabase)
-                && snapshot.size.0 as f32 * 100. < 640. * f32::from(snapshot.text_size)
+                && f32::from(snapshot.size.0) * 100. < 640. * f32::from(snapshot.text_size)
             {
                 act(&mut cx, window, &Step::Focus("Canvas".into()))?;
                 act(&mut cx, window, &Step::Press("enter".into()))?;
@@ -1508,7 +1507,7 @@ const VMS: [(&str, &str); 3] = [
 ];
 
 fn answer_projects(fixture: &Fixture, count: usize) {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     const NAMES: [&str; 8] = [
         "Website",
         "Docs",

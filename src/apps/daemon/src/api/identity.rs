@@ -6,20 +6,21 @@
 //! response shaping; this module decodes Identity's reads and commands.
 
 use super::{
-    body, bounded_body, input::name, input::timed, input::Decoded, page_size, required, source,
-    Binding, Endpoint, Ids, Read, State,
+    Binding, Endpoint, Ids, Read, State, body, bounded_body, input::Decoded, input::name,
+    input::timed, page_size, required, source,
 };
 use crate::{
-    auth::{self, token_verifier, Credentials},
+    ApiResult,
+    auth::{self, Credentials, token_verifier},
     cursor::Position,
-    now, ApiResult,
+    now,
 };
 use axum::{
+    Json,
     body::Body,
     extract::Request,
-    http::{request::Parts, Method, StatusCode},
+    http::{Method, StatusCode, request::Parts},
     response::{IntoResponse, Response},
-    Json,
 };
 use canaveral_api::OperationId;
 use canaveral_domain::*;
@@ -371,19 +372,20 @@ pub(super) async fn mutation(
 ) -> Decoded {
     use Endpoint::*;
     match (endpoint, method) {
-        (Logout | AccountClientDevice, &Method::DELETE)
+        (
+            Logout | AccountClientDevice | OrganisationMember | Operator | Project | ProjectMember
+            | Key,
+            &Method::DELETE,
+        )
         | (ClientDevice, &Method::PUT | &Method::DELETE)
-        | (OrganisationMember | Operator | Project | ProjectMember | Key, &Method::DELETE)
         | (Me, &Method::PATCH)
-        | (Organisation, &Method::PUT | &Method::PATCH)
-        | (OrganisationMember, &Method::PUT | &Method::PATCH)
-        | (SetupCredential, &Method::PUT)
-        | (FirstOwnerSetup, &Method::PUT)
-        | (Operator, &Method::PUT)
-        | (Project, &Method::PUT | &Method::PATCH)
-        | (ProjectCanvas, &Method::PUT)
-        | (ProjectMember, &Method::PUT | &Method::PATCH)
-        | (Key, &Method::PUT) => Ok(decode(endpoint, method, ids, request).await),
+        | (
+            Organisation | OrganisationMember | Project | ProjectMember,
+            &Method::PUT | &Method::PATCH,
+        )
+        | (SetupCredential | FirstOwnerSetup | Operator | ProjectCanvas | Key, &Method::PUT) => {
+            Ok(decode(endpoint, method, ids, request).await)
+        }
         _ => Err(Box::new(request)),
     }
 }

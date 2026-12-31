@@ -4,8 +4,8 @@ use canaveral_sdk::types::{CanvasPlace, Id, ProjectCanvas};
 use gpui_kit::App;
 
 use super::{
-    changes::{client, send},
     MutationId,
+    changes::{client, send},
 };
 use crate::model::errors::Wording;
 

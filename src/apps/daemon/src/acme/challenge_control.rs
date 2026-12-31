@@ -76,7 +76,7 @@ pub async fn validate_published_challenge(
                 | ErrorCode::VersionConflict
                 | ErrorCode::IngressClaimStale,
             )) => Err(AuthorityError::ChallengeNotAcknowledged),
-            _ => Err(unavailable),
+            Outcome::V1(_) => Err(unavailable),
         }
     };
     let View::Clock(clock) = read(QueryKind::Clock).await? else {

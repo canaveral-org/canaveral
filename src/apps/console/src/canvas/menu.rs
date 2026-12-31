@@ -1,14 +1,14 @@
 //! The menus of a block, a line and an empty spot. Every entry asks again
 //! when it is chosen, because a menu can stay open while answers change.
 
-use gpui_kit::{point, px, Context, Pixels, Point, Window};
+use gpui_kit::{Context, Pixels, Point, Window, point, px};
 
 use super::{
-    geometry::Place,
-    scene::Item,
-    view::{words, CanvasEvent, CanvasView, Gesture},
     Action, BlockId, BlockPosition, BlockView, Command, ConnectionId, ConnectionState, GroupId,
     Refusal, Zoom,
+    geometry::Place,
+    scene::Item,
+    view::{CanvasEvent, CanvasView, Gesture, words},
 };
 use crate::kit::menu::{Menu, MenuEntry};
 

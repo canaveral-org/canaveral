@@ -7,13 +7,13 @@
 //! After an unknown outcome the person simply tries again.
 
 use canaveral_sdk::{
+    CanaveralClient, CredentialKind, Credentials, Error, ErrorCode, InvalidResponseError, Uuid,
     setup_account_id,
     stored::{ProfileName, ProfileStore, SessionStore},
     types::{
         BearerSession, Id, SessionCreated, SessionPut, SessionPutDelivery, SetupRedeem,
         SetupRedeemNewAccount,
     },
-    CanaveralClient, CredentialKind, Credentials, Error, ErrorCode, InvalidResponseError, Uuid,
 };
 use gpui_kit::Context;
 

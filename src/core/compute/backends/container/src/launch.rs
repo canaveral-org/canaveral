@@ -5,7 +5,7 @@
 use crate::registry::{ImageProcessRefusal, PulledImage};
 use crate::spec::{is_launcher, is_model, is_secrets};
 use crate::{ContainerSpec, Limits, Port, Profile, Protocol, ReplicaSpec, VolumeMount};
-use canaveral_domain_container::{service_volume_destination_valid, ServiceContainer, ServiceSpec};
+use canaveral_domain_container::{ServiceContainer, ServiceSpec, service_volume_destination_valid};
 use std::{borrow::Cow, collections::BTreeMap};
 use uuid::Uuid;
 
@@ -223,7 +223,7 @@ pub fn replica_spec_with_inputs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{fixture_image_with_process, ImageProcess, RegistryProject};
+    use crate::registry::{ImageProcess, RegistryProject, fixture_image_with_process};
     use canaveral_domain_cluster::Resources;
     use canaveral_domain_container::{
         RestartPolicy, ServiceContainer, ServiceModelRef, ServicePort, ServiceVolumeRef,
@@ -610,7 +610,7 @@ mod tests {
                     "TOKEN=/run/secrets/api-token".into(),
                     "--".into()
                 ],
-                &program[..]
+                (&*program)
             ]
             .concat()
         );
@@ -694,7 +694,7 @@ mod tests {
         ] {
             assert!(service_mounts(&spec, invalid).is_err());
         }
-        let mut legacy = spec.clone();
+        let mut legacy = spec;
         legacy.containers[0].volumes[0].destination = None;
         assert!(service_mounts(&legacy, [a, b]).is_err());
     }

@@ -1,16 +1,16 @@
 use crate::{
-    records::Rows, recovery, snapshot, OpenError, OpenIdentity, OpenOptions, SnapshotLimits,
-    StoreMarker,
+    OpenError, OpenIdentity, OpenOptions, SnapshotLimits, StoreMarker, records::Rows, recovery,
+    snapshot,
 };
-use canaveral_domain::persistence::{installation_epoch, Reader, Record, RecordKey};
-use canaveral_domain::{Resource, StorageResult, StoreError, Subject, INITIAL_EPOCH};
+use canaveral_domain::persistence::{Reader, Record, RecordKey, installation_epoch};
+use canaveral_domain::{INITIAL_EPOCH, Resource, StorageResult, StoreError, Subject};
 use rusqlite::{
+    Connection, OptionalExtension, TransactionBehavior,
     config::DbConfig,
     params,
     trace::{TraceEvent, TraceEventCodes},
-    Connection, OptionalExtension, TransactionBehavior,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     cell::Cell,
     ffi::OsString,
@@ -19,14 +19,14 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 use uuid::Uuid;
 
-const APPLICATION_ID: u32 = 0x434e5653; // CNVS
+const APPLICATION_ID: u32 = 0x434e_5653; // CNVS
 pub(crate) use crate::format::{RAFT_FORMAT, SCHEMA_VERSION};
 pub(crate) const MIN_RAFT_SCHEMA: u32 = 50;
 
@@ -257,7 +257,7 @@ fn profile_writer_commits(connection: &mut Connection) -> rusqlite::Result<()> {
 fn writer_thread_cpu_time() -> Option<Duration> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use rustix::time::{clock_gettime, ClockId};
+        use rustix::time::{ClockId, clock_gettime};
         let now = clock_gettime(ClockId::ThreadCPUTime);
         Some(Duration::new(
             now.tv_sec.try_into().ok()?,
@@ -363,8 +363,8 @@ impl Database {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            file_options.mode(0o600);
-        }
+            file_options.mode(0o600)
+        };
         // SQLite can use flock internally on macOS, so lock a separate file.
         let lock_path = sidecar(&path, "-lock");
         // Inspect the format before creating a lock sidecar. Recovery SQLite
@@ -762,7 +762,8 @@ impl Database {
                 |Handle {
                      connection,
                      mut lock,
-                     ..
+                     #[cfg(test)]
+                         fault: _,
                  }| {
                     let closed = connection.close().map_err(|(_, error)| sql_error(error));
                     closed.and(lock.release())
@@ -1234,8 +1235,8 @@ impl EmptyIndex {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
+            options.mode(0o600)
+        };
         match options.open(&path) {
             Ok(_) => Ok(Some(Self(path))),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),

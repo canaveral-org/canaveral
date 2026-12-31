@@ -1,11 +1,11 @@
 //! Versioned VM session inventory on the installed supervisor socket.
 use super::super::read_frame_detailed;
-use super::{write_frame, FRAME_LIMIT};
+use super::{FRAME_LIMIT, write_frame};
 use crate::{local_cli::Failure, private_file};
 use canaveral_domain::{
     Fingerprint, LeaseAdmission, PermanentWork, ProtectedExecution, StopEvidence, VmSpec,
 };
-use canaveral_supervisor::{renewal::Heartbeat, Deadline, Instant, Request};
+use canaveral_supervisor::{Deadline, Instant, Request, renewal::Heartbeat};
 
 use canaverald::compute::spec::vm_launch_digest;
 use canaverald::control_renewal::RosterHandoff;
@@ -91,7 +91,7 @@ impl Entry {
         let run = self.heartbeat.execution;
         let origin = self.heartbeat.request.origin;
         use canaveral_domain::{
-            permanent_assignment, Collection, PermanentKind, PermanentProtection,
+            Collection, PermanentKind, PermanentProtection, permanent_assignment,
         };
         matches!(
             key.work.object.collection,

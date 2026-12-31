@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Kind, Live, Session, WithSpec},
+    api::{self, Kind, Live, Session, WithSpec, live},
     model::{
         errors::{self, Wording},
         live::LiveState,
@@ -26,11 +26,11 @@ use crate::{
 };
 
 use super::{
+    Navigate,
     change_dialog::{self, Change, ChangeDialog, ChoiceSpec, Content, Done, Form, Values},
-    permanent::{self, field, Reload, Version},
+    permanent::{self, Reload, Version, field},
     service_size::SizeForm,
     show_app::ServiceTile,
-    Navigate,
 };
 
 /// How long the service from before a change is shown without a word. Most

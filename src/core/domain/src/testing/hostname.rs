@@ -446,14 +446,16 @@ pub async fn hostname_conformance(
         proposed(Actor::Internal, 748, order(route_a, generation, 1)).await,
         Applied::Empty
     );
-    assert!(read(
-        store,
-        at,
-        owner_a,
-        QueryKind::Hostname(HostnameQuery::Order { route: route_a })
-    )
-    .await
-    .is_err());
+    assert!(
+        read(
+            store,
+            at,
+            owner_a,
+            QueryKind::Hostname(HostnameQuery::Order { route: route_a })
+        )
+        .await
+        .is_err()
+    );
     let View::HostnameOrder {
         order: current_order,
         ..

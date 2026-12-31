@@ -15,7 +15,10 @@ set -eu
 here=$(dirname "$0")
 . "$here/lib.sh"
 . "$here/steps.sh"
-case $# in 2|4) ;; *) sed -n '9p' "$0" >&2; exit 2 ;; esac
+case $# in 2 | 4) ;; *)
+  sed -n '9p' "$0" >&2; exit 2
+  ;;
+esac
 candidate=$(cd "$1" && pwd -P) version=$2
 [ $# -eq 2 ] || previous_folder=$(cd "$3" && pwd -P)
 previous=${4:-}
@@ -41,7 +44,7 @@ disk() { # FOLDER VERSION [SETTING...]
   for _pack in network storage wifi; do
     cp "$_from.$_pack-$lab_arch.raw" "$_tree/var/lib/canaveral-os/driver-packs/canaveral-${_pack}_$_release.raw"
   done
-  [ $# -eq 0 ] || printf '%s\n' "$@" > "$_tree/var/lib/canaveral-os/update.conf"
+  [ $# -eq 0 ] || printf '%s\n' "$@" >"$_tree/var/lib/canaveral-os/update.conf"
   cp "$here"/../setup/repart.d/*.conf "$_tree/repart.d/"
   sed -i "s|/run/canaveral-setup/boot:|/boot:|" "$_tree/repart.d/00-esp.conf"
   sed -i "s|/run/canaveral-setup/var:|/var:|" "$_tree/repart.d/30-var.conf"
@@ -89,12 +92,16 @@ part_update() {
   secure 0
   boot_probe "$version" 0
   [ "$(starts "$version" 0)" = 1 ] || die "release $version needed more than one start"
-  for _ in $(seq 60); do boot_files | grep -q "canaveral_$version\.efi" && break; sleep 2; done
+  for _ in $(seq 60); do
+    boot_files | grep -q "canaveral_$version\.efi" && break
+    sleep 2
+  done
   expect "release $version counts as good" "$(boot_files)" "canaveral_$version\.efi"
   expect "the way back is still there" "$(boot_files)" "canaveral_$previous\.efi"
   no_login
   # As after a power cut.
-  node_stop "$node"; sleep 1
+  node_stop "$node"
+  sleep 1
   node_start "$node"
   boot_probe "$version" 0
   no_login
@@ -105,11 +112,18 @@ part_back() {
   disk "$previous_folder" "$previous" $settings restart=no
   node_start "$node"
   boot_probe "$previous" 0
-  for _ in $(seq "$boot_limit"); do grep -q "done .*\.boot-$lab_arch\.efi" "$mirror.log" && break; sleep 1; done
+  for _ in $(seq "$boot_limit"); do
+    grep -q "done .*\.boot-$lab_arch\.efi" "$mirror.log" && break
+    sleep 1
+  done
   grep -q "done .*\.boot-$lab_arch\.efi" "$mirror.log" || die "the machine did not download release $version"
-  for _ in $(seq 60); do boot_files | grep -q "canaveral_$version+3-0\.efi" && break; sleep 2; done
+  for _ in $(seq 60); do
+    boot_files | grep -q "canaveral_$version+3-0\.efi" && break
+    sleep 2
+  done
   sleep 15
-  node_stop "$node"; sleep 1
+  node_stop "$node"
+  sleep 1
   expect "release $version is installed and has three tries" "$(boot_files)" "canaveral_$version+3-0\.efi"
   dd if=/dev/zero of="$dir/disk.raw" bs=1M count=1 seek="$(at "canaveral_$version")" oflag=seek_bytes conv=notrunc status=none
   node_start "$node"
@@ -124,7 +138,12 @@ parts=new
 [ -n "$previous" ] || echo "note: there is no previous release, so this does not try an update"
 running=
 for part in $parts; do
-  (step "$part"; began=$(date +%s); "part_$part"; echo "ok: $part, after $(($(date +%s) - began)) seconds") > "$work/$part.log" 2>&1 &
+  (
+    step "$part"
+    began=$(date +%s)
+    "part_$part"
+    echo "ok: $part, after $(($(date +%s) - began)) seconds"
+  ) >"$work/$part.log" 2>&1 &
   running="$running $part:$!"
 done
 trap 'for part in $running; do kill "${part#*:}" 2>/dev/null || true; done; exit 130' INT TERM
@@ -134,7 +153,10 @@ for part in $running; do
   cat "$work/${part%:*}.log"
 done
 if [ -n "$failed" ]; then
-  for part in $failed; do echo "== console of $part"; tail -c 8000 "$work/nodes/$part/serial.log" | strip_escapes || true; done
+  for part in $failed; do
+    echo "== console of $part"
+    tail -c 8000 "$work/nodes/$part/serial.log" | strip_escapes || true
+  done
   echo "FAIL:$failed" >&2
   exit 1
 fi

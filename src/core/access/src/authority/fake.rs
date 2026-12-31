@@ -6,8 +6,8 @@ use crate::{CapabilityFuture, CapabilityResult, TargetGrant};
 use canaveral_domain_environment::{BulkLeaseRefusal, LeaseScope, LeaseTarget};
 use canaveral_domain_foundation::{ErrorCode, NodeActor, Timestamp};
 use canaveral_domain_identity::Verifier;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct FakeTargetAuthority {
     /// The target a lease scope resolves to, or the refusal.

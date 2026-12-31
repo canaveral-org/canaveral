@@ -19,9 +19,12 @@ public final class FenceWatch: @unchecked Sendable {
     private var exited = false
     private var stopped = false
 
-    public init(now: @escaping @Sendable () -> UInt64 = continuousNanoseconds,
-                notice: @escaping @Sendable () -> Void, hardExit: @escaping @Sendable () -> Void = { _exit(1) },
-                automatic: Bool = true) {
+    public init(
+        now: @escaping @Sendable () -> UInt64 = continuousNanoseconds,
+        notice: @escaping @Sendable () -> Void,
+        hardExit: @escaping @Sendable () -> Void = { _exit(1) },
+        automatic: Bool = true
+    ) {
         self.now = now
         self.notice = notice
         self.hardExit = hardExit
@@ -50,8 +53,11 @@ public final class FenceWatch: @unchecked Sendable {
 
     public static func observeParent(_ pid: Int32, onExit: @escaping @Sendable () -> Void) -> DispatchSourceProcess? {
         guard pid > 1, kill(pid, 0) == 0 else { return nil }
-        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit,
-                                                     queue: .global(qos: .userInitiated))
+        let source = DispatchSource.makeProcessSource(
+            identifier: pid,
+            eventMask: .exit,
+            queue: .global(qos: .userInitiated)
+        )
         source.setEventHandler(handler: onExit)
         source.resume()
         guard kill(pid, 0) == 0 else {

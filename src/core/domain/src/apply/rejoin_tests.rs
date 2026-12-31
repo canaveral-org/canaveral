@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::persistence::{
-    mesh_fences, promote_rejoined_node, rejoin_node, RejoinCertificate, RejoinCleanup,
-    RejoinRequest,
+    RejoinCertificate, RejoinCleanup, RejoinRequest, mesh_fences, promote_rejoined_node,
+    rejoin_node,
 };
 
 const ENROLMENT: &str = "enrolment-host";
@@ -127,11 +127,11 @@ fn a_returning_survivor_rejoins_quarantined_and_keeps_stale_copies() {
     // The copy stays charged, as a stale copy, never deleted.
     assert_eq!(r.f.ledger(HOST).volume_copies, ledger.volume_copies);
     assert!(r.f.copy(r.volume).stale);
-    assert!(r
-        .f
-        .volume(r.volume)
-        .conditions
-        .contains(&VolumeCondition::StaleCopy));
+    assert!(
+        r.f.volume(r.volume)
+            .conditions
+            .contains(&VolumeCondition::StaleCopy)
+    );
     // The earlier incarnation's key is revoked and the new one is not yet
     // admitted.
     let fences = mesh_fences(&r.f.tx).unwrap();

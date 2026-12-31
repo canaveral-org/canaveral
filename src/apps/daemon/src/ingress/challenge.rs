@@ -1,9 +1,9 @@
 use super::*;
 use canaveral_domain::{
-    canonical_hostname, projected_hostname, HostnameChallengeGrant, Version,
-    HOSTNAME_CHALLENGE_FRESH_SECONDS, MAX_HOSTNAME_ORDERS_PER_DAY,
+    HOSTNAME_CHALLENGE_FRESH_SECONDS, HostnameChallengeGrant, MAX_HOSTNAME_ORDERS_PER_DAY, Version,
+    canonical_hostname, projected_hostname,
 };
-use hyper::{http::uri::Authority, Method};
+use hyper::{Method, http::uri::Authority};
 use std::net::IpAddr;
 
 const PATH_PREFIX: &str = "/.well-known/acme-challenge/";
@@ -220,9 +220,11 @@ mod tests {
                 path.clone(),
             ),
         ] {
-            assert!(responder
-                .answer(&clock, addr, method, &authority.parse().unwrap(), &path)
-                .is_none());
+            assert!(
+                responder
+                    .answer(&clock, addr, method, &authority.parse().unwrap(), &path)
+                    .is_none()
+            );
         }
         for expired in [
             FakeClock(boot, horizon.lease_deadline_nanos),
@@ -234,16 +236,18 @@ mod tests {
                 None
             );
         }
-        assert!(ChallengeResponder::from_projection(
-            NodeActor {
-                incarnation: 2,
-                ..node
-            },
-            &clock,
-            horizon,
-            &projection
-        )
-        .is_none());
+        assert!(
+            ChallengeResponder::from_projection(
+                NodeActor {
+                    incarnation: 2,
+                    ..node
+                },
+                &clock,
+                horizon,
+                &projection
+            )
+            .is_none()
+        );
         assert!(!format!("{projection:?}").contains(response.key_authorization()));
     }
 }

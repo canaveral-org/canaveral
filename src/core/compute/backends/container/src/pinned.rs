@@ -121,7 +121,7 @@ fn install(
     let mut programs = unpack(&archive, &stage.join("bin"))?;
     programs.insert(
         RUNC.to_owned(),
-        store(&stage.join("bin").join(RUNC), &program[..])?,
+        store(&stage.join("bin").join(RUNC), &*program)?,
     );
     let receipt = Receipt {
         version: engine.version.clone(),

@@ -1,11 +1,11 @@
 //! Giving every block a new place at once.
 
-use gpui_kit::{point, test::TestWindowExt as _, TestAppContext};
+use gpui_kit::{TestAppContext, point, test::TestWindowExt as _};
 
 use super::{
     super::{
         arrange::arrange,
-        geometry::{Place, Rect, GRID},
+        geometry::{GRID, Place, Rect},
         view::CanvasEvent,
     },
     view::{keys, stage},
@@ -190,9 +190,11 @@ fn any_canvas_is_arranged_once_and_covers_nothing() {
         let mut fixed: Vec<_> = (0..count).map(|_| next(9) == 0).collect();
         for group in &groups {
             let stays = group.iter().any(|&block| fixed[block]);
-            group.iter().for_each(|&block| fixed[block] = stays);
+            for &block in group {
+                fixed[block] = stays;
+            }
         }
-        let groups: Vec<_> = groups.iter().map(|group| &group[..]).collect();
+        let groups: Vec<_> = groups.iter().map(|group| &**group).collect();
         let put = |areas: &[Rect]| -> Vec<Rect> {
             let places = arrange(areas, &fixed, &joins, &groups);
             let moved = areas.iter().zip(places);

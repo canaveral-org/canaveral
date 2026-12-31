@@ -18,7 +18,7 @@ pub mod update;
 use std::process;
 
 use gpui_kit::{
-    px, size, App, AppContext as _, Empty, PromptLevel, TitlebarOptions, WindowOptions,
+    App, AppContext as _, Empty, PromptLevel, TitlebarOptions, WindowOptions, px, size,
 };
 
 use model::text::{self, APP_NAME};

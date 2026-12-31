@@ -31,14 +31,26 @@ cleanup() {
   local outcome=$? child probe
   for child in "${scenario_children[@]}"; do kill "$child" 2>/dev/null || true; done
   for child in "${scenario_children[@]}"; do wait "$child" 2>/dev/null || true; done
-  if [[ -n $record_api_tunnel ]]; then kill "$record_api_tunnel" 2>/dev/null || true; wait "$record_api_tunnel" 2>/dev/null || true; fi
-  if [[ -n $record_updater ]]; then kill "$record_updater" 2>/dev/null || true; wait "$record_updater" 2>/dev/null || true; fi
-  if [[ -n $record_visitor ]]; then kill "$record_visitor" 2>/dev/null || true; wait "$record_visitor" 2>/dev/null || true; fi
+  if [[ -n $record_api_tunnel ]]; then
+    kill "$record_api_tunnel" 2>/dev/null || true
+    wait "$record_api_tunnel" 2>/dev/null || true
+  fi
+  if [[ -n $record_updater ]]; then
+    kill "$record_updater" 2>/dev/null || true
+    wait "$record_updater" 2>/dev/null || true
+  fi
+  if [[ -n $record_visitor ]]; then
+    kill "$record_visitor" 2>/dev/null || true
+    wait "$record_visitor" 2>/dev/null || true
+  fi
   for probe in ${record_direct_visitor:+"$record_direct_visitor"} ${record_voter_probes[@]+"${record_voter_probes[@]}"}; do
     kill "$probe" 2>/dev/null || true
     wait "$probe" 2>/dev/null || true
   done
-  if [[ -n $tunnel ]]; then kill "$tunnel" 2>/dev/null || true; wait "$tunnel" 2>/dev/null || true; fi
+  if [[ -n $tunnel ]]; then
+    kill "$tunnel" 2>/dev/null || true
+    wait "$tunnel" 2>/dev/null || true
+  fi
   if ((outcome != 0)); then
     node "$here/diagnostics.mjs" "$scratch"/{connect,device-listener,upgrade,rollback,install-?,psql-?}.log >&2 || true
   fi
@@ -83,7 +95,7 @@ skip_check() {
 wait_for() {
   local retries=$1 attempt
   shift
-  for ((attempt=1; attempt<=retries; attempt++)); do
+  for ((attempt = 1; attempt <= retries; attempt++)); do
     if "$@"; then return; fi
     sleep 2
   done
@@ -101,7 +113,7 @@ diagnose_replicas() {
   local service=$1 wanted=$2 document id address
   local report="$scratch/readiness.log"
   if ! document=$(timeout 15 "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" \
-      --session-file "$CVL_SESSION" --output json service --organisation "$org" --project "$project" show "$service" 2>"$report"); then
+    --session-file "$CVL_SESSION" --output json service --organisation "$org" --project "$project" show "$service" 2>"$report"); then
     node "$here/diagnostics.mjs" "$report" >&2
     return
   fi
@@ -122,7 +134,10 @@ diagnose_replicas() {
 }
 make_secret() {
   openssl rand -hex 32 | tr -d '\n' >"$1" || return
-  { read -r value <"$1" || true; printf '%s\n' "$value"; } | bash "${CVL_MASK:?}"
+  {
+    read -r value <"$1" || true
+    printf '%s\n' "$value"
+  } | bash "${CVL_MASK:?}"
 }
 app=$scratch/app.json
 app_start='mkdir -p /tmp/www; printf "acceptance\n" >/tmp/www/index.html; exec httpd -f -p 8080 -h /tmp/www'
@@ -169,8 +184,11 @@ connection_session() {
 connect() {
   local service=$1 port=${2:-http} session
   session=$(connection_session) || return
-  if (( $# >= 2 )); then shift 2; else shift; fi
-  if [[ -n $tunnel ]]; then kill "$tunnel" 2>/dev/null || true; wait "$tunnel" 2>/dev/null || true; fi
+  if (($# >= 2)); then shift 2; else shift; fi
+  if [[ -n $tunnel ]]; then
+    kill "$tunnel" 2>/dev/null || true
+    wait "$tunnel" 2>/dev/null || true
+  fi
   "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$session" --output json \
     connect --organisation "$org" --project "$project" "$service" "$port" --listen 19808 "$@" >"$scratch/connect.json" 2>"$scratch/connect.log" &
   tunnel=$!
@@ -240,7 +258,9 @@ assert_interrupted() {
   pid=$!
   for attempt in {1..600}; do
     if grep -Eq '^Created service .*cut-' "$scratch/interrupted"; then break; fi
-    if ! kill -0 "$pid" 2>/dev/null; then wait "$pid" || true; return 1; fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      wait "$pid" || true; return 1
+    fi
     sleep .05
   done
   kill -KILL "$pid" 2>/dev/null || return 1
@@ -263,9 +283,11 @@ retain_volume() {
 delete_volume() {
   apply "$without_volume" --delete-volume notes >/dev/null || return 1
   local result
-  for ((tries=0;tries<45;tries++)); do
+  for ((tries = 0; tries < 45; tries++)); do
     result=$(volume_count) || return
-    if [[ $result == 0 ]]; then printf 'volumes=0'; return; fi
+    if [[ $result == 0 ]]; then
+      printf 'volumes=0'; return
+    fi
     sleep 2
   done
   return 1
@@ -336,7 +358,7 @@ volume_reboot() {
   [[ -n $address ]] || return 1
   before=$("$CVL_SSH" "$address" cat /proc/sys/kernel/random/boot_id) || return
   "$CVL_SSH" "$address" sudo -n systemctl reboot || true
-  for ((attempt=0;attempt<90;attempt++)); do
+  for ((attempt = 0; attempt < 90; attempt++)); do
     after=$("$CVL_SSH" "$address" cat /proc/sys/kernel/random/boot_id 2>/dev/null) || true
     if [[ -n $after && $after != "$before" ]]; then break; fi
     sleep 2
@@ -362,7 +384,7 @@ installed_key_fingerprint() {
   shift
   for address; do
     observed=$(control_secrets_keys "$address" "$probe" current </dev/null) || return
-    [[ $observed =~ ^[0-9a-f]{64}$ && ( -z $fingerprint || $fingerprint == "$observed" ) ]] || return 1
+    [[ $observed =~ ^[0-9a-f]{64}$ && (-z $fingerprint || $fingerprint == "$observed") ]] || return 1
     fingerprint=$observed
   done
   printf '%s\n' "$fingerprint"
@@ -520,7 +542,8 @@ case "$group" in
         skip_check "$name" 'initial apply did not establish the stack'
       done
     fi
-    check 'environment secret on a separate service' env_secret || true ;;
+    check 'environment secret on a separate service' env_secret || true
+    ;;
   B)
     step='apply the volume service'
     make_secret "$scratch/canary"
@@ -533,7 +556,8 @@ case "$group" in
     wait_for 90 match_value
     check 'data after container restart' volume_restart || true
     check 'data after service update' volume_version || true
-    check 'data after node reboot' volume_reboot || true ;;
+    check 'data after node reboot' volume_reboot || true
+    ;;
   C)
     step='create the file-delivered secret'
     create_secret
@@ -558,13 +582,17 @@ case "$group" in
     {
       for secret in "$scratch/old" "$scratch/new"; do
         [[ -s $secret ]] || continue
-        cat "$secret"; echo; base64 -w0 "$secret"; echo
+        cat "$secret"
+        echo
+        base64 -w0 "$secret"
+        echo
       done
     } >"$scratch/pattern"
     check 'absence from ps' scan ps || true
     check 'absence from proc cmdline' scan proc || true
     check 'absence from logs' scan logs || true
     check 'absence from API responses' scan_api || true
-    check 'absence from node state on disk' scan_disk || true ;;
+    check 'absence from node state on disk' scan_disk || true
+    ;;
 esac
 exit "$status"

@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Window};
 
 use super::{
     change_dialog::{self, Change, Form},
-    permanent::{field, Reload},
+    permanent::{Reload, field},
 };
 use crate::{
     api::{self, MutationId},

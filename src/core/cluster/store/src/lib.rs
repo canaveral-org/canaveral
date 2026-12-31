@@ -19,8 +19,8 @@ mod snapshot;
 mod tests;
 
 use canaveral_domain::{
-    read_view, scan_changes, Actor, Applied, Batch, Command, Cursor, ErrorCode, Mutation, Outcome,
-    Query, QueryKind, ReadResult, Scope, StorageResult, Store, StoreError, Versioned, View,
+    Actor, Applied, Batch, Command, Cursor, ErrorCode, Mutation, Outcome, Query, QueryKind,
+    ReadResult, Scope, StorageResult, Store, StoreError, Versioned, View, read_view, scan_changes,
 };
 use database::{Database, OpenMode};
 use std::{fmt, path::Path, sync::Arc, time::Duration};

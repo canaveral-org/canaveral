@@ -1,7 +1,7 @@
 use super::*;
 use canaveral_supervisor::{
-    renewal::{Heartbeat, Message},
     BootClock,
+    renewal::{Heartbeat, Message},
 };
 use std::sync::OnceLock;
 

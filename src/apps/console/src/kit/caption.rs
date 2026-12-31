@@ -1,8 +1,8 @@
 //! A single line of health, with room kept for a short count on small cards.
 
 use gpui_kit::{
-    div, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 
 use super::{colors, mark, measure};

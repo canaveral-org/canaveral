@@ -1,24 +1,23 @@
 use super::{
-    completion,
+    Api, Failure, completion,
     reference::{self, Reference},
     render::{self, Cell, Listing, Tone},
     resources::Page,
-    wait::{lost_sight, Goal, Wait},
-    Api, Failure,
+    wait::{Goal, Wait, lost_sight},
 };
 use canaveral_sdk::{
+    Body, Call, CanaveralClient, GetServiceOptions, GetServiceOutput, ListOptions, WatchKind,
+    WatchScope,
     types::{
         PermanentManager, PermanentManagerDirect, PermanentManagerStack, PlacementBlockReason,
         RemotePlacementStep, RouteResource, RouteSpec, ServiceResource, ServiceSpec, VmResource,
         VmSpec, VolumeResource,
     },
-    Body, Call, CanaveralClient, GetServiceOptions, GetServiceOutput, ListOptions, WatchKind,
-    WatchScope,
 };
 use clap::{Subcommand, ValueEnum};
-use futures_util::{stream, StreamExt};
+use futures_util::{StreamExt, stream};
 use serde::de::DeserializeOwned;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -229,9 +228,9 @@ impl From<Stored> for Command {
 }
 
 fn new_id(text: &str) -> Result<Uuid, &'static str> {
-    text.parse().map_err(|_| {
-        "an ID is a UUID. Leave it out to get a new one, and give the name with --name"
-    })
+    text.parse().map_err(
+        |_| "an ID is a UUID. Leave it out to get a new one, and give the name with --name",
+    )
 }
 
 pub(super) fn list_call(
@@ -412,8 +411,7 @@ pub(super) fn status(resource: &Value) -> Cell {
         let why = if reason == "ordinary_renewal_disabled" {
             blocked["message"]
                 .as_str()
-                .map(render::safe)
-                .unwrap_or_else(|| why_blocked(reason))
+                .map_or_else(|| why_blocked(reason), render::safe)
         } else {
             why_blocked(reason)
         };
@@ -423,8 +421,7 @@ pub(super) fn status(resource: &Value) -> Cell {
         if condition["type"] == "renewal_unavailable" {
             let why = condition["message"]
                 .as_str()
-                .map(render::safe)
-                .unwrap_or_else(|| why_blocked("ordinary_renewal_disabled"));
+                .map_or_else(|| why_blocked("ordinary_renewal_disabled"), render::safe);
             return Cell::toned(why, Tone::Bad);
         }
         return Cell::toned(render::words(&condition["type"]), Tone::Waiting);
@@ -608,15 +605,14 @@ impl Command {
                 if !spec_known(kind, &value) {
                     return Err(Failure::Api(super::Refusal::invalid_request()));
                 }
-                let id = match id {
-                    Some(id) => id,
-                    None => {
-                        // Without an ID nothing else tells a second attempt
-                        // from a second service.
-                        let name = value["name"].as_str().unwrap_or_default();
-                        reference::refuse_taken(name, api, org, project, kind).await?;
-                        *target.insert(Uuid::new_v4())
-                    }
+                let id = if let Some(id) = id {
+                    id
+                } else {
+                    // Without an ID nothing else tells a second attempt
+                    // from a second service.
+                    let name = value["name"].as_str().unwrap_or_default();
+                    reference::refuse_taken(name, api, org, project, kind).await?;
+                    *target.insert(Uuid::new_v4())
                 };
                 changed = Some(id);
                 let body = json!({"spec": value});
@@ -1198,19 +1194,21 @@ mod tests {
         args.push("web");
         assert!(super::super::Args::try_parse_from(&args).is_err());
         // URL-safe base64 cursors may begin with '-'.
-        assert!(super::super::Args::try_parse_from([
-            "canaverald",
-            "permanent",
-            "--organisation",
-            "00000000-0000-0000-0000-000000000001",
-            "--project",
-            "00000000-0000-0000-0000-000000000002",
-            "vm",
-            "watch",
-            "--cursor",
-            "-fixture",
-        ])
-        .is_ok());
+        assert!(
+            super::super::Args::try_parse_from([
+                "canaverald",
+                "permanent",
+                "--organisation",
+                "00000000-0000-0000-0000-000000000001",
+                "--project",
+                "00000000-0000-0000-0000-000000000002",
+                "vm",
+                "watch",
+                "--cursor",
+                "-fixture",
+            ])
+            .is_ok()
+        );
         let id = Uuid::from_u128(1);
         let mut body = json!({
             "id": id, "project":{"organisationId":id,"projectId":id}, "version":1,"generation":1,
@@ -1321,10 +1319,10 @@ mod tests {
         // `service show` prints the validated response as it came.
         assert!(validate_response(&shown, Kind::Service, false).is_ok());
         let parsed: ServiceResource = serde_json::from_value(shown.clone()).unwrap();
+        use RemotePlacementStep::*;
         use canaveral_sdk::types::{
             RemotePlacementStepBlocked, RemotePlacementStepPending, RemotePlacementStepPlaced,
         };
-        use RemotePlacementStep::*;
         assert_eq!(
             parsed
                 .replica_steps
@@ -1447,9 +1445,9 @@ mod tests {
     #[tokio::test]
     async fn cli_edit_preserves_future_intent_and_surfaces_the_conflict_etag() {
         use axum::{
+            Json, Router,
             http::{HeaderMap, StatusCode},
             routing::get,
-            Json, Router,
         };
         let id = Uuid::from_u128(1);
         let path = format!("/api/v1/organisations/{id}/projects/{id}/vms/{id}");

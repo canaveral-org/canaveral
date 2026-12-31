@@ -246,63 +246,60 @@ impl Retained {
             }));
         }
         let mut watch = None;
-        match records.transfers.get_mut(&key) {
-            Some(row) => {
-                if let Some((old, reply)) = row
-                    .publication
-                    .as_ref()
-                    .filter(|_| !matches!(step, Step::Close))
-                {
-                    return Ok(AdmissionResult::Reply(
-                        if matches!(step, Step::Publish) && *old == intent {
-                            reply.clone()
-                        } else {
-                            Reply::Error(Error::Conflict)
-                        },
-                    ));
-                }
-                if row.busy {
-                    return Err(ErrorCode::CapabilityBusy);
-                }
-                if Instant::now() >= row.idle_until.min(row.absolute) {
-                    return Ok(AdmissionResult::Reply(match step {
-                        Step::Publish => Reply::Unknown,
-                        _ => Reply::Error(Error::NotFound),
-                    }));
-                }
-                if matches!(step, Step::Begin(_)) && row.begin != intent {
-                    return Ok(AdmissionResult::Reply(Reply::Error(Error::Conflict)));
-                }
-                row.busy = true;
-            }
-            None => {
-                let Step::Begin(bytes) = step else {
-                    return Ok(AdmissionResult::Reply(match step {
-                        Step::Publish => Reply::Unknown,
-                        _ => Reply::Error(Error::NotFound),
-                    }));
-                };
-                self.check(&records.transfers, scope, bytes)?;
-                let (ended, receiver) = oneshot::channel();
-                let now = Instant::now();
-                let idle = Duration::from_millis(limits.idle_ms.into());
-                let lifespan = Duration::from_millis(limits.absolute_ms.into());
-                records.transfers.insert(
-                    key,
-                    Transfer {
-                        bytes,
-                        begin: intent,
-                        busy: true,
-                        idle,
-                        idle_until: now + idle,
-                        lifespan,
-                        absolute: now + lifespan,
-                        _ended: ended,
-                        publication: None,
+        if let Some(row) = records.transfers.get_mut(&key) {
+            if let Some((old, reply)) = row
+                .publication
+                .as_ref()
+                .filter(|_| !matches!(step, Step::Close))
+            {
+                return Ok(AdmissionResult::Reply(
+                    if matches!(step, Step::Publish) && *old == intent {
+                        reply.clone()
+                    } else {
+                        Reply::Error(Error::Conflict)
                     },
-                );
-                watch = Some(receiver);
+                ));
             }
+            if row.busy {
+                return Err(ErrorCode::CapabilityBusy);
+            }
+            if Instant::now() >= row.idle_until.min(row.absolute) {
+                return Ok(AdmissionResult::Reply(match step {
+                    Step::Publish => Reply::Unknown,
+                    _ => Reply::Error(Error::NotFound),
+                }));
+            }
+            if matches!(step, Step::Begin(_)) && row.begin != intent {
+                return Ok(AdmissionResult::Reply(Reply::Error(Error::Conflict)));
+            }
+            row.busy = true;
+        } else {
+            let Step::Begin(bytes) = step else {
+                return Ok(AdmissionResult::Reply(match step {
+                    Step::Publish => Reply::Unknown,
+                    _ => Reply::Error(Error::NotFound),
+                }));
+            };
+            self.check(&records.transfers, scope, bytes)?;
+            let (ended, receiver) = oneshot::channel();
+            let now = Instant::now();
+            let idle = Duration::from_millis(limits.idle_ms.into());
+            let lifespan = Duration::from_millis(limits.absolute_ms.into());
+            records.transfers.insert(
+                key,
+                Transfer {
+                    bytes,
+                    begin: intent,
+                    busy: true,
+                    idle,
+                    idle_until: now + idle,
+                    lifespan,
+                    absolute: now + lifespan,
+                    _ended: ended,
+                    publication: None,
+                },
+            );
+            watch = Some(receiver);
         }
         if matches!(step, Step::Publish | Step::Close) {
             records.receipts.entry(scope).or_default();
@@ -388,7 +385,7 @@ impl Retained {
     }
 
     fn expired(&self, key: Key) -> bool {
-        self.records.lock().ok().is_some_and(|records| {
+        self.records.lock().is_ok_and(|records| {
             records
                 .transfers
                 .get(&key)
@@ -877,7 +874,7 @@ mod tests {
             registry.publication_receipt(job, &finish, NonZeroU64::new(2).unwrap()),
             Ok(None)
         );
-        let mut other_channel = finish.clone();
+        let mut other_channel = finish;
         other_channel.channel = Uuid::from_u128(17);
         assert_eq!(
             registry.publication_receipt(job, &other_channel, NonZeroU64::MIN),

@@ -1,16 +1,16 @@
 use super::*;
 use crate::node_enrolment::control::{
-    renewal_replication_tests::{elected, LossVoters, CLUSTER},
+    renewal_replication_tests::{CLUSTER, LossVoters, elected},
     renewal_tests::enrol_renewal_hosts,
 };
 use canaveral_domain::{
     Bucket, ErrorCode, ExecutionLossBounds, HostRole, PlacementDecision, PlacementRequest, Query,
     QueryKind, Resources, Store, View, WorkloadKind,
 };
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{Arc, atomic::Ordering};
 use std::time::Duration;
 
-use super::tests::{cut, interval, ORIGIN, SECOND};
+use super::tests::{ORIGIN, SECOND, cut, interval};
 
 async fn suspect(store: &SqliteStore) -> ProtectedHostObservation {
     for tick in [0, 5, 10] {
@@ -194,11 +194,13 @@ async fn timed_loss_refuses_missing_bounds_and_waits_out_pins_and_turnover() {
         LossAttempt::RaftAdmissionRefused
     );
     assert_eq!(writer.oldest_historical_loss_pin().await.unwrap(), None);
-    assert!(writer
-        .recorded_protected_host_loss(host.node)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        writer
+            .recorded_protected_host_loss(host.node)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     // The qualified physical bound is 91 seconds (90-second lease + one-second
     // stop tail). At 100 seconds since the latest grant only the floor can refuse.
@@ -209,11 +211,13 @@ async fn timed_loss_refuses_missing_bounds_and_waits_out_pins_and_turnover() {
         "the 105-second policy floor still applies after the physical bound"
     );
     assert_eq!(writer.oldest_historical_loss_pin().await.unwrap(), None);
-    assert!(writer
-        .recorded_protected_host_loss(host.node)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        writer
+            .recorded_protected_host_loss(host.node)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     simulation.now[old].store(145 * SECOND, Ordering::Release);
     for (index, deferred) in simulation.defer_confirmation.iter().enumerate() {
@@ -237,11 +241,13 @@ async fn timed_loss_refuses_missing_bounds_and_waits_out_pins_and_turnover() {
     });
     let pinned = wait_for(async || writer.oldest_historical_loss_pin().await.unwrap()).await;
     assert_eq!(writer.historical_loss_pins(pinned).await.unwrap().len(), 1);
-    assert!(writer
-        .recorded_protected_host_loss(host.node)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        writer
+            .recorded_protected_host_loss(host.node)
+            .await
+            .unwrap()
+            .is_none()
+    );
     cut(&network, &voters, old, true);
 
     // The first confirmation exists only on the writer. A successor must

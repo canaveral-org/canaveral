@@ -4,15 +4,15 @@
 //! argument: other users of the machine can read those, and shells keep them.
 
 use super::{
+    Api, Failure,
     render::{Cell, Listing, Tone},
     resources::Page,
-    Api, Failure,
 };
 use crate::local;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use canaveral_sdk::Body;
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fs::File,
     io::{self, IsTerminal, Read},
@@ -28,8 +28,7 @@ const HOW_TO_READ: &str =
 const OLD_VALUE: &str = "Running copies keep the old value until they start again. \
      Stop the service and start it to give all of them the new one.";
 
-const LEFT_ON: &str =
-    "A machine that was removed received the value of each secret marked \"replace\". \
+const LEFT_ON: &str = "A machine that was removed received the value of each secret marked \"replace\". \
      Withdraw that value where it is used, then store a new one with `secret replace`.";
 
 #[derive(Subcommand)]
@@ -186,9 +185,8 @@ fn is_left(secret: &Value) -> bool {
 mod tests {
     use super::*;
     use crate::cli::{
-        fake_api,
+        Args, fake_api,
         render::{Format, Style, View},
-        Args,
     };
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
     use clap::Parser;
@@ -265,9 +263,11 @@ mod tests {
     #[test]
     fn an_unusable_value_is_refused_here_and_not_repeated() {
         let directory = tempfile::tempdir().unwrap();
-        assert!(source(directory.path(), &[7; MAX_VALUE_BYTES])
-            .read()
-            .is_ok());
+        assert!(
+            source(directory.path(), &[7; MAX_VALUE_BYTES])
+                .read()
+                .is_ok()
+        );
         for value in [Vec::new(), b"synthetic".repeat(MAX_VALUE_BYTES / 9 + 1)] {
             let failure = source(directory.path(), &value).read().unwrap_err();
             let text = format!("{failure} {}", failure.json());

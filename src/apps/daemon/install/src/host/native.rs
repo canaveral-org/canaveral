@@ -18,13 +18,13 @@
 //! checks the mount of every descriptor it traverses against the mount of
 //! the starting directory.
 
-use super::{Entry, Host, Kind, Output, MAX_BINARY, ROOT, SCRATCH};
-use crate::{Error, Layout, Platform, Result, StateFormat, SETUP_FILE};
+use super::{Entry, Host, Kind, MAX_BINARY, Output, ROOT, SCRATCH};
+use crate::{Error, Layout, Platform, Result, SETUP_FILE, StateFormat};
 use rustix::{
     fd::{AsFd, OwnedFd},
     fs::{self as sys, AtFlags, FileType, Mode, OFlags},
     io::Errno,
-    process::{geteuid, Gid, Uid},
+    process::{Gid, Uid, geteuid},
 };
 use std::{
     ffi::{CStr, CString, OsStr},
@@ -72,17 +72,17 @@ fn open_dir_at(parent: impl AsFd, name: impl rustix::path::Arg) -> rustix::io::R
 }
 
 // Stat field widths differ between Linux and macOS.
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, reason = "the type differs by platform")]
 fn mode_of(stat: &sys::Stat) -> u32 {
     stat.st_mode as u32
 }
 
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, reason = "the type differs by platform")]
 fn device_of(stat: &sys::Stat) -> u64 {
     stat.st_dev as u64
 }
 
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, reason = "the type differs by platform")]
 fn inode_of(stat: &sys::Stat) -> u64 {
     stat.st_ino as u64
 }
@@ -267,7 +267,7 @@ fn mount_id(directory: &OwnedFd) -> Result<u64> {
     use std::os::fd::AsRawFd;
     match sys::statx(directory, "", AtFlags::EMPTY_PATH, sys::StatxFlags::MNT_ID) {
         Ok(stat) if stat.stx_mask & sys::StatxFlags::MNT_ID.bits() != 0 => {
-            return Ok(stat.stx_mnt_id)
+            return Ok(stat.stx_mnt_id);
         }
         Ok(_) | Err(Errno::NOSYS | Errno::INVAL) => {}
         Err(error) => return Err(errno(error)),
@@ -981,7 +981,7 @@ pub(crate) fn probe_state_format(
 }
 
 fn nonblocking(fd: impl std::os::fd::AsFd) -> io::Result<()> {
-    use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     let flags = fcntl_getfl(&fd)?;
     fcntl_setfl(fd, flags | OFlags::NONBLOCK)?;
     Ok(())
@@ -993,7 +993,7 @@ fn capture(pipe: &mut impl Read, output: &mut Vec<u8>) -> io::Result<()> {
         match pipe.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
-                let remaining = (64 * 1024usize).saturating_sub(output.len());
+                let remaining = (64 * 1024_usize).saturating_sub(output.len());
                 output.extend_from_slice(&buffer[..read.min(remaining)]);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
@@ -1114,9 +1114,10 @@ mod tests {
         assert_eq!(host.entry("/managed/file").unwrap().unwrap().mode, 0o644);
         let scratch = super::super::scratch_path("/managed");
         host.create_link(&scratch, "/elsewhere").unwrap();
-        assert!(host
-            .atomic_write("/managed/file", b"second", 0o644)
-            .is_err());
+        assert!(
+            host.atomic_write("/managed/file", b"second", 0o644)
+                .is_err()
+        );
         assert_eq!(host.read("/managed/file", 16).unwrap(), b"first");
         host.remove_file(&scratch).unwrap();
         host.atomic_write("/managed/file", b"second", 0o600)
@@ -1298,12 +1299,14 @@ mod tests {
                 .unwrap();
             let file = host.path("/immutable/file");
             let set_flag = |flag| {
-                assert!(Command::new("/usr/bin/chflags")
-                    .arg(flag)
-                    .arg(&file)
-                    .status()
-                    .unwrap()
-                    .success());
+                assert!(
+                    Command::new("/usr/bin/chflags")
+                        .arg(flag)
+                        .arg(&file)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
             };
             set_flag("uchg");
             let result = host.remove_directory("/immutable", true);
@@ -1387,9 +1390,10 @@ mod tests {
             host.path("/outside")
         );
         assert!(host.entry("/backup/state/socket").unwrap().is_none());
-        assert!(host
-            .copy_tree("/state", "/backup/state", host.owner.0)
-            .is_err());
+        assert!(
+            host.copy_tree("/state", "/backup/state", host.owner.0)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1464,7 +1468,7 @@ mod tests {
     fn native_source_image_is_the_verified_running_executable() {
         let (_temp, host) = fixture();
         let executable = std::env::current_exe().unwrap();
-        assert!(host.source_image().unwrap() == fs::read(&executable).unwrap());
+        assert_eq!(host.source_image().unwrap(), fs::read(&executable).unwrap());
         let running = fs::metadata(&executable).unwrap();
         let identity = Some((running.dev() as u32, running.ino()));
         #[cfg(target_os = "macos")]

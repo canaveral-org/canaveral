@@ -7,16 +7,16 @@ use std::{
     fmt, io,
     net::{Ipv4Addr, SocketAddr},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{mpsc, Semaphore},
+    sync::{Semaphore, mpsc},
     task::JoinSet,
-    time::{timeout, Instant},
+    time::{Instant, timeout},
 };
 use uuid::Uuid;
 
@@ -277,7 +277,10 @@ impl Target {
         };
         let Err(error) = end else {
             // Without a time to linger, closing does not block.
-            #[allow(deprecated)]
+            #[allow(
+                deprecated,
+                reason = "without a time to linger, closing does not block"
+            )]
             let _ = local.set_linger(None);
             return Ok(());
         };

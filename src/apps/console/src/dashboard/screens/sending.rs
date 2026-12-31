@@ -9,18 +9,18 @@ use crate::{
 };
 
 #[derive(Default)]
-pub struct Sending {
+pub(super) struct Sending {
     change: Option<MutationId>,
     problem: Option<Wording>,
 }
 
 impl Sending {
-    pub fn is_sending(&self) -> bool {
+    pub(super) fn is_sending(&self) -> bool {
         self.change.is_some()
     }
 
     /// Sends a change, unless one is on its way.
-    pub fn send(
+    pub(super) fn send(
         &mut self,
         send: impl FnOnce(&mut App) -> Result<MutationId, Wording>,
         cx: &mut App,
@@ -39,7 +39,7 @@ impl Sending {
 
     /// Takes in what became of the change. Call it when the changes of the
     /// application did something. Says whether there is something new to draw.
-    pub fn settled(&mut self, cx: &mut App) -> bool {
+    pub(super) fn settled(&mut self, cx: &mut App) -> bool {
         let Some(id) = self.change else {
             return false;
         };
@@ -55,7 +55,7 @@ impl Sending {
     }
 
     /// Why the last change was not made.
-    pub fn problem(&self) -> Option<&Wording> {
+    pub(super) fn problem(&self) -> Option<&Wording> {
         self.problem.as_ref()
     }
 }

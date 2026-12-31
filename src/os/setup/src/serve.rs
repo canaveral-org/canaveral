@@ -3,9 +3,9 @@ use crate::{
     disks::Disk,
     install::{Step, Trouble},
     keys::Medium,
-    link::{accept, ServerLink},
+    link::{ServerLink, accept},
     machine::Machine,
-    plan::{refusal, Plan, Refusal},
+    plan::{Plan, Refusal, refusal},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -64,7 +64,10 @@ pub enum Stage {
 
 impl Stage {
     pub fn is_busy(self) -> bool {
-        matches!(self, Self::Checking | Self::Writing | Self::Verifying | Self::Finishing)
+        matches!(
+            self,
+            Self::Checking | Self::Writing | Self::Verifying | Self::Finishing
+        )
     }
 }
 
@@ -90,7 +93,14 @@ pub struct Progress {
 
 impl Progress {
     fn new(stage: Stage, disk: Option<String>) -> Self {
-        Self { stage, disk, problem: None, warning: None, machine_id: None, machine_key: None }
+        Self {
+            stage,
+            disk,
+            problem: None,
+            warning: None,
+            machine_id: None,
+            machine_key: None,
+        }
     }
 }
 
@@ -128,14 +138,24 @@ pub struct Setup<H> {
 impl<H: Host> Setup<H> {
     pub fn new(host: H, medium: Medium, start: String, release: String) -> Arc<Self> {
         let waiting = Progress::new(Stage::Waiting, None);
-        Arc::new(Self { host, medium, start, release, work: Mutex::new((waiting, None)), changed: Condvar::new() })
+        Arc::new(Self {
+            host,
+            medium,
+            start,
+            release,
+            work: Mutex::new((waiting, None)),
+            changed: Condvar::new(),
+        })
     }
 
     pub fn listen(self: &Arc<Self>, listener: &TcpListener) -> Result<(), String> {
         let config = crate::link::server(&self.medium.key, &self.medium.operator)?;
         let strangers = Arc::new(Mutex::new(VecDeque::<(usize, TcpStream)>::new()));
         for (number, stream) in listener.incoming().enumerate() {
-            let Ok((stream, same)) = stream.and_then(|stream| Ok((stream.try_clone()?, stream))) else { continue };
+            let Ok((stream, same)) = stream.and_then(|stream| Ok((stream.try_clone()?, stream)))
+            else {
+                continue;
+            };
             {
                 let mut strangers = strangers.lock().expect("no thread panics");
                 // The new one can be the operator. Whoever has been silent for
@@ -150,7 +170,10 @@ impl<H: Host> Setup<H> {
             let (setup, config, strangers) = (self.clone(), config.clone(), strangers.clone());
             std::thread::spawn(move || {
                 let link = accept(config, stream, HANDSHAKE);
-                strangers.lock().expect("no thread panics").retain(|(other, _)| *other != number);
+                strangers
+                    .lock()
+                    .expect("no thread panics")
+                    .retain(|(other, _)| *other != number);
                 let _ = link.and_then(|mut link| setup.talk(&mut link));
             });
         }
@@ -207,7 +230,10 @@ impl<H: Host> Setup<H> {
                     Err(refusal("busy", "The machine is already being installed."))
                 };
             }
-            *work = (Progress::new(Stage::Checking, Some(plan.disk.id.clone())), Some(plan.clone()));
+            *work = (
+                Progress::new(Stage::Checking, Some(plan.disk.id.clone())),
+                Some(plan.clone()),
+            );
         }
         let setup = self.clone();
         std::thread::spawn(move || {
@@ -224,9 +250,16 @@ impl<H: Host> Setup<H> {
         let checked = self
             .host
             .look()
-            .map_err(|error| refusal("unreadable", format!("The machine cannot list its disks: {error}.")))
+            .map_err(|error| {
+                refusal(
+                    "unreadable",
+                    format!("The machine cannot list its disks: {error}."),
+                )
+            })
             .and_then(|(machine, disks)| {
-                let disk = plan.check(&self.start, &self.release, &machine, &disks)?.clone();
+                let disk = plan
+                    .check(&self.start, &self.release, &machine, &disks)?
+                    .clone();
                 Ok((machine, disk))
             });
         let (machine, disk) = match checked {
@@ -252,7 +285,9 @@ impl<H: Host> Setup<H> {
                 }
             });
         };
-        let result = self.host.install(plan, &disk, &machine.driver_packs, &mut step);
+        let result = self
+            .host
+            .install(plan, &disk, &machine.driver_packs, &mut step);
         let installed = result.is_ok();
         self.report(|progress| match result {
             Ok(warning) => {
@@ -265,7 +300,10 @@ impl<H: Host> Setup<H> {
             }
             Err(Trouble::Failed(message)) => {
                 progress.stage = Stage::Failed;
-                progress.problem = Some(refusal("not_installed", format!("The installation failed: {message}")));
+                progress.problem = Some(refusal(
+                    "not_installed",
+                    format!("The installation failed: {message}"),
+                ));
             }
         });
         installed

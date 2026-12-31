@@ -790,12 +790,11 @@ pub(in crate::apply) fn project_left_on(
         if current.peek().is_none() {
             continue;
         }
-        let in_reach = match reach.0.get(&node) {
-            Some(known) => *known,
-            None => {
-                let read = mutation::cluster_view::in_reach(reader, node)?;
-                *reach.0.entry(node).or_insert(read)
-            }
+        let in_reach = if let Some(known) = reach.0.get(&node) {
+            *known
+        } else {
+            let read = mutation::cluster_view::in_reach(reader, node)?;
+            *reach.0.entry(node).or_insert(read)
         };
         if current.any(|incarnation| Some(incarnation) != in_reach) {
             secret.left_on.push(node);

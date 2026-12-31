@@ -1,5 +1,5 @@
 use canaveral_console::canvas::Zoom;
-use gpui_kit::{test::TestWindowExt as _, KeyDownEvent, Keystroke, TestAppContext};
+use gpui_kit::{KeyDownEvent, Keystroke, TestAppContext, test::TestWindowExt as _};
 
 use super::*;
 

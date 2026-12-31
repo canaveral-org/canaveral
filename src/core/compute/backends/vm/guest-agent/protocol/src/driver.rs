@@ -1,14 +1,14 @@
-use crate::codec::{send_encoded, FrameReader};
+use crate::codec::{FrameReader, send_encoded};
 use crate::{
-    encode, receive, send, Binding, Fault, Message, Result, Session, Side, StreamBinding,
-    StreamKind, IO_TIMEOUT, KEEPALIVE_INTERVAL, PEER_IDLE_TIMEOUT, VERSION,
+    Binding, Fault, IO_TIMEOUT, KEEPALIVE_INTERVAL, Message, PEER_IDLE_TIMEOUT, Result, Session,
+    Side, StreamBinding, StreamKind, VERSION, encode, receive, send,
 };
 use canaveral_capability::Error;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::time::{sleep_until, Instant};
+use tokio::time::{Instant, sleep_until};
 
 pub const MANAGED_FILE_WORK_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -52,7 +52,7 @@ impl Default for Deadlines {
             terminal_lifetime: Duration::from_secs(3600),
             display_lifetime: Duration::from_secs(600),
             network_lifetime: Duration::from_secs(3600),
-            network_idle: Duration::from_secs(900),
+            network_idle: Duration::from_mins(15),
         }
     }
 }
@@ -414,7 +414,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> NodeDriver<R, W> {
             let work = tokio::select! {
                 biased;
                 (kind, id) = timer => Work::Timer(kind, id),
-                _ = sleep_until(heartbeat) => Work::Heartbeat,
+                () = sleep_until(heartbeat) => Work::Heartbeat,
                 work = async {
                     tokio::select! {
                         message = self.frame.receive_active(reader, self.last_received) => Work::Incoming(message),

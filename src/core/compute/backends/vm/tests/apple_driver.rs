@@ -1,19 +1,19 @@
 #![cfg(feature = "testing")]
 
 use canaveral_vm::{
-    apple::{self, AppleDriver, Backend, Channel, Recovery},
-    apple_protocol::{self, Frame, Reply, Request},
-    testing::{driver_conformance, verify_supervisor, Fixture, LaunchCut, RecoveryCut, StopCut},
     Architecture, Boot, BootDisk, ContinuousInstant, Driver, DriverError, ErrorCode,
     InstanceHandle, Limits, Network, Observation, Probe, ReservedRun, Result, RunRef, StopOutcome,
     SupervisorToken, VmSpec, VmState,
+    apple::{self, AppleDriver, Backend, Channel, Recovery},
+    apple_protocol::{self, Frame, Reply, Request},
+    testing::{Fixture, LaunchCut, RecoveryCut, StopCut, driver_conformance, verify_supervisor},
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::Path,
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 use uuid::Uuid;
@@ -74,7 +74,7 @@ impl Channel for FakeChannel {
     fn exchange(&mut self, frame: Frame<Request>, _: Duration) -> io::Result<Frame<Reply>> {
         let mut bytes = Vec::new();
         apple_protocol::write(&mut bytes, &frame)?;
-        let frame = apple_protocol::read::<_, Request>(&bytes[..])?;
+        let frame = apple_protocol::read::<_, Request>(&*bytes)?;
         let guest = &mut *self.0.lock().unwrap();
         if matches!(frame.message, Request::Hello { .. }) {
             match guest.fault {
@@ -266,7 +266,7 @@ impl Channel for FakeChannel {
                 message: reply,
             },
         )?;
-        apple_protocol::read(&bytes[..])
+        apple_protocol::read(&*bytes)
     }
 
     fn reaped(&mut self) -> io::Result<bool> {
@@ -450,8 +450,8 @@ impl TestFixture {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
+            builder.permissions(fs::Permissions::from_mode(0o700))
+        };
         Self {
             root: builder.tempdir().unwrap(),
             installation: Uuid::new_v4(),
@@ -729,8 +729,8 @@ fn parent_loss_recovery_follows_the_helpers_proof() {
                 VmState::Paused
             } else {
                 VmState::Stopped
-            };
-        }
+            }
+        };
         drop(parent);
         let successor = fixture.reopen();
         let expected = if survived {
@@ -1525,7 +1525,7 @@ fn macos_stop_waits_for_a_late_generation_proof() {
 
 #[test]
 fn macos_recovers_the_gap_between_owner_and_run_writes() {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     for (owner_first, first_launch) in [(true, true), (true, false), (false, true), (false, false)]
     {

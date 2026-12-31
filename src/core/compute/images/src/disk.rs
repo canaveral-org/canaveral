@@ -1,7 +1,7 @@
 use crate::{Digest, Error};
 use rustix::fs::{self, AtFlags, FileType, FlockOperation, Mode, OFlags, RenameFlags, XattrFlags};
 use rustix::io::Errno;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::io::{Read, Write};
@@ -91,8 +91,9 @@ fn extended_acl(file: &File) -> Result<bool, Error> {
         fn acl_free(acl: *mut c_void) -> c_int;
     }
 
-    // Darwin ACLs can grant access despite 0600/0700. The open File owns
-    // this descriptor throughout the call. Free any allocated ACL once.
+    // Darwin ACLs can grant access despite 0600/0700.
+    // SAFETY: acl_get_fd_np takes only integers, and the open File owns this descriptor throughout
+    // the call.
     let acl = unsafe { acl_get_fd_np(file.as_raw_fd(), 0x100) };
     if acl.is_null() {
         return match std::io::Error::last_os_error().kind() {
@@ -100,6 +101,7 @@ fn extended_acl(file: &File) -> Result<bool, Error> {
             _ => Err(Error::Io),
         };
     }
+    // SAFETY: `acl` is the non-null ACL allocated above, and it is freed only here.
     if unsafe { acl_free(acl) } == 0 {
         Ok(true)
     } else {
@@ -112,7 +114,7 @@ fn local_filesystem(file: &File) -> bool {
         return false;
     };
     #[cfg(target_os = "linux")]
-    #[allow(clippy::unnecessary_cast)] // f_type is signed on some targets.
+    #[allow(clippy::unnecessary_cast, reason = "f_type is signed on some targets")]
     {
         matches!(stat.f_type as u64, 0xef53 | 0x5846_5342 | 0x9123_683e)
     }
@@ -261,7 +263,7 @@ impl Disk {
                     initialization.root
                 }
                 Some(initialization) if initialization.directory == id => {
-                    return Err(Error::JournalBehind)
+                    return Err(Error::JournalBehind);
                 }
                 Some(_) => return Err(Error::PrivateRoot),
                 None if !create => return Err(Error::JournalBehind),

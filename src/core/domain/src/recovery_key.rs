@@ -154,7 +154,7 @@ mod tests {
 
 /// Serde for a 64-byte signature, which serde's array support stops short of.
 pub(crate) mod signature_bytes {
-    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(value: &[u8; 64], out: S) -> Result<S::Ok, S::Error> {
         out.collect_seq(value.iter())

@@ -30,9 +30,11 @@ variable=CANAVERAL_CORE_LOSS_TIMING_PROFILE
 load_wait=30
 root_owner=0:0
 
-die() { printf 'lab apply-timing: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab apply-timing: %s\n' "$1" >&2; exit 1
+}
 pause() { sleep 1; }
-field() { sed -n "s/^$1=//p" <<< "$2"; }
+field() { sed -n "s/^$1=//p" <<<"$2"; }
 exists() { [[ -e $1 || -L $1 ]]; }
 sha() { sha256sum -- "$1" | cut -d' ' -f1; }
 ownership() { stat -c '%u %g %a %h' -- "$1"; }
@@ -83,14 +85,16 @@ verify_unit() {
   [[ $exe == "$daemon" ]] || die 'the daemon process is not the managed executable'
   ! grep -qz "^$variable=" "$proc/$pid/environ" || die 'the daemon process sets a timing profile path'
   environment=$(systemctl show-environment) || die 'cannot read the service manager environment'
-  ! grep -q "^$variable=" <<< "$environment" || die 'the service manager sets a timing profile path'
+  ! grep -q "^$variable=" <<<"$environment" || die 'the service manager sets a timing profile path'
   [[ $(field InvocationID "$show") =~ ^[0-9a-f]{32}$ ]] || die 'the daemon unit has no invocation ID'
   field InvocationID "$show"
 }
 
 # The directory, when it exists, is root's own 0755 directory and not a link.
 directory_state() {
-  if ! exists "$directory"; then echo absent; return; fi
+  if ! exists "$directory"; then
+    echo absent; return
+  fi
   [[ -d $directory && ! -L $directory && $(stat -c '%u %g %a' -- "$directory") == "${root_owner/:/ } 755" ]] ||
     die 'refusing a foreign /run/canaveral-lab'
   echo trusted
@@ -101,10 +105,14 @@ directory_state() {
 # is foreign or would replace a newer or conflicting profile, and is refused.
 file_state() {
   local found
-  if ! exists "$file"; then echo absent; return; fi
+  if ! exists "$file"; then
+    echo absent; return
+  fi
   [[ -f $file && ! -L $file && $(ownership "$file") == "${root_owner/:/ } 644 1" ]] ||
     die 'refusing a foreign loss-timing.json'
-  if [[ $(sha "$file") == "$envelope_sha" ]]; then echo current; return; fi
+  if [[ $(sha "$file") == "$envelope_sha" ]]; then
+    echo current; return
+  fi
   found=$(jq -er --arg installation "$installation" --argjson version "$version" '
     select(type == "object" and (keys == ["installationId", "profile"]) and (.installationId | type) == "string" and
       (.profile | type) == "object" and .profile.provenance == "measured-lab" and (.profile.version | type) == "number") |
@@ -113,7 +121,7 @@ file_state() {
     elif .profile.version == $version then "conflict"
     else "newer" end' "$file" 2>/dev/null) || die 'refusing a foreign loss-timing.json'
   case $found in
-    stale|older) echo "$found" ;;
+    stale | older) echo "$found" ;;
     conflict) die 'loss-timing.json holds a different profile with the same version' ;;
     *) die 'loss-timing.json holds a newer profile version' ;;
   esac
@@ -135,7 +143,7 @@ loaded() {
 
 ours() {
   jq -e --arg version "$version" --arg digest "sha256:$profile_sha" \
-    '.state == "loaded" and .version == $version and .digest == $digest' <<< "$1" >/dev/null
+    '.state == "loaded" and .version == $version and .digest == $digest' <<<"$1" >/dev/null
 }
 
 verify_all() {
@@ -159,7 +167,7 @@ inspect() {
 # version and a measured-lab profile with mesh drain bounds.
 receive() {
   local length=$1 incoming=$2
-  head -c "$length" > "$incoming"
+  head -c "$length" >"$incoming"
   [[ $(stat -c %s -- "$incoming") == "$length" && $(sha "$incoming") == "$envelope_sha" ]] ||
     die 'the received envelope differs from the one the Mac sent'
   jq -e --arg installation "$installation" --argjson version "$version" '
@@ -182,7 +190,7 @@ place() {
   fi
   file_now=$(file_state) || exit 1
   if [[ $file_now == current ]]; then
-    head -c "$length" > /dev/null
+    head -c "$length" >/dev/null
     jq -cn '{placed:false, previous:"current"}'
     return
   fi
@@ -213,9 +221,9 @@ restart() {
     if [[ $unit_state == active && $next =~ ^[0-9a-f]{32}$ && $next != "$expected" ]]; then
       report=$(loaded "$next") || exit 1
       if ours "$report"; then break; fi
-      jq -e '.state != "stale"' <<< "$report" >/dev/null ||
+      jq -e '.state != "stale"' <<<"$report" >/dev/null ||
         die 'the restarted daemon ignored the profile as stale: it names another installation'
-      jq -e '.state == "unknown"' <<< "$report" >/dev/null ||
+      jq -e '.state == "unknown"' <<<"$report" >/dev/null ||
         die 'the restarted daemon did not load this profile'
     elif [[ $unit_state != activating && $unit_state != active ]]; then
       die 'the restarted daemon did not stay active'
@@ -239,9 +247,18 @@ loss_apply_main() {
   [[ $installation =~ $id && $node =~ $id && $expected_boot =~ $id && $version =~ ^[1-9][0-9]{0,14}$ &&
     $envelope_sha =~ ^[0-9a-f]{64}$ && $profile_sha =~ ^[0-9a-f]{64}$ ]] || die 'invalid profile identity'
   case $operation in
-    inspect) [[ $# == 0 ]] || die 'inspect takes no further arguments'; inspect ;;
-    place) [[ $# == 1 ]] || die 'place takes the envelope length'; place "$1" ;;
-    restart) [[ $# == 1 ]] || die 'restart takes the inspected invocation ID'; restart "$1" ;;
+    inspect)
+      [[ $# == 0 ]] || die 'inspect takes no further arguments'
+      inspect
+      ;;
+    place)
+      [[ $# == 1 ]] || die 'place takes the envelope length'
+      place "$1"
+      ;;
+    restart)
+      [[ $# == 1 ]] || die 'restart takes the inspected invocation ID'
+      restart "$1"
+      ;;
     *) die 'unknown apply-timing operation' ;;
   esac
 }

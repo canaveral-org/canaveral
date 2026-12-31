@@ -306,7 +306,7 @@ fn a_repeated_registration_changes_nothing_and_another_is_refused() {
     assert_eq!(keeper.register(session, first.clone()), held);
     let other = Registration {
         generation: Uuid::from_u128(9),
-        ..first.clone()
+        ..first
     };
     assert_eq!(
         keeper.register(session, other),

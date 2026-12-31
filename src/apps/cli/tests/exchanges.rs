@@ -6,9 +6,9 @@
 #[path = "../../../sdk/rust/tests/support/replay.rs"]
 mod replay;
 
-use canaveral_sdk::{generate_credential, stored::SessionStore, ApiOrigin, CredentialKind, Uuid};
-use replay::{exchange, Replay};
-use serde_json::{json, Value};
+use canaveral_sdk::{ApiOrigin, CredentialKind, Uuid, generate_credential, stored::SessionStore};
+use replay::{Replay, exchange};
+use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -216,10 +216,10 @@ async fn the_cli_replays_the_first_release_corpus() {
 #[tokio::test(flavor = "multi_thread")]
 async fn project_admin_and_member_commands_send_public_wire_roles() {
     use axum::{
+        Router,
         body::Bytes,
         http::{HeaderMap, Method, Uri},
         routing::any,
-        Router,
     };
 
     let [organisation, project, member] = ids("createProjectMember").try_into().unwrap();
@@ -377,8 +377,10 @@ async fn project_admin_and_member_commands_send_public_wire_roles() {
     viewer.extend(["update", &member, "--version", "1", "viewer"]);
     let refused = session.run(&viewer).await;
     assert_eq!(refused.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&refused.stderr)
-        .contains("The viewer role no longer exists. Use member"));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("The viewer role no longer exists. Use member")
+    );
 
     let refused = session
         .run(&["member", "--organisation", &organisation, "create", "admin"])
@@ -458,10 +460,10 @@ async fn read_server(
     answer: impl Fn(&str, Option<&str>) -> (u16, Value) + Clone + Send + Sync + 'static,
 ) -> Replay {
     use axum::{
+        Router,
         body::Bytes,
         http::{HeaderMap, Method, Uri},
         routing::any,
-        Router,
     };
     Replay::start_with(|state| {
         let handler = move |method: Method, uri: Uri, headers: HeaderMap, bytes: Bytes| {
@@ -702,14 +704,16 @@ async fn upgrade_preview_names_organisations_whose_projects_cannot_be_listed() {
             "/openapi.json" => (200, preview_contract(&["owner", "member", "viewer"])),
             "/me" => {
                 let mut me = body("getMe").clone();
-                me["memberships"] = json!(organisations
-                    .iter()
-                    .map(|org| {
-                        let mut member = body("createOrganisationMember").clone();
-                        member["organisationId"] = org["id"].clone();
-                        member
-                    })
-                    .collect::<Vec<_>>());
+                me["memberships"] = json!(
+                    organisations
+                        .iter()
+                        .map(|org| {
+                            let mut member = body("createOrganisationMember").clone();
+                            member["organisationId"] = org["id"].clone();
+                            member
+                        })
+                        .collect::<Vec<_>>()
+                );
                 (200, me)
             }
             "/organisations" => (200, preview_page(organisations.clone(), None)),
@@ -764,10 +768,12 @@ async fn upgrade_preview_recognises_an_upgraded_daemon_without_any_grants() {
     .await;
     let report = Session::new(&api).ok(&["upgrade-preview"]).await;
     assert_eq!(report["outcome"], "already_upgraded");
-    assert!(report["message"]
-        .as_str()
-        .unwrap()
-        .contains("nothing to do"));
+    assert!(
+        report["message"]
+            .as_str()
+            .unwrap()
+            .contains("nothing to do")
+    );
     assert_eq!(api.requests().len(), 1);
 }
 
@@ -862,10 +868,10 @@ async fn member_history_reads_role_changes_and_passes_paging_options() {
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_commands_use_the_list_and_explain_refusals() {
     use axum::{
+        Router,
         body::Bytes,
         http::{HeaderMap, Method, Uri},
         routing::any,
-        Router,
     };
 
     const KEY: &str = "paused_microvm.retention";
@@ -981,9 +987,10 @@ async fn settings_commands_use_the_list_and_explain_refusals() {
         vec!["--operation-id", &id, "settings", "set", KEY, "30"],
     ] {
         assert_eq!(session.run(&args).await.status.code(), Some(2));
-        assert!(api
-            .requests()
-            .iter()
-            .all(|request| request["method"] == "GET"));
+        assert!(
+            api.requests()
+                .iter()
+                .all(|request| request["method"] == "GET")
+        );
     }
 }

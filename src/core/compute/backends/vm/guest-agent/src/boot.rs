@@ -23,9 +23,9 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::run;
+pub(crate) use linux::run;
 
-use canaveral_agent_protocol::boot::{valid_serial, Result, LAUNCH_DIRECTORY, MIN_WORKSPACE_BYTES};
+use canaveral_agent_protocol::boot::{LAUNCH_DIRECTORY, MIN_WORKSPACE_BYTES, Result, valid_serial};
 use rustix::process::{Pid, WaitOptions, WaitStatus};
 use std::io::{Read, Seek, SeekFrom};
 use std::process::{Command, Stdio};
@@ -171,7 +171,7 @@ fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustix::process::{kill_process, waitpid, Signal};
+    use rustix::process::{Signal, kill_process, waitpid};
     use std::io::Cursor;
 
     #[test]
@@ -255,7 +255,8 @@ mod tests {
             if !matches!(&seen, Ok(seen) if seen.contains("ended")) {
                 let _ = child.kill();
             }
-            watcher.join().unwrap().ok();
+            // The receiver is gone when the watch ended too late to be heard.
+            let _ = watcher.join().unwrap();
             let _ = child.wait();
             let seen = seen.expect("the watch notices");
             assert!(seen.contains(expected), "{seen}");

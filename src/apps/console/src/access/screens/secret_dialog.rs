@@ -6,8 +6,8 @@
 use crate::kit::{ButtonKind, ButtonState};
 use canaveral_sdk::Secret;
 use gpui_kit::{
-    prelude::FluentBuilder as _, App, AppContext as _, Context, Entity, IntoElement,
-    ParentElement as _, Render, ScrollHandle, Window,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, ScrollHandle,
+    Window, prelude::FluentBuilder as _,
 };
 
 use crate::{kit, model::text};
@@ -98,8 +98,7 @@ impl Render for SecretDialog {
         let shown = self
             .secret
             .as_ref()
-            .map(|secret| secret.expose().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|secret| secret.expose().to_owned());
         kit::column("shown-credential", kit::Gap::Group)
             .child(kit::note_in_card(
                 "warning",

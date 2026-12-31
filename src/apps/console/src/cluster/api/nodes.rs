@@ -4,19 +4,20 @@
 //! tool does, hands it to [`Mutations`] and says what to read again.
 
 use canaveral_sdk::{
+    Body, CredentialKind, ErrorCode, JoinStringError, RemoveNodeOptions, Secret, Uuid,
     compose_join_string, generate_credential,
     types::{
         ControlSetReport, Id, JoinMaterial, JoinToken, Node, NodeDefaults, NodeIdentityPatch,
         NodePlacementPut, NodeUsage,
     },
-    Body, CredentialKind, ErrorCode, JoinStringError, RemoveNodeOptions, Secret, Uuid,
 };
 use gpui_kit::{App, Entity};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
+    Live, MutationId, MutationState, Mutations,
     changes::{client, reads_again, report},
-    live, Live, MutationId, MutationState, Mutations,
+    live,
 };
 use crate::model::{
     errors::{self, Wording},

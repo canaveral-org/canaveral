@@ -117,10 +117,12 @@ fn local_name(labels: &[Vec<u8>]) -> bool {
     let labels: Vec<&[u8]> = labels.iter().map(Vec::as_slice).collect();
     match labels.as_slice() {
         [_] => true,
-        [.., b"local" | b"localhost" | b"lan" | b"internal" | b"home" | b"corp" | b"intranet"
-        | b"private" | b"onion"]
-        | [.., b"home", b"arpa"]
-        | [.., b"ip6", b"arpa"] => true,
+        [
+            ..,
+            b"local" | b"localhost" | b"lan" | b"internal" | b"home" | b"corp" | b"intranet"
+            | b"private" | b"onion",
+        ]
+        | [.., b"home" | b"ip6", b"arpa"] => true,
         [address @ .., b"in-addr", b"arpa"] => {
             reverse_address(address).is_none_or(|address| !crate::address::public(address))
         }
@@ -268,7 +270,7 @@ fn resolve_with_limit(
     answer[2] = 0x80 | (query[2] & 1);
     answer[3] = code;
     answer[11] = 0;
-    let mut count = 0u16;
+    let mut count = 0_u16;
     if question.r#type == 1 {
         if let Some(addresses) = addresses {
             if addresses.len() > (max_reply - answer.len()) / 16 {
@@ -363,7 +365,7 @@ mod tests {
         const AAAA: u16 = 28;
         let name: EndpointName = String::from("web").try_into().unwrap();
         let client = uuid::Uuid::from_u128(1).try_into().unwrap();
-        for replicas in 1..=4u8 {
+        for replicas in 1..=4_u8 {
             for (families, local) in [([A, AAAA], true), ([AAAA, A], false)] {
                 let mut rotation = Rotation::default();
                 let mut first = BTreeMap::<Ipv4Addr, usize>::new();
@@ -598,7 +600,7 @@ mod tests {
                 assert!(reply.len() <= MAX_QUERY && reply[..2] == input[..2]);
             }
         }
-        let mut compressed = valid.clone();
+        let mut compressed = valid;
         compressed[12] = 0xc0;
         assert_eq!(
             resolve(&compressed, true, |_| unreachable!()),
@@ -773,7 +775,7 @@ mod rotation {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
-pub(crate) use rotation::Rotation;
 #[cfg(test)]
 pub(crate) use rotation::NAMES_PER_CLIENT;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use rotation::Rotation;

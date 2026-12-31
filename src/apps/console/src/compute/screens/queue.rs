@@ -10,17 +10,17 @@ use canaveral_sdk::types::{
     EphemeralPolicy, EphemeralQueue, EphemeralRequest, EphemeralState, Id, OrganisationRole,
 };
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window, div,
 };
 
 use crate::{
-    api::{live, Live, Session},
+    api::{Live, Session, live},
     kit::{self, OnSelect, Symbol},
     model::{look::Kind, route::Route, text::queue as words},
 };
 
-use super::{scope::ProjectChoice, Navigate};
+use super::{Navigate, scope::ProjectChoice};
 
 /// What is read for the project chosen.
 struct Chosen {

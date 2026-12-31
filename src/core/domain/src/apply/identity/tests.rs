@@ -1277,7 +1277,7 @@ fn receipts_replay_after_their_target_is_revoked_but_not_after_the_actor_is() {
         Ok(View::Replay(Some(created.into())))
     );
     // Another operation with the same body is new work and is refused.
-    let mut again = create_key.clone();
+    let mut again = create_key;
     again.operation.as_mut().unwrap().id = id(802);
     assert_eq!(
         run(&mut world.tx, again),
@@ -1536,7 +1536,7 @@ fn stale_lease_grants_are_refused() {
     );
 
     // A released lease.
-    let mut released = world.tx.clone();
+    let mut released = world.tx;
     assert!(matches!(
         run(
             &mut released,
@@ -2637,9 +2637,11 @@ fn the_client_history_limit_discards_from_the_largest_share() {
             assert_eq!(page.items, vec![rows[0].clone()]);
         }
     }
-    assert!(index
-        .omitted_people
-        .contains_key(&world.accounts[&Who::Member]));
+    assert!(
+        index
+            .omitted_people
+            .contains_key(&world.accounts[&Who::Member])
+    );
 
     // A replay must not re-admit and evict this row again, which would
     // refresh the personal omission marker as if new history was lost.

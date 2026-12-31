@@ -1,13 +1,12 @@
 //! What the client does with the API's answers, against the API in memory.
 
 use canaveral_sdk::{
-    collect_pages,
-    testing::{FakeApi, FakeResponse, FakeStream},
     ApiOrigin, Body, Call, CanaveralClient, CapabilityCall, CapabilitySession, ClientOptions,
     CredentialKind, Credentials, Error, ErrorCode, ListOptions, UncertainMutationError,
-    UncertainReason, Uuid, WatchEvent, WatchKind, WatchScope,
+    UncertainReason, Uuid, WatchEvent, WatchKind, WatchScope, collect_pages,
+    testing::{FakeApi, FakeResponse, FakeStream},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
@@ -238,10 +237,12 @@ async fn a_cancelled_mutation_can_be_asked_for_again() {
     // Naming the ID it already has keeps what the call showed.
     let id = api.requests()[0].operation_id.unwrap();
     assert!(call.clone().operation_id(id).may_have_committed());
-    assert!(!call
-        .clone()
-        .operation_id(Uuid::new_v4())
-        .may_have_committed());
+    assert!(
+        !call
+            .clone()
+            .operation_id(Uuid::new_v4())
+            .may_have_committed()
+    );
 
     // Only a success settles it now.
     let missing = FakeResponse::problem(404, "not_found");
@@ -283,12 +284,9 @@ async fn no_retry_after_value_overflows_the_clock() {
         FakeResponse::problem(503, "unavailable").header("retry-after", "18446744073709551615");
     api.reply("createOrganisation", busy.clone());
     let error = uncertain(call.send().await);
-    let latest = std::time::SystemTime::now() + Duration::from_secs(60 * 60);
+    let latest = std::time::SystemTime::now() + Duration::from_hours(1);
     assert!(error.retry_at.unwrap() <= latest);
-    assert_eq!(
-        error.cause.retry_after(),
-        Some(Duration::from_secs(60 * 60))
-    );
+    assert_eq!(error.cause.retry_after(), Some(Duration::from_hours(1)));
 
     // A watch waits no longer either.
     let client = client(&api);
@@ -538,7 +536,7 @@ async fn a_watch_message_over_the_limit_ends_the_watch() {
     // The same message would come again after a reconnect, so it is final.
     let error = watch.next().await.unwrap().unwrap_err();
     assert!(
-        matches!(error, Error::ResponseTooLarge { limit: 131072 }),
+        matches!(error, Error::ResponseTooLarge { limit: 131_072 }),
         "{error:?}"
     );
     assert!(!error.is_transient());
@@ -627,9 +625,11 @@ async fn a_call_that_stops_waiting_closes_its_connection() {
     let mut connection = session(&api).connect().await.unwrap();
     // The caller drops the call after the request went out.
     let read = connection.call(operation("files.read", None));
-    assert!(tokio::time::timeout(Duration::from_millis(10), read)
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), read)
+            .await
+            .is_err()
+    );
     assert!(server.receive().await.is_some());
     // Its reply arrives late and must not answer the next call.
     server.send(json!({"type": "result", "value": "the first call's"}));
@@ -741,7 +741,7 @@ async fn a_command_is_followed_until_its_output_ends() {
 /// A valid PNG of grey RGB pixels: IHDR, one stored zlib block, IEND.
 fn png(width: u32, height: u32) -> Vec<u8> {
     fn crc(bytes: &[u8]) -> u32 {
-        let mut crc = !0u32;
+        let mut crc = !0_u32;
         for byte in bytes {
             crc ^= u32::from(*byte);
             for _ in 0..8 {
@@ -772,7 +772,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
         rows.push(0);
         rows.extend(std::iter::repeat_n(0x80, width as usize * 3));
     }
-    let (mut a, mut b) = (1u32, 0u32);
+    let (mut a, mut b) = (1_u32, 0_u32);
     for byte in &rows {
         a = (a + u32::from(*byte)) % 65521;
         b = (b + a) % 65521;

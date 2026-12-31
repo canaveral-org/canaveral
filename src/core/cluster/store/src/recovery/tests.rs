@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
+    OpenOptions, SqliteStore,
     database::save_raft_state,
     replication::{
         MembershipStep, MemoryNetwork, PeerIdentity, ReplicationOptions, Revision, TokioClock,
     },
-    OpenOptions, SqliteStore,
 };
 use openraft::vote::RaftLeaderId;
 use rusqlite::params;
@@ -100,7 +100,7 @@ impl Fixture {
 fn register_test_key(db: &Connection) -> StorageResult<()> {
     db.execute(
         "INSERT INTO recovery_public_key (singleton, public_key, revision) VALUES (1, ?1, 1)",
-        [[9u8; 32].as_slice()],
+        [[9_u8; 32].as_slice()],
     )
     .map(|_| ())
     .map_err(sql_error)
@@ -182,14 +182,14 @@ async fn surrender_refuses_ineligible_intents() {
             intent.fenced = [1, 4].map(Uuid::from_u128).into();
         }),
         ("candidate fenced", 4, |intent| {
-            intent.candidate = Uuid::from_u128(3)
+            intent.candidate = Uuid::from_u128(3);
         }),
         ("candidate outside voters", 4, |intent| {
-            intent.candidate = Uuid::from_u128(5)
+            intent.candidate = Uuid::from_u128(5);
         }),
         ("wrong epoch", 4, |intent| intent.epoch += 1),
         ("wrong installation", 4, |intent| {
-            intent.installation_id = Uuid::from_u128(11)
+            intent.installation_id = Uuid::from_u128(11);
         }),
         ("local outside voters", 4, |intent| {
             intent.voters.remove(&Uuid::from_u128(1));
@@ -537,7 +537,7 @@ async fn recovery_refuses_mismatched_or_incomplete_surrenders() {
         ("intent", |r| r.intent.approval_id = Uuid::from_u128(99)),
         ("epoch", |r| r.local.epoch += 1),
         ("installation", |r| {
-            r.local.installation_id = Uuid::from_u128(99)
+            r.local.installation_id = Uuid::from_u128(99);
         }),
         ("duplicate", |r| r.local.node_id = Uuid::from_u128(1)),
         ("fenced", |r| r.local.node_id = Uuid::from_u128(3)),
@@ -1141,11 +1141,13 @@ async fn seeded_self_pledge_refuses_conversion() {
 
     let mut prepared = prepared_fixture(&local.path, local.local).await;
     assert_eq!(prepared.journal(clock_sample(1, 100)).await.unwrap(), None);
-    assert!(prepared
-        .journal(clock_sample(1, 110))
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        prepared
+            .journal(clock_sample(1, 110))
+            .await
+            .unwrap()
+            .is_some()
+    );
 
     // Isolate the seed guard from the separate guard for a collected receipt.
     local

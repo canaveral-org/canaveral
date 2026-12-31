@@ -1,17 +1,18 @@
-use super::{local_cluster, CommittedState, LocalCluster, Refusal, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
+use super::{CommittedState, LocalCluster, Refusal, Result, local_cluster};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use canaveral_domain_cluster::{Node, NodeState};
 use canaveral_domain_foundation::NodeActor;
 use rustls::{
+    CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, ServerConfig,
+    SignatureScheme,
     client::{
+        Resumption,
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        verify_server_cert_signed_by_trust_anchor, Resumption,
+        verify_server_cert_signed_by_trust_anchor,
     },
     crypto::{ring::default_provider, verify_tls12_signature, verify_tls13_signature},
     pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime},
-    server::{danger::ClientCertVerifier, ParsedCertificate, WebPkiClientVerifier},
-    CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, ServerConfig,
-    SignatureScheme,
+    server::{ParsedCertificate, WebPkiClientVerifier, danger::ClientCertVerifier},
 };
 use std::sync::Arc;
 use uuid::Uuid;

@@ -5,7 +5,7 @@ use super::*;
 use canaveral_capability::{
     AppCrash, AppCrashRead, AppLog, AppLogLine, ByteRange, Bytes, CHUNK_BYTES,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// How far back a log is read. The log of a whole system fills quickly.
 const PAST: &str = "10m";

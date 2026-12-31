@@ -69,8 +69,12 @@ public func continuousNanoseconds() -> UInt64 {
     public var installOutcomeUnavailable: Bool { pendingInstallOutcome != nil || installOutcomeUnresolved }
     private let beforeExecution: () throws -> Void
 
-    public init(guest: any Guest, supervised: Bool, now: @escaping @Sendable () -> UInt64 = continuousNanoseconds,
-                beforeExecution: @escaping () throws -> Void = {}) {
+    public init(
+        guest: any Guest,
+        supervised: Bool,
+        now: @escaping @Sendable () -> UInt64 = continuousNanoseconds,
+        beforeExecution: @escaping () throws -> Void = {}
+    ) {
         self.guest = guest
         self.supervised = supervised
         self.now = now
@@ -79,10 +83,10 @@ public func continuousNanoseconds() -> UInt64 {
 
     public var state: GuestState {
         if installOutcomeUnavailable { return .unknown }
-        guard installing || guest.state == .configured else { return guest.state }
-        guard let installPhase else { return guest.state }
+        guard installing || guest.state == .configured, let installPhase else { return guest.state }
         return GuestState(rawValue: installPhase.rawValue) ?? .unknown
     }
+
     private var expired: Bool { deadline.map { now() >= $0 } ?? false }
 
     public func arm(instant: UInt64, epoch proposed: UInt64) throws {
@@ -105,7 +109,7 @@ public func continuousNanoseconds() -> UInt64 {
 
     public func resume() async throws {
         if fenced || sleeping || disconnected || expired { throw PolicyError.expired }
-        if supervised && deadline == nil { throw PolicyError.unarmed }
+        if supervised, deadline == nil { throw PolicyError.unarmed }
         if transition { throw PolicyError.transition }
         if installOutcomeUnavailable { throw PolicyError.installOutcomeUnavailable }
         if let installFailure { throw installFailure }
@@ -147,7 +151,7 @@ public func continuousNanoseconds() -> UInt64 {
             defer { installing = false; transition = false }
             var failure: PolicyError?
             do {
-                if !fenced && !expired {
+                if !fenced, !expired {
                     try beforeExecution()
                     try await guest.install()
                 }

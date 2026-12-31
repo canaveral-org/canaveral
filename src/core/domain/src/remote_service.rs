@@ -4,7 +4,7 @@ use canaveral_domain_container::ServiceImages;
 pub use canaveral_domain_container::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 use canaveral_domain_foundation::{Object, ProjectScope, Timestamp, Version};
 use canaveral_domain_storage::OwnImageSpec;
-use serde::{de::Error, Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 

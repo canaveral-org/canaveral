@@ -25,6 +25,12 @@ into code, commits or pull requests.
 
 Before your first commit in a clone, run `npm run setup` (or `npm run hooks` for just the hooks), and follow [commits and pull requests](.github/CONTRIBUTING.md#commits-and-pull-requests) so every pull request stays one clean, conventional change.
 
+Tools own the layout and most of the style, and CI checks the whole repository. Run
+`npm run lint:fix` before every commit, and Clippy for the crates you changed. Fix
+what is left; do not silence a rule without a reason on the same line, and do not
+loosen a shared rule as part of other work. [Checks](.github/CONTRIBUTING.md#checks)
+lists the tools and their settings.
+
 Every core functional change extends the tests and the coverage map. See
 [Testing](https://linear.app/seventwo/document/testing-11247e2282e3).
 

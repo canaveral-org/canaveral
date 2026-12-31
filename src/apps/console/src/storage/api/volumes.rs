@@ -1,14 +1,14 @@
 //! The changes of a volume.
 
 use canaveral_sdk::{
-    types::{Id, VolumeCreate, VolumeEdit, VolumePlacement, VolumePlacementLocal},
     Uuid,
+    types::{Id, VolumeCreate, VolumeEdit, VolumePlacement, VolumePlacementLocal},
 };
 use gpui_kit::App;
 
 use super::{
-    changes::{client, send, send_versioned},
     MutationId, Place, Revision,
+    changes::{client, send, send_versioned},
 };
 use crate::model::errors::Wording;
 

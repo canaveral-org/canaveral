@@ -122,7 +122,7 @@ fn bounded(file: File) -> Result<Vec<u8>, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     fn profile(provenance: &str) -> serde_json::Value {
         serde_json::json!({

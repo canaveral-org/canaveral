@@ -42,7 +42,7 @@ final class WatchdogProcessTests: XCTestCase {
             }
         }
         wait(for: [ended], timeout: 15)
-        if process.isRunning && XCTWaiter.wait(for: [expectationForExit(process)], timeout: 2) != .completed {
+        if process.isRunning, XCTWaiter.wait(for: [expectationForExit(process)], timeout: 2) != .completed {
             process.terminate()
         }
         process.waitUntilExit()

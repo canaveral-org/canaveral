@@ -1,7 +1,7 @@
 //! The JSON of every Foundation value, as the replay goldens hold it.
 
 use super::*;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use uuid::Uuid;
 

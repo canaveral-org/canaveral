@@ -5,14 +5,14 @@
 //! explicit null to disconnect.
 
 use canaveral_sdk::{
-    types::{DatabaseBinding, DatabaseRunning, DatabaseSpec, Id},
     Uuid,
+    types::{DatabaseBinding, DatabaseRunning, DatabaseSpec, Id},
 };
 use gpui_kit::App;
 
 use super::{
-    changes::{client, send},
     MutationId,
+    changes::{client, send},
 };
 use crate::model::{databases::DatabaseEntry, errors::Wording};
 

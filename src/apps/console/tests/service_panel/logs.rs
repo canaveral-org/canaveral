@@ -1,8 +1,8 @@
 use super::*;
 use canaveral_console::api::Session;
-use common::{log_copy, log_line, log_page, log_run, NODE_ONE, NODE_TWO};
+use common::{NODE_ONE, NODE_TWO, log_copy, log_line, log_page, log_run};
 use gpui_kit::{
-    div, Context, Entity, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window,
+    Context, Entity, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, div,
 };
 
 const AT: u64 = 1_798_500_000_000;
@@ -84,7 +84,7 @@ fn choose(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
 
 #[gpui_kit::test]
 async fn service_log_gap_notices_wrap_in_the_smallest_window(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, VisualTestContext};
+    use gpui_kit::{VisualTestContext, px, size};
 
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
@@ -592,7 +592,7 @@ async fn logs_wait_for_a_frame_before_following_again(cx: &mut TestAppContext) {
         host.update(cx, |host, cx| {
             host.shown = true;
             cx.notify();
-        })
+        });
     });
     draw(cx, window);
     settle(cx);
@@ -825,11 +825,13 @@ async fn another_service_starts_in_overview_and_cannot_show_a_late_answer(cx: &m
     assert!(!overview.contains("Log lines"));
     open_logs(cx, window);
     assert!(!said(cx, window).contains("Late answer from another service"));
-    assert!(fixture
-        .api
-        .requests()
-        .iter()
-        .any(|it| it.path.ends_with(&format!("/{NODE_TWO}/logs"))));
+    assert!(
+        fixture
+            .api
+            .requests()
+            .iter()
+            .any(|it| it.path.ends_with(&format!("/{NODE_TWO}/logs")))
+    );
 }
 
 #[gpui_kit::test]

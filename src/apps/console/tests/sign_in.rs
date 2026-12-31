@@ -11,13 +11,13 @@ use canaveral_console::model::{
 };
 use canaveral_console::{kit::Field, shell::Shell};
 use canaveral_sdk::{
+    ErrorCode,
     stored::{ProfileName, StoreError},
     testing::FakeResponse,
-    ErrorCode,
 };
-use common::{click, field, open, operations, settle, spoken, state, type_into, Fixture, ADA};
+use common::{ADA, Fixture, click, field, open, operations, settle, spoken, state, type_into};
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, test::TestWindowExt as _,
 };
 use serde_json::Value;
 

@@ -4,8 +4,8 @@ use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
 use canaveral_domain_container::{
-    eligible, eligible_as, serves, serves_as, EXECUTOR_VOLUMES_FEATURE, HOST_EXECUTION_SLOTS,
-    MAX_SERVICE_REPLICAS,
+    EXECUTOR_VOLUMES_FEATURE, HOST_EXECUTION_SLOTS, MAX_SERVICE_REPLICAS, eligible, eligible_as,
+    serves, serves_as,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -199,7 +199,10 @@ fn registry_allowed(
         .contains(&ImageSource::Registry))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn choose(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -261,7 +264,10 @@ struct PlacementSelection {
 }
 
 /// Places the slot `replica`, whether or not the service wants it yet.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn place(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -286,7 +292,10 @@ fn place(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn place_with_settings(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -493,7 +502,10 @@ pub(in crate::apply) enum HostVerdict {
 
 /// Judge one host for one replica slot. Placement takes only candidates;
 /// the public status also reads the refusals.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 pub(in crate::apply) fn host_verdict(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -617,7 +629,10 @@ fn uses_executor(
 
 /// Every check of [`host_verdict`] apart from the host's room: what the
 /// replica asks of a host that passes, or why the host is refused.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 pub(in crate::apply) fn host_request(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -643,7 +658,10 @@ pub(in crate::apply) fn host_request(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn check_host_request(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -1066,7 +1084,10 @@ pub(in crate::apply) fn ready(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn host_step(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -1335,7 +1356,7 @@ fn project_stopping(
         return Ok(());
     }
     let clock = maintenance::clock(reader)?.at;
-    let mut left = 0u16;
+    let mut left = 0_u16;
     let mut away = std::collections::BTreeSet::new();
     let mut removed = std::collections::BTreeSet::new();
     let mut attached = std::collections::BTreeSet::new();
@@ -1625,7 +1646,10 @@ fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&st
 /// copy moves without one. After an error it stays: elsewhere it may fail too.
 /// A service with volumes stays with them: it stops once no service that can
 /// move is left on the host, and comes back when the host does.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn due_move(
     reader: &impl Reader,
     quota: &impl TenantQuota,
@@ -2085,12 +2109,12 @@ fn due_move(
                     // A full cluster can reuse room held by an old copy that
                     // has never proved its settings and is not serving.
                     // Leave the room alone while a drain cover serves for it.
-                    _ if change::in_place(&copies, home)
-                        && !serves
-                        && !proven(home)
-                        && !rollout.in_place_failed
-                        && !retained
-                        && !(covered && reservation(home)?.is_some())
+                    _ if !(!change::in_place(&copies, home)
+                        || serves
+                        || proven(home)
+                        || rollout.in_place_failed
+                        || retained
+                        || covered && reservation(home)?.is_some())
                         && takes_over(reader, holds, value, home, clock, gate, secret_files)? =>
                     {
                         Some(ServiceMove::Replace { replica: home })
@@ -2358,7 +2382,7 @@ fn due_move(
                                 )? {
                                     match startup(replica) {
                                         None => {
-                                            return Ok(Some(ServiceMove::Trial { slot: replica }))
+                                            return Ok(Some(ServiceMove::Trial { slot: replica }));
                                         }
                                         Some(trial) if clock < trial.until => continue,
                                         Some(_) => {}
@@ -2606,7 +2630,10 @@ fn due_move(
 }
 
 /// Whether returning this reservation gives the target enough room on its host.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn fits_after_release(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -3366,7 +3393,10 @@ fn give_back(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 pub(in crate::apply) fn prepare(
     reader: &impl Reader,
     quota: &impl TenantQuota,
@@ -4066,7 +4096,10 @@ pub(in crate::apply) fn raise_generation(
     Ok(Some(plan))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn report(
     reader: &impl Reader,
     quota: &impl TenantQuota,

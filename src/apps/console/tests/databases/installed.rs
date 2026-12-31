@@ -1,7 +1,7 @@
-use canaveral_sdk::{types::DatabaseSpec, ListOptions, Uuid};
+use canaveral_sdk::{ListOptions, Uuid, types::DatabaseSpec};
 
-use super::{common, dialog, retype, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use super::{Route, TestAppContext, common, dialog, retype, visit};
+use common::daemon::{Installation, next_poll, shows};
 
 #[gpui_kit::test]
 async fn sqlite_database_records_follow_creation_and_deletion(cx: &mut TestAppContext) {
@@ -76,9 +76,11 @@ async fn sqlite_database_records_follow_creation_and_deletion(cx: &mut TestAppCo
         .read(client.create_database(organisation, project, external, body))
         .unwrap();
     next_poll(cx);
-    assert!(list()
-        .iter()
-        .any(|database| database.id == external && database.spec.name == "sdk-db"));
+    assert!(
+        list()
+            .iter()
+            .any(|database| database.id == external && database.spec.name == "sdk-db")
+    );
     shows(cx, window, "sdk-db, SQLite, Not connected");
 
     action(cx, "delete");

@@ -53,9 +53,9 @@ mod volumes;
 use std::{ffi::OsString, fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use canaveral_sdk::{
-    stored::{read_ca_certificate, Profile, ProfileName, ProfileStore, SessionStore, StoreError},
-    types::{Id, Me},
     ApiOrigin, CanaveralClient, ClientOptions, ConfigError, Credentials, Error, ErrorCode, Url,
+    stored::{Profile, ProfileName, ProfileStore, SessionStore, StoreError, read_ca_certificate},
+    types::{Id, Me},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 
@@ -72,25 +72,25 @@ pub use databases::{bind_database, create_database, delete_database, set_databas
 pub use ephemeral::{cancel_ephemeral, release_ephemeral, renew_ephemeral};
 pub use images::lookup_image;
 pub use ingress::{
-    claim_hostname, publish, published, verify_hostname, withdraw_hostname, withdraw_publication,
-    Published,
+    Published, claim_hostname, publish, published, verify_hostname, withdraw_hostname,
+    withdraw_publication,
 };
-pub use live::{change_setting, LastRead, Live, WithSpec};
+pub use live::{LastRead, Live, WithSpec, change_setting};
 pub(crate) use local_ports::open_app_port;
-pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
+pub use local_ports::{LocalPortState, LocalPorts, close_local_port, open_local_port};
 pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
-    create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
-    set_draining, set_node_defaults, Membership,
+    Membership, create_join_token, edit_node, manage_control, remove_node, revoke_join_token,
+    rotate_identity, set_draining, set_node_defaults,
 };
-pub use outlines::{project_picture, Look, ProjectLists};
+pub use outlines::{Look, ProjectLists, project_picture};
 pub(crate) use permanent::change_canvas_service;
 pub(crate) use permanent::link_canvas_address;
 pub use permanent::{
-    change_volumes, create_from_json, create_route, create_service, create_vm, delete,
+    Kind, Place, change_volumes, create_from_json, create_route, create_service, create_vm, delete,
     edit_container, edit_from_json, edit_route, edit_secrets, edit_size, edit_vm, edit_volumes,
-    manage, new_id, restart, roll_back_service, set_internet, set_stopped, spec_text, Kind, Place,
+    manage, new_id, restart, roll_back_service, set_internet, set_stopped, spec_text,
 };
 pub use project_canvas::place_blocks;
 pub use revisions::Revision;
@@ -944,18 +944,20 @@ struct Signing {
 /// again when another program has changed them, such as `canaveral login` or
 /// `canaveral logout` in a terminal.
 fn poll(profiles: ProfileStore, cx: &mut Context<Session>) -> Task<()> {
-    cx.spawn(async move |this, cx| loop {
-        cx.background_executor().timer(POLL).await;
-        let profiles = profiles.clone();
-        let read = cx.update(|cx| bridge::run_blocking(cx, move || profiles.generation().ok()));
-        let generation = read.await;
-        let changed = this.update(cx, |this, cx| {
-            if this.generation != generation && this.state != model::Session::Connecting {
-                this.connect(cx);
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(POLL).await;
+            let profiles = profiles.clone();
+            let read = cx.update(|cx| bridge::run_blocking(cx, move || profiles.generation().ok()));
+            let generation = read.await;
+            let changed = this.update(cx, |this, cx| {
+                if this.generation != generation && this.state != model::Session::Connecting {
+                    this.connect(cx);
+                }
+            });
+            if changed.is_err() {
+                return;
             }
-        });
-        if changed.is_err() {
-            return;
         }
     })
 }

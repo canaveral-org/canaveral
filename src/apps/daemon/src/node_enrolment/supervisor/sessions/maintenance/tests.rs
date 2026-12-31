@@ -2,11 +2,11 @@
 //! solicitation checks, and the unchanged encoding of the existing
 //! operations.
 use super::*;
-use crate::node_enrolment::supervisor::sessions::{tests::fixture, Exact, Operation, Reply, State};
+use crate::node_enrolment::supervisor::sessions::{Exact, Operation, Reply, State, tests::fixture};
 use canaveral_domain::MAX_MAINTENANCE_DURATION_NS;
 use canaveral_supervisor::{
-    renewal::Execution, ClockOrigin, Deadline, InstalledMaintenance, Instant,
-    MaintenanceConfirmation,
+    ClockOrigin, Deadline, InstalledMaintenance, Instant, MaintenanceConfirmation,
+    renewal::Execution,
 };
 use serde_json::json;
 

@@ -15,8 +15,7 @@ pub const ONE_COPY: &str =
     "Only a service with one copy can have a volume, because one copy writes to it.";
 
 pub const NEW: &str = "New volume";
-pub const NEW_INTRO: &str =
-    "Room on a machine that stays when the app is replaced. After this, you give it to the service.";
+pub const NEW_INTRO: &str = "Room on a machine that stays when the app is replaced. After this, you give it to the service.";
 /// A volume without a name goes by its folder.
 pub const NAME_FIELD: &str = "Name, such as uploads (you can leave it empty)";
 pub const SIZE_FIELD: &str = "Size in GB";
@@ -44,17 +43,14 @@ pub const FOLLOWS: &str = "The service then runs on the machine that has the vol
 
 pub const TAKE: &str = "Take away";
 pub const TAKE_TITLE: &str = "Take a volume from the service";
-pub const TAKE_INTRO: &str =
-    "This replaces the copy that runs with one that does not have the files. An app that needs them may not start.";
-pub const TAKE_LATER_INTRO: &str =
-    "The service does not have the files when it starts again. An app that needs them may not start.";
+pub const TAKE_INTRO: &str = "This replaces the copy that runs with one that does not have the files. An app that needs them may not start.";
+pub const TAKE_LATER_INTRO: &str = "The service does not have the files when it starts again. An app that needs them may not start.";
 /// What becomes of the data.
 pub const KEPT: &str =
     "The volume stays in the project with everything in it. You can give it back.";
 /// The same for the last volume of a service, for someone who may give it back
 /// only while the service runs on its machine.
-pub const KEPT_THERE: &str =
-    "The volume stays in the project with everything in it. Without it, the service may start on another machine. Then only an operator can give it back.";
+pub const KEPT_THERE: &str = "The volume stays in the project with everything in it. Without it, the service may start on another machine. Then only an operator can give it back.";
 
 /// Why nothing can be added.
 pub fn full(several: bool) -> String {

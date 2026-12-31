@@ -530,10 +530,12 @@ mod tests {
         assert!(!RelayAuthority::OwnNode.needs_voter());
         assert!(RelayAuthority::Credential.needs_voter());
         assert!(RelayAuthority::Voter.needs_voter());
-        assert!(RelayAuthority::Report {
-            node: Uuid::from_u128(2)
-        }
-        .needs_voter());
+        assert!(
+            RelayAuthority::Report {
+                node: Uuid::from_u128(2)
+            }
+            .needs_voter()
+        );
     }
 
     #[test]

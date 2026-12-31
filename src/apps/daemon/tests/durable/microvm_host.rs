@@ -3,7 +3,7 @@
 //! inputs and runs these tests as root in a disposable machine.
 
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 const IMAGE: &str = "small";
 
@@ -779,7 +779,7 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
     // A whole file goes there and comes back.
     let folder = tempfile::tempdir().unwrap();
     let (here, copy) = (folder.path().join("here"), folder.path().join("copy"));
-    let data: Vec<u8> = (0..3_000_000u64).map(|n| (n * n % 251) as u8).collect();
+    let data: Vec<u8> = (0..3_000_000_u64).map(|n| (n * n % 251) as u8).collect();
     std::fs::write(&here, &data).unwrap();
     let upload = json!({"file": here, "path": "data.bin", "replace": false, "mode": 0o600});
     let sent = agent.call("files_upload", on_target(Some(4), upload)).await;
@@ -801,7 +801,7 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
     let download = on_target(Some(next + 1), download);
     let saved = agent.call("files_download", download).await.unwrap();
     assert_eq!(saved["bytes"], 2 * data.len());
-    assert!(std::fs::read(&copy).unwrap() == [&data[..], &data].concat());
+    assert_eq!(std::fs::read(&copy).unwrap(), [(&*data), &data].concat());
     let next = saved["nextMutation"].as_u64().unwrap();
 
     // It opens a port of a program that keeps running.

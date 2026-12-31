@@ -3,8 +3,8 @@
 use super::*;
 use canaveral_supervisor::{Deadline, Instant as BootInstant};
 use canaveral_vm::{
-    qemu::{Config, QemuDriver},
     Limits, RunRef,
+    qemu::{Config, QemuDriver},
 };
 use std::{
     env, fs,

@@ -2,7 +2,7 @@ use super::*;
 #[cfg(any(target_os = "linux", test))]
 use canaveral_supervisor::{BootClock, Instant};
 #[cfg(any(target_os = "linux", test))]
-use canaverald::control_renewal::{roster_from_verified_checkpoint, AuthorityEpoch};
+use canaverald::control_renewal::{AuthorityEpoch, roster_from_verified_checkpoint};
 use std::path::PathBuf;
 
 pub(super) use canaveral_domain::HOST_EXECUTION_SLOTS;
@@ -361,7 +361,7 @@ impl Queue {
                     .map(Into::into)
                     .collect(),
                 PermanentConfig::Vm(_) => [LINUX_VM_FEATURE.to_owned()].into(),
-                _ => return Err(local("host_executor_wrong_work")),
+                PermanentConfig::Route(_) => return Err(local("host_executor_wrong_work")),
             },
             installation: self.subject.installation_id,
             generation: Uuid::new_v4(),
@@ -1264,7 +1264,10 @@ mod fence_floor;
 #[cfg(any(target_os = "linux", test))]
 mod liveness;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) mod organisation;
 #[cfg(any(target_os = "linux", test))]
 mod output;
@@ -1281,7 +1284,10 @@ mod recovery;
 #[cfg(any(target_os = "linux", test))]
 mod settled;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 mod socket;
 #[cfg(any(target_os = "linux", test))]
 mod threads;
@@ -1293,7 +1299,7 @@ mod worker;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use worker::reads_machines;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
-pub(crate) use worker::{move_networks, FixtureControl};
+pub(crate) use worker::{FixtureControl, move_networks};
 
 #[cfg(test)]
 pub(super) mod tests {
@@ -1395,7 +1401,7 @@ pub(super) mod tests {
         assert!(!retirement.due(idle));
         let start = idle + NAMESPACE_SETTLE;
         assert!(retirement.due(start));
-        let (_, logged) = conditions(|| {
+        let ((), logged) = conditions(|| {
             retirement.record(start, Ok(Some(Err(Present(vec!["lease l".into()])))));
             retirement.record(start, Ok(Some(Err(Present(vec!["lease l".into()])))));
         });
@@ -1403,7 +1409,7 @@ pub(super) mod tests {
         assert!(!retirement.due(start + NAMESPACE_RETRY - std::time::Duration::from_millis(1)));
         assert!(retirement.due(start + NAMESPACE_RETRY));
         // A changed reason is named again; a removal is named and resets.
-        let (_, logged) = conditions(|| {
+        let ((), logged) = conditions(|| {
             retirement.record(start, Err(()));
             retirement.record(start, Ok(Some(Ok(2))));
             retirement.record(start, Ok(None));
@@ -1423,7 +1429,7 @@ pub(super) mod tests {
         let start = start + NAMESPACE_SETTLE;
         assert!(retirement.due(start));
         // Images waiting for a stopped service are no fault to report.
-        let (_, logged) = conditions(|| retirement.record(start, Ok(Some(Err(ImagesKept(2))))));
+        let ((), logged) = conditions(|| retirement.record(start, Ok(Some(Err(ImagesKept(2))))));
         assert!(logged.is_empty());
         assert!(!retirement.due(start + NAMESPACE_RETRY));
         assert!(retirement.due(start + IMAGES_RETRY));
@@ -1516,9 +1522,11 @@ pub(super) mod tests {
         cut.attachment = Some(1);
         save(&path, &cut, true).unwrap();
         assert!(committed());
-        assert!(!queue
-            .fixture_attachment_committed(work, Uuid::new_v4())
-            .unwrap());
+        assert!(
+            !queue
+                .fixture_attachment_committed(work, Uuid::new_v4())
+                .unwrap()
+        );
         cut.done = true;
         save(&path, &cut, true).unwrap();
         assert!(!committed());
@@ -1558,7 +1566,7 @@ pub(super) mod tests {
         assert!(receipt.exists() && pin.exists());
         private_file::remove_durable(&pin).unwrap();
         queue.prune_retired_sidecars(&intent).unwrap();
-        let reopened = Queue::open_with_clock(queue.root.clone(), subject, None).unwrap();
+        let reopened = Queue::open_with_clock(queue.root, subject, None).unwrap();
         assert_eq!(reopened.intent(&dispatch).unwrap(), Some(intent.clone()));
         reopened.prune_retired_sidecars(&intent).unwrap();
         reopened
@@ -1651,7 +1659,7 @@ pub(super) mod tests {
         assert!(!queue.retirement_confirmed(&intent, &[]));
         private_file::write_durable(&receipt_path, &original, true).unwrap();
         queue.acknowledge_terminal(report).unwrap();
-        let reopened = Queue::open_with_clock(queue.root.clone(), subject, None).unwrap();
+        let reopened = Queue::open_with_clock(queue.root, subject, None).unwrap();
         assert!(reopened.retirement_confirmed(&intent, &[]));
         let mut other = intent.clone();
         other.generation = Uuid::new_v4();
@@ -1883,7 +1891,7 @@ pub(super) mod tests {
                 .unwrap();
             assert_eq!(condition().as_deref(), Some(loss.condition()));
         }
-        let reopened = Queue::open_with_clock(queue.root.clone(), subject, None).unwrap();
+        let reopened = Queue::open_with_clock(queue.root, subject, None).unwrap();
         reopened
             .save_receipt(&intent, Uuid::nil(), Instant(0), RemoteResult::Unknown)
             .unwrap();
@@ -1914,7 +1922,7 @@ pub(super) mod tests {
             .unwrap();
         let other = Intent {
             generation: Uuid::from_u128(99),
-            ..intent.clone()
+            ..intent
         };
         reopened
             .save_receipt(&other, Uuid::nil(), Instant(0), RemoteResult::Unknown)
@@ -2170,7 +2178,10 @@ pub(super) mod tests {
         // The intent as executors read it before the features existed.
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        #[allow(dead_code)]
+        #[allow(
+            dead_code,
+            reason = "only decoding is tested; nothing reads the fields"
+        )]
         struct EarlierIntent {
             installation: Uuid,
             generation: Uuid,

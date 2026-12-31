@@ -1,6 +1,6 @@
 use crate::{
-    spec::{is_launcher, is_own},
     ContainerSpec, VolumeMount,
+    spec::{is_launcher, is_own},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -85,7 +85,7 @@ fn exact_task_mount(info: &str, mount_id: u64, mount: &VolumeMount) -> bool {
 }
 
 #[cfg(any(test, target_os = "linux"))]
-use crate::{registry::RegistryProject, AttachmentId, Error, Execution, Id, MemberName};
+use crate::{AttachmentId, Error, Execution, Id, MemberName, registry::RegistryProject};
 #[cfg(any(test, target_os = "linux"))]
 use uuid::Uuid;
 
@@ -273,7 +273,7 @@ mod tests {
             (vec![secrets.clone(), launcher], &["/run/canaveral"]),
             (vec![secrets.clone()], &["/run/secrets"]),
             (vec![secrets.clone()], &["/run/secrets/more"]),
-            (vec![data.clone(), secrets.clone()], &["/var/lib/data/x"]),
+            (vec![data.clone(), secrets], &["/var/lib/data/x"]),
             (vec![data, mount(8, crate::SECRETS_DIRECTORY, true)], &[]),
         ] {
             assert!(
@@ -323,8 +323,8 @@ pub use linux::{GUEST_UID, RAMFS_MAGIC};
 mod linux {
     use super::*;
     use crate::{
-        spec::{is_model, is_secrets},
         ReplicaSpec,
+        spec::{is_model, is_secrets},
     };
     use rustix::fd::OwnedFd;
     use rustix::fs::{self, AtFlags, Mode, OFlags, StatVfsMountFlags, StatxAttributes, StatxFlags};
@@ -833,12 +833,14 @@ mod linux {
                 source_path(Path::new("/run/pilot/config")).unwrap(),
                 "/run/pilot/config"
             );
-            assert!(source_identity(
-                "/run/canaveral-nonexistent-directory/volume",
-                true,
-                Uuid::nil()
-            )
-            .is_err());
+            assert!(
+                source_identity(
+                    "/run/canaveral-nonexistent-directory/volume",
+                    true,
+                    Uuid::nil()
+                )
+                .is_err()
+            );
         }
     }
 }

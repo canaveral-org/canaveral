@@ -555,7 +555,7 @@ struct Signals {
 
 impl Signals {
     fn listen() -> Result<Self, Failure> {
-        use tokio::signal::unix::{signal, SignalKind};
+        use tokio::signal::unix::{SignalKind, signal};
         let failure = |_| local("could not register shutdown signal handlers");
         Ok(Self {
             interrupt: signal(SignalKind::interrupt()).map_err(failure)?,

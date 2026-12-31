@@ -16,13 +16,13 @@ use canaveral_sdk::{
     types::Id,
 };
 use common::{
-    click, click_far, found_image, open, press, press_far, retype, running_service, settle, spoken,
-    value, visit, Fixture, LAB, PROJECT, SERVICE,
+    Fixture, LAB, PROJECT, SERVICE, click, click_far, found_image, open, press, press_far, retype,
+    running_service, settle, spoken, value, visit,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn id(text: &str) -> Id {
     text.parse().unwrap()
@@ -226,7 +226,7 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
         ],
     );
     click_far(cx, window, "ports");
-    click_far(cx, window, ("remove-port", 0usize));
+    click_far(cx, window, ("remove-port", 0_usize));
     expect(&spoken(cx, window), &[words::NO_PORTS]);
     fill(cx, window, &screen, 3, "9090");
     fill(cx, window, &screen, 4, "web");

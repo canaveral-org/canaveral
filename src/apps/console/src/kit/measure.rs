@@ -1,7 +1,7 @@
 //! The Console's sizes at 100%. Space and type grow with the text. Edges and
 //! corners belong to the surface and keep their size.
 
-use gpui_kit::{px, rems, App, Pixels, Rems};
+use gpui_kit::{App, Pixels, Rems, px, rems};
 
 pub(super) const REM: f32 = 16.;
 pub(super) const MONOSPACE: f32 = 12.5;

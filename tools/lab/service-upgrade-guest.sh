@@ -89,7 +89,9 @@ host=$root/host
 queue=$host/queue
 socket=$host/run/containerd.sock
 
-die() { printf 'service-upgrade: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'service-upgrade: %s\n' "$*" >&2; exit 1
+}
 note() { printf 'service-upgrade: %s\n' "$*" >&2; }
 
 usage() {
@@ -218,7 +220,9 @@ main_pid() {
 # the boot ID it names one process even if the PID is reused.
 start_ticks() {
   local line rest
-  line=$(cat "$proc/$1/stat" 2>/dev/null) || { printf 'null\n'; return; }
+  line=$(cat "$proc/$1/stat" 2>/dev/null) || {
+    printf 'null\n'; return
+  }
   rest=${line##*) }
   # shellcheck disable=SC2086 # Split the remaining fields on purpose.
   set -- $rest
@@ -255,14 +259,18 @@ identity() {
 process_sample() {
   local pid
   pid=$(main_pid "$1")
-  if [[ $pid == 0 ]]; then printf 'null\n'; return; fi
+  if [[ $pid == 0 ]]; then
+    printf 'null\n'; return
+  fi
   jq -cn --argjson pid "$pid" --argjson start "$(start_ticks "$pid")" '{pid:$pid,start_ticks:$start}'
 }
 
 running_release() {
   local pid digest
   pid=$(main_pid serve)
-  [[ $pid != 0 ]] || { printf 'old\n'; return; }
+  [[ $pid != 0 ]] || {
+    printf 'old\n'; return
+  }
   digest=$(sha "$proc/$pid/exe") || die 'cannot read the serve executable'
   release_of "$digest"
 }
@@ -284,7 +292,11 @@ daemon_running() { local_status 2>/dev/null | jq -e '.daemonRunning == true' >/d
 gate_open() { local_status 2>/dev/null | jq -e '.mesh.gate == "open"' >/dev/null; }
 
 ids() { jq -er "$1" "$root/ids.json"; }
-namespace() { local org; org=$(ids .organisation); printf 'org-%s\n' "${org//-/}"; }
+namespace() {
+  local org
+  org=$(ids .organisation)
+  printf 'org-%s\n' "${org//-/}"
+}
 ctr_ns() { timeout "$probe_timeout" "$runtime/bin/ctr" --address "$socket" --namespace "$(namespace)" "$@"; }
 
 eth0_address() {
@@ -328,9 +340,12 @@ sysctl_plan() {
   local key value target
   while IFS='=' read -r key value <&3; do
     target=$(sysctl_target "$key")
-    if [[ $value == absent ]]; then printf 'helper sysctl %s: absent at stage, left alone\n' "$key"
-    elif [[ $value == "$target" ]]; then printf 'helper sysctl %s: already %s, left alone\n' "$key" "$value"
-    else printf 'helper sysctl %s: %s -> %s, restored by cleanup\n' "$key" "$value" "$target"
+    if [[ $value == absent ]]; then
+      printf 'helper sysctl %s: absent at stage, left alone\n' "$key"
+    elif [[ $value == "$target" ]]; then
+      printf 'helper sysctl %s: already %s, left alone\n' "$key" "$value"
+    else
+      printf 'helper sysctl %s: %s -> %s, restored by cleanup\n' "$key" "$value" "$target"
     fi
   done 3<"$root/sysctl.before"
 }
@@ -455,7 +470,10 @@ copy_binary() { # source digest release name
   install -d -m 0700 "$root/bin/$release"
   cp -- "$source" "$part"
   chmod 0755 "$part"
-  [[ $(sha "$part") == "$digest" ]] || { rm -f -- "$part"; die "the $release $name digest differs from $digest"; }
+  [[ $(sha "$part") == "$digest" ]] || {
+    rm -f -- "$part"
+    die "the $release $name digest differs from $digest"
+  }
   mv -f -- "$part" "$target"
 }
 
@@ -516,7 +534,9 @@ step_stage() {
     die 'expected two different hexadecimal build IDs'
   [[ $old_bin == /* && $new_bin == /* && $old_cli == /* && $new_cli == /* ]] || die 'binary paths must be absolute'
   inspect_guest
-  if [[ ${#refusals[@]} -gt 0 ]]; then print_refusals stage; exit 1; fi
+  if [[ ${#refusals[@]} -gt 0 ]]; then
+    print_refusals stage; exit 1
+  fi
   address=$(eth0_address)
   gateway=$(default_gateway)
   mesh=$(sha "$lab_source/tools/lab/mesh/provision-linux.sh")
@@ -616,7 +636,7 @@ provision_mesh() { # prepare|teardown, extra flags...
   local -a args
   shift
   args=()
-  while IFS= read -r line; do args+=("$line"); done < "$root/mesh.args"
+  while IFS= read -r line; do args+=("$line"); done <"$root/mesh.args"
   timeout "$provision_timeout" bash "$lab_source/tools/lab/mesh/provision-linux.sh" "$mode" "$@" "${args[@]}"
 }
 
@@ -837,9 +857,13 @@ lines_json() { jq -R . | jq -sc 'map(select(length > 0))'; }
 ctr_lines() { # header|plain, ctr arguments...
   local shape=$1 listing
   shift
-  listing=$(ctr_ns "$@" 2>/dev/null) || { printf 'null\n'; return; }
+  listing=$(ctr_ns "$@" 2>/dev/null) || {
+    printf 'null\n'; return
+  }
   if [[ $shape == header ]]; then
-    [[ ${listing%%$'\n'*} == [A-Z]* ]] || { printf 'null\n'; return; }
+    [[ ${listing%%$'\n'*} == [A-Z]* ]] || {
+      printf 'null\n'; return
+    }
     awk 'NR > 1 {print $1}' <<<"$listing" | lines_json
   else
     lines_json <<<"$listing"
@@ -848,8 +872,12 @@ ctr_lines() { # header|plain, ctr arguments...
 
 ctr_tasks_json() {
   local listing
-  listing=$(ctr_ns tasks list 2>/dev/null) || { printf 'null\n'; return; }
-  [[ ${listing%%$'\n'*} == TASK* ]] || { printf 'null\n'; return; }
+  listing=$(ctr_ns tasks list 2>/dev/null) || {
+    printf 'null\n'; return
+  }
+  [[ ${listing%%$'\n'*} == TASK* ]] || {
+    printf 'null\n'; return
+  }
   awk 'NR > 1 {print $1 " " $2 " " $3}' <<<"$listing" |
     jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {id:.[0],pid:(.[1] | tonumber? // null),status:.[2]})'
 }
@@ -877,16 +905,25 @@ inventory() {
 dns_query() {
   local pid=$1 server=$2 name=$3 type_a=$4 output status=0 rcode addresses query=default
   local -a lookup=(busybox nslookup)
-  if [[ $type_a == true ]]; then lookup+=(-type=a); query=a; fi
+  if [[ $type_a == true ]]; then
+    lookup+=(-type=a)
+    query=a
+  fi
   output=$(timeout 8 nsenter --target "$pid" --net -- "${lookup[@]}" "$name" "$server" 2>&1) || status=$?
   addresses=$(awk '/^Name:/ {named = 1; next} named && /^Address:[ \t]+[0-9.]+$/ {print $2}' <<<"$output" | lines_json)
   # Without -type=a BusyBox asks for A and AAAA; an A answer counts whatever AAAA returned.
-  if [[ $(jq length <<<"$addresses") -gt 0 ]]; then rcode=noerror
-  elif grep -q NXDOMAIN <<<"$output"; then rcode=nxdomain
-  elif grep -q SERVFAIL <<<"$output"; then rcode=servfail
-  elif grep -Eq 'timed out|no servers could be reached' <<<"$output" || [[ $status == 124 ]]; then rcode='timeout'
-  elif [[ $status == 0 ]]; then rcode=noanswer
-  else rcode=error
+  if [[ $(jq length <<<"$addresses") -gt 0 ]]; then
+    rcode=noerror
+  elif grep -q NXDOMAIN <<<"$output"; then
+    rcode=nxdomain
+  elif grep -q SERVFAIL <<<"$output"; then
+    rcode=servfail
+  elif grep -Eq 'timed out|no servers could be reached' <<<"$output" || [[ $status == 124 ]]; then
+    rcode='timeout'
+  elif [[ $status == 0 ]]; then
+    rcode=noanswer
+  else
+    rcode=error
   fi
   jq -n --arg name "$name" --arg query "$query" --arg rcode "$rcode" --argjson addresses "$addresses" \
     '{name:$name,query:$query,rcode:$rcode,addresses:$addresses}'
@@ -1062,14 +1099,20 @@ watched_stop() { # cursor, old permit
   service=$(ids .service)
   for ((i = 0; i < watch_reads; i++)); do
     if ! message=$(service_watch --cursor "$cursor" 2>/dev/null) ||
-      ! cursor=$(jq -er '.cursor | strings' <<<"$message"); then end=read_failed; break; fi
-    if jq -e '.type == "checkpoint"' <<<"$message" >/dev/null; then end=checkpoint; break; fi
+      ! cursor=$(jq -er '.cursor | strings' <<<"$message"); then
+      end=read_failed; break
+    fi
+    if jq -e '.type == "checkpoint"' <<<"$message" >/dev/null; then
+      end=checkpoint; break
+    fi
     found=$(jq -c --arg service "$service" --argjson permit "$permit" '
       select(.type == "upsert" and .subject.kind == "service" and .subject.id == $service and .resource.id == $service) |
       .subject as $subject | .resource as $resource | $resource.observed[]? | select(.permitId == $permit) |
       {organisation:$subject.organisationId,project:$subject.projectId,service:$subject.id,
        generation:$resource.generation,observedGeneration:.generation,permitId,replica,state,exits,stopEvidence}' \
-      <<<"$message") || { end=read_failed; break; }
+      <<<"$message") || {
+        end=read_failed; break
+      }
     observations+=$found$'\n'
   done
   [[ $end == checkpoint ]] || note "the watch was not read to its checkpoint: $end"
@@ -1097,7 +1140,9 @@ step_restart_executor() {
   start_executor new
   for ((i = 0; i < ready_wait; i++)); do
     sample >>"$samples"
-    if new_permit_ready "$old_permit"; then ready=true; break; fi
+    if new_permit_ready "$old_permit"; then
+      ready=true; break
+    fi
     sleep 2
   done
   [[ $ready == true ]] || die 'no new permit reached Ready with a cvl- task'
@@ -1165,7 +1210,7 @@ step_cleanup() {
   else
     rm -rf --one-file-system -- "$root" || failures+=("could not remove $root")
   fi
-  leftovers=$( {
+  leftovers=$({
     ip -o link show 2>/dev/null | awk -F': ' '{print $2}' |
       grep -E "^(cnv|cvl)|$project_link_re" | sed 's/^/link /' || true
     ip netns list 2>/dev/null | awk '{print "netns " $1}' | grep -E ' (cnv|cvl)' || true
@@ -1184,14 +1229,21 @@ step_cleanup() {
 # ---- dispatch ----------------------------------------------------------------
 
 main() {
-  if [[ $# == 1 && $1 == --help ]]; then usage; exit 0; fi
-  [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+  if [[ $# == 1 && $1 == --help ]]; then
+    usage; exit 0
+  fi
+  [[ $# -ge 2 ]] || {
+    usage >&2; exit 2
+  }
   local step=$1
   guest=$2
   shift 2
   guard
   case $step in
-    preflight) [[ $# == 0 ]] || die 'preflight takes no arguments'; step_preflight ;;
+    preflight)
+      [[ $# == 0 ]] || die 'preflight takes no arguments'
+      step_preflight
+      ;;
     stage) step_stage "$@" ;;
     start-control) step_start_control ;;
     mesh-up) step_mesh_up "$@" ;;
@@ -1203,7 +1255,9 @@ main() {
     upgrade-daemon) step_upgrade_daemon ;;
     restart-executor) step_restart_executor ;;
     cleanup) step_cleanup ;;
-    *) usage >&2; exit 2 ;;
+    *)
+      usage >&2; exit 2
+      ;;
   esac
 }
 

@@ -79,8 +79,8 @@ use std::{
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, BufReader},
     net::{
-        unix::{OwnedReadHalf, OwnedWriteHalf},
         UnixListener,
+        unix::{OwnedReadHalf, OwnedWriteHalf},
     },
     time::{timeout, timeout_at},
 };
@@ -1370,19 +1370,21 @@ mod tests {
         let key = key().unwrap();
         let enrolment = public_key(&key);
         let exporter = [7; 32];
-        let message = ("challenge", 3u64);
+        let message = ("challenge", 3_u64);
         let proof = sign_bound(&key, &exporter, LABEL_CLEANUP, &message).unwrap();
         assert!(verify_bound(&enrolment, &exporter, LABEL_CLEANUP, &message, &proof).is_ok());
         assert!(verify_bound(&enrolment, &[8; 32], LABEL_CLEANUP, &message, &proof).is_err());
         assert!(verify_bound(&enrolment, &exporter, LABEL_CONFIRMATION, &message, &proof).is_err());
-        assert!(verify_bound(
-            &enrolment,
-            &exporter,
-            LABEL_CLEANUP,
-            &("challenge", 4u64),
-            &proof
-        )
-        .is_err());
+        assert!(
+            verify_bound(
+                &enrolment,
+                &exporter,
+                LABEL_CLEANUP,
+                &("challenge", 4_u64),
+                &proof
+            )
+            .is_err()
+        );
         let other = public_key(&self::key().unwrap());
         assert!(verify_bound(&other, &exporter, LABEL_CLEANUP, &message, &proof).is_err());
     }
@@ -1399,7 +1401,7 @@ mod tests {
             enrolment: public_key(&enrolling),
             ..hello_for(&authority, previous)
         };
-        let mesh = STANDARD.encode([9u8; 32]);
+        let mesh = STANDARD.encode([9_u8; 32]);
         let claim = Claim {
             installation_id: authority.installation,
             epoch: EPOCH,
@@ -1421,7 +1423,7 @@ mod tests {
         let moved = Hello {
             proof: sign_bound(&enrolling, &exporter, LABEL_CLAIM, &other).unwrap(),
             claim: other,
-            csr: request.csr.clone(),
+            csr: request.csr,
         };
         assert!(check_claim(&exporter, &moved, &hello).is_err());
 
@@ -1593,11 +1595,11 @@ mod tests {
         assert_eq!(parse_pair(None, None, None), Ok(None));
         assert_eq!(
             role_guest(None, true),
-            (HOST_C1.to_string(), VALUE_C1.to_string())
+            (HOST_C1.to_owned(), VALUE_C1.to_owned())
         );
         assert_eq!(
             role_guest(None, false),
-            (HOST_C2.to_string(), VALUE_C2.to_string())
+            (HOST_C2.to_owned(), VALUE_C2.to_owned())
         );
     }
 
@@ -1610,15 +1612,15 @@ mod tests {
         assert_eq!(
             role_guest(Some(pair), true),
             (
-                "lima-cvl-lab-c1".to_string(),
-                "disposable-c1-only".to_string()
+                "lima-cvl-lab-c1".to_owned(),
+                "disposable-c1-only".to_owned()
             )
         );
         assert_eq!(
             role_guest(Some(pair), false),
             (
-                "lima-cvl-lab-c3".to_string(),
-                "disposable-c3-only".to_string()
+                "lima-cvl-lab-c3".to_owned(),
+                "disposable-c3-only".to_owned()
             )
         );
         for (text, low, high) in [("c1,c2", 1, 2), ("c2,c4", 2, 4), ("c3,c4", 3, 4)] {

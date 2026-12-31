@@ -7,7 +7,9 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-die() { printf 'lab drain-move: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab drain-move: %s\n' "$1" >&2; exit 1
+}
 base=/opt/canaveral-lab-managed
 owner=$base/owner
 marker=/etc/canaveral-lab-guest
@@ -28,7 +30,7 @@ as_daemon() { runuser -u "$account" -- "$@"; }
 stamp() {
   local uptime realtime
   realtime=$(date -u +%s%N)
-  read -r uptime _ < "$proc/uptime"
+  read -r uptime _ <"$proc/uptime"
   [[ $uptime =~ ^([0-9]+)\.([0-9]{2})$ ]] || die 'unexpected /proc/uptime format'
   jq -cn --arg boot "$(cat "$proc/sys/kernel/random/boot_id")" \
     --arg boottime "$((10#${BASH_REMATCH[1]}))${BASH_REMATCH[2]}0000000" --arg realtime "$realtime" \
@@ -40,7 +42,7 @@ stamp() {
 verify_install() {
   local pin=$1 name=$2 address=$3 installation=$4 node=$5 fragment pid identity
   [[ -f $marker && -d $base && ! -L $base && $(stat -c '%u:%a' "$base") == 0:755 &&
-     -f $owner && ! -L $owner ]] || die 'expected a managed, provisioned phase1 lab guest'
+    -f $owner && ! -L $owner ]] || die 'expected a managed, provisioned phase1 lab guest'
   jq -e --arg pin "$pin" --arg name "$name" --arg address "$address" \
     '.build_sha256 == $pin and .guest == $name and .address == $address' "$owner" >/dev/null ||
     die 'the guest is not the deployed slot, address or build'
@@ -55,7 +57,7 @@ verify_install() {
     identity=$(as_daemon jq -c '{installation:.installation_id, node:.node_id}' "$state/node-enrolment.json")
   fi || die 'cannot read the local node identity'
   jq -e --arg installation "$installation" --arg node "$node" \
-    '.installation == $installation and .node == $node' <<< "$identity" >/dev/null ||
+    '.installation == $installation and .node == $node' <<<"$identity" >/dev/null ||
     die 'the guest belongs to another installation or node'
 }
 
@@ -91,11 +93,11 @@ cli_problem() {
 read_cli() {
   local out err code
   out=$(mktemp) err=$(mktemp)
-  if cli "$@" > "$out" 2> "$err"; then
+  if cli "$@" >"$out" 2>"$err"; then
     jq -ce . "$out" || die 'the CLI returned invalid JSON'
   else
     code=$?
-    die "the CLI refused a read: $(cli_problem "$code" < "$err" | jq -r '.apiCode // .code')"
+    die "the CLI refused a read: $(cli_problem "$code" <"$err" | jq -r '.apiCode // .code')"
   fi
   rm -f -- "$out" "$err"
 }
@@ -108,7 +110,7 @@ hold() {
     die "invalid $verb arguments"
   out=$(mktemp) err=$(mktemp)
   before=$(stamp)
-  if cli --operation-id "$operation" node "$verb" "$node" --version "$version" > "$out" 2> "$err"; then
+  if cli --operation-id "$operation" node "$verb" "$node" --version "$version" >"$out" 2>"$err"; then
     after=$(stamp)
     jq -cn --slurpfile result "$out" --argjson before "$before" --argjson after "$after" \
       '{ok:true, exit:0, result:($result[0] // null), before:$before, after:$after}' 2>/dev/null ||
@@ -117,7 +119,7 @@ hold() {
   else
     code=$?
     after=$(stamp)
-    jq -cn --argjson error "$(cli_problem "$code" < "$err")" --argjson before "$before" --argjson after "$after" \
+    jq -cn --argjson error "$(cli_problem "$code" <"$err")" --argjson before "$before" --argjson after "$after" \
       '{ok:false, exit:$error.exit, error:$error, before:$before, after:$after}'
   fi
   rm -f -- "$out" "$err"
@@ -135,15 +137,15 @@ cli_check() {
 nodes() {
   local list id usage='{}'
   list=$(read_cli node list --limit 100)
-  jq -e '.nextCursor == null' <<< "$list" >/dev/null || die 'the node list has more than one page'
-  for id in $(jq -r '.items[] | select(.cluster.roles.host | index("vm")) | .id' <<< "$list"); do
+  jq -e '.nextCursor == null' <<<"$list" >/dev/null || die 'the node list has more than one page'
+  for id in $(jq -r '.items[] | select(.cluster.roles.host | index("vm")) | .id' <<<"$list"); do
     [[ $id =~ $uuid_re ]] || die 'invalid node ID'
-    usage=$(jq -c --arg id "$id" --argjson row "$(read_cli node usage "$id")" '. + {($id):$row}' <<< "$usage")
+    usage=$(jq -c --arg id "$id" --argjson row "$(read_cli node usage "$id")" '. + {($id):$row}' <<<"$usage")
   done
   jq -c --argjson usage "$usage" '{nodes:[.items[] | {id, name, version, state:.cluster.state,
     incarnation:.cluster.incarnation, roles:.cluster.roles, budgets:.cluster.budgets,
     tenancy:.cluster.tenancy, placement:.cluster.placement, ledgerRevision:.cluster.ledgerRevision}],
-    usage:$usage}' <<< "$list"
+    usage:$usage}' <<<"$list"
 }
 
 vm() {
@@ -152,10 +154,10 @@ vm() {
   before=$(stamp)
   shown=$(read_cli permanent --organisation "$1" --project "$2" vm show "$3")
   jq -c --argjson before "$before" --argjson after "$(stamp)" \
-    --arg digest "$(jq -cS .spec <<< "$shown" | sha256sum | cut -d' ' -f1)" \
+    --arg digest "$(jq -cS .spec <<<"$shown" | sha256sum | cut -d' ' -f1)" \
     '{id, generation, version, state, spec, spec_sha256:$digest, conditions,
       observed:[.observed[] | {replica, generation, permitId, sequence, state, stopEvidence}],
-      before:$before, after:$after}' <<< "$shown"
+      before:$before, after:$after}' <<<"$shown"
 }
 
 scopes() {
@@ -252,24 +254,50 @@ drain_main() {
   local pin=$1 name=$2 address=$3 installation=$4 node=$5 operation=$6
   shift 6
   [[ $pin =~ ^[0-9a-f]{64}$ && $name =~ ^cvl-lab-(c[1-4]|h[12])$ &&
-     $address =~ ^192\.168\.104\.[0-9]{1,3}$ && $installation =~ $uuid_re && $node =~ $uuid_re ]] ||
+    $address =~ ^192\.168\.104\.[0-9]{1,3}$ && $installation =~ $uuid_re && $node =~ $uuid_re ]] ||
     die 'expected a build digest, phase1 slot, address, installation and node'
   verify_install "$pin" "$name" "$address" "$installation" "$node"
   case $operation in
-    cli-check|nodes|vm|drain|undrain)
-      [[ $name == cvl-lab-c1 ]] || die 'the operator CLI session stays on c1' ;;
+    cli-check | nodes | vm | drain | undrain)
+      [[ $name == cvl-lab-c1 ]] || die 'the operator CLI session stays on c1'
+      ;;
   esac
   case $operation in
-    cli-check) [[ $# == 0 ]] || die 'cli-check takes no arguments'; cli_check "$pin" ;;
-    nodes) [[ $# == 0 ]] || die 'nodes takes no arguments'; verify_cli "$pin" >/dev/null; nodes ;;
-    vm) [[ $# == 3 ]] || die 'vm takes three UUIDs'; verify_cli "$pin" >/dev/null; vm "$@" ;;
-    drain|undrain) [[ $# == 3 ]] || die "$operation takes a node, version and operation ID"
-      verify_cli "$pin" >/dev/null; hold "$operation" "$@" ;;
-    host) [[ $# == 0 ]] || die 'host takes no arguments'; host "$name" ;;
-    supervisor|withdrawals) [[ $# == 1 ]] || die "$operation takes a journal lower bound"; "$operation" "$name" "$1" ;;
-    receipts|permits) [[ $# == 2 && $name == cvl-lab-c[1-4] ]] || die "$operation takes a workload and lower bound on a control"
-      "$operation" "$@" ;;
-    conditions) [[ $# == 1 ]] || die 'conditions takes a journal lower bound'; conditions "$1" ;;
+    cli-check)
+      [[ $# == 0 ]] || die 'cli-check takes no arguments'
+      cli_check "$pin"
+      ;;
+    nodes)
+      [[ $# == 0 ]] || die 'nodes takes no arguments'
+      verify_cli "$pin" >/dev/null
+      nodes
+      ;;
+    vm)
+      [[ $# == 3 ]] || die 'vm takes three UUIDs'
+      verify_cli "$pin" >/dev/null
+      vm "$@"
+      ;;
+    drain | undrain)
+      [[ $# == 3 ]] || die "$operation takes a node, version and operation ID"
+      verify_cli "$pin" >/dev/null
+      hold "$operation" "$@"
+      ;;
+    host)
+      [[ $# == 0 ]] || die 'host takes no arguments'
+      host "$name"
+      ;;
+    supervisor | withdrawals)
+      [[ $# == 1 ]] || die "$operation takes a journal lower bound"
+      "$operation" "$name" "$1"
+      ;;
+    receipts | permits)
+      [[ $# == 2 && $name == cvl-lab-c[1-4] ]] || die "$operation takes a workload and lower bound on a control"
+      "$operation" "$@"
+      ;;
+    conditions)
+      [[ $# == 1 ]] || die 'conditions takes a journal lower bound'
+      conditions "$1"
+      ;;
     *) die 'unknown drain-move operation' ;;
   esac
 }

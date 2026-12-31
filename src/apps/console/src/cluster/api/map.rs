@@ -4,25 +4,25 @@
 
 use std::{
     collections::HashMap,
-    future::{poll_fn, Future},
+    future::{Future, poll_fn},
     sync::{Arc, Mutex, PoisonError},
     task::Poll,
 };
 
 use canaveral_sdk::{
+    Call, CanaveralClient, Error, ErrorCode, GetNodeMetricsOptions, GetServiceMetricsOptions,
+    GetServiceOptions, ListNodeMetricsOptions, ListOptions,
     types::{
         HostnameStatus, Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem,
         PermanentRouteConfigListener, Project, RouteResource, ServiceMetrics, ServiceResource,
         VmResource,
     },
-    Call, CanaveralClient, Error, ErrorCode, GetNodeMetricsOptions, GetServiceMetricsOptions,
-    GetServiceOptions, ListNodeMetricsOptions, ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
 
 use super::{
-    live::{invalid, Answer, Live},
+    live::{Answer, Live, invalid},
     pacing::OVERVIEW_REPORT_INTERVAL,
     shared_reads::ReadClient,
 };

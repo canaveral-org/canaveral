@@ -1,13 +1,13 @@
-use super::{Configuration, LogPosition, MembershipError, Peer, PeerIdentity, Revision, MAX_PEERS};
+use super::{Configuration, LogPosition, MAX_PEERS, MembershipError, Peer, PeerIdentity, Revision};
 use crate::{
-    database::{raft_state, save_raft_state},
-    raft::{LogId, Member, Membership, Voters, MEMBERSHIP},
     StoreMarker,
+    database::{raft_state, save_raft_state},
+    raft::{LogId, MEMBERSHIP, Member, Membership, Voters},
 };
 use canaveral_domain::persistence::node_row;
 use canaveral_domain::{
-    control_authority_lost, member_write_needs_membership, ErrorCode, Node, PublicControlCa,
-    StorageResult, StoreError,
+    ErrorCode, Node, PublicControlCa, StorageResult, StoreError, control_authority_lost,
+    member_write_needs_membership,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

@@ -13,16 +13,20 @@ dir=$(node_dir "$node")
 
 cleanup() {
   node_stop "$node"
-  if [ -f "$dir/time.pid" ]; then kill "$(cat "$dir/time.pid")" 2>/dev/null || true; rm -f "$dir/time.pid"; fi
+  if [ -f "$dir/time.pid" ]; then
+    kill "$(cat "$dir/time.pid")" 2>/dev/null || true
+    rm -f "$dir/time.pid"
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 node_stop "$node"
-rm -rf "$dir"; mkdir -p "$dir"
+rm -rf "$dir"
+mkdir -p "$dir"
 node_install "$node"
 node "$(dirname "$0")/time-server.mjs" &
-echo $! > "$dir/time.pid"
+echo $! >"$dir/time.pid"
 
 # Start and size of each partition, in sectors.
 partitions() { sfdisk -d "$dir/disk.raw" | sed -n 's/.*start= *\([0-9]*\), size= *\([0-9]*\),.*name="\([^"]*\)".*/\3 \1 \2/p'; }
@@ -38,7 +42,7 @@ right_clock() {
 }
 
 step "1. start on a disk of 20 GB, with a clock that is years off"
-partitions > "$dir/before"
+partitions >"$dir/before"
 truncate -s 20G "$dir/disk.raw"
 node_start "$node" -rtc base=2031-05-01T00:00:00
 booted 1 0
@@ -66,18 +70,22 @@ right_clock || die "the clock is wrong"
 echo "ok: the clock is right"
 
 step "4. restart"
-reboot_node; off=$reboot_off
+reboot_node
+off=$reboot_off
 booted 1 "$off"
 [ "$(var_megabytes)" = "$size" ] || die "/var changed its size again"
 expect "/var kept what was on it" "$(run "cat /var/lib/canaveral-marker")" '^node-state-survives$'
 run "! systemctl --failed --no-legend --plain | grep ." ||
   die "a service failed: $(run "journalctl -b -o cat --no-pager -p warning | tail -n 30")"
 later "systemctl poweroff"
-for _ in $(seq 120); do [ -f "$dir/qemu.pid" ] || break; sleep 1; done
+for _ in $(seq 120); do
+  [ -f "$dir/qemu.pid" ] || break
+  sleep 1
+done
 [ ! -f "$dir/qemu.pid" ] || die "the machine does not turn off"
 
 step "5. compare the partitions"
-partitions > "$dir/after"
+partitions >"$dir/after"
 [ "$(grep -v '^canaveral-var ' "$dir/before")" = "$(grep -v '^canaveral-var ' "$dir/after")" ] ||
   die "more than the state partition changed:
 $(cat "$dir/before" "$dir/after")"

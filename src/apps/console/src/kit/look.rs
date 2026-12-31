@@ -3,13 +3,13 @@
 use std::borrow::Cow;
 
 use gpui_kit::{
-    assets::{icon_assets, IconName},
-    component::{ActiveTheme as _, Icon as Svg},
-    div,
-    prelude::FluentBuilder as _,
     App, AssetSource, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     Rems, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
+    assets::{IconName, icon_assets},
+    component::{ActiveTheme as _, Icon as Svg},
+    div,
+    prelude::FluentBuilder as _,
 };
 
 use super::{mark::mark, measure};
@@ -111,28 +111,28 @@ pub enum Symbol {
 impl Symbol {
     pub(super) fn picture(self) -> IconName {
         match self {
-            Symbol::Rocket => IconName::Rocket,
-            Symbol::Canvas => IconName::Network,
-            Symbol::Charts => IconName::ChartNoAxesColumn,
-            Symbol::Logs => IconName::List,
-            Symbol::Settings => IconName::Settings,
-            Symbol::Home => IconName::House,
-            Symbol::Projects => IconName::LayoutGrid,
-            Symbol::Cluster => IconName::Server,
-            Symbol::Storage | Symbol::Kind(Kind::Database) => IconName::Database,
-            Symbol::Apps => IconName::AppWindow,
-            Symbol::Account => IconName::CircleUser,
-            Symbol::Organisation => IconName::Building2,
-            Symbol::People => IconName::Users,
-            Symbol::Locked => IconName::Lock,
-            Symbol::Key => IconName::KeyRound,
-            Symbol::Invitation => IconName::Mail,
-            Symbol::Json => IconName::Braces,
-            Symbol::Secret | Symbol::Kind(Kind::Secret) => IconName::KeyRound,
-            Symbol::Kind(Kind::Service) => IconName::Box,
-            Symbol::Kind(Kind::Volume) => IconName::HardDrive,
-            Symbol::Kind(Kind::Vm) => IconName::Monitor,
-            Symbol::Kind(Kind::Address) => IconName::Globe,
+            Self::Rocket => IconName::Rocket,
+            Self::Canvas => IconName::Network,
+            Self::Charts => IconName::ChartNoAxesColumn,
+            Self::Logs => IconName::List,
+            Self::Settings => IconName::Settings,
+            Self::Home => IconName::House,
+            Self::Projects => IconName::LayoutGrid,
+            Self::Cluster => IconName::Server,
+            Self::Storage | Self::Kind(Kind::Database) => IconName::Database,
+            Self::Apps => IconName::AppWindow,
+            Self::Account => IconName::CircleUser,
+            Self::Organisation => IconName::Building2,
+            Self::People => IconName::Users,
+            Self::Locked => IconName::Lock,
+            Self::Key => IconName::KeyRound,
+            Self::Invitation => IconName::Mail,
+            Self::Json => IconName::Braces,
+            Self::Secret | Self::Kind(Kind::Secret) => IconName::KeyRound,
+            Self::Kind(Kind::Service) => IconName::Box,
+            Self::Kind(Kind::Volume) => IconName::HardDrive,
+            Self::Kind(Kind::Vm) => IconName::Monitor,
+            Self::Kind(Kind::Address) => IconName::Globe,
         }
     }
 

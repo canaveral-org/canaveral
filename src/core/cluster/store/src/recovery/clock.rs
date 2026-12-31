@@ -18,7 +18,7 @@
 //! The copied loss anchor names an old-epoch leader and every startup
 //! discards it, so the recovery epoch installs its own before any loss.
 
-use super::{publish::PUBLICATION, PublishReceipt};
+use super::{PublishReceipt, publish::PUBLICATION};
 use crate::{
     database::{raft_state, save_raft_state},
     replication::LogPosition,

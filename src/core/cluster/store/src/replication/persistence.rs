@@ -1,8 +1,7 @@
 use super::{ConsensusGate, GateDecision, GateEntry, GateRequest, PeerIdentity};
 use crate::{
-    database,
+    Database, database,
     raft::{self, Entry, LogId, Vote},
-    Database,
 };
 use canaveral_domain::StorageResult;
 use openraft::raft::AppendEntriesRequest;

@@ -2,10 +2,10 @@ use super::*;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper::{
+    Request, Response,
     body::{Bytes, Incoming},
     server::conn::http1,
     service::service_fn,
-    Request, Response,
 };
 use hyper_util::rt::TokioIo;
 use std::{
@@ -18,9 +18,8 @@ use tokio::{
     net::UnixStream,
 };
 use tokio_tungstenite::{
-    client_async,
-    tungstenite::{handshake::derive_accept_key, Message},
-    WebSocketStream,
+    WebSocketStream, client_async,
+    tungstenite::{Message, handshake::derive_accept_key},
 };
 
 const NAME: &str = "tunnel.example.com";
@@ -246,10 +245,12 @@ async fn broken_and_reserved_origins_preserve_direct_routes_and_retry_only_the_s
             .await
             .unwrap();
         assert_eq!(first.listening.len(), 1);
-        assert!(first
-            .hostnames
-            .iter()
-            .all(|(_, state)| *state == IngressRuntimeState::ListenerPending));
+        assert!(
+            first
+                .hostnames
+                .iter()
+                .all(|(_, state)| *state == IngressRuntimeState::ListenerPending)
+        );
         assert_eq!(first.hostnames.len(), 2);
 
         let (mut client, mut direct_backend) = pair(address, &backend).await;
@@ -439,17 +440,23 @@ async fn an_unready_origin_does_not_interrupt_an_existing_origin() {
 
         projection.revision += 1;
         let report = apply(projection.clone(), vec![healthy(), unready()]).await;
-        assert!(report
-            .hostnames
-            .contains(&(healthy().listener(), IngressRuntimeState::Listening)));
-        assert!(report
-            .hostnames
-            .contains(&(unready().listener(), IngressRuntimeState::NoReadyReplica)));
+        assert!(
+            report
+                .hostnames
+                .contains(&(healthy().listener(), IngressRuntimeState::Listening))
+        );
+        assert!(
+            report
+                .hostnames
+                .contains(&(unready().listener(), IngressRuntimeState::NoReadyReplica))
+        );
         let unready_path = dir.path().join(unready_origin.filename());
         let mut waiting = BufReader::new(UnixStream::connect(&unready_path).await.unwrap());
-        assert!(visit(&mut waiting, UNREADY)
-            .await
-            .starts_with("HTTP/1.1 503 "));
+        assert!(
+            visit(&mut waiting, UNREADY)
+                .await
+                .starts_with("HTTP/1.1 503 ")
+        );
         assert!(visit(&mut client, NAME).await.starts_with("HTTP/1.1 200 "));
 
         projection.revision += 1;
@@ -551,10 +558,12 @@ async fn idle_origins_do_not_take_accept_queue_slots() {
                 .await
                 .unwrap();
             assert_eq!(report.hostnames.len(), count);
-            assert!(report
-                .hostnames
-                .iter()
-                .all(|(_, state)| *state == IngressRuntimeState::Listening));
+            assert!(
+                report
+                    .hostnames
+                    .iter()
+                    .all(|(_, state)| *state == IngressRuntimeState::Listening)
+            );
 
             let mut client = BufReader::new(UnixStream::connect(path).await.unwrap());
             client
@@ -619,12 +628,16 @@ async fn conflicting_tunnel_share_preserves_direct_https_without_an_upstream() {
         )
         .await
         .unwrap();
-    assert!(report
-        .hostnames
-        .contains(&(direct, IngressRuntimeState::CertificatePending)));
-    assert!(report
-        .hostnames
-        .contains(&(refused, IngressRuntimeState::ListenerPending)));
+    assert!(
+        report
+            .hostnames
+            .contains(&(direct, IngressRuntimeState::CertificatePending))
+    );
+    assert!(
+        report
+            .hostnames
+            .contains(&(refused, IngressRuntimeState::ListenerPending))
+    );
     assert!(!path.exists());
 }
 

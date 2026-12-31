@@ -59,12 +59,12 @@
 //! The regular tests below run the same driver on private fixture stores in
 //! a private temporary root, and check the main refusals for unsafe input.
 
-use super::conversion_crash::{convert_in_child_and_kill, ChildStore, Request};
+use super::conversion_crash::{ChildStore, Request, convert_in_child_and_kill};
 use super::*;
 use crate::replication::renewal::origin_bound_cutoff;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use canaveral_domain::{
-    persistence::recovery_key, RecoveryApproval, RecoveryLogPosition, SignedRecoveryApproval,
+    RecoveryApproval, RecoveryLogPosition, SignedRecoveryApproval, persistence::recovery_key,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -268,7 +268,7 @@ async fn run_in(
     let inputs = Inputs::open(root, own, digest)?;
     let mut report = Report::default();
     report.put("stage", stage.name());
-    let survivors = inputs.copy_survivors(work).await?;
+    let survivors = inputs.copy_survivors(work)?;
     report.put("survivors", survivors.len());
     let cut = Cut::check(&survivors, &mut report).await?;
     match stage {
@@ -634,7 +634,7 @@ impl Inputs {
 
     /// Copy every survivor's store into a private directory of its own under
     /// `work`, mode 0700 with a 0600 file, verifying its digest as it copies.
-    async fn copy_survivors(&self, work: &Path) -> Result<Vec<CopiedStore>, Refusal> {
+    fn copy_survivors(&self, work: &Path) -> Result<Vec<CopiedStore>, Refusal> {
         // The marker's digest is known only now; check it against the list.
         self.read_small(MARKER, None)?;
         let mut copies = Vec::new();
@@ -681,7 +681,7 @@ impl Inputs {
             .or_else(|_| refuse("could not create a private copy"))?;
         let mut hasher = Sha256::new();
         let mut buffer = vec![0; 1 << 20];
-        let mut copied = 0u64;
+        let mut copied = 0_u64;
         loop {
             let read = source
                 .read(&mut buffer)
@@ -2612,7 +2612,6 @@ fn read_published(db: &Connection, e: &Expected<'_>) -> StorageResult<Result<Sho
 /// The CLI's manifest, as `recovery_approval.rs` parses it.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[allow(dead_code)]
 struct CliManifest {
     installation_id: Uuid,
     epoch: u64,
@@ -2681,7 +2680,7 @@ fn plant_roster(survivors: &[&Survivor], voters: u128, activation: LogId) {
         .collect();
     let roster = Membership::new(
         Some(activation),
-        raft::Voters::new(vec![ids.clone()], members).unwrap(),
+        raft::Voters::new(vec![ids], members).unwrap(),
     );
     for survivor in survivors {
         let template = nodes(&survivor.path)
@@ -3218,7 +3217,7 @@ async fn the_driver_reads_back_a_publication_that_carries_retained_renewals_and_
 
 #[tokio::test]
 async fn the_driver_starts_and_restarts_the_verified_publication() {
-    use crate::replication::renewal::{save_origin_bound_cutoff, RenewalInstant};
+    use crate::replication::renewal::{RenewalInstant, save_origin_bound_cutoff};
 
     let lone = lone_with_retained_history().await;
     let db = lone.db();
@@ -3472,7 +3471,11 @@ async fn the_read_back_refuses_a_published_store_that_departs_from_the_approved_
             "the published store issued dispatch authority of the new epoch",
         ),
         (
-            Box::new(|path| edit_control(path, &|state| state["vm_dispatch"] = serde_json::Value::Null)),
+            Box::new(|path| {
+                edit_control(path, &|state| {
+                    state["vm_dispatch"] = serde_json::Value::Null;
+                });
+            }),
             "the published store does not carry the inherited dispatch capability unchanged",
         ),
         (
@@ -3644,9 +3647,11 @@ async fn the_driver_refuses_unsafe_inputs_and_preserves_every_original() {
         assert_eq!(result.err(), refusal(expected), "case {expected}");
         assert_eq!(root.snapshot(), before);
         assert!(!root.path().join(OUTPUT).exists());
-        assert!(entries(root.path())
-            .iter()
-            .all(|name| !name.starts_with(WORK)));
+        assert!(
+            entries(root.path())
+                .iter()
+                .all(|name| !name.starts_with(WORK))
+        );
     }
 
     // A directory that looks like the daemon's state is never used as root.

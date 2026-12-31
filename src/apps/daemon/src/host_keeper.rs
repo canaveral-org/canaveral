@@ -20,7 +20,10 @@ pub(crate) const SOCKET: &str = "/run/canaveral-keeper/keeper.sock";
 /// Run it as root in a service of its own, which stays up when the executor
 /// restarts and when Canaveral is updated.
 #[derive(Args)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(crate) struct HostKeeper {
     action: Action,
     /// The executor's `cgroupParent`.

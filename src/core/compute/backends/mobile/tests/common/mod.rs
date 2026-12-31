@@ -1,8 +1,8 @@
 //! A host without devices. It keeps the records the native supervisor keeps and answers
 //! the tools from plain state, so a test can stop the world at any point.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test program and example uses a part of it")]
 use canaveral_mobile::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Launching {
+pub(crate) enum Launching {
     Works,
     /// Exit 75: nothing was spawned.
     Refuses,
@@ -19,7 +19,7 @@ pub enum Launching {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Tool {
+pub(crate) enum Tool {
     Works,
     Missing,
     Fails,
@@ -27,7 +27,7 @@ pub enum Tool {
     Uncertain,
 }
 
-pub struct Process {
+pub(crate) struct Process {
     pub request: Value,
     pub held: bool,
     pub alive: bool,
@@ -43,7 +43,7 @@ pub struct Process {
 /// Something that happens while the host waits for one answer.
 type Hook = (String, Box<dyn FnOnce() + Send>);
 
-pub struct State {
+pub(crate) struct State {
     pub continuous: f64,
     pub session: String,
     pub clock_fails: bool,
@@ -86,7 +86,7 @@ pub struct State {
     pub companion_udid: Option<String>,
 }
 
-pub struct World {
+pub(crate) struct World {
     pub root: PathBuf,
     state: Mutex<State>,
 }
@@ -98,7 +98,7 @@ impl Drop for World {
 }
 
 impl World {
-    pub fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         // Short, because a simulator's socket path is bounded.
         let name = format!("cvm-{}", &Uuid::new_v4().simple().to_string()[..10]);
         let root = fs::canonicalize("/tmp").unwrap().join(name);
@@ -159,33 +159,33 @@ impl World {
         })
     }
 
-    pub fn state(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
 
-    pub fn storage(&self, machine_id: Uuid) -> PathBuf {
+    pub(crate) fn storage(&self, machine_id: Uuid) -> PathBuf {
         self.root.join("d").join(machine_id.to_string())
     }
 
-    pub fn journal(&self, machine_id: Uuid, file: &str) -> PathBuf {
+    pub(crate) fn journal(&self, machine_id: Uuid, file: &str) -> PathBuf {
         self.root.join("j").join(machine_id.to_string()).join(file)
     }
 
     /// Time passes and the supervisors keep up with it.
-    pub fn advance(&self, seconds: f64) {
+    pub(crate) fn advance(&self, seconds: f64) {
         self.enforce();
         self.pass(seconds);
         self.enforce();
     }
 
     /// Time passes between two polls: no supervisor has looked since.
-    pub fn pass(&self, seconds: f64) {
+    pub(crate) fn pass(&self, seconds: f64) {
         self.state().continuous += seconds;
     }
 
     /// Every live supervisor reads its authorization once, by the native rules. One that
     /// decides to stop goes on holding its lock, and nothing on disk says so yet.
-    pub fn poll(&self) {
+    pub(crate) fn poll(&self) {
         let mut state = self.state();
         if !state.supervising {
             return;
@@ -218,7 +218,7 @@ impl World {
     }
 
     /// One poll, and the end of every stop that it or an earlier one decided on.
-    pub fn enforce(&self) {
+    pub(crate) fn enforce(&self) {
         self.poll();
         let mut state = self.state();
         let stopping: Vec<PathBuf> = state
@@ -234,7 +234,7 @@ impl World {
 
     /// Runs `then` once, right after the answer to the next call that contains `fragment`
     /// is known and before the host gets it. `supervise` and `lease-status` are calls too.
-    pub fn during(&self, fragment: &str, then: impl FnOnce() + Send + 'static) {
+    pub(crate) fn during(&self, fragment: &str, then: impl FnOnce() + Send + 'static) {
         self.state().hook = Some((fragment.into(), Box::new(then)));
     }
 
@@ -252,18 +252,18 @@ impl World {
     }
 
     /// The supervisor is killed. `child_alive` says whether the device outlives it.
-    pub fn kill_supervisor(&self, machine_id: Uuid, child_alive: bool) {
+    pub(crate) fn kill_supervisor(&self, machine_id: Uuid, child_alive: bool) {
         let storage = self.storage(machine_id);
         stop(&mut self.state(), &storage, None);
         self.state().processes.get_mut(&storage).unwrap().alive = child_alive;
     }
 
-    pub fn child_exits(&self, machine_id: Uuid) {
+    pub(crate) fn child_exits(&self, machine_id: Uuid) {
         let storage = self.storage(machine_id);
         self.state().processes.get_mut(&storage).unwrap().alive = false;
     }
 
-    pub fn calls(&self, fragment: &str) -> usize {
+    pub(crate) fn calls(&self, fragment: &str) -> usize {
         let state = self.state();
         let matching = state
             .calls
@@ -272,11 +272,11 @@ impl World {
         matching.count()
     }
 
-    pub fn boots(&self) -> i32 {
+    pub(crate) fn boots(&self) -> i32 {
         (self.state().next_pid - 100_000) / 2
     }
 
-    pub fn set_simulator_state(&self, machine_id: Uuid, to: &str) {
+    pub(crate) fn set_simulator_state(&self, machine_id: Uuid, to: &str) {
         let set = self.storage(machine_id).join("device-set");
         for device in self.state().simulators.entry(set).or_default() {
             device["state"] = json!(to);
@@ -320,16 +320,16 @@ fn stop(state: &mut State, storage: &Path, receipt: Option<bool>) {
     write(&storage.join("lease-stopped.json"), &record);
 }
 
-pub fn read(path: &Path) -> Value {
+pub(crate) fn read(path: &Path) -> Value {
     fs::read(path).map_or(Value::Null, |data| serde_json::from_slice(&data).unwrap())
 }
 
-pub fn write(path: &Path, value: &Value) {
+pub(crate) fn write(path: &Path, value: &Value) {
     fs::write(path, value.to_string()).unwrap();
 }
 
 /// Changes one field of a record on disk.
-pub fn patch(path: &Path, key: &str, value: Value) {
+pub(crate) fn patch(path: &Path, key: &str, value: Value) {
     let mut record = read(path);
     record[key] = value;
     write(path, &record);
@@ -554,8 +554,19 @@ impl World {
         command: &Command,
     ) -> std::result::Result<CommandOutput, RunFailure> {
         assert_eq!(command.input, b"no\n");
-        let [_, "create", "avd", "--name", name, "--package", _, "--device", _, "--path", path] =
-            *argv
+        let [
+            _,
+            "create",
+            "avd",
+            "--name",
+            name,
+            "--package",
+            _,
+            "--device",
+            _,
+            "--path",
+            path,
+        ] = *argv
         else {
             panic!("unexpected arguments {argv:?}");
         };
@@ -681,7 +692,7 @@ fn simctl(state: &mut State, args: &[&str]) -> std::result::Result<CommandOutput
                 _ => answer(""),
             }
         }
-        ["bootstatus", _] | ["listapps", _] | ["spawn", _, "launchctl", "print", "system"] => {
+        ["bootstatus" | "listapps", _] | ["spawn", _, "launchctl", "print", "system"] => {
             answer("ok")
         }
         // In particular `boot`, `shutdown` and `bootstatus -b`: only the supervisor may.
@@ -689,24 +700,24 @@ fn simctl(state: &mut State, args: &[&str]) -> std::result::Result<CommandOutput
     }
 }
 
-pub const RUNTIME: &str = "com.apple.CoreSimulator.SimRuntime.iOS-27-2";
-pub const PHONE: &str = "com.apple.CoreSimulator.SimDeviceType.iPhone-17e";
-pub const PAD: &str = "com.apple.CoreSimulator.SimDeviceType.iPad-mini";
+pub(crate) const RUNTIME: &str = "com.apple.CoreSimulator.SimRuntime.iOS-27-2";
+pub(crate) const PHONE: &str = "com.apple.CoreSimulator.SimDeviceType.iPhone-17e";
+pub(crate) const PAD: &str = "com.apple.CoreSimulator.SimDeviceType.iPad-mini";
 
-pub fn memory_pages(free: u64, speculative: u64, file_backed: u64) -> String {
+pub(crate) fn memory_pages(free: u64, speculative: u64, file_backed: u64) -> String {
     format!(
         "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
          Pages free: {free}.\nPages speculative: {speculative}.\nFile-backed pages: {file_backed}.\n"
     )
 }
 
-pub const RESOURCES: Resources = Resources {
+pub(crate) const RESOURCES: Resources = Resources {
     cpu: 2,
     memory_mib: 4096,
     disk_gib: 12,
 };
 
-pub fn grant(lease: Uuid, revision: u64, remaining_seconds: f64) -> Grant {
+pub(crate) fn grant(lease: Uuid, revision: u64, remaining_seconds: f64) -> Grant {
     Grant {
         lease,
         revision,

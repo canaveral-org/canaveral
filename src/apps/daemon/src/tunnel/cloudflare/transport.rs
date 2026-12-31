@@ -1,13 +1,13 @@
 use crate::tunnel::Error;
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::{body::Bytes, header, Method, Request, StatusCode};
+use hyper::{Method, Request, StatusCode, body::Bytes, header};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::{
-    client::legacy::{connect::HttpConnector, Client as HyperClient},
+    client::legacy::{Client as HyperClient, connect::HttpConnector},
     rt::TokioExecutor,
 };
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -171,7 +171,7 @@ impl Client {
                     )));
                 }
                 _ if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT => {
-                    return Err(Error::Unavailable)
+                    return Err(Error::Unavailable);
                 }
                 _ if status.is_client_error() => return Err(Error::InvalidConfiguration),
                 _ if !status.is_success() => return Err(Error::BadReply),

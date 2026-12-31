@@ -1,8 +1,8 @@
 //! What a screen reader says by itself, without the person going there.
 
 use gpui_kit::{
-    component::live_region::LiveRegion, div, App, ElementId, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Styled as _, TestSupportExt as _,
+    App, ElementId, Global, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Styled as _, TestSupportExt as _, component::live_region::LiveRegion, div,
 };
 
 use crate::model::{errors::Wording, text};

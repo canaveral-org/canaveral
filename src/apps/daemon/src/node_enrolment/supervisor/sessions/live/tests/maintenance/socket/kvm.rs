@@ -28,7 +28,7 @@ use super::*;
 use crate::node_enrolment::control::renewal_tests::vm_placement_tests::process::kvm::{
     session_driver, session_media,
 };
-use canaveral_vm::{qemu::QemuDriver, Observation, RunRef, StopOutcome};
+use canaveral_vm::{Observation, RunRef, StopOutcome, qemu::QemuDriver};
 
 /// The fixture extension of the separate supervisor tests: 30 seconds past
 /// the 90-second ordinary lease, measured from the maintenance request.
@@ -213,7 +213,7 @@ fn launch(
             return Ok(false);
         };
         let prepared = driver.list().map_err(io::Error::other)?;
-        let [prepared] = &prepared[..] else {
+        let [prepared] = &*prepared else {
             return Ok(false);
         };
         match &cgroup {
@@ -361,7 +361,7 @@ fn a_native_session_installs_a_store_activation_and_outlives_its_ordinary_lease_
         .supervisor_token;
     let (_, driver) = cleanup.native.lock().unwrap().clone().unwrap();
     let instances = driver.list().unwrap();
-    let [instance] = &instances[..] else {
+    let [instance] = &*instances else {
         panic!("expected the one prepared instance");
     };
     let scoped = driver.for_supervisor(&token);
@@ -476,7 +476,7 @@ fn a_native_session_resumes_ordinary_grants_after_an_installed_maintenance_exten
     // Past the ordinary completion bound the same generation still runs.
     let (_, driver) = cleanup.native.lock().unwrap().clone().unwrap();
     let instances = driver.list().unwrap();
-    let [instance] = &instances[..] else {
+    let [instance] = &*instances else {
         panic!("expected the one prepared instance");
     };
     let token = canaveral_supervisor::FileStore::new(served.authority.clone())

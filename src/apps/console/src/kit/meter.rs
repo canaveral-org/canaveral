@@ -2,8 +2,8 @@
 
 use super::measure;
 use gpui_kit::{
-    component::ActiveTheme as _, div, prelude::FluentBuilder as _, relative, App, Div, Hsla,
-    IntoElement, ParentElement as _, Rems, Styled as _,
+    App, Div, Hsla, IntoElement, ParentElement as _, Rems, Styled as _,
+    component::ActiveTheme as _, div, prelude::FluentBuilder as _, relative,
 };
 
 use super::{

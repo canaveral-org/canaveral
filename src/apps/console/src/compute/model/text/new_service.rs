@@ -37,8 +37,7 @@ pub const CHECK_FIELD: &str = "Send traffic only while the first port answers";
 pub const INTERNET: &str = "Internet access";
 pub const INTERNET_FIELD: &str = "Let it open connections to the internet";
 pub const INTERNET_HELP: &str = "For example to send mail or fetch data. It still cannot reach the machines, your local network or other projects, and this lets nobody in from the internet.";
-pub const INTERNET_WAITS: &str =
-    "It runs only on a machine whose internet connection was checked, and waits for one if there is none.";
+pub const INTERNET_WAITS: &str = "It runs only on a machine whose internet connection was checked, and waits for one if there is none.";
 pub const COMMAND: &str = "Command";
 pub const COMMAND_FIELD: &str =
     "Program name or path and arguments. Leave empty to use the image command.";
@@ -230,7 +229,7 @@ pub fn why(verdict: Verdict, left: &[&ImageProblem]) -> Vec<String> {
 
 /// The picture of the block, for who cannot see it.
 pub fn preview(name: &str, image: Option<&str>, count: u64) -> String {
-    let image = image.map(|image| format!(", {image}")).unwrap_or_default();
+    let image = image.map_or_default(|image| format!(", {image}"));
     format!(
         "{PREVIEW}: {name}{image}, {}, not created yet",
         copies(count)

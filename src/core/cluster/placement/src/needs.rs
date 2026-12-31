@@ -134,7 +134,7 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{runs_direct, NodeInventory, NodeTenancy, VirtualisationInventory};
+    use crate::{NodeInventory, NodeTenancy, VirtualisationInventory, runs_direct};
     use uuid::Uuid;
 
     const KINDS: [WorkloadKind; 5] = [

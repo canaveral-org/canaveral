@@ -9,7 +9,7 @@ const MAX_MILLIS: u64 = 30_000;
 /// The longest wait that a Retry-After header can ask for. A longer one counts
 /// as this, so that no header value can stall a caller for days or overflow a
 /// clock.
-pub(crate) const MAX_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+pub(crate) const MAX_RETRY_AFTER: Duration = Duration::from_hours(1);
 
 pub(crate) fn retry_delay(failures: u32) -> Duration {
     let base = FIRST_MILLIS << failures.min(7);

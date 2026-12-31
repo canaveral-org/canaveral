@@ -1,5 +1,45 @@
 [workspace]
-members = ["src/core/compute/backends/vm/boot", "src/core/api", "src/core/compute/backends/mobile/native", "src/core/compute/backends/mobile/control", "src/core/compute/backends/mobile", "src/core/compute/backends/vm/providers/apple/ownership", "src/core/domain", "src/core/access", "src/core/cluster/placement", "src/core/compute/domain", "src/core/compute/backends/container/domain", "src/core/compute/environments", "src/core/foundation", "src/core/access/identity", "src/core/networking/domain", "src/core/storage/domain", "src/core/plugins", "src/plugins", "src/plugins/postgresql", "src/plugins/sqlite", "src/core/cluster/store", "src/apps/daemon", "src/apps/cli", "src/core/compute/backends/vm", "src/core/cluster/mesh", "src/core/compute/supervisor", "src/core/access/capabilities", "src/core/compute/backends/vm/guest-agent/protocol", "src/core/compute/backends/vm/guest-agent", "tools/build/api-gen", "src/core/api/tests/contract-probe", "src/core/compute/backends/container", "src/apps/daemon/install", "src/core/storage/volumes", "src/core/compute/images", "src/core/compute/stack", "src/core/networking/workloads", "tools/build/sdk-codegen", "src/sdk/rust"]
+members = [
+  "src/core/compute/backends/vm/boot",
+  "src/core/api",
+  "src/core/compute/backends/mobile/native",
+  "src/core/compute/backends/mobile/control",
+  "src/core/compute/backends/mobile",
+  "src/core/compute/backends/vm/providers/apple/ownership",
+  "src/core/domain",
+  "src/core/access",
+  "src/core/cluster/placement",
+  "src/core/compute/domain",
+  "src/core/compute/backends/container/domain",
+  "src/core/compute/environments",
+  "src/core/foundation",
+  "src/core/access/identity",
+  "src/core/networking/domain",
+  "src/core/storage/domain",
+  "src/core/plugins",
+  "src/plugins",
+  "src/plugins/postgresql",
+  "src/plugins/sqlite",
+  "src/core/cluster/store",
+  "src/apps/daemon",
+  "src/apps/cli",
+  "src/core/compute/backends/vm",
+  "src/core/cluster/mesh",
+  "src/core/compute/supervisor",
+  "src/core/access/capabilities",
+  "src/core/compute/backends/vm/guest-agent/protocol",
+  "src/core/compute/backends/vm/guest-agent",
+  "tools/build/api-gen",
+  "src/core/api/tests/contract-probe",
+  "src/core/compute/backends/container",
+  "src/apps/daemon/install",
+  "src/core/storage/volumes",
+  "src/core/compute/images",
+  "src/core/compute/stack",
+  "src/core/networking/workloads",
+  "tools/build/sdk-codegen",
+  "src/sdk/rust",
+]
 # The Console is its own workspace: GPUI needs a newer toolchain than the core,
 # and a daemon build never compiles it.
 # The OS builds its two programs with the compiler of Debian.
@@ -56,3 +96,91 @@ opt-level = 1
 # own code while keeping debug assertions and overflow checks.
 [profile.test.package.canaveral-supervisor]
 opt-level = 1
+
+# The rules for every Rust crate. They are warnings, so work in progress still
+# builds, and every check runs Clippy with `-D warnings`. The Console and the OS
+# programs are their own workspaces and repeat these two tables;
+# `npm run lint` keeps the copies equal.
+[workspace.lints.rust]
+ambiguous_negative_literals = "warn"
+keyword_idents = { level = "warn", priority = -1 }
+macro_use_extern_crate = "warn"
+non_ascii_idents = "warn"
+redundant_lifetimes = "warn"
+unit_bindings = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Stricter than pedantic, chosen one by one.
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+deref_by_slicing = "warn"
+equatable_if_let = "warn"
+get_unwrap = "warn"
+mem_forget = "warn"
+redundant_type_annotations = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+str_to_string = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+unseparated_literal_suffix = "warn"
+unused_result_ok = "warn"
+use_self = "warn"
+verbose_file_reads = "warn"
+# Off on purpose. These ask for prose or attributes on almost every item.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+# These measure size and names. A reviewer judges those better.
+items_after_statements = "allow"
+many_single_char_names = "allow"
+similar_names = "allow"
+struct_excessive_bools = "allow"
+struct_field_names = "allow"
+too_many_lines = "allow"
+# The answer differs by platform, so a fix for one breaks another.
+cast_lossless = "allow"
+unused_async = "allow"
+# Following these reads worse here, or their automatic fix loses comments.
+assert_is_empty = "allow"
+doc_markdown = "allow"
+duration_suboptimal_units = "allow"
+match_wild_err_arm = "allow"
+needless_continue = "allow"
+no_effect_underscore_binding = "allow"
+single_match_else = "allow"
+verbose_bit_mask = "allow"
+# These need a design choice for each finding. Turn one on with its fixes.
+assigning_clones = "allow"
+case_sensitive_file_extension_comparisons = "allow"
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+default_trait_access = "allow"
+enum_glob_use = "allow"
+float_cmp = "allow"
+format_collect = "allow"
+format_push_string = "allow"
+implicit_hasher = "allow"
+large_futures = "allow"
+large_stack_arrays = "allow"
+large_types_passed_by_value = "allow"
+match_bool = "allow"
+match_same_arms = "allow"
+needless_pass_by_value = "allow"
+option_option = "allow"
+redundant_closure_for_method_calls = "allow"
+trivially_copy_pass_by_ref = "allow"
+unchecked_time_subtraction = "allow"
+unnecessary_wraps = "allow"
+unused_async_trait_impl = "allow"
+unused_self = "allow"
+used_underscore_binding = "allow"
+wildcard_imports = "allow"

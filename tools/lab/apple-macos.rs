@@ -1,9 +1,9 @@
 // Built as an example of canaveral-vm at the given ref.
 use canaveral_vm::{
-    apple::{AppleDriver, MacOsInstallation, NativeBackend},
     Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle,
     MacOsRestoreImage, MacOsRestoreStaging, Network, RunRef, StopOutcome, SupervisorToken, VmSpec,
     VmState,
+    apple::{AppleDriver, MacOsInstallation, NativeBackend},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -322,31 +322,31 @@ impl Trial {
                 }
                 match outcome {
                     None => Ok(None),
-                    Some(outcome) => {
-                        match outcome.state {
-                            VmState::Installing => {
-                                if !installing {
-                                    println!("Driver install outcome: Installing (live helper confirmed)");
-                                    installing = true;
-                                }
-                                Ok(None)
+                    Some(outcome) => match outcome.state {
+                        VmState::Installing => {
+                            if !installing {
+                                println!(
+                                    "Driver install outcome: Installing (live helper confirmed)"
+                                );
+                                installing = true;
                             }
-                            VmState::Installed => {
-                                println!("Driver install outcome: Installed");
-                                self.sample_disk()?;
-                                Ok(Some(start))
-                            }
-                            VmState::InstallCancelled => {
-                                Err("driver install outcome: InstallCancelled".into())
-                            }
-                            VmState::InstallFailed => Err(format!(
-                                "driver install outcome: InstallFailed ({:?})",
-                                outcome.reason
-                            )
-                            .into()),
-                            state => Err(format!("unexpected install outcome {state:?}").into()),
+                            Ok(None)
                         }
-                    }
+                        VmState::Installed => {
+                            println!("Driver install outcome: Installed");
+                            self.sample_disk()?;
+                            Ok(Some(start))
+                        }
+                        VmState::InstallCancelled => {
+                            Err("driver install outcome: InstallCancelled".into())
+                        }
+                        VmState::InstallFailed => Err(format!(
+                            "driver install outcome: InstallFailed ({:?})",
+                            outcome.reason
+                        )
+                        .into()),
+                        state => Err(format!("unexpected install outcome {state:?}").into()),
+                    },
                 }
             })
         })();
@@ -380,7 +380,9 @@ impl Trial {
             driver.arm_deadline(&run, boot_limit, 1)?;
             driver.resume(&run)?;
             observed(&*driver, &run.instance, VmState::Running)?;
-            println!("Guest build verification unavailable with guest network and agent access disabled.");
+            println!(
+                "Guest build verification unavailable with guest network and agent access disabled."
+            );
             let running = Instant::now();
             let mut last_sample = running;
             while running.elapsed() < Duration::from_secs(60) {

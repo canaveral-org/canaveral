@@ -1,7 +1,7 @@
 //! A control node restored from a backup starts past the one it replaces.
 
 use super::*;
-use crate::container::{plan_visit, VisitAction, VisitPlacement};
+use crate::container::{VisitAction, VisitPlacement, plan_visit};
 use crate::persistence::supersede_predecessor;
 
 pub(super) const MARGIN: u64 = 1 << 40;

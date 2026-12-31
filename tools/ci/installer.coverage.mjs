@@ -63,8 +63,15 @@ export function derive(add, rustMembers, read, cli) {
     add(kind, rustMembers(`${installer}/lib.rs`, declaration, variant));
   }
   add('installer-platform', rustMembers(`${installer}/layout.rs`, 'pub enum Platform', variant));
-  for (const [path, name] of [[`${installer}/host.rs`, 'Host'], [`${installer}/tests.rs`, 'FixtureDaemon']]) {
-    add('trait', rustMembers(path, `pub trait ${name}\\b`, /^    (?:async )?fn (\w+)\b/gm)
-      .map(method => `${name}.${method}`));
+  for (const [path, name] of [
+    [`${installer}/host.rs`, 'Host'],
+    [`${installer}/tests.rs`, 'FixtureDaemon'],
+  ]) {
+    add(
+      'trait',
+      rustMembers(path, `pub trait ${name}\\b`, /^    (?:async )?fn (\w+)\b/gm).map(
+        (method) => `${name}.${method}`,
+      ),
+    );
   }
 }

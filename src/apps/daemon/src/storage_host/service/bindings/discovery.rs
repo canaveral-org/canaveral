@@ -9,7 +9,7 @@ use canaveral_domain::{
     Applied, ErrorCode, Mutation, NodeActor, PermanentWork, PlacementTime, QueryKind,
     RemoteDispatch, RemoteVolumeWork, ServiceVolumeCopy, Store, StoreError, Version, View,
 };
-use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque, btree_map::Entry};
 use uuid::Uuid;
 
 pub struct ServiceVolumeAdmission {

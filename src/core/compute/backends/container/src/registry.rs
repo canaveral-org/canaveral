@@ -18,7 +18,7 @@ use network::AccessPolicy;
 pub use summary::{ImageConfig, ImageProblem, ImageSummary, ImageVolumes, PlatformSummary};
 
 use crate::{Id, ImageDigest};
-use document::{Blob, Document, ImageConfiguration, Manifest, Platform, MANIFEST_ACCEPT};
+use document::{Blob, Document, ImageConfiguration, MANIFEST_ACCEPT, Manifest, Platform};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -394,21 +394,36 @@ pub struct PulledImage {
     process: Result<ImageProcess, ImageProcessRefusal>,
     config_bytes: Vec<u8>,
     /// Names this project and the source it fetched the image from.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     pub(crate) mark: String,
     /// The engine's name for each unpacked layer, lowest first.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     pub(crate) layers: Vec<String>,
     /// `None` when this machine already has the image, checked and unpacked.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     pub(crate) archive: Option<Archive>,
     /// Keeps the image on this machine until its container is there.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     pub(crate) hold: OnceLock<Arc<()>>,
 }
 
 /// The staged OCI archive has no name in the filesystem.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(crate) struct Archive {
     pub(crate) file: File,
     pub(crate) bytes: u64,
@@ -857,7 +872,7 @@ impl RegistryClient {
         mut progress: impl FnMut(u64),
     ) -> Result<u64, PullError> {
         let mut remaining = self.limits.expanded_bytes;
-        let mut received = 0u64;
+        let mut received = 0_u64;
         for (blob, diff_id) in manifest.layers.iter().zip(&config.rootfs.diff_ids) {
             let layer = blob.layer()?;
             let mut budget = crate::unpack::LayerBudget::new(

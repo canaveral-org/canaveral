@@ -8,11 +8,11 @@
 use crate::apply::{OwnerView, Staged};
 use crate::persistence::installation_epoch;
 use crate::{
-    permanent_assignment, Collection, Command, ErrorCode, Fingerprint, HostContact, HostRole,
+    Collection, Command, ErrorCode, Fingerprint, HostContact, HostRole, LEASE_DURATION_NS,
     LeaseAdmission, LeaseBinding, LeaseLedger, LeaseRefusal, LeaseRenewal, Mutation, Node,
     NodeActor, NodeState, Object, PermanentKind, PermanentProtection, PermanentState,
     PermanentWork, ProjectScope, Reader, Record, RecordKey, RemotePlacement, RemoteResult,
-    Resource, StorageResult, StoreError, Subject, Version, LEASE_DURATION_NS,
+    Resource, StorageResult, StoreError, Subject, Version, permanent_assignment,
 };
 use uuid::Uuid;
 

@@ -40,8 +40,8 @@ pub(super) fn register(registry: &mut Registry) -> Rc<CounterState> {
                 name: KIND,
                 icon: "icons/asterisk.svg",
                 color: BlockColor::Fixed {
-                    light: Rgb(0x2b5fb0),
-                    dark: Rgb(0x7fb0f5),
+                    light: Rgb(0x002b_5fb0),
+                    dark: Rgb(0x007f_b0f5),
                 },
                 ports: &[
                     Port {

@@ -2,7 +2,7 @@ use canaveral_agent_protocol::*;
 use canaveral_capability::{
     Advertisement, Bytes, Error, Limits, Manifest, Operation, Reply, Request,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -501,7 +501,7 @@ async fn frame_property(data: &[u8], fragment: usize) -> bool {
 
 #[test]
 fn seeded_fragmentation_properties() {
-    use canaveral_capability::conformance::property::{seeds, shrink, Generator};
+    use canaveral_capability::conformance::property::{Generator, seeds, shrink};
     use std::hash::{BuildHasher, RandomState};
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()

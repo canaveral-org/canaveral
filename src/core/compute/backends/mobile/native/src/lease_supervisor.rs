@@ -36,9 +36,9 @@
 //! result is recorded as `treeAbsent` beside `groupAbsent`. A tree that was never
 //! observed is reported as unproven. Native acceptance of that proof is open.
 use crate::simulator_tree::{
-    bounded, inventory, inventory_naming, is_root, signal, Halt, Process, Tree, INVENTORY_LIMIT,
+    Halt, INVENTORY_LIMIT, Process, Tree, bounded, inventory, inventory_naming, is_root, signal,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
@@ -102,7 +102,7 @@ const TREE_SNAPSHOT_POLL: Duration = Duration::from_millis(10);
 /// Inventories taken to stop every member before the kill, in one forced pass.
 const FREEZE_PASSES: usize = 8;
 /// Exit status that proves no emulator was spawned. Any other status is not that proof.
-pub const REFUSED: i32 = 75;
+pub(crate) const REFUSED: i32 = 75;
 /// The emulator log keeps at most this many bytes per launch.
 const LOG_LIMIT: u64 = 16 << 20;
 
@@ -128,35 +128,35 @@ fn uuid(value: &Value, key: &str) -> Result<String> {
 
 /// Who a supervised launch belongs to. A warm hold is not a lease.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Owner {
+pub(crate) enum Owner {
     Lease(String),
     Warm(String),
 }
 impl Owner {
     /// Exactly one of `leaseId` and `warmId` names the owner.
-    fn parse(value: &Value) -> Result<Owner> {
+    fn parse(value: &Value) -> Result<Self> {
         match (value.get("leaseId"), value.get("warmId")) {
-            (Some(_), None) => Ok(Owner::Lease(uuid(value, "leaseId")?)),
-            (None, Some(_)) => Ok(Owner::Warm(uuid(value, "warmId")?)),
+            (Some(_), None) => Ok(Self::Lease(uuid(value, "leaseId")?)),
+            (None, Some(_)) => Ok(Self::Warm(uuid(value, "warmId")?)),
             _ => Err("Expected exactly one owner identity".into()),
         }
     }
     fn key(&self) -> &'static str {
         match self {
-            Owner::Lease(_) => "leaseId",
-            Owner::Warm(_) => "warmId",
+            Self::Lease(_) => "leaseId",
+            Self::Warm(_) => "warmId",
         }
     }
     fn id(&self) -> &str {
         match self {
-            Owner::Lease(id) | Owner::Warm(id) => id,
+            Self::Lease(id) | Self::Warm(id) => id,
         }
     }
 }
 
 /// The assignment, launch and current owner a supervisor enforces.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Identity {
+pub(crate) struct Identity {
     pub machine: String,
     pub boot: String,
     pub owner: Owner,
@@ -164,8 +164,8 @@ pub struct Identity {
     pub adopted_from: Option<String>,
 }
 impl Identity {
-    fn parse(value: &Value) -> Result<Identity> {
-        Ok(Identity {
+    fn parse(value: &Value) -> Result<Self> {
+        Ok(Self {
             machine: uuid(value, "machineId")?,
             boot: uuid(value, "bootId")?,
             owner: Owner::parse(value)?,
@@ -184,19 +184,21 @@ impl Identity {
 }
 
 /// Boot session identity, read the same way as the host's native lease clock.
-pub fn boot_session() -> Result<String> {
+pub(crate) fn boot_session() -> Result<String> {
     #[cfg(target_os = "linux")]
     let raw = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
     #[cfg(target_os = "macos")]
     let raw = {
         let name = CString::new("kern.bootsessionuuid")?;
-        let mut buffer = [0u8; 64];
+        let mut buffer = [0_u8; 64];
         let mut size = buffer.len();
+        // SAFETY: `name` is NUL-terminated, sysctlbyname writes at most `size` bytes into `buffer`,
+        // which has that length, and a null new value with length 0 only reads.
         if unsafe {
             libc::sysctlbyname(
                 name.as_ptr(),
                 buffer.as_mut_ptr().cast(),
-                &mut size,
+                &raw mut size,
                 std::ptr::null_mut(),
                 0,
             )
@@ -280,7 +282,7 @@ fn write(dir: &Path, name: &str, value: &Value, durable: bool) -> Result<()> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Authorization {
+pub(crate) struct Authorization {
     pub revision: u64,
     pub deadline: f64,
     pub fenced: bool,
@@ -288,7 +290,7 @@ pub struct Authorization {
 
 /// One published authorization: its owner, an optional adoption claim and its terms.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Published {
+pub(crate) struct Published {
     pub owner: Owner,
     /// Present only on a lease's authorization that claims a warm hold.
     pub adopted_from: Option<String>,
@@ -297,7 +299,7 @@ pub struct Published {
 
 /// Reads an authorization for this machine, launch and boot. The caller decides whether
 /// its owner is the current one, a valid adoption, or a fence.
-pub fn published(value: &Value, identity: &Identity, session: &str) -> Result<Published> {
+pub(crate) fn published(value: &Value, identity: &Identity, session: &str) -> Result<Published> {
     if value["version"] != 1 {
         return Err("Unsupported authorization".into());
     }
@@ -320,7 +322,11 @@ pub fn published(value: &Value, identity: &Identity, session: &str) -> Result<Pu
 }
 
 /// The current owner's authorization; any mismatch is a fence, never a pause.
-pub fn authorization(value: &Value, identity: &Identity, session: &str) -> Result<Authorization> {
+pub(crate) fn authorization(
+    value: &Value,
+    identity: &Identity,
+    session: &str,
+) -> Result<Authorization> {
     let next = published(value, identity, session)?;
     if next.owner != identity.owner {
         return Err("Authorization belongs to another owner".into());
@@ -349,7 +355,12 @@ fn terms(value: &Value) -> Result<Authorization> {
 /// current (unfenced and unexpired) and the lease's own terms must be current too, so a
 /// device is never handed over at or after either deadline. Only a warm hold is adopted,
 /// only by a lease that names exactly this hold, and therefore at most once.
-pub fn adoptable(identity: &Identity, current: &Authorization, next: &Published, now: f64) -> bool {
+pub(crate) fn adoptable(
+    identity: &Identity,
+    current: &Authorization,
+    next: &Published,
+    now: f64,
+) -> bool {
     let Owner::Warm(hold) = &identity.owner else {
         return false;
     };
@@ -362,7 +373,7 @@ pub fn adoptable(identity: &Identity, current: &Authorization, next: &Published,
 }
 
 /// Same or stale revisions never extend time; a renewal first seen after expiry is ignored.
-pub fn advance(current: &Authorization, next: &Authorization, now: f64) -> Authorization {
+pub(crate) fn advance(current: &Authorization, next: &Authorization, now: f64) -> Authorization {
     let fenced = current.fenced || next.fenced;
     if next.revision > current.revision && now < current.deadline {
         Authorization {
@@ -387,7 +398,7 @@ pub fn advance(current: &Authorization, next: &Authorization, now: f64) -> Autho
 /// A warm hold is never renewed: whatever is published for it, its deadline only ever
 /// shortens and a fence is sticky. No revision extends a hold, so the lifetime a lost
 /// runner depends on cannot be lengthened by anything written after the launch.
-pub fn hold(current: &Authorization, next: &Authorization) -> Authorization {
+pub(crate) fn hold(current: &Authorization, next: &Authorization) -> Authorization {
     Authorization {
         revision: current.revision,
         deadline: current.deadline.min(next.deadline),
@@ -401,6 +412,7 @@ fn private_directory(path: &str) -> Result<PathBuf> {
     if !dir.is_absolute()
         || !meta.is_dir()
         || std::fs::canonicalize(&dir)? != dir
+        // SAFETY: geteuid takes no arguments and cannot fail.
         || meta.uid() != unsafe { libc::geteuid() }
         || meta.mode() & 0o077 != 0
     {
@@ -431,6 +443,7 @@ fn try_lock(file: &File) -> io::Result<bool> {
 
 fn lock_now(file: &File, kind: libc::c_int) -> io::Result<bool> {
     loop {
+        // SAFETY: flock takes only integers, and `file` keeps its descriptor open during the call.
         if unsafe { libc::flock(file.as_raw_fd(), kind | libc::LOCK_NB) } == 0 {
             return Ok(true);
         }
@@ -449,6 +462,7 @@ impl Drop for LifetimeLock {
     fn drop(&mut self) {
         // A child between fork and exec can still share this open file description.
         // Unlock it explicitly so that child's descriptor cannot extend the lock.
+        // SAFETY: flock takes only integers, and the lock still owns its open file here.
         while unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } != 0 {
             if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
                 break;
@@ -460,7 +474,7 @@ impl Drop for LifetimeLock {
 /// Whether a live supervisor holds this storage's lifetime lock. The kernel drops the
 /// lock when the last reference to its descriptor closes. A free lock is positive
 /// proof that no supervisor for this storage is running; PIDs are never consulted.
-pub fn status(path: &str) -> Result<&'static str> {
+pub(crate) fn status(path: &str) -> Result<&'static str> {
     let dir = PathBuf::from(path);
     if !dir.is_absolute() {
         return Err("Supervisor storage must be absolute".into());
@@ -489,6 +503,7 @@ struct Group {
 impl Group {
     fn exited(&self) -> Result<bool> {
         let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        // SAFETY: waitid writes only `info`, a live siginfo_t. WNOWAIT leaves the child for `wait`.
         if unsafe {
             libc::waitid(
                 libc::P_PID,
@@ -500,6 +515,8 @@ impl Group {
         {
             return Err(io::Error::last_os_error().into());
         }
+        // SAFETY: waitid succeeded, and `info` was zeroed, so it is a valid siginfo_t even when no
+        // exit was reported; its si_pid is then 0.
         Ok(unsafe { info.assume_init().si_pid() } == self.child.id() as i32)
     }
     /// An error is "not yet exited": the stop loop keeps signalling rather than returning.
@@ -507,6 +524,7 @@ impl Group {
         self.exited().unwrap_or(false)
     }
     fn absent(&self) -> bool {
+        // SAFETY: kill takes no pointers, and signal 0 only asks whether the group exists.
         (unsafe { libc::kill(-self.pgid, 0) }) < 0
             && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
     }
@@ -515,6 +533,8 @@ impl Group {
     /// PGID cannot be recycled. After reaping, the group is only observed.
     fn stop(&mut self, grace: Duration) -> i32 {
         if !self.exited_now() {
+            // SAFETY: kill takes no pointers. The leader is not reaped yet, so its group ID is
+            // still ours.
             unsafe { libc::kill(-self.pgid, libc::SIGTERM) };
             let deadline = Instant::now() + grace;
             while Instant::now() < deadline && !self.exited_now() {
@@ -522,6 +542,8 @@ impl Group {
             }
         }
         loop {
+            // SAFETY: kill takes no pointers. The leader is reaped only after this loop, so the
+            // group ID cannot have been reused.
             unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
             if self.exited_now() {
                 break;
@@ -549,7 +571,7 @@ impl Group {
 /// this process: `simctl` asks CoreSimulator to boot and shut it down. That it is shut
 /// down is CoreSimulator's own statement about the device, and that nothing of it still
 /// runs is read from the process table.
-pub struct Simulator {
+pub(crate) struct Simulator {
     tool: Vec<String>,
     set: String,
     udid: String,
@@ -734,7 +756,7 @@ impl Simulator {
             .open(dir.join("simulator.log"))
             .ok()
             .filter(|file| file.metadata().is_ok_and(|meta| meta.is_file()));
-        Ok(Simulator {
+        Ok(Self {
             tool,
             set: set.to_owned(),
             udid: udid.to_owned(),
@@ -1131,7 +1153,7 @@ fn device_directory(set: &str, udid: &str) -> Result<String> {
 /// whether the device's own `launchd_sim` was ever seen: an absent tree that was never
 /// observed is not evidence that a booted simulator stopped. One bounded inventory; it
 /// never signals anything.
-pub fn simulator_status(path: &str, set: &str, udid: &str) -> Result<Value> {
+pub(crate) fn simulator_status(path: &str, set: &str, udid: &str) -> Result<Value> {
     let dir = PathBuf::from(path);
     if !dir.is_absolute() || Path::new(set) != dir.join(DEVICE_SET) {
         return Err("The device set must be this assignment's own".into());
@@ -1159,7 +1181,7 @@ fn parse_tree(device: &str, record: Option<&Value>) -> Result<Tree> {
         for member in record["members"].as_array().ok_or("Invalid tree record")? {
             let pid = member[0]
                 .as_i64()
-                .filter(|pid| *pid > 1 && *pid <= i32::MAX as i64)
+                .filter(|pid| *pid > 1 && *pid <= i64::from(i32::MAX))
                 .ok_or("Invalid tree member")?;
             let started = member[1].as_str().ok_or("Invalid tree member")?;
             tree.seen.insert(pid as i32, started.to_owned());
@@ -1190,7 +1212,7 @@ fn tree_status(tree: &Tree, processes: &[Process], recovering: bool) -> Value {
 
 /// The runner supplies CoreSimulator state and the settling period. This helper
 /// holds the supervisor lock across recovery observations and marker changes.
-pub fn simulator_recovery(
+pub(crate) fn simulator_recovery(
     path: &str,
     set: &str,
     udid: &str,
@@ -1342,6 +1364,7 @@ fn recover_tree(
             && observation["since"]
                 .as_f64()
                 .is_some_and(|since| since >= 0.0 && now - since >= SETTLE.as_secs_f64());
+        // SAFETY: kill takes no pointers, and signal 0 only asks whether the group exists.
         let group_absent = (unsafe { libc::kill(-pgid, 0) }) < 0
             && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
         if !settled || result["tree"] != "absent" || !group_absent {
@@ -1354,7 +1377,7 @@ fn recover_tree(
 }
 
 /// Everything validated before anything is spawned. Holding it holds the lifetime lock.
-pub struct Prepared {
+pub(crate) struct Prepared {
     dir: PathBuf,
     identity: Identity,
     session: String,
@@ -1368,7 +1391,11 @@ pub struct Prepared {
 
 /// Validates one launch request and takes the storage's lifetime lock. Any error here
 /// means nothing was spawned; the caller reports it with the dedicated `REFUSED` code.
-pub fn prepare(path: &str, request: &Value, elapsed: fn() -> Result<f64>) -> Result<Prepared> {
+pub(crate) fn prepare(
+    path: &str,
+    request: &Value,
+    elapsed: fn() -> Result<f64>,
+) -> Result<Prepared> {
     let dir = private_directory(path)?;
     if request["version"] != 1 {
         return Err("Unsupported launch request".into());
@@ -1477,8 +1504,8 @@ pub fn prepare(path: &str, request: &Value, elapsed: fn() -> Result<f64>) -> Res
 
 /// Copies the emulator's output into its log up to `LOG_LIMIT`, then drains and drops it.
 fn copy_capped(mut reader: io::PipeReader, mut log: File) {
-    let mut written = log.metadata().map(|m| m.len()).unwrap_or(LOG_LIMIT);
-    let mut buffer = [0u8; 16384];
+    let mut written = log.metadata().map_or(LOG_LIMIT, |m| m.len());
+    let mut buffer = [0_u8; 16384];
     let mut truncated = false;
     loop {
         let count = match reader.read(&mut buffer) {
@@ -1503,7 +1530,11 @@ fn copy_capped(mut reader: io::PipeReader, mut log: File) {
 /// process exit code: `REFUSED` only when nothing was spawned, 0 after a written stop
 /// receipt, 1 when the group was stopped but its receipt could not be written. Every
 /// path after spawn ends in the infallible group stop.
-pub fn run(prepared: Prepared, elapsed: fn() -> Result<f64>, announce: impl FnOnce(&Value)) -> i32 {
+pub(crate) fn run(
+    prepared: Prepared,
+    elapsed: fn() -> Result<f64>,
+    announce: impl FnOnce(&Value),
+) -> i32 {
     let Prepared {
         dir,
         identity,
@@ -1533,15 +1564,12 @@ pub fn run(prepared: Prepared, elapsed: fn() -> Result<f64>, announce: impl FnOn
     if simulator.is_some() && mark_tree_pending(&dir).is_err() {
         return REFUSED;
     }
-    let child = match command.stdout(writer).stderr(stderr).spawn() {
-        Ok(child) => child,
-        // std reaps a child whose exec failed before returning the error.
-        Err(_) => {
-            if simulator.is_some() {
-                rollback_tree_pending(&dir);
-            }
-            return REFUSED;
+    // std reaps a child whose exec failed before returning the error.
+    let Ok(child) = command.stdout(writer).stderr(stderr).spawn() else {
+        if simulator.is_some() {
+            rollback_tree_pending(&dir);
         }
+        return REFUSED;
     };
     // Drop the parent's pipe writers so the copier ends with the group.
     drop(command);
@@ -1636,15 +1664,11 @@ pub fn run(prepared: Prepared, elapsed: fn() -> Result<f64>, announce: impl FnOn
         receipt["shutdownStatus"] = json!(stopped.shutdown);
     }
     // The lifetime lock is released only after the receipt, when `_lock` drops.
-    if save(&dir, STOPPED, &receipt).is_ok() {
-        0
-    } else {
-        1
-    }
+    i32::from(save(&dir, STOPPED, &receipt).is_err())
 }
 
 /// `lease-supervise <dir>` with one JSON launch request on stdin. Returns the exit code.
-pub fn supervise(path: &str, elapsed: fn() -> Result<f64>) -> i32 {
+pub(crate) fn supervise(path: &str, elapsed: fn() -> Result<f64>) -> i32 {
     let read = || -> Result<Value> {
         let mut line = Vec::new();
         io::stdin()
@@ -1656,15 +1680,16 @@ pub fn supervise(path: &str, elapsed: fn() -> Result<f64>) -> i32 {
         }
         Ok(serde_json::from_slice(&line)?)
     };
+    // SAFETY: SIG_IGN is a valid disposition, and `terminate` is an `extern "C" fn(c_int)` that
+    // only stores to an atomic, which is async-signal-safe.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
         libc::signal(libc::SIGTERM, terminate as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGINT, terminate as *const () as libc::sighandler_t);
-    }
-    let prepared = match read().and_then(|request| prepare(path, &request, elapsed)) {
-        Ok(prepared) => prepared,
-        Err(_) => return REFUSED,
+        libc::signal(libc::SIGINT, terminate as *const () as libc::sighandler_t)
+    };
+    let Ok(prepared) = read().and_then(|request| prepare(path, &request, elapsed)) else {
+        return REFUSED;
     };
     run(prepared, elapsed, |line| {
         // The host reads this one line; afterwards nothing is written to its pipe.
@@ -1673,8 +1698,12 @@ pub fn supervise(path: &str, elapsed: fn() -> Result<f64>) -> i32 {
         let _ = out.flush();
         drop(out);
         if let Ok(null) = CString::new("/dev/null") {
+            // SAFETY: `null` is a NUL-terminated path that outlives the call; O_RDWR needs no mode.
             let fd = unsafe { libc::open(null.as_ptr(), libc::O_RDWR) };
             if fd >= 0 {
+                // SAFETY: these calls take only descriptor numbers. `fd` was opened above and
+                // nothing else owns it; the stdout lock is released before descriptor 1 is
+                // replaced.
                 unsafe {
                     libc::dup2(fd, 0);
                     libc::dup2(fd, 1);
@@ -1864,9 +1893,9 @@ fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::OnceLock;
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc;
-    use std::sync::OnceLock;
 
     #[derive(Debug)]
     pub(super) enum WatchProgress {
@@ -2011,7 +2040,7 @@ mod tests {
         let mut both = value.clone();
         both["warmId"] = json!(HOLD);
         assert!(published(&both, &hold, session).is_err());
-        let mut neither = value.clone();
+        let mut neither = value;
         neither.as_object_mut().unwrap().remove("leaseId");
         assert!(published(&neither, &hold, session).is_err());
     }
@@ -2191,6 +2220,7 @@ mod tests {
         launch(dir, ("leaseId", LEASE))
     }
     fn group_alive(pgid: i32) -> bool {
+        // SAFETY: kill takes no pointers, and signal 0 only asks whether the group exists.
         unsafe { libc::kill(-pgid, 0) == 0 }
     }
     fn wait_for(what: &str, check: impl Fn() -> bool) {
@@ -2240,12 +2270,14 @@ mod tests {
         let mut both = launch(&dir, ("leaseId", LEASE));
         both["warmId"] = json!(HOLD);
         assert!(prepare(dir.to_str().unwrap(), &both, clock).is_err());
-        assert!(prepare(
-            dir.to_str().unwrap(),
-            &launch(&dir, ("warmId", HOLD)),
-            clock
-        )
-        .is_err());
+        assert!(
+            prepare(
+                dir.to_str().unwrap(),
+                &launch(&dir, ("warmId", HOLD)),
+                clock
+            )
+            .is_err()
+        );
         assert!(!dir.join(SUPERVISOR).exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2515,7 +2547,10 @@ esac
             Err(error) => {
                 request(&stand.dir, 5000.0, true);
                 worker.join().unwrap();
-                panic!("the supervisor did not observe the booted simulator tree: {error}; stop receipt: {:?}", read_bounded(&stand.dir, STOPPED));
+                panic!(
+                    "the supervisor did not observe the booted simulator tree: {error}; stop receipt: {:?}",
+                    read_bounded(&stand.dir, STOPPED)
+                );
             }
         }
     }
@@ -2620,6 +2655,7 @@ esac
         let (sender, receiver) = std::sync::mpsc::channel();
         let (worker, root, _child) = booted(&stand, sender);
         let companion = receiver.recv().unwrap() as i32;
+        // SAFETY: kill takes no pointers; `root` is the running stand-in simulator of this test.
         unsafe { libc::kill(root, libc::SIGTERM) };
         assert_eq!(worker.join().unwrap(), 0);
         let stopped = stand.stopped();
@@ -2887,9 +2923,11 @@ esac
                         .and_then(|value| value.trim().parse::<i32>().ok());
                         if let (Some(child), Some(paused)) = (child, paused.lock().unwrap().take())
                         {
-                            assert!(processes
-                                .iter()
-                                .any(|p| { p.pid == child && !p.zombie && Some(p.ppid) == root }));
+                            assert!(
+                                processes.iter().any(|p| {
+                                    p.pid == child && !p.zombie && Some(p.ppid) == root
+                                })
+                            );
                             entered.send(())?;
                             paused.recv_timeout(WATCHDOG)?;
                         }
@@ -2919,6 +2957,7 @@ esac
         waiting.recv_timeout(WATCHDOG).unwrap();
         request(&stand.dir, 5000.0, true);
         let continue_stop = await_group_stop(&stand, group_gone);
+        // SAFETY: kill takes no pointers; `root` is the stand-in simulator this test started.
         assert_eq!(unsafe { libc::kill(root, libc::SIGKILL) }, 0);
         until(
             "the parent to be reaped and the orphan to be reparented",
@@ -2956,6 +2995,7 @@ esac
         let stopped = stand.stopped();
         let orphan_alive = process_alive(child);
         if orphan_alive {
+            // SAFETY: kill takes no pointers; `child` was just seen alive and belongs to this test.
             unsafe { libc::kill(child, libc::SIGKILL) };
         }
         assert_eq!(stopped["reason"], "fenced");
@@ -3246,9 +3286,11 @@ esac
         assert!(!stand.dir.join(STOPPED).exists());
         let mut snapshot = sampled.lock().unwrap();
         assert!(snapshot.failure.is_none());
-        assert!(snapshot
-            .progress
-            .is_some_and(|progress| progress.elapsed() < SAMPLE_STALE));
+        assert!(
+            snapshot
+                .progress
+                .is_some_and(|progress| progress.elapsed() < SAMPLE_STALE)
+        );
         snapshot.progress = Some(Instant::now() - SAMPLE_STALE);
         drop(snapshot);
         await_group_stop(&stand, group_gone).send(()).unwrap();
@@ -3657,14 +3699,17 @@ wait
         let prior = record(&stand.dir, TREE);
         let companion = record(&stand.dir, SUPERVISOR)["childPid"].as_i64().unwrap() as i32;
         assert_eq!(prior["observed"], true);
-        assert!(prior["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|member| member[0] == parent));
+        assert!(
+            prior["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|member| member[0] == parent)
+        );
 
         std::fs::write(stand.dir.join("spawn-orphan"), []).unwrap();
         let orphan = number(stand.dir.join("orphan-pid"));
+        // SAFETY: kill takes no pointers; `root` is the stand-in simulator this test started.
         unsafe { libc::kill(root, libc::SIGKILL) };
         until("the root to exit", 10, || !process_alive(root));
         std::fs::write(stand.dir.join("sample-later"), []).unwrap();
@@ -3690,6 +3735,7 @@ wait
         }
         supervisor.kill().unwrap();
         supervisor.wait().unwrap();
+        // SAFETY: kill takes no pointers; `parent` wrote this PID itself and still runs.
         unsafe { libc::kill(parent, libc::SIGKILL) };
         until("the recorded parent to exit", 10, || !process_alive(parent));
 
@@ -3700,10 +3746,12 @@ wait
         let companion_alive = process_alive(companion);
         let fenced = stand.dir.join(FENCED).exists();
         let stopped = stand.dir.join(STOPPED).exists();
+        // SAFETY: kill takes no pointers. Both IDs come from this test's fixture: the orphaned
+        // `sleep` and the process group of the companion.
         unsafe {
             libc::kill(orphan, libc::SIGKILL);
-            libc::kill(-companion, libc::SIGKILL);
-        }
+            libc::kill(-companion, libc::SIGKILL)
+        };
         stand.remove();
 
         assert_eq!(supervisor_status, "free");
@@ -3821,6 +3869,7 @@ wait
             process_alive(occupant.id() as i32),
             "an occupant is only observed"
         );
+        // SAFETY: kill takes no pointers; `occupant` is a child that is reaped only below.
         unsafe { libc::kill(occupant.id() as i32, libc::SIGTERM) };
         occupant.wait().unwrap();
         until("an empty device", 10, || stand.status()["tree"] == "absent");
@@ -3847,7 +3896,7 @@ wait
                 TREE,
                 &json!({"version": 1, "members": members, "truncated": truncated, "observed": observed}),
             )
-            .unwrap()
+            .unwrap();
         };
         record(json!([[pid, started]]), false, true);
         assert_eq!(
@@ -3886,6 +3935,7 @@ wait
         );
         let prepared = prepare(&path, &launch(&dir, ("warmId", HOLD)), real_clock).unwrap();
         let lock = &prepared._lock.0;
+        // SAFETY: F_GETFD takes no argument, and `lock` borrows an open file.
         let flags = unsafe { libc::fcntl(lock.as_raw_fd(), libc::F_GETFD) };
         assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
         // Keep a reference to the same open file description, as a helper between

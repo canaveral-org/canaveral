@@ -42,8 +42,8 @@
 //! no permission to operate with maintenance open; a shipping build keeps the
 //! maintenance gate closed.
 
-use super::pre_ack::{exercise, Scenario};
 use super::Portable;
+use super::pre_ack::{Scenario, exercise};
 
 #[test]
 fn separate_supervisor_renews_over_mtls_after_control_restarts_past_the_ordinary_deadline() {

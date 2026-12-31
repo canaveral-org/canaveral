@@ -1,7 +1,7 @@
 //! An app on this computer as the one file that a simulator takes.
 
 use super::{client::Problem, files::Source};
-use flate2::{write::GzEncoder, Compression};
+use flate2::{Compression, write::GzEncoder};
 use std::{
     fs::File,
     io::{self, BufWriter},
@@ -16,7 +16,7 @@ pub(super) struct App {
 
 impl App {
     /// Takes an `.ipa`, a zip or a tar.gz as it is, and packs a `.app` directory.
-    pub fn open(path: &Path) -> Result<Self, Problem> {
+    pub(super) fn open(path: &Path) -> Result<Self, Problem> {
         let unusable = |_| Problem::local("app_not_readable");
         let name = path.file_name().and_then(|name| name.to_str());
         let name = name.unwrap_or_default().to_ascii_lowercase();

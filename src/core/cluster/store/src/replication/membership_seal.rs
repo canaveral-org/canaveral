@@ -1,15 +1,15 @@
 //! Durable promise retirement and its certificate at an applied joint cut.
 use super::{
-    archive::verify_control_signature, control, promises, Configuration, MembershipError,
-    PeerIdentity, PromiseScope, Replication, Revision, RPC_TIMEOUT,
+    Configuration, MembershipError, PeerIdentity, PromiseScope, RPC_TIMEOUT, Replication, Revision,
+    archive::verify_control_signature, control, promises,
 };
 use crate::{
-    database::{decode, raft_state, save_raft_state, sql_error, sql_index},
-    raft::{Entry, LogId, Membership, Payload, Vote, MEMBERSHIP, VOTE},
     Database,
+    database::{decode, raft_state, save_raft_state, sql_error, sql_index},
+    raft::{Entry, LogId, MEMBERSHIP, Membership, Payload, VOTE, Vote},
 };
 use canaveral_domain::{StorageResult, StoreError};
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use openraft::ReadPolicy;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub(super) struct Cut {
 }
 
 impl Cut {
-    fn current(tx: &Connection, local: PeerIdentity) -> StorageResult<Option<Cut>> {
+    fn current(tx: &Connection, local: PeerIdentity) -> StorageResult<Option<Self>> {
         let Some(membership) = raft_state::<Membership>(tx, MEMBERSHIP)? else {
             return Ok(None);
         };

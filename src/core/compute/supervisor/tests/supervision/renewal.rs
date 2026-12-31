@@ -3,7 +3,7 @@ use canaveral_supervisor::renewal::*;
 use canaveral_vm::StopOutcome;
 use ring::{
     rand::SystemRandom,
-    signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
+    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
 };
 use uuid::Uuid;
 
@@ -691,8 +691,8 @@ fn displaced_reserved_intent_survives_file_store_recovery_without_halt_proof() {
 
 #[test]
 fn expiry_is_published_only_after_durable_evidence_and_keeps_history() {
-    use std::sync::atomic::Ordering::Relaxed;
     use std::sync::Arc;
+    use std::sync::atomic::Ordering::Relaxed;
     let vm = TestVm::new();
     let mut store = MemoryStore::default();
     let fail_expiry = Arc::clone(&store.fail_expiry);
@@ -744,7 +744,7 @@ fn expiry_is_published_only_after_durable_evidence_and_keeps_history() {
 #[test]
 fn storage_stall_stops_without_a_working_driver_timer() {
     use std::sync::atomic::Ordering::Relaxed;
-    use std::sync::{mpsc, Arc};
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
     for renew in [false, true] {
         let vm = TestVm::new();
@@ -1323,7 +1323,7 @@ fn a_guarded_run_goes_on_only_as_the_last_report_describes_it() {
     type Change = fn(&mut GuardedRun, &mut Record, &TestVm);
     let refused: [(&str, Change); 7] = [
         ("another run", |run, _, _| {
-            run.generation = Uuid::from_u128(9)
+            run.generation = Uuid::from_u128(9);
         }),
         ("a later deadline", |run, _, _| run.due.0 += 1),
         ("an earlier deadline", |run, _, _| run.due.0 -= 1),
@@ -1445,7 +1445,9 @@ fn generated_renewal_schedules_match_receive_in_the_model() {
     writeln!(std::io::stderr().lock(), "ordinary renewal seed {seed}").unwrap();
     let mut random = seed;
     let mut pick = || {
-        random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
         random >> 32
     };
     let control = ScriptedControl::new();
@@ -1749,7 +1751,7 @@ fn file_journal_and_term_floor_are_durable_before_exposure() {
         vm.advance(SECOND);
         let heartbeat = runner.renewal_client().record_request(None).unwrap();
         // Inspect through a separate reader after the challenge is exposed.
-        let durable = serde_json::to_value(FileStore::new(path.clone()).load().unwrap()).unwrap();
+        let durable = serde_json::to_value(FileStore::new(path).load().unwrap()).unwrap();
         assert_eq!(
             durable["renewal_journal"]["entries"][0],
             serde_json::to_value(heartbeat).unwrap()

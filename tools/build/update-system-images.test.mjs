@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
 import { checksumOf, idOf, merge, newestBuild } from './update-system-images.mjs';
 
 const digest = 'ab'.repeat(32);
@@ -27,9 +28,23 @@ test('makes the same valid UUID from the same checksum', () => {
 });
 
 test('keeps older builds, because machines refer to them', () => {
-  const image = (id, version, build) => ({ id, system: 'debian', version, architecture: 'x86_64', build, superseded: false });
+  const image = (id, version, build) => ({
+    id,
+    system: 'debian',
+    version,
+    architecture: 'x86_64',
+    build,
+    superseded: false,
+  });
   const list = [image('old', '13', '1'), image('else', '12', '1')];
   const next = merge(list, [image('new', '13', '2')]);
-  assert.deepEqual(next.map(({ id, superseded }) => [id, superseded]), [['new', false], ['old', true], ['else', false]]);
+  assert.deepEqual(
+    next.map(({ id, superseded }) => [id, superseded]),
+    [
+      ['new', false],
+      ['old', true],
+      ['else', false],
+    ],
+  );
   assert.deepEqual(merge(next, [image('new', '13', '2')]), next);
 });

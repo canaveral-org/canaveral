@@ -309,10 +309,12 @@ fn remote_resumed_evidence_advances_the_endpoint_revision_at_the_same_clock() {
         assert!(expired.items.is_empty());
         // Only the endpoint lapsed: the replica's status still reads ready.
         let status = permanent::row(&tx, object).ok().unwrap();
-        assert!(status
-            .observed
-            .iter()
-            .any(|row| row.permit_id == work.permit.id && row.state == ReplicaState::Ready));
+        assert!(
+            status
+                .observed
+                .iter()
+                .any(|row| row.permit_id == work.permit.id && row.state == ReplicaState::Ready)
+        );
         if probed {
             // A probe cannot revive a lapsed observation.
             assert_eq!(
@@ -429,9 +431,11 @@ fn remote_endpoint_page_never_lists_an_ineligible_permit() {
     let listed = assert_only_eligible_permits(&tx, object);
     assert!(listed.contains(&(1, replacement.id)));
     assert!(listed.iter().all(|row| row.1 != second.permit.id));
-    assert!(listed
-        .iter()
-        .all(|row| row.1 != first.permit.id || row.0 == 0));
+    assert!(
+        listed
+            .iter()
+            .all(|row| row.1 != first.permit.id || row.0 == 0)
+    );
 
     // A lapsed clock removes every endpoint without touching any permit.
     let last = endpoints(&tx, object)

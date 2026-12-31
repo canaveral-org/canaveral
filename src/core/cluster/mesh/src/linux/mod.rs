@@ -2,7 +2,10 @@
 #[cfg(any(target_os = "linux", test))]
 mod program;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 mod wire;
 
 #[cfg(target_os = "linux")]
@@ -25,8 +28,8 @@ pub use host_namespace::{
 };
 #[cfg(target_os = "linux")]
 pub use native::{
-    check_namespace_routes, host_route, ownership_marker, LinuxAdapter, LinuxClock, LinuxConfig,
-    Transport,
+    LinuxAdapter, LinuxClock, LinuxConfig, Transport, check_namespace_routes, host_route,
+    ownership_marker,
 };
 #[cfg(target_os = "linux")]
 pub use netlink::RouteChanges;

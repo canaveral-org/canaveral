@@ -51,8 +51,8 @@ pub(super) use lifecycle::plan_offered_resume;
 pub(super) use lifecycle::{bind, guard, internal_command, on_node, raise_version};
 pub(super) use policy::{ceiling, read_policy};
 pub(super) use queue::{
-    choices, choose, choose_offered, explain, level_rank, line, open_to, queue,
-    relative_queue_deadline, waiting, Order,
+    Order, choices, choose, choose_offered, explain, level_rank, line, open_to, queue,
+    relative_queue_deadline, waiting,
 };
 // The work queue names what holds a machine's room.
 pub(super) use lifecycle::assigned;
@@ -66,7 +66,7 @@ pub(super) use lifecycle::prepare;
 // Cluster handoff: Cluster defines `mutation::PlacementHolds` and
 // `Holds` implements it, so a hold is read, consumed and fenced only through
 // that port.
-pub(super) use hold::{permanent_hold_node, withdraw_permanent_holds, Holds};
+pub(super) use hold::{Holds, permanent_hold_node, withdraw_permanent_holds};
 
 // Quota facts for Compute, Container and Identity. Environment keeps the
 // shared quota; peers read the effective policy and held usage, and Identity

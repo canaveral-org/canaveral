@@ -9,8 +9,10 @@ if [ "$#" -ne 1 ] || [ ! -f "$1" ] || [ -L "$1" ]; then
 fi
 path=${1#"$BUILDROOT"}
 case "$path" in
-  *[!A-Za-z0-9_+./~-]*) echo "Unexpected kernel path in the staged module tree" >&2; exit 1 ;;
+  *[!A-Za-z0-9_+./~-]*)
+    echo "Unexpected kernel path in the staged module tree" >&2; exit 1
+    ;;
 esac
 definition=${SRCDIR:?}/mkosi.repart/10-root-a.conf
 [ -f "$definition" ] && [ ! -L "$definition" ] || exit 1
-printf '\nExcludeFilesTarget=%s\n' "$path" >> "$definition"
+printf '\nExcludeFilesTarget=%s\n' "$path" >>"$definition"

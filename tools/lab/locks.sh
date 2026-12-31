@@ -33,7 +33,7 @@ unlock_partition_guard() {
 
 lock_partition_guard() {
   local guard="$LIMA_HOME/.canaveral-lab-partitions" attempt
-  for ((attempt=0; attempt<100; attempt++)); do
+  for ((attempt = 0; attempt < 100; attempt++)); do
     if mkdir "$guard" 2>/dev/null; then
       held_partition_guard=$guard
       # On Bash 5.2, a bare return in an EXIT trap can propagate the
@@ -76,7 +76,7 @@ lock_lab_operation() {
 lock_lifecycle() {
   local active
   case $verb in
-    boot-probe|renewal-probe|maintenance-probe|move-probe)
+    boot-probe | renewal-probe | maintenance-probe | move-probe)
       # Probes reserve the lab against lifecycle mutations and other probes
       # while allowing operator-injected faults on their guests.
       lock_lab_operation probe

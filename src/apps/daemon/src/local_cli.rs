@@ -1,7 +1,7 @@
 use crate::config::{self, Serve};
 use canaveral_domain::ErrorCode;
 use clap::{Parser, Subcommand, ValueEnum};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{fmt, path::PathBuf};
 
 #[derive(Clone, Copy, ValueEnum)]

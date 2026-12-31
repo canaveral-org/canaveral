@@ -1,5 +1,5 @@
 use crate::{
-    operation::{self, route, HttpRoute},
+    operation::{self, HttpRoute, route},
     *,
 };
 use canaveral_api::OperationId;
@@ -34,24 +34,24 @@ pub(crate) use scope::{OwnedKey, Owner, OwnerView, Staged};
 mod storage;
 // Network's handlers keep their `apply::hostname` and `apply::ingress` paths.
 pub use maintenance::{
-    Maintenance, PruneTarget, ReceiptQueue, PRUNE_LIMIT, RECEIPT_QUOTA, RECEIPT_REPLAY_WINDOW,
+    Maintenance, PRUNE_LIMIT, PruneTarget, RECEIPT_QUOTA, RECEIPT_REPLAY_WINDOW, ReceiptQueue,
 };
 #[cfg(test)]
 use mutation::prepare;
-use mutation::{mutation_access, LeaseGeneration, Plan};
+use mutation::{LeaseGeneration, Plan, mutation_access};
 // Identity's names stay reachable under `apply` so sibling modules keep compiling
 // unchanged.
 pub(crate) use endpoint_projection::{project_endpoint_aliases, project_label};
 pub use identity::validate_setup_note;
-use identity::{check, check_watch, identify, project_member_name, Identity, Target};
+use identity::{Identity, Target, check, check_watch, identify, project_member_name};
 pub(crate) use permanent::slot_resource;
 
 pub fn ingress_limits(reader: &impl Reader) -> StorageResult<IngressLimits> {
     network::limits(reader)
 }
 use crate::network::{
-    disjoint_workload_range, HostProjectNetwork, MeshPlacementAdmission, ProjectNetwork,
-    ProjectNetworkSlice, MAX_HOST_PROJECT_NETWORKS,
+    HostProjectNetwork, MAX_HOST_PROJECT_NETWORKS, MeshPlacementAdmission, ProjectNetwork,
+    ProjectNetworkSlice, disjoint_workload_range,
 };
 pub(crate) use project_network::{
     committed_host_networks, committed_project_network, host_project_networks,
@@ -1015,7 +1015,7 @@ fn hand_lease_generations(
     for event in std::mem::take(&mut plan.lease_generations) {
         match event {
             LeaseGeneration::Started { object, generation } => {
-                lease_key::register(plan, object, identity, generation)
+                lease_key::register(plan, object, identity, generation);
             }
             LeaseGeneration::Suspended { object } => lease_key::withdraw(plan, reader, object)?,
             LeaseGeneration::Ended { object } => lease_key::remove(plan, object),

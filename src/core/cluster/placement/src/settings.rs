@@ -13,7 +13,7 @@
 //! definitions they use require a new command rule and stored-state format.
 
 use crate::{
-    ErrorCode, NodeBudgets, NodeRoles, ProjectScope, Resources, Timestamp, Version, MAX_API_INTEGER,
+    ErrorCode, MAX_API_INTEGER, NodeBudgets, NodeRoles, ProjectScope, Resources, Timestamp, Version,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -89,7 +89,7 @@ macro_rules! registry {
         $(
             pub static $name: Setting = $definition;
             const _: () = {
-                #[allow(clippy::declare_interior_mutable_const)]
+                #[allow(clippy::declare_interior_mutable_const, reason = "the constant only checks the definition")]
                 const CHECKED: &Setting = &$definition;
                 assert!(
                     complete(CHECKED),
@@ -512,7 +512,7 @@ impl Setting {
             }
             (Kind::NodeRoles { .. }, SettingValue::NodeRoles(_)) => true,
             (Kind::NodeBudgets { maximum, .. }, SettingValue::NodeBudgets(value)) => {
-                return value.validate(*maximum)
+                return value.validate(*maximum);
             }
             _ => return Err(ErrorCode::SettingType),
         };

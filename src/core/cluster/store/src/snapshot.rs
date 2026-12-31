@@ -1,24 +1,24 @@
 use crate::{
-    database::{encode, raft_state, save_raft_state, sql_error, sql_index, Database},
-    raft::{io_error, last_applied, Types, APPLIED, MEMBERSHIP},
-    records::Rows,
     StoreMarker,
-};
-use canaveral_domain::persistence::{
-    check_snapshot_row, installation_epoch, Record, RecordKey, Transaction,
+    database::{Database, encode, raft_state, save_raft_state, sql_error, sql_index},
+    raft::{APPLIED, MEMBERSHIP, Types, io_error, last_applied},
+    records::Rows,
 };
 #[cfg(test)]
 use canaveral_domain::Resource;
-use canaveral_domain::{ChangeRecord, Subject, INITIAL_EPOCH, PHASE_ZERO_CHANGE_RETENTION};
+use canaveral_domain::persistence::{
+    Record, RecordKey, Transaction, check_snapshot_row, installation_epoch,
+};
+use canaveral_domain::{ChangeRecord, INITIAL_EPOCH, PHASE_ZERO_CHANGE_RETENTION, Subject};
 use openraft::type_config::alias::{SnapshotMetaOf, SnapshotOf};
-use rusqlite::{params, Connection};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::File,
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -921,7 +921,8 @@ pub(crate) async fn install(
                 handle.fault.as_ref(),
             )?;
             crate::replication::save_control_state(&tx, &header.control).map_err(io_error)?;
-            crate::replication::save_pending(&tx, &header.leader_command).map_err(io_error)?;
+            crate::replication::save_pending(&tx, header.leader_command.as_ref())
+                .map_err(io_error)?;
             save_raft_state(&tx, APPLIED, &header.meta.last_log_id.unwrap()).map_err(io_error)?;
             save_raft_state(&tx, MEMBERSHIP, &header.meta.last_membership).map_err(io_error)?;
             crate::replication::renewal::installed(
@@ -1196,8 +1197,8 @@ fn snapshot_retry_delay_grows_and_caps() {
 #[tokio::test]
 async fn preflight_rejects_malformed_bodies_with_valid_checksums() {
     use crate::{
-        tests::{bootstrap, create},
         SnapshotLimits,
+        tests::{bootstrap, create},
     };
     let dir = tempfile::tempdir().unwrap();
     let store = create(&dir.path().join("store.db")).await;
@@ -1288,26 +1289,26 @@ async fn preflight_rejects_malformed_bodies_with_valid_checksums() {
     for (record_rows, change_rows, expected) in [
         (
             &[b"broken JSON".to_vec()][..],
-            &changes[..],
+            (&*changes),
             "invalid snapshot frame data",
         ),
         (
             &[records[0].clone(), records[0].clone()][..],
-            &changes[..],
+            (&*changes),
             "invalid record ordering or type in snapshot",
         ),
         (
             &records[..1],
-            &changes[..],
+            (&*changes),
             "snapshot record count does not match header",
         ),
         (
-            &records[..],
+            (&*records),
             &changes[1..],
             "invalid change ordering in snapshot",
         ),
         (
-            &records[..],
+            (&*records),
             &changes[..changes.len() - 1],
             "snapshot changes do not cover the retained cursor window",
         ),
@@ -1344,8 +1345,8 @@ async fn preflight_rejects_malformed_bodies_with_valid_checksums() {
 #[ignore = "uses several GiB of scratch disk to exercise the former hard caps"]
 async fn builds_above_the_old_snapshot_and_frame_caps() {
     use crate::{
-        tests::{bootstrap, create},
         SnapshotLimits,
+        tests::{bootstrap, create},
     };
     use canaveral_domain::{Collection, Object, Organisation, OrganisationState, OwnerSetup};
     let dir = tempfile::tempdir().unwrap();
@@ -1421,8 +1422,8 @@ async fn builds_above_the_old_snapshot_and_frame_caps() {
 #[tokio::test]
 async fn install_refuses_an_image_in_the_earlier_format() {
     use crate::{
-        tests::{bootstrap, create},
         SqliteStore,
+        tests::{bootstrap, create},
     };
     let dir = tempfile::tempdir().unwrap();
     let source = create(&dir.path().join("store.db")).await;
@@ -1766,9 +1767,11 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
                 present.extend(item);
             }
             let encoded = encode(&row).unwrap();
-            assert!(!encoded
-                .windows(token.len())
-                .any(|window| window == token.as_bytes()));
+            assert!(
+                !encoded
+                    .windows(token.len())
+                    .any(|window| window == token.as_bytes())
+            );
             entries.push(encoded);
             Ok(())
         },

@@ -58,7 +58,15 @@ pub enum Answer {
 /// Text from outside for the screen: no control characters, and nothing that
 /// the font of the console may lack.
 pub fn clean(text: &str) -> String {
-    text.chars().map(|letter| if (' '..='~').contains(&letter) { letter } else { '?' }).collect()
+    text.chars()
+        .map(|letter| {
+            if (' '..='~').contains(&letter) {
+                letter
+            } else {
+                '?'
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

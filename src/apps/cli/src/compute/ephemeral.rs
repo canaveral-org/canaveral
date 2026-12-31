@@ -2,18 +2,17 @@
 //! project, the policies and ceiling that bound them, and the queue.
 
 use super::{
-    decode_known,
+    Api, Failure, Refusal, decode_known,
     permanent::read_spec,
     render::{self, Cell, Listing, Tone},
     resources::Page,
-    Api, Failure, Refusal,
 };
 use canaveral_sdk::{
-    types::{EphemeralGeneration, EphemeralPolicy, EphemeralSubmit},
     Body,
+    types::{EphemeralGeneration, EphemeralPolicy, EphemeralSubmit},
 };
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -229,12 +228,11 @@ async fn generation_of(
     (org, project, id): (Uuid, Uuid, Uuid),
     generation: Option<u64>,
 ) -> Result<Body<EphemeralGeneration>, Failure> {
-    let generation = match generation {
-        Some(generation) => json!(generation),
-        None => {
-            let read = api.client.get_ephemeral(org, project, id).untyped();
-            api.send(read).await?["generation"].clone()
-        }
+    let generation = if let Some(generation) = generation {
+        json!(generation)
+    } else {
+        let read = api.client.get_ephemeral(org, project, id).untyped();
+        api.send(read).await?["generation"].clone()
     };
     Ok(Body::raw(json!({ "generation": generation })))
 }

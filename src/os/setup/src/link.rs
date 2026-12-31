@@ -6,20 +6,23 @@
 //! Each message is one line of JSON.
 use crate::keys::{from_hex, private_der, public_der};
 use rustls::{
+    ClientConfig, DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
     client::{
-        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
         AlwaysResolvesClientRawPublicKeys,
+        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
-    crypto::{ring as provider, verify_tls13_signature_with_raw_key, CryptoProvider},
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime},
+    crypto::{CryptoProvider, ring as provider, verify_tls13_signature_with_raw_key},
+    pki_types::{
+        CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer,
+        UnixTime,
+    },
     server::{
-        danger::{ClientCertVerified, ClientCertVerifier},
         AlwaysResolvesServerRawPublicKeys,
+        danger::{ClientCertVerified, ClientCertVerifier},
     },
     sign::CertifiedKey,
-    ClientConfig, DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::TcpStream,
@@ -158,15 +161,25 @@ fn keys(own: &str, other: &str) -> Result<Keys, String> {
     // Deprecated because a recording could be read by a later quantum computer.
     // A join code works once and expires, so it is worthless by then. A recovery
     // key is not, for somebody who then also has the disk.
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "a join code expires long before a recording could be read"
+    )]
     let provider = Arc::new(provider::default_provider());
     let bad = "a key of the install medium is damaged";
     let seed = from_hex(own).ok_or(bad)?;
-    let signing = provider::sign::any_eddsa_type(&PrivatePkcs8KeyDer::from(private_der(&seed))).map_err(|_| bad)?;
+    let signing = provider::sign::any_eddsa_type(&PrivatePkcs8KeyDer::from(private_der(&seed)))
+        .map_err(|_| bad)?;
     let public = signing.public_key().ok_or(bad)?.to_vec();
     Ok(Keys {
-        own: Arc::new(CertifiedKey::new(vec![CertificateDer::from(public)], signing)),
-        other: Arc::new(OnlyKey { key: public_der(&from_hex(other).ok_or(bad)?), provider: provider.clone() }),
+        own: Arc::new(CertifiedKey::new(
+            vec![CertificateDer::from(public)],
+            signing,
+        )),
+        other: Arc::new(OnlyKey {
+            key: public_der(&from_hex(other).ok_or(bad)?),
+            provider: provider.clone(),
+        }),
         provider,
     })
 }
@@ -174,7 +187,9 @@ fn keys(own: &str, other: &str) -> Result<Keys, String> {
 /// The public half, as hexadecimal text, of a private key.
 pub fn public_of(private: &str) -> Result<String, String> {
     let bad = "a key of the install medium is damaged";
-    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(private_der(&from_hex(private).ok_or(bad)?)));
+    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(private_der(
+        &from_hex(private).ok_or(bad)?,
+    )));
     let signing = provider::sign::any_supported_type(&key).map_err(|_| bad)?;
     Ok(crate::keys::hex(&signing.public_key().ok_or(bad)?[12..]))
 }
@@ -243,7 +258,10 @@ impl Write for Until<'_> {
     }
 }
 
-fn finish<D>(connection: &mut rustls::ConnectionCommon<D>, stream: &mut (impl Read + Write)) -> io::Result<()> {
+fn finish<D>(
+    connection: &mut rustls::ConnectionCommon<D>,
+    stream: &mut (impl Read + Write),
+) -> io::Result<()> {
     while connection.is_handshaking() {
         connection.complete_io(stream)?;
     }
@@ -254,27 +272,37 @@ fn finish<D>(connection: &mut rustls::ConnectionCommon<D>, stream: &mut (impl Re
 }
 
 /// Gives the other side `limit` to show that it is the operator.
-pub fn accept(config: Arc<ServerConfig>, stream: TcpStream, limit: Duration) -> io::Result<ServerLink> {
+pub fn accept(
+    config: Arc<ServerConfig>,
+    stream: TcpStream,
+    limit: Duration,
+) -> io::Result<ServerLink> {
     let mut connection = rustls::ServerConnection::new(config).map_err(io::Error::other)?;
     stream.set_nodelay(true)?;
     finish(&mut connection, &mut Until(&stream, Instant::now() + limit))?;
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
-    Ok(Link(BufReader::new(rustls::StreamOwned::new(connection, stream))))
+    Ok(Link(BufReader::new(rustls::StreamOwned::new(
+        connection, stream,
+    ))))
 }
 
 pub fn connect(config: Arc<ClientConfig>, mut stream: TcpStream) -> io::Result<ClientLink> {
     let name = ServerName::try_from("canaveral-setup").expect("a valid name");
     let mut connection = rustls::ClientConnection::new(config, name).map_err(io::Error::other)?;
     finish(&mut connection, &mut stream)?;
-    Ok(Link(BufReader::new(rustls::StreamOwned::new(connection, stream))))
+    Ok(Link(BufReader::new(rustls::StreamOwned::new(
+        connection, stream,
+    ))))
 }
 
 impl<S: Read + Write> Link<S> {
     /// The next message, or nothing when the other side hung up.
     pub fn receive<T: DeserializeOwned>(&mut self) -> io::Result<Option<T>> {
         let mut line = Vec::new();
-        (&mut self.0).take(LONGEST_MESSAGE).read_until(b'\n', &mut line)?;
+        (&mut self.0)
+            .take(LONGEST_MESSAGE)
+            .read_until(b'\n', &mut line)?;
         if line.is_empty() {
             return Ok(None);
         }
@@ -308,7 +336,10 @@ mod tests {
     }
 
     /// Connects a CLI to a machine and returns what each side ended with.
-    fn talk(machine: (&str, &str), operator: (&str, &str)) -> (io::Result<Option<String>>, io::Result<Option<String>>) {
+    fn talk(
+        machine: (&str, &str),
+        operator: (&str, &str),
+    ) -> (io::Result<Option<String>>, io::Result<Option<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let config = server(machine.0, machine.1).unwrap();
@@ -319,7 +350,10 @@ mod tests {
             Ok(question)
         });
         let here = (|| {
-            let mut link = connect(client(operator.0, operator.1).unwrap(), TcpStream::connect(address)?)?;
+            let mut link = connect(
+                client(operator.0, operator.1).unwrap(),
+                TcpStream::connect(address)?,
+            )?;
             link.send(&"question")?;
             link.receive::<String>()
         })();
@@ -356,7 +390,11 @@ mod tests {
         let config = server(&pair().0, &pair().1).unwrap();
         let there = std::thread::spawn(move || {
             let start = Instant::now();
-            let end = accept(config, listener.accept().unwrap().0, Duration::from_millis(500));
+            let end = accept(
+                config,
+                listener.accept().unwrap().0,
+                Duration::from_millis(500),
+            );
             (end.err().map(|error| error.kind()), start.elapsed())
         });
         // The start of a TLS message of 16 KB.
@@ -370,7 +408,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         let (error, time) = there.join().unwrap();
-        assert!(matches!(error, Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)), "{error:?}");
+        assert!(
+            matches!(
+                error,
+                Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+            ),
+            "{error:?}"
+        );
         assert!(time < Duration::from_secs(5), "{time:?}");
     }
 

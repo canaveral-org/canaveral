@@ -6,7 +6,7 @@ use std::pin::Pin as Pinned;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, ReadBuf};
-use tokio::sync::{oneshot, Notify};
+use tokio::sync::{Notify, oneshot};
 
 const CUT: usize = 19;
 const WAIT: Duration = Duration::from_secs(5);
@@ -149,10 +149,12 @@ async fn resumes_at_the_staged_offset_and_shares_progress() {
         (usage.transfers, usage.bytes, usage.pending_receipts),
         (1, size, 2)
     );
-    assert!(inflight
-        .observations
-        .iter()
-        .all(|item| item.state != Classification::Verified));
+    assert!(
+        inflight
+            .observations
+            .iter()
+            .all(|item| item.state != Classification::Verified)
+    );
     release.send(()).unwrap();
     first.await.unwrap().unwrap();
     joined.await.unwrap().unwrap();
