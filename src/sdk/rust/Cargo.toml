@@ -22,6 +22,8 @@ stack = ["dep:canaveral-stack"]
 stored-credentials = ["dep:libc", "dep:rustix", "dep:tempfile"]
 # An API in memory, for the tests of programs that use the SDK.
 testing = ["tokio/sync"]
+# Use the operating system's certificate trust policy on iOS.
+ios-system-trust = ["dep:security-framework", "dep:security-framework-sys"]
 
 [dependencies]
 base64 = "0.22"
@@ -43,6 +45,10 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["h
 url = "2"
 uuid = { workspace = true, features = ["v4"] }
 zeroize = "1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = { version = "3.7", optional = true }
+security-framework-sys = { version = "2.17", optional = true }
 
 [dev-dependencies]
 axum = { version = "0.8", features = ["ws"] }

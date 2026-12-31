@@ -1,0 +1,55 @@
+name: CanaveralMobile
+options:
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  Canaveral:
+    path: ../../sdk/swift
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CODE_SIGNING_ALLOWED: "NO"
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+targets:
+  CanaveralMobile:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: Canaveral
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.canaveral.mobile
+        PRODUCT_NAME: Canaveral
+        PRODUCT_MODULE_NAME: CanaveralMobileApp
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your Canaveral installation on your local network.
+  CanaveralSDKTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [../../sdk/swift/Tests/CanaveralTests]
+    dependencies:
+      - package: Canaveral
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+  CanaveralUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: CanaveralMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+schemes:
+  CanaveralMobile:
+    build:
+      targets:
+        CanaveralMobile: all
+    test:
+      targets: [CanaveralSDKTests, CanaveralUITests]

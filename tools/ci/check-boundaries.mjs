@@ -176,7 +176,11 @@ export function sdkViolations(metadata, sdkSources, clientSources = []) {
   const violations = [];
   for (const pkg of members.filter(isClient)) {
     for (const dependency of pkg.dependencies) {
-      if (pkg.name !== sdk && (isHttpClient(dependency) || clientLibrary.test(dependency.name))) {
+      // The mobile bridge's test fixture runs a TLS relay in front of a
+      // throwaway daemon. Its relay code is confined to an example target.
+      const fixtureRelay = pkg.name === 'canaveral-mobile-bridge' && dependency.kind === 'dev'
+        && ['hyper', 'hyper-util'].includes(dependency.name);
+      if (pkg.name !== sdk && !fixtureRelay && (isHttpClient(dependency) || clientLibrary.test(dependency.name))) {
         violations.push(`${pkg.name} depends on ${dependency.name} instead of reaching the API through ${sdk}`);
       }
       if (pkg.name === sdk && dependency.kind !== 'dev' && names.has(dependency.name)
@@ -355,7 +359,10 @@ export function registryViolations(metadata, consoleMetadata, registry) {
       targets.add(target);
       const from = components[directory] && kindOf(components[directory]);
       const to = components[target] && kindOf(components[target]);
-      if (from && to && Array.isArray(rules[from]) && !rules[from].includes(to)) {
+      // Clients can run the SDK's generator during their build. The generator
+      // stays out of the shipped dependency graph.
+      const generatesBindings = from === 'client' && target === 'tools/build/sdk-codegen' && dependency.kind === 'build';
+      if (!generatesBindings && from && to && Array.isArray(rules[from]) && !rules[from].includes(to)) {
         violations.push(`${directory} (${from}) depends on ${target} (${to})`);
       }
     }

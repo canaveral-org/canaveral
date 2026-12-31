@@ -55,6 +55,7 @@ flowchart LR
     canaveral_plugins["canaveral-plugins"]
     canaveral_plugin_postgresql["canaveral-plugin-postgresql"]
     canaveral_plugin_sqlite["canaveral-plugin-sqlite"]
+    canaveral_mobile_bridge["canaveral-mobile-bridge"]
     canaveral_sdk["canaveral-sdk"]
     canaveral_api_gen["canaveral-api-gen"]
     canaveral_sdk_codegen["canaveral-sdk-codegen"]
@@ -134,6 +135,8 @@ flowchart LR
   canaveral_plugins --> canaveral_plugin_sqlite
   canaveral_plugin_postgresql --> canaveral_plugin
   canaveral_plugin_sqlite --> canaveral_plugin
+  canaveral_mobile_bridge --> canaveral_sdk
+  canaveral_mobile_bridge --> canaveral_sdk_codegen
   canaveral_sdk --> canaveral_stack
   canaveral_sdk -.-> canaveral_domain
 ```
@@ -177,8 +180,9 @@ flowchart LR
 | `canaveral-plugins` | `src/plugins/` | root | `canaveral-plugin`, `canaveral-plugin-postgresql`, `canaveral-plugin-sqlite` | `canaverald` |
 | `canaveral-plugin-postgresql` | `src/plugins/postgresql/` | root | `canaveral-plugin` | `canaveral-plugins` |
 | `canaveral-plugin-sqlite` | `src/plugins/sqlite/` | root | `canaveral-plugin` | `canaveral-plugins` |
-| `canaveral-sdk` | `src/sdk/rust/` | root | `canaveral-stack`, `canaveral-domain (dev)` | `canaveral-cli`, `canaveral-console` |
+| `canaveral-mobile-bridge` | `src/sdk/mobile/bridge/` | root | `canaveral-sdk`, `canaveral-sdk-codegen` |  |
+| `canaveral-sdk` | `src/sdk/rust/` | root | `canaveral-stack`, `canaveral-domain (dev)` | `canaveral-cli`, `canaveral-console`, `canaveral-mobile-bridge` |
 | `canaveral-api-gen` | `tools/build/api-gen/` | root |  | `canaveral-contract-probe` |
-| `canaveral-sdk-codegen` | `tools/build/sdk-codegen/` | root |  |  |
+| `canaveral-sdk-codegen` | `tools/build/sdk-codegen/` | root |  | `canaveral-mobile-bridge` |
 
 <!-- END GENERATED: dependency-graph -->

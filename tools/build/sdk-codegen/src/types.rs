@@ -28,10 +28,11 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
 
+use crate::swift;
 use crate::{error, GenError, Operation, HEADER};
 
 #[derive(Clone, Debug, PartialEq)]
-enum Ty {
+pub(crate) enum Ty {
     Named(String),
     String,
     Uuid,
@@ -66,20 +67,20 @@ impl Ty {
     }
 }
 
-struct Field {
-    wire: String,
+pub(crate) struct Field {
+    pub(crate) wire: String,
     ident: String,
-    ty: Ty,
-    optional: bool,
+    pub(crate) ty: Ty,
+    pub(crate) optional: bool,
     /// Optional and nullable: absent and null are different values.
-    absent_or_null: bool,
+    pub(crate) absent_or_null: bool,
     /// The value the contract fixes, as JSON.
-    constant: Option<Value>,
+    pub(crate) constant: Option<Value>,
     /// The API only takes it and never returns it: a password, token or secret.
-    write_only: bool,
+    pub(crate) write_only: bool,
 }
 
-enum Item {
+pub(crate) enum Item {
     Alias(Ty),
     /// A type the SDK already has, under the same name.
     Reexport(&'static str),
@@ -100,11 +101,56 @@ struct Emitter<'a> {
 
 /// The Rust source of every wire type of `contract`.
 pub(crate) fn types(contract: &Value, operations: &[Operation]) -> Result<String, GenError> {
-    let empty = Map::new();
+    Ok(shapes(contract, operations)?.render())
+}
+
+pub(crate) fn mobile_bindings(
+    contract: &Value,
+    operations: &[Operation],
+) -> Result<crate::MobileBindings, GenError> {
+    let emitter = shapes(contract, operations)?;
+    let mut swift_models = format!("{HEADER}\n{}", swift::IMPORTS);
+    let mut kotlin_models = String::from(crate::kotlin::HEADER);
+    for (name, item) in &emitter.items {
+        swift::model(
+            &mut swift_models,
+            name,
+            item,
+            emitter.schemas.get(name),
+            &emitter.items,
+        );
+        crate::kotlin::model(
+            &mut kotlin_models,
+            name,
+            item,
+            emitter.schemas,
+            &emitter.items,
+        );
+    }
+    let kotlin_reader =
+        |name: &str| crate::kotlin::named_reader(name, "value", emitter.schemas, &emitter.items);
+    let (dispatch, swift_methods, kotlin_methods) = crate::methods::mobile_methods(
+        contract,
+        operations,
+        &mut swift_models,
+        &mut kotlin_models,
+        kotlin_reader,
+    )?;
+    Ok(crate::MobileBindings {
+        dispatch,
+        swift_models,
+        swift_methods,
+        kotlin_models,
+        kotlin_methods,
+    })
+}
+
+fn shapes<'a>(contract: &'a Value, operations: &[Operation]) -> Result<Emitter<'a>, GenError> {
+    static EMPTY: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(Map::new);
     let schemas = contract
         .pointer("/components/schemas")
         .and_then(Value::as_object)
-        .unwrap_or(&empty);
+        .unwrap_or(&EMPTY);
     let mut emitter = Emitter {
         schemas,
         items: BTreeMap::new(),
@@ -128,7 +174,7 @@ pub(crate) fn types(contract: &Value, operations: &[Operation]) -> Result<String
         emitter.errors.dedup();
         return Err(error(emitter.errors.join("\n")));
     }
-    Ok(emitter.render())
+    Ok(emitter)
 }
 
 fn find_discriminators(value: &Value, at: &str, errors: &mut Vec<String>) {

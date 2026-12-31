@@ -40,6 +40,7 @@
     "src/plugins": "plugin-list",
     "src/plugins/postgresql": "plugin",
     "src/plugins/sqlite": "plugin",
+    "src/sdk/mobile/bridge": "client",
     "src/sdk/rust": "sdk",
     "tools/build/api-gen": "tool",
     "tools/build/sdk-codegen": "tool"
