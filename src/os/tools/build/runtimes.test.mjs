@@ -102,9 +102,12 @@ sed '1d; s/^/[GNUPG:] /' "$before"
     `#!/bin/sh
 for unit; do :; done
 case "$1 $2" in
-  'show -p') cat "${dir}/state-$unit" 2>/dev/null || echo ActiveState=active Type=simple ;;
+  'show -p')
+    [ ! -e "${dir}/looks-$unit" ] || sh "${dir}/looks-$unit"
+    cat "${dir}/state-$unit" 2>/dev/null || echo ActiveState=active Type=simple ;;
   '-q '*) exit 1 ;;
-  *) echo "$*" >> ${dir}/asked-systemd ;;
+  *) echo "$*" >> ${dir}/asked-systemd
+    [ "$1" != stop ] || [ ! -e "${dir}/stops-$unit" ] || sh "${dir}/stops-$unit" ;;
 esac
 `,
     0o755,
@@ -916,6 +919,52 @@ test('a runtime whose service ends during a check does not count as one that wor
   );
   assert.equal(box.health('2', 'trial'), 1);
   assert.equal(box.set('2', 'good'), null);
+});
+
+test('a runtime that the end of another one stops does not count as one that works', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  box.fetch('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  box.start('2');
+  // The service of b is gone at the fifth look, which is the last one. By then a
+  // was looked at too, and it goes when b is stopped.
+  const count = join(box.dir, 'count');
+  const [a, b] = ['a', 'b'].map((id) => box.service(id)('failed'));
+  box.write(
+    'looks-canaveral-runtime-b.service',
+    `echo >> ${count}\n[ $(wc -l < ${count}) != 5 ] || ${b}`,
+  );
+  box.write('stops-canaveral-runtime-b.service', a);
+  assert.equal(box.health('2', 'trial'), 1);
+  assert.match(box.states().a, /service failed or stopped/);
+  assert.equal(box.set('2', 'good'), null);
+});
+
+test('a power cut that empties the choice takes out no runtime', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  // Someone was about to choose b.
+  box.choose();
+  for (let time = 0; time < 2; time++) {
+    const { offered, result, states } = box.boot('1');
+    assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+    // Neither does it fetch anything by itself.
+    assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+  }
+  // An update keeps it too.
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  assert.deepEqual(box.boot('2', 'trial').states, { a: 'active', b: 'available' });
+  // It is a choice once somebody runs the command, for the other release too.
+  box.fetch('2');
+  assert.deepEqual([box.boot('2').offered, box.boot('1').offered], [[], []]);
 });
 
 test('a runtime that was active when an update came has to work with it', (t) => {

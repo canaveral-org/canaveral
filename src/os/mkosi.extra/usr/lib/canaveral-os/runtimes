@@ -9,7 +9,8 @@
 #   runtimes --prepare         offer the checked ones to systemd-sysext
 #   runtimes --health trial|working   try the active ones
 #
-# /var/lib/canaveral-os/runtimes.conf holds the chosen ids, one on each line.
+# /var/lib/canaveral-os/runtimes.conf holds the chosen ids, one on each line. A
+# power cut can leave it empty. So an empty one only counts once somebody ran this.
 # /var/lib/canaveral-os/runtimes/VERSION holds sets. A set is a folder with the
 # signed list, the files, and the ids they were fetched for. "untested" has those
 # that still have to show that they work, also when they did in another set.
@@ -48,6 +49,13 @@ ids() { # the ids in FILE, or a failure when a line is something else
   lines=$(cat "$1") || return 1
   ! printf '%s\n' "$lines" | grep -Evq '^([a-z0-9][a-z0-9-]{0,39})?$' || return 1
   printf '%s\n' "$lines" | grep . | sort -u
+}
+choices() { # the chosen ids. An empty file changes nothing by itself.
+  if [ "$again" = false ] && [ -e "$choice" ] && [ ! -s "$choice" ]; then
+    ids "$store/$running/next/ids"
+  else
+    ids "$choice"
+  fi
 }
 both() { # the ids that are in both lists
   for id in $1; do
@@ -220,7 +228,7 @@ stage() {
   discard
   bad='' at=$store/$version
   why="The file with the chosen runtimes has a line that is not an id."
-  chosen=$(ids "$choice") || return 1
+  chosen=$(choices) || return 1
   # A newer release has to work with what works here. An older one only counts
   # what worked on it.
   base=$running
@@ -250,7 +258,7 @@ stage() {
   exec 8>"$run/update-settings.lock"
   flock 8
   result=0
-  if ! now=$(ids "$choice"); then
+  if ! now=$(choices); then
     result=1 why="The file with the chosen runtimes cannot be read."
   elif [ "$(setting track)" != "$followed" ] || [ "$now" != "$chosen" ]; then
     result=2 why="The settings changed meanwhile."
@@ -373,7 +381,7 @@ offer() {                                                                # Offer
   if ! wanted=$(ids "$at/$1/ids"); then
     say "the ids in $1 are damaged"; return 1
   fi
-  if choices=$(ids "$choice"); then wanted=$(kept "$wanted" "$choices"); fi
+  if choices=$(choices); then wanted=$(kept "$wanted" "$choices"); fi
   if ! describe "$at/$1"; then
     for id in $wanted; do
       problem "$id" "Its list is damaged, or nobody who may publish for this machine signed it."
@@ -501,6 +509,27 @@ stop() { # ID. Waits a moment, because the end of one can end another one too.
 }
 still_active() { for id in "$@"; do ! has "$id" "$live/active" || printf ' %s' "$id"; done; } # ID...
 inactive() { sed -i "/^$1\$/d" "$live/active"; }                                              # ID
+# Takes out what is active and does not pass LOOK. Whether there was one: its end
+# can end another one too.
+fell() { # check|up
+  fell=false
+  for id in $(ids "$live/active"); do
+    ! "$1" "$id" || continue
+    fell=true
+    inactive "$id"
+    case " $added " in
+      *" $id "*)
+        problem "$id" "$why"
+        stop "$id"
+        gone="$gone $id"
+        ;;
+      *) broken "$id" ;;
+    esac
+  done
+  # shellcheck disable=SC2086 # one word for each id
+  added=$(still_active $added) fine=$(still_active $fine)
+  [ "$fell" = true ]
+}
 # Fails when this release is on trial and has to go. 10 means that a new runtime
 # does not work and is gone after the next start. The shell itself ends with 2
 # when it cannot write.
@@ -514,7 +543,7 @@ health() { # trial or working
   selected=$(cat "$live/selected" 2>/dev/null) || selected=
   latest=${next:-$good}
   valid=true
-  choices=$(ids "$choice") || {
+  choices=$(choices) || {
     say "the file with the chosen runtimes has a line that is not an id"
     valid=false choices=
   }
@@ -525,7 +554,7 @@ health() { # trial or working
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
   [ ! -e "$2" ] || systemctl daemon-reload
-  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0
+  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0 counts=false
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -564,22 +593,8 @@ health() { # trial or working
   # One can take what another one needs, such as a port. Those before it were
   # checked too early to notice, and a check can end a service too.
   if [ "$tried" -gt 1 ]; then
-    for look in check up; do
-      for id in $(ids "$live/active"); do
-        ! "$look" "$id" || continue
-        inactive "$id"
-        case " $added " in
-          *" $id "*)
-            problem "$id" "$why"
-            stop "$id"
-            gone="$gone $id"
-            ;;
-          *) broken "$id" ;;
-        esac
-      done
-    done
-    # shellcheck disable=SC2086 # one word for each id
-    added=$(still_active $added) fine=$(still_active $fine)
+    ! fell check || :
+    while fell up; do :; done
   fi
   # It goes, unless the other one did not work at the last start either.
   if [ -n "$broke" ] && [ -n "$added$gone" ]; then
@@ -589,7 +604,10 @@ health() { # trial or working
       stop "$id"
       inactive "$id"
     done
-    gone="$gone$added"
+    gone="$gone$added" added=
+    # The end of those can end others, which is not the fault of these either.
+    while fell up; do :; done
+    failing=$still
   else
     fine="$fine$added"
   fi
@@ -622,13 +640,13 @@ health() { # trial or working
     # shellcheck disable=SC2086 # one word for each id
     if [ -n "$gone" ] && ! set_aside $gone; then
       say "cannot write to the disk, so these stay until the next start:$gone"
-      whole=false gone=
+      whole=false gone='' counts=true
     fi
     if [ "$works:$whole:$chosen" = "true:true:$fetched" ] && [ "$selected" = "$next" ] && [ "$selected" != "$good" ]; then
       # What is set aside stays in it as untested.
       point good "$selected" || say "cannot note that these runtimes work"
     fi
-    rm -f "${at:?}/$selected/starts" "${at:?}/$selected/tried" || :
+    [ "$counts" = true ] || rm -f "${at:?}/$selected/starts" "${at:?}/$selected/tried" || :
     tidy || :
   fi
   # The choice changed while another release ran, or came with the disk.
@@ -665,6 +683,11 @@ fetch_chosen() {
   # Whoever chooses again also wants to try again, unlike the check of a start.
   [ -e "$live/by-itself" ] || again=true
   rm -f "$live/by-itself"
+  # From now on an empty file is a choice. Someone can write to it right now, and
+  # an empty line at its end does no harm.
+  if [ "$again" = true ] && [ -e "$choice" ] && [ ! -s "$choice" ]; then
+    echo >>"$choice" && sync -f "$choice" || :
+  fi
   if ! stage_again; then
     say "$why"
     [ -z "$new" ] || describe "$new" || :
