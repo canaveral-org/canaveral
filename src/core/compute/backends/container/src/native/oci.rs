@@ -375,7 +375,7 @@ fn render(
             "type":"tmpfs",
             "source":"tmpfs",
             "options":["nosuid","noexec","nodev","tmpcopyup","mode=1777",
-                format!("size={}k", canaveral_domain::TEMPORARY_FOLDER_BYTES >> 10)]
+                format!("size={}k", canaveral_domain_container::TEMPORARY_FOLDER_BYTES >> 10)]
         }));
     }
     for directory in directories {

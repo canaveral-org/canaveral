@@ -5,7 +5,7 @@
 use super::local::{Checks, Registered, Store};
 use super::MARK;
 use crate::Error;
-use canaveral_domain::ProjectImage;
+use canaveral_domain_container::ProjectImage;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::time::Duration;

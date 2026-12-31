@@ -544,7 +544,9 @@ dependencies = [
 name = "canaveral-container"
 version = "0.10.0"
 dependencies = [
- "canaveral-domain",
+ "canaveral-domain-cluster",
+ "canaveral-domain-container",
+ "canaveral-domain-foundation",
  "flate2",
  "http-body-util",
  "hyper",

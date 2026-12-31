@@ -6,7 +6,7 @@ use super::{
     RegistryReference, Session,
 };
 use crate::VolumeMount;
-use canaveral_domain::ServiceContainer;
+use canaveral_domain_container::ServiceContainer;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,7 +67,7 @@ impl ImageVolumes {
     pub fn new(paths: impl IntoIterator<Item = String>) -> Self {
         let mut listed = Self::default();
         for path in paths {
-            if !canaveral_domain::service_volume_destination_valid(&path) {
+            if !canaveral_domain_container::service_volume_destination_valid(&path) {
                 listed.unusable = true;
             } else if listed.paths.len() < MAX_LISTED_VOLUMES {
                 listed.paths.push(path);
@@ -154,7 +154,7 @@ impl ImageConfig {
             Err(refusal) => self.problem(refusal, &mounts, temporary),
             Ok(process) => {
                 let command = member.launch_arguments(&process.entrypoint, &process.cmd);
-                (!canaveral_domain::start_arguments_valid(&command))
+                (!canaveral_domain_container::start_arguments_valid(&command))
                     .then_some(ImageProblem::StartCommand)
             }
         }

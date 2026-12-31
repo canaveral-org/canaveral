@@ -406,8 +406,8 @@ fn decode_process(
     }
     let entrypoint = config.entrypoint.unwrap_or_default();
     let cmd = config.cmd.unwrap_or_default();
-    if !canaveral_domain::process_items_valid(&entrypoint)
-        || !canaveral_domain::process_items_valid(&cmd)
+    if !canaveral_domain_container::process_items_valid(&entrypoint)
+        || !canaveral_domain_container::process_items_valid(&cmd)
     {
         return Err(Refusal::Command);
     }
@@ -421,7 +421,7 @@ fn decode_process(
             return Err(Refusal::Environment);
         }
     }
-    (environment.len() <= canaveral_domain::MAX_ENVIRONMENT_VARIABLES
+    (environment.len() <= canaveral_domain_container::MAX_ENVIRONMENT_VARIABLES
         && crate::spec::environment_valid(&environment))
     .then_some(ImageProcess {
         entrypoint,

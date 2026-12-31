@@ -2,7 +2,7 @@
 //! a new one needs the room.
 use super::*;
 use crate::registry::unused;
-use canaveral_domain::ProjectImage;
+use canaveral_domain_container::ProjectImage;
 use std::time::Duration;
 
 const HOUR: Duration = Duration::from_secs(60 * 60);

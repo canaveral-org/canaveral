@@ -1,5 +1,5 @@
 use crate::{output::Ring, Error, Execution, MemberOutput, RunLog};
-use canaveral_domain::container_output::LogStream;
+use canaveral_domain_container::output::LogStream;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder},

@@ -338,23 +338,23 @@ impl ResolvedImage {
 
 /// The committed control record of a resolved image. A resolved image never
 /// carries external URLs or inline data: resolution validates each blob.
-impl From<&ResolvedImage> for canaveral_domain::RegistryImageDescriptor {
+impl From<&ResolvedImage> for canaveral_domain_container::RegistryImageDescriptor {
     fn from(image: &ResolvedImage) -> Self {
-        let blob = |blob: &Blob| canaveral_domain::RegistryBlob {
+        let blob = |blob: &Blob| canaveral_domain_container::RegistryBlob {
             digest: blob.digest.clone(),
             size: blob.size,
             media_type: blob.media_type.clone(),
         };
         Self {
-            name: canaveral_domain::RegistryRepository {
+            name: canaveral_domain_container::RegistryRepository {
                 registry: image.name.registry.clone(),
                 repository: image.name.repository.clone(),
             },
             root: blob(&image.root),
             manifest: blob(&image.manifest),
             platform: match image.platform {
-                Platform::Amd64 => canaveral_domain::RegistryPlatform::Amd64,
-                Platform::Arm64 => canaveral_domain::RegistryPlatform::Arm64,
+                Platform::Amd64 => canaveral_domain_container::RegistryPlatform::Amd64,
+                Platform::Arm64 => canaveral_domain_container::RegistryPlatform::Arm64,
             },
         }
     }
@@ -362,9 +362,9 @@ impl From<&ResolvedImage> for canaveral_domain::RegistryImageDescriptor {
 
 /// The image a worker pulls for a committed pin. [`RegistryClient::pull`]
 /// revalidates every field.
-impl From<&canaveral_domain::RegistryImageDescriptor> for ResolvedImage {
-    fn from(pin: &canaveral_domain::RegistryImageDescriptor) -> Self {
-        let blob = |blob: &canaveral_domain::RegistryBlob| Blob {
+impl From<&canaveral_domain_container::RegistryImageDescriptor> for ResolvedImage {
+    fn from(pin: &canaveral_domain_container::RegistryImageDescriptor) -> Self {
+        let blob = |blob: &canaveral_domain_container::RegistryBlob| Blob {
             digest: blob.digest.clone(),
             size: blob.size,
             media_type: blob.media_type.clone(),
@@ -379,8 +379,8 @@ impl From<&canaveral_domain::RegistryImageDescriptor> for ResolvedImage {
             root: blob(&pin.root),
             manifest: blob(&pin.manifest),
             platform: match pin.platform {
-                canaveral_domain::RegistryPlatform::Amd64 => Platform::Amd64,
-                canaveral_domain::RegistryPlatform::Arm64 => Platform::Arm64,
+                canaveral_domain_container::RegistryPlatform::Amd64 => Platform::Amd64,
+                canaveral_domain_container::RegistryPlatform::Arm64 => Platform::Arm64,
             },
         }
     }
