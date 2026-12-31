@@ -1,7 +1,7 @@
-use canaveral_sdk::{types::NamePatch, ErrorCode, ListOptions};
+use canaveral_sdk::{ErrorCode, ListOptions, types::NamePatch};
 
-use super::{click, common, dialog_open, retype, route, spoken, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use super::{Route, TestAppContext, click, common, dialog_open, retype, route, spoken, visit};
+use common::daemon::{Installation, next_poll, shows};
 
 #[gpui_kit::test]
 async fn a_real_project_opens_and_follows_changes_until_it_is_deleted(cx: &mut TestAppContext) {

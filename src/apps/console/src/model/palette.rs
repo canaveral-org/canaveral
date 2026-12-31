@@ -110,8 +110,8 @@ pub struct Derived {
 }
 
 const BLACK: Rgb = Rgb(0);
-const WHITE: Rgb = Rgb(0xffffff);
-const CHANGE: Rgb = Rgb(0xea4b0b);
+const WHITE: Rgb = Rgb(0x00ff_ffff);
+const CHANGE: Rgb = Rgb(0x00ea_4b0b);
 // How far every other colour that a person can press or choose stays from it,
 // in OKLab. Closer than this, the eye takes both for the same orange.
 const APART: f64 = 0.12;
@@ -149,7 +149,7 @@ impl Palette {
         } else {
             BLACK
         };
-        let orange = |p: &Palette| {
+        let orange = |p: &Self| {
             [
                 p.ink,
                 p.action,
@@ -366,11 +366,25 @@ impl Palette {
 
         let [good, warning, danger, service, database, volume, vm, secret] = if dark {
             [
-                0x4cc38a, 0xe0b13d, 0xf2756a, 0x7fb0f5, 0xcfa58f, 0xb79af0, 0x5cc7c4, 0xe890d0,
+                0x004c_c38a,
+                0x00e0_b13d,
+                0x00f2_756a,
+                0x007f_b0f5,
+                0x00cf_a58f,
+                0x00b7_9af0,
+                0x005c_c7c4,
+                0x00e8_90d0,
             ]
         } else {
             [
-                0x1f7a4a, 0x7d6200, 0xbf2f26, 0x2b5fb0, 0x7d5341, 0x7447b8, 0x0b6b6b, 0x97307f,
+                0x001f_7a4a,
+                0x007d_6200,
+                0x00bf_2f26,
+                0x002b_5fb0,
+                0x007d_5341,
+                0x0074_47b8,
+                0x000b_6b6b,
+                0x0097_307f,
             ]
         }
         .map(|colour| Rgb(colour).readable(&grounds, end, text_level));
@@ -476,16 +490,16 @@ impl Rgb {
         }
     }
 
-    pub(crate) fn towards(self, other: Rgb, share: f32) -> Rgb {
+    pub(crate) fn towards(self, other: Self, share: f32) -> Self {
         let mixed = [16, 8, 0].map(|shift| {
-            let [from, to] = [self, other].map(|Rgb(value)| (value >> shift & 0xff) as f32);
+            let [from, to] = [self, other].map(|Self(value)| (value >> shift & 0xff) as f32);
             ((from + (to - from) * share).round() as u32) << shift
         });
-        Rgb(mixed.iter().sum())
+        Self(mixed.iter().sum())
     }
 
     fn opposite(self) -> Self {
-        Self(0xffffff ^ self.0)
+        Self(0x00ff_ffff ^ self.0)
     }
 
     fn linear(self) -> [f64; 3] {
@@ -515,13 +529,13 @@ impl Rgb {
     pub(crate) fn distance(self, other: Self) -> f64 {
         let lab = |colour: Self| {
             let [r, g, b] = colour.linear();
-            let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-            let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-            let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+            let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
+            let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+            let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
             [
-                0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-                1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-                0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+                0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+                1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+                0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
             ]
         };
         lab(self)
@@ -724,7 +738,7 @@ mod tests {
         for appearance in [Appearance::Light, Appearance::Dark] {
             let original = BuiltIn::neutral(appearance).theme();
             let mut accented = original.clone();
-            accented.accent = Some(Rgb(0xb800fb));
+            accented.accent = Some(Rgb(0x00b8_00fb));
             for contrast in [Contrast::Usual, Contrast::More] {
                 let first = Palette::derive(&original, contrast).palette;
                 let other = Palette::derive(&accented, contrast).palette;
@@ -805,13 +819,13 @@ mod tests {
         use crate::model::look::Kind;
         assert_eq!(
             Kind::Database.color(Palette::of(Appearance::Light, Contrast::Usual)),
-            Rgb(0x7d5341)
+            Rgb(0x007d_5341)
         );
         assert_eq!(
             Kind::Database.color(Palette::of(Appearance::Dark, Contrast::Usual)),
-            Rgb(0xcfa58f)
+            Rgb(0x00cf_a58f)
         );
-        assert_eq!(BuiltIn::Clay.theme().accent, Some(Rgb(0x8f4a3e)));
+        assert_eq!(BuiltIn::Clay.theme().accent, Some(Rgb(0x008f_4a3e)));
         for theme in BuiltIn::ALL {
             for contrast in [Contrast::Usual, Contrast::More] {
                 let derived = Palette::derive(&theme.theme(), contrast);

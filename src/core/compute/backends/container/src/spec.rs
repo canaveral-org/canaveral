@@ -1,4 +1,4 @@
-use canaveral_domain::PluginName;
+use canaveral_domain_container::PluginName;
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_os = "linux", test))]
 use sha2::{Digest, Sha256};
@@ -381,7 +381,7 @@ impl ContainerSpec {
             && (self.secret_variables.is_empty() || self.volumes.iter().any(is_secrets))
             && self.secret_variables.len() <= 8
             && self.secret_variables.iter().all(|(name, file)| {
-                canaveral_domain::environment_name_valid(name) && file_name_valid(file)
+                canaveral_domain_container::environment_name_valid(name) && file_name_valid(file)
             })
     }
 
@@ -419,10 +419,10 @@ pub struct ReplicaSpec {
     pub containers: Vec<ContainerSpec>,
 }
 
-use canaveral_domain::absolute_guest_path;
+use canaveral_domain_container::absolute_guest_path;
 
 pub(crate) fn command_valid(command: &[String]) -> bool {
-    canaveral_domain::start_arguments_valid(command)
+    canaveral_domain_container::start_arguments_valid(command)
 }
 
 /// Where a program without a path is looked for when the image does not say.
@@ -442,10 +442,10 @@ pub(crate) fn working_directory_valid(directory: &str) -> bool {
 
 /// An image's variables and a service's own, each within the service bound.
 pub(crate) fn environment_valid(environment: &BTreeMap<String, String>) -> bool {
-    environment.len() <= 2 * canaveral_domain::MAX_ENVIRONMENT_VARIABLES
+    environment.len() <= 2 * canaveral_domain_container::MAX_ENVIRONMENT_VARIABLES
         && environment.iter().all(|(name, value)| {
-            canaveral_domain::environment_name_valid(name)
-                && canaveral_domain::environment_value_valid(value)
+            canaveral_domain_container::environment_name_valid(name)
+                && canaveral_domain_container::environment_value_valid(value)
         })
 }
 
@@ -472,8 +472,9 @@ impl ReplicaSpec {
                         .volumes
                         .iter()
                         .all(|item| absolute_guest_path(&item.destination))
-                    && spec.temporary_folders.len() <= canaveral_domain::MAX_TEMPORARY_FOLDERS
-                    && canaveral_domain::folders_valid(
+                    && spec.temporary_folders.len()
+                        <= canaveral_domain_container::MAX_TEMPORARY_FOLDERS
+                    && canaveral_domain_container::folders_valid(
                         spec.temporary_folders.iter().map(String::as_str),
                     )
                     && spec.secrets.len() <= 32

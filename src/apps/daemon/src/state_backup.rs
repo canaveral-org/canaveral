@@ -10,13 +10,13 @@ pub(crate) mod copies;
 mod restore;
 mod sealed;
 
-pub(crate) use restore::{hold, refuse_unfinished, Restore};
+pub(crate) use restore::{Restore, hold, refuse_unfinished};
 
 use crate::{node_enrolment::mesh, private_file};
 use canaveral_domain::{Actor, BackupKeyRequest, Query, QueryKind, Store, View};
 use canaveral_store::{
-    backup::{read_stopped, BackupError, BackupImage},
-    SqliteStore, STATE_FORMAT_VERSION,
+    STATE_FORMAT_VERSION, SqliteStore,
+    backup::{BackupError, BackupImage, read_stopped},
 };
 use sealed::{Header, Sealer};
 use serde::{Deserialize, Serialize};
@@ -158,7 +158,9 @@ fn missing_key(name: &str, values: u64) -> String {
     } else {
         "values need"
     };
-    format!("The {kind} project secrets key is missing or unreadable. {values} secret {subject} re-entry if the key cannot be recovered.")
+    format!(
+        "The {kind} project secrets key is missing or unreadable. {values} secret {subject} re-entry if the key cannot be recovered."
+    )
 }
 
 fn project_keys(view: View, path: &Path, files: &mut Files) -> Result<Option<String>, String> {

@@ -1,15 +1,15 @@
 //! `service logs`: the output lines that the nodes of a service hold. The
 //! API returns them with a cursor, so following asks only for new lines.
 use super::{
-    completion, ingress_client::Scope, output, permanent::Kind, reference::Reference, Api, Failure,
-    Output,
+    Api, Failure, Output, completion, ingress_client::Scope, output, permanent::Kind,
+    reference::Reference,
 };
 use canaveral_sdk::{
-    types::{ServiceLogLine, ServiceLogRunState, ServiceLogs, ServiceReplicaLogsState},
     ErrorCode, GetServiceLogsOptions,
+    types::{ServiceLogLine, ServiceLogRunState, ServiceLogs, ServiceReplicaLogsState},
 };
 use clap::Args;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
     io::{ErrorKind, Write},

@@ -1,7 +1,7 @@
 //! Disk and writer effects run off the executor's supervision loop.
 use super::*;
 use canaverald::member_volumes::{MemberDisk, MoveNetwork, Moves, Reply, Request, ServiceWriters};
-use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
+use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsFd;

@@ -1,15 +1,14 @@
 use super::{
-    context,
-    render::{safe, Format, View},
-    Api, Failure,
+    Api, Failure, context,
+    render::{Format, View, safe},
 };
 use canaveral_sdk::stack::{
-    export, read, stack_id, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done,
-    Exported, File, Finish, Item, Kind, Listener, Live, Plan, Reason, ReleaseEvent, State, Step,
+    Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done, Exported, File, Finish,
+    Item, Kind, Listener, Live, Plan, Reason, ReleaseEvent, State, Step, export, read, stack_id,
 };
 use canaveral_sdk::{Error, ErrorCode};
 use clap::{Args, Subcommand};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fmt::{self, Write as _},
     io::{IsTerminal, Read, Write as _},
@@ -845,7 +844,7 @@ fn advice(blocker: &Blocker) -> String {
 mod tests {
     use super::*;
     use canaveral_sdk::{
-        stack::{plan, resource_id, stack_id, Audience, Live, Manager, Secret, Support},
+        stack::{Audience, Live, Manager, Secret, Support, plan, resource_id, stack_id},
         testing::{FakeApi, FakeResponse},
     };
     use clap::Parser;
@@ -857,7 +856,7 @@ mod tests {
     fn release_history_names_the_author_date_result_and_completed_changes() {
         let release = json!({
             "number": 2, "createdBy": {"displayName": "Project admin"},
-            "createdAt": 1735689600, "restoredFrom": 1,
+            "createdAt": 1_735_689_600, "restoredFrom": 1,
             "changedServices": ["api", "web", "worker"],
             "keptServices": ["mailer"],
             "result": {"state": "stopped", "service": "web", "reason": "unavailable"},
@@ -871,7 +870,7 @@ mod tests {
 
     fn shop() -> String {
         format!(
-            r#"stack: shop
+            r"stack: shop
 services:
   web:
     architecture: aarch64
@@ -886,7 +885,7 @@ volumes:
   uploads: {{ size: 10GiB }}
 routes:
   site: {{ tcp: 8443, to: web/http, audience: public }}
-"#
+"
         )
     }
 
@@ -1050,10 +1049,11 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             assert_eq!(failure.json()["code"], "stack_blocked");
             assert_eq!(failure.exit_code(), 5);
         }
-        assert!(fake
-            .requests()
-            .iter()
-            .all(|sent| sent.operation_id.is_none()));
+        assert!(
+            fake.requests()
+                .iter()
+                .all(|sent| sent.operation_id.is_none())
+        );
     }
 
     #[tokio::test(start_paused = true)]

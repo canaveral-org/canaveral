@@ -1,7 +1,7 @@
 //! The Rust emitter maps the schema forms the contract uses and refuses what
 //! it cannot express.
 
-use canaveral_api_gen::rust::{rust_types, HAND_WRITTEN_PATTERNS};
+use canaveral_api_gen::rust::{HAND_WRITTEN_PATTERNS, rust_types};
 use serde_json::json;
 
 fn emit(schemas: serde_json::Value) -> String {

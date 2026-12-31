@@ -4,15 +4,16 @@ use super::measure;
 use std::rc::Rc;
 
 use gpui_kit::{
+    Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, Subscription,
+    Window,
     component::{
-        input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
         ActiveTheme as _, Sizable as _,
+        input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
     },
     div,
     prelude::FluentBuilder as _,
-    svg, Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, Subscription,
-    Window,
+    svg,
 };
 
 /// A key that is for the list and not for the text.

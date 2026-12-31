@@ -244,10 +244,12 @@ async fn execution_bound_promise_requires_committed_authority_and_replays_withou
     loss_clock(&group.gates[1], 101, first);
     follower.refresh_promise_reservations().await.unwrap();
     let held = request.scope.clone();
-    assert!(!follower
-        .update_gate_state(move |state| state.promise_scope_drained(&held))
-        .await
-        .unwrap());
+    assert!(
+        !follower
+            .update_gate_state(move |state| state.promise_scope_drained(&held))
+            .await
+            .unwrap()
+    );
     loss_clock(&group.gates[1], 101, first + LEASE_DURATION_NS + 1);
     follower.refresh_promise_reservations().await.unwrap();
     let mut changed_retry = request.clone();
@@ -263,10 +265,12 @@ async fn execution_bound_promise_requires_committed_authority_and_replays_withou
         Some(request.clone())
     );
     let scope = request.scope.clone();
-    assert!(follower
-        .update_gate_state(move |state| state.promise_scope_drained(&scope))
-        .await
-        .unwrap());
+    assert!(
+        follower
+            .update_gate_state(move |state| state.promise_scope_drained(&scope))
+            .await
+            .unwrap()
+    );
 
     pin_target(follower, authority, request.target).await;
     let mut next = request;
@@ -406,10 +410,12 @@ async fn sealed_joint_promise_replies_keep_independent_list_streams() {
         shared.reserve_promise(request.clone()).await.unwrap(),
         Some(request.clone())
     );
-    assert!(shared
-        .update_gate_state(move |state| state.promise_scope_drained(&request.scope))
-        .await
-        .unwrap());
+    assert!(
+        shared
+            .update_gate_state(move |state| state.promise_scope_drained(&request.scope))
+            .await
+            .unwrap()
+    );
     group.close().await;
 }
 
@@ -435,11 +441,13 @@ async fn assert_no_replacement(store: &SqliteStore, request: &PromiseRequest) {
         result,
         Ok(ReplacementStep::LossNotConfirmed) | Err(StoreError::Unavailable)
     ));
-    assert!(store
-        .stateless_replacement_receipt(execution.execution_generation)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .stateless_replacement_receipt(execution.execution_generation)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -555,7 +563,7 @@ fn transition_entry(
             MembershipEffect {
                 operation_id: pending.intent.operation_id,
                 intent_position: pending.position,
-                previous: Revision::from_log_id(current.log_id().unwrap().to_owned()),
+                previous: Revision::from_log_id(current.log_id().unwrap()),
                 step,
                 seal_required: false,
                 domain_effect: None,
@@ -827,18 +835,22 @@ async fn sealed_retiring_voter_refuses_a_bound_promise_before_final_apply() {
         }))
         .unwrap();
     let replica = retiring.replication.as_ref().unwrap();
-    assert!(replica
-        .seal_local(authority.leader, authority.term, cut.clone())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        replica
+            .seal_local(authority.leader, authority.term, cut.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     loss_clock(&group.gates[1], 101, 11 + LEASE_DURATION_NS);
-    assert!(replica
-        .seal_local(authority.leader, authority.term, cut)
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        replica
+            .seal_local(authority.leader, authority.term, cut)
+            .await
+            .unwrap()
+            .is_some()
+    );
     // A retiring voter with unapplied final membership can still see the
     // old activation and the old execution. Its durable seal closes both
     // fresh challenges and retries in the retiring activation.

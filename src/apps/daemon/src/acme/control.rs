@@ -2,10 +2,10 @@
 
 use super::AuthorityError;
 use canaveral_domain::{
-    Actor, Applied, Command, CommandV2, HostnameQuery, Mutation, NodeActor, Outcome, Query,
-    QueryKind, Store, Timestamp, View, EARLIEST_CERTIFICATE_DATE,
+    Actor, Applied, Command, CommandV2, EARLIEST_CERTIFICATE_DATE, HostnameQuery, Mutation,
+    NodeActor, Outcome, Query, QueryKind, Store, Timestamp, View,
 };
-use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
+use canaveral_store::{SqliteStore, replication::LeaderCommandAuthority};
 use std::future::Future;
 
 /// Reads and leader-fenced commits for the order worker.

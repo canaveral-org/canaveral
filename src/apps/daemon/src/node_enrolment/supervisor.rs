@@ -3,9 +3,9 @@
 #[cfg(test)]
 use super::read_frame;
 use super::write_frame;
-use canaveral_supervisor::renewal::Heartbeat;
 #[cfg(test)]
 use canaveral_supervisor::Outcome;
+use canaveral_supervisor::renewal::Heartbeat;
 use canaverald::control_renewal::RosterHandoff;
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -158,7 +158,7 @@ async fn fence(slice: &Path, bound: Duration) -> io::Result<()> {
     match std::fs::write(slice.join("cgroup.kill"), b"1") {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound && !populated(slice)? => {
-            return Ok(())
+            return Ok(());
         }
         Err(error) => return Err(error),
     }

@@ -1,12 +1,12 @@
 use super::*;
 use crate::node_enrolment::read_frame;
 use canaveral_domain::{
-    permanent_assignment, Collection, ImageRef, NodeActor, Object, PermanentKind,
-    PermanentProtection, ProjectScope, ReportPermit, Resources, VmBoot,
+    Collection, ImageRef, NodeActor, Object, PermanentKind, PermanentProtection, ProjectScope,
+    ReportPermit, Resources, VmBoot, permanent_assignment,
 };
 use canaveral_supervisor::{
-    renewal::{Execution, LeaseDuration, LogId, RenewalPolicy},
     ClockOrigin, Instant, Placement, Request, Target,
+    renewal::{Execution, LeaseDuration, LogId, RenewalPolicy},
 };
 use std::os::unix::fs::PermissionsExt;
 use tokio::io::AsyncWriteExt;
@@ -388,12 +388,14 @@ fn an_uncertain_prepare_write_is_resolved_without_restarting() {
     seed(&journal, &entry);
     let key = entry.exact.key;
     // The durable file exists but the reply from persistence failed.
-    assert!(journal
-        .prepare(key, entry.spec.clone(), || Some((
-            entry.exact.execution,
-            entry.heartbeat
-        )))
-        .is_err());
+    assert!(
+        journal
+            .prepare(key, entry.spec.clone(), || Some((
+                entry.exact.execution,
+                entry.heartbeat
+            )))
+            .is_err()
+    );
     assert!(
         matches!(journal.prepare(other.exact.key, other.spec, || Some((other.exact.execution, other.heartbeat))),
         Ok(Reply::Prepared { session, .. }) if session.exact == other.exact)
@@ -407,12 +409,14 @@ fn an_uncertain_prepare_write_is_resolved_without_restarting() {
     let third = fixture(3, Uuid::new_v4(), State::Prepared);
     let path = Journal::path(temporary.path(), third.exact.key.slot());
     fs::create_dir(&path).unwrap();
-    assert!(journal
-        .prepare(third.exact.key, third.spec.clone(), || Some((
-            third.exact.execution,
-            third.heartbeat
-        )))
-        .is_err());
+    assert!(
+        journal
+            .prepare(third.exact.key, third.spec.clone(), || Some((
+                third.exact.execution,
+                third.heartbeat
+            )))
+            .is_err()
+    );
     fs::remove_dir(&path).unwrap();
     assert!(
         matches!(journal.prepare(third.exact.key, third.spec, || panic!("reuse the exact reservation")),

@@ -53,7 +53,12 @@ impl Fixture {
         }
     }
 
-    pub fn send(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
+    pub(super) fn send(
+        &mut self,
+        actor: Actor,
+        version: Option<Version>,
+        mutation: Mutation,
+    ) -> Applied {
         self.sequence += 1;
         run(
             &mut self.tx,
@@ -195,12 +200,12 @@ fn database_roles_scope_and_watch() {
     }
     for (scope, cursor) in scopes {
         let batch = scan_changes(&f.tx, scope, cursor).unwrap().unwrap();
-        if scope.actor != f.owner {
-            assert!(batch.records.is_empty());
-        } else {
+        if scope.actor == f.owner {
             assert_eq!(batch.records.len(), 2);
             assert_eq!(batch.records[0].subject, Subject::Object(object));
             assert_eq!(batch.records[1].subject, Subject::Object(second));
+        } else {
+            assert!(batch.records.is_empty());
         }
     }
 }

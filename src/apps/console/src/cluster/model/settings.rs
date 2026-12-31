@@ -5,7 +5,7 @@ use canaveral_sdk::types::{
     Id, NodeBudgets, Setting, SettingLevel, SettingLimits, SettingPatch, SettingType, SettingUnit,
     SettingValue,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
     errors::{self, Wording},
@@ -153,10 +153,11 @@ fn limit(text: &str) -> Result<Option<u64>, Wording> {
 fn typed(setting: &Setting, texts: &[String]) -> Result<Value, Wording> {
     Ok(match (&setting.r#type, texts) {
         (SettingType::Integer, [text, ..]) => json!(whole(text).map_err(|error| error.at(0))?),
-        (SettingType::PublicAddresses, [text, ..]) => json!(text
-            .split(|character: char| character == ',' || character.is_whitespace())
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()),
+        (SettingType::PublicAddresses, [text, ..]) => json!(
+            text.split(|character: char| character == ',' || character.is_whitespace())
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+        ),
         (SettingType::NodeRoles, [text, ..]) => {
             json!(forms::roles(text).map_err(|error| error.at(0))?)
         }

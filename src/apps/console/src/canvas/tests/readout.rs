@@ -59,8 +59,8 @@ pub(super) fn register(registry: &mut Registry) -> Rc<ReadoutState> {
                 name: KIND,
                 icon: "icons/chart-pie.svg",
                 color: BlockColor::Fixed {
-                    light: Rgb(0x99500f),
-                    dark: Rgb(0xeda06a),
+                    light: Rgb(0x0099_500f),
+                    dark: Rgb(0x00ed_a06a),
                 },
                 ports: PORTS,
             },

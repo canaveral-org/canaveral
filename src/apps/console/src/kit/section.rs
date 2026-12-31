@@ -2,9 +2,10 @@
 
 use super::{layout, measure};
 use gpui_kit::{
-    component::{label::Label, ActiveTheme as _, StyledExt as _},
-    div, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    component::{ActiveTheme as _, StyledExt as _, label::Label},
+    div,
 };
 
 pub fn title(text: impl Into<SharedString>) -> impl IntoElement {

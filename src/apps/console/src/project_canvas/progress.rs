@@ -178,7 +178,7 @@ pub(super) enum BlockProgress {
 }
 
 impl BlockProgress {
-    pub fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Draft => "Waiting for you",
             Self::Failed => "Could not be applied",
@@ -188,7 +188,7 @@ impl BlockProgress {
         }
     }
 
-    pub fn reading(confirmed: Confirmation) -> Self {
+    pub(super) fn reading(confirmed: Confirmation) -> Self {
         if confirmed.expired {
             Self::Failed
         } else {
@@ -203,15 +203,15 @@ pub(super) const WAIT_LIMIT: Duration = Duration::from_secs(30);
 pub(super) struct Attempt<S>(BTreeSet<S>);
 
 impl<S: Ord> Attempt<S> {
-    pub fn new(steps: impl IntoIterator<Item = S>) -> Self {
+    pub(super) fn new(steps: impl IntoIterator<Item = S>) -> Self {
         Self(steps.into_iter().collect())
     }
 
-    pub fn start(&mut self, step: &S) -> bool {
+    pub(super) fn start(&mut self, step: &S) -> bool {
         self.0.remove(step)
     }
 
-    pub fn discard(&mut self, step: &S) {
+    pub(super) fn discard(&mut self, step: &S) {
         self.0.remove(step);
     }
 }
@@ -228,7 +228,7 @@ pub(super) struct Confirmation {
 }
 
 impl Confirmation {
-    pub fn new(version: u64, active: bool) -> Self {
+    pub(super) fn new(version: u64, active: bool) -> Self {
         Self {
             receipt: Receipt(version),
             expired: !active,
@@ -245,7 +245,7 @@ pub(super) enum Observation {
 }
 
 impl Receipt {
-    pub fn observe(self, version: Option<u64>, matches: bool) -> Observation {
+    pub(super) fn observe(self, version: Option<u64>, matches: bool) -> Observation {
         match version {
             None => Observation::Dropped,
             Some(version) if version < self.0 => Observation::Wait,

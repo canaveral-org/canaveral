@@ -8,18 +8,17 @@ use canaveral_console::{
     kit,
     model::{
         palette::{Appearance, Contrast},
-        route::{Area, Route, AREAS},
+        route::{AREAS, Area, Route},
         text,
     },
     shell::Shell,
     window_options,
 };
-use common::{settle, Fixture};
+use common::{Fixture, settle};
 use gpui_kit::{
-    px,
-    test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Decorations, Entity, Modifiers, Role, TestAppContext,
-    Tiling, VisualTestContext, Window,
+    Tiling, VisualTestContext, Window, px,
+    test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
 };
 
 /// The menus at the top of the window, which come first for Tab. macOS shows
@@ -80,7 +79,7 @@ fn focus(window: &Window) -> String {
         .expect("something always has the focus");
     match element.role().unwrap() {
         Role::ScrollView => "content".into(),
-        _ => element.label().unwrap().to_string(),
+        _ => element.label().unwrap().to_owned(),
     }
 }
 
@@ -504,7 +503,7 @@ async fn a_screen_reader_gets_every_control_of_the_connection_screen(cx: &mut Te
     .unwrap();
     let signing_in = common::spoken(cx, window);
     common::click(cx, window, "open-setup");
-    let tree = signing_in.clone() + &common::spoken(cx, window);
+    let tree = signing_in + &common::spoken(cx, window);
     for name in [
         text::ACCOUNT_ID,
         text::PASSWORD,
@@ -543,7 +542,7 @@ async fn a_signed_out_screen_leads_to_the_sign_in(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, Bounds, Pixels};
+    use gpui_kit::{Bounds, Pixels, px, size};
 
     let fixture = Fixture::signed_in();
     fixture.answer_every_read(36);
@@ -740,9 +739,11 @@ async fn find_works_from_the_keyboard_and_restores_focus(cx: &mut TestAppContext
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     settle(cx);
-    assert!(common::said_aloud(cx, window)
-        .iter()
-        .any(|said| said == "One result"));
+    assert!(
+        common::said_aloud(cx, window)
+            .iter()
+            .any(|said| said == "One result")
+    );
     common::press(cx, window, &["enter"]);
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Appearance);
     common::click(cx, window, "find-or-do");
@@ -1241,7 +1242,7 @@ async fn a_late_project_list_cannot_reopen_a_closed_menu(cx: &mut TestAppContext
                 ),
                 window,
                 cx,
-            )
+            );
         });
         window.render_frame(cx);
     })
@@ -1569,7 +1570,7 @@ async fn a_late_find_answer_from_an_old_profile_is_ignored(cx: &mut TestAppConte
     let slow = std::time::Duration::from_millis(6_000);
     cx.executor().advance_clock(slow);
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx));
     });
     run_until(cx, &fixture, "getMe", 2);
     old.send(FakeResponse::new(200, common::projects()));
@@ -1628,10 +1629,11 @@ async fn find_uses_the_best_result_and_keeps_an_arrow_choice_when_more_arrives(
     ));
     settle(cx);
     let tree = common::walk::Tree::read(cx, window);
-    assert!(tree
-        .nodes
-        .iter()
-        .any(|row| row.role == "ListBoxOption" && row.name == selected && row.selected));
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|row| row.role == "ListBoxOption" && row.name == selected && row.selected)
+    );
     common::press(cx, window, &["escape", "secondary-k"]);
     type_find(cx, window, "example-aaa");
     common::press(cx, window, &["enter"]);
@@ -1664,12 +1666,14 @@ async fn find_pauses_cached_reads_when_closed_and_refreshes_when_old(cx: &mut Te
     cx.update_window(window, |_, window, cx| {
         window.press("secondary-k", cx);
         window.render_frame(cx);
-        assert!(window
-            .find_all_by_role(Role::ListBoxOption)
-            .iter()
-            .any(|row| row
-                .label()
-                .is_some_and(|label| label.contains("Example Website"))));
+        assert!(
+            window
+                .find_all_by_role(Role::ListBoxOption)
+                .iter()
+                .any(|row| row
+                    .label()
+                    .is_some_and(|label| label.contains("Example Website")))
+        );
     })
     .unwrap();
     common::press(cx, window, &["escape"]);
@@ -1795,7 +1799,7 @@ async fn find_keeps_every_result_when_the_same_account_loses_connection(cx: &mut
 
 #[gpui_kit::test]
 async fn find_uses_at_most_eight_watches_for_many_organisations(cx: &mut TestAppContext) {
-    use canaveral_sdk::{testing::FakeResponse, Uuid};
+    use canaveral_sdk::{Uuid, testing::FakeResponse};
     use serde_json::json;
     use std::collections::BTreeSet;
 
@@ -1900,8 +1904,8 @@ async fn find_refreshes_reported_results_and_forgets_refused_ones(cx: &mut TestA
     use serde_json::json;
     use std::{
         sync::{
-            atomic::{AtomicU8, Ordering},
             Arc,
+            atomic::{AtomicU8, Ordering},
         },
         time::Duration,
     };
@@ -2123,8 +2127,8 @@ async fn creating_resources_refreshes_open_lists_after_using_find(cx: &mut TestA
     };
     use serde_json::json;
     use std::sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     };
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
@@ -2209,12 +2213,14 @@ async fn creating_resources_refreshes_open_lists_after_using_find(cx: &mut TestA
     settle(cx);
     common::press(cx, window, &["secondary-k", "escape"]);
     // The chooser must have traversed more than the project those lists show.
-    assert!(fixture
-        .api
-        .requests()
-        .iter()
-        .any(|request| request.operation == "listServices"
-            && !request.path.contains(common::PROJECT)));
+    assert!(
+        fixture
+            .api
+            .requests()
+            .iter()
+            .any(|request| request.operation == "listServices"
+                && !request.path.contains(common::PROJECT))
+    );
 
     cx.update(|cx| {
         api::create_project(o, created[0], move |cx| live::reload_projects(o, cx), cx).unwrap();
@@ -2267,34 +2273,41 @@ async fn creating_resources_refreshes_open_lists_after_using_find(cx: &mut TestA
     });
     settle(cx);
     cx.update(|cx| {
-        assert!(projects
-            .read(cx)
-            .state()
-            .items()
-            .unwrap()
-            .iter()
-            .any(|item| item.name == created[0]));
-        assert!(services
-            .read(cx)
-            .state()
-            .items()
-            .unwrap()
-            .iter()
-            .any(|item| item.name == created[1]));
-        assert!(volumes
-            .read(cx)
-            .state()
-            .items()
-            .unwrap()
-            .iter()
-            .any(|item| item.spec.name == created[2]));
-        assert!(vms
-            .read(cx)
-            .state()
-            .items()
-            .unwrap()
-            .iter()
-            .any(|item| item.spec.name == created[3]));
+        assert!(
+            projects
+                .read(cx)
+                .state()
+                .items()
+                .unwrap()
+                .iter()
+                .any(|item| item.name == created[0])
+        );
+        assert!(
+            services
+                .read(cx)
+                .state()
+                .items()
+                .unwrap()
+                .iter()
+                .any(|item| item.name == created[1])
+        );
+        assert!(
+            volumes
+                .read(cx)
+                .state()
+                .items()
+                .unwrap()
+                .iter()
+                .any(|item| item.spec.name == created[2])
+        );
+        assert!(
+            vms.read(cx)
+                .state()
+                .items()
+                .unwrap()
+                .iter()
+                .any(|item| item.spec.name == created[3])
+        );
     });
 }
 
@@ -2430,7 +2443,7 @@ async fn a_heading_has_room_to_wrap_at_the_largest_text_size(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 async fn find_reserves_the_scrollbar_strip_beside_results(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, Bounds, Pixels};
+    use gpui_kit::{Bounds, Pixels, px, size};
     let fixture = Fixture::signed_in();
     fixture.answer_every_read(12);
     let (window, _) = common::open(cx, fixture.connection()).await;
@@ -2498,7 +2511,7 @@ async fn an_expired_find_cache_does_not_read_in_the_background(cx: &mut TestAppC
         .filter(|op| *op == "listServices")
         .count();
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx));
     });
     settle(cx);
     let after = common::operations(&fixture)
@@ -2619,7 +2632,7 @@ async fn highlights_in_a_short_menu_have_equal_insets(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn releasing_outside_a_pressed_menu_button_keeps_menu_focus(cx: &mut TestAppContext) {
-    use gpui_kit::{point, px, Modifiers, MouseButton};
+    use gpui_kit::{Modifiers, MouseButton, point, px};
     let (window, shell) = open(cx).await;
     for id in ["cluster-menu", "person-menu", "project-menu"] {
         if id == "project-menu" {

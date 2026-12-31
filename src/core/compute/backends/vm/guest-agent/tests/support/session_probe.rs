@@ -18,7 +18,7 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// answers the hello with an advertisement, it answers one `files.stat` of the
 /// workspace root (the empty path) with a correlated success, and it exits with status 0 once
 /// its input ends.
-pub async fn probe(agent: &FsPath, args: &[OsString]) -> Result<(), String> {
+pub(super) async fn probe(agent: &FsPath, args: &[OsString]) -> Result<(), String> {
     let target = args
         .last()
         .and_then(|target| target.to_str())

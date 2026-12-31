@@ -1,6 +1,6 @@
 use super::{
-    invalid, mix, refused, unavailable, wire, Channel, Clock, Peer, PeerIdentity, ReceiveFrames,
-    SendFrames, Task, Transport, MAX_FRAME_BYTES, MAX_IN_FLIGHT, MAX_PEERS,
+    Channel, Clock, MAX_FRAME_BYTES, MAX_IN_FLIGHT, MAX_PEERS, Peer, PeerIdentity, ReceiveFrames,
+    SendFrames, Task, Transport, invalid, mix, refused, unavailable, wire,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},

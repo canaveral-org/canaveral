@@ -3,8 +3,8 @@
 
 use super::*;
 use canaveral_domain_cluster::{
-    LevelChoice, LevelId, LevelKind, PriorityLevels, PriorityLevelsEdit, ProjectPriority,
-    WaitingSlot, WorkLevel, MAX_WAITING_SLOTS,
+    LevelChoice, LevelId, LevelKind, MAX_WAITING_SLOTS, PriorityLevels, PriorityLevelsEdit,
+    ProjectPriority, WaitingSlot, WorkLevel,
 };
 use std::collections::BTreeMap;
 

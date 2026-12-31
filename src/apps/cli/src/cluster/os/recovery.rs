@@ -2,7 +2,7 @@
 //! does not. Each is made here and saved before the machine gets it, so that
 //! there is never a disk whose key nobody has.
 
-use super::{problem, save_private, Failure};
+use super::{Failure, problem, save_private};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -145,7 +145,7 @@ mod tests {
     fn a_disk_gets_only_its_own_keys_and_the_newest_first() {
         let directory = tempfile::tempdir().unwrap();
         let mut made = Vec::new();
-        for number in 0..10u64 {
+        for number in 0..10_u64 {
             let (key, path) =
                 create(directory.path(), &format!("{number}"), "node-1", "SN1").unwrap();
             let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + number);
@@ -173,9 +173,11 @@ mod tests {
         fs::write(&path, format!("{key}\n")).unwrap();
         assert_eq!(read(&path).unwrap(), key);
         fs::write(&path, "correct horse battery staple").unwrap();
-        assert!(read(&path)
-            .unwrap_err()
-            .to_string()
-            .contains("holds no recovery key"));
+        assert!(
+            read(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("holds no recovery key")
+        );
     }
 }

@@ -318,12 +318,13 @@ impl ResolverRefresh {
         let result = self.settings.refresh(read_resolvers(host));
         let failed = result.is_err();
         if failed != self.failed {
-            match result {
-                Err(error) => warn_resolvers(&error),
-                Ok(_) => tracing::info!(
+            if let Err(error) = result {
+                warn_resolvers(&error);
+            } else {
+                tracing::info!(
                     condition = "host_executor_public_dns_restored",
                     "control supplies public DNS resolvers again"
-                ),
+                );
             }
         }
         self.failed = failed;
@@ -353,14 +354,13 @@ fn poll(
 ) -> Result<Option<Internet>, Failure> {
     let taken = held.lock().map_err(|_| crypto_error())?.take();
     let starting = taken.is_none();
-    let (mut keeper, changes) = match taken {
-        Some(held) => held,
-        None => {
-            let mut path = open_path(host, settings)?;
-            // Listening starts before the first check, so no change is missed.
-            let changes = InternetChanges::listen().map_err(|error| unwatched(&mut path, error))?;
-            (Keeper::new(path, std::time::Instant::now()), changes)
-        }
+    let (mut keeper, changes) = if let Some(held) = taken {
+        held
+    } else {
+        let mut path = open_path(host, settings)?;
+        // Listening starts before the first check, so no change is missed.
+        let changes = InternetChanges::listen().map_err(|error| unwatched(&mut path, error))?;
+        (Keeper::new(path, std::time::Instant::now()), changes)
     };
     let now = std::time::Instant::now();
     let mut refresh = refresh.lock().map_err(|_| crypto_error())?;
@@ -467,7 +467,7 @@ impl Asking {
         let waits = |shared: &mut Shared| shared.offered == Some(Internet::Ready);
         let (shared, _) = self
             .0
-             .1
+            .1
             .wait_timeout_while(self.0.shared(), limit, waits)
             .map_err(engine_unavailable)?;
         match shared.offered {
@@ -717,7 +717,7 @@ mod tests {
 
     fn test_keeper(now: std::time::Instant) -> Keeper<Fake> {
         let mut keeper = Keeper::new(Fake::default(), now);
-        use canaveral_domain::settings::{public_dns_resolvers, SettingChoices};
+        use canaveral_domain::settings::{SettingChoices, public_dns_resolvers};
 
         keeper.set_resolvers(public_dns_resolvers(&SettingChoices::default()), now);
         keeper

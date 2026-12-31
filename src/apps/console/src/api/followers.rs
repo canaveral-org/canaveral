@@ -7,14 +7,14 @@ use std::{
     time::Duration,
 };
 
-use canaveral_sdk::{types::Id, WatchEvent, WatchScope, WatchSubject};
+use canaveral_sdk::{WatchEvent, WatchScope, WatchSubject, types::Id};
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, EntityId, Global, Subscription, Task,
     WeakEntity,
 };
 use tokio::sync::mpsc;
 
-use super::{shared_reads, Session};
+use super::{Session, shared_reads};
 use crate::{bridge, model::session};
 
 const BATCH: usize = 4;
@@ -577,14 +577,16 @@ impl Followers {
         if self.batch.is_some() || !self.has_updates() {
             return;
         }
-        self.batch = Some(cx.spawn(async move |this, cx| loop {
-            let Ok(more) = this.update(cx, |this, cx| this.deliver(cx)) else {
-                break;
-            };
-            if !more {
-                break;
+        self.batch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(more) = this.update(cx, |this, cx| this.deliver(cx)) else {
+                    break;
+                };
+                if !more {
+                    break;
+                }
+                cx.background_executor().timer(BETWEEN_BATCHES).await;
             }
-            cx.background_executor().timer(BETWEEN_BATCHES).await;
         }));
     }
 

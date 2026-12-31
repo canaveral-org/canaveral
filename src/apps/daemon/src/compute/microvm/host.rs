@@ -5,10 +5,10 @@ use super::{InstallationImage, LeaseError, LinuxMicroVm};
 use crate::compute::ResolvedBoot;
 use canaveral_domain::{NodeActor, ProjectScope};
 use canaveral_image_cache::{
-    download::{self, Checksum, Downloader, Request},
     Cancellation,
+    download::{self, Checksum, Downloader, Request},
 };
-use canaveral_vm::{firecracker, Architecture, Boot, BootDisk, Limits};
+use canaveral_vm::{Architecture, Boot, BootDisk, Limits, firecracker};
 use serde::Deserialize;
 use std::{
     fs::{self, File},

@@ -389,10 +389,10 @@ pub(super) mod system {
                         part.uuid, part.volume, part.size, part.content
                     ),
                     name: part.volume_name.clone(),
-                    used: if !part.mount_point.is_empty() {
-                        Some(part.mount_point.clone())
-                    } else {
+                    used: if part.mount_point.is_empty() {
                         set.then(|| "a set of several disks".to_owned())
+                    } else {
+                        Some(part.mount_point.clone())
                     },
                 }
             })
@@ -652,19 +652,22 @@ mod tests {
             ..stick()
         };
         let disks = judge(vec![stick(), other.clone()]);
-        assert!(disks.iter().all(|disk| disk
-            .refused
-            .as_ref()
-            .unwrap()
-            .contains("looks exactly like it")));
+        assert!(disks.iter().all(|disk| {
+            disk.refused
+                .as_ref()
+                .unwrap()
+                .contains("looks exactly like it")
+        }));
 
         let known = Facts {
             serial: "0002".into(),
             ..other
         };
-        assert!(judge(vec![stick(), known])
-            .iter()
-            .all(|disk| disk.refused.is_none()));
+        assert!(
+            judge(vec![stick(), known])
+                .iter()
+                .all(|disk| disk.refused.is_none())
+        );
     }
 
     #[test]

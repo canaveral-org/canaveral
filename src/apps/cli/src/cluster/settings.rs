@@ -1,11 +1,11 @@
 //! `canaveral settings`: every adjustable setting at one level, drawn from
 //! the list that the API returns.
 
-use super::{resources::Page, Api, Failure};
+use super::{Api, Failure, resources::Page};
 use crate::local;
 use canaveral_sdk::Body;
 use clap::{Args, Subcommand};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// The level to read or change. Without one it is the whole cluster.

@@ -1,7 +1,7 @@
 use crate::{
-    files::{json, Files, Precondition, Refusal},
-    processes::{Processes, UnresolvedCleanup},
     DeferredReply, ServedTarget, StartError,
+    files::{Files, Precondition, Refusal, json},
+    processes::{Processes, UnresolvedCleanup},
 };
 use canaveral_agent_protocol::Binding;
 use canaveral_capability::*;
@@ -416,7 +416,7 @@ fn start_error(refusal: Refusal) -> StartError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use canaveral_agent_protocol::{self as wire, Message, NodeDriver, IO_TIMEOUT};
+    use canaveral_agent_protocol::{self as wire, IO_TIMEOUT, Message, NodeDriver};
 
     /// The agent refuses to start on a workspace that is not the root of its
     /// own mount, with a typed error, and starts on a mount root.
@@ -447,9 +447,11 @@ mod tests {
             start_error(Refusal::NotMountRoot),
             StartError::WorkspaceNotMountRoot
         );
-        assert!(StartError::WorkspaceMountUnverified
-            .to_string()
-            .contains("could not be verified"));
+        assert!(
+            StartError::WorkspaceMountUnverified
+                .to_string()
+                .contains("could not be verified")
+        );
     }
 
     #[tokio::test]
@@ -650,10 +652,12 @@ mod tests {
                 }),
             )
             .unwrap();
-            assert!(opted_in
-                .invoke(status.clone())
-                .decode::<TransferPosition>()
-                .is_ok());
+            assert!(
+                opted_in
+                    .invoke(status.clone())
+                    .decode::<TransferPosition>()
+                    .is_ok()
+            );
             opted_in.disconnected();
             assert_eq!(opted_in.invoke(status), Reply::Error(Error::NotFound));
             assert!(!root.path().join("large-file").exists());

@@ -1,10 +1,10 @@
 use super::{
-    deadline, LeaderCommandAuthority, LogPosition, Replication, Request, Response, RPC_TIMEOUT,
+    LeaderCommandAuthority, LogPosition, RPC_TIMEOUT, Replication, Request, Response, deadline,
 };
 use crate::{
-    database::{encode, raft_state, save_raft_state, sql_error, sql_index},
-    raft::{last_applied, Entry, LogId, Membership, Payload, Prepared, MEMBERSHIP},
     SqliteStore,
+    database::{encode, raft_state, save_raft_state, sql_error, sql_index},
+    raft::{Entry, LogId, MEMBERSHIP, Membership, Payload, Prepared, last_applied},
 };
 use canaveral_domain::{StorageResult, StoreError};
 use openraft::async_runtime::WatchReceiver;

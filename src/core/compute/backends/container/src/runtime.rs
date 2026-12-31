@@ -1,7 +1,7 @@
 use crate::journal::{Boundary, Journal};
 use crate::registry::{LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use crate::*;
-use canaveral_domain::ProjectImage;
+use canaveral_domain_container::ProjectImage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -723,7 +723,7 @@ impl Runtime {
         &mut self,
         project: RegistryProject,
         execution: Execution,
-        service: &canaveral_domain::ServiceSpec,
+        service: &canaveral_domain_container::ServiceSpec,
     ) -> Result<BTreeMap<Uuid, VolumeMount>, Error> {
         self.engine
             .directory_bindings()
@@ -1898,7 +1898,7 @@ impl ContainerRuntime for Runtime {
         let exclusion = match self.engine.exclusion_inventory(&target) {
             Ok(ExclusionInventory::Absent) => ExclusionProof::Inventory,
             Ok(ExclusionInventory::Present) => {
-                return Ok(Outcome::Refused(Refusal::ExclusionVisible))
+                return Ok(Outcome::Refused(Refusal::ExclusionVisible));
             }
             Ok(ExclusionInventory::Unreachable) => {
                 let Some(evidence) = proof

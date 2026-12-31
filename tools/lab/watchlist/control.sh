@@ -29,7 +29,7 @@ if [[ $2 == init ]]; then
     -E "HOME=$state" -p StandardOutput=null -p StandardError=journal "$state/canaverald" --output json serve --bind 127.0.0.1:18088 \
     --config "$state/config.json" --state-dir "$state/state" --runtime-dir "$state/run" --control true --host false
   until [[ -s state/operator-setup.token ]] && curl --noproxy '*' -s -o /dev/null "$api"; do
-    (( SECONDS < 60 )) || exit 1
+    ((SECONDS < 60)) || exit 1
     sleep 0.25
   done
   openssl rand -base64 36 >password
@@ -76,10 +76,12 @@ start() {
   local generation=0
   if [[ -f generation ]]; then generation=$(cat generation); fi
   [[ $generation =~ ^[0-9]{1,8}$ ]]
-  ((generation+=1))
+  ((generation += 1))
   echo "$generation" >generation
   pilot start "$generation" "$image"
-  if ! verify || ! pilot listen; then pilot stop; exit 1; fi
+  if ! verify || ! pilot listen; then
+    pilot stop; exit 1
+  fi
   echo "Ready on guest loopback, generation $generation."
 }
 
@@ -96,7 +98,10 @@ reconcile() {
 }
 case $2 in
   login) cli login "$(cat account)" --password-file password >/dev/null ;;
-  check) verify; echo 'Both bindings match the service.' ;;
+  check)
+    verify
+    echo 'Both bindings match the service.'
+    ;;
   prepare)
     verify
     bash "$src/watchlist/setup.sh" disposable-guest

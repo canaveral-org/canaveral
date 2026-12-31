@@ -9,9 +9,9 @@
 use super::{VolumeCall, VolumeDriver, VolumeEffect, VolumeFault};
 use canaveral_domain::{VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeRefusal};
 use canaveral_volume::{
-    snapshot::{SnapshotError, Snapshots, Source, Target},
     ConsumerId, CopyFloor, CopyId, CopySource, CopyTarget, Error, Floors, Identity, Limits,
     LocalVolumes, Outcome, Pass, Refusal, Request, VolumeId, VolumeState,
+    snapshot::{SnapshotError, Snapshots, Source, Target},
 };
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ pub(super) mod content;
 #[cfg(any(target_os = "linux", test))]
 pub mod service;
 #[cfg(target_os = "linux")]
-pub(super) use service::{unpin, MountedAt, ServiceMount, ServiceVolume};
+pub(super) use service::{MountedAt, ServiceMount, ServiceVolume, unpin};
 
 pub struct LocalVolumeDriver {
     root: PathBuf,
@@ -250,13 +250,12 @@ fn refusal(value: Refusal) -> Option<VolumeRefusal> {
 impl VolumeDriver for LocalVolumeDriver {
     fn open(&mut self, committed: &[VolumeEngineFloor]) -> Result<(), VolumeFault> {
         let floors = floors(committed)?;
-        match &self.engine {
-            Some(engine) => engine.recover(&floors).map(|_| ()).map_err(fault),
-            None => {
-                self.engine =
-                    Some(LocalVolumes::open(&self.root, self.limits, &floors).map_err(fault)?);
-                Ok(())
-            }
+        if let Some(engine) = &self.engine {
+            engine.recover(&floors).map(|_| ()).map_err(fault)
+        } else {
+            self.engine =
+                Some(LocalVolumes::open(&self.root, self.limits, &floors).map_err(fault)?);
+            Ok(())
         }
     }
 

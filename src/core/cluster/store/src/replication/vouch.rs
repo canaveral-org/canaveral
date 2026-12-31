@@ -40,11 +40,11 @@
 //! entry, which the vouched leader sends first, replaces it.
 
 use super::{
-    consensus_voter, deadline, memberships, valid_peer, Peer, PeerIdentity, Replication, Request,
-    Response, HEARTBEAT, MAX_PEERS,
+    HEARTBEAT, MAX_PEERS, Peer, PeerIdentity, Replication, Request, Response, consensus_voter,
+    deadline, memberships, valid_peer,
 };
 use crate::raft::LogId;
-use std::{collections::BTreeMap, sync::atomic::Ordering, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, sync::atomic::Ordering, time::Duration};
 use uuid::Uuid;
 
 /// The bound on one round of asking.

@@ -1,11 +1,11 @@
 use canaveral_sdk::{
-    types::{OwnSystemImageSpec, OwnSystemImageSpecFormat, PermanentPatch, PermanentState},
     ErrorCode, ListOptions, Uuid,
+    types::{OwnSystemImageSpec, OwnSystemImageSpecFormat, PermanentPatch, PermanentState},
 };
 use serde_json::json;
 
-use super::{click, common, field, list_dialog, retype, shared, visit, Route, TestAppContext};
-use common::daemon::{leaves, next_poll, shows, Installation};
+use super::{Route, TestAppContext, click, common, field, list_dialog, retype, shared, visit};
+use common::daemon::{Installation, leaves, next_poll, shows};
 
 #[gpui_kit::test]
 async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut TestAppContext) {
@@ -39,7 +39,7 @@ async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut Tes
         "name": "fixture-vm", "schemaVersion": 1,
         "workload": { "kind": "vm", "config": {
             "architecture": "aarch64", "boot": { "platform": "linux", "image": { "id": Uuid::nil() } },
-            "resources": { "cpuMillicores": 1000, "memoryBytes": 1073741824, "diskBytes": 2147483648_u64, "gpuMemoryBytes": 0 },
+            "resources": { "cpuMillicores": 1000, "memoryBytes": 1_073_741_824, "diskBytes": 2_147_483_648_u64, "gpuMemoryBytes": 0 },
             "secrets": [], "volumes": []
         }}
     });

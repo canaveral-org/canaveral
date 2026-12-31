@@ -33,3 +33,6 @@ native-fixture = []
 name = "project_network_native"
 harness = false
 required-features = ["native-fixture"]
+
+[lints]
+workspace = true

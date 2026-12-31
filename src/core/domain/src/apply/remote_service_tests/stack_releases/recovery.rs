@@ -277,10 +277,12 @@ fn failed_releases_restore_a_pre_feature_stack() {
         );
         assert_eq!(live(&cluster, object).spec, base);
         assert_eq!(cluster.serving(object).len(), usize::from(copies));
-        assert!(stopped
-            .steps
-            .iter()
-            .any(|step| step.action == crate::StackReleaseStepAction::Restored));
+        assert!(
+            stopped
+                .steps
+                .iter()
+                .any(|step| step.action == crate::StackReleaseStepAction::Restored)
+        );
     }
 }
 
@@ -463,9 +465,11 @@ fn a_repeated_default_rollback_keeps_the_target_that_is_starting() {
         StackReleaseResult::Installed
     );
     assert_eq!(live(&cluster, object).spec, earlier);
-    assert!(history(&cluster)
-        .iter()
-        .any(|entry| entry.number == 2 && entry.rolled_back));
+    assert!(
+        history(&cluster)
+            .iter()
+            .any(|entry| entry.number == 2 && entry.rolled_back)
+    );
 }
 
 #[test]
@@ -1068,7 +1072,7 @@ fn short_release_sequences_preserve_serving_settings_and_bound_stalls() {
         }
 
         for turn in 1..=9 {
-            let action = choose(11u64);
+            let action = choose(11_u64);
             let mut crash = false;
             let outcome = match action {
                 0..=3 => {

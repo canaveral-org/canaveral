@@ -6,7 +6,7 @@ use serde_json::Value;
 const STREAM_TAIL_BYTES: usize = 4096;
 
 #[derive(Deserialize)]
-pub struct ReplicaOutput {
+pub(super) struct ReplicaOutput {
     #[serde(rename = "replica")]
     pub _replica: u16,
     #[serde(flatten)]
@@ -15,7 +15,7 @@ pub struct ReplicaOutput {
 
 #[derive(Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub enum Tail {
+pub(super) enum Tail {
     Running {
         members: Vec<ServiceMemberOutput>,
     },
@@ -32,7 +32,7 @@ pub enum Tail {
 /// sends: `member`, `stdout` and `stderr`, and in each stream `text` and
 /// `truncated`. The CLI prints the response as it came, so an extra field
 /// would reach the terminal without the escape check.
-pub fn members_have_known_fields(replica: &Value) -> bool {
+pub(super) fn members_have_known_fields(replica: &Value) -> bool {
     let Some(members) = replica.get("members") else {
         return true;
     };
@@ -56,11 +56,11 @@ pub fn members_have_known_fields(replica: &Value) -> bool {
 /// at most 63 lowercase letters, digits and hyphens that starts with a letter,
 /// and two streams whose text is no longer than a tail and escapes every
 /// terminal control.
-pub fn member_is_safe(member: &ServiceMemberOutput) -> bool {
+pub(super) fn member_is_safe(member: &ServiceMemberOutput) -> bool {
     name_is_safe(&member.member) && is_escaped(&member.stdout) && is_escaped(&member.stderr)
 }
 
-pub fn name_is_safe(name: &str) -> bool {
+pub(super) fn name_is_safe(name: &str) -> bool {
     name.len() <= 63
         && name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && name
@@ -76,7 +76,7 @@ fn is_escaped(tail: &ServiceStreamTail) -> bool {
 
 /// The text that a host escaped, or `None` when it holds a terminal control
 /// or an escape that a host does not write.
-pub fn unescape(text: &str) -> Option<String> {
+pub(super) fn unescape(text: &str) -> Option<String> {
     let mut original = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
@@ -106,7 +106,7 @@ pub fn unescape(text: &str) -> Option<String> {
 
 /// Terminal controls and invisible Unicode formatting characters, which a
 /// host escapes before an operator client renders the text.
-pub fn terminal_control(ch: char) -> bool {
+pub(super) fn terminal_control(ch: char) -> bool {
     ch == '\\'
         || ch.is_control()
         || matches!(ch,
@@ -197,10 +197,10 @@ mod tests {
             }
         }
         for text in [
-            "\\u{}".to_string(),
-            "\\u{1b".to_string(),
-            "\\x1b".to_string(),
-            "\\u{110000}".to_string(),
+            "\\u{}".to_owned(),
+            "\\u{1b".to_owned(),
+            "\\x1b".to_owned(),
+            "\\u{110000}".to_owned(),
             "a".repeat(STREAM_TAIL_BYTES),
             "a".repeat(STREAM_TAIL_BYTES + 1),
             "\\u{1b}".repeat(STREAM_TAIL_BYTES / 6),
@@ -228,7 +228,7 @@ mod tests {
             "stdout":{"text":"", "truncated":false},
             "stderr":{"text":"", "truncated":false}});
         assert!(members_have_known_fields(
-            &serde_json::json!({"members":[member.clone()]})
+            &serde_json::json!({"members":[member]})
         ));
         assert!(members_have_known_fields(
             &serde_json::json!({"state":"output_busy"})

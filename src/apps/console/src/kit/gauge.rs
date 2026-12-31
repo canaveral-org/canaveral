@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, ease_in_out, point, px, Animation, AnimationExt as _,
-    App, Bounds, Div, ElementId, Hsla, IntoElement, LineCap, ParentElement as _, PathBuilder,
-    PathStyle, Pixels, RenderOnce, StrokeOptions, Styled as _, Window,
+    Animation, AnimationExt as _, App, Bounds, Div, ElementId, Hsla, IntoElement, LineCap,
+    ParentElement as _, PathBuilder, PathStyle, Pixels, RenderOnce, StrokeOptions, Styled as _,
+    Window, canvas, component::ActiveTheme as _, div, ease_in_out, point, px,
 };
 
 use super::ring::moving;
@@ -156,7 +156,7 @@ fn layer(paint: impl FnOnce(Bounds<Pixels>, &mut Window) + 'static) -> Div {
     div().absolute().top_0().left_0().size_full().child(
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| paint(bounds, window),
+            move |bounds, (), window, _| paint(bounds, window),
         )
         .size_full(),
     )

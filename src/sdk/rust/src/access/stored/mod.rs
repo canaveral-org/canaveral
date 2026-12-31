@@ -14,10 +14,10 @@ mod devices;
 mod files;
 mod profiles;
 
-pub use profiles::{moved_by, state_directory, Connected, Profile, ProfileName, ProfileStore};
+pub use profiles::{Connected, Profile, ProfileName, ProfileStore, moved_by, state_directory};
 
 use crate::{ApiOrigin, CredentialKind, Credentials, Secret};
-use files::{read_private, write_private, Checked, Lock};
+use files::{Checked, Lock, read_private, write_private};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,

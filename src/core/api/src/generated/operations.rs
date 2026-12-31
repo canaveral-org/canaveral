@@ -4,7 +4,7 @@
 //   cargo run --locked -p canaveral-api-gen -- write
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
-#![allow(clippy::all)]
+#![allow(clippy::all, clippy::nursery, clippy::pedantic, clippy::restriction, reason = "A generator owns this file")]
 
 //! The operations of the contract: one `OperationId` per operationId and
 //! one `Operation` per method and path. See `crate::operation`.

@@ -11,10 +11,12 @@ description = "Canaveral Compute owner"
 [package.metadata.canaveral]
 component = "owner"
 
-
 [dependencies]
 canaveral-domain-cluster = { path = "../../cluster/placement" }
 canaveral-domain-foundation = { path = "../../foundation" }
 serde.workspace = true
 
 uuid.workspace = true
+
+[lints]
+workspace = true

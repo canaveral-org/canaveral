@@ -22,7 +22,9 @@ mount_flags() {
   local flags flag
   flags=$(findmnt -rnM "$root/$1" -o VFS-OPTIONS)
   for flag in "$2" nosuid nodev noexec; do
-    [[ ,$flags, == *,"$flag",* ]] || { echo "Missing mount flag on $1." >&2; exit 1; }
+    [[ ,$flags, == *,"$flag",* ]] || {
+      echo "Missing mount flag on $1." >&2; exit 1
+    }
   done
 }
 
@@ -31,7 +33,10 @@ mount_flags() {
 new_disk() {
   [[ ! -e $1.ext4 && ! -L $1.ext4 && ! -e $1 && ! -L $1 ]]
   mkdir "$1"
-  (set -o noclobber; : >"$1.ext4")
+  (
+    set -o noclobber
+    : >"$1.ext4"
+  )
   truncate -s "$2" "$1.ext4"
   mkfs.ext4 -q -m 0 "$1.ext4"
   mount -o "loop,nodev,nosuid,$3" "$1.ext4" "$1"
@@ -40,7 +45,10 @@ new_disk() {
 prepare() {
   [[ ! -e journal && ! -e config.toml && ! -e run && ! -e $group ]]
   mount_flags media ro
-  (cd "$engine"; sha256sum --quiet --check binaries.sha256)
+  (
+    cd "$engine"
+    sha256sum --quiet --check binaries.sha256
+  )
   if [[ $1 == local ]]; then
     new_disk config 3G noexec
     chown 65534:65534 config
@@ -72,9 +80,9 @@ disabled_plugins = ["io.containerd.cri.v1.images", "io.containerd.cri.v1.runtime
 CONFIG
   systemd-run --quiet --unit="$service-engine" --collect -p UMask=0022 \
     -E "PATH=$PATH" "$engine/bin/containerd" --config "$root/config.toml"
-  local until_ready=$((SECONDS+30))
+  local until_ready=$((SECONDS + 30))
   until ctr --address "$root/run/containerd.sock" --timeout 2s version >/dev/null 2>&1; do
-    (( SECONDS < until_ready )) || exit 1
+    ((SECONDS < until_ready)) || exit 1
     sleep 0.25
   done
   chmod 0600 run/containerd.sock
@@ -111,9 +119,9 @@ start() {
     "$root/replica" serve "$generation" "$image"
   # shellcheck disable=SC2064 # Capture the validated number while start still owns it.
   trap "cancel_start $generation" EXIT
-  local deadline=$((SECONDS+420))
+  local deadline=$((SECONDS + 420))
   until [[ -f run/running ]]; do
-    systemctl is-active --quiet "$service-replica" && (( SECONDS < deadline )) || exit 1
+    systemctl is-active --quiet "$service-replica" && ((SECONDS < deadline)) || exit 1
     sleep 0.5
   done
   [[ $(cat run/running) == "$generation" ]]
@@ -124,7 +132,7 @@ start() {
   grep -q '^0::/canaveral-pilot/r-' "/proc/$pid/cgroup"
   nsenter -t "$pid" -n ip link set lo up
   until healthy "$pid"; do
-    [[ -f run/running && $(task) == "$pid" ]] && (( SECONDS < deadline )) || exit 1
+    [[ -f run/running && $(task) == "$pid" ]] && ((SECONDS < deadline)) || exit 1
     sleep 1
   done
   trap - EXIT
@@ -153,14 +161,14 @@ listen() {
 
 stop() {
   [[ -f run/running && ! -e run/stop ]]
-  local generation until_closed=$((SECONDS+90))
+  local generation until_closed=$((SECONDS + 90))
   generation=$(cat run/running)
   [[ $generation =~ ^[1-9][0-9]{0,8}$ ]]
   if systemctl is-active --quiet "$service-http.socket"; then systemctl stop "$service-http.socket"; fi
   if systemctl is-active --quiet "$service-http.service"; then systemctl stop "$service-http.service"; fi
   mkdir run/stop
   until [[ -f run/closed-$generation ]]; do
-    (( SECONDS < until_closed )) || exit 1
+    ((SECONDS < until_closed)) || exit 1
     sleep 0.25
   done
   [[ ! -e run/running && ! -e run/stop ]]
@@ -169,10 +177,15 @@ stop() {
 guard "${1-}"
 shift
 case "$*" in
-  'prepare local'|'prepare attached') prepare "$2" ;;
-  'start '*) [[ $# == 3 ]]; start "$2" "$3" ;;
+  'prepare local' | 'prepare attached') prepare "$2" ;;
+  'start '*)
+    [[ $# == 3 ]]
+    start "$2" "$3"
+    ;;
   listen) listen ;;
   stop) stop ;;
   task) task ;;
-  *) echo 'Expected prepare local|attached, start GENERATION IMAGE, listen, task or stop.' >&2; exit 2 ;;
+  *)
+    echo 'Expected prepare local|attached, start GENERATION IMAGE, listen, task or stop.' >&2; exit 2
+    ;;
 esac

@@ -13,11 +13,11 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, field, open, press, settle, spoken, type_into, visit, Fixture, ADA, GRACE, LAB, PROJECT,
+    ADA, Fixture, GRACE, LAB, PROJECT, click, field, open, press, settle, spoken, type_into, visit,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, OwnedMenuItem,
-    TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, OwnedMenuItem, TestAppContext,
+    test::TestWindowExt as _,
 };
 use serde_json::json;
 

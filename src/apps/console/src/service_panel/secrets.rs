@@ -8,14 +8,13 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Window,
 };
 
-use super::{model::text as panel, view::Reload, ServicePanel};
+use super::{ServicePanel, model::text as panel, view::Reload};
 use crate::{
     api::live,
     kit::{
-        self,
+        self, Symbol,
         detail_panel::{self, VariableValue},
         menu::MenuEntry,
-        Symbol,
     },
     model::{
         live::LiveState,
@@ -199,7 +198,7 @@ impl ServicePanel {
         if !offers.is_empty() {
             let give: kit::OnSelect = Rc::new(move |window, cx| {
                 let _ = service.update(cx, |service, cx| {
-                    service.give_secret(offers.clone(), window, cx)
+                    service.give_secret(offers.clone(), window, cx);
                 });
             });
             entries.push((entry(words::USE), give));

@@ -9,8 +9,8 @@ use std::{
     future::Future,
     panic,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 

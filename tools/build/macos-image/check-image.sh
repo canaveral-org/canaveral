@@ -6,10 +6,14 @@
 # leftover launch state, or when the helper would not start in a desktop session.
 # CANAVERAL_CHECK_ROOT and CANAVERAL_CHECK_PATH exist only for portable tests.
 set -u
-PATH="${CANAVERAL_CHECK_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"; export PATH
+PATH="${CANAVERAL_CHECK_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+export PATH
 root="${CANAVERAL_CHECK_ROOT:-}"
 failures=0
-fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
+fail() {
+  echo "FAIL: $*" >&2
+  failures=$((failures + 1))
+}
 app="$root/Applications/Canaveral Assigned Guest.app"
 helper="/Applications/Canaveral Assigned Guest.app/Contents/MacOS/CanaveralAssignedGuest"
 agent="$root/Library/LaunchAgents/app.canaveral.assigned-guest.plist"
@@ -28,11 +32,12 @@ done
 
 for home in "$root"/Users/*; do
   [ -d "$home" ] || continue
-  case "$(basename "$home")" in Shared|Guest) continue ;; esac
+  case "$(basename "$home")" in Shared | Guest) continue ;; esac
   state="$home/Library/Application Support/Canaveral Guest"
   # Launch markers and journals belong to one launch only. A boot during preparation
   # leaves only the empty service lock, which carries no identity.
-  if [ -d "$state" ] && [ -n "$(ls -A "$state" 2>/dev/null | grep -vx guest-helper.lock)" ]; then fail "$state holds helper state from an earlier launch."; fi
+  # shellcheck disable=SC2010 # `ls` follows a linked folder, and the one name to skip is fixed.
+  if [ -d "$state" ] && ls -A "$state" 2>/dev/null | grep -qvx guest-helper.lock; then fail "$state holds helper state from an earlier launch."; fi
   if [ -e "$home/.ssh/authorized_keys" ] || [ -e "$home/.ssh/authorized_keys2" ]; then fail "$home/.ssh grants key login."; fi
   keychain="$home/Library/Keychains/login.keychain-db"
   if [ -f "$keychain" ] && security find-generic-password -s app.canaveral.guest "$keychain" >/dev/null 2>&1; then fail "$keychain holds the manual helper credential."; fi
@@ -62,5 +67,7 @@ for setting in sleep displaysleep; do
 done
 [ -f "$root/private/var/db/.AppleSetupDone" ] || fail "Setup Assistant has not finished."
 
-if [ "$failures" -gt 0 ]; then echo "Image identity check failed ($failures)." >&2; exit 1; fi
+if [ "$failures" -gt 0 ]; then
+  echo "Image identity check failed ($failures)." >&2; exit 1
+fi
 echo "Image identity check passed for automatic login user $user."

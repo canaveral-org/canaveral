@@ -5,7 +5,7 @@
 //! Every check of one slot reads them through `permanent::slot_resource`.
 //! Which copy goes next is decided in [`super::change`].
 
-use super::{moves, ServiceView};
+use super::{ServiceView, moves};
 use crate::apply::*;
 use canaveral_domain_container::{IMAGE_LOOKUP_SLOT, SETTLE_SECONDS};
 use std::collections::BTreeSet;

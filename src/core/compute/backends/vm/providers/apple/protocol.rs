@@ -4,8 +4,8 @@ use crate::{
     ContinuousInstant, DriverError, Observation, RunRef, StopOutcome, SupervisorToken, VmSpec,
 };
 use serde::{
-    de::{DeserializeOwned, Error as _},
     Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error as _},
 };
 use serde_json::Value;
 use std::io::{self, Read, Write};

@@ -3,18 +3,18 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use canaveral_sdk::{
+    Error,
     types::{
         CanvasPlace, DatabaseResource, Id, RouteResource, SecretResource, ServiceResource,
         VmResource, VolumeResource,
     },
-    Error,
 };
 use gpui_kit::{App, AppContext as _, Entity, Global, WeakEntity};
 use tokio::sync::Semaphore;
 
 use super::{
     followers::Filter,
-    live::{read_places, Live, PicturePolls},
+    live::{Live, PicturePolls, read_places},
     map::{shared_all, visible},
     pacing::OVERVIEW_REPORT_INTERVAL,
     shared_reads::ReadClient,

@@ -3,9 +3,9 @@
 mod common;
 
 use canaveral_console::model::{errors, route::Route, text};
-use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse};
 use common::{
-    click, dialog_open, installation, open, operator, said_aloud, settle, visit, Fixture,
+    Fixture, click, dialog_open, installation, open, operator, said_aloud, settle, visit,
 };
 use gpui_kit::TestAppContext;
 

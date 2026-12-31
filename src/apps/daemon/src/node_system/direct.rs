@@ -7,17 +7,17 @@
 //! the system of this machine, and nothing else.
 
 use axum::Router;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use rustls::{
-    crypto::{ring as provider, verify_tls13_signature_with_raw_key, CryptoProvider},
+    DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
+    crypto::{CryptoProvider, ring as provider, verify_tls13_signature_with_raw_key},
     pki_types::{CertificateDer, PrivatePkcs8KeyDer, SubjectPublicKeyInfoDer, UnixTime},
     server::{
-        danger::{ClientCertVerified, ClientCertVerifier},
         AlwaysResolvesServerRawPublicKeys,
+        danger::{ClientCertVerified, ClientCertVerifier},
     },
     sign::CertifiedKey,
-    DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
 };
 use std::{
     collections::VecDeque,
@@ -31,7 +31,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     task::{AbortHandle, JoinSet},
 };
-use tokio_rustls::{server::TlsStream, TlsAcceptor};
+use tokio_rustls::{TlsAcceptor, server::TlsStream};
 use uuid::Uuid;
 
 /// For the whole handshake, so that nobody stays by sending a byte at a time.
@@ -43,7 +43,7 @@ const CONNECTION: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_secs(30);
 /// The process takes nobody new after this long, also when it is never idle.
 /// The next one reads the keys again, so a removed key stops working.
-const LIFE: Duration = Duration::from_secs(5 * 60);
+const LIFE: Duration = Duration::from_mins(5);
 /// Connections that have not shown a key. When there are more, the network with
 /// the most of them loses its oldest one. Refusing new ones, or dropping the
 /// oldest of all, would let one stranger lock an operator out.
@@ -244,7 +244,7 @@ fn network(address: IpAddr) -> IpAddr {
         IpAddr::V6(address) => {
             Ipv6Addr::from_bits(address.to_bits() & !u128::from(u64::MAX)).into()
         }
-        address => address,
+        address @ IpAddr::V4(_) => address,
     }
 }
 
@@ -296,14 +296,14 @@ fn from_hex(text: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node_system::{tests::system, Answer, Order, Request};
+    use crate::node_system::{Answer, Order, Request, tests::system};
     use rustls::{
+        ClientConfig,
         client::{
-            danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
             AlwaysResolvesClientRawPublicKeys,
+            danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
         },
         pki_types::ServerName,
-        ClientConfig,
     };
     use std::{net::SocketAddr, path::PathBuf};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

@@ -1,14 +1,13 @@
 use super::{Api, Failure};
 use canaveral_sdk::{
-    collect_pages,
+    ListOptions, collect_pages,
     types::{
         IngressPermission, Me, Organisation, OrganisationListItem, Project, ProjectMember,
         ProjectRole,
     },
-    ListOptions,
 };
 use serde::de::DeserializeOwned;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -18,8 +17,7 @@ const NOTE: &str = "Compared with v0.10.0-rc.1. On a later build, members and vi
     already have lost these rights.";
 pub(super) const INCOMPLETE: &str = "not checked: ask an admin of the project to run this";
 
-const HIDDEN: &str =
-    "could not list every project of an organisation: ask an admin of each hidden project to run this";
+const HIDDEN: &str = "could not list every project of an organisation: ask an admin of each hidden project to run this";
 
 pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, Failure> {
     let contract = api.send(api.client.get_open_api()).await?;
@@ -101,7 +99,7 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
         let name = || {
             known
                 .as_ref()
-                .map_or_else(|| organisation.to_string(), |(name, _)| name.to_string())
+                .map_or_else(|| organisation.to_string(), |(name, _)| name.clone())
         };
         let all = {
             let client = client.clone();

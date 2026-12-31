@@ -23,7 +23,7 @@ pub(in crate::service_panel) struct Sources {
 }
 
 impl Sources {
-    pub fn new(service: &ServiceResource, nodes: &[Node]) -> Self {
+    pub(crate) fn new(service: &ServiceResource, nodes: &[Node]) -> Self {
         let config = &service.spec.workload.config;
         Self {
             copies: config.replicas,
@@ -173,7 +173,7 @@ impl History {
         let made_room = self.rows.first_key_value().filter(|_| self.trimmed);
         let made_room = made_room.map(|(key, _)| key.0);
         let mut changes = PageChanges::default();
-        let mut seen = 0u32;
+        let mut seen = 0_u32;
         for replica in answer.replicas {
             if replica.replica >= 32 {
                 continue;
@@ -700,10 +700,12 @@ mod tests {
         assert!(history.trimmed);
         let first = *history.rows.first_key_value().unwrap().0;
         history.replay();
-        assert!(history
-            .add(page(vec![copy(0, vec![lines(1)])]))
-            .added
-            .is_empty());
+        assert!(
+            history
+                .add(page(vec![copy(0, vec![lines(1)])]))
+                .added
+                .is_empty()
+        );
         assert_eq!(*history.rows.first_key_value().unwrap().0, first);
 
         // After a line that is here, one with an early time is a new one.
@@ -785,8 +787,8 @@ mod tests {
             assert!(history.trimmed);
             assert!(history.rows.len() <= MAX_ROWS);
             assert!(history.bytes <= MAX_BYTES);
-            assert!(history.rows.first_key_value().unwrap().0 .0 > 1);
-            assert_eq!(history.rows.last_key_value().unwrap().0 .0, count as u64);
+            assert!(history.rows.first_key_value().unwrap().0.0 > 1);
+            assert_eq!(history.rows.last_key_value().unwrap().0.0, count as u64);
             assert_eq!(history.containers["web"], history.rows.len());
         }
     }

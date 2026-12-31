@@ -19,7 +19,7 @@ use crate::{
 /// contract is large, so the wait doubles while nothing changes, up to
 /// [`LONGEST`].
 const AGAIN: Duration = Duration::from_secs(60);
-const LONGEST: Duration = Duration::from_secs(15 * 60);
+const LONGEST: Duration = Duration::from_mins(15);
 
 /// Whether another version could be the reason. `listed` is a read that every
 /// installation of this version answers, so it cannot be about a missing thing.

@@ -1,5 +1,5 @@
 use super::*;
-use canaveral_domain::{persistence::Transaction, LossTimingProfile, LossTimingProvenance};
+use canaveral_domain::{LossTimingProfile, LossTimingProvenance, persistence::Transaction};
 
 async fn put_profile(store: &SqliteStore, profile: LossTimingProfile) {
     store

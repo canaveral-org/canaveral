@@ -2,8 +2,8 @@
 //! its track and the update that waits for the person.
 
 use gpui_kit::{
-    div, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window,
+    Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    div,
 };
 
 use super::{Build, State, Track, Updater};
@@ -45,7 +45,7 @@ impl Render for UpdatePanel {
                 Track::ALL.iter().position(|&one| one == track),
                 move |index, _, cx| {
                     chosen.update(cx, |updater, cx| {
-                        updater.choose_track(Track::ALL[index], cx)
+                        updater.choose_track(Track::ALL[index], cx);
                     });
                 },
                 cx,

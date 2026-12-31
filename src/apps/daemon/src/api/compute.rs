@@ -7,7 +7,7 @@
 
 mod system_images;
 
-use super::{input::Decoded, Binding, Endpoint, Ids, Read, State};
+use super::{Binding, Endpoint, Ids, Read, State, input::Decoded};
 use crate::ApiResult;
 use axum::{extract::Request, http::Method};
 use canaveral_api::OperationId;

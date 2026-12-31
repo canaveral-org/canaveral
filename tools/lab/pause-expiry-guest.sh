@@ -12,7 +12,9 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-die() { printf 'lab pause-expiry: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab pause-expiry: %s\n' "$1" >&2; exit 1
+}
 base=/opt/canaveral-lab-managed
 marker=/etc/canaveral-lab-guest
 state=/var/lib/canaveral-core
@@ -76,14 +78,14 @@ uptime_ns() {
 }
 boottime_ns() {
   local up
-  read -r up _ < /proc/uptime
+  read -r up _ </proc/uptime
   uptime_ns "$up"
 }
 
 start_ticks() {
   local stat state start
   stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
-  read -r state _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ start _ <<< "${stat##*) }"
+  read -r state _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ start _ <<<"${stat##*) }"
   [[ $start =~ ^[0-9]{1,20}$ && $state =~ ^[A-Za-z]$ ]] || die 'unexpected process start time'
   printf '%s %s\n' "$start" "$state"
 }
@@ -111,15 +113,17 @@ vm() {
       members=$((members + 1))
       # A member that exits during the read is not reported.
       exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
-      if [[ ${exe##*/} != qemu-system-* ]]; then others=$((others + 1)); continue; fi
+      if [[ ${exe##*/} != qemu-system-* ]]; then
+        others=$((others + 1)); continue
+      fi
       ticks=$(start_ticks "$pid") || continue
-      read -r start state <<< "$ticks"
+      read -r start state <<<"$ticks"
       cgroup=$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null) || continue
       [[ $cgroup =~ ^/[A-Za-z0-9_.@:/-]{0,255}$ ]] || cgroup=unknown
       [[ $exe =~ ^/[A-Za-z0-9_./+-]{1,255}$ ]] || exe=unknown
       qemus=$(jq -c --argjson pid "$pid" --arg exe "$exe" --arg start "$start" --arg state "$state" --arg cgroup "$cgroup" \
-        '. + [{pid:$pid, exe:$exe, start_ticks:$start, state:$state, cgroup:$cgroup}]' <<< "$qemus")
-    done < "$dir/cgroup.procs"
+        '. + [{pid:$pid, exe:$exe, start_ticks:$start, state:$state, cgroup:$cgroup}]' <<<"$qemus")
+    done <"$dir/cgroup.procs"
   fi
   request=$(request_of "$execution")
   if [[ -e $request || -L $request ]]; then
@@ -199,11 +203,11 @@ supervisor_records() {
 verify_deployment() {
   local installation=$1 node=$2 core=$3 supervisor=$4 pid identity file fields
   [[ $(systemctl show -p ActiveState --value "$core_unit") == active &&
-     $(systemctl show -p InvocationID --value "$core_unit") == "$core" ]] || die 'the daemon is not the recorded live unit'
+    $(systemctl show -p InvocationID --value "$core_unit") == "$core" ]] || die 'the daemon is not the recorded live unit'
   pid=$(systemctl show -p MainPID --value "$core_unit")
   [[ $pid =~ ^[1-9][0-9]{0,9}$ && $(readlink "/proc/$pid/exe") == "$daemon" ]] || die 'unexpected daemon executable'
   [[ $(systemctl show -p ActiveState --value "$supervisor_unit") == active &&
-     $(systemctl show -p InvocationID --value "$supervisor_unit") == "$supervisor" ]] ||
+    $(systemctl show -p InvocationID --value "$supervisor_unit") == "$supervisor" ]] ||
     die 'the supervisor is not the recorded live unit'
   pid=$(systemctl show -p MainPID --value "$supervisor_unit")
   [[ $pid =~ ^[1-9][0-9]{0,9}$ && -d /proc/$pid ]] || die 'the supervisor has no main process'
@@ -215,7 +219,7 @@ verify_deployment() {
   [[ -f $file && ! -L $file ]] || die 'cannot read the local node identity'
   identity=$(runuser -u "$account" -- jq -c "$fields" "$file") || die 'cannot read the local node identity'
   jq -e --arg installation "$installation" --arg node "$node" \
-    '.installation == $installation and .node == $node' <<< "$identity" >/dev/null ||
+    '.installation == $installation and .node == $node' <<<"$identity" >/dev/null ||
     die 'the guest belongs to another installation or node'
 }
 
@@ -229,9 +233,9 @@ verify_vm() {
   fi
   grep -Fxq -- "$pid" "$dir/cgroup.procs" || die 'the observed QEMU is not in the execution scope'
   [[ $(readlink "/proc/$pid/exe" 2>/dev/null) == "$qemu" &&
-     $(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null) == "$scope" ]] || die 'the observed QEMU changed'
+    $(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null) == "$scope" ]] || die 'the observed QEMU changed'
   ticks=$(start_ticks "$pid") || die 'the observed QEMU exited'
-  read -r now state <<< "$ticks"
+  read -r now state <<<"$ticks"
   [[ $now == "$start" && $state != [ZX] ]] || die 'the observed QEMU changed'
 }
 
@@ -247,9 +251,9 @@ verify_armed() {
     select(.invalid == 0 and (.launches | length) == 1 and .launches[0].permit == $permit and .launches[0].boot == $boot and
       (.deadlines | length) > 0 and .deadlines[-1].boot == $boot and (.armed | length) > 0 and .armed[-1].boot == $boot and
       .armed[-1].permit == $permit and .armed[-1].deadline_ns == $deadline and .armed[-1].seq > .deadlines[-1].seq and
-      (.stops | length) == 0 and (.sleep | length) == 0) | .deadlines[-1].deadline_ns' <<< "$records") ||
+      (.stops | length) == 0 and (.sleep | length) == 0) | .deadlines[-1].deadline_ns' <<<"$records") ||
     die 'the permit or deadline is not the one the supervisor armed'
-  if ! [[ $grant =~ $decimal ]] || (( grant <= deadline || grant - deadline > arm_lead_max_ns )); then
+  if ! [[ $grant =~ $decimal ]] || ((grant <= deadline || grant - deadline > arm_lead_max_ns)); then
     die 'the armed deadline does not belong to the last placement deadline'
   fi
 }
@@ -263,7 +267,7 @@ safe_dir() {
   if [[ ! -e $sleep_dir && ! -L $sleep_dir && ${1:-} == create ]]; then
     staging=$(mktemp -d -- "$sleep_dir.XXXXXXXX")
     if ! chgrp -- "$reader_gid" "$staging" || ! chmod 0750 "$staging" ||
-       ! mv -n -T -- "$staging" "$sleep_dir" || [[ -d $staging ]]; then
+      ! mv -n -T -- "$staging" "$sleep_dir" || [[ -d $staging ]]; then
       rmdir -- "$staging" 2>/dev/null || true
       die 'could not publish the supervisor request directory'
     fi
@@ -286,14 +290,14 @@ sleep_request() {
   local pid=${10} start=${11} before request temp body written published
   host_only sleep-request
   [[ $execution =~ $uuid && $permit =~ $decimal && $boot =~ $uuid && $nonce =~ $uuid_v4 && $not_after =~ $decimal &&
-     $installation =~ $uuid && $node =~ $uuid && $core =~ ^[0-9a-f]{32}$ && $supervisor =~ ^[0-9a-f]{32}$ &&
-     $pid =~ ^[1-9][0-9]{0,9}$ && $start =~ ^[0-9]{1,20}$ ]] || die 'invalid sleep request'
+    $installation =~ $uuid && $node =~ $uuid && $core =~ ^[0-9a-f]{32}$ && $supervisor =~ ^[0-9a-f]{32}$ &&
+    $pid =~ ^[1-9][0-9]{0,9}$ && $start =~ ^[0-9]{1,20}$ ]] || die 'invalid sleep request'
   before=$(boottime_ns)
   [[ $(boot_id) == "$boot" ]] || die 'the guest boot differs'
   verify_deployment "$installation" "$node" "$core" "$supervisor"
   verify_vm "$execution" "$pid" "$start"
   verify_armed "$execution" "$permit" "$not_after" "$boot"
-  (( not_after - $(boottime_ns) >= sleep_lead_ns )) || die 'the deadline is too close for a sleep request'
+  ((not_after - $(boottime_ns) >= sleep_lead_ns)) || die 'the deadline is too close for a sleep request'
   safe_dir create
   request=$(request_of "$execution")
   temp="$sleep_dir/.$execution.$nonce.tmp"
@@ -301,10 +305,13 @@ sleep_request() {
   [[ ! -e $temp && ! -L $temp ]] || die 'a temporary sleep request already exists'
   body=$(jq -nc --arg execution "$execution" --arg permit "$permit" --arg boot "$boot" --arg nonce "$nonce" \
     --arg not_after "$not_after" '{execution:$execution, permit:$permit, boot:$boot, nonce:$nonce, not_after_ns:$not_after}')
-  (set -o noclobber; printf '%s' "$body" > "$temp") || die 'cannot create the temporary sleep request'
+  (
+    set -o noclobber
+    printf '%s' "$body" >"$temp"
+  ) || die 'cannot create the temporary sleep request'
   [[ -f $temp && ! -L $temp && $(stat -c '%u:%a:%h' -- "$temp") == 0:600:1 ]] || die 'unexpected temporary sleep request'
   if ! chgrp -- "$reader_gid" "$temp" || ! chmod 0640 "$temp" ||
-     [[ $(stat -c '%u:%g:%a:%h' -- "$temp") != "0:$reader_gid:640:1" ]]; then
+    [[ $(stat -c '%u:%g:%a:%h' -- "$temp") != "0:$reader_gid:640:1" ]]; then
     rm -f -- "$temp"
     die 'incorrect sleep request group or mode'
   fi
@@ -334,13 +341,16 @@ sleep_clear() {
   temp="$sleep_dir/.$execution.$nonce.tmp"
   if [[ -e $sleep_dir || -L $sleep_dir ]]; then
     safe_dir
-    if [[ -f $temp && ! -L $temp && $(stat -c %u -- "$temp") == 0 ]]; then rm -f -- "$temp"; temp_removed=true; fi
+    if [[ -f $temp && ! -L $temp && $(stat -c %u -- "$temp") == 0 ]]; then
+      rm -f -- "$temp"
+      temp_removed=true
+    fi
     [[ ! -e $temp && ! -L $temp ]] || die 'unexpected temporary sleep request'
     if [[ -e $request || -L $request ]]; then
       outcome=foreign
       if [[ -f $request && ! -L $request && $(stat -c '%u:%s' -- "$request") =~ ^0:[0-9]{1,4}$ ]] &&
-         jq -e --arg execution "$execution" --arg nonce "$nonce" \
-           '.execution == $execution and .nonce == $nonce' "$request" >/dev/null 2>&1; then
+        jq -e --arg execution "$execution" --arg nonce "$nonce" \
+          '.execution == $execution and .nonce == $nonce' "$request" >/dev/null 2>&1; then
         rm -f -- "$request"
         outcome=removed
       fi
@@ -356,7 +366,7 @@ sleep_clear() {
 # the deadline, so it is read back here.
 mesh() {
   [[ -f $mesh_report && ! -L $mesh_report ]] || die 'no mesh status report'
-  (( $(stat -c %s "$mesh_report") <= 1048576 )) || die 'oversized mesh status report'
+  (($(stat -c %s "$mesh_report") <= 1048576)) || die 'oversized mesh status report'
   jq -ce --arg boot "$(boot_id)" --arg now "$(boottime_ns)" --arg uuid "$uuid" '
     def whole: select(type == "number" and . >= 0 and . == floor);
     {boot:$boot, sampled_boottime_ns:$now,
@@ -385,7 +395,7 @@ probe() {
       command=(ip netns exec "$namespace" ping -6 -n -I "$wireguard" -c "$count" -i 0.2 -W 1 "$address")
       ;;
     underlay)
-      if ! [[ $address =~ ^192\.168\.104\.([1-9][0-9]{0,2})$ ]] || (( BASH_REMATCH[1] > 254 )); then
+      if ! [[ $address =~ ^192\.168\.104\.([1-9][0-9]{0,2})$ ]] || ((BASH_REMATCH[1] > 254)); then
         die 'invalid underlay address'
       fi
       command=(ping -4 -n -c "$count" -i 0.2 -W 1 "$address")
@@ -397,14 +407,14 @@ probe() {
   finished=$(boottime_ns)
   if [[ $output =~ ([0-9]+)\ packets\ transmitted,\ ([0-9]+)\ (packets\ )?received ]]; then
     sent=${BASH_REMATCH[1]} received=${BASH_REMATCH[2]}
-    if [[ $sent != "$count" ]] || (( received > sent )); then die 'unexpected ping counts'; fi
+    if [[ $sent != "$count" ]] || ((received > sent)); then die 'unexpected ping counts'; fi
     [[ $output != *'+'*' errors'* ]] || error=send_errors
   elif [[ $output == *'Network is unreachable'* || $output == *'No route to host'* ]]; then
     error=unreachable
   elif [[ $output == *'Operation not permitted'* ]]; then
     error=not_permitted
   elif [[ $output == *'Cannot assign requested address'* || $output == *'Cannot find device'* ||
-          $output == *'unknown iface'* || $output == *'SO_BINDTODEVICE'* ]]; then
+    $output == *'unknown iface'* || $output == *'SO_BINDTODEVICE'* ]]; then
     error=no_interface
   elif [[ $output == *'Cannot open network namespace'* ]]; then
     error=no_namespace
@@ -419,11 +429,29 @@ probe() {
 }
 
 case $operation in
-  vm) [[ $# == 1 ]] || die 'vm takes an execution ID'; vm "$1" ;;
-  supervisor) [[ $# == 1 ]] || die 'supervisor takes an execution ID'; supervisor_records "$1" ;;
-  sleep-request) [[ $# == 11 ]] || die 'sleep-request takes eleven arguments'; sleep_request "$@" ;;
-  sleep-clear) [[ $# == 2 ]] || die 'sleep-clear takes an execution ID and a nonce'; sleep_clear "$@" ;;
-  mesh) [[ $# == 0 ]] || die 'mesh takes no arguments'; mesh ;;
-  ping) [[ $# == 3 ]] || die 'ping takes a kind, an address and a count'; probe "$@" ;;
+  vm)
+    [[ $# == 1 ]] || die 'vm takes an execution ID'
+    vm "$1"
+    ;;
+  supervisor)
+    [[ $# == 1 ]] || die 'supervisor takes an execution ID'
+    supervisor_records "$1"
+    ;;
+  sleep-request)
+    [[ $# == 11 ]] || die 'sleep-request takes eleven arguments'
+    sleep_request "$@"
+    ;;
+  sleep-clear)
+    [[ $# == 2 ]] || die 'sleep-clear takes an execution ID and a nonce'
+    sleep_clear "$@"
+    ;;
+  mesh)
+    [[ $# == 0 ]] || die 'mesh takes no arguments'
+    mesh
+    ;;
+  ping)
+    [[ $# == 3 ]] || die 'ping takes a kind, an address and a count'
+    probe "$@"
+    ;;
   *) die 'unknown pause-expiry operation' ;;
 esac

@@ -31,7 +31,7 @@ fn role(role: &InstallationDiagnosticsRolesItem) -> &str {
         InstallationDiagnosticsRolesItem::Control => "Control",
         InstallationDiagnosticsRolesItem::Host => "Host",
         // A role that this version does not know, as the API names it.
-        other => other.as_str(),
+        other @ InstallationDiagnosticsRolesItem::Unknown(_) => other.as_str(),
     }
 }
 
@@ -43,7 +43,7 @@ pub fn status(diagnostics: &InstallationDiagnostics) -> Vec<(&'static str, Strin
         .filter_map(|role| match role {
             InstallationDiagnosticsRolesItem::Control => Some("Manages the installation"),
             InstallationDiagnosticsRolesItem::Host => Some("Runs apps and other workloads"),
-            _ => None,
+            InstallationDiagnosticsRolesItem::Unknown(_) => None,
         })
         .collect();
     let recovery = match &diagnostics.loss_retention {
@@ -185,7 +185,9 @@ mod tests {
         assert!(recovery.contains("history kept for recovery is close to its limit"));
         assert!(recovery.contains("refuses most new changes"));
         assert!(recovery.contains("until the machines that confirm changes catch up"));
-        assert!(recovery.contains("check that those machines are online and can reach one another"));
+        assert!(
+            recovery.contains("check that those machines are online and can reach one another")
+        );
         let mut labels: Vec<_> = fields.iter().map(|(label, _)| *label).collect();
         labels.sort_unstable();
         labels.dedup();

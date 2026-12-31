@@ -176,7 +176,7 @@ pub fn container_fill(spec: &ServiceSpec, index: usize) -> Option<ContainerFill>
     };
     Some(ContainerFill {
         ports: ports_entry(&container.ports),
-        check: check.map(|check| check.port.clone()).unwrap_or_default(),
+        check: check.map_or_default(|check| check.port.clone()),
         interval: number(|check| check.interval_seconds, 10),
         timeout: number(|check| check.timeout_seconds, 5),
         failures: number(|check| check.failure_threshold, 3),

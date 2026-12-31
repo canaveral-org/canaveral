@@ -1,11 +1,11 @@
 use canaveral_sdk::{
-    types::{SecretPatch, VolumeCreate, VolumePlacement, VolumePlacementLocal, VolumeState},
     ErrorCode, ListOptions, Secret, Uuid,
+    types::{SecretPatch, VolumeCreate, VolumePlacement, VolumePlacementLocal, VolumeState},
 };
 use gpui_kit::AppContext as _;
 
-use super::{choose, click, common, press, visit, Route, TestAppContext, Thing};
-use common::daemon::{leaves, next_poll, shows, Installation};
+use super::{Route, TestAppContext, Thing, choose, click, common, press, visit};
+use common::daemon::{Installation, leaves, next_poll, shows};
 
 fn type_at_focus(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, value: &str) {
     use gpui_kit::test::TestWindowExt as _;

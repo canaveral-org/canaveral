@@ -5,7 +5,7 @@
 //! work until control has the answer: making and removing a snapshot are
 //! idempotent under the snapshot's engine ID.
 
-use crate::{engine_uuid, NodeActor, Object, ProjectScope, Timestamp, Version};
+use crate::{NodeActor, Object, ProjectScope, Timestamp, Version, engine_uuid};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;

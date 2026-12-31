@@ -4,12 +4,12 @@
 
 use canaveral_sdk::types::{Installation, InstallationDiagnostics};
 use gpui_kit::{
-    prelude::FluentBuilder as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    Subscription, WeakEntity, Window,
+    Context, Entity, IntoElement, ParentElement as _, Render, Subscription, WeakEntity, Window,
+    prelude::FluentBuilder as _,
 };
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{self, ButtonKind, ButtonState, Gap},
     model::{format, text},
 };

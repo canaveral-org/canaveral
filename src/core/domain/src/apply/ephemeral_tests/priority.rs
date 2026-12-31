@@ -1,6 +1,6 @@
 use super::*;
 use crate::{EphemeralHoldGrant, LevelKind, PriorityLevels};
-use canaveral_domain_cluster::{WaitReason, CRITICAL, HIGH, LOW, NORMAL};
+use canaveral_domain_cluster::{CRITICAL, HIGH, LOW, NORMAL, WaitReason};
 
 const IMAGE: &str = "priority:1";
 
@@ -242,7 +242,7 @@ fn a_machine_kept_for_older_work_does_not_avert_a_priority_pause() {
         ..priority_spec(level, amounts(SANDBOX))
     };
     // Keep the large one off the host just long enough to start the blocker.
-    let mut small_offer = second.clone();
+    let mut small_offer = second;
     small_offer.largest = amounts(SANDBOX);
     submit_spec(&mut tx, owner, 2, small(LevelKind::App));
     ready(&mut tx, 2, small_offer);
@@ -972,7 +972,7 @@ fn the_highest_level_gets_search_time_before_a_lower_backlog() {
 
 #[test]
 fn priority_notice_respects_the_paused_disk_budget() {
-    use crate::settings::{edit, SettingsPlace, PAUSED_MICROVM_DISK_BUDGET};
+    use crate::settings::{PAUSED_MICROVM_DISK_BUDGET, SettingsPlace, edit};
 
     let (mut tx, operator, owner, _) = world();
     let mut node = fixture_node(&tx, HOST);

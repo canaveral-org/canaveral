@@ -6,11 +6,11 @@
 //! belongs to Access, like the agent inside a virtual machine that answers the same ones.
 #![cfg(unix)]
 
-use crate::companion::{wire as w, Companion, Fault};
+use crate::companion::{Companion, Fault, wire as w};
 use canaveral_capability::{
     AccessibilityAct, AccessibilityNode, AccessibilityQuery, AccessibilityTree, Advertisement,
     AppId, AppInstall, AppList, Empty, Error, GesturePoint, Gestures, Keys, Limits, Operation,
-    Page, Pointer, Reply, Request, Result, Text, TransferPosition, Upload, Verifier, VERSION,
+    Page, Pointer, Reply, Request, Result, Text, TransferPosition, Upload, VERSION, Verifier,
 };
 use canaveral_mobile::{SimulatorTarget, SimulatorTools};
 use serde::Deserialize;
@@ -301,12 +301,11 @@ impl SimulatorControl {
     /// A place in the view, in the points that touches count.
     async fn point(&self, x: i32, y: i32, view: (u32, u32)) -> Result<w::Point> {
         let known = *lock(&self.screen);
-        let (screen, scale) = match known {
-            Some(known) => known,
-            None => {
-                self.picture(view.0, view.1).await?;
-                lock(&self.screen).ok_or(Error::Io)?
-            }
+        let (screen, scale) = if let Some(known) = known {
+            known
+        } else {
+            self.picture(view.0, view.1).await?;
+            lock(&self.screen).ok_or(Error::Io)?
         };
         place(x, y, view, screen, scale).ok_or(Error::InvalidRequest)
     }
@@ -706,7 +705,7 @@ struct Raw {
     kind: Option<String>,
     frame: Option<Frame>,
     #[serde(default)]
-    children: Vec<Raw>,
+    children: Vec<Self>,
 }
 
 #[derive(Clone, Copy, Deserialize)]

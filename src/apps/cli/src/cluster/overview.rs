@@ -2,13 +2,12 @@
 //! its ready copies, and why something waits.
 
 use super::{
-    cluster, context, permanent,
+    Api, Failure, cluster, context, permanent,
     render::{self, Cell, Listing, Style, Table, Tone},
-    Api, Failure,
 };
-use canaveral_sdk::{collect_pages, ListOptions};
-use futures_util::{stream, StreamExt, TryStreamExt};
-use serde_json::{json, Value};
+use canaveral_sdk::{ListOptions, collect_pages};
+use futures_util::{StreamExt, TryStreamExt, stream};
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 use uuid::Uuid;
 
@@ -226,7 +225,7 @@ mod tests {
             "installation": {"name": "home"}, "diagnostics": {"daemonVersion": "1.2.3"},
             "nodes": [{"id": id(1), "name": "node-a", "cluster": {"state": "active",
                 "placement": {}, "roles": {"control": true, "host": ["container_host"]}},
-                "inventory": {"logicalCpus": 8, "memoryBytes": 17179869184_u64,
+                "inventory": {"logicalCpus": 8, "memoryBytes": 17_179_869_184_u64,
                     "platform": "linux", "architecture": "x86_64"}}],
             "projects": [
                 {"organisation": "Acme", "project": "Shop", "services": [

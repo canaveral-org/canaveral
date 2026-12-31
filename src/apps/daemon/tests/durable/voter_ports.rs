@@ -72,9 +72,11 @@ fn replication_bindings_stay_reserved_across_daemon_restarts() {
         };
         drop(first);
         let others = reserve_from::<3>(address.port());
-        assert!(others
-            .iter()
-            .all(|other| other.local_addr().unwrap() != address));
+        assert!(
+            others
+                .iter()
+                .all(|other| other.local_addr().unwrap() != address)
+        );
         bind_as_daemon(address).is_some()
     });
     assert!(restarted, "other programs held every reserved port");

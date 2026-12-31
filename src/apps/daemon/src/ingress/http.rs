@@ -1,14 +1,14 @@
 use super::*;
-use canaveral_domain::{canonical_hostname, projected_hostname, HostnameHttpGrant, Version};
+use canaveral_domain::{HostnameHttpGrant, Version, canonical_hostname, projected_hostname};
 use http_body_util::Full;
 use hyper::{
+    Method, Request, Response, StatusCode,
     body::{Bytes, Incoming},
     header::{CONNECTION, CONTENT_TYPE, HOST, LOCATION},
     http::uri::Authority,
     rt::{Read, ReadBufCursor, Write},
     server::conn::http1,
     service::service_fn,
-    Method, Request, Response, StatusCode,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::{

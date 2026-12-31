@@ -1,50 +1,55 @@
 //! Words and times for the service's Logs view.
 
 use canaveral_sdk::types::ServiceReplicaLogsState;
-use jiff::{tz::TimeZone, Timestamp};
+use jiff::{Timestamp, tz::TimeZone};
 
 use super::logs::Gap;
 
-pub const SEARCH: &str = "Search logs";
-pub const LINES: &str = "Log lines";
-pub const COPY: &str = "Copy lines";
-pub const COPY_LINES: &str = "Copy shown log lines";
-pub const COPIED: &str = "Log lines copied.";
-pub const COPIES: &str = "Copies";
-pub const CONTAINERS: &str = "Containers";
-pub const ALL_COPIES: &str = "All copies";
-pub const ALL_CONTAINERS: &str = "All containers";
-pub const NEW: &str = "New lines";
-pub const LOADING: &str = "Reading logs…";
-pub const SEARCHING: &str = "Searching logs…";
-pub const EMPTY: &str =
+pub(crate) const SEARCH: &str = "Search logs";
+pub(crate) const LINES: &str = "Log lines";
+pub(crate) const COPY: &str = "Copy lines";
+pub(crate) const COPY_LINES: &str = "Copy shown log lines";
+pub(crate) const COPIED: &str = "Log lines copied.";
+pub(crate) const COPIES: &str = "Copies";
+pub(crate) const CONTAINERS: &str = "Containers";
+pub(crate) const ALL_COPIES: &str = "All copies";
+pub(crate) const ALL_CONTAINERS: &str = "All containers";
+pub(crate) const NEW: &str = "New lines";
+pub(crate) const LOADING: &str = "Reading logs…";
+pub(crate) const SEARCHING: &str = "Searching logs…";
+pub(crate) const EMPTY: &str =
     "There are no logs yet. A machine loses its logs when Canaveral restarts on it.";
-pub const NONE_SHOWN: &str = "There are no logs for this choice.";
-pub const NONE_REPORTED: &str = "No copy has reported logs.";
-pub const NO_MATCH: &str = "No matching lines.";
-pub const TRIMMED: &str = "Older lines were removed from this view to make room for new ones.";
-pub const REFUSED: &str = "The cluster did not allow these logs to be read.";
-pub const MISSING: &str = "The cluster could not find these logs.";
-pub const CURRENT: &str = "Logs are current again.";
-pub const ERROR_OUTPUT: &str = "Error output";
-pub const BEFORE: &str = "From before";
+pub(crate) const NONE_SHOWN: &str = "There are no logs for this choice.";
+pub(crate) const NONE_REPORTED: &str = "No copy has reported logs.";
+pub(crate) const NO_MATCH: &str = "No matching lines.";
+pub(crate) const TRIMMED: &str =
+    "Older lines were removed from this view to make room for new ones.";
+pub(crate) const REFUSED: &str = "The cluster did not allow these logs to be read.";
+pub(crate) const MISSING: &str = "The cluster could not find these logs.";
+pub(crate) const CURRENT: &str = "Logs are current again.";
+pub(crate) const ERROR_OUTPUT: &str = "Error output";
+pub(crate) const BEFORE: &str = "From before";
 
-pub fn copy(number: u64) -> String {
+pub(crate) fn copy(number: u64) -> String {
     format!("Copy {}", number + 1)
 }
 
-pub fn new_lines(count: usize) -> String {
+pub(crate) fn new_lines(count: usize) -> String {
     format!("{NEW} ({count})")
 }
 
-pub fn matches(count: usize) -> String {
+pub(crate) fn matches(count: usize) -> String {
     match count {
         1 => "1 matching line".into(),
         count => format!("{count} matching lines"),
     }
 }
 
-pub fn state(copy_number: u64, state: &ServiceReplicaLogsState, name: Option<&str>) -> String {
+pub(crate) fn state(
+    copy_number: u64,
+    state: &ServiceReplicaLogsState,
+    name: Option<&str>,
+) -> String {
     use ServiceReplicaLogsState::*;
     let copy = copy(copy_number);
     let machine = name.unwrap_or("Its machine");
@@ -60,7 +65,7 @@ pub fn state(copy_number: u64, state: &ServiceReplicaLogsState, name: Option<&st
     }
 }
 
-pub fn gap(number: u64, gap: Gap) -> String {
+pub(crate) fn gap(number: u64, gap: Gap) -> String {
     let what = match gap {
         Gap::Oldest => "The machine keeps only the latest lines.",
         Gap::Lines => "Some lines are missing here.",
@@ -69,14 +74,14 @@ pub fn gap(number: u64, gap: Gap) -> String {
     format!("{}: {what}", copy(number))
 }
 
-pub fn behind(since: u64, zone: &TimeZone) -> String {
+pub(crate) fn behind(since: u64, zone: &TimeZone) -> String {
     format!(
         "Reading logs failed. Logs may be out of date since {}. Trying again.",
         local(since.saturating_mul(1000), zone, false)
     )
 }
 
-pub fn restart(number: u64, millis: Option<u64>, zone: &TimeZone, full: bool) -> String {
+pub(crate) fn restart(number: u64, millis: Option<u64>, zone: &TimeZone, full: bool) -> String {
     let copy = copy(number);
     match millis {
         Some(millis) => format!(
@@ -87,7 +92,7 @@ pub fn restart(number: u64, millis: Option<u64>, zone: &TimeZone, full: bool) ->
     }
 }
 
-pub fn local(millis: u64, zone: &TimeZone, full: bool) -> String {
+pub(crate) fn local(millis: u64, zone: &TimeZone, full: bool) -> String {
     let time = i64::try_from(millis)
         .ok()
         .and_then(|millis| Timestamp::from_millisecond(millis).ok());
@@ -105,7 +110,7 @@ pub fn local(millis: u64, zone: &TimeZone, full: bool) -> String {
     )
 }
 
-pub fn copied_line(millis: u64, number: u64, container: &str, body: &str) -> String {
+pub(crate) fn copied_line(millis: u64, number: u64, container: &str, body: &str) -> String {
     let time = i64::try_from(millis)
         .ok()
         .and_then(|millis| Timestamp::from_millisecond(millis).ok());

@@ -2,19 +2,18 @@
 
 use crate::kit::{ButtonKind, ButtonState};
 use gpui_kit::{
-    div, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Window,
+    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Window, div,
 };
 
 use crate::{
     kit::{
-        self,
+        self, Field, Gap, MainAction,
         theme::{self, Said},
-        Field, Gap, MainAction,
     },
     model::{
         palette::Appearance,
-        text::{appearance as words, CANCEL, TRY_AGAIN},
+        text::{CANCEL, TRY_AGAIN, appearance as words},
         themes::{BuiltIn, Choice, Mode, Theme, ThemeError},
     },
 };
@@ -181,7 +180,7 @@ impl AppearanceScreen {
                         ButtonKind::Usual,
                         ButtonState::Ready,
                         cx.listener(move |this, _, window, cx| {
-                            this.open(Edit::Existing(edited.clone()), window, cx)
+                            this.open(Edit::Existing(edited.clone()), window, cx);
                         }),
                     )
                     .named(words::for_theme(words::EDIT, &name))
@@ -205,7 +204,7 @@ impl AppearanceScreen {
                         ButtonKind::Usual,
                         ButtonState::Ready,
                         cx.listener(move |_, _, window, cx| {
-                            open_delete(&deleted, &cx.entity(), window, cx)
+                            open_delete(&deleted, &cx.entity(), window, cx);
                         }),
                     )
                     .named(words::for_theme(words::DELETE, &name))
@@ -362,13 +361,12 @@ impl Editor {
 
     fn item(&self, preview: bool, cx: &App) -> Result<Theme, ThemeError> {
         let value = |index: usize| self.fields[index].value(cx);
-        let item = match self.edit {
-            Edit::Import => Theme::from_text(&value(0)),
-            _ => {
-                let name = value(0);
-                let name = if preview { words::PREVIEW } else { &name };
-                Theme::from_fields(name, &value(1), &value(2), &value(3))
-            }
+        let item = if matches!(self.edit, Edit::Import) {
+            Theme::from_text(&value(0))
+        } else {
+            let name = value(0);
+            let name = if preview { words::PREVIEW } else { &name };
+            Theme::from_fields(name, &value(1), &value(2), &value(3))
         }?;
         match theme::derive(&item, kit::system::contrast(cx)).orange {
             Some(error) => Err(error),

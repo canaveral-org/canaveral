@@ -3,7 +3,7 @@
 //! lets reach the key and what it answers.
 
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use canaverald::{Sealing, SecretCustody, SecretIntent};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

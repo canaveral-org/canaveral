@@ -52,10 +52,10 @@ fn relayed(
 
 #[test]
 fn two_hosts_activate_only_after_both_acknowledge_and_clear_only_when_both_confirm() {
-    use coordinator::Failure::{Call, Inventory, Offer};
     use MaintenanceAcknowledgementError as Unacknowledged;
     use MaintenanceConfirmationError as Refused;
     use PlannedShutdownBlock as Block;
+    use coordinator::Failure::{Call, Inventory, Offer};
     let runtime = runtime();
     let (_directory, store, placed) = runtime.block_on(placed_cluster_vm_hosts(2));
     let [(first, first_work), (second, second_work)] = <[_; 2]>::try_from(placed).unwrap();
@@ -202,10 +202,12 @@ fn two_hosts_activate_only_after_both_acknowledge_and_clear_only_when_both_confi
         let unactivated = applied();
         assert_eq!(unactivated.offer(), Some(&offer));
         assert!(unactivated.activation().is_none());
-        assert!(runtime
-            .block_on(store.applied_maintenance_activations())
-            .unwrap()
-            .is_empty());
+        assert!(
+            runtime
+                .block_on(store.applied_maintenance_activations())
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             PlannedShutdownConfirmations::new(authority, &unactivated).err(),
             Some(Block::NoActivation)

@@ -16,34 +16,34 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
-        Kind::Service,
-        Kind::Database,
-        Kind::Volume,
-        Kind::Vm,
-        Kind::Address,
-        Kind::Secret,
+    pub const ALL: [Self; 6] = [
+        Self::Service,
+        Self::Database,
+        Self::Volume,
+        Self::Vm,
+        Self::Address,
+        Self::Secret,
     ];
 
     pub fn word(self) -> &'static str {
         match self {
-            Kind::Service => "Service",
-            Kind::Database => "Database",
-            Kind::Volume => "Volume",
-            Kind::Vm => "Virtual machine",
-            Kind::Address => "Address",
-            Kind::Secret => super::text::appearance::SECRET,
+            Self::Service => "Service",
+            Self::Database => "Database",
+            Self::Volume => "Volume",
+            Self::Vm => "Virtual machine",
+            Self::Address => "Address",
+            Self::Secret => super::text::appearance::SECRET,
         }
     }
 
     pub fn color(self, palette: &Palette) -> Rgb {
         match self {
-            Kind::Service => palette.service,
-            Kind::Database => palette.database,
-            Kind::Volume => palette.volume,
-            Kind::Vm => palette.vm,
-            Kind::Address => palette.address,
-            Kind::Secret => palette.secret,
+            Self::Service => palette.service,
+            Self::Database => palette.database,
+            Self::Volume => palette.volume,
+            Self::Vm => palette.vm,
+            Self::Address => palette.address,
+            Self::Secret => palette.secret,
         }
     }
 }
@@ -62,30 +62,30 @@ pub enum Tone {
 }
 
 impl Tone {
-    pub const ALL: [Tone; 5] = [
-        Tone::Active,
-        Tone::Idle,
-        Tone::Busy,
-        Tone::Warning,
-        Tone::Danger,
+    pub const ALL: [Self; 5] = [
+        Self::Active,
+        Self::Idle,
+        Self::Busy,
+        Self::Warning,
+        Self::Danger,
     ];
 
     /// The colour of its dot.
     pub fn mark(self, palette: &Palette) -> Rgb {
         match self {
-            Tone::Idle | Tone::Busy => palette.quiet,
-            Tone::Active => palette.good,
-            Tone::Warning => palette.warning,
-            Tone::Danger => palette.danger,
+            Self::Idle | Self::Busy => palette.quiet,
+            Self::Active => palette.good,
+            Self::Warning => palette.warning,
+            Self::Danger => palette.danger,
         }
     }
 
     /// The colour of its word, which stands out only when someone has to look.
     pub fn text(self, palette: &Palette) -> Rgb {
         match self {
-            Tone::Idle | Tone::Busy | Tone::Active => palette.quiet,
-            Tone::Warning => palette.warning,
-            Tone::Danger => palette.danger,
+            Self::Idle | Self::Busy | Self::Active => palette.quiet,
+            Self::Warning => palette.warning,
+            Self::Danger => palette.danger,
         }
     }
 }

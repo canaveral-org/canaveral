@@ -7,9 +7,9 @@
 //! host.
 
 use super::*;
-use canaverald::client_stream::{Answer, Duplex, Offer, Tunnel, DIAL_WAIT};
+use canaverald::client_stream::{Answer, DIAL_WAIT, Duplex, Offer, Tunnel};
 use futures_util::StreamExt;
-use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
+use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 use std::{
     net::{SocketAddr, TcpStream as StdStream},
     os::fd::AsFd,
@@ -61,7 +61,7 @@ impl Entrance {
                 (Some(namespace), ports)
             }
             PermanentConfig::Vm(_) => (bridges, vec![network::SSH_PORT]),
-            _ => (Some(namespace), Vec::new()),
+            PermanentConfig::Route(_) => (Some(namespace), Vec::new()),
         };
         Self {
             namespace,

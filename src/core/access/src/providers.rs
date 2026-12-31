@@ -116,12 +116,11 @@ impl ProviderBindings {
                     let index = host_ads
                         .iter()
                         .position(|(existing, _)| Arc::ptr_eq(existing, provider));
-                    match index {
-                        Some(index) => &host_ads[index].1,
-                        None => {
-                            host_ads.push((provider.clone(), provider.advertisement(target)));
-                            &host_ads.last().expect("inserted host advertisement").1
-                        }
+                    if let Some(index) = index {
+                        &host_ads[index].1
+                    } else {
+                        host_ads.push((provider.clone(), provider.advertisement(target)));
+                        &host_ads.last().expect("inserted host advertisement").1
                     }
                 }
             };

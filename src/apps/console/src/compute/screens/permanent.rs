@@ -9,11 +9,11 @@ use canaveral_sdk::types::Id;
 use gpui_kit::App;
 
 use super::{
-    change_dialog::{Change, ChoiceSpec, Done, FieldSpec, Form},
     Navigate,
+    change_dialog::{Change, ChoiceSpec, Done, FieldSpec, Form},
 };
 use crate::{
-    api::{self, live, Kind, Place, Revision},
+    api::{self, Kind, Place, Revision, live},
     model::{errors::Wording, route::Route, specs, text::permanent as words},
 };
 

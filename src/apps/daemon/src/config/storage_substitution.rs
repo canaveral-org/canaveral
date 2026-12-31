@@ -4,13 +4,13 @@
 
 use super::{local_storage_host, storage_host};
 use crate::storage_host::{
-    fake::FakeVolumes, local::LocalVolumeDriver, StorageHost, StorageHostError, StorageScan,
-    StorageStep, VolumeCall, VolumeDriver, VolumeEffect, VolumeFault, VolumeHold,
+    StorageHost, StorageHostError, StorageScan, StorageStep, VolumeCall, VolumeDriver,
+    VolumeEffect, VolumeFault, VolumeHold, fake::FakeVolumes, local::LocalVolumeDriver,
 };
 use canaveral_domain::*;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 use uuid::Uuid;
 
@@ -1527,7 +1527,7 @@ async fn a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room(root
 }
 
 async fn a_volume_that_never_fitted_can_be_deleted(root: impl Root) {
-    use crate::storage_host::{fake::DISK_BYTES, VolumeEffect};
+    use crate::storage_host::{VolumeEffect, fake::DISK_BYTES};
 
     /// The disk has room for less than any volume asks for.
     struct Small<D>(D);
@@ -1619,10 +1619,10 @@ both!(
 /// Cases that need the real root's directory, where the fake has no
 /// counterpart.
 mod local_root {
-    use super::{Calls, Fixture, Local, Root, BLOCK};
+    use super::{BLOCK, Calls, Fixture, Local, Root};
     use crate::storage_host::{StorageStep, VolumeEffect};
     use canaveral_domain::{
-        volume_engine_id, VolumeEngineState, VolumeEvent, VolumeOperation, VolumeRefusal,
+        VolumeEngineState, VolumeEvent, VolumeOperation, VolumeRefusal, volume_engine_id,
     };
 
     fn refused_as_unowned() -> StorageStep {

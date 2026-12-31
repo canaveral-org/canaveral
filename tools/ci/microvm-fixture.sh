@@ -2,11 +2,17 @@
 # Runs the microVM tests of the daemon on real KVM. Use a disposable Linux
 # machine with /dev/kvm and sudo. It removes what it installs.
 set -euo pipefail
-case "${1:-}" in ""|--priority-only) ;; *) exit 2 ;; esac
+case "${1:-}" in "" | --priority-only) ;; *) exit 2 ;; esac
 
-[[ $(uname -s) == Linux ]] || { echo 'Requires Linux' >&2; exit 1; }
-sudo -n test -c /dev/kvm || { echo 'Required /dev/kvm is absent' >&2; exit 1; }
-[[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]] || { echo 'Requires cgroup v2' >&2; exit 1; }
+[[ $(uname -s) == Linux ]] || {
+  echo 'Requires Linux' >&2; exit 1
+}
+sudo -n test -c /dev/kvm || {
+  echo 'Required /dev/kvm is absent' >&2; exit 1
+}
+[[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]] || {
+  echo 'Requires cgroup v2' >&2; exit 1
+}
 arch=$(uname -m)
 work=$(mktemp -d)
 fixture=$(sudo -n mktemp -d /var/lib/canaveral-microvm-fixture.XXXXXXXX)
@@ -35,7 +41,7 @@ sudo -n bash tools/build/microvm-image/build.sh "$fixture/image" \
 cargo build -p canaveral-cli --locked
 test_binary() {
   # Through a file: Node can crash while it reads a pipe that Cargo still writes to.
-  cargo test -p canaverald --test "$1" --locked --no-run --message-format=json 2>/dev/null > "$work/messages.json"
+  cargo test -p canaverald --test "$1" --locked --no-run --message-format=json 2>/dev/null >"$work/messages.json"
   node -e '
     const lines = require("node:fs").readFileSync(process.argv[2], "utf8").trim().split("\n").map(line => JSON.parse(line));
     const target = lines.find(line => line.reason === "compiler-artifact" &&

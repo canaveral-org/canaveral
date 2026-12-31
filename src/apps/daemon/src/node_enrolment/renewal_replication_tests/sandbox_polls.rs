@@ -511,7 +511,7 @@ async fn a_sandbox_worker_with_a_follower_first_offers_to_every_control() {
     successor_offers.withdraw(subject.node_id);
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            let (answer, _) = poller
+            let (answer, ()) = poller
                 .exchange(
                     member.clone(),
                     subject,

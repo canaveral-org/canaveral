@@ -11,3 +11,6 @@ description = "Generates the Canaveral SDK's route table, error codes and wire t
 [dependencies]
 serde_json.workspace = true
 serde_yaml_ng = "0.10"
+
+[lints]
+workspace = true

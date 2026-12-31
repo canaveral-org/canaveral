@@ -12,11 +12,17 @@ sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
 
 # The pinned PostgreSQL image, by the digests in the recipe. The fixture's own
 # registry serves it, because the cases run without a way out.
-recipe=src/core/compute/backends/container/domain/src/postgresql.rs
+recipe=src/plugins/postgresql/src/lib.rs
 pin() {
-  sed -n "s/^const $1: &str = \"sha256:\([0-9a-f]\{64\}\)\";\$/\1/p" "$recipe"
+  local digest
+  digest=$(sed -n "/^ *$1: Blob {\$/,/}/s/^ *digest: \"sha256:\([0-9a-f]\{64\}\)\",\$/\1/p" "$recipe")
+  [[ $digest =~ ^[0-9a-f]{64}$ ]] || {
+    echo "No single $1 digest in $recipe" >&2; return 1
+  }
+  printf "%s\n" "$digest"
 }
-case $(uname -m) in aarch64) image=$(pin ARM64) ;; x86_64) image=$(pin AMD64) ;; esac
+index=$(pin index)
+case $(uname -m) in aarch64) image=$(pin arm64) ;; x86_64) image=$(pin amd64) ;; esac
 # A mirror, because Docker Hub counts what one address downloads.
 mirror=https://mirror.gcr.io/v2/library/postgres
 mkdir -- "$downloads/postgresql"
@@ -26,7 +32,7 @@ fetch_image() {
     --output "$downloads/postgresql/$1-$3" "$mirror/$2/sha256:$3"
   printf '%s  %s\n' "$3" "$downloads/postgresql/$1-$3" | sha256sum --check --quiet
 }
-fetch_image index manifests "$(pin INDEX)"
+fetch_image index manifests "$index"
 fetch_image manifest manifests "$image"
 for blob in $(jq -er '.config.digest, .layers[].digest' "$downloads/postgresql/manifest-$image"); do
   fetch_image blob blobs "${blob#sha256:}"
@@ -34,7 +40,7 @@ done
 sudo cp -r -- "$downloads/postgresql" "$fixture/postgresql"
 
 # Through a file: Node can crash while it reads a pipe that Cargo still writes to.
-cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json-render-diagnostics > "$downloads/messages.json"
+cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json-render-diagnostics >"$downloads/messages.json"
 test_bins=$(
   node -e '
     const messages = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => JSON.parse(line));
@@ -47,7 +53,10 @@ test_bins=$(
     }
   ' "$downloads/messages.json"
 )
-{ read -r test_bin; read -r lib_test_bin; } <<<"$test_bins"
+{
+  read -r test_bin
+  read -r lib_test_bin
+} <<<"$test_bins"
 # The private bind mount must also be visible to this fixture's containerd.
 # Neither the controller nor another service can choose the source path.
 sudo install -d -m 0700 -- "$fixture/service-mounts"
@@ -82,23 +91,32 @@ do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
     *::enrolled_container_reopens_its_managed_volume_after_exit)
-      namespace=org-00000000000000000000000000000002 ;;
+      namespace=org-00000000000000000000000000000002
+      ;;
     *::enrolled_container_reopens_its_managed_volume_after_an_executor_restart)
-      namespace=org-00000000000000000000000000000003 ;;
+      namespace=org-00000000000000000000000000000003
+      ;;
     *::enrolled_container_ends_by_itself_when_its_service_is_stopped)
-      namespace=org-00000000000000000000000000000004 ;;
+      namespace=org-00000000000000000000000000000004
+      ;;
     *::enrolled_container_ends_at_its_deadline_without_an_executor)
-      namespace=org-00000000000000000000000000000005 ;;
+      namespace=org-00000000000000000000000000000005
+      ;;
     *::enrolled_container_that_its_keeper_ended_reports_no_exit)
-      namespace=org-00000000000000000000000000000006 ;;
+      namespace=org-00000000000000000000000000000006
+      ;;
     *::enrolled_container_goes_on_when_its_executor_restarts)
-      namespace=org-00000000000000000000000000000007 ;;
+      namespace=org-00000000000000000000000000000007
+      ;;
     *::enrolled_container_sees_its_managed_volume_grow)
-      namespace=org-00000000000000000000000000000008 ;;
+      namespace=org-00000000000000000000000000000008
+      ;;
     *::enrolled_container_fills_its_managed_volume_and_goes_on)
-      namespace=org-00000000000000000000000000000009 ;;
+      namespace=org-00000000000000000000000000000009
+      ;;
     *::enrolled_host_runs_a_postgresql_database_and_keeps_its_data)
-      namespace=org-0000000000000000000000000000000a ;;
+      namespace=org-0000000000000000000000000000000a
+      ;;
   esac
   # The calls of these cases nest deeper than the 2 MiB of a test thread.
   sudo -n env RUST_MIN_STACK=4194304 "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '

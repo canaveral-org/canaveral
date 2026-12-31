@@ -7,7 +7,7 @@ use super::*;
 use canaveral_image_cache::models::shelf::Shelf;
 use rustix::{
     fs::Mode,
-    mount::{mount_bind, mount_remount, unmount, MountFlags, UnmountFlags},
+    mount::{MountFlags, UnmountFlags, mount_bind, mount_remount, unmount},
 };
 use std::os::fd::AsRawFd;
 

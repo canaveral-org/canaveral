@@ -48,7 +48,7 @@ assert_capture() {
   if [[ $expected == 0 ]]; then
     # Keep observing after the probe (and any queued release). A matching
     # packet ends tcpdump immediately. Otherwise ask it to print its totals.
-    for ((attempt=0; attempt<60; attempt++)); do
+    for ((attempt = 0; attempt < 60; attempt++)); do
       kill -0 "$pid" 2>/dev/null || break
       sleep .05
     done
@@ -101,7 +101,7 @@ prepare_fixture_io() {
 
 poll_log() {
   local file=$1 after=$2 pattern=$3
-  for ((attempt=0; attempt<200; attempt++)); do
+  for ((attempt = 0; attempt < 200; attempt++)); do
     if [[ -f $file ]] && tail -n "+$((after + 1))" "$file" | grep -E "$pattern" >/dev/null; then return 0; fi
     if grep -q 'panicked at' "$file"; then break; fi
     sleep .05
@@ -162,7 +162,9 @@ if [[ ${MESH_FIXTURE_SUITE_CHILD:-0} == 0 ]]; then
   exit
 fi
 for tool in ip wg tc tcpdump ping mount umount stat modprobe timeout awk xxd; do
-  command -v "$tool" >/dev/null || { echo "mesh wire test requires $tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null || {
+    echo "mesh wire test requires $tool" >&2; exit 1
+  }
 done
 echo "PREFLIGHT kernel $(uname -srvm)"
 echo "PREFLIGHT host capabilities (effective mask; BPF=39, NET_ADMIN=12, SYS_ADMIN=21)"
@@ -212,10 +214,16 @@ cleanup() {
     done
   fi
   for pid in "$capture" "$far_capture"; do
-    if [[ -n $pid ]]; then kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+    if [[ -n $pid ]]; then
+      kill -TERM "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
   done
   for pid in "$pida" "$pidb" "$flow_a" "$flow_b"; do
-    if [[ -n $pid ]]; then kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+    if [[ -n $pid ]]; then
+      kill -KILL "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
   done
   ip netns del "$a" 2>/dev/null || true
   ip netns del "$b" 2>/dev/null || true
@@ -247,11 +255,15 @@ trap cleanup EXIT
 # ip netns exec remounts /sys in the child mount namespace. A mount under
 # this scratch directory remains visible there and is shared across restarts.
 mkdir -m 700 "$pins"
-mount -t bpf -o mode=0700 bpf "$pins" || { echo "PREFLIGHT missing writable bpffs or CAP_SYS_ADMIN at $pins" >&2; exit 1; }
+mount -t bpf -o mode=0700 bpf "$pins" || {
+  echo "PREFLIGHT missing writable bpffs or CAP_SYS_ADMIN at $pins" >&2; exit 1
+}
 mounted=1
 preflight_failed=0
 for ns in "$a" "$b"; do
-  ip netns add "$ns" || { echo "PREFLIGHT cannot create network namespace $ns" >&2; exit 1; }
+  ip netns add "$ns" || {
+    echo "PREFLIGHT cannot create network namespace $ns" >&2; exit 1
+  }
   echo "PREFLIGHT $ns capabilities (effective mask; BPF=39, NET_ADMIN=12, SYS_ADMIN=21)"
   ip netns exec "$ns" awk '/^(Uid|CapEff|CapBnd|Seccomp):/' /proc/self/status
   # 0xcafe4a11 is BPF_FS_MAGIC; %T's spelling depends on coreutils.
@@ -397,7 +409,7 @@ delivery_state() {
 expect_ping() {
   local ns=$1 address=$2 attempt status=0
   local -a probe=(ip netns exec "$ns" ping -n -c1 -W1 -w1 "$address")
-  for ((attempt=0; attempt<15; attempt++)); do
+  for ((attempt = 0; attempt < 15; attempt++)); do
     "${probe[@]}" >/dev/null && return 0
     status=$?
     [[ $status == 1 ]] || break
@@ -438,7 +450,7 @@ assert_flow_loss() {
 wait_deadline() {
   local deadline=$1
   [[ $deadline =~ ^[0-9]+$ ]]
-  for ((attempt=0; attempt<200; attempt++)); do
+  for ((attempt = 0; attempt < 200; attempt++)); do
     if awk -v deadline="$deadline" 'NR == 1 { exit !(1000*$1 >= deadline+30) }' /proc/uptime; then
       return 0
     fi
@@ -450,7 +462,7 @@ wait_deadline() {
 
 wait_stopped() {
   local pid=$1 attempt
-  for ((attempt=0; attempt<200; attempt++)); do
+  for ((attempt = 0; attempt < 200; attempt++)); do
     if awk '$1 == "State:" { stopped=($2 == "T") } END { exit !stopped }' "/proc/$pid/status"; then return 0; fi
     sleep .05
   done
@@ -465,7 +477,7 @@ assert_netem_backlog() {
 
 wait_netem_release() {
   local attempt
-  for ((attempt=0; attempt<200; attempt++)); do
+  for ((attempt = 0; attempt < 200; attempt++)); do
     if ip netns exec "$a" tc -s qdisc show dev g-in | grep -E 'Sent [1-9][0-9]* bytes [1-9][0-9]* pkt' >/dev/null; then
       return 0
     fi
@@ -478,7 +490,7 @@ wait_netem_release() {
 key_fixture() {
   local byte
   printf -v byte '%03o' "$1"
-  for ((i=0; i<32; i++)); do printf '%b' "\\$byte"; done |
+  for ((i = 0; i < 32; i++)); do printf '%b' "\\$byte"; done |
     base64 -w0 | wg pubkey | base64 -d | od -An -v -tx1 | tr -d ' \n'
 }
 key_a=$(key_fixture 11)

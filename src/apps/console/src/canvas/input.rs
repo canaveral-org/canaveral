@@ -31,15 +31,15 @@
 //! | Command or Control with A and Z | Select all, undo |
 
 use gpui_kit::{
-    point, Context, KeyDownEvent, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PinchEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window,
+    Context, KeyDownEvent, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, Window, point,
 };
 
 use super::{
-    geometry::{Place, Rect, GRID},
-    scene::{count, Dot, Item, Tip},
-    view::{CanvasEvent, CanvasView, Drag, Gesture},
     BlockView, Refusal, Zoom,
+    geometry::{GRID, Place, Rect},
+    scene::{Dot, Item, Tip, count},
+    view::{CanvasEvent, CanvasView, Drag, Gesture},
 };
 
 /// How far a pressed pointer moves before it is a drag.
@@ -519,14 +519,13 @@ impl CanvasView {
             .or_else(|| self.selection.last().copied())
             .and_then(|id| self.scene.node(id))
             .map(|node| (node.id, node.area.center()));
-        let away = |center: Place| match from {
-            Some((_, from)) => {
+        let away = |center: Place| {
+            if let Some((_, from)) = from {
                 let (x, y) = (center.x - from.x, center.y - from.y);
                 let ahead = x * way.x + y * way.y;
                 let beside = (x * way.y).abs() + (y * way.x).abs();
                 (ahead > 1. && beside <= ahead * 3.).then_some(ahead + beside * 2.)
-            }
-            None => {
+            } else {
                 let middle = self.camera.shown(self.viewport()).center();
                 Some(apart(center, middle))
             }
@@ -582,39 +581,36 @@ impl CanvasView {
         // A port may be full, and one block of a collapsed group may refuse
         // for now, while another is free.
         let ready = |dot: &Dot| dot.starts && self.canvas.may_start(dot.block, &dot.port).is_ok();
-        let from = match &self.gesture {
-            Gesture::Connect(connect) => {
-                let from = connect.from;
-                let count = self.scene.nodes[from.node].dots.len();
-                let others = (1..=count).map(|step| Tip {
-                    dot: (from.dot + step) % count,
-                    ..from
-                });
-                let mut others = others.filter(|&tip| ready(self.scene.dot(tip)));
-                others.next().unwrap_or(from)
+        let from = if let Gesture::Connect(connect) = &self.gesture {
+            let from = connect.from;
+            let count = self.scene.nodes[from.node].dots.len();
+            let others = (1..=count).map(|step| Tip {
+                dot: (from.dot + step) % count,
+                ..from
+            });
+            let mut others = others.filter(|&tip| ready(self.scene.dot(tip)));
+            others.next().unwrap_or(from)
+        } else {
+            let Some(id) = self.only_selected() else {
+                self.refuse(Refusal::new("Select one block to draw a line from."));
+                return;
+            };
+            let Some(node) = self.scene.nodes.iter().position(|node| node.id == id) else {
+                return;
+            };
+            if self.scene.nodes[node].dots.is_empty() {
+                self.refuse(Refusal::new("This block has no connection points."));
+                return;
             }
-            _ => {
-                let Some(id) = self.only_selected() else {
-                    self.refuse(Refusal::new("Select one block to draw a line from."));
-                    return;
-                };
-                let Some(node) = self.scene.nodes.iter().position(|node| node.id == id) else {
-                    return;
-                };
-                if self.scene.nodes[node].dots.is_empty() {
-                    self.refuse(Refusal::new("This block has no connection points."));
-                    return;
-                }
-                let dots = &self.scene.nodes[node].dots;
-                let first = dots.iter().position(ready);
-                let Some(dot) = first.or_else(|| dots.iter().position(|dot| dot.starts)) else {
-                    let refusal = self.refusal_to_start(&self.scene.nodes[node]);
-                    let unknown = || Refusal::new("No line can start at this block.");
-                    self.refuse(refusal.unwrap_or_else(unknown));
-                    return;
-                };
-                Tip { node, dot }
-            }
+            let dots = &self.scene.nodes[node].dots;
+            let first = dots.iter().position(ready);
+            let Some(dot) = first.or_else(|| dots.iter().position(|dot| dot.starts)) else {
+                let refusal = self.refusal_to_start(&self.scene.nodes[node]);
+                let unknown = || Refusal::new("No line can start at this block.");
+                self.refuse(refusal.unwrap_or_else(unknown));
+                return;
+            };
+            Tip { node, dot }
         };
         self.gesture = Gesture::Idle;
         self.connect(from, None, cx);

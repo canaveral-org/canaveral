@@ -5,16 +5,16 @@
 use super::{
     member::MemberState,
     microvm::{
-        poll_with_startup, Capacity, LeaseOutcome, Leases, Poll, Polls, Report, StartupRetry,
-        MAX_IMAGES, MAX_IMAGE_NAME, MAX_REPORTS,
+        Capacity, LeaseOutcome, Leases, MAX_IMAGE_NAME, MAX_IMAGES, MAX_REPORTS, Poll, Polls,
+        Report, StartupRetry, poll_with_startup,
     },
     microvm_agents::AgentRequest,
     *,
 };
 use canaveral_domain::{EphemeralImage, EphemeralRequest, EphemeralState};
 use canaverald::compute::microvm::{
-    host::{self, HostError},
     ContinuousInstant, InstallationImage, LeaseError, LeaseProgress, LinuxMicroVm,
+    host::{self, HostError},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -87,7 +87,7 @@ impl Settings {
         let file = match File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default())
+                return Ok(Self::default());
             }
             Err(error) => return Err(unreadable(error)),
         };

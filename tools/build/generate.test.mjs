@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+
 import { checkMarkers, guard, main, steps } from './generate.mjs';
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'generate');
@@ -50,20 +51,26 @@ function recorder(failing = new Set()) {
 }
 
 const quiet = { log() {}, error() {} };
-const modes = calls => calls.map(({ args }) => (args.includes('--') ? args.slice(args.indexOf('--') + 1) : []).join(' '));
+const modes = (calls) =>
+  calls.map(({ args }) =>
+    (args.includes('--') ? args.slice(args.indexOf('--') + 1) : []).join(' '),
+  );
 
-test('generate runs every step in order', t => {
+test('generate runs every step in order', (t) => {
   const root = currentTree(t);
   const { calls, run } = recorder();
   assert.equal(main([], { root, run, ...quiet }), 0);
-  assert.deepEqual(calls.map(call => call.args), steps.map(step => step.write.args));
-  assert.ok(calls.every(call => call.command === 'cargo' && call.cwd === root));
+  assert.deepEqual(
+    calls.map((call) => call.args),
+    steps.map((step) => step.write.args),
+  );
+  assert.ok(calls.every((call) => call.command === 'cargo' && call.cwd === root));
   assert.deepEqual(modes(calls), ['write', '']);
   assert.ok(steps[0].write.args.includes('canaveral-api-gen'));
   assert.ok(steps[1].write.args.includes('canaveral-sdk-codegen'));
 });
 
-test('a failing step stops the run with a non-zero exit code', t => {
+test('a failing step stops the run with a non-zero exit code', (t) => {
   const root = currentTree(t);
   const { calls, run } = recorder(new Set([0]));
   const status = main([], { root, run, ...quiet });
@@ -71,25 +78,30 @@ test('a failing step stops the run with a non-zero exit code', t => {
   assert.equal(calls.length, 1);
 });
 
-test('--check calls only the read-only modes and writes nothing', t => {
+test('--check calls only the read-only modes and writes nothing', (t) => {
   const root = currentTree(t);
   const { calls, run } = recorder();
   assert.equal(main(['--check'], { root, run, ...quiet }), 0);
-  assert.deepEqual(calls.map(call => call.args), steps.map(step => step.check.args));
+  assert.deepEqual(
+    calls.map((call) => call.args),
+    steps.map((step) => step.check.args),
+  );
   assert.deepEqual(modes(calls), ['check', '--check']);
-  for (const call of calls) assert.ok(!call.args.includes('write'), call.args.join(' '));
+  for (const call of calls) {
+    assert.ok(!call.args.includes('write'), call.args.join(' '));
+  }
 });
 
-test('--check reports every stale step, not only the first', t => {
+test('--check reports every stale step, not only the first', (t) => {
   const root = currentTree(t);
   const errors = [];
   const { calls, run } = recorder(new Set([0, 1]));
-  assert.equal(main(['--check'], { root, run, log() {}, error: line => errors.push(line) }), 1);
+  assert.equal(main(['--check'], { root, run, log() {}, error: (line) => errors.push(line) }), 1);
   assert.equal(calls.length, steps.length);
-  assert.equal(errors.filter(line => line.includes('stale or hand-edited')).length, steps.length);
+  assert.equal(errors.filter((line) => line.includes('stale or hand-edited')).length, steps.length);
 });
 
-test('a hand edit to a generated file fails --check', t => {
+test('a hand edit to a generated file fails --check', (t) => {
   const root = currentTree(t);
   const generated = 'src/core/api/src/generated/one.rs';
   const expected = readFileSync(join(root, generated), 'utf8');
@@ -97,34 +109,44 @@ test('a hand edit to a generated file fails --check', t => {
   // and, like the real one, names the file that differs.
   const errors = [];
   const run = ({ args }) => {
-    if (!args.includes('canaveral-api-gen')) return 0;
-    if (readFileSync(join(root, generated), 'utf8') === expected) return 0;
+    if (!args.includes('canaveral-api-gen')) {
+      return 0;
+    }
+    if (readFileSync(join(root, generated), 'utf8') === expected) {
+      return 0;
+    }
     errors.push(`${generated} is not the generated contract.`);
     return 1;
   };
   assert.equal(main(['--check'], { root, run, ...quiet }), 0);
-  writeFileSync(join(root, generated), expected + 'pub fn hand_written() {}\n');
+  writeFileSync(join(root, generated), `${expected}pub fn hand_written() {}\n`);
   assert.equal(main(['--check'], { root, run, ...quiet }), 1);
   assert.deepEqual(errors, [`${generated} is not the generated contract.`]);
 });
 
-test('an output without its generator marker fails', t => {
+test('an output without its generator marker fails', (t) => {
   const root = currentTree(t);
   assert.deepEqual(checkMarkers(root), []);
   put(root, 'src/sdk/rust/src/generated/edited.rs', '// Written by hand.\npub fn edited() {}\n');
   const problems = checkMarkers(root);
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /^src\/sdk\/rust\/src\/generated\/edited\.rs: has no "generated by tools\/build\/sdk-codegen" marker/);
+  assert.match(
+    problems[0],
+    /^src\/sdk\/rust\/src\/generated\/edited\.rs: has no "generated by tools\/build\/sdk-codegen" marker/,
+  );
   const { run } = recorder();
   assert.equal(main(['--check'], { root, run, ...quiet }), 1);
 });
 
-test('a JSON output missing from generatedOutputs fails', t => {
+test('a JSON output missing from generatedOutputs fails', (t) => {
   const root = currentTree(t);
   put(root, 'tools/ci/ci-areas.json', JSON.stringify({ generatedOutputs: {} }));
   const problems = checkMarkers(root);
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /^src\/core\/api\/openapi\.json: a JSON output of tools\/build\/api-gen that generatedOutputs/);
+  assert.match(
+    problems[0],
+    /^src\/core\/api\/openapi\.json: a JSON output of tools\/build\/api-gen that generatedOutputs/,
+  );
 });
 
 function guarded(t, fixture) {
@@ -134,32 +156,38 @@ function guarded(t, fixture) {
   return guard(root);
 }
 
-test('the guard rejects a handwritten path template and names the file and line', t => {
+test('the guard rejects a handwritten path template and names the file and line', (t) => {
   const problems = guarded(t, 'route-literal');
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /^src\/core\/demo\/src\/lib\.rs:4: the path template "\/api\/v1\/widgets\/\{widgetId\}"/);
+  assert.match(
+    problems[0],
+    /^src\/core\/demo\/src\/lib\.rs:4: the path template "\/api\/v1\/widgets\/\{widgetId\}"/,
+  );
 });
 
-test('the guard rejects a handwritten operation table and names the file and line', t => {
+test('the guard rejects a handwritten operation table and names the file and line', (t) => {
   const problems = guarded(t, 'operation-table');
   assert.equal(problems.length, 1);
   assert.match(problems[0], /^src\/core\/demo\/src\/lib\.rs:3: the operationId "getWidget"/);
 });
 
-test('the guard passes comments, test modules and request tests', t => {
+test('the guard passes comments, test modules and request tests', (t) => {
   assert.deepEqual(guarded(t, 'clean'), []);
 });
 
-test('the guard skips generated files and runs alone with --guard', t => {
+test('the guard skips generated files and runs alone with --guard', (t) => {
   const root = scratch(t);
   cpSync(join(fixtures, 'operation-table'), root, { recursive: true });
   cpSync(join(fixtures, 'openapi.json'), join(root, 'src/core/api/openapi.json'));
   const errors = [];
   const { calls, run } = recorder();
-  assert.equal(main(['--guard'], { root, run, log() {}, error: line => errors.push(line) }), 1);
+  assert.equal(main(['--guard'], { root, run, log() {}, error: (line) => errors.push(line) }), 1);
   assert.equal(calls.length, 0);
   assert.match(errors[0], /src\/core\/demo\/src\/lib\.rs:3/);
   const source = join(root, 'src/core/demo/src/lib.rs');
-  writeFileSync(source, '// Generated by tools/build/api-gen. Do not edit.\n' + readFileSync(source, 'utf8'));
+  writeFileSync(
+    source,
+    `// Generated by tools/build/api-gen. Do not edit.\n${readFileSync(source, 'utf8')}`,
+  );
   assert.deepEqual(guard(root), []);
 });

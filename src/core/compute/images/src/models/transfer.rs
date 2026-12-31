@@ -1,4 +1,4 @@
-use super::{ModelRevision, GGUF_V3};
+use super::{GGUF_V3, ModelRevision};
 use crate::{Error, ImageId, Origin, OriginStream, Revision};
 use futures_util::stream;
 use std::future::Future;

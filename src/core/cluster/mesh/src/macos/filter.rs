@@ -20,8 +20,8 @@
 //! pfctl's output is parsed strictly: anything unrecognised refuses, and a
 //! refusal closes the gate.
 
-use super::system;
 use super::OverlayPrefix;
+use super::system;
 use crate::NodeId;
 use std::collections::BTreeSet;
 use std::ffi::CString;
@@ -130,7 +130,10 @@ impl fmt::Display for FilterRefusal {
                 "the provisioned block anchor {BLOCK_ANCHOR} is missing"
             ),
             Self::BlockDrift(rules) => {
-                write!(formatter, "{BLOCK_ANCHOR} differs from provisioning: {rules:?}")
+                write!(
+                    formatter,
+                    "{BLOCK_ANCHOR} differs from provisioning: {rules:?}"
+                )
             }
             Self::PassDrift(rules) => write!(formatter, "the pass anchor drifted: {rules:?}"),
             Self::Unowned(rules) => write!(
@@ -149,7 +152,7 @@ impl std::error::Error for FilterRefusal {}
 
 impl From<FilterRefusal> for io::Error {
     fn from(refusal: FilterRefusal) -> Self {
-        io::Error::other(refusal)
+        Self::other(refusal)
     }
 }
 
@@ -545,7 +548,7 @@ fn bounded_holding(
         _ => {
             return Err(io::Error::other(format!(
                 "{program} output reader panicked"
-            )))
+            )));
         }
     };
     Ok(Run {
@@ -1420,7 +1423,8 @@ pub(super) mod tests {
     /// runs. Every constant here is a capture; the fixtures' survey prints
     /// and parses each shape again on every hosted run.
     pub(in crate::macos) mod recorded {
-        pub const ALTQ: &str = "No ALTQ support in kernel\nALTQ related functions disabled\n";
+        pub(crate) const ALTQ: &str =
+            "No ALTQ support in kernel\nALTQ related functions disabled\n";
         pub const ENABLE: &str = "No ALTQ support in kernel\nALTQ related functions disabled\npf enabled\nToken : 17095634679207649166\n";
         /// `pfctl -X <token>` releasing the last reference.
         pub const RELEASE: &str =
@@ -1446,7 +1450,8 @@ pub(super) mod tests {
         pub const ANCHOR_ABSENT: &str = "No ALTQ support in kernel\nALTQ related functions disabled\npfctl: DIOCGETRULES: Invalid argument\n";
         pub const MAIN: &str =
             "scrub-anchor \"com.apple/*\" all fragment reassemble\nanchor \"com.apple/*\" all\n";
-        pub const SIBLINGS: &str = "  com.apple/200.AirDrop\n  com.apple/250.ApplicationFirewall\n";
+        pub(crate) const SIBLINGS: &str =
+            "  com.apple/200.AirDrop\n  com.apple/250.ApplicationFirewall\n";
     }
 
     /// A model of pf behind pfctl: the main ruleset, anchors, references.
@@ -1791,19 +1796,21 @@ pub(super) mod tests {
             ]
         );
         // A family without a local address has no pass at all.
-        assert!(pass_rules(
-            &[prefix6()],
-            &[IpAddr::from([198, 18, 221, 1])].into(),
-            Some("utun7")
-        )
-        .is_empty());
+        assert!(
+            pass_rules(
+                &[prefix6()],
+                &[IpAddr::from([198, 18, 221, 1])].into(),
+                Some("utun7")
+            )
+            .is_empty()
+        );
     }
 
     #[test]
     fn pfctl_output_is_parsed_strictly() {
         assert_eq!(
             parse_token(&run("", recorded::ENABLE)),
-            Ok(17095634679207649166)
+            Ok(17_095_634_679_207_649_166)
         );
         // The token on standard output is the same token.
         assert_eq!(parse_token(&run("Token : 5\n", recorded::ALTQ)), Ok(5));
@@ -1947,7 +1954,7 @@ pub(super) mod tests {
             assert!(
                 matches!(parse_load(run), Err(FilterRefusal::Unavailable(_))),
                 "{run:?}"
-            )
+            );
         };
         // The notice only whole, in order, beside a successful load.
         refused(&Run {
@@ -2055,13 +2062,13 @@ pub(super) mod tests {
             assert!(
                 matches!(anchor_rules(run), Err(FilterRefusal::Unavailable(_))),
                 "{run:?}"
-            )
+            );
         };
         // The same diagnostic with a failing exit, beside output, beside
         // another notice or twice is not the shape pfctl prints.
         refused(&Run {
             success: false,
-            ..absent.clone()
+            ..absent
         });
         refused(&run("pass all\n", recorded::ANCHOR_ABSENT));
         refused(&run(
@@ -2397,8 +2404,8 @@ pub(super) mod tests {
             let mut pf = model.pf();
             pf.enabled = false;
             pf.tokens.clear();
-            pf.anchors.remove(BLOCK_ANCHOR);
-        }
+            pf.anchors.remove(BLOCK_ANCHOR)
+        };
         let epoch = filter.epoch();
         assert_eq!(filter.verify(), Err(FilterRefusal::Disabled));
         filter.restore().unwrap();
@@ -2813,7 +2820,7 @@ pub(super) mod tests {
         old.start(true).unwrap();
         {
             let mut pf = model.pf();
-            pf.provisioned = reprovisioned.clone();
+            pf.provisioned = reprovisioned;
             pf.anchors.remove(BLOCK_ANCHOR);
             pf.enabled = false;
             pf.tokens.clear();
@@ -2889,38 +2896,46 @@ pub(super) mod tests {
         assert!(foreign.rules().is_err());
         let link = directory.path().join("link.rules");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(ProvisionedFile {
-            path: link,
-            locks: directory.path().into(),
-            owner
-        }
-        .rules()
-        .is_err());
-        assert!(ProvisionedFile {
-            path: directory.path().into(),
-            locks: directory.path().into(),
-            owner
-        }
-        .rules()
-        .is_err());
-        assert!(ProvisionedFile {
-            path: directory.path().join("missing"),
-            locks: directory.path().into(),
-            owner
-        }
-        .rules()
-        .is_err());
+        assert!(
+            ProvisionedFile {
+                path: link,
+                locks: directory.path().into(),
+                owner
+            }
+            .rules()
+            .is_err()
+        );
+        assert!(
+            ProvisionedFile {
+                path: directory.path().into(),
+                locks: directory.path().into(),
+                owner
+            }
+            .rules()
+            .is_err()
+        );
+        assert!(
+            ProvisionedFile {
+                path: directory.path().join("missing"),
+                locks: directory.path().into(),
+                owner
+            }
+            .rules()
+            .is_err()
+        );
     }
 
     #[test]
     fn provisioning_rejects_a_fifo_without_waiting_for_a_writer() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("block.rules");
-        assert!(std::process::Command::new("/usr/bin/mkfifo")
-            .arg(&path)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("/usr/bin/mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
         let file = ProvisionedFile {
             path,
             locks: directory.path().into(),

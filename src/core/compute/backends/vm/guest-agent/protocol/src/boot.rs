@@ -427,7 +427,7 @@ mod tests {
         let mut manifest = manifest();
         let root = "root=/dev/vda rootfstype=erofs ro";
         for bad in [
-            "".to_owned(),
+            String::new(),
             "ro".to_owned(),
             "root=/dev/vda rootfstype=erofs".to_owned(),
             "root=/dev/vda ro".to_owned(),

@@ -6,17 +6,17 @@
 
 use super::*;
 use crate::replication::{
-    mesh_fencing::MeshFenceCommand,
-    rejoin::{ClosedRevocation, MeshProof, PromoteCommand, RejoinCommand},
     AuthenticatedRejoin, AuthenticatedRejoinCleanup, ConsensusGate, IssuedRejoinCertificate,
     LeaderCommandAuthority, RejoinPromotionObservation, RejoinPromotionStep, RenewalInstant,
+    mesh_fencing::MeshFenceCommand,
+    rejoin::{ClosedRevocation, MeshProof, PromoteCommand, RejoinCommand},
 };
 use crate::tests::{command, initialise, operator};
 use canaveral_domain::{
-    persistence::{RejoinCertificate, RejoinCleanup, RejoinRequest},
     Actor, Applied, Command, ControlCaIssuer, ErrorCode, ExecutionLossBounds, HostRole,
     LossTimingProfile, LossTimingProvenance, MeshDrainBounds, MeshFences, Mutation, NodeActor,
     NodeRoles, NodeState, Outcome,
+    persistence::{RejoinCertificate, RejoinCleanup, RejoinRequest},
 };
 use std::sync::Mutex;
 

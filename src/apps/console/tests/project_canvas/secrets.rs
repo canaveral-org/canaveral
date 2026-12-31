@@ -102,7 +102,7 @@ async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut Test
         cx,
         window,
         ElementId::named_usize("secret", 0),
-        ("secret-menu", 0usize),
+        ("secret-menu", 0_usize),
     );
     let name = "New value: database-password";
     let mut chosen = false;

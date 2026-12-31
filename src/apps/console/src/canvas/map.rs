@@ -25,7 +25,12 @@ pub(super) struct Map {
 
 impl Map {
     /// None while `all` of the canvas is in the part that is `shown`.
-    pub fn new(all: Rect, shown: Rect, viewport: Place, overview: Option<f32>) -> Option<Self> {
+    pub(super) fn new(
+        all: Rect,
+        shown: Rect,
+        viewport: Place,
+        overview: Option<f32>,
+    ) -> Option<Self> {
         let in_sight = all.x >= shown.x
             && all.y >= shown.y
             && all.right() <= shown.right()
@@ -61,7 +66,7 @@ impl Map {
 
     /// This map where it does not lie over `seen`, an area of the viewport: in
     /// the other corner, or nowhere.
-    pub fn beside(self, seen: Rect) -> Option<Self> {
+    pub(super) fn beside(self, seen: Rect) -> Option<Self> {
         let left = Self {
             place: Rect {
                 x: EDGE,
@@ -74,7 +79,7 @@ impl Map {
     }
 
     /// An area of the canvas, on the map.
-    pub fn project(&self, area: Rect) -> Rect {
+    pub(super) fn project(&self, area: Rect) -> Rect {
         let (middle, center) = (self.place.center(), self.area.center());
         Rect {
             x: middle.x + (area.x - center.x) * self.scale,
@@ -85,7 +90,7 @@ impl Map {
     }
 
     /// The place on the canvas at a place on the map, or at the nearest one.
-    pub fn to_canvas(self, at: Place) -> Place {
+    pub(super) fn to_canvas(self, at: Place) -> Place {
         let within = self.place.grown(-INSET);
         let (middle, center) = (self.place.center(), self.area.center());
         point(
@@ -96,7 +101,7 @@ impl Map {
 
     /// Moves what shows so that the map does not cover this area, if there is
     /// room for that.
-    pub fn uncover(&self, area: Rect, camera: Camera) -> Camera {
+    pub(super) fn uncover(&self, area: Rect, camera: Camera) -> Camera {
         let seen = camera.project(area);
         let kept = self.place.grown(EDGE);
         if !seen.meets(&kept) {

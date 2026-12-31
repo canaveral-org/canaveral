@@ -27,3 +27,6 @@ canaveral-api-gen = { path = "../../../../../tools/build/api-gen" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

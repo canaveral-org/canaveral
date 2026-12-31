@@ -7,18 +7,42 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const compareText = (a, b) => {
+  if (a === b) {
+    return 0;
+  }
+  return a < b ? -1 : 1;
+};
+
+/** The root workspace first, then the others by name. */
+const rootFirst = (a, b) => {
+  if (a === '.') {
+    return -1;
+  }
+  return b === '.' ? 1 : compareText(a, b);
+};
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const graphPath = 'docs/dependency-graph.md';
 // Each Cargo workspace of the repository, by the directory of its manifest.
 export const workspaces = ['.', 'src/apps/console'];
-export const begin = '<!-- BEGIN GENERATED: dependency-graph. Run node tools/ci/dependency-graph.mjs -->';
+export const begin =
+  '<!-- BEGIN GENERATED: dependency-graph. Run node tools/ci/dependency-graph.mjs -->';
 export const end = '<!-- END GENERATED: dependency-graph -->';
 
 export function metadata(workspace, cwd = root) {
-  const manifest = ['--manifest-path', workspace === '.' ? 'Cargo.toml' : `${workspace}/Cargo.toml`];
-  return JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--format-version', '1', ...manifest], {
-    cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'],
-  }));
+  const manifest = [
+    '--manifest-path',
+    workspace === '.' ? 'Cargo.toml' : `${workspace}/Cargo.toml`,
+  ];
+  return JSON.parse(
+    execFileSync('cargo', ['metadata', '--locked', '--format-version', '1', ...manifest], {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    }),
+  );
 }
 
 // The repository's own packages and the edges between them, merged across
@@ -27,76 +51,123 @@ export function metadata(workspace, cwd = root) {
 export function crateGraph(graphs, repositoryRoot = root) {
   const crates = new Map();
   const edges = new Map();
-  const path = pkg => relative(repositoryRoot, dirname(pkg.manifest_path)).replaceAll('\\', '/') || '.';
-  const ordered = [...graphs.map(graph => [graph, true]), ...graphs.map(graph => [graph, false])];
+  const path = (pkg) =>
+    relative(repositoryRoot, dirname(pkg.manifest_path)).replaceAll('\\', '/') || '.';
+  const ordered = [
+    ...graphs.map((graph) => [graph, true]),
+    ...graphs.map((graph) => [graph, false]),
+  ];
   for (const [{ workspace, metadata }, membersOnly] of ordered) {
     const members = new Set(metadata.workspace_members);
     for (const pkg of metadata.packages) {
-      if (pkg.source !== null || crates.has(path(pkg)) || membersOnly !== members.has(pkg.id)) continue;
+      if (pkg.source !== null || crates.has(path(pkg)) || membersOnly !== members.has(pkg.id)) {
+        continue;
+      }
       crates.set(path(pkg), { name: pkg.name, path: path(pkg), workspace });
     }
   }
   for (const { metadata } of graphs) {
-    const local = new Map(metadata.packages.filter(pkg => pkg.source === null).map(pkg => [pkg.id, path(pkg)]));
+    const local = new Map(
+      metadata.packages.filter((pkg) => pkg.source === null).map((pkg) => [pkg.id, path(pkg)]),
+    );
     for (const node of metadata.resolve?.nodes ?? []) {
       const from = local.get(node.id);
-      if (!from) continue;
+      if (!from) {
+        continue;
+      }
       for (const dep of node.deps ?? []) {
         const to = local.get(dep.pkg);
-        if (!to || to === from) continue;
-        const kinds = new Set((dep.dep_kinds ?? [{ kind: null }]).map(({ kind }) => kind ?? 'normal'));
+        if (!to || to === from) {
+          continue;
+        }
+        const kinds = new Set(
+          (dep.dep_kinds ?? [{ kind: null }]).map(({ kind }) => kind ?? 'normal'),
+        );
         const key = `${from}\0${to}`;
         const known = edges.get(key) ?? { from, to, kinds: new Set() };
-        for (const kind of kinds) known.kinds.add(kind);
+        for (const kind of kinds) {
+          known.kinds.add(kind);
+        }
         edges.set(key, known);
       }
     }
   }
-  const byPath = (a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  const byPath = (a, b) => compareText(a.path, b.path);
   return {
-    crates: [...crates.values()].sort(byPath),
-    edges: [...edges.values()].map(({ from, to, kinds }) => ({ from, to, dev: !kinds.has('normal') && !kinds.has('build') }))
-      .sort((a, b) => a.from === b.from ? (a.to < b.to ? -1 : 1) : a.from < b.from ? -1 : 1),
+    crates: [...crates.values()].toSorted(byPath),
+    edges: [...edges.values()]
+      .map(({ from, to, kinds }) => ({
+        from,
+        to,
+        dev: !kinds.has('normal') && !kinds.has('build'),
+      }))
+      .toSorted((a, b) => compareText(a.from, b.from) || compareText(a.to, b.to)),
   };
 }
 
 export function render({ crates, edges }) {
-  const id = path => crates.find(crate => crate.path === path).name.replace(/[^\w]/g, '_');
-  const name = path => crates.find(crate => crate.path === path).name;
+  const id = (path) => crates.find((crate) => crate.path === path).name.replaceAll(/[^\w]/g, '_');
+  const name = (path) => crates.find((crate) => crate.path === path).name;
   const lines = [begin, '', '```mermaid', 'flowchart LR'];
   // The root workspace first, then the others by directory.
-  const groups = [...new Set(crates.map(crate => crate.workspace))].sort((a, b) => a === '.' ? -1 : b === '.' ? 1 : a < b ? -1 : 1);
+  const groups = [...new Set(crates.map((crate) => crate.workspace))].toSorted((a, b) =>
+    rootFirst(a, b),
+  );
   for (const workspace of groups) {
-    lines.push(`  subgraph ws_${workspace === '.' ? 'root' : workspace.replace(/[^\w]/g, '_')}["${workspace === '.' ? 'root workspace' : workspace}"]`);
-    for (const crate of crates.filter(crate => crate.workspace === workspace)) lines.push(`    ${id(crate.path)}["${crate.name}"]`);
+    lines.push(
+      `  subgraph ws_${workspace === '.' ? 'root' : workspace.replaceAll(/[^\w]/g, '_')}["${workspace === '.' ? 'root workspace' : workspace}"]`,
+    );
+    for (const crate of crates.filter((crate) => crate.workspace === workspace)) {
+      lines.push(`    ${id(crate.path)}["${crate.name}"]`);
+    }
     lines.push('  end');
   }
-  for (const edge of edges) lines.push(`  ${id(edge.from)} ${edge.dev ? '-.->' : '-->'} ${id(edge.to)}`);
-  lines.push('```', '', '| Crate | Directory | Workspace | Depends on | Used by |', '| --- | --- | --- | --- | --- |');
-  const list = items => items.length ? items.map(item => `\`${item}\``).join(', ') : '';
+  for (const edge of edges) {
+    lines.push(`  ${id(edge.from)} ${edge.dev ? '-.->' : '-->'} ${id(edge.to)}`);
+  }
+  lines.push(
+    '```',
+    '',
+    '| Crate | Directory | Workspace | Depends on | Used by |',
+    '| --- | --- | --- | --- | --- |',
+  );
+  const list = (items) => (items.length > 0 ? items.map((item) => `\`${item}\``).join(', ') : '');
   for (const crate of crates) {
-    const out = edges.filter(edge => edge.from === crate.path).map(edge => name(edge.to) + (edge.dev ? ' (dev)' : ''));
-    const into = edges.filter(edge => edge.to === crate.path).map(edge => name(edge.from) + (edge.dev ? ' (dev)' : ''));
-    lines.push(`| \`${crate.name}\` | \`${crate.path}/\` | ${crate.workspace === '.' ? 'root' : `\`${crate.workspace}/\``} | ${list(out)} | ${list(into)} |`);
+    const out = edges
+      .filter((edge) => edge.from === crate.path)
+      .map((edge) => name(edge.to) + (edge.dev ? ' (dev)' : ''));
+    const into = edges
+      .filter((edge) => edge.to === crate.path)
+      .map((edge) => name(edge.from) + (edge.dev ? ' (dev)' : ''));
+    lines.push(
+      `| \`${crate.name}\` | \`${crate.path}/\` | ${crate.workspace === '.' ? 'root' : `\`${crate.workspace}/\``} | ${list(out)} | ${list(into)} |`,
+    );
   }
   lines.push('', end);
   return lines.join('\n');
 }
 
 export function replaceGenerated(page, generated) {
-  const start = page.indexOf(begin), stop = page.indexOf(end);
-  if (start < 0 || stop < start) throw new Error(`${graphPath} needs the generated-section markers`);
+  const start = page.indexOf(begin);
+  const stop = page.indexOf(end);
+  if (start < 0 || stop < start) {
+    throw new Error(`${graphPath} needs the generated-section markers`);
+  }
   return page.slice(0, start) + generated + page.slice(stop + end.length);
 }
 
 function main() {
   const check = process.argv.includes('--check');
-  const graph = crateGraph(workspaces.map(workspace => ({ workspace, metadata: metadata(workspace) })));
+  const graph = crateGraph(
+    workspaces.map((workspace) => ({ workspace, metadata: metadata(workspace) })),
+  );
   const page = readFileSync(root + graphPath, 'utf8');
   const next = replaceGenerated(page, render(graph));
   if (check) {
     if (next !== page) {
-      console.error(`${graphPath} does not match the Cargo graph. Run node tools/ci/dependency-graph.mjs and commit the result.`);
+      console.error(
+        `${graphPath} does not match the Cargo graph. Run node tools/ci/dependency-graph.mjs and commit the result.`,
+      );
       process.exit(1);
     }
     console.log(`${graphPath} matches the Cargo graph`);
@@ -106,4 +177,6 @@ function main() {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main();
+}

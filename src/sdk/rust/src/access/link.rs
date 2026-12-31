@@ -16,15 +16,15 @@ use crate::{
     ApiOrigin, CanaveralClient, CertificateProblem, ClientOptions, ConfigError, Credentials, Error,
 };
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use futures_util::{stream::FuturesOrdered, StreamExt};
+use futures_util::{StreamExt, stream::FuturesOrdered};
 use std::{
     fmt,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use url::{form_urlencoded, Url};
+use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 const PREFIX: &str = "canaveral://connect";
@@ -34,7 +34,7 @@ const MAX_ADDRESSES: usize = 8;
 const MAX_AUTHORITIES: usize = 4;
 const MAX_NAME_CHARS: usize = 128;
 /// The clocks of two computers may differ by this much.
-const CLOCK_SKEW: Duration = Duration::from_secs(24 * 60 * 60);
+const CLOCK_SKEW: Duration = Duration::from_hours(24);
 /// How long one address may take to answer.
 const PROBE: Duration = Duration::from_secs(10);
 
@@ -386,7 +386,7 @@ mod tests {
             assert_eq!(ConnectionLink::parse(&folded, now()), Ok(made));
         }
         let made = link(Some(&trusted));
-        assert_eq!(made.ca_certificate(), Some(trusted.clone()));
+        assert_eq!(made.ca_certificate(), Some(trusted));
         assert!(made.trusts_the_same(Some(&[pem(&[2; 3]), pem(&[1; 70])].concat())));
         assert!(!made.trusts_the_same(Some(&pem(&[1; 70]))));
         assert!(!made.trusts_the_same(None));

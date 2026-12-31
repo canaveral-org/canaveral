@@ -18,7 +18,7 @@ pub(super) struct Video {
 
 impl Video {
     /// Never replaces a file.
-    pub fn create(path: PathBuf) -> Result<Self, Problem> {
+    pub(super) fn create(path: PathBuf) -> Result<Self, Problem> {
         if !path.is_absolute() {
             return Err(Problem::local("path_not_absolute"));
         }
@@ -36,7 +36,7 @@ impl Video {
         })
     }
 
-    pub fn append(&mut self, part: &[u8]) -> Result<(), Problem> {
+    pub(super) fn append(&mut self, part: &[u8]) -> Result<(), Problem> {
         let written = self.file.write_all(part);
         written.map_err(|_| Problem::local("file_not_writable"))?;
         self.digest.update(part);
@@ -44,7 +44,7 @@ impl Video {
         Ok(())
     }
 
-    pub fn finish(mut self, sha256: &str) -> Result<(), Problem> {
+    pub(super) fn finish(mut self, sha256: &str) -> Result<(), Problem> {
         if format!("{:x}", self.digest.clone().finalize()) != sha256 {
             return Err(Problem::local("integrity_mismatch"));
         }

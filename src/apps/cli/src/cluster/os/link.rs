@@ -6,18 +6,18 @@
 
 use super::medium::Record;
 use rustls::{
+    ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme, StreamOwned,
     client::{
-        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
         AlwaysResolvesClientRawPublicKeys,
+        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
-    crypto::{ring as provider, verify_tls13_signature_with_raw_key, CryptoProvider},
+    crypto::{CryptoProvider, ring as provider, verify_tls13_signature_with_raw_key},
     pki_types::{
         CertificateDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime,
     },
     sign::CertifiedKey,
-    ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme, StreamOwned,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
@@ -101,7 +101,10 @@ fn config(record: &Record) -> Option<Arc<ClientConfig>> {
     // Deprecated because a recording could be read by a later quantum computer.
     // A join code works once and expires, so it is worthless by then. A recovery
     // key is not, for somebody who then also has the disk.
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "a join code expires long before a recording could be read"
+    )]
     let provider = Arc::new(provider::default_provider());
     let own = [&PRIVATE[..], &from_hex(&record.operator)?].concat();
     let own = provider::sign::any_eddsa_type(&PrivatePkcs8KeyDer::from(own)).ok()?;
@@ -183,7 +186,7 @@ pub(super) struct Link(BufReader<StreamOwned<ClientConnection, Until>>);
 
 impl Link {
     /// Fails unless the machine at `address` started from this medium.
-    pub fn open(record: &Record, address: SocketAddr) -> io::Result<Self> {
+    pub(super) fn open(record: &Record, address: SocketAddr) -> io::Result<Self> {
         let config = config(record).ok_or_else(|| {
             io::Error::other("the key of this medium on this computer is damaged")
         })?;
@@ -209,7 +212,7 @@ impl Link {
     }
 
     /// The next message, if all of it comes within this time.
-    pub fn receive<T: DeserializeOwned>(&mut self, limit: Duration) -> io::Result<T> {
+    pub(super) fn receive<T: DeserializeOwned>(&mut self, limit: Duration) -> io::Result<T> {
         self.0.get_mut().sock.end = Instant::now() + limit;
         let mut line = Vec::new();
         (&mut self.0)
@@ -223,7 +226,7 @@ impl Link {
         })
     }
 
-    pub fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
+    pub(super) fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
         let mut line = serde_json::to_vec(message)?;
         line.push(b'\n');
         self.0.get_mut().sock.end = Instant::now() + SILENCE;
@@ -319,11 +322,11 @@ pub(super) mod tests {
     use crate::cli::os::hex;
     use ed25519_dalek::SigningKey;
     use rustls::{
-        server::{
-            danger::{ClientCertVerified, ClientCertVerifier},
-            AlwaysResolvesServerRawPublicKeys,
-        },
         DistinguishedName, ServerConfig, ServerConnection,
+        server::{
+            AlwaysResolvesServerRawPublicKeys,
+            danger::{ClientCertVerified, ClientCertVerifier},
+        },
     };
     use serde_json::Value;
     use std::{net::TcpListener, thread::JoinHandle};
@@ -380,7 +383,7 @@ pub(super) mod tests {
     }
 
     /// A medium with this id, and its private key.
-    pub fn record(id: &str) -> (Record, String) {
+    pub(crate) fn record(id: &str) -> (Record, String) {
         let (operator, medium) = (key(), key());
         let record = Record {
             version: 1,
@@ -394,13 +397,16 @@ pub(super) mod tests {
 
     /// A machine that gives one answer per request, and the later ones without
     /// being asked. Returns what it was asked.
-    pub fn answer(
+    pub(crate) fn answer(
         listener: TcpListener,
         record: &Record,
         medium: &str,
         answers: Vec<Value>,
     ) -> JoinHandle<Vec<Value>> {
-        #[allow(deprecated)]
+        #[allow(
+            deprecated,
+            reason = "a join code expires long before a recording could be read"
+        )]
         let provider = Arc::new(provider::default_provider());
         let own = [&PRIVATE[..], &from_hex(medium).unwrap()].concat();
         let own = provider::sign::any_eddsa_type(&PrivatePkcs8KeyDer::from(own)).unwrap();
@@ -444,7 +450,7 @@ pub(super) mod tests {
 
     /// Somebody without the key, who sends the start of an answer and then one
     /// byte at a time, to keep the other side waiting.
-    pub fn dawdler() -> SocketAddr {
+    pub(crate) fn dawdler() -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::spawn(move || {

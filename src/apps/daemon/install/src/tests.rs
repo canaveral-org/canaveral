@@ -587,7 +587,13 @@ impl Host for Fake {
                 if *name == supervisor.account || *name == "601" =>
             {
                 return Ok(if state.supervisor_account {
-                    output(0, format!("{}:x:601:601:Canaveral Core {SUPERVISOR_MARKER}:/nonexistent:/usr/sbin/nologin\n", supervisor.account))
+                    output(
+                        0,
+                        format!(
+                            "{}:x:601:601:Canaveral Core {SUPERVISOR_MARKER}:/nonexistent:/usr/sbin/nologin\n",
+                            supervisor.account
+                        ),
+                    )
                 } else {
                     output(2, "")
                 });
@@ -607,7 +613,7 @@ impl Host for Fake {
                 });
             }
             ("/usr/bin/id", ["-G", name]) if *name == supervisor.account => {
-                return Ok(output(0, "601\n"))
+                return Ok(output(0, "601\n"));
             }
             _ => {}
         }
@@ -824,14 +830,25 @@ impl Host for Fake {
             }
             (
                 "/usr/bin/systemctl",
-                ["show", "--all", "--property=LoadState,FragmentPath,DropInPaths,ActiveState,MainPID", UNIT],
+                [
+                    "show",
+                    "--all",
+                    "--property=LoadState,FragmentPath,DropInPaths,ActiveState,MainPID",
+                    UNIT,
+                ],
             ) => {
                 let (status, body) = if state.foreign_service {
                     (0, "LoadState=loaded\nFragmentPath=/run/systemd/system/canaveral-core.service\nDropInPaths=\nActiveState=active\nMainPID=1\n".into())
                 } else if state.running {
                     (0, include_str!("../fixtures/systemctl-show.txt").into())
                 } else if state.loaded {
-                    (0, format!("LoadState=loaded\nFragmentPath={}\nDropInPaths=\nActiveState=inactive\nMainPID=0\n", self.layout.definition))
+                    (
+                        0,
+                        format!(
+                            "LoadState=loaded\nFragmentPath={}\nDropInPaths=\nActiveState=inactive\nMainPID=0\n",
+                            self.layout.definition
+                        ),
+                    )
                 } else {
                     (1, "LoadState=not-found\nFragmentPath=\nDropInPaths=\nActiveState=inactive\nMainPID=0\n".into())
                 };
@@ -856,10 +873,18 @@ impl Host for Fake {
             }
             (
                 "/usr/bin/systemctl",
-                ["show", "--all", "--property=LoadState,FragmentPath,DropInPaths,ActiveState,MainPID", name],
+                [
+                    "show",
+                    "--all",
+                    "--property=LoadState,FragmentPath,DropInPaths,ActiveState,MainPID",
+                    name,
+                ],
             ) if companion(name).is_some() => {
                 if !state.mesh_loaded.contains(name) {
-                    return Ok(output(1, "LoadState=not-found\nFragmentPath=\nDropInPaths=\nActiveState=inactive\nMainPID=0\n"));
+                    return Ok(output(
+                        1,
+                        "LoadState=not-found\nFragmentPath=\nDropInPaths=\nActiveState=inactive\nMainPID=0\n",
+                    ));
                 }
                 let active = if state.mesh_running.contains(name) {
                     "active"
@@ -868,7 +893,12 @@ impl Host for Fake {
                 };
                 let pid = u32::from(active == "active" && *name != network.service) * 102;
                 let definition = companion(name).unwrap().definition;
-                return Ok(output(0, format!("LoadState=loaded\nFragmentPath={definition}\nDropInPaths=\nActiveState={active}\nMainPID={pid}\n")));
+                return Ok(output(
+                    0,
+                    format!(
+                        "LoadState=loaded\nFragmentPath={definition}\nDropInPaths=\nActiveState={active}\nMainPID={pid}\n"
+                    ),
+                ));
             }
             ("/usr/bin/systemctl", ["enable", name]) if companion(name).is_some() => {
                 assert!(state.mesh_loaded.contains(name));
@@ -919,9 +949,17 @@ impl Host for Fake {
                 let idle = [network.service, layout::KEEPER_UNIT];
                 assert!(state.mesh_running.iter().all(|name| idle.contains(name)));
             }
-            (_, ["host-network", "remove", "--state-dir", from, "--daemon-account", name])
-                if program == self.layout.binary =>
-            {
+            (
+                _,
+                [
+                    "host-network",
+                    "remove",
+                    "--state-dir",
+                    from,
+                    "--daemon-account",
+                    name,
+                ],
+            ) if program == self.layout.binary => {
                 assert_eq!((*from, *name), (self.layout.state, account));
                 assert!(state.mesh_running.is_empty() && state.entries.contains_key(program));
                 if state.keep_network {
@@ -934,17 +972,31 @@ impl Host for Fake {
             }
             (
                 "/usr/bin/systemctl",
-                ["show", "--all", "--property=LoadState,FragmentPath,DropInPaths,ActiveState,MainPID", name],
+                [
+                    "show",
+                    "--all",
+                    "--property=LoadState,FragmentPath,DropInPaths,ActiveState,MainPID",
+                    name,
+                ],
             ) if *name == supervisor.service => {
                 if !state.supervisor_loaded {
-                    return Ok(output(1, "LoadState=not-found\nFragmentPath=\nDropInPaths=\nActiveState=inactive\nMainPID=0\n"));
+                    return Ok(output(
+                        1,
+                        "LoadState=not-found\nFragmentPath=\nDropInPaths=\nActiveState=inactive\nMainPID=0\n",
+                    ));
                 }
                 let (active, pid) = if state.supervisor_running {
                     ("active", 101)
                 } else {
                     ("inactive", 0)
                 };
-                return Ok(output(0, format!("LoadState=loaded\nFragmentPath={}\nDropInPaths=\nActiveState={active}\nMainPID={pid}\n", supervisor.definition)));
+                return Ok(output(
+                    0,
+                    format!(
+                        "LoadState=loaded\nFragmentPath={}\nDropInPaths=\nActiveState={active}\nMainPID={pid}\n",
+                        supervisor.definition
+                    ),
+                ));
             }
             ("/usr/bin/systemctl", ["enable", name]) if *name == supervisor.service => {
                 assert!(state.supervisor_loaded);
@@ -995,7 +1047,7 @@ impl Host for Fake {
                 );
             }
             ("/bin/launchctl", ["print-disabled", "system"]) => {
-                return Ok(output(0, "disabled services = {}"))
+                return Ok(output(0, "disabled services = {}"));
             }
             ("/bin/launchctl", ["print", LAUNCH_TARGET]) => {
                 return Ok(if state.foreign_service {
@@ -1447,7 +1499,7 @@ fn install_twice_is_noop() {
             InstallChange::Verified
         );
         assert_eq!(host.state.borrow().mutations, mutations);
-        assert!(host.snapshot() == snapshot);
+        assert_eq!(host.snapshot(), snapshot);
     }
 }
 
@@ -1678,9 +1730,11 @@ fn failed_first_join_activation_keeps_identity_for_retry() {
             assert!(
                 matches!(error, Error::JoinActivation(ref cause) if matches!(**cause, Error::Unhealthy))
             );
-            assert!(error
-                .to_string()
-                .contains("Retry install, or retire the member before purge"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("Retry install, or retire the member before purge")
+            );
             assert!(!host.state.borrow().running);
             assert!(boot_release(&host).is_none());
             installer.uninstall(Removal::KeepState).unwrap();
@@ -2298,7 +2352,7 @@ fn service_definitions_lint_when_available() {
         Err(error)
             if error.kind() == io::ErrorKind::NotFound && std::env::var_os("CI").is_none() =>
         {
-            return
+            return;
         }
         Err(error) => panic!("systemd-analyze: {error}"),
     };
@@ -2586,7 +2640,7 @@ fn state_format_gate_refuses_before_stopping_and_allows_explicit_override() {
                 matches!(installer.install("1.1.0"), Err(Error::StateFormatChange)),
                 "{candidate:?}"
             );
-            assert!(host.snapshot() == snapshot);
+            assert_eq!(host.snapshot(), snapshot);
             assert_eq!(host.state.borrow().mutations, mutations);
             assert!(host.state.borrow().running);
             assert_eq!(
@@ -2627,7 +2681,7 @@ fn rejects_invalid_release_downgrade_and_version_conflict_without_mutation() {
             installer.install("1.0.0"),
             Err(Error::VersionConflict)
         ));
-        assert!(host.snapshot() == snapshot);
+        assert_eq!(host.snapshot(), snapshot);
         assert_eq!(host.state.borrow().mutations, mutations);
         assert!(host.state.borrow().running);
     }
@@ -2702,7 +2756,7 @@ fn interrupted_migrating_upgrade_converges_and_rolls_back_with_its_state() {
                 assert_eq!(baseline.stored_schema(), Some(2));
             } else {
                 assert!(matches!(result, Err(Error::RolledBack(_))));
-                assert!(baseline.snapshot() == old);
+                assert_eq!(baseline.snapshot(), old);
                 assert_eq!(baseline.stored_schema(), Some(1));
             }
             let expected = baseline.snapshot();
@@ -2746,7 +2800,7 @@ fn rollback_restores_state_saved_before_a_migrating_upgrade() {
         // The new release migrated the store before failing its health
         // check. The previous release starts only on the restored copy.
         assert_eq!(host.stored_schema(), Some(1));
-        assert!(host.snapshot() == before);
+        assert_eq!(host.snapshot(), before);
         assert!(host.state.borrow().running && !host.state.borrow().unopenable);
 
         // Interrupted after the new release may have migrated the state,
@@ -2759,10 +2813,12 @@ fn rollback_restores_state_saved_before_a_migrating_upgrade() {
             probe.offer(NEW, Some(format(2)));
             let base = probe.state.borrow().mutations;
             probe.state.borrow_mut().fail_after = Some(base + step);
-            assert!(probe
-                .installer()
-                .install_with_options("1.1.0", allow.clone())
-                .is_err());
+            assert!(
+                probe
+                    .installer()
+                    .install_with_options("1.1.0", allow.clone())
+                    .is_err()
+            );
             assert!(probe.state.borrow().fail_after.is_none(), "no Start phase");
             let journal = probe.installer().load().unwrap().unwrap();
             if !matches!(
@@ -2779,10 +2835,12 @@ fn rollback_restores_state_saved_before_a_migrating_upgrade() {
                 probe.installer().uninstall(Removal::KeepState),
                 Err(Error::Invalid(_))
             ));
-            assert!(probe
-                .entry(&probe.installer().saved_state())
-                .unwrap()
-                .is_some());
+            assert!(
+                probe
+                    .entry(&probe.installer().saved_state())
+                    .unwrap()
+                    .is_some()
+            );
             probe
                 .installer()
                 .install_with_options("1.1.0", allow.clone())
@@ -2836,7 +2894,7 @@ fn keep_state_uninstall_refuses_after_upgrade_definition_is_published() {
                 installer.uninstall(Removal::KeepState),
                 Err(Error::Invalid(_))
             ));
-            assert!(host.snapshot() == migrated);
+            assert_eq!(host.snapshot(), migrated);
 
             host.state.borrow_mut().fail_health = NEW.into();
             assert!(matches!(
@@ -2844,7 +2902,7 @@ fn keep_state_uninstall_refuses_after_upgrade_definition_is_published() {
                 Err(Error::RolledBack(_))
             ));
             assert_eq!(host.stored_schema(), Some(1));
-            assert!(host.snapshot() == before);
+            assert_eq!(host.snapshot(), before);
             break;
         }
     }
@@ -2915,12 +2973,13 @@ fn interrupted_useradd_between_passwd_and_shadow_is_repaired() {
             assert!(host.state.borrow().running);
             assert!(!host.state.borrow().shadow_missing);
         }
-        assert!(host
-            .state
-            .borrow()
-            .commands
-            .iter()
-            .any(|command| command == &["/usr/sbin/userdel", host.layout.account]));
+        assert!(
+            host.state
+                .borrow()
+                .commands
+                .iter()
+                .any(|command| command == &["/usr/sbin/userdel", host.layout.account])
+        );
     }
 }
 
@@ -2932,8 +2991,8 @@ fn interrupted_directory_import_is_recognised_only_with_its_journal() {
             let installer = host.installer();
             host.state.borrow_mut().interrupt_import = Some(group);
             assert!(matches!(installer.install("1.0.0"), Err(Error::Io(_))));
-            assert!(host.state.borrow().partial_group == group);
-            assert!(host.state.borrow().partial_user == !group);
+            assert_eq!(host.state.borrow().partial_group, group);
+            assert_ne!(host.state.borrow().partial_user, group);
             if !journaled {
                 let file = if group {
                     "group.import"
@@ -3063,7 +3122,7 @@ fn upgrade_keeps_the_legacy_group_and_ownership_of_an_rc1_install() {
         let after = installer.load().unwrap().unwrap();
         assert_eq!(after.account, before.account, "{platform:?}");
         assert_eq!(after.account_sha256, before.account_sha256);
-        assert!(after.release.as_ref().unwrap().version == "1.1.0");
+        assert_eq!(after.release.as_ref().unwrap().version, "1.1.0");
         let text =
             String::from_utf8(host.read(host.layout.manifest, DOCUMENT_LIMIT).unwrap()).unwrap();
         assert!(!text.contains("group_prefix"), "{text}");
@@ -3087,11 +3146,13 @@ fn upgrade_keeps_the_legacy_group_and_ownership_of_an_rc1_install() {
         assert!(host.state.borrow().account && host.state.borrow().group);
         installer.uninstall(Removal::DeleteAllState).unwrap();
         assert!(!host.state.borrow().account && !host.state.borrow().group);
-        assert!(account_mutations(&host)
-            .iter()
-            .flatten()
-            .filter(|arg| arg.contains("cnv-") || arg.contains("cvl-"))
-            .all(|arg| arg.contains("cnv-1e1394fc1558478a939c457a9c")));
+        assert!(
+            account_mutations(&host)
+                .iter()
+                .flatten()
+                .filter(|arg| arg.contains("cnv-") || arg.contains("cvl-"))
+                .all(|arg| arg.contains("cnv-1e1394fc1558478a939c457a9c"))
+        );
         installer.uninstall(Removal::DeleteAllState).unwrap();
 
         // The next fresh install uses the current prefix.
@@ -3669,8 +3730,10 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
             " --socket {socket} --daemon-account canaveral-core\n"
         ))
     );
-    assert!(text("/etc/systemd/system/canaveral-mesh.service")
-        .contains(" --project-guard /run/canaveral-executor/project-guard.json\n"));
+    assert!(
+        text("/etc/systemd/system/canaveral-mesh.service")
+            .contains(" --project-guard /run/canaveral-executor/project-guard.json\n")
+    );
 
     // A keeper that stops takes every container along.
     let keeper = text("/etc/systemd/system/canaveral-keeper.service");
@@ -3689,8 +3752,10 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     assert!(definition.contains("\nRequires=canaveral-network.service canaveral-keeper.service\n"));
     // It also works on a machine without the container runtime.
     assert!(definition.contains("\nWants=canaveral-containerd.service\n"));
-    assert!(text("/etc/systemd/system/canaveral-containerd.service")
-        .contains("\nExecCondition=/usr/lib/canaveral-core/canaverald host-runtime provided\n"));
+    assert!(
+        text("/etc/systemd/system/canaveral-containerd.service")
+            .contains("\nExecCondition=/usr/lib/canaveral-core/canaverald host-runtime provided\n")
+    );
     assert!(definition.contains("\nAfter=canaveral-network.service canaveral-keeper.service canaveral-containerd.service canaveral-core.service\n"));
 
     // What only starts at its second attempt brings the services that need it.
@@ -3910,9 +3975,11 @@ fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
         (state.network_left, state.keep_network) = (true, true);
     }
     let error = installer.uninstall(Removal::KeepState).unwrap_err();
-    assert!(error
-        .to_string()
-        .ends_with("host-network: Restart the machine to remove it."));
+    assert!(
+        error
+            .to_string()
+            .ends_with("host-network: Restart the machine to remove it.")
+    );
     assert!(host.entry(host.layout.binary).unwrap().is_some());
     host.state.borrow_mut().keep_network = false;
     installer.uninstall(Removal::KeepState).unwrap();
@@ -4001,8 +4068,11 @@ fn isolated_supervisor_follows_linux_host_service_lifecycle() {
             assert!(unit.contains("KillMode=control-group\n"));
             assert!(unit.contains("Slice=system.slice\n"));
             assert!(unit.contains("Delegate=no\n"));
-            assert!(unit
-                .contains("Wants=dbus.socket\nAfter=dbus.socket\nBefore=canaveral-core.service\n"));
+            assert!(
+                unit.contains(
+                    "Wants=dbus.socket\nAfter=dbus.socket\nBefore=canaveral-core.service\n"
+                )
+            );
             assert!(unit.contains("WantedBy=multi-user.target\n"));
             assert!(unit.contains("ExecStart=+/usr/lib/canaveral-core/canaveral-supervisor "));
             assert!(!unit.contains("PartOf="));

@@ -13,14 +13,14 @@ use std::{
 };
 
 use canaveral_console::{
-    api::{close_local_port, open_local_port, LocalPortState, LocalPorts, Place},
+    api::{LocalPortState, LocalPorts, Place, close_local_port, open_local_port},
     model::{errors, session::Session},
 };
 use canaveral_sdk::{
-    testing::{FakeNetworkStream, FakeResponse},
     ErrorCode, Uuid,
+    testing::{FakeNetworkStream, FakeResponse},
 };
-use common::{open, settle, state, Fixture};
+use common::{Fixture, open, settle, state};
 use gpui_kit::TestAppContext;
 
 const SERVICE: Place = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));

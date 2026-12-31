@@ -1,33 +1,33 @@
-use super::{bounded_bytes, required, Binding, Endpoint, Ids, State};
+use super::{Binding, Endpoint, Ids, State, bounded_bytes, required};
 use crate::{
-    access::{self as host, contract_error, TargetGrant, TargetKey},
+    ApiResult, CapabilityCall,
+    access::{self as host, TargetGrant, TargetKey, contract_error},
     auth,
     transport::ConnectionPermit,
-    ApiResult, CapabilityCall,
 };
 use axum::{
+    Json,
     body::Body,
     extract::{
-        ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade},
         FromRequestParts, Path, Request,
+        ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade},
     },
-    http::{header, request::Parts, HeaderMap},
+    http::{HeaderMap, header, request::Parts},
     response::{IntoResponse, Response},
-    Json,
 };
 use canaveral_agent_protocol::MAX_FRAME_BYTES;
 use canaveral_api::OperationId;
 use canaveral_capability::Operation;
 use canaveral_domain::{CredentialKind, ErrorCode, LeaseScope, Problem, Store, Verifier};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::future::Future;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::time::{timeout, timeout_at, Instant};
+use tokio::time::{Instant, timeout, timeout_at};
 use uuid::Uuid;
 
 const MAX_CAPABILITY_SOCKETS_PER_ORGANISATION: usize = 16;
@@ -457,9 +457,8 @@ async fn serve<S: Store>(
             Err(error) => return Some(error),
         };
         idle = Instant::now() + SOCKET_TIMEOUT;
-        let call = match decode_call(frame.as_bytes()) {
-            Ok(call) => call,
-            Err(_) => return Some(ErrorCode::InvalidRequest),
+        let Ok(call) = decode_call(frame.as_bytes()) else {
+            return Some(ErrorCode::InvalidRequest);
         };
         let current_channel = call.channel;
         let request = invoke(state, caller, call, None);
@@ -490,7 +489,7 @@ async fn serve<S: Store>(
                         | ErrorCode::Unavailable
                 ) =>
             {
-                return Some(error.0)
+                return Some(error.0);
             }
             Err(error) => {
                 tracing::info!(code = error.0.code(), "capability operation refused");

@@ -5,8 +5,8 @@ use super::*;
 use crate::service_secrets::Custody;
 use canaveral_domain::{ProjectScope, Query, QueryKind, SecretsKeyChange, SecretsKeyId, View};
 use canaverald::{
-    control_membership::{execute, SharedKey},
     ControlMembershipRequest, SecretCustody, SecretIntent,
+    control_membership::{SharedKey, execute},
 };
 use std::path::{Path, PathBuf};
 
@@ -528,7 +528,7 @@ async fn key_replacement_resumes_after_leader_loss_at_each_phase() {
                 let current = elected(&voters, &stores, None).await;
                 let _ = custodies[current].rotate_once().await;
                 if change(current).await == SecretsKeyChange::Complete {
-                    assert!(seal(&custodies[current]).await.unwrap() != old);
+                    assert_ne!(seal(&custodies[current]).await.unwrap(), old);
                     break;
                 }
             }

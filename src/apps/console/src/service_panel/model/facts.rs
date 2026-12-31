@@ -11,7 +11,7 @@ use crate::model::{
     look::Tone,
     services::{Copy, CopyState},
     text::volumes as words,
-    volumes::{given_name, room, Room},
+    volumes::{Room, given_name, room},
 };
 
 /// Where copies are.
@@ -219,7 +219,7 @@ pub fn filling(volumes: &[Volume]) -> Option<&Volume> {
 #[cfg(test)]
 mod tests {
     use canaveral_sdk::types::{PlacementBlockReason, VolumeCondition, VolumeUsage};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -395,12 +395,14 @@ mod tests {
             .unwrap()
         };
         let service = service("web", "desired");
-        assert!(volumes(&service, None)
-            .iter()
-            .all(|one| one.known.is_none()));
+        assert!(
+            volumes(&service, None)
+                .iter()
+                .all(|one| one.known.is_none())
+        );
         let of = |conditions: &[&str], attached| {
             let read = [volume(conditions, attached)];
-            let [first, second] = &volumes(&service, Some(&read))[..] else {
+            let [first, second] = &*volumes(&service, Some(&read)) else {
                 panic!("two volumes")
             };
             assert_eq!(first.folder.as_deref(), Some("/data"));

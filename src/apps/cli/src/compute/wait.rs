@@ -2,15 +2,15 @@
 //! way what it still waits for.
 
 use super::{
+    Api, Failure,
     permanent::{copies, status, validate_resource},
     render::{self, Cell},
-    Api, Failure,
 };
 use canaveral_sdk::GetServiceOptions;
 use clap::Args;
 use serde_json::Value;
 use std::{io::IsTerminal, time::Duration};
-use tokio::time::{sleep, timeout_at, Instant};
+use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 /// How long to stay between two reads.

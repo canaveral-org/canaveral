@@ -1,7 +1,7 @@
 use canaveral_domain::Command;
 use canaveral_store::{
-    replication::{LeaderCommandAuthority, LeaderCommandReceipt},
     SqliteStore,
+    replication::{LeaderCommandAuthority, LeaderCommandReceipt},
 };
 
 /// Each signing voter verifies applied authority before renewing a lease.

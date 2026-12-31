@@ -334,12 +334,14 @@ mod tests {
             let x86 = UbuntuImage::select(version, Architecture::X86_64).unwrap();
             let arm = UbuntuImage::select(version, Architecture::Arm64).unwrap();
             assert_eq!(x86.version(), version);
-            assert!(x86
-                .url()
-                .ends_with(&format!("ubuntu-{version}-live-server-amd64.iso")));
-            assert!(arm
-                .url()
-                .ends_with(&format!("ubuntu-{version}-live-server-arm64.iso")));
+            assert!(
+                x86.url()
+                    .ends_with(&format!("ubuntu-{version}-live-server-amd64.iso"))
+            );
+            assert!(
+                arm.url()
+                    .ends_with(&format!("ubuntu-{version}-live-server-arm64.iso"))
+            );
             assert_eq!(arm.architecture(), Architecture::Arm64);
             assert_ne!(x86.revision().digest, arm.revision().digest);
             assert_ne!(x86.revision().size, arm.revision().size);
@@ -433,12 +435,14 @@ mod tests {
                     .await,
                 Err(expected)
             );
-            assert!(cache
-                .inspect()
-                .unwrap()
-                .observations
-                .iter()
-                .all(|item| item.state != Classification::Verified));
+            assert!(
+                cache
+                    .inspect()
+                    .unwrap()
+                    .observations
+                    .iter()
+                    .all(|item| item.state != Classification::Verified)
+            );
         }
 
         let id = FIXTURE
@@ -453,12 +457,14 @@ mod tests {
             .unwrap();
         assert_eq!(id.project, project);
         assert_eq!(id.digest, FIXTURE.revision().digest);
-        assert!(cache
-            .inspect()
-            .unwrap()
-            .observations
-            .iter()
-            .any(|item| item.image == Some(id) && item.state == Classification::Verified));
+        assert!(
+            cache
+                .inspect()
+                .unwrap()
+                .observations
+                .iter()
+                .any(|item| item.image == Some(id) && item.state == Classification::Verified)
+        );
     }
 
     #[tokio::test]

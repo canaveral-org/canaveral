@@ -1,11 +1,11 @@
 //! Remote configuration for Cloudflare's named tunnels.
 
 use super::{ConnectorToken, Error, Intent, Provider, Route};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use canaveral_domain::canonical_hostname;
 use hyper::Method;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 use zeroize::Zeroizing;

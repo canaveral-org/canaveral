@@ -344,14 +344,16 @@ mod tests {
             event.bytes,
             [5, 1, 0, 2, 0, 1, 5, 17, 0, 2, 0, 1, 5, 1, 0, 2, 0, 1]
         );
-        assert!(pointer(
-            Pointer {
-                x: 4,
-                y: 0,
-                buttons: 0
-            },
-            size
-        )
-        .is_err());
+        assert!(
+            pointer(
+                Pointer {
+                    x: 4,
+                    y: 0,
+                    buttons: 0
+                },
+                size
+            )
+            .is_err()
+        );
     }
 }

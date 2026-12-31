@@ -1,12 +1,12 @@
 use super::*;
-use canaveral_store::{replication::LogPosition, SqliteStore};
+use canaveral_store::{SqliteStore, replication::LogPosition};
 use canaveral_supervisor::{
-    renewal::{Heartbeat, LeaseDuration, Message, VerifiedEnvelope},
     Admission, AppliedPlacement, Grant as SupervisorGrant, PlacementAuthority,
+    renewal::{Heartbeat, LeaseDuration, Message, VerifiedEnvelope},
 };
 use canaverald::{
     compute::spec::vm_launch_digest,
-    control_renewal::{roster_from_verified_checkpoint, AuthorityEpoch},
+    control_renewal::{AuthorityEpoch, roster_from_verified_checkpoint},
 };
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -468,7 +468,7 @@ pub(super) async fn issue(
             roster: position(roster.id),
             voter_keys_digest: claim.heartbeat.policy.voter_keys_digest,
         };
-        let (_, receipt) = store
+        let ((), receipt) = store
             .propose_leader_command_with_guard(
                 authority,
                 Command::V2(CommandV2 {
@@ -491,11 +491,11 @@ pub(super) async fn issue(
                 ));
             }
             Outcome::V1(Applied::Rejected(code)) => return Err(Failure::Api(code)),
-            _ => {
+            Outcome::V1(_) => {
                 return Err(store_unavailable(
                     "apply_lease_admission",
                     "unexpected outcome",
-                ))
+                ));
             }
         }
     };
@@ -536,7 +536,7 @@ pub(super) async fn issue(
             return Err(store_unavailable(
                 "issue_initial_renewal",
                 "unexpected reply",
-            ))
+            ));
         }
     };
     Ok(Grant {
@@ -552,8 +552,8 @@ pub(super) async fn issue(
 mod tests {
     use super::*;
     use canaveral_supervisor::{
-        renewal::{Execution, LogId, RenewalGrant},
         ClockOrigin, Instant, Request,
+        renewal::{Execution, LogId, RenewalGrant},
     };
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -687,34 +687,38 @@ mod tests {
         ] {
             assert!(grant.verify(claim, subject, issuer, &checkpoint).is_err());
         }
-        assert!(grant
-            .verify(
-                Claim {
-                    nonce: Uuid::from_u128(23),
-                    ..claim
-                },
-                subject,
-                issuer,
-                &checkpoint
-            )
-            .is_err());
-        assert!(grant
-            .verify(
-                Claim {
-                    heartbeat: Heartbeat {
-                        request: Request {
-                            challenge: 12,
-                            ..heartbeat.request
-                        },
-                        ..heartbeat
+        assert!(
+            grant
+                .verify(
+                    Claim {
+                        nonce: Uuid::from_u128(23),
+                        ..claim
                     },
-                    ..claim
-                },
-                subject,
-                issuer,
-                &checkpoint
-            )
-            .is_err());
+                    subject,
+                    issuer,
+                    &checkpoint
+                )
+                .is_err()
+        );
+        assert!(
+            grant
+                .verify(
+                    Claim {
+                        heartbeat: Heartbeat {
+                            request: Request {
+                                challenge: 12,
+                                ..heartbeat.request
+                            },
+                            ..heartbeat
+                        },
+                        ..claim
+                    },
+                    subject,
+                    issuer,
+                    &checkpoint
+                )
+                .is_err()
+        );
         grant.recipient.incarnation += 1;
         assert!(grant.verify(claim, subject, issuer, &checkpoint).is_err());
         grant.recipient = subject;
@@ -863,12 +867,14 @@ mod tests {
         let bootstrap = || Ok(AuthorityEpoch::BOOTSTRAP);
         assert!(start.validate(subject, bootstrap).is_ok());
         assert!(start.check_vm_permit(&view).is_ok());
-        assert!(Start::from(VmClaim {
-            launch: None,
-            ..claim
-        })
-        .validate(subject, bootstrap)
-        .is_err());
+        assert!(
+            Start::from(VmClaim {
+                launch: None,
+                ..claim
+            })
+            .validate(subject, bootstrap)
+            .is_err()
+        );
         let PermanentConfig::Vm(vm) = &mut view.resource.spec.workload else {
             unreachable!();
         };
@@ -915,13 +921,17 @@ mod tests {
                 signature: STANDARD.encode(key.sign(&Message::signing_bytes(&signed)).unwrap()),
             }
         };
-        assert!(grant(11, 11)
-            .verified_vm(claim, subject, issuer, &checkpoint)
-            .is_ok());
-        for (committed, signed) in [(0, 0), (12, 12), (11, 10)] {
-            assert!(grant(committed, signed)
+        assert!(
+            grant(11, 11)
                 .verified_vm(claim, subject, issuer, &checkpoint)
-                .is_err());
+                .is_ok()
+        );
+        for (committed, signed) in [(0, 0), (12, 12), (11, 10)] {
+            assert!(
+                grant(committed, signed)
+                    .verified_vm(claim, subject, issuer, &checkpoint)
+                    .is_err()
+            );
         }
     }
 

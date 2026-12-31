@@ -121,7 +121,7 @@ pub fn hostname_proof_token(
     hostname: &str,
     generation: Version,
 ) -> String {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     let identity = serde_json::to_vec(&(installation, project, hostname, generation))
         .expect("hostname proof identity");
     format!(

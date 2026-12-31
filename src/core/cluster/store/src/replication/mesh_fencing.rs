@@ -1,13 +1,13 @@
-use super::{timeout, PeerIdentity, RenewalInstant, Replication};
+use super::{PeerIdentity, RenewalInstant, Replication, timeout};
 use crate::{
+    SqliteStore,
     raft::{LogId, Prepared},
     records::Rows,
-    SqliteStore,
 };
 use canaveral_domain::{
-    persistence::{mesh_fences, Record, RecordKey, Transaction},
     Applied, ErrorCode, MeshDrainBounds, MeshFences, MeshReadBack, MeshRevision, MeshRevocation,
     NodeActor, NodeState, Outcome, StorageResult, StoreError,
+    persistence::{Record, RecordKey, Transaction, mesh_fences},
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

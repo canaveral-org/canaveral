@@ -5,7 +5,7 @@
 //! like those of any host process, so the host needs no forwarding, address
 //! translation or route to a peer. The mesh worker only configures the link,
 //! without rights outside its own namespace.
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "talks to the system through its C interface")]
 
 use super::{context, netlink, wire};
 use std::fs::File;

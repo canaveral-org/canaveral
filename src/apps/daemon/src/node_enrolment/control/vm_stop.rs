@@ -313,7 +313,7 @@ pub(super) async fn running(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node_enrolment::supervisor::sessions::{tests::fixture, State};
+    use crate::node_enrolment::supervisor::sessions::{State, tests::fixture};
 
     #[test]
     fn protected_terminal_observation_preserves_the_exact_scope_evidence() {

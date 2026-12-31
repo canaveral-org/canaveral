@@ -37,7 +37,7 @@ enum Seen {
 
 impl Seen {
     /// What is left of `before` once a read failed.
-    fn failed(before: Option<Seen>) -> Self {
+    fn failed(before: Option<Self>) -> Self {
         match before {
             Some(Self::Of(outline) | Self::Old(outline)) => Self::Old(outline),
             _ => Self::NotRead,
@@ -167,14 +167,14 @@ impl ProjectCards {
             .filter(|_| self.organisation == Some(organisation));
         let standing = seen.map(Seen::standing);
         let counts = seen.and_then(Seen::outline);
-        let counts = counts.map(Outline::counts).unwrap_or_default();
+        let counts = counts.map_or_default(Outline::counts);
         let health = match seen {
             Some(Seen::Of(outline)) => outline.health(),
             _ => None,
         };
         let mut name = vec![words::open(project)];
         name.extend(standing.iter().map(|(_, word)| word.clone()));
-        name.extend(health.clone());
+        name.extend(health);
         name.extend(counts.iter().map(|(.., words)| words.clone()));
         let navigate = self.navigate.clone();
         let route = Route::ProjectCanvas(organisation, project.id);

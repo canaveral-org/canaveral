@@ -2,10 +2,10 @@
 
 use super::measure;
 use gpui_kit::{
+    App, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
     component::{ActiveTheme as _, Icon as Glyph, IconName},
     div,
     prelude::FluentBuilder as _,
-    App, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
 };
 
 use super::mark::mark;

@@ -168,10 +168,12 @@ async fn signing_with_one_stopped_voter_survives_repeated_reply_cuts() {
             sign().await;
         }
         group.network.cut(follower, leader, true);
-        assert!(store
-            .sign_renewal(&grant, |_, _| panic!("no acknowledging majority"))
-            .await
-            .is_err());
+        assert!(
+            store
+                .sign_renewal(&grant, |_, _| panic!("no acknowledging majority"))
+                .await
+                .is_err()
+        );
         group.network.cut(follower, leader, false);
     }
     sign().await;
@@ -256,18 +258,22 @@ async fn delayed_links_keep_fresh_read_index_and_renewal_then_an_isolated_leader
     assert!(store.leader_barrier().await.is_err());
     assert!(started.elapsed() <= refusal, "{:?}", started.elapsed());
     let started = tokio::time::Instant::now();
-    assert!(store
-        .sign_renewal(&grant, |_, _| panic!("no acknowledging majority"))
-        .await
-        .is_err());
+    assert!(
+        store
+            .sign_renewal(&grant, |_, _| panic!("no acknowledging majority"))
+            .await
+            .is_err()
+    );
     assert!(started.elapsed() <= refusal, "{:?}", started.elapsed());
-    assert!(store
-        .propose_leader_command(
-            authority,
-            heartbeat_fixture(store, 9_571, "Isolated renewal"),
-        )
-        .await
-        .is_err());
+    assert!(
+        store
+            .propose_leader_command(
+                authority,
+                heartbeat_fixture(store, 9_571, "Isolated renewal"),
+            )
+            .await
+            .is_err()
+    );
     group.close().await;
 }
 
@@ -325,10 +331,12 @@ async fn loss_wait_restarts_when_a_renewal_check_observes_clock_uncertainty() {
                 .unwrap();
             let cutoff = leader.renewal_cutoff().await.unwrap().unwrap();
             assert_eq!(cutoff.through, grant.applied);
-            assert!(leader
-                .propose_leader_command(authority, leader_test_command())
-                .await
-                .is_err());
+            assert!(
+                leader
+                    .propose_leader_command(authority, leader_test_command())
+                    .await
+                    .is_err()
+            );
 
             // The loss lane never sees the bad sample directly. Its next
             // read alone would make the original wait appear complete.
@@ -367,10 +375,12 @@ async fn loss_wait_tracks_the_latest_renewal_read_even_above_the_grant_cutoff() 
         .propose_leader_command(authority, command)
         .await
         .unwrap();
-    assert!(leader
-        .propose_leader_command(authority, leader_test_command())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, leader_test_command())
+            .await
+            .is_err()
+    );
     loss_clock(gate, 100, 50);
     let cutoff = leader.renewal_cutoff().await.unwrap().unwrap();
     assert_eq!(cutoff.through, grant.applied);
@@ -414,10 +424,12 @@ async fn loss_wait_restarts_on_progress_failure_or_final_clock_regression() {
             .await
             .unwrap();
         let cutoff = store.renewal_cutoff().await.unwrap().unwrap();
-        assert!(store
-            .propose_leader_command(authority, leader_test_command())
-            .await
-            .is_err());
+        assert!(
+            store
+                .propose_leader_command(authority, leader_test_command())
+                .await
+                .is_err()
+        );
 
         // The checks before and after ReadIndex see 20 and 30. A final
         // sample above 20 can still go backwards relative to the latest

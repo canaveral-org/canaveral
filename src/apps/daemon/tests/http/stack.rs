@@ -614,11 +614,13 @@ async fn a_stack_file_is_applied_changed_and_cleaned_up() {
 
     // The release reports removal only once the fixture host confirms it.
     assert!(stack.list("routes").await.is_empty());
-    assert!(stack
-        .list("services")
-        .await
-        .iter()
-        .all(|row| row["spec"]["name"] != "worker"));
+    assert!(
+        stack
+            .list("services")
+            .await
+            .iter()
+            .all(|row| row["spec"]["name"] != "worker")
+    );
     let (code, plan) = stack.run("plan", &first, &[]).await;
     assert_eq!((code, &plan["state"]), (0, &json!("ready")), "{plan:#}");
     assert!(plan["beingRemoved"].as_array().unwrap().is_empty());
@@ -699,10 +701,12 @@ async fn stack_history_and_rollback_restore_the_pinned_containers_and_keep_saved
     assert_eq!(history[0]["services"][0]["images"]["web"], next_digest);
     assert_eq!(history[1]["services"][0]["images"]["web"], DIGEST);
     assert!(history[0]["createdAt"].as_u64().unwrap() > 0);
-    assert!(!history[0]["createdBy"]["displayName"]
-        .as_str()
-        .unwrap()
-        .is_empty());
+    assert!(
+        !history[0]["createdBy"]["displayName"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         history[0]["changedServices"],
         json!(["web", "api", "added"])
@@ -745,11 +749,13 @@ async fn stack_history_and_rollback_restore_the_pinned_containers_and_keep_saved
     }
     assert_eq!(find(stack.list("volumes").await, "uploads"), volume);
     assert_eq!(find(stack.list("services").await, "other"), other);
-    assert!(stack
-        .list("routes")
-        .await
-        .iter()
-        .all(|route| route["state"] == "deleting"));
+    assert!(
+        stack
+            .list("routes")
+            .await
+            .iter()
+            .all(|route| route["state"] == "deleting")
+    );
 
     let (code, _, message) = stack
         .call_with_stderr(&["rollback", "shop", "--to", "1", "--remove"])
@@ -765,16 +771,20 @@ async fn stack_history_and_rollback_restore_the_pinned_containers_and_keep_saved
         .await;
     assert_eq!(code, 0, "{removed}");
     assert_eq!(removed["removedServices"], json!(["added"]));
-    assert!(stack
-        .list("services")
-        .await
-        .iter()
-        .all(|row| row["spec"]["name"] != "added"));
-    assert!(removed["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|step| { step["service"] == "added" && step["action"] == "removed" }));
+    assert!(
+        stack
+            .list("services")
+            .await
+            .iter()
+            .all(|row| row["spec"]["name"] != "added")
+    );
+    assert!(
+        removed["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| { step["service"] == "added" && step["action"] == "removed" })
+    );
     let (code, watched) = stack.call(&["watch", "shop", "4"]).await;
     assert_eq!(code, 0, "{watched}");
     assert_eq!(watched["number"], 4);

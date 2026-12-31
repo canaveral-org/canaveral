@@ -8,7 +8,7 @@ use crate::{
     node_enrolment::control::renewal_replication_tests::four_failover_vm_voters,
     remote_placement::PlacementReconciler,
 };
-use canaveral_domain::testing::compute::{vm_spec, VmExecutionPlan};
+use canaveral_domain::testing::compute::{VmExecutionPlan, vm_spec};
 
 /// One full pass of the leader's placement reconciler: every page of the
 /// permanent scan, as one tick of `remote_placement::run` does.
@@ -654,10 +654,12 @@ async fn cooperative_drain_moves_a_cluster_vm_through_the_leader_reconciler() {
         None
     );
     let (observations, _, _) = store.loss_detector_state().await.unwrap();
-    assert!(observations
-        .iter()
-        .all(|host| host.node != h1.subject.actor()
-            || !(host.liveness.suspect() || host.loss_recorded)));
+    assert!(
+        observations
+            .iter()
+            .all(|host| host.node != h1.subject.actor()
+                || !(host.liveness.suspect() || host.loss_recorded))
+    );
     let source = fixture_node(&store, h1.subject.node_id).await;
     assert!(!source.cluster.placement.fenced);
     let snapshot = store.read_control_snapshot().await.unwrap().unwrap();

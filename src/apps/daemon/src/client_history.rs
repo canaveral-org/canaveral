@@ -2,7 +2,7 @@
 //! Sending audit batches never runs in the stream's data path.
 use crate::{api::State, now, private_file};
 use canaveral_domain::{
-    Actor, Applied, ClientHistoryRow, CommandV2, Mutation, Store, CLIENT_HISTORY_BATCH,
+    Actor, Applied, CLIENT_HISTORY_BATCH, ClientHistoryRow, CommandV2, Mutation, Store,
 };
 use std::{
     collections::BTreeMap,
@@ -303,8 +303,8 @@ impl Journal {
         let mut next_batch = tokio::time::Instant::now();
         loop {
             tokio::select! {
-                _ = tokio::time::sleep(PERIOD) => {}
-                _ = self.ready.notified() => {}
+                () = tokio::time::sleep(PERIOD) => {}
+                () = self.ready.notified() => {}
             }
             let Some(state) = state.upgrade() else { return };
             loop {
@@ -422,7 +422,7 @@ impl Connection {
         let id = self.id;
         self.finished = true;
         let _ = tokio::task::spawn_blocking(move || {
-            journal.close(id, bytes_from_client, bytes_to_client, reason)
+            journal.close(id, bytes_from_client, bytes_to_client, reason);
         })
         .await;
     }
@@ -464,7 +464,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn journal_proposals_wait_a_second_after_success_and_failure() {
-        use tokio::time::{sleep, Instant};
+        use tokio::time::{Instant, sleep};
 
         let started = Instant::now();
         let mut next_batch = started;
@@ -544,7 +544,7 @@ mod tests {
             ..first.clone()
         };
         journal
-            .record_attempt(first.clone(), "client_no_healthy_copy", || 121)
+            .record_attempt(first, "client_no_healthy_copy", || 121)
             .unwrap();
         journal
             .record_attempt(second, "client_no_healthy_copy", || 135)
@@ -573,7 +573,7 @@ mod tests {
             .record_attempt(first.clone(), "client_connection_refused", || 177)
             .unwrap();
         journal
-            .record_attempt(other_port.clone(), "client_connection_refused", || 178)
+            .record_attempt(other_port, "client_connection_refused", || 178)
             .unwrap();
         let sent = journal.batch_at(180);
         assert_eq!(sent.len(), 2);
@@ -583,7 +583,7 @@ mod tests {
         };
         // Its clock says the previous minute even though handoff won the lock.
         journal
-            .record_attempt(late.clone(), "client_connection_refused", || 179)
+            .record_attempt(late, "client_connection_refused", || 179)
             .unwrap();
         let journal = Journal::open(path).unwrap();
         let restarted = ClientHistoryRow {
@@ -591,7 +591,7 @@ mod tests {
             ..first
         };
         journal
-            .record_attempt(restarted.clone(), "client_connection_refused", || 179)
+            .record_attempt(restarted, "client_connection_refused", || 179)
             .unwrap();
         let recovered = journal.batch_at(180);
         assert_eq!(recovered.len(), 4);
@@ -603,7 +603,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_restarted_journal_drains_an_old_conflicting_attempt_and_other_receipts() {
-        use canaveral_domain::{testing::advance_memory_fixture_clock, MemoryStore};
+        use canaveral_domain::{MemoryStore, testing::advance_memory_fixture_clock};
         let store = MemoryStore::default();
         advance_memory_fixture_clock(&store, 179);
         let send = |rows| {

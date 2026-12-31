@@ -198,9 +198,11 @@ impl ServiceWithVolume {
         attest(&mut self.tx, SECOND);
         assert!(self.volume_work().is_none());
         assert!(!matches!(self.cleanup(), Applied::Rejected(_)));
-        assert!(permanent::report_permit(&self.tx, self.service, 0)
-            .unwrap()
-            .is_none());
+        assert!(
+            permanent::report_permit(&self.tx, self.service, 0)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// The host detaches the volume of its ended `work` and proves it.
@@ -305,9 +307,11 @@ fn reserved_volume_explains_lost_contact_before_the_offer() {
         },
     ));
     assert_eq!(reserve_replica(&mut f.tx, f.service, 0), SECOND);
-    assert!(permanent::report_permit(&f.tx, f.service, 0)
-        .unwrap()
-        .is_none());
+    assert!(
+        permanent::report_permit(&f.tx, f.service, 0)
+            .unwrap()
+            .is_none()
+    );
     check_volume_contact(&mut f);
 }
 
@@ -754,9 +758,11 @@ fn volume_work_prepares_the_whole_set_and_releases_only_remaining_grants_after_e
     }
     assert!(f.volume_work().is_none());
     assert!(!matches!(f.cleanup(), Applied::Rejected(_)));
-    assert!(permanent::report_permit(&f.tx, f.service, 0)
-        .unwrap()
-        .is_none());
+    assert!(
+        permanent::report_permit(&f.tx, f.service, 0)
+            .unwrap()
+            .is_none()
+    );
 }
 
 impl ServiceWithVolume {

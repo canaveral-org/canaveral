@@ -1,27 +1,27 @@
 use super::*;
 use canaveral_domain::{
-    LeaseAdmission, LeasePosition, LeaseRenewal, ProtectedExecution, LEASE_DURATION_NS,
+    LEASE_DURATION_NS, LeaseAdmission, LeasePosition, LeaseRenewal, ProtectedExecution,
 };
 use canaveral_store::{
+    SqliteStore,
     replication::{
         Configuration, LeaderCommandAuthority, LeaderCommandError, MembershipView,
         RenewalCommitEvidence, RenewalError, Revision,
     },
-    SqliteStore,
 };
 use canaveral_supervisor::{
-    renewal::{
-        Execution, Heartbeat, LeaseDuration, LogId, Message, RenewalGrant, RenewalPolicy, Roster,
-        HEARTBEAT_INTERVAL,
-    },
     ClockOrigin, Instant as LeaseInstant, Placement, Request as LeaseRequest,
     Target as LeaseTarget,
+    renewal::{
+        Execution, HEARTBEAT_INTERVAL, Heartbeat, LeaseDuration, LogId, Message, RenewalGrant,
+        RenewalPolicy, Roster,
+    },
 };
 use canaverald::{
     control_features::OrdinaryRenewal,
     control_proof::CheckpointEvidence,
     control_renewal::{
-        renewal_roster_from_verified_checkpoint, roster_from_verified_checkpoint, AuthorityEpoch,
+        AuthorityEpoch, renewal_roster_from_verified_checkpoint, roster_from_verified_checkpoint,
     },
 };
 
@@ -70,7 +70,7 @@ fn stable_voters(
     epoch: AuthorityEpoch,
 ) -> Result<Revision, StartupRefusal> {
     if !epoch.admits(view.epoch)
-        || !matches!(&view.committed.voter_sets[..], [voters] if voters.contains(&local))
+        || !matches!(&*view.committed.voter_sets, [voters] if voters.contains(&local))
         || !view.committed.learners.is_empty()
     {
         return Err(StartupRefusal::RequiresStableVoter);
@@ -718,7 +718,7 @@ fn heartbeat(renewal: &LeaseRenewal) -> Heartbeat {
 }
 
 pub(super) fn decode_message(envelope: &str) -> Result<Message, Refused> {
-    if envelope.len() > 4096usize.div_ceil(3) * 4 {
+    if envelope.len() > 4096_usize.div_ceil(3) * 4 {
         return Err(Refused::InvalidRequest);
     }
     let bytes = STANDARD
@@ -1003,10 +1003,10 @@ pub(super) async fn grant(
     let issuer = authority.leader.node_id;
     let key = key_from_base64(key).map_err(|_| Refused::Unavailable)?;
     if checkpoint.authorities.get(&issuer) != Some(ca)
-        || !roster
+        || roster
             .keys
             .get(&issuer)
-            .is_some_and(|expected| key.public_key_raw() == expected)
+            .is_none_or(|expected| key.public_key_raw() != expected)
     {
         return Err(Refused::Unavailable);
     }

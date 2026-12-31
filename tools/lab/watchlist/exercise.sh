@@ -12,7 +12,7 @@ request() { curl --noproxy '*' -fsS --max-time 10 -H 'X-Watchlist: 1' -H 'Conten
 await_list() {
   local until_ready=$((SECONDS + 30))
   until request list | jq -e "$1" >/dev/null; do
-    (( SECONDS < until_ready )) || exit 1
+    ((SECONDS < until_ready)) || exit 1
     sleep 0.5
   done
 }

@@ -258,7 +258,7 @@ pub fn authorise_under(
         | (Principal::Internal, Action::Internal) => true,
         (_, SignIn | RedeemSetup) => return Err(ErrorCode::InvalidCredentials),
         (Anonymous | RevokedSession | Setup { .. } | Node, _) => {
-            return Err(ErrorCode::Unauthenticated)
+            return Err(ErrorCode::Unauthenticated);
         }
         (Session { operator: true, .. }, IssueFirstOwnerSetup) => true,
         (_, IssueFirstOwnerSetup) => return Err(ErrorCode::NotFound),

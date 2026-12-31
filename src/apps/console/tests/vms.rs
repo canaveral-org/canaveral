@@ -12,10 +12,10 @@ use canaveral_console::{
     screens::{change_dialog::Stage, vm::VmScreen},
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, press, retype, settle, spoken, visit, Fixture, BUILDER,
-    IMAGE, LAB, PROJECT,
+    BUILDER, Fixture, IMAGE, LAB, PROJECT, click, dialog_open, open, operations, press, retype,
+    settle, spoken, visit,
 };
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::json;

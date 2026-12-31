@@ -4,17 +4,17 @@
 use std::collections::HashSet;
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, rgb, svg, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _, px, rgb, svg,
 };
 
 use super::{
+    BlockView, GroupId, Refusal, Zoom,
     outline::told_apart,
     paint::OVERVIEW,
-    scene::{count, Item},
-    view::{surface, CanvasView, Gesture},
-    BlockView, GroupId, Refusal, Zoom,
+    scene::{Item, count},
+    view::{CanvasView, Gesture, surface},
 };
 use crate::{
     kit::{
@@ -217,7 +217,7 @@ impl CanvasView {
                         Item::Block(id) => {
                             self.scene.node_for(id).map_or(found.item, |node| node.id)
                         }
-                        _ => found.item,
+                        Item::Group(_) => found.item,
                     },
                 })
                 .collect();
@@ -241,7 +241,7 @@ impl CanvasView {
         let found = search.found.get(search.marked)?;
         match found.item {
             Item::Block(block) => self.scene.node_for(block).map(|node| node.id),
-            item => Some(item),
+            item @ Item::Group(_) => Some(item),
         }
     }
 
@@ -288,7 +288,7 @@ impl CanvasView {
         }
         let node = match found.item {
             Item::Block(id) => self.scene.node_for(id),
-            _ => self.scene.node(found.item),
+            Item::Group(_) => self.scene.node(found.item),
         };
         let Some(area) = node.map(|node| node.area) else {
             if self.notice.is_none() {
@@ -298,7 +298,7 @@ impl CanvasView {
         };
         match found.item {
             Item::Block(id) => self.select(Some(id), cx),
-            _ => self.select_item(Some(found.item), cx),
+            Item::Group(_) => self.select_item(Some(found.item), cx),
         }
         // From far away it could be seen, but not read.
         if self.aimed().zoom < OVERVIEW {

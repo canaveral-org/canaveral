@@ -1,4 +1,5 @@
 #!/bin/busybox sh
+# shellcheck disable=SC2292 # Plain sh, so that any BusyBox runs it.
 # PID 1 on the nested guest. There is no default route and no mounted disk.
 set -eu
 b=/bin/busybox

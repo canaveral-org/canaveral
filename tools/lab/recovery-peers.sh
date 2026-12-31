@@ -4,10 +4,10 @@
 set -euo pipefail
 umask 077
 [[ $# == 1 && -z ${CANAVERAL_LAB_PROFILE:-} &&
-   $1 =~ ^/opt/canaveral-lab/target/debug/deps/canaveral_store-[0-9a-f]{16}$ ]] || {
-  echo 'usage: recovery-peers.sh STORE_TEST_IN_CVL_LAB_B (default profile)' >&2
-  exit 2
-}
+  $1 =~ ^/opt/canaveral-lab/target/debug/deps/canaveral_store-[0-9a-f]{16}$ ]] || {
+    echo 'usage: recovery-peers.sh STORE_TEST_IN_CVL_LAB_B (default profile)' >&2
+    exit 2
+  }
 lab=$(cd "$(dirname "$0")" && pwd -P)/lab
 lower() { "$lab" run cvl-lab-b -- "$@"; }
 higher() { "$lab" run cvl-lab-a -- "$@"; }
@@ -39,7 +39,7 @@ trap cleanup EXIT
 read -r low left < <(storage lower b)
 read -r high right < <(storage higher a)
 [[ $low != "$high" && $left =~ ^/tmp/cvl-peer\.[[:alnum:]]{8}$ &&
-   $right =~ ^/tmp/cvl-peer\.[[:alnum:]]{8}$ ]]
+  $right =~ ^/tmp/cvl-peer\.[[:alnum:]]{8}$ ]]
 id=recovery::tests::publish::peer_exchange_lab
 lower bash -ec '
   [[ -f $1 && -x $1 && ! -L $1 ]]

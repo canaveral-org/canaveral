@@ -19,10 +19,10 @@
 use crate::apply::obj;
 use crate::apply::scope::{OwnedKey, Owner};
 use crate::{
-    volume_engine_id, Collection, EphemeralScope, Object, PinnedServiceImages, ProjectScope,
-    Record, RecordKey, Resource, SecretDeliveries, StorageResult, StoreError, Subject, Timestamp,
-    Version, VolumeCopy, VolumeEngineFloor, VolumeMove, VolumeRecoveryAction, VolumeRecoveryAudit,
-    VolumeSnapshotData,
+    Collection, EphemeralScope, Object, PinnedServiceImages, ProjectScope, Record, RecordKey,
+    Resource, SecretDeliveries, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
+    VolumeEngineFloor, VolumeMove, VolumeRecoveryAction, VolumeRecoveryAudit, VolumeSnapshotData,
+    volume_engine_id,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -457,9 +457,11 @@ mod tests {
         assert!(lines.contains(&"pub struct $name($inner);"));
         // The recovery audit key's fields stay private.
         for field in ["actor", "operation_id", "object", "action", "at"] {
-            assert!(!lines
-                .iter()
-                .any(|line| line.starts_with("pub") && line.contains(&format!(" {field}: "))));
+            assert!(
+                !lines
+                    .iter()
+                    .any(|line| line.starts_with("pub") && line.contains(&format!(" {field}: ")))
+            );
         }
         // ExecutionVolumes is one of the sealed newtypes.
         assert!(lines.contains(&"ExecutionVolumesKey(Version)"));

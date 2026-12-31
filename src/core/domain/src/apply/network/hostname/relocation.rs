@@ -54,7 +54,7 @@ pub(super) fn prepare(
     let target_listener = reservation(reader, target_id)?;
     let source_allows = source_addresses.contains(&address);
     let target_allows = target_addresses.contains(&address);
-    let target_listens = listens(&target_listener, target.actor, address);
+    let target_listens = listens(target_listener.as_ref(), target.actor, address);
     let target_has_address = target_listens && target_allows;
 
     let target_bound = claim
@@ -68,7 +68,9 @@ pub(super) fn prepare(
     else {
         return Err(ErrorCode::HostnameAddressSourceMismatch.into());
     };
-    if !(listens(&source_listener, source, address) && (source_allows || target_has_address)) {
+    if !(listens(source_listener.as_ref(), source, address)
+        && (source_allows || target_has_address))
+    {
         return Err(ErrorCode::HostnameAddressSourceMismatch.into());
     }
     let old = &claim.nodes[index];
@@ -195,12 +197,16 @@ fn already_moved(
         .nodes
         .iter()
         .any(|binding| binding.node == target.actor && !binding.withdrawn)
-        && listens(&reservation(reader, target_id)?, target.actor, address)
+        && listens(
+            reservation(reader, target_id)?.as_ref(),
+            target.actor,
+            address,
+        )
         && ingress::addresses(reader, target.actor)?.contains(&address))
 }
 
 fn listens(
-    reservation: &Option<(NodeActor, SharedWebListeners)>,
+    reservation: Option<&(NodeActor, SharedWebListeners)>,
     node: NodeActor,
     address: IpAddr,
 ) -> bool {

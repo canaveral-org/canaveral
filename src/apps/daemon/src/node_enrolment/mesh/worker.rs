@@ -4,7 +4,10 @@ use clap::Args;
 use tokio::net::UnixStream;
 
 #[derive(Args)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(crate) struct Worker {
     #[arg(long)]
     socket: PathBuf,
@@ -155,8 +158,8 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node_enrolment::mesh::tests::{plan, subject, Machine};
-    use serde_json::{json, Value};
+    use crate::node_enrolment::mesh::tests::{Machine, plan, subject};
+    use serde_json::{Value, json};
     use std::cell::Cell;
 
     #[tokio::test]
@@ -228,8 +231,8 @@ mod tests {
 mod native {
     use super::*;
     use canaveral_mesh::{
+        DIRECT_FRESHNESS, FileRevisionStore, InterfaceConfig, Path as MeshPath, PathEvidence,
         linux::{LinuxAdapter, LinuxClock, LinuxConfig, RouteChanges, Transport},
-        FileRevisionStore, InterfaceConfig, Path as MeshPath, PathEvidence, DIRECT_FRESHNESS,
     };
     use std::{
         cell::Cell,

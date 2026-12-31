@@ -1,8 +1,8 @@
 use super::{
-    control::{self, ControlState},
     CommittedTrustEvidence, LogPosition, MembershipError, Revision,
+    control::{self, ControlState},
 };
-use crate::{raft::Prepared, SqliteStore};
+use crate::{SqliteStore, raft::Prepared};
 use canaveral_domain::{Fingerprint, StorageResult};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

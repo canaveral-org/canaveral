@@ -2,9 +2,9 @@
 
 use super::{indexed_scroll, measure};
 use gpui_kit::{
-    component::WindowExt as _, div, prelude::FluentBuilder as _, AnyElement, App, Div,
-    InteractiveElement as _, ParentElement as _, ScrollHandle, SharedString,
+    AnyElement, App, Div, InteractiveElement as _, ParentElement as _, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    component::WindowExt as _, div, prelude::FluentBuilder as _,
 };
 
 /// The change buttons and any error about the form as a whole.

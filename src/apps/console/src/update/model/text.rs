@@ -67,7 +67,7 @@ fn problem(problem: &Problem) -> Vec<String> {
             return vec![
                 format!("The new version needs macOS {system} or later."),
                 "This version keeps working.".into(),
-            ]
+            ];
         }
         Problem::Refused(Refusal::NotNewer) => [
             "The build that was offered is not newer than this one, so it was refused.",
@@ -97,7 +97,7 @@ fn problem(problem: &Problem) -> Vec<String> {
                     path.parent().unwrap_or(path).display()
                 ),
                 "Then move the app back to where it was.".into(),
-            ]
+            ];
         }
     };
     texts.map(String::from).into()

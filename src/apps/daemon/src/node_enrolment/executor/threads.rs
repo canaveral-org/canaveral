@@ -4,8 +4,8 @@
 
 use super::*;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 /// The runtime every executor thread shares for control requests.
@@ -73,13 +73,15 @@ pub(super) fn spawn_reads<C, T, F>(
 where
     F: Future<Output = Result<T, Failure>>,
 {
-    spawn("host-endpoint-reads", move || loop {
-        let next = std::time::Instant::now() + period;
-        let result = read().map(|(context, request)| (context, bounded(&io, bound, request)));
-        if !apply(result) {
-            return;
+    spawn("host-endpoint-reads", move || {
+        loop {
+            let next = std::time::Instant::now() + period;
+            let result = read().map(|(context, request)| (context, bounded(&io, bound, request)));
+            if !apply(result) {
+                return;
+            }
+            std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
         }
-        std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
     })
 }
 
@@ -302,7 +304,7 @@ mod tests {
                 }))
             },
             move |result: Result<((), Result<u32, Failure>), Failure>| {
-                sent.send(result.ok().and_then(|(_, read)| read.ok()))
+                sent.send(result.ok().and_then(|((), read)| read.ok()))
                     .unwrap();
                 false
             },
@@ -414,9 +416,7 @@ mod tests {
         let counted = polls.clone();
         let mut dns = Polling::start(&DNS, move || {
             outside_runtime();
-            if counted.fetch_add(1, Ordering::AcqRel) == 2 {
-                panic!("poll failed");
-            }
+            assert!(counted.fetch_add(1, Ordering::AcqRel) != 2, "poll failed");
         })
         .unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(10);

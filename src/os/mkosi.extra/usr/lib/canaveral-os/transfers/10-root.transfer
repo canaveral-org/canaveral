@@ -1,0 +1,16 @@
+# The updater fills in the server, the folder and the track.
+[Transfer]
+ProtectVersion=%A
+
+[Source]
+Type=url-file
+Path={folder}
+MatchPattern=canaveral-{track}_@v.root-%a.raw
+
+[Target]
+Type=partition
+Path=auto
+MatchPattern=canaveral_@v
+MatchPartitionType=root
+InstancesMax=2
+ReadOnly=yes

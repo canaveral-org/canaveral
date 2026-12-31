@@ -20,7 +20,11 @@ pub mod client_stream;
 #[path = "config/compose.rs"]
 pub mod compose;
 #[cfg(not(any(test, feature = "testing")))]
-#[allow(dead_code, unreachable_pub)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    reason = "public only for the integration tests"
+)]
 #[path = "config/compose.rs"]
 mod compose;
 pub mod compute;
@@ -38,8 +42,8 @@ use access::remote as capability_channel;
 #[doc(hidden)]
 pub mod capability_lines {
     pub use crate::access::{
-        contract_error, Answer, Ask, CarriedConnector, CarriedTargets, Carrier, Job,
-        DISPLAY_FRAME_BYTES,
+        Answer, Ask, CarriedConnector, CarriedTargets, Carrier, DISPLAY_FRAME_BYTES, Job,
+        contract_error,
     };
 }
 
@@ -59,7 +63,12 @@ pub mod openapi;
 #[cfg(feature = "testing")]
 pub mod reconcile;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub, unused_imports)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "public only for the integration tests"
+)]
 mod reconcile;
 // The Linux control host runs detached volume work through NodeIdentity.
 // Only tests can drive individual storage steps directly.
@@ -67,13 +76,23 @@ mod reconcile;
 #[path = "config/storage.rs"]
 pub mod storage_compose;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub, unused_imports)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "public only for the integration tests"
+)]
 #[path = "config/storage.rs"]
 mod storage_compose;
 #[cfg(feature = "testing")]
 pub mod storage_host;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub, unused_imports)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "public only for the integration tests"
+)]
 mod storage_host;
 #[doc(hidden)]
 pub use storage_host::member as member_volumes;
@@ -88,7 +107,12 @@ mod watch;
 #[cfg(feature = "testing")]
 pub mod workload_host;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub, unused_imports)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "public only for the integration tests"
+)]
 mod workload_host;
 
 pub use access::{
@@ -102,28 +126,28 @@ pub use access::{
     TargetConnector,
 };
 pub use api::{
-    build, machine_router, ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver,
-    ImageInspection, ImageRegistry, TxtLookup,
+    ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver, ImageInspection, ImageRegistry,
+    TxtLookup, build, machine_router,
 };
 
 pub use diagnostics::{
-    container_renewal_problem, renewal_problem_message, ControlSetReport, Diagnostics,
-    UnconfirmedMember, CONTAINER_RENEWAL_DISABLED, CONTAINER_RENEWAL_REQUIRES_REPLICATION,
+    CONTAINER_RENEWAL_DISABLED, CONTAINER_RENEWAL_REQUIRES_REPLICATION, ControlSetReport,
+    Diagnostics, UnconfirmedMember, container_renewal_problem, renewal_problem_message,
 };
 pub use host::{
+    Bootstrap, CONTROL_CHANGE_FEATURE, EXECUTOR_FEATURES_FILE, LossBootstrap, NodeIdentity,
     executor_features_beside, host_inventory, initialise, initialise_durable,
-    initialise_durable_with_loss_policy, inventory, Bootstrap, LossBootstrap, NodeIdentity,
-    CONTROL_CHANGE_FEATURE, EXECUTOR_FEATURES_FILE,
+    initialise_durable_with_loss_policy, inventory,
 };
 pub use limits::Limits;
 pub use secret_custody::{Sealing, SecretCustody, SecretIntent};
-pub use transport::{serve_ports, BoundListener, ListenConfig};
+pub use transport::{BoundListener, ListenConfig, serve_ports};
 pub use watch::ChangeSignal;
 
 use axum::{
-    http::{header, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
     Json,
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use canaveral_domain::{ErrorCode, Problem, StoreError, Timestamp};
 use std::time::{SystemTime, UNIX_EPOCH};

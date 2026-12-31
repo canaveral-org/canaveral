@@ -11,7 +11,10 @@ usage='usage: boot.sh IMAGE.qcow2 desktop|browser [PROBE]'
 base=$(realpath "${1:?$usage}")
 kind=${2:?$usage}
 probe=${3:-}
-case $kind in desktop|browser) ;; *) echo "$usage" >&2; exit 2 ;; esac
+case $kind in desktop | browser) ;; *)
+  echo "$usage" >&2; exit 2
+  ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 # The guest's console output. umask 077 would hide it from the user who uploads it.
@@ -63,8 +66,8 @@ wait "$guest" || guest_status=$?
 guest=
 # The guest writes the marker only after every check passed.
 stage=$(virt-cat -a disk /root/trial/result) || stage=unknown
-case "$stage" in agent|chromium|firefox|webkit|passed) ;; *) stage=unknown ;; esac
-if (( guest_status != 0 )); then
+case "$stage" in agent | chromium | firefox | webkit | passed) ;; *) stage=unknown ;; esac
+if ((guest_status != 0)); then
   echo "Guest exited with status $guest_status during $stage" >&2
   tail -n 200 "$serial" >&2 || true
   exit "$guest_status"
@@ -82,7 +85,7 @@ fi
 [[ $kind == browser ]] || exit 0
 convert -size 48x64 xc:'#135389' xc:'#e7a729' +append -depth 8 rgb:expected.rgb
 for engine in chromium firefox webkit; do
-  virt-cat -a disk "/root/trial/$engine.png" > page.png
+  virt-cat -a disk "/root/trial/$engine.png" >page.png
   test "$(identify -format '%m %wx%h' page.png)" = 'PNG 96x64'
   convert page.png -depth 8 rgb:actual.rgb
   cmp expected.rgb actual.rgb

@@ -4,31 +4,30 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListState, ParentElement, Render, Styled,
-    TestSupportExt as _, Window,
+    TestSupportExt as _, Window, div,
 };
 use jiff::tz::TimeZone;
 
 use crate::{
     api::{
-        service_logs::{LogReader, ReadState},
         Place,
+        service_logs::{LogReader, ReadState},
     },
     kit::{
-        self, log_view,
+        self, Pick, log_view,
         search::{SearchField, SearchKey},
-        Pick,
     },
 };
 
 use super::{
+    Close, ServicePanel,
     model::{
         log_words as words,
-        logs::{brought_up, collect_keys, Entry, Filter, History, Key, PageChanges, Sources},
+        logs::{Entry, Filter, History, Key, PageChanges, Sources, brought_up, collect_keys},
     },
     view::said,
-    Close, ServicePanel,
 };
 
 pub(super) struct LogView {
@@ -175,7 +174,7 @@ impl LogView {
         if changed {
             match state {
                 ReadState::Current if matches!(self.last, ReadState::Behind(_)) => {
-                    say.push(words::CURRENT.into())
+                    say.push(words::CURRENT.into());
                 }
                 ReadState::Behind(since) => say.push(words::behind(since, &self.zone)),
                 ReadState::Missing => say.push(words::MISSING.into()),
@@ -327,15 +326,15 @@ impl LogView {
                 {
                     return;
                 }
-                if this.filter != filter {
-                    this.refilter(cx);
-                    cx.notify();
-                } else {
+                if this.filter == filter {
                     // Lines that arrived or left meanwhile do not start the
                     // search again: it would never end while many arrive.
                     let (keys, lines) = brought_up(found, serial, &filter, &reader.history);
                     this.applied = filter;
                     this.replace(keys, lines, cx);
+                } else {
+                    this.refilter(cx);
+                    cx.notify();
                 }
             });
         })
@@ -813,7 +812,7 @@ impl ServicePanel {
         let sources = Sources::new(&read.resource, service.nodes(cx));
         let logs = cx.new(|cx| LogView::new(self.place, sources, self.beside.clone(), window, cx));
         logs.update(cx, |logs, cx| {
-            logs.set_paused(self.change_unavailable.is_some(), cx)
+            logs.set_paused(self.change_unavailable.is_some(), cx);
         });
         let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
             let service = this.service.read(cx).service().clone();

@@ -367,11 +367,11 @@ fn a_damaged_or_different_source_is_refused() {
     let other_size = [&header(size + 4096)[..], &[0; 16]].concat();
     assert_eq!(message(&other_size), "volume copy source does not match");
     let start = [&header(size)[..], &[0; 16]].concat();
-    let damaged = [&start[..], &[DATA], &[1; 32], &[5; BLOCK]].concat();
+    let damaged = [(&*start), &[DATA], &[1; 32], &[5; BLOCK]].concat();
     assert_eq!(message(&damaged), "volume copy block is damaged");
     let kept = bytes(new.target(Pass::Final).disk());
     assert_eq!(kept, vec![0; BLOCKS * BLOCK]);
-    let wrong_sum = [&start[..], &[SAME; BLOCKS], &[1; 32]].concat();
+    let wrong_sum = [(&*start), &[SAME; BLOCKS], &[1; 32]].concat();
     assert_eq!(message(&wrong_sum), "volume copy checksum does not match");
 }
 

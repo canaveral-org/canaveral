@@ -12,7 +12,7 @@ pub fn explain_hostname(status: &HostnameStatus, now: u64) -> Vec<String> {
     match status.state {
         HostnameState::Released => return vec!["The hostname is withdrawn.".into()],
         HostnameState::Withdrawing => {
-            return vec!["The hostname is being withdrawn. Nodes still have to close it.".into()]
+            return vec!["The hostname is being withdrawn. Nodes still have to close it.".into()];
         }
         _ => {}
     }
@@ -139,7 +139,9 @@ fn refusal(reason: &Failure) -> &'static str {
         Failure::ChallengeTimedOut => "The certificate authority did not finish its check in time.",
         Failure::ValidationRejected => "The certificate authority's check of the hostname failed.",
         Failure::FinalisationRejected => "The certificate authority did not sign the certificate.",
-        Failure::CertificateRejected => "The certificate authority sent a certificate that does not fit.",
+        Failure::CertificateRejected => {
+            "The certificate authority sent a certificate that does not fit."
+        }
         Failure::HostnameWrappingKeyUnavailable => {
             "The control node could not read its wrapping key for certificates."
         }
@@ -181,9 +183,7 @@ fn waits(reason: &Node) -> Option<&'static str> {
         Node::NetworkPending => "is still connecting to the project network.",
         Node::CertificatePending => "is still fetching the certificate.",
         Node::ListenerPending => "is still opening its port.",
-        Node::ListenerAddressInUse => {
-            "cannot open its port, because another program uses it."
-        }
+        Node::ListenerAddressInUse => "cannot open its port, because another program uses it.",
         Node::DescriptorLimitInsufficient => {
             "cannot open enough connections. Raise its limit for open files."
         }
@@ -196,7 +196,7 @@ fn waits(reason: &Node) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     const NODE: &str = "00000000-0000-0000-0000-000000000004";
 
@@ -233,7 +233,9 @@ mod tests {
         );
         assert_eq!(
             pending,
-            ["The hostname is not verified yet. Add a TXT record _canaveral.www.example.com with the value canaveral-v1=example, then run verify."]
+            [
+                "The hostname is not verified yet. Add a TXT record _canaveral.www.example.com with the value canaveral-v1=example, then run verify."
+            ]
         );
 
         let failed = explain_hostname(
@@ -249,7 +251,9 @@ mod tests {
         );
         assert_eq!(
             failed,
-            ["The certificate could not be requested. The certificate authority could not reach port 80 of the hostname. Check the address in DNS, the router and the firewall. The next attempt starts in about 5 minutes."]
+            [
+                "The certificate could not be requested. The certificate authority could not reach port 80 of the hostname. Check the address in DNS, the router and the firewall. The next attempt starts in about 5 minutes."
+            ]
         );
 
         let rechecked = |result: &str| {

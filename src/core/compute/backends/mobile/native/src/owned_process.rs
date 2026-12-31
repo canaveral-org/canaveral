@@ -1,20 +1,20 @@
 //! Dedicated child process group with a WNOWAIT-pinned leader and kernel socket ownership.
 use crate::socket_owner;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Default)]
-pub struct OwnedProcess {
+pub(crate) struct OwnedProcess {
     child: Option<Child>,
     pgid: Option<i32>,
     reaped: bool,
     signalled: bool,
 }
 impl OwnedProcess {
-    pub fn exited(&self) -> Result<bool> {
+    pub(crate) fn exited(&self) -> Result<bool> {
         let Some(child) = &self.child else {
             return Ok(true);
         };
@@ -22,6 +22,7 @@ impl OwnedProcess {
             return Ok(true);
         }
         let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        // SAFETY: waitid writes only `info`, a live siginfo_t. WNOWAIT leaves the child for `wait`.
         if unsafe {
             libc::waitid(
                 libc::P_PID,
@@ -33,16 +34,19 @@ impl OwnedProcess {
         {
             return Err(std::io::Error::last_os_error().into());
         }
+        // SAFETY: waitid succeeded, and `info` was zeroed, so it is a valid siginfo_t even when no
+        // exit was reported; its si_pid is then 0.
         Ok(unsafe { info.assume_init().si_pid() } == child.id() as i32)
     }
     fn group_absent(&self) -> bool {
         let Some(group) = self.pgid else {
             return true;
         };
+        // SAFETY: kill takes no pointers, and signal 0 only asks whether the group exists.
         (unsafe { libc::kill(-group, 0) }) < 0
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
     }
-    pub fn stop(&mut self, budget_ms: u64) -> Result<bool> {
+    pub(crate) fn stop(&mut self, budget_ms: u64) -> Result<bool> {
         if self.child.is_none() {
             return Ok(true);
         }
@@ -53,10 +57,9 @@ impl OwnedProcess {
         let deadline = Instant::now() + Duration::from_millis(budget_ms.min(30000));
         let group = self.pgid.ok_or("Missing owned group")?;
         if !self.signalled {
-            // The leader remains an unreaped direct child: this PGID cannot be recycled.
-            unsafe {
-                libc::kill(-group, libc::SIGTERM);
-            }
+            // SAFETY: kill takes no pointers. The leader remains an unreaped direct child: this
+            // PGID cannot be recycled.
+            unsafe { libc::kill(-group, libc::SIGTERM) };
             self.signalled = true;
         }
         let grace = (Instant::now() + Duration::from_millis(200)).min(deadline);
@@ -64,9 +67,8 @@ impl OwnedProcess {
             std::thread::sleep(Duration::from_millis(5));
         }
         // Also kill detached work still in the dedicated group after its leader exited.
-        unsafe {
-            libc::kill(-group, libc::SIGKILL);
-        }
+        // SAFETY: kill takes no pointers, and the leader is still unreaped, so the PGID is ours.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
         while Instant::now() < deadline && !self.exited()? {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -83,7 +85,7 @@ impl OwnedProcess {
         }
         Ok(self.group_absent())
     }
-    pub fn handle(&mut self, v: &Value) -> Result<Value> {
+    pub(crate) fn handle(&mut self, v: &Value) -> Result<Value> {
         match v["op"].as_str().ok_or("Missing process op")? {
             "processSpawn" => {
                 if self.child.is_some() {

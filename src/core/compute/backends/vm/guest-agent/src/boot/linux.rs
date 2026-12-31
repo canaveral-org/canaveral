@@ -1,12 +1,12 @@
 //! The system calls of a guest boot. Only PID 1 runs them.
 
-use super::{discover, launch_mount, mkfs, require_blank, watch, Candidate, MKFS};
+use super::{Candidate, MKFS, discover, launch_mount, mkfs, require_blank, watch};
 use crate::listener::vsock;
 use canaveral_agent_protocol::boot::{
-    boot_attempt, launch_serial, sandbox_target, Launch, Result, AGENT_PATH, AGENT_VSOCK_PORT,
-    LAUNCH_DIRECTORY, LAUNCH_FILE, MAX_LAUNCH_BYTES, REST_VSOCK_PORT,
+    AGENT_PATH, AGENT_VSOCK_PORT, LAUNCH_DIRECTORY, LAUNCH_FILE, Launch, MAX_LAUNCH_BYTES,
+    REST_VSOCK_PORT, Result, boot_attempt, launch_serial, sandbox_target,
 };
-use rustix::fs::{fstatfs, fstatvfs, major, minor, openat, statvfs, Mode, OFlags};
+use rustix::fs::{Mode, OFlags, fstatfs, fstatvfs, major, minor, openat, statvfs};
 use rustix::fs::{StatVfs, StatVfsMountFlags};
 use rustix::mount::MountFlags;
 use rustix::process::{Pid, WaitOptions};
@@ -14,7 +14,7 @@ use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
-use std::os::unix::fs::{fchown, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -35,7 +35,7 @@ static RESTING: AtomicBool = AtomicBool::new(false);
 
 /// Boot the guest and supervise its agent. Returns when the boot was refused
 /// or a sandbox's agent ended; the kernel panics once PID 1 exits.
-pub fn run() -> ExitCode {
+pub(crate) fn run() -> ExitCode {
     match boot() {
         Ok((agent, Guest::Launched)) => supervise(&agent),
         // The panic ends the machine, so the node sees it stop.
@@ -430,9 +430,7 @@ fn start_agent(target: Uuid) -> Result<Child> {
         .gid(WORKLOAD)
         .uid(WORKLOAD);
     // SAFETY: the closure makes one system call and does not allocate.
-    unsafe {
-        agent.pre_exec(|| Ok(rustix::thread::set_no_new_privs(true)?));
-    }
+    unsafe { agent.pre_exec(|| Ok(rustix::thread::set_no_new_privs(true)?)) };
     Ok(agent.spawn()?)
 }
 
@@ -479,7 +477,7 @@ fn rest() {
 
 /// Whether a process is left. Every orphan becomes a child of PID 1.
 fn children() -> bool {
-    use rustix::process::{waitid, WaitId, WaitIdOptions};
+    use rustix::process::{WaitId, WaitIdOptions, waitid};
     let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     !matches!(waitid(WaitId::All, look), Err(rustix::io::Errno::CHILD))
 }

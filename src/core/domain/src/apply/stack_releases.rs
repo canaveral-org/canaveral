@@ -272,20 +272,20 @@ pub(super) fn follow_resources(
         let Subject::Object(object) = subject else {
             continue;
         };
-        let project = match object.collection {
-            Collection::Permanent {
-                project,
-                resource_kind: PermanentKind::Service | PermanentKind::Route,
-            }
-            | Collection::Volumes { project } => project,
-            _ => continue,
+        let (Collection::Permanent {
+            project,
+            resource_kind: PermanentKind::Service | PermanentKind::Route,
+        }
+        | Collection::Volumes { project }) = object.collection
+        else {
+            continue;
         };
         let before = object_resource(reader, *object)?;
         let before = before.as_ref().and_then(managed_stack);
         let after = match event {
             Change::Upsert { resource } => managed_stack(resource),
             Change::Delete { .. } => None,
-            _ => continue,
+            Change::OwnerSetupCompleted { .. } => continue,
         };
         if before != after {
             changed.extend(
@@ -973,51 +973,50 @@ pub(super) fn prepare(
                 .iter()
                 .rev()
                 .find(|release| release.result == StackReleaseResult::Installed);
-            let selected = match to {
-                Some(number) => book.releases.iter().find(|release| {
+            let selected = if let Some(number) = to {
+                book.releases.iter().find(|release| {
                     release.number == *number && release.result == StackReleaseResult::Installed
-                }),
-                None => {
-                    let pending = active.as_ref().and(book.releases.last());
-                    let undoing = pending.and_then(|release| release.rollback_of);
-                    let mut good = book.releases.iter().rev().filter(|release| {
-                        release.result == StackReleaseResult::Installed
-                            && release.restored_from.is_none()
-                            && !release.rolled_back
-                            && Some(release.number) != undoing
-                    });
-                    // A second rollback can replace the running rollback, but
-                    // must not select the release that it is still undoing.
-                    let continuing = pending
-                        .and_then(|release| release.restored_from)
-                        .and_then(|number| good.clone().find(|release| release.number == number));
-                    let newest = good.next();
-                    match (continuing, newest) {
-                        (Some(continuing), _) => Some(continuing),
-                        (None, Some(newest)) if active.is_none() => {
-                            let running = previous
-                                .filter(|release| release.restored_from == Some(newest.number))
-                                .unwrap_or(newest);
-                            let newer_work = book.releases.iter().any(|release| {
-                                release.number > running.number && !release.steps.is_empty()
-                            });
-                            if !newer_work
-                                || matches_release(
-                                    reader,
-                                    target.project,
-                                    target.manager(),
-                                    running,
-                                    &current,
-                                    true,
-                                )?
-                            {
-                                good.next()
-                            } else {
-                                Some(newest)
-                            }
+                })
+            } else {
+                let pending = active.as_ref().and(book.releases.last());
+                let undoing = pending.and_then(|release| release.rollback_of);
+                let mut good = book.releases.iter().rev().filter(|release| {
+                    release.result == StackReleaseResult::Installed
+                        && release.restored_from.is_none()
+                        && !release.rolled_back
+                        && Some(release.number) != undoing
+                });
+                // A second rollback can replace the running rollback, but
+                // must not select the release that it is still undoing.
+                let continuing = pending
+                    .and_then(|release| release.restored_from)
+                    .and_then(|number| good.clone().find(|release| release.number == number));
+                let newest = good.next();
+                match (continuing, newest) {
+                    (Some(continuing), _) => Some(continuing),
+                    (None, Some(newest)) if active.is_none() => {
+                        let running = previous
+                            .filter(|release| release.restored_from == Some(newest.number))
+                            .unwrap_or(newest);
+                        let newer_work = book.releases.iter().any(|release| {
+                            release.number > running.number && !release.steps.is_empty()
+                        });
+                        if !newer_work
+                            || matches_release(
+                                reader,
+                                target.project,
+                                target.manager(),
+                                running,
+                                &current,
+                                true,
+                            )?
+                        {
+                            good.next()
+                        } else {
+                            Some(newest)
                         }
-                        (None, newest) => newest,
                     }
+                    (None, newest) => newest,
                 }
             };
             let Some(selected) = selected else {
@@ -1612,13 +1611,12 @@ impl ReleaseTarget<'_> {
                 } else {
                     None
                 };
-                let version = match fallback {
-                    Some(version) => version,
-                    None => {
-                        let mut version = version_of(reader, row)?;
-                        keep_release_run_state(reader, row, &mut version.spec)?;
-                        version
-                    }
+                let version = if let Some(version) = fallback {
+                    version
+                } else {
+                    let mut version = version_of(reader, row)?;
+                    keep_release_run_state(reader, row, &mut version.spec)?;
+                    version
                 };
                 let revision = history::pin_release(plan, reader, object, version)?;
                 release.kept_services.push(name.clone());
@@ -1781,10 +1779,10 @@ impl ReleaseTarget<'_> {
                         release,
                         name,
                         ErrorCode::ReleaseServiceUnready,
-                    )
+                    );
                 }
                 Err(Failure::Rejected(reason)) => {
-                    return self.stop_at_finish(reader, release, name, reason)
+                    return self.stop_at_finish(reader, release, name, reason);
                 }
                 Err(error) => return Err(error),
             }
@@ -2064,7 +2062,7 @@ impl ReleaseTarget<'_> {
                 Ok(false) | Err(Failure::Rejected(ErrorCode::PermanentBusy))
                     if self.at < deadline =>
                 {
-                    return Ok(())
+                    return Ok(());
                 }
                 Ok(false) => Some(ErrorCode::Unavailable),
                 Err(Failure::Rejected(error)) => Some(error),
@@ -2204,7 +2202,7 @@ impl ReleaseTarget<'_> {
             Ok(false) | Err(Failure::Rejected(ErrorCode::PermanentBusy))
                 if progressed || self.at < deadline =>
             {
-                return Ok(())
+                return Ok(());
             }
             Ok(false) => self.unready_reason(reader, book.waiting.as_ref())?,
             Err(Failure::Rejected(ErrorCode::PermanentBusy)) => ErrorCode::ReleaseNoProgress,

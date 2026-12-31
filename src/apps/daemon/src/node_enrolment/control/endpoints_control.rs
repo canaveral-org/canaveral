@@ -83,7 +83,7 @@ pub(super) async fn reply(
 mod tests {
     use super::*;
     use canaveral_domain::network::{
-        ProjectEndpoint, ProjectEndpointSnapshot, ProjectNetworkSlice, MAX_PROJECT_ENDPOINTS,
+        MAX_PROJECT_ENDPOINTS, ProjectEndpoint, ProjectEndpointSnapshot, ProjectNetworkSlice,
     };
 
     fn fixture() -> (SubjectId, PermanentWork, ProjectEndpointSnapshot) {

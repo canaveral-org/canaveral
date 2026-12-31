@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::{UnixListener, UnixStream};
 
 /// A launch must also fit in a queue file of this size.
@@ -214,8 +214,8 @@ async fn serve(
     account: u32,
     queue: Queue,
     #[cfg(target_os = "linux")] open_tunnel: impl Future<Output = Option<super::tunnel::Local>>
-        + Send
-        + 'static,
+    + Send
+    + 'static,
 ) {
     // Probing the optional connector must not hold up placement calls.
     #[cfg(target_os = "linux")]

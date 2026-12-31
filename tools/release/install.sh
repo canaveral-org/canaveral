@@ -119,7 +119,7 @@ if [ "${CANAVERAL_SUDO+set}" = set ]; then
 elif [ "$(id -u)" -eq 0 ]; then
   sudo=
 else
-  command -v sudo > /dev/null 2>&1 || fail 'Run as root or install sudo.'
+  command -v sudo >/dev/null 2>&1 || fail 'Run as root or install sudo.'
   sudo=sudo
 fi
 as_root() {
@@ -127,9 +127,9 @@ as_root() {
 }
 
 # The SHA-256 of a file, or a failure when it cannot be read.
-if command -v sha256sum > /dev/null 2>&1; then
+if command -v sha256sum >/dev/null 2>&1; then
   digest_tool='sha256sum'
-elif command -v shasum > /dev/null 2>&1; then
+elif command -v shasum >/dev/null 2>&1; then
   digest_tool='shasum -a 256'
 else
   digest_tool=
@@ -137,7 +137,7 @@ fi
 digest() {
   [ -n "$digest_tool" ] || return 1
   # shellcheck disable=SC2086 # The tool and its arguments split on purpose.
-  sum=$($digest_tool < "$1") || return 1
+  sum=$($digest_tool <"$1") || return 1
   sum=${sum%% *}
   is_digest "$sum" || return 1
   printf '%s\n' "$sum"
@@ -192,7 +192,7 @@ read_marker() {
       *) return 1 ;;
     esac
     recorded="$recorded ${line#sha256 }"
-  done < "$marker" || return 1
+  done <"$marker" || return 1
   [ "$lines" -ge 1 ]
 }
 recorded_has() {
@@ -240,7 +240,9 @@ check_home() {
 # CLI directory is not someone else's. Uses $home from check_home.
 link_state() {
   if [ -L "$1" ]; then
-    target=$(readlink "$1") || { echo foreign; return; }
+    target=$(readlink "$1") || {
+      echo foreign; return
+    }
     if [ "$target" = "$cli" ] && [ "$home" != foreign ]; then echo ours; else echo foreign; fi
   elif [ -e "$1" ]; then
     echo foreign
@@ -279,7 +281,10 @@ make_dir() {
 
 # Replaces the marker in one rename. Its digests follow the format line.
 write_marker() {
-  { printf '%s\n' "$marker_format"; for sum in "$@"; do printf 'sha256 %s\n' "$sum"; done; } > "$work/marker"
+  {
+    printf '%s\n' "$marker_format"
+    for sum in "$@"; do printf 'sha256 %s\n' "$sum"; done
+  } >"$work/marker"
   [ ! -e "$marker_staged" ] && [ ! -L "$marker_staged" ] || as_root rm -f "$marker_staged"
   as_root cp "$work/marker" "$marker_staged"
   as_root chmod 0644 "$marker_staged"
@@ -302,7 +307,7 @@ cli_install() {
     if has_acl "$cli_home"; then
       if [ "$system" = Darwin ]; then
         as_root chmod -N "$cli_home" || true
-      elif command -v setfacl > /dev/null 2>&1; then
+      elif command -v setfacl >/dev/null 2>&1; then
         as_root setfacl -b "$cli_home" || true
       fi
       ! has_acl "$cli_home" || fail "$cli_home inherited an access control list that the script could not remove."
@@ -397,12 +402,12 @@ case $target in
   *) fail "Canaveral has no release for $system on $machine." ;;
 esac
 
-command -v curl > /dev/null 2>&1 || fail 'curl is required.'
-command -v tar > /dev/null 2>&1 || fail 'tar is required.'
+command -v curl >/dev/null 2>&1 || fail 'curl is required.'
+command -v tar >/dev/null 2>&1 || fail 'tar is required.'
 [ -n "$digest_tool" ] || fail 'sha256sum or shasum is required.'
 if [ -n "$checksum_only" ]; then
   echo 'install.sh: warning: --checksum-only skips the signature. The checksums prove the download is intact, not who made it.' >&2
-elif ! command -v cosign > /dev/null 2>&1; then
+elif ! command -v cosign >/dev/null 2>&1; then
   fail 'cosign is required to check the release signature: see https://docs.sigstore.dev/cosign/system_config/installation/. Use --checksum-only to install without it; the checksums then prove integrity, not origin.'
 fi
 
@@ -452,7 +457,7 @@ if [ -z "$checksum_only" ]; then
   esac
   cosign verify-blob --bundle "$work/SHA256SUMS.sigstore.json" \
     --certificate-identity "https://github.com/$repository/.github/workflows/release.yaml@refs/tags/v$version" \
-    --certificate-oidc-issuer "$issuer" "$work/SHA256SUMS" > /dev/null ||
+    --certificate-oidc-issuer "$issuer" "$work/SHA256SUMS" >/dev/null ||
     fail "The signature over SHA256SUMS of release $version does not verify as the release workflow of $repository at tag v$version."
   echo "SHA256SUMS of release $version is signed by the release workflow at tag v$version."
 fi

@@ -1,0 +1,6 @@
+# actionlint 1.7.12 does not know this key yet. It lets more than one run wait for
+# a track, so that no publication is dropped for a later one.
+paths:
+  .github/workflows/os-*-build.yaml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

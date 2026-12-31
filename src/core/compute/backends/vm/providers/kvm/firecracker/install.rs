@@ -1,7 +1,7 @@
 //! Install the pinned Firecracker release. The engine never comes from the
 //! distribution or from a search path.
 use super::engine_pin;
-use crate::{engine_store, Architecture};
+use crate::{Architecture, engine_store};
 use flate2::bufread::GzDecoder;
 use std::{
     fs::{self, File, OpenOptions},
@@ -56,7 +56,7 @@ pub fn install(archive: impl Read, store: &Path) -> io::Result<()> {
     let pin = engine_pin(architecture()?);
     let mut bytes = Vec::new();
     archive.take(ARCHIVE_MAX + 1).read_to_end(&mut bytes)?;
-    engine_store::verify_digest(&bytes[..], pin.archive_sha256)
+    engine_store::verify_digest(&*bytes, pin.archive_sha256)
         .map_err(|_| refused("the archive is not the pinned Firecracker release"))?;
     let target = engine_directory(store)?;
     let version = target.parent().ok_or(io::ErrorKind::InvalidInput)?;

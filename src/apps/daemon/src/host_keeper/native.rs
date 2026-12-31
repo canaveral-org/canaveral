@@ -1,7 +1,7 @@
 //! The keeper as a process of its own, with real processes to end.
 use super::{Action, HostKeeper};
 use canaveral_container::keeper::{Answer, Call, Client, Entry, Failure, Refusal, Registration};
-use rustix::process::{kill_process, Pid, Signal};
+use rustix::process::{Pid, Signal, kill_process};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -230,7 +230,7 @@ impl Replica {
 
 fn now() -> u64 {
     let clock = canaveral_supervisor::BootClock::open().unwrap();
-    clock.sample_non_decreasing().unwrap().1 .0
+    clock.sample_non_decreasing().unwrap().1.0
 }
 
 const SECOND: u64 = 1_000_000_000;

@@ -1,10 +1,10 @@
-use super::capabilities::{receive_text, send, SOCKET_SEND_TIMEOUT};
 use super::State;
-use crate::{access::TargetGrant, NetworkEvent, NetworkOperation};
+use super::capabilities::{SOCKET_SEND_TIMEOUT, receive_text, send};
+use crate::{NetworkEvent, NetworkOperation, access::TargetGrant};
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use canaveral_domain::{ErrorCode, Store};
 use serde::{Deserialize, Serialize};
-use tokio::time::{timeout, Duration, Instant};
+use tokio::time::{Duration, Instant, timeout};
 use uuid::Uuid;
 
 pub(super) const SUBPROTOCOL: &str = "canaveral.network.v1";
@@ -65,7 +65,7 @@ pub(super) async fn serve<S: Store>(
         }
     };
     let mut ready = false;
-    let mut credit = 0u32;
+    let mut credit = 0_u32;
     loop {
         tokio::select! {
             frame = socket.recv() => {

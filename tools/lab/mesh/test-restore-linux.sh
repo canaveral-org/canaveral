@@ -47,7 +47,7 @@ cleanup() {
   wait 2>/dev/null || true
   ip link del "$tag" 2>/dev/null || true
   nft delete table ip "$tag" 2>/dev/null || true
-  for way in -i -o; do iptables -D FORWARD $way "$tag" -j ACCEPT 2>/dev/null || true; done
+  for way in -i -o; do iptables -D FORWARD "$way" "$tag" -j ACCEPT 2>/dev/null || true; done
   rm -rf --one-file-system "$scratch" || result=1
   exit "$result"
 }
@@ -57,7 +57,9 @@ wait_for() {
   local limit=$((SECONDS + $1))
   shift
   until "$@"; do
-    ((SECONDS < limit)) || { printf 'Timed out: %s\n' "$*" >&2; return 1; }
+    ((SECONDS < limit)) || {
+      printf 'Timed out: %s\n' "$*" >&2; return 1
+    }
     sleep .5
   done
 }
@@ -67,7 +69,9 @@ ip link add "$tag" type bridge
 ip addr add "$net.1/24" dev "$tag"
 ip link set "$tag" up
 forwarding=$(sysctl -n net.ipv4.ip_forward)
-[[ $forwarding == 1 ]] || { echo 'Turn on net.ipv4.ip_forward first' >&2; exit 1; }
+[[ $forwarding == 1 ]] || {
+  echo 'Turn on net.ipv4.ip_forward first' >&2; exit 1
+}
 nft -f - <<N
 table ip $tag {
   chain out { type nat hook postrouting priority 100; ip saddr $net.0/24 oifname != "$tag" masquerade; }
@@ -75,7 +79,7 @@ table ip $tag {
 N
 # Docker drops what a bridge of somebody else forwards.
 if [[ $(iptables -S FORWARD 2>/dev/null || true) == *'-P FORWARD DROP'* ]]; then
-  for way in -i -o; do iptables -I FORWARD $way "$tag" -j ACCEPT; done
+  for way in -i -o; do iptables -I FORWARD "$way" "$tag" -j ACCEPT; done
 fi
 machine() {
   local name=$1 address=$2 ns=$tag-$1 dir=$scratch/$1
@@ -126,7 +130,7 @@ chmod 0644 "$scratch/resolv.conf"
 mkdir "$scratch/tools"
 arch=$(uname -m)
 for name in containerd runc; do
-  pin=$(jq -c --arg a "$arch" --arg n $name '.[$a][] | select(.name == $n)' "$pins")
+  pin=$(jq -c --arg a "$arch" --arg n "$name" '.[$a][] | select(.name == $n)' "$pins")
   curl -fsSL --retry 3 -o "$scratch/$name" "$(jq -r .url <<<"$pin")"
   sha256sum -c --quiet <<<"$(jq -r .sha256 <<<"$pin")  $scratch/$name"
 done
@@ -189,8 +193,8 @@ installation=$(cli status | jq -er '.installation.id')
 mesh control 10 "$first"
 org=10000000-0000-4000-8000-000000000001
 project=10000000-0000-4000-8000-000000000002
-cli org create fixture --id $org --self-owner >/dev/null
-cli project --organisation $org create fixture --id $project >/dev/null
+cli org create fixture --id "$org" --self-owner >/dev/null
+cli project --organisation "$org" create fixture --id "$project" >/dev/null
 # Let the project start images from a registry.
 environments=(environment --organisation "$org" --project "$project")
 cli "${environments[@]}" policy | jq '.imageSources = ["registry"]' >"$scratch/policy"
@@ -224,11 +228,14 @@ disabled_plugins = ["io.containerd.cri.v1.images", "io.containerd.cri.v1.runtime
 [grpc]
   address = "$host/sockets/containerd.sock"
 C
-  (umask 022; become "$name" "$scratch/tools/containerd" --config "$dir/containerd.toml" >>"$scratch/$name-containerd.log" 2>&1) &
+  (
+    umask 022
+    become "$name" "$scratch/tools/containerd" --config "$dir/containerd.toml" >>"$scratch/$name-containerd.log" 2>&1
+  ) &
   pids+=("$!")
   wait_for 60 test -S "$host/sockets/containerd.sock"
   chmod 0600 "$host/sockets/containerd.sock"
-  jq -n --arg org $org --arg h "$host" --arg v "$version" --arg cg "$cgroup-$name" --arg base "10.8$2.0.0" \
+  jq -n --arg org "$org" --arg h "$host" --arg v "$version" --arg cg "$cgroup-$name" --arg base "10.8$2.0.0" \
     --argjson ctr "$(tool ctr)" --argjson shim "$(tool containerd-shim-runc-v2)" --argjson runc "$(tool runc)" \
     --argjson ip "$(tool ip)" --argjson nft "$(tool nft)" --argjson nsenter "$(tool nsenter)" \
     --argjson conntrack "$(tool conntrack)" --argjson mkfs "$(tool mke2fs)" '
@@ -244,7 +251,7 @@ C
   mesh "$name" "1$2" "${node[$name]}"
   executor "$name"
   local role
-  jq -n --arg org $org '{kind: "dedicated", organisationId: $org}' >"$scratch/tenancy"
+  jq -n --arg org "$org" '{kind: "dedicated", organisationId: $org}' >"$scratch/tenancy"
   jq -n '{cpuMillicores: 0, memoryBytes: 0, diskBytes: 0, gpuMemoryBytes: 0} as $zero | {permanent: ($zero +
     {cpuMillicores: 800, memoryBytes: 402653184, diskBytes: 268435456}), ephemeral: $zero, headroom: $zero, failoverReserve: null, volumeBytes: 134217728}' >"$scratch/budgets"
   configure() {
@@ -270,7 +277,7 @@ volume=10000000-0000-4000-8000-000000000003
 jq -n --arg node "${node[w1]}" '{sizeBytes: 67108864, placement: {kind: "local", nodeId: $node}}' >"$scratch/volume"
 volumes=(volume --organisation "$org" --project "$project")
 services=(permanent --organisation "$org" --project "$project" service)
-cli "${volumes[@]}" create $volume --spec "$scratch/volume" >/dev/null
+cli "${volumes[@]}" create "$volume" --spec "$scratch/volume" >/dev/null
 service() { # ID NAME VOLUME SCRIPT
   jq -n --arg name "$2" --arg volume "$3" --arg script "$4" --arg digest "$digest" --arg arch "$arch" '
     {schemaVersion: 1, name: $name, workload: {kind: "service", config: {architecture: $arch, replicas: 1, containers: [{
@@ -294,7 +301,7 @@ shown() { cli "${services[@]}" show "${id[$1]}"; }
 ready() {
   shown "$1" | jq -e '.generation as $g | any(.observed[]; .generation == $g and .state == "ready")' >/dev/null
 }
-service "${id[writer]}" writer $volume "$writer"
+service "${id[writer]}" writer "$volume" "$writer"
 wait_for 120 ready writer
 service "${id[plain]}" plain '' "$plain"
 wait_for 120 ready plain
@@ -303,7 +310,7 @@ say 'a service with a volume and one without run'
 written() { on w1 find "$scratch/w1/host/mounts" -name log -exec cat {} + 2>/dev/null; }
 lines() { written | grep -vc start; }
 tasks() { # MACHINE
-  on "$1" "$scratch/tools/ctr" --address "$scratch/$1/host/sockets/containerd.sock" --namespace org-${org//-/} tasks list 2>/dev/null |
+  on "$1" "$scratch/tools/ctr" --address "$scratch/$1/host/sockets/containerd.sock" --namespace "org-${org//-/}" tasks list 2>/dev/null |
     grep -c RUNNING || true
 }
 newest() { find "$scratch/w2/state/backups" -name '*.canaveral-backup' 2>/dev/null | sort | tail -n 1; }

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use canaveral_api_gen::{
-    assemble, check, discover, load, path_template, write, Error, ErrorKind, Layout, Source, HEADER,
+    Error, ErrorKind, HEADER, Layout, Source, assemble, check, discover, load, path_template, write,
 };
 
 fn fixtures() -> PathBuf {
@@ -84,9 +84,11 @@ fn discovery_finds_fragments_in_path_order() {
             "valid/fragments/gamma/api.yaml",
         ]
     );
-    assert!(discover(&fixtures(), "missing/*/api.yaml")
-        .unwrap()
-        .is_empty());
+    assert!(
+        discover(&fixtures(), "missing/*/api.yaml")
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         discover(&fixtures(), "valid/root.yaml").unwrap(),
         ["valid/root.yaml"]

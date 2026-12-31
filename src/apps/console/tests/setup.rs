@@ -10,10 +10,10 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
-    generate_credential, setup_account_id, stored::ProfileName, testing::FakeResponse,
-    CertificateProblem, CredentialKind, ErrorCode,
+    CertificateProblem, CredentialKind, ErrorCode, generate_credential, setup_account_id,
+    stored::ProfileName, testing::FakeResponse,
 };
-use common::{click, open, operations, settle, spoken, state, type_into, value, Fixture};
+use common::{Fixture, click, open, operations, settle, spoken, state, type_into, value};
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;
 

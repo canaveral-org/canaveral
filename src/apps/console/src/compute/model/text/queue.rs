@@ -739,9 +739,11 @@ mod tests {
     #[test]
     fn a_lease_shows_how_long_the_last_start_took() {
         let mut shown = request("ready").lease.unwrap();
-        assert!(!lease(&shown)
-            .iter()
-            .any(|(label, _)| *label == "Start time"));
+        assert!(
+            !lease(&shown)
+                .iter()
+                .any(|(label, _)| *label == "Start time")
+        );
         shown.startup_millis = Some(2_412);
         assert!(lease(&shown).contains(&("Start time", "2412 ms".into())));
     }
@@ -752,7 +754,10 @@ mod tests {
         ready.lease.as_mut().unwrap().silent_since = Some(60);
         let (tone, text) = standing(&ready);
         assert!(matches!(tone, Tone::Warning));
-        assert_eq!(text, "Control last heard from its machine 1 January 1970, 00:01 UTC and the environment may be gone.");
+        assert_eq!(
+            text,
+            "Control last heard from its machine 1 January 1970, 00:01 UTC and the environment may be gone."
+        );
         // The heading says it, so the settings do not say it again.
         assert!(details(&ready).iter().all(|(_, value)| *value != text));
         let mut destroyed = request("destroyed");
@@ -807,9 +812,11 @@ mod tests {
         };
         assert_eq!(problem(&paused), None);
         paused["pauseProblem"] = "files_missing".into();
-        assert!(problem(&paused)
-            .unwrap()
-            .contains("does not find its files"));
+        assert!(
+            problem(&paused)
+                .unwrap()
+                .contains("does not find its files")
+        );
         paused["pauseProblem"] = "start_failed".into();
         assert!(problem(&paused).unwrap().contains("did not start in time"));
     }

@@ -1,7 +1,7 @@
 //! Account devices are bound to a normal authenticated session at first use.
 
 use super::{records::*, *};
-use crate::client_devices::{valid_label, CLIENT_DEVICE_DAY, CLIENT_DEVICE_IDLE};
+use crate::client_devices::{CLIENT_DEVICE_DAY, CLIENT_DEVICE_IDLE, valid_label};
 
 /// A session copied after it has started to be used must not create another
 /// device, and a session left signed in may not silently register a device.
@@ -103,51 +103,48 @@ pub(in crate::apply) fn prepare(
             }
             let key = ClientDevicesKey::new(session.account_id);
             let mut rows = records::get(reader, key)?.unwrap_or_default();
-            match rows.binary_search_by_key(&proof.id, |row| row.device.id) {
-                Ok(index) => {
-                    let row = &mut rows[index];
-                    if !row.verifier.matches(proof.verifier) {
-                        return Err(ErrorCode::ClientDeviceRevoked.into());
-                    }
-                    if now >= row.device.expires_at {
-                        fresh(&session, now)?;
-                        if existing.is_some() || session.created_at < row.device.expires_at {
-                            return Err(ErrorCode::ClientDeviceSignIn.into());
-                        }
-                        row.device.last_used_at = now;
-                        row.device.expires_at = now.saturating_add(CLIENT_DEVICE_IDLE);
-                        records::stage(&mut plan, key, rows);
-                    }
+            if let Ok(index) = rows.binary_search_by_key(&proof.id, |row| row.device.id) {
+                let row = &mut rows[index];
+                if !row.verifier.matches(proof.verifier) {
+                    return Err(ErrorCode::ClientDeviceRevoked.into());
                 }
-                Err(_) => {
-                    if existing.is_some() || !new_registration {
-                        return Err(ErrorCode::ClientDeviceRevoked.into());
-                    }
+                if now >= row.device.expires_at {
                     fresh(&session, now)?;
-                    if proof.id.is_nil() || !valid_label(name) || !valid_label(platform) {
-                        return Err(ErrorCode::InvalidRequest.into());
+                    if existing.is_some() || session.created_at < row.device.expires_at {
+                        return Err(ErrorCode::ClientDeviceSignIn.into());
                     }
-                    rows.retain(|row| row.device.expires_at > now);
-                    if rows.len() >= MAX_CLIENT_DEVICES {
-                        return Err(ErrorCode::ClientDeviceLimit.into());
-                    }
-                    let index = rows.partition_point(|row| row.device.id < proof.id);
-                    rows.insert(
-                        index,
-                        ClientDeviceRecord {
-                            device: ClientDevice {
-                                id: proof.id,
-                                name: name.clone(),
-                                platform: platform.clone(),
-                                created_at: now,
-                                last_used_at: now,
-                                expires_at: now.saturating_add(CLIENT_DEVICE_IDLE),
-                            },
-                            verifier: proof.verifier,
-                        },
-                    );
+                    row.device.last_used_at = now;
+                    row.device.expires_at = now.saturating_add(CLIENT_DEVICE_IDLE);
                     records::stage(&mut plan, key, rows);
                 }
+            } else {
+                if existing.is_some() || !new_registration {
+                    return Err(ErrorCode::ClientDeviceRevoked.into());
+                }
+                fresh(&session, now)?;
+                if proof.id.is_nil() || !valid_label(name) || !valid_label(platform) {
+                    return Err(ErrorCode::InvalidRequest.into());
+                }
+                rows.retain(|row| row.device.expires_at > now);
+                if rows.len() >= MAX_CLIENT_DEVICES {
+                    return Err(ErrorCode::ClientDeviceLimit.into());
+                }
+                let index = rows.partition_point(|row| row.device.id < proof.id);
+                rows.insert(
+                    index,
+                    ClientDeviceRecord {
+                        device: ClientDevice {
+                            id: proof.id,
+                            name: name.clone(),
+                            platform: platform.clone(),
+                            created_at: now,
+                            last_used_at: now,
+                            expires_at: now.saturating_add(CLIENT_DEVICE_IDLE),
+                        },
+                        verifier: proof.verifier,
+                    },
+                );
+                records::stage(&mut plan, key, rows);
             }
             if existing.is_none() {
                 records::stage(&mut plan, binding, proof.id);

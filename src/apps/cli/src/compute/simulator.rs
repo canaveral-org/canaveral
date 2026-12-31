@@ -3,12 +3,12 @@
 //! that fit what the borrower named.
 
 use super::{
-    render::{Cell, Listing},
     Api, Failure,
+    render::{Cell, Listing},
 };
 use canaveral_sdk::Body;
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{cmp::Reverse, fmt::Write, time::Duration};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -326,10 +326,12 @@ mod tests {
             answer("iPhone", Some("newest")),
             "No Mac lends iPhone with iOS newest. It is there with iOS 27.10, 27.2"
         );
-        assert!(choose(&mac(&[]), "iPhone", None)
-            .err()
-            .unwrap()
-            .starts_with("No Mac lends a simulator"));
+        assert!(
+            choose(&mac(&[]), "iPhone", None)
+                .err()
+                .unwrap()
+                .starts_with("No Mac lends a simulator")
+        );
     }
 
     #[test]

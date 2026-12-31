@@ -2,7 +2,7 @@ paths:
   /installation/secrets-key:
     get:
       operationId: getSecretsKey
-      x-domain-binding: "QueryKind::SecretsKeyStatus"
+      x-domain-binding: 'QueryKind::SecretsKeyStatus'
       summary: Read the progress of a secrets key replacement
       x-authorization:
         - action: read_installation
@@ -12,22 +12,22 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       responses:
-        "200":
+        '200':
           description: Progress
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/SecretsRotationStatus"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/SecretsRotationStatus' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     post:
       operationId: replaceSecretsKey
-      x-domain-binding: "Mutation::ReplaceSecretsKey"
+      x-domain-binding: 'Mutation::ReplaceSecretsKey'
       summary: Begin replacing the key that seals project secrets
       x-authorization:
         - action: edit_installation
@@ -37,22 +37,22 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       responses:
-        "204": {description: Replacement requested}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '204': { description: Replacement requested }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /models:
     get:
       operationId: listModels
-      x-domain-binding: "QueryKind::List(Models)"
+      x-domain-binding: 'QueryKind::List(Models)'
       summary: List the AI models of the installation
       x-authorization:
         - action: read_node
@@ -62,30 +62,30 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/ListCursor"}
-        - {$ref: "#/components/parameters/Limit"}
+        - { $ref: '#/components/parameters/ListCursor' }
+        - { $ref: '#/components/parameters/Limit' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ModelPage"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/ModelPage' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /models/{modelId}:
     parameters:
-      - {in: path, name: modelId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { in: path, name: modelId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getModel
-      x-domain-binding: "QueryKind::Get(Models)"
+      x-domain-binding: 'QueryKind::Get(Models)'
       summary: Read an AI model and the state of its copies
       x-authorization:
         - action: read_node
@@ -95,26 +95,26 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ModelResource"}
+              schema: { $ref: '#/components/schemas/ModelResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     put:
       operationId: addModel
-      x-domain-binding: "Mutation::AddModel"
+      x-domain-binding: 'Mutation::AddModel'
       summary: Add an AI model to chosen nodes
       description: >-
         Send what the look-up showed, with only the wanted files. Each node
@@ -127,36 +127,36 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/ModelPut"}
+            schema: { $ref: '#/components/schemas/ModelPut' }
       responses:
-        "201":
+        '201':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ModelResource"}
+              schema: { $ref: '#/components/schemas/ModelResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     patch:
       operationId: setModelNodes
-      x-domain-binding: "Mutation::SetModelNodes"
+      x-domain-binding: 'Mutation::SetModelNodes'
       summary: Choose the nodes that hold an AI model
       description: A node that is left out deletes its copy. This is refused while that node uses the model.
       x-authorization:
@@ -167,39 +167,39 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/ModelNodes"}
+            schema: { $ref: '#/components/schemas/ModelNodes' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ModelResource"}
+              schema: { $ref: '#/components/schemas/ModelResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: removeModel
-      x-domain-binding: "Mutation::RemoveModel"
+      x-domain-binding: 'Mutation::RemoveModel'
       summary: Remove an AI model from every node
       description: >-
         The model stays listed as removing until every node has deleted its
@@ -212,27 +212,27 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "204":
+        '204':
           description: Completed
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /model-lookup:
     get:
       operationId: lookUpModel
-      x-domain-binding: "NodeLocal::ModelListing"
+      x-domain-binding: 'NodeLocal::ModelListing'
       summary: Look up a published AI model before adding it
       description: >-
         Asks the publisher what one exact revision holds. Nothing is stored and
@@ -245,27 +245,37 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {in: query, name: repository, required: true, schema: {$ref: "#/components/schemas/ModelRepository"}}
-        - {in: query, name: revision, required: true, schema: {$ref: "#/components/schemas/ModelCommit"}}
+        - {
+            in: query,
+            name: repository,
+            required: true,
+            schema: { $ref: '#/components/schemas/ModelRepository' },
+          }
+        - {
+            in: query,
+            name: revision,
+            required: true,
+            schema: { $ref: '#/components/schemas/ModelCommit' },
+          }
       responses:
-        "200":
+        '200':
           description: What the publisher offers
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/ModelListing"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/ModelListing' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/databases:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listDatabases
-      x-domain-binding: "QueryKind::List(Databases)"
+      x-domain-binding: 'QueryKind::List(Databases)'
       summary: List databases
       x-authorization:
         - action: read_database
@@ -275,35 +285,35 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/ListCursor"}
-        - {$ref: "#/components/parameters/Limit"}
+        - { $ref: '#/components/parameters/ListCursor' }
+        - { $ref: '#/components/parameters/Limit' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/DatabasePage"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/DatabasePage' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getDatabase
-      x-domain-binding: "QueryKind::Get(Databases)"
+      x-domain-binding: 'QueryKind::Get(Databases)'
       summary: Read a database
       x-authorization:
         - action: read_database
@@ -313,30 +323,30 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/DatabaseResource"}
+              schema: { $ref: '#/components/schemas/DatabaseResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     put:
       operationId: createDatabase
-      x-domain-binding: "Mutation::CreateDatabase"
+      x-domain-binding: 'Mutation::CreateDatabase'
       summary: Create a database
       description: Creates the database without a service binding. When listPlugins gives its engine a capacity, it gets a server with its own disk space on one node and starts. Otherwise it is only recorded.
       x-authorization:
@@ -347,40 +357,40 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/DatabaseSpec"}
+            schema: { $ref: '#/components/schemas/DatabaseSpec' }
       responses:
-        "201":
+        '201':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/DatabaseResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/DatabaseResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     patch:
       operationId: bindDatabase
-      x-domain-binding: "Mutation::BindDatabase"
+      x-domain-binding: 'Mutation::BindDatabase'
       summary: Set a database service binding
       description: Records one desired connection to a service in the same project. Send serviceId as null to disconnect the service.
       x-authorization:
@@ -391,43 +401,43 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/DatabaseBinding"}
+            schema: { $ref: '#/components/schemas/DatabaseBinding' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/DatabaseResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/DatabaseResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: deleteDatabase
-      x-domain-binding: "Mutation::DeleteDatabase"
+      x-domain-binding: 'Mutation::DeleteDatabase'
       summary: Delete a database and its data
       description: Stops the server, then removes the data for good. Refused while a service is connected.
       x-authorization:
@@ -438,45 +448,45 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "204":
+        '204':
           description: The database had no data on a node and is gone.
-        "200":
+        '200':
           description: Deletion recorded. The database remains visible until its data is removed.
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/DatabaseResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/DatabaseResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: setDatabaseRunning
-      x-domain-binding: "Mutation::SetDatabaseRunning"
+      x-domain-binding: 'Mutation::SetDatabaseRunning'
       summary: Start or stop a database
       description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a database that was only declared gives it a server when its engine has one.
       x-authorization:
@@ -487,47 +497,47 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/DatabaseRunning"}
+            schema: { $ref: '#/components/schemas/DatabaseRunning' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/DatabaseResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/DatabaseResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/secrets:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listSecrets
-      x-domain-binding: "QueryKind::List(Secrets)"
+      x-domain-binding: 'QueryKind::List(Secrets)'
       summary: List secrets
       description: Returns names and versions, and which removed machines received the current value. A stolen or lost machine counts only once an operator has removed it. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.
       x-authorization:
@@ -539,35 +549,35 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/ListCursor"}
-        - {$ref: "#/components/parameters/Limit"}
+        - { $ref: '#/components/parameters/ListCursor' }
+        - { $ref: '#/components/parameters/Limit' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/SecretPage"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/SecretPage' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getSecret
-      x-domain-binding: "QueryKind::Get(Secrets)"
+      x-domain-binding: 'QueryKind::Get(Secrets)'
       summary: Read a secret's name and version
       description: Never returns the value.
       x-authorization:
@@ -579,30 +589,30 @@ paths:
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/SecretResource"}
+              schema: { $ref: '#/components/schemas/SecretResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     put:
       operationId: createSecret
-      x-domain-binding: "Mutation::CreateSecret"
+      x-domain-binding: 'Mutation::CreateSecret'
       summary: Create a secret
       description: |-
         Stores a value under a name that is unique in the project. A container of a service that names the secret reads the value from the file `/run/secrets/<name>`. The file is in memory, belongs to the user of the container and is mounted read-only.
@@ -621,37 +631,37 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/SecretPut"}
+            schema: { $ref: '#/components/schemas/SecretPut' }
       responses:
-        "201":
+        '201':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/SecretResource"}
+              schema: { $ref: '#/components/schemas/SecretResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     patch:
       operationId: replaceSecret
-      x-domain-binding: "Mutation::ReplaceSecret"
+      x-domain-binding: 'Mutation::ReplaceSecret'
       summary: Replace the value of a secret
       description: The name and ID stay. Running copies of a service keep the old value until they start again. Stop the service and start it to give all of them the new value.
       x-authorization:
@@ -663,40 +673,40 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/SecretPatch"}
+            schema: { $ref: '#/components/schemas/SecretPatch' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/SecretResource"}
+              schema: { $ref: '#/components/schemas/SecretResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: deleteSecret
-      x-domain-binding: "Mutation::DeleteSecret"
+      x-domain-binding: 'Mutation::DeleteSecret'
       summary: Delete a secret
       description: Returns secret_in_use while a service in the project names it. The ID cannot be used again.
       x-authorization:
@@ -708,33 +718,33 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "204":
+        '204':
           description: Success
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volume-snapshots:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listVolumeSnapshots
-      x-domain-binding: "QueryKind::List(VolumeSnapshots)"
+      x-domain-binding: 'QueryKind::List(VolumeSnapshots)'
       summary: List volume snapshots
       x-authorization:
         - action: read_volume
@@ -745,35 +755,35 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/ListCursor"}
-        - {$ref: "#/components/parameters/Limit"}
+        - { $ref: '#/components/parameters/ListCursor' }
+        - { $ref: '#/components/parameters/Limit' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeSnapshotPage"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/VolumeSnapshotPage' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getVolumeSnapshot
-      x-domain-binding: "QueryKind::Get(VolumeSnapshots)"
+      x-domain-binding: 'QueryKind::Get(VolumeSnapshots)'
       summary: Read a volume snapshot
       x-authorization:
         - action: read_volume
@@ -784,30 +794,30 @@ paths:
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeSnapshotResource"}
+              schema: { $ref: '#/components/schemas/VolumeSnapshotResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     put:
       operationId: createVolumeSnapshot
-      x-domain-binding: "Mutation::CreateVolumeSnapshot"
+      x-domain-binding: 'Mutation::CreateVolumeSnapshot'
       summary: Take a snapshot of a volume
       description: >-
         Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that
@@ -823,40 +833,40 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeSnapshotCreate"}
+            schema: { $ref: '#/components/schemas/VolumeSnapshotCreate' }
       responses:
-        "201":
+        '201':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VolumeSnapshotResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VolumeSnapshotResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: deleteVolumeSnapshot
-      x-domain-binding: "Mutation::DeleteVolumeSnapshot"
+      x-domain-binding: 'Mutation::DeleteVolumeSnapshot'
       summary: Delete a volume snapshot
       description: >-
         Volumes that were restored from it keep their data. A project key cannot delete a snapshot.
@@ -868,41 +878,41 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "204":
+        '204':
           description: The snapshot had failed or lost its node and was deleted.
-        "200":
+        '200':
           description: Deletion recorded. The snapshot remains visible until its node has removed the data.
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeSnapshotResource"}
+              schema: { $ref: '#/components/schemas/VolumeSnapshotResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listVolumes
-      x-domain-binding: "QueryKind::List(Volumes)"
+      x-domain-binding: 'QueryKind::List(Volumes)'
       summary: List volumes
       x-authorization:
         - action: read_volume
@@ -913,35 +923,35 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/ListCursor"}
-        - {$ref: "#/components/parameters/Limit"}
+        - { $ref: '#/components/parameters/ListCursor' }
+        - { $ref: '#/components/parameters/Limit' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumePage"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/VolumePage' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getVolume
-      x-domain-binding: "QueryKind::Get(Volumes)"
+      x-domain-binding: 'QueryKind::Get(Volumes)'
       summary: Read volume
       x-authorization:
         - action: read_volume
@@ -952,30 +962,30 @@ paths:
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeResource"}
+              schema: { $ref: '#/components/schemas/VolumeResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     put:
       operationId: createVolume
-      x-domain-binding: "Mutation::CreateVolume"
+      x-domain-binding: 'Mutation::CreateVolume'
       summary: Create volume
       description: Without a name the volume is called volume- and its ID. A stack assertion requires a project owner.
       x-authorization:
@@ -987,40 +997,40 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeCreate"}
+            schema: { $ref: '#/components/schemas/VolumeCreate' }
       responses:
-        "201":
+        '201':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VolumeResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VolumeResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     patch:
       operationId: editVolume
-      x-domain-binding: "Mutation::EditVolume"
+      x-domain-binding: 'Mutation::EditVolume'
       summary: Rename or grow a volume
       description: >-
         A volume grows in place, also while a service uses it. The larger size is committed at once and
@@ -1037,44 +1047,44 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeEdit"}
+            schema: { $ref: '#/components/schemas/VolumeEdit' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VolumeResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VolumeResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "422": {$ref: "#/components/responses/Problem422"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '422': { $ref: '#/components/responses/Problem422' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: deleteVolume
-      x-domain-binding: "Mutation::DeleteVolume"
+      x-domain-binding: 'Mutation::DeleteVolume'
       summary: Mark for deletion volume
       x-authorization:
         - action: write_volume
@@ -1085,45 +1095,45 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "204":
+        '204':
           description: The volume had no provisioned copy or outstanding engine operation and was deleted.
-        "200":
+        '200':
           description: Deletion recorded. The resource remains visible until removal is confirmed.
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VolumeResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VolumeResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: manageVolume
-      x-domain-binding: "Mutation::ManageVolume"
+      x-domain-binding: 'Mutation::ManageVolume'
       summary: Set who manages a volume
       x-authorization:
         - action: manage_permanent
@@ -1133,45 +1143,45 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/PermanentManagement"}
+            schema: { $ref: '#/components/schemas/PermanentManagement' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeResource"}
+              schema: { $ref: '#/components/schemas/VolumeResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: setVolumeSnapshotSchedule
-      x-domain-binding: "Mutation::SetVolumeSnapshotSchedule"
+      x-domain-binding: 'Mutation::SetVolumeSnapshotSchedule'
       summary: Set how often a volume gets a snapshot
       description: >-
         The first snapshot is made as soon as the node of the volume can. Once a new one is ready, the oldest ones
@@ -1185,40 +1195,40 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeSnapshotScheduleInput"}
+            schema: { $ref: '#/components/schemas/VolumeSnapshotScheduleInput' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeResource"}
+              schema: { $ref: '#/components/schemas/VolumeResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: removeVolumeSnapshotSchedule
-      x-domain-binding: "Mutation::SetVolumeSnapshotSchedule"
+      x-domain-binding: 'Mutation::SetVolumeSnapshotSchedule'
       summary: Stop the snapshots that a volume gets by itself
       description: The snapshots that exist stay until somebody deletes them.
       x-authorization:
@@ -1229,40 +1239,40 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeResource"}
+              schema: { $ref: '#/components/schemas/VolumeResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getVolumeRecovery
-      x-domain-binding: "QueryKind::VolumeRecovery"
+      x-domain-binding: 'QueryKind::VolumeRecovery'
       summary: Read recovery status for a volume copy
       x-authorization:
         - action: edit_node
@@ -1272,31 +1282,31 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       responses:
-        "200":
+        '200':
           description: Recovery status
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeRecovery"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/VolumeRecovery' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/clear-hold:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: clearVolumeHold
-      x-domain-binding: "Mutation::ClearVolumeHold"
+      x-domain-binding: 'Mutation::ClearVolumeHold'
       summary: Record an operator clear of a volume hold
       description: Uses the current copy ID and epoch. Preserves writer ownership and detach proof requirements.
       x-authorization:
@@ -1307,35 +1317,35 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeRecoveryInput"}
+            schema: { $ref: '#/components/schemas/VolumeRecoveryInput' }
       responses:
-        "204":
+        '204':
           description: Recovery action recorded
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/discard-copy:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: discardVolumeCopy
-      x-domain-binding: "Mutation::DiscardVolumeCopy"
+      x-domain-binding: 'Mutation::DiscardVolumeCopy'
       summary: Record operator discard of a stale volume copy
       description: Releases the charge for the stale copy. The project keeps its logical quota charge until the volume is deleted.
       x-authorization:
@@ -1346,35 +1356,35 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeRecoveryInput"}
+            schema: { $ref: '#/components/schemas/VolumeRecoveryInput' }
       responses:
-        "204":
+        '204':
           description: Recovery action recorded
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: previewVolumeMove
-      x-domain-binding: "QueryKind::VolumeMovePreview"
+      x-domain-binding: 'QueryKind::VolumeMovePreview'
       summary: Preview a volume move
       description: Says whether the volume can move to a node now, which services stop for it and for how long. The times are estimates from the size of the volume.
       x-authorization:
@@ -1386,35 +1396,35 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {in: query, name: nodeId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+        - { in: query, name: nodeId, required: true, schema: { $ref: '#/components/schemas/Id' } }
       responses:
-        "200":
+        '200':
           description: What the move would do
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeMovePreview"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/VolumeMovePreview' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: moveId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: moveId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: startVolumeMove
-      x-domain-binding: "Mutation::StartVolumeMove"
+      x-domain-binding: 'Mutation::StartVolumeMove'
       summary: Move a volume to another node
       description: Copies the volume while its services run, stops them for the last changes and starts them on the new node. The caller chooses the ID of the move. Until the volume has switched, every failure leaves it where it was. Read the volume to follow the move.
       x-authorization:
@@ -1426,43 +1436,43 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeMoveRequest"}
+            schema: { $ref: '#/components/schemas/VolumeMoveRequest' }
       responses:
-        "200":
+        '200':
           description: The move was recorded
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VolumeResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VolumeResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: cancelVolumeMove
-      x-domain-binding: "Mutation::CancelVolumeMove"
+      x-domain-binding: 'Mutation::CancelVolumeMove'
       summary: Cancel a volume move
       description: Keeps the volume where it is and removes the unfinished copy. Repeating it changes nothing. Returns volume_move_finished once the volume has switched.
       x-authorization:
@@ -1474,41 +1484,41 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       responses:
-        "200":
+        '200':
           description: The move was cancelled
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VolumeResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VolumeResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: moveId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: moveId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     delete:
       operationId: removeVolumeMoveCopy
-      x-domain-binding: "Mutation::RemoveVolumeMoveCopy"
+      x-domain-binding: 'Mutation::RemoveVolumeMoveCopy'
       summary: Remove the copy a move left behind
       description: Removes the second copy before its time, also one that a cancelled move could not remove yet. Returns volume_not_ready while the node with the volume itself is away or lost, because this copy may then be all that is left. Set evenIfLast to give it up anyway.
       x-authorization:
@@ -1520,42 +1530,47 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {in: query, name: evenIfLast, schema: {type: boolean, default: false}, description: Remove the copy even when it may hold the only data that is left.}
+        - { $ref: '#/components/parameters/OperationId' }
+        - {
+            in: query,
+            name: evenIfLast,
+            schema: { type: boolean, default: false },
+            description: Remove the copy even when it may hold the only data that is left.,
+          }
       responses:
-        "200":
+        '200':
           description: The removal was recorded
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VolumeResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VolumeResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
 
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: previewVolumeSnapshot
-      x-domain-binding: "QueryKind::VolumeSnapshotPreview"
+      x-domain-binding: 'QueryKind::VolumeSnapshotPreview'
       summary: Say what a snapshot of a volume would take
       x-authorization:
         - action: write_volume
@@ -1566,101 +1581,121 @@ paths:
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VolumeSnapshotPreview"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/VolumeSnapshotPreview' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
 components:
   schemas:
     SecretsRotationStatus:
       type: object
       additionalProperties: false
-      required: [state, remaining, request, readyNodes, waitingNodes, reentry, oldKeyRetired, retirementScope, reason, reasonNode]
+      required:
+        [
+          state,
+          remaining,
+          request,
+          readyNodes,
+          waitingNodes,
+          reentry,
+          oldKeyRetired,
+          retirementScope,
+          reason,
+          reasonNode,
+        ]
       properties:
-        state: {type: string, enum: [idle, requested, distributing, sealing, retiring, complete]}
-        remaining: {type: [integer, "null"], minimum: 0}
-        request: {type: [string, "null"], format: uuid}
+        state: { type: string, enum: [idle, requested, distributing, sealing, retiring, complete] }
+        remaining: { type: [integer, 'null'], minimum: 0 }
+        request: { type: [string, 'null'], format: uuid }
         readyNodes:
           type: array
-          items: {$ref: "#/components/schemas/SecretsRotationNode"}
+          items: { $ref: '#/components/schemas/SecretsRotationNode' }
         waitingNodes:
           type: array
-          items: {$ref: "#/components/schemas/SecretsRotationNode"}
+          items: { $ref: '#/components/schemas/SecretsRotationNode' }
         reentry:
           description: The project secrets that need re-entry because the earlier key was lost or the saved value could not be opened.
           type: array
-          items: {$ref: "#/components/schemas/SecretReentry"}
+          items: { $ref: '#/components/schemas/SecretReentry' }
         oldKeyRetired:
           description: Every voter confirmed retirement of its copy. Other control nodes clean up after applying the completion.
           type: boolean
-        retirementScope: {type: string, enum: [every_voter]}
+        retirementScope: { type: string, enum: [every_voter] }
         reason:
-          type: [string, "null"]
-          enum: [key_file_unwritable, key_unavailable_on_leader, previous_key_lost, unreadable_values, waiting_for_voters, null]
+          type: [string, 'null']
+          enum:
+            [
+              key_file_unwritable,
+              key_unavailable_on_leader,
+              previous_key_lost,
+              unreadable_values,
+              waiting_for_voters,
+              null,
+            ]
         reasonNode:
           anyOf:
-            - {$ref: "#/components/schemas/SecretsRotationNode"}
-            - {type: "null"}
+            - { $ref: '#/components/schemas/SecretsRotationNode' }
+            - { type: 'null' }
     SecretsRotationNode:
       type: object
       additionalProperties: false
       required: [id, name]
       properties:
-        id: {$ref: "#/components/schemas/Id"}
-        name: {type: string}
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
     SecretReentry:
       type: object
       additionalProperties: false
       required: [project, projectName, id, name]
       properties:
-        projectName: {type: string}
+        projectName: { type: string }
         project:
           type: object
           additionalProperties: false
           required: [organisationId, projectId]
           properties:
-            organisationId: {$ref: "#/components/schemas/Id"}
-            projectId: {$ref: "#/components/schemas/Id"}
-        id: {$ref: "#/components/schemas/Id"}
-        name: {type: string}
+            organisationId: { $ref: '#/components/schemas/Id' }
+            projectId: { $ref: '#/components/schemas/Id' }
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
     ModelPut:
       type: object
       additionalProperties: false
       required: [repository, revision, license, files, nodes]
       properties:
-        repository: {$ref: "#/components/schemas/ModelRepository"}
-        revision: {$ref: "#/components/schemas/ModelCommit"}
+        repository: { $ref: '#/components/schemas/ModelRepository' }
+        revision: { $ref: '#/components/schemas/ModelCommit' }
         license:
           description: The licence as published, or null when the publisher states none. A licence of the publisher's own starts with "other".
           anyOf:
-            - {type: string, minLength: 1, maxLength: 256}
-            - {type: "null"}
+            - { type: string, minLength: 1, maxLength: 256 }
+            - { type: 'null' }
         files:
           type: array
           minItems: 1
           maxItems: 32
           description: In path order, each path once.
-          items: {$ref: "#/components/schemas/ModelFile"}
+          items: { $ref: '#/components/schemas/ModelFile' }
         nodes:
           type: array
           minItems: 1
           maxItems: 64
           uniqueItems: true
-          items: {$ref: "#/components/schemas/Id"}
+          items: { $ref: '#/components/schemas/Id' }
     ModelNodes:
       type: object
       additionalProperties: false
@@ -1671,45 +1706,54 @@ components:
           minItems: 1
           maxItems: 64
           uniqueItems: true
-          items: {$ref: "#/components/schemas/Id"}
+          items: { $ref: '#/components/schemas/Id' }
     ModelSpec:
       type: object
       additionalProperties: false
       required: [repository, revision, license, files]
       properties:
-        repository: {$ref: "#/components/schemas/ModelRepository"}
-        revision: {$ref: "#/components/schemas/ModelCommit"}
+        repository: { $ref: '#/components/schemas/ModelRepository' }
+        revision: { $ref: '#/components/schemas/ModelCommit' }
         license:
           description: The licence as published, or null when the publisher states none.
           anyOf:
-            - {type: string, minLength: 1, maxLength: 256}
-            - {type: "null"}
+            - { type: string, minLength: 1, maxLength: 256 }
+            - { type: 'null' }
         files:
           type: array
           minItems: 1
           maxItems: 32
           description: In path order, each path once.
-          items: {$ref: "#/components/schemas/ModelFile"}
+          items: { $ref: '#/components/schemas/ModelFile' }
     ModelRefusal:
       type: string
-      enum: [not_enough_space, checksum_mismatch, needs_account, not_found, host_not_allowed, publisher_unavailable, storage_failed]
+      enum:
+        [
+          not_enough_space,
+          checksum_mismatch,
+          needs_account,
+          not_found,
+          host_not_allowed,
+          publisher_unavailable,
+          storage_failed,
+        ]
     ModelProgress:
       type: object
       additionalProperties: false
       required: [status]
       description: receivedBytes comes with downloading, and reason with refused.
       properties:
-        status: {type: string, enum: [waiting, downloading, ready, refused]}
-        receivedBytes: {type: integer, minimum: 0, maximum: 9007199254740991}
-        reason: {$ref: "#/components/schemas/ModelRefusal"}
+        status: { type: string, enum: [waiting, downloading, ready, refused] }
+        receivedBytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        reason: { $ref: '#/components/schemas/ModelRefusal' }
     ModelCopy:
       type: object
       additionalProperties: false
       required: [nodeId, progress, inUse, removing]
       properties:
-        nodeId: {$ref: "#/components/schemas/Id"}
-        progress: {$ref: "#/components/schemas/ModelProgress"}
-        inUse: {type: boolean}
+        nodeId: { $ref: '#/components/schemas/Id' }
+        progress: { $ref: '#/components/schemas/ModelProgress' }
+        inUse: { type: boolean }
         removing:
           type: boolean
           description: The node has been told to delete its copy.
@@ -1718,13 +1762,13 @@ components:
       additionalProperties: false
       required: [id, version, spec, removing, copies]
       properties:
-        id: {$ref: "#/components/schemas/Id"}
-        version: {$ref: "#/components/schemas/Version"}
-        spec: {$ref: "#/components/schemas/ModelSpec"}
-        removing: {type: boolean}
+        id: { $ref: '#/components/schemas/Id' }
+        version: { $ref: '#/components/schemas/Version' }
+        spec: { $ref: '#/components/schemas/ModelSpec' }
+        removing: { type: boolean }
         copies:
           type: array
-          items: {$ref: "#/components/schemas/ModelCopy"}
+          items: { $ref: '#/components/schemas/ModelCopy' }
     ModelPage:
       type: object
       additionalProperties: false
@@ -1732,12 +1776,12 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: "#/components/schemas/ModelResource"}
+          items: { $ref: '#/components/schemas/ModelResource' }
         nextCursor:
           anyOf:
-            - {$ref: "#/components/schemas/Cursor"}
-            - {type: "null"}
-        watchCursor: {type: "null"}
+            - { $ref: '#/components/schemas/Cursor' }
+            - { type: 'null' }
+        watchCursor: { type: 'null' }
     ModelRepository:
       type: string
       minLength: 3
@@ -1753,13 +1797,13 @@ components:
       additionalProperties: false
       required: [repository, revision, license, needsAccount, files, omittedFiles]
       properties:
-        repository: {$ref: "#/components/schemas/ModelRepository"}
-        revision: {$ref: "#/components/schemas/ModelCommit"}
+        repository: { $ref: '#/components/schemas/ModelRepository' }
+        revision: { $ref: '#/components/schemas/ModelCommit' }
         license:
           description: The licence as published, or null when the publisher states none.
           anyOf:
-            - {type: string, minLength: 1, maxLength: 256}
-            - {type: "null"}
+            - { type: string, minLength: 1, maxLength: 256 }
+            - { type: 'null' }
         needsAccount:
           type: boolean
           description: Downloading needs an account that has accepted the publisher's terms.
@@ -1767,7 +1811,7 @@ components:
           type: array
           maxItems: 512
           description: The GGUF files that have a published checksum. Other files are left out.
-          items: {$ref: "#/components/schemas/ModelFile"}
+          items: { $ref: '#/components/schemas/ModelFile' }
         omittedFiles:
           type: integer
           minimum: 0
@@ -1778,9 +1822,9 @@ components:
       additionalProperties: false
       required: [path, sizeBytes, sha256]
       properties:
-        path: {type: string, minLength: 1, maxLength: 256}
-        sizeBytes: {type: integer, minimum: 1, maximum: 9007199254740991}
-        sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        path: { type: string, minLength: 1, maxLength: 256 }
+        sizeBytes: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     DatabaseBinding:
       type: object
       additionalProperties: false
@@ -1789,8 +1833,8 @@ components:
         serviceId:
           description: The same-project service ID, or null to disconnect.
           anyOf:
-            - {$ref: '#/components/schemas/Id'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Id' }
+            - type: 'null'
     DatabaseEngine:
       type: string
       description: The name of a plugin in the group `database` of listPlugins.
@@ -1805,17 +1849,17 @@ components:
           minLength: 1
           maxLength: 63
           pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
-        engine: {$ref: '#/components/schemas/DatabaseEngine'}
-        server: {$ref: '#/components/schemas/DatabaseServer'}
+        engine: { $ref: '#/components/schemas/DatabaseEngine' }
+        server: { $ref: '#/components/schemas/DatabaseServer' }
     DatabaseServer:
       type: object
       description: What the server of a database may use, for an engine that has one. Absent in a request selects the engine's usual capacity in listPlugins, on any suitable node.
       additionalProperties: false
       required: [sizeBytes, cpuMillicores, memoryBytes]
       properties:
-        sizeBytes: {type: integer, minimum: 536870912, maximum: 1099511627776, multipleOf: 4096}
-        cpuMillicores: {type: integer, minimum: 100, maximum: 9007199254740991}
-        memoryBytes: {type: integer, minimum: 268435456, maximum: 9007199254740991}
+        sizeBytes: { type: integer, minimum: 536870912, maximum: 1099511627776, multipleOf: 4096 }
+        cpuMillicores: { type: integer, minimum: 100, maximum: 9007199254740991 }
+        memoryBytes: { type: integer, minimum: 268435456, maximum: 9007199254740991 }
         nodeId:
           description: The node that must hold the data. The data does not move to another node by itself.
           $ref: '#/components/schemas/Id'
@@ -1824,7 +1868,7 @@ components:
       additionalProperties: false
       required: [running]
       properties:
-        running: {type: boolean}
+        running: { type: boolean }
     DatabaseRuntime:
       type: object
       description: The server behind the database. Absent when the database was only declared.
@@ -1834,11 +1878,11 @@ components:
         state:
           description: What was last asked for.
           enum: [running, stopped, deleting]
-        nodeId: {$ref: '#/components/schemas/Id'}
+        nodeId: { $ref: '#/components/schemas/Id' }
         serviceId:
           description: The service that runs the server.
           $ref: '#/components/schemas/Id'
-        engineVersion: {type: string, minLength: 1, maxLength: 32}
+        engineVersion: { type: string, minLength: 1, maxLength: 32 }
     DatabaseStatus:
       type: object
       description: What the database does now. Present on reads, absent from write responses and watch events.
@@ -1857,32 +1901,36 @@ components:
           type: string
           minLength: 1
           maxLength: 67
-        disk: {$ref: '#/components/schemas/DatabaseDisk'}
+        disk: { $ref: '#/components/schemas/DatabaseDisk' }
     DatabaseDisk:
       type: object
       description: How full the disk of the database is, as its volume last reported. Absent until its node has measured it.
       additionalProperties: false
       required: [usedBytes, availableBytes, nearlyFull]
       properties:
-        usedBytes: {type: integer, minimum: 0, maximum: 1099511627776}
-        availableBytes: {type: integer, minimum: 0, maximum: 1099511627776}
-        nearlyFull: {type: boolean, description: Less than a tenth is free. A database whose disk is full stops accepting changes.}
+        usedBytes: { type: integer, minimum: 0, maximum: 1099511627776 }
+        availableBytes: { type: integer, minimum: 0, maximum: 1099511627776 }
+        nearlyFull:
+          {
+            type: boolean,
+            description: Less than a tenth is free. A database whose disk is full stops accepting changes.,
+          }
     DatabaseResource:
       type: object
       description: Desired database settings and service binding.
       additionalProperties: false
       required: [id, project, version, spec, serviceId]
       properties:
-        id: {$ref: '#/components/schemas/Id'}
-        project: {$ref: '#/components/schemas/ProjectScope'}
-        version: {$ref: '#/components/schemas/Version'}
-        spec: {$ref: '#/components/schemas/DatabaseSpec'}
+        id: { $ref: '#/components/schemas/Id' }
+        project: { $ref: '#/components/schemas/ProjectScope' }
+        version: { $ref: '#/components/schemas/Version' }
+        spec: { $ref: '#/components/schemas/DatabaseSpec' }
         serviceId:
           anyOf:
-            - {$ref: '#/components/schemas/Id'}
-            - type: "null"
-        runtime: {$ref: '#/components/schemas/DatabaseRuntime'}
-        status: {$ref: '#/components/schemas/DatabaseStatus'}
+            - { $ref: '#/components/schemas/Id' }
+            - type: 'null'
+        runtime: { $ref: '#/components/schemas/DatabaseRuntime' }
+        status: { $ref: '#/components/schemas/DatabaseStatus' }
     DatabasePage:
       type: object
       additionalProperties: false
@@ -1890,15 +1938,15 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: '#/components/schemas/DatabaseResource'}
+          items: { $ref: '#/components/schemas/DatabaseResource' }
         nextCursor:
           anyOf:
-            - {$ref: '#/components/schemas/Cursor'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Cursor' }
+            - type: 'null'
         watchCursor:
           anyOf:
-            - {$ref: '#/components/schemas/Cursor'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Cursor' }
+            - type: 'null'
     SecretName:
       type: string
       minLength: 1
@@ -1916,29 +1964,29 @@ components:
       additionalProperties: false
       required: [name, valueBase64]
       properties:
-        name: {$ref: '#/components/schemas/SecretName'}
-        valueBase64: {$ref: '#/components/schemas/SecretValue'}
+        name: { $ref: '#/components/schemas/SecretName' }
+        valueBase64: { $ref: '#/components/schemas/SecretValue' }
     SecretPatch:
       type: object
       additionalProperties: false
       required: [valueBase64]
       properties:
-        valueBase64: {$ref: '#/components/schemas/SecretValue'}
+        valueBase64: { $ref: '#/components/schemas/SecretValue' }
     SecretResource:
       type: object
       description: A secret's name and version. The version rises with every new value.
       additionalProperties: false
       required: [id, project, name, version]
       properties:
-        id: {$ref: '#/components/schemas/Id'}
-        project: {$ref: '#/components/schemas/ProjectScope'}
-        name: {$ref: '#/components/schemas/SecretName'}
-        version: {$ref: '#/components/schemas/Version'}
+        id: { $ref: '#/components/schemas/Id' }
+        project: { $ref: '#/components/schemas/ProjectScope' }
+        name: { $ref: '#/components/schemas/SecretName' }
+        version: { $ref: '#/components/schemas/Version' }
         leftOn:
           type: array
           minItems: 1
           uniqueItems: true
-          items: {$ref: '#/components/schemas/Id'}
+          items: { $ref: '#/components/schemas/Id' }
           description: >-
             The machines that received the current value for a service and that
             an operator has since removed. A stolen or lost machine is named
@@ -1954,20 +2002,20 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: '#/components/schemas/SecretResource'}
+          items: { $ref: '#/components/schemas/SecretResource' }
         nextCursor:
           anyOf:
-            - {$ref: '#/components/schemas/Cursor'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Cursor' }
+            - type: 'null'
         watchCursor:
           anyOf:
-            - {$ref: '#/components/schemas/Cursor'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Cursor' }
+            - type: 'null'
     VolumeRef:
       type: object
-      required: [ id ]
+      required: [id]
       properties:
-        id: { $ref: "#/components/schemas/Id" }
+        id: { $ref: '#/components/schemas/Id' }
     VolumeBytes:
       type: integer
       minimum: 4096
@@ -1979,28 +2027,28 @@ components:
           additionalProperties: false
           required: [kind, nodeId]
           properties:
-            kind: {const: local}
-            nodeId: {$ref: '#/components/schemas/Id'}
+            kind: { const: local }
+            nodeId: { $ref: '#/components/schemas/Id' }
         - type: object
           additionalProperties: false
           required: [kind]
           properties:
-            kind: {const: scheduled}
+            kind: { const: scheduled }
         - type: object
           description: Reserved placement class, currently refused with volume_topology_unsupported.
           additionalProperties: false
           required: [kind, copies]
           properties:
-            kind: {const: replicated}
-            copies: {type: integer, minimum: 0, maximum: 65535}
+            kind: { const: replicated }
+            copies: { type: integer, minimum: 0, maximum: 65535 }
     VolumeSpec:
       type: object
       additionalProperties: false
       required: [name, sizeBytes, placement]
       properties:
-        name: {$ref: '#/components/schemas/VolumeName'}
-        sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
-        placement: {$ref: '#/components/schemas/VolumePlacement'}
+        name: { $ref: '#/components/schemas/VolumeName' }
+        sizeBytes: { $ref: '#/components/schemas/VolumeBytes' }
+        placement: { $ref: '#/components/schemas/VolumePlacement' }
     VolumeName:
       type: string
       description: Unique among the volumes of the project, including one that is being deleted.
@@ -2012,10 +2060,10 @@ components:
       additionalProperties: false
       required: [sizeBytes, placement]
       properties:
-        name: {$ref: '#/components/schemas/VolumeName'}
-        sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
-        placement: {$ref: '#/components/schemas/VolumePlacement'}
-        manager: {$ref: '#/components/schemas/PermanentWriteManager'}
+        name: { $ref: '#/components/schemas/VolumeName' }
+        sizeBytes: { $ref: '#/components/schemas/VolumeBytes' }
+        placement: { $ref: '#/components/schemas/VolumePlacement' }
+        manager: { $ref: '#/components/schemas/PermanentWriteManager' }
         snapshotId:
           description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node. The data of a database becomes an ordinary volume, which every service of the project can use.
           $ref: '#/components/schemas/Id'
@@ -2025,58 +2073,73 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
-        name: {$ref: '#/components/schemas/VolumeName'}
-        sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
-        manager: {$ref: '#/components/schemas/PermanentWriteManager'}
+        name: { $ref: '#/components/schemas/VolumeName' }
+        sizeBytes: { $ref: '#/components/schemas/VolumeBytes' }
+        manager: { $ref: '#/components/schemas/PermanentWriteManager' }
     VolumeUsage:
       type: object
       description: What the filesystem in the volume last reported. The filesystem keeps part of the size for itself.
       additionalProperties: false
       required: [totalBytes, usedBytes, availableBytes]
       properties:
-        totalBytes: {type: integer, minimum: 0, maximum: 1099511627776}
-        usedBytes: {type: integer, minimum: 0, maximum: 1099511627776}
-        availableBytes: {type: integer, minimum: 0, maximum: 1099511627776}
+        totalBytes: { type: integer, minimum: 0, maximum: 1099511627776 }
+        usedBytes: { type: integer, minimum: 0, maximum: 1099511627776 }
+        availableBytes: { type: integer, minimum: 0, maximum: 1099511627776 }
     VolumeRecoveryInput:
       type: object
       additionalProperties: false
       required: [copyId, epoch]
       properties:
-        copyId: {$ref: '#/components/schemas/Id'}
-        epoch: {$ref: '#/components/schemas/Version'}
+        copyId: { $ref: '#/components/schemas/Id' }
+        epoch: { $ref: '#/components/schemas/Version' }
     VolumeRecovery:
       type: object
       additionalProperties: false
       required: [copyId, epoch, stale, held]
       properties:
-        copyId: {$ref: '#/components/schemas/Id'}
-        epoch: {$ref: '#/components/schemas/Version'}
-        stale: {type: boolean}
-        held: {type: boolean}
+        copyId: { $ref: '#/components/schemas/Id' }
+        epoch: { $ref: '#/components/schemas/Version' }
+        stale: { type: boolean }
+        held: { type: boolean }
     VolumeState:
       type: string
       enum: [desired, deleting]
     VolumeCondition:
       type: string
       description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet. Node full means that the disk of its host has no room for the volume or for its growth. The host tries again until there is, and the data already in the volume is safe.
-      enum: [allocation_pending, provision_pending, growth_pending, deletion_pending, attachment_pending, detach_unconfirmed, unavailable, engine_refused, stale_copy, management_drift, nearly_full, node_full, restore_pending]
+      enum:
+        [
+          allocation_pending,
+          provision_pending,
+          growth_pending,
+          deletion_pending,
+          attachment_pending,
+          detach_unconfirmed,
+          unavailable,
+          engine_refused,
+          stale_copy,
+          management_drift,
+          nearly_full,
+          node_full,
+          restore_pending,
+        ]
     VolumeObservation:
       type: object
       additionalProperties: false
       required: [copyId, sizeBytes, attached]
       properties:
-        copyId: {$ref: '#/components/schemas/Id'}
+        copyId: { $ref: '#/components/schemas/Id' }
         sizeBytes:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeBytes'}
-            - type: "null"
-        attached: {type: boolean}
+            - { $ref: '#/components/schemas/VolumeBytes' }
+            - type: 'null'
+        attached: { type: boolean }
     VolumeMoveRequest:
       type: object
       additionalProperties: false
       required: [nodeId]
       properties:
-        nodeId: {$ref: '#/components/schemas/Id'}
+        nodeId: { $ref: '#/components/schemas/Id' }
         keepSeconds:
           description: How long the previous copy is kept after the move. Seven days by default.
           type: integer
@@ -2094,50 +2157,78 @@ components:
     VolumeMoveBlock:
       type: string
       description: Why the volume cannot move to the node, or why its services were not stopped for it yet.
-      enum: [move_in_progress, snapshot_in_progress, volume_not_ready, placement_unsupported, same_node, node_not_found, node_unsuitable, node_unavailable, source_unavailable, node_outdated, node_full, several_volumes, service_does_not_fit]
+      enum:
+        [
+          move_in_progress,
+          snapshot_in_progress,
+          volume_not_ready,
+          placement_unsupported,
+          same_node,
+          node_not_found,
+          node_unsuitable,
+          node_unavailable,
+          source_unavailable,
+          node_outdated,
+          node_full,
+          several_volumes,
+          service_does_not_fit,
+        ]
     VolumeMoveFirstCopy:
       type: object
       additionalProperties: false
       required: [sentBytes, seconds]
       properties:
-        sentBytes: {type: integer, minimum: 0, maximum: 1099511627776}
-        seconds: {type: integer, minimum: 0, maximum: 9007199254740991}
+        sentBytes: { type: integer, minimum: 0, maximum: 1099511627776 }
+        seconds: { type: integer, minimum: 0, maximum: 9007199254740991 }
     VolumeMove:
       type: object
       description: The last move of the volume to another node.
       additionalProperties: false
-      required: [id, fromNodeId, toNodeId, phase, moved, failure, waiting, firstCopy, downtimeSeconds, keepSeconds, removeAt]
+      required:
+        [
+          id,
+          fromNodeId,
+          toNodeId,
+          phase,
+          moved,
+          failure,
+          waiting,
+          firstCopy,
+          downtimeSeconds,
+          keepSeconds,
+          removeAt,
+        ]
       properties:
-        id: {$ref: '#/components/schemas/Id'}
-        fromNodeId: {$ref: '#/components/schemas/Id'}
-        toNodeId: {$ref: '#/components/schemas/Id'}
-        phase: {$ref: '#/components/schemas/VolumeMovePhase'}
+        id: { $ref: '#/components/schemas/Id' }
+        fromNodeId: { $ref: '#/components/schemas/Id' }
+        toNodeId: { $ref: '#/components/schemas/Id' }
+        phase: { $ref: '#/components/schemas/VolumeMovePhase' }
         moved:
           description: Whether the volume is on its new node.
           type: boolean
         failure:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeMoveFailure'}
-            - type: "null"
+            - { $ref: '#/components/schemas/VolumeMoveFailure' }
+            - type: 'null'
         waiting:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeMoveBlock'}
-            - type: "null"
+            - { $ref: '#/components/schemas/VolumeMoveBlock' }
+            - type: 'null'
         firstCopy:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeMoveFirstCopy'}
-            - type: "null"
+            - { $ref: '#/components/schemas/VolumeMoveFirstCopy' }
+            - type: 'null'
         downtimeSeconds:
           description: How long the services are expected to be down.
           type: integer
           minimum: 0
           maximum: 9007199254740991
-        keepSeconds: {type: integer, minimum: 0, maximum: 31536000}
+        keepSeconds: { type: integer, minimum: 0, maximum: 31536000 }
         removeAt:
           description: When the previous copy is removed, on the cluster's clock in seconds.
           anyOf:
-            - {type: integer, minimum: 0, maximum: 9007199254740991}
-            - type: "null"
+            - { type: integer, minimum: 0, maximum: 9007199254740991 }
+            - type: 'null'
     VolumeMovePreview:
       type: object
       additionalProperties: false
@@ -2145,59 +2236,74 @@ components:
       properties:
         block:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeMoveBlock'}
-            - type: "null"
-        sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
+            - { $ref: '#/components/schemas/VolumeMoveBlock' }
+            - type: 'null'
+        sizeBytes: { $ref: '#/components/schemas/VolumeBytes' }
         services:
           description: The services that stop for the move. A key that cannot read the project gets neither these nor sizeBytes.
           type: array
-          items: {$ref: '#/components/schemas/Id'}
-        copySeconds: {type: integer, minimum: 0, maximum: 9007199254740991}
-        downtimeSeconds: {type: integer, minimum: 0, maximum: 9007199254740991}
+          items: { $ref: '#/components/schemas/Id' }
+        copySeconds: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        downtimeSeconds: { type: integer, minimum: 0, maximum: 9007199254740991 }
     VolumeResource:
       type: object
       additionalProperties: false
-      required: [id, project, version, generation, spec, state, managedBy, drift, observed, usage, restoredFrom, snapshotSchedule, conditions]
+      required:
+        [
+          id,
+          project,
+          version,
+          generation,
+          spec,
+          state,
+          managedBy,
+          drift,
+          observed,
+          usage,
+          restoredFrom,
+          snapshotSchedule,
+          conditions,
+        ]
       properties:
-        id: {$ref: '#/components/schemas/Id'}
-        project: {$ref: '#/components/schemas/ProjectScope'}
-        version: {$ref: '#/components/schemas/Version'}
-        generation: {$ref: '#/components/schemas/Version'}
-        spec: {$ref: '#/components/schemas/VolumeSpec'}
-        state: {$ref: '#/components/schemas/VolumeState'}
-        managedBy: {$ref: '#/components/schemas/PermanentManager'}
+        id: { $ref: '#/components/schemas/Id' }
+        project: { $ref: '#/components/schemas/ProjectScope' }
+        version: { $ref: '#/components/schemas/Version' }
+        generation: { $ref: '#/components/schemas/Version' }
+        spec: { $ref: '#/components/schemas/VolumeSpec' }
+        state: { $ref: '#/components/schemas/VolumeState' }
+        managedBy: { $ref: '#/components/schemas/PermanentManager' }
         drift:
           anyOf:
-            - {$ref: '#/components/schemas/PermanentManager'}
-            - type: "null"
+            - { $ref: '#/components/schemas/PermanentManager' }
+            - type: 'null'
         observed:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeObservation'}
-            - type: "null"
+            - { $ref: '#/components/schemas/VolumeObservation' }
+            - type: 'null'
         usage:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeUsage'}
-            - type: "null"
+            - { $ref: '#/components/schemas/VolumeUsage' }
+            - type: 'null'
         restoredFrom:
           description: The snapshot the volume was filled from.
           anyOf:
-            - {$ref: '#/components/schemas/Id'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Id' }
+            - type: 'null'
         snapshotSchedule:
           description: The snapshots that the volume gets by itself. Null when it gets none.
           anyOf:
-            - {$ref: '#/components/schemas/VolumeSnapshotSchedule'}
-            - type: "null"
+            - { $ref: '#/components/schemas/VolumeSnapshotSchedule' }
+            - type: 'null'
         conditions:
           type: array
-          items: {$ref: '#/components/schemas/VolumeCondition'}
-        move: {$ref: '#/components/schemas/VolumeMove'}
+          items: { $ref: '#/components/schemas/VolumeCondition' }
+        move: { $ref: '#/components/schemas/VolumeMove' }
     VolumeSnapshotCreate:
       type: object
       additionalProperties: false
       required: [volumeId]
       properties:
-        volumeId: {$ref: '#/components/schemas/Id'}
+        volumeId: { $ref: '#/components/schemas/Id' }
     VolumeSnapshotState:
       type: string
       enum: [creating, ready, failed, deleting]
@@ -2213,8 +2319,8 @@ components:
       additionalProperties: false
       required: [id, name, database]
       properties:
-        id: {$ref: '#/components/schemas/Id'}
-        name: {$ref: '#/components/schemas/VolumeName'}
+        id: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/VolumeName' }
         database:
           type: boolean
           description: It held the data of a database. Restoring it needs the right to change databases, also after the database is gone.
@@ -2223,50 +2329,74 @@ components:
       additionalProperties: false
       required: [takenAt, storedBytes, sharesData, pausedMilliseconds, tookSeconds]
       properties:
-        takenAt: {$ref: '#/components/schemas/Timestamp'}
-        storedBytes: {type: integer, minimum: 0, maximum: 1099511627776, description: The room it counts for.}
-        sharesData: {type: boolean, description: It shares its blocks with the volume until either one changes.}
+        takenAt: { $ref: '#/components/schemas/Timestamp' }
+        storedBytes:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 1099511627776,
+            description: The room it counts for.,
+          }
+        sharesData:
+          {
+            type: boolean,
+            description: It shares its blocks with the volume until either one changes.,
+          }
         pausedMilliseconds:
           description: How long writes waited. Null when nothing used the volume.
           anyOf:
-            - {type: integer, minimum: 0, maximum: 9007199254740991}
-            - type: "null"
-        tookSeconds: {type: integer, minimum: 0, maximum: 9007199254740991}
+            - { type: integer, minimum: 0, maximum: 9007199254740991 }
+            - type: 'null'
+        tookSeconds: { type: integer, minimum: 0, maximum: 9007199254740991 }
     VolumeSnapshotResource:
       type: object
       additionalProperties: false
-      required: [id, project, version, volume, nodeId, sizeBytes, state, createdAt, result, failure, scheduled]
+      required:
+        [
+          id,
+          project,
+          version,
+          volume,
+          nodeId,
+          sizeBytes,
+          state,
+          createdAt,
+          result,
+          failure,
+          scheduled,
+        ]
       properties:
-        id: {$ref: '#/components/schemas/Id'}
-        project: {$ref: '#/components/schemas/ProjectScope'}
-        version: {$ref: '#/components/schemas/Version'}
-        volume: {$ref: '#/components/schemas/VolumeSnapshotSource'}
-        nodeId: {$ref: '#/components/schemas/Id'}
-        sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
-        state: {$ref: '#/components/schemas/VolumeSnapshotState'}
-        createdAt: {$ref: '#/components/schemas/Timestamp'}
+        id: { $ref: '#/components/schemas/Id' }
+        project: { $ref: '#/components/schemas/ProjectScope' }
+        version: { $ref: '#/components/schemas/Version' }
+        volume: { $ref: '#/components/schemas/VolumeSnapshotSource' }
+        nodeId: { $ref: '#/components/schemas/Id' }
+        sizeBytes: { $ref: '#/components/schemas/VolumeBytes' }
+        state: { $ref: '#/components/schemas/VolumeSnapshotState' }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
         result:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeSnapshotResult'}
-            - type: "null"
+            - { $ref: '#/components/schemas/VolumeSnapshotResult' }
+            - type: 'null'
         failure:
           anyOf:
-            - {$ref: '#/components/schemas/VolumeSnapshotFailure'}
-            - type: "null"
-        scheduled: {type: boolean, description: The schedule of the volume made it and removes it in time.}
+            - { $ref: '#/components/schemas/VolumeSnapshotFailure' }
+            - type: 'null'
+        scheduled:
+          { type: boolean, description: The schedule of the volume made it and removes it in time. }
     VolumeSnapshotScheduleInput:
       type: object
       additionalProperties: false
       properties:
-        everyHours: {type: integer, minimum: 1, maximum: 720, default: 24}
-        keep: {type: integer, minimum: 1, maximum: 90, default: 7}
+        everyHours: { type: integer, minimum: 1, maximum: 720, default: 24 }
+        keep: { type: integer, minimum: 1, maximum: 90, default: 7 }
     VolumeSnapshotProblem:
       type: object
       additionalProperties: false
       required: [at, reason, madeRoom]
       properties:
-        at: {$ref: '#/components/schemas/Timestamp'}
-        reason: {$ref: '#/components/schemas/VolumeSnapshotFailure'}
+        at: { $ref: '#/components/schemas/Timestamp' }
+        reason: { $ref: '#/components/schemas/VolumeSnapshotFailure' }
         madeRoom:
           type: boolean
           description: >-
@@ -2280,21 +2410,27 @@ components:
       additionalProperties: false
       required: [everyHours, keep, nextAt, lastReadyAt, problem]
       properties:
-        everyHours: {type: integer, minimum: 1, maximum: 720}
-        keep: {type: integer, minimum: 1, maximum: 90, description: How many of its own snapshots stay.}
-        nextAt: {$ref: '#/components/schemas/Timestamp'}
+        everyHours: { type: integer, minimum: 1, maximum: 720 }
+        keep:
+          {
+            type: integer,
+            minimum: 1,
+            maximum: 90,
+            description: How many of its own snapshots stay.,
+          }
+        nextAt: { $ref: '#/components/schemas/Timestamp' }
         lastReadyAt:
           description: When the last good snapshot was started.
           anyOf:
-            - {$ref: '#/components/schemas/Timestamp'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Timestamp' }
+            - type: 'null'
         problem:
           description: >-
             Why the last snapshot did not work. It is tried again after an hour. When the service would have waited too
             long, the next try is at the next time.
           anyOf:
-            - {$ref: '#/components/schemas/VolumeSnapshotProblem'}
-            - type: "null"
+            - { $ref: '#/components/schemas/VolumeSnapshotProblem' }
+            - type: 'null'
     VolumeSnapshotPage:
       type: object
       additionalProperties: false
@@ -2302,39 +2438,72 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: '#/components/schemas/VolumeSnapshotResource'}
+          items: { $ref: '#/components/schemas/VolumeSnapshotResource' }
         nextCursor:
           anyOf:
-            - {$ref: '#/components/schemas/Cursor'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Cursor' }
+            - type: 'null'
         watchCursor:
           anyOf:
-            - {$ref: '#/components/schemas/Cursor'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Cursor' }
+            - type: 'null'
     VolumeSnapshotBlock:
       type: string
       description: Volume unused means that nothing has used the volume yet. Node outdated means that the software on the node cannot take snapshots.
-      enum: [volume_not_ready, volume_unused, snapshot_in_progress, move_in_progress, node_unavailable, node_outdated, node_full, over_quota]
+      enum:
+        [
+          volume_not_ready,
+          volume_unused,
+          snapshot_in_progress,
+          move_in_progress,
+          node_unavailable,
+          node_outdated,
+          node_full,
+          over_quota,
+        ]
     VolumeSnapshotPreview:
       type: object
       additionalProperties: false
-      required: [block, neededBytes, reservedBytes, copySeconds, pauseSeconds, maxPauseSeconds, measured]
+      required:
+        [block, neededBytes, reservedBytes, copySeconds, pauseSeconds, maxPauseSeconds, measured]
       properties:
         block:
           description: Why the volume cannot get a snapshot now.
           anyOf:
-            - {$ref: '#/components/schemas/VolumeSnapshotBlock'}
-            - type: "null"
-        neededBytes: {type: integer, minimum: 0, maximum: 1099511627776, description: What the copy can take.}
-        reservedBytes: {type: integer, minimum: 0, maximum: 1099511627776, description: What it counts for until it is ready. There has to be room for this.}
-        copySeconds: {type: integer, minimum: 0, maximum: 9007199254740991}
+            - { $ref: '#/components/schemas/VolumeSnapshotBlock' }
+            - type: 'null'
+        neededBytes:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 1099511627776,
+            description: What the copy can take.,
+          }
+        reservedBytes:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 1099511627776,
+            description: What it counts for until it is ready. There has to be room for this.,
+          }
+        copySeconds: { type: integer, minimum: 0, maximum: 9007199254740991 }
         pauseSeconds:
           description: How long writes would wait. Null when nothing uses the volume.
           anyOf:
-            - {type: integer, minimum: 0, maximum: 9007199254740991}
-            - type: "null"
-        maxPauseSeconds: {type: integer, minimum: 0, maximum: 9007199254740991, description: A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.}
-        measured: {type: boolean, description: The times come from an earlier snapshot on that node and not from a careful assumption.}
+            - { type: integer, minimum: 0, maximum: 9007199254740991 }
+            - type: 'null'
+        maxPauseSeconds:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.,
+          }
+        measured:
+          {
+            type: boolean,
+            description: The times come from an earlier snapshot on that node and not from a careful assumption.,
+          }
     VolumePage:
       type: object
       additionalProperties: false
@@ -2342,12 +2511,12 @@ components:
       properties:
         items:
           type: array
-          items: {$ref: '#/components/schemas/VolumeResource'}
+          items: { $ref: '#/components/schemas/VolumeResource' }
         nextCursor:
           anyOf:
-            - {$ref: '#/components/schemas/Cursor'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Cursor' }
+            - type: 'null'
         watchCursor:
           anyOf:
-            - {$ref: '#/components/schemas/Cursor'}
-            - type: "null"
+            - { $ref: '#/components/schemas/Cursor' }
+            - type: 'null'

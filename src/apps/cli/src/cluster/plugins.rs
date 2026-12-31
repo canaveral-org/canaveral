@@ -2,8 +2,8 @@
 //! returns, and the lookups that other commands make in it.
 
 use super::{
-    render::{Cell, Listing},
     Api, Failure,
+    render::{Cell, Listing},
 };
 use canaveral_sdk::types::{Plugin, PluginList};
 use serde_json::Value;

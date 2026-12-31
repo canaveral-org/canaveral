@@ -241,10 +241,12 @@ fn maintenance_activation_installs_the_prepared_deadline_and_confirms_it() {
 
     // A later request replaces the preparation journal. A retry of the
     // installed activation still confirms from the durable record.
-    assert!(FileStore::new(path.clone())
-        .begin_maintenance(origin, vm.now())
-        .unwrap()
-        .is_some());
+    assert!(
+        FileStore::new(path)
+            .begin_maintenance(origin, vm.now())
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
         supervisor
             .install_maintenance(activate(offer), solicitation(), Some(BOUND))
@@ -512,9 +514,11 @@ fn maintenance_activation_refuses_another_host_incarnation_or_generation() {
         );
         assert_unchanged(&path, &supervisor, &before);
     }
-    assert!(supervisor
-        .install_maintenance(activate(offer), solicitation(), Some(BOUND))
-        .is_ok());
+    assert!(
+        supervisor
+            .install_maintenance(activate(offer), solicitation(), Some(BOUND))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -545,9 +549,11 @@ fn maintenance_activation_refuses_lost_continuity_and_expired_leases() {
         );
         assert_ne!(restarted.report().origin, origin);
         let before = authority(&path, &restarted);
-        assert!(restarted
-            .install_maintenance(activate(offer), solicitation(), Some(BOUND))
-            .is_err());
+        assert!(
+            restarted
+                .install_maintenance(activate(offer), solicitation(), Some(BOUND))
+                .is_err()
+        );
         assert_unchanged(&path, &restarted, &before);
         ordinary
     };
@@ -567,11 +573,13 @@ fn maintenance_activation_refuses_lost_continuity_and_expired_leases() {
     let (offer, _) = prepare(&path, origin, vm.now(), limits(), OFFER);
     let ordinary = supervisor.report().authority.unwrap();
     vm.advance(ordinary.due.0 - vm.now().0);
-    assert!(supervisor
-        .install_maintenance(activate(offer), solicitation(), Some(BOUND))
-        .is_err());
+    assert!(
+        supervisor
+            .install_maintenance(activate(offer), solicitation(), Some(BOUND))
+            .is_err()
+    );
     assert_eq!(
-        FileStore::new(path.clone()).load().unwrap().deadline,
+        FileStore::new(path).load().unwrap().deadline,
         Some(ordinary)
     );
     assert_ne!(
@@ -971,7 +979,7 @@ fn maintenance_arm_failure_or_late_reply_fences_without_confirmation() {
             supervisor.dispatch(Event::Start).outcome,
             Some(Outcome::StartRefused)
         );
-        if let Cut::ReplyAfterOrdinaryDeadline = cut {
+        if matches!(cut, Cut::ReplyAfterOrdinaryDeadline) {
             // The expiry is reported against the ordinary arm in force.
             let expiries = supervisor.expiry_evidence().unwrap();
             assert_eq!(expiries.len(), 1);
@@ -1059,11 +1067,7 @@ fn installed_maintenance_survives_watermarks_and_fences_on_a_shorter_placement()
         Some(Outcome::NonForwardDeadline)
     );
     assert_eq!(vm.physical().state, VmState::Stopped);
-    let durable = FileStore::new(path.clone())
-        .load()
-        .unwrap()
-        .deadline
-        .unwrap();
+    let durable = FileStore::new(path).load().unwrap().deadline.unwrap();
     assert!(durable.due < prepared.deadline.due);
     assert_eq!(
         supervisor.install_maintenance(activate(offer), solicitation(), Some(BOUND)),

@@ -1,23 +1,23 @@
 use super::*;
 use crate::node_enrolment::member::connect;
 use canaveral_domain::testing::compute::{
-    vm_object, VmExecutionFixture, VmExecutionPlan, VM_GENERATION,
+    VM_GENERATION, VmExecutionFixture, VmExecutionPlan, vm_object,
 };
 use canaveral_store::{
+    CompactionOptions, OpenOptions, StartupOptions,
     replication::{
         ConsensusGate, EnrolledPeers, GateDecision, GateRequest, RenewalInstant,
         ReplicationOptions, TlsTransport,
     },
-    CompactionOptions, OpenOptions, StartupOptions,
 };
 use canaveral_supervisor::{
-    renewal::{Execution, Heartbeat, LeaseDuration, Message, RenewalGrant, VerifiedEnvelope},
     ClockOrigin, Instant as LeaseInstant, Placement, Request as LeaseRequest,
     Target as LeaseTarget,
+    renewal::{Execution, Heartbeat, LeaseDuration, Message, RenewalGrant, VerifiedEnvelope},
 };
 use canaverald::{
-    control_renewal::{roster_from_verified_checkpoint, ControlRenewalGate},
     ControlDomainEffect,
+    control_renewal::{ControlRenewalGate, roster_from_verified_checkpoint},
 };
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -1874,16 +1874,20 @@ async fn fifty_enrolled_hosts_share_the_fifo_renewal_lane() {
     // Each of the 50 executions has its own retained confirmation even
     // though all share a workload ID. The daemon queues outside the store.
     positions.sort_unstable_by_key(|(admitted, _)| *admitted);
-    assert!(positions
-        .windows(2)
-        .all(|pair| pair[0].1.index < pair[1].1.index));
+    assert!(
+        positions
+            .windows(2)
+            .all(|pair| pair[0].1.index < pair[1].1.index)
+    );
     for (_, position) in positions {
-        assert!(fixture
-            .store
-            .renewal_commit_evidence(position)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            fixture
+                .store
+                .renewal_commit_evidence(position)
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
     Arc::try_unwrap(fixture.store)
         .ok()
@@ -1935,16 +1939,18 @@ async fn stale_term_and_stalled_signer_never_get_a_grant() {
     let through = fixture.store.renewal_cutoff().await.unwrap();
     assert!(through.is_some());
     let lane = Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch));
-    assert!(renewal::grant(
-        &fixture.store,
-        &fixture.checkpoint,
-        heartbeat,
-        ca,
-        renewal::Attempt::new(attempt.term, true),
-        &lane
-    )
-    .await
-    .is_ok());
+    assert!(
+        renewal::grant(
+            &fixture.store,
+            &fixture.checkpoint,
+            heartbeat,
+            ca,
+            renewal::Attempt::new(attempt.term, true),
+            &lane
+        )
+        .await
+        .is_ok()
+    );
     assert_eq!(fixture.store.renewal_cutoff().await.unwrap(), through);
     Arc::try_unwrap(fixture.store)
         .ok()
@@ -2137,10 +2143,12 @@ async fn signing_rechecks_retired_admission_after_confirmation() {
         store.prepare_membership(change).await,
         Err(canaveral_store::replication::MembershipError::PolicyRefused)
     );
-    assert!(store
-        .apply_membership(operation_id, authority.membership)
-        .await
-        .is_err());
+    assert!(
+        store
+            .apply_membership(operation_id, authority.membership)
+            .await
+            .is_err()
+    );
     store.sign_renewal(&receipt, |_, _| ()).await.unwrap();
     let outcome = store
         .propose(Command::V2(CommandV2 {

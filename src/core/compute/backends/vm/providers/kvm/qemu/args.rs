@@ -1,5 +1,5 @@
-use super::{lasting, AGENT_CHANNEL, FIRMWARE_VARS, OVERLAY, QMP_SOCKET, SCREEN_SOCKET};
-use crate::{first_boot::mac_text, Architecture, Boot, Network, VmSpec, WindowsPhase};
+use super::{AGENT_CHANNEL, FIRMWARE_VARS, OVERLAY, QMP_SOCKET, SCREEN_SOCKET, lasting};
+use crate::{Architecture, Boot, Network, VmSpec, WindowsPhase, first_boot::mac_text};
 use serde_json::json;
 use std::{
     io,
@@ -113,11 +113,7 @@ pub(super) fn build(
         machine = super::windows::machine(request);
         qemu_cpu = super::windows::CPU;
     }
-    let disk_index = if windows.is_some_and(|(phase, _)| phase == WindowsPhase::Install) {
-        1
-    } else {
-        0
-    };
+    let disk_index = i32::from(windows.is_some_and(|(phase, _)| phase == WindowsPhase::Install));
     let mut arguments = vec![
         "-nodefaults".into(),
         "-no-user-config".into(),

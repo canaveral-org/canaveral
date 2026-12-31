@@ -4,17 +4,16 @@
 use std::{collections::HashMap, sync::Arc};
 
 use canaveral_sdk::{
-    collect_pages,
+    Call, CanaveralClient, Error, ErrorCode, ListOptions, collect_pages,
     types::{AppFavourite, AppTile, Id, OrganisationListItem, Project, ShownApps},
-    Call, CanaveralClient, Error, ErrorCode, ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Entity, Global, WeakEntity};
 use serde_json::Value;
 
 use super::{
-    changes::{client, send},
-    live::{invalid, Answer, Live},
     MutationId,
+    changes::{client, send},
+    live::{Answer, Live, invalid},
 };
 use crate::model::{apps::ProjectApps, errors::Wording};
 

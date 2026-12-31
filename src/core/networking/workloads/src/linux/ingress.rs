@@ -25,7 +25,10 @@ impl NetNamespace {
             .name("ingress-netns".into())
             .spawn(|| {
                 // Only this dedicated thread changes network namespace.
-                #[allow(deprecated)]
+                #[allow(
+                    deprecated,
+                    reason = "only this dedicated thread changes its network namespace"
+                )]
                 rustix::thread::unshare(rustix::thread::UnshareFlags::NEWNET)
                     .map_err(std::io::Error::from)?;
                 Self::new(File::open("/proc/thread-self/ns/net")?)
@@ -288,7 +291,7 @@ impl Linux {
 /// admitting nothing. `Some(Unknown)`: neither could be confirmed, so the gate
 /// may still admit what an earlier or the failed installation allowed, up to
 /// that installation's own cutoffs.
-pub type GateFailure = (Error, Option<Confirmation>);
+pub(super) type GateFailure = (Error, Option<Confirmation>);
 
 fn epoch() -> Result<std::time::Duration, Error> {
     std::time::SystemTime::now()

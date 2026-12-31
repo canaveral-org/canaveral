@@ -85,7 +85,7 @@ fn host(reader: &impl Reader, identity: Identity) -> Decision<NodeActor> {
     };
     let node = mutation::cluster_view::node_at(reader, actor).map_err(|error| match error {
         Failure::Rejected(_) => Failure::Rejected(ErrorCode::VolumeReportAuthority),
-        other => other,
+        other @ Failure::Store(_) => other,
     })?;
     if node.cluster.state != NodeState::Active {
         return Err(ErrorCode::VolumeReportAuthority.into());
@@ -244,7 +244,7 @@ pub(super) fn copy_view(
     let actor = host(reader, identity)?;
     let copy = copy(reader, object)?;
     let value = row(reader, object)?;
-    if !copy.is_some_and(|copy| copy.node == actor) {
+    if copy.is_none_or(|copy| copy.node != actor) {
         if let Some((record, second)) =
             moving::other(reader, object)?.filter(|(_, second)| second.node == actor)
         {
@@ -460,11 +460,11 @@ fn publish(
                 conditions.push(match value.restored_from {
                     Some(_) => VolumeCondition::RestorePending,
                     None => VolumeCondition::ProvisionPending,
-                })
+                });
             }
             None => conditions.push(VolumeCondition::Unavailable),
             Some(bytes) if bytes != value.spec.size_bytes => {
-                conditions.push(VolumeCondition::GrowthPending)
+                conditions.push(VolumeCondition::GrowthPending);
             }
             _ => {}
         }
@@ -680,7 +680,7 @@ pub(in crate::apply) fn volume_candidate(
                                     Err(error) => return Err(error),
                                 }
                             }
-                            _ => false,
+                            VolumePlacement::Replicated { .. } => false,
                         };
                         if can_discover {
                             object = Some(key);
@@ -1305,7 +1305,7 @@ pub(super) fn prepare(
     let object = match command.mutation {
         GrantVolumeAttachments { work } => return grant_attachments(reader, identity, work),
         RefreshPermanentVolumes { object, replica } => {
-            return permanent::refresh_volumes(reader, identity, object, replica)
+            return permanent::refresh_volumes(reader, identity, object, replica);
         }
         CreateVolume { object, .. }
         | GrowVolume { object, .. }
@@ -1377,10 +1377,10 @@ pub(super) fn prepare(
             return Ok(plan);
         }
         ReportVolumeMove { id, report, .. } => {
-            return moving::report(reader, identity, command.at, object, id, report)
+            return moving::report(reader, identity, command.at, object, id, report);
         }
         AdvanceVolumeMove { id, give_up, .. } => {
-            return moving::advance(reader, command.at, object, id, give_up, rules)
+            return moving::advance(reader, command.at, object, id, give_up, rules);
         }
         BeginVolumeOperation { .. } | ReportVolume { .. } => {
             if let Some(plan) = moving::engine_step(reader, identity, command)? {
@@ -1823,7 +1823,7 @@ fn grow(
 fn live_copy_node(reader: &impl Reader, copy: VolumeCopy) -> Decision<Node> {
     mutation::cluster_view::node_at(reader, copy.node).map_err(|error| match error {
         Failure::Rejected(_) => ErrorCode::VolumeNotReady.into(),
-        other => other,
+        other @ Failure::Store(_) => other,
     })
 }
 

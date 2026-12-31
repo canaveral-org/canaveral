@@ -2,10 +2,11 @@
 
 use super::measure;
 use gpui_kit::{
+    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window,
     component::{ActiveTheme as _, StyledExt as _},
-    div, AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    div,
 };
 
 use super::{look::hsla, palette};
@@ -120,8 +121,8 @@ fn results(
 mod tests {
     use super::*;
     use gpui_kit::{
-        test::TestWindowExt as _, AppContext as _, Context, FocusHandle, Render, TestAppContext,
-        VisualTestContext,
+        AppContext as _, Context, FocusHandle, Render, TestAppContext, VisualTestContext,
+        test::TestWindowExt as _,
     };
 
     struct Results(FocusHandle);

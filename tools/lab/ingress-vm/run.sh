@@ -5,20 +5,20 @@
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [[ $EUID == 0 && $(uname -m) == aarch64 &&
-   $(hostname) == lima-cvl-lab-[ab] &&
-   $PWD == /opt/canaveral-lab/source &&
-   -f /etc/canaveral-lab-guest && ! -L /etc/canaveral-lab-guest &&
-   $(stat -c '%u:%a:%s' /etc/canaveral-lab-guest) == 0:600:0 &&
-   -c /dev/net/tun && -c /dev/kvm ]] || {
-  echo 'requires a disposable aarch64 KVM build guest' >&2
-  exit 1
-}
+  $(hostname) == lima-cvl-lab-[ab] &&
+  $PWD == /opt/canaveral-lab/source &&
+  -f /etc/canaveral-lab-guest && ! -L /etc/canaveral-lab-guest &&
+  $(stat -c '%u:%a:%s' /etc/canaveral-lab-guest) == 0:600:0 &&
+  -c /dev/net/tun && -c /dev/kvm ]] || {
+    echo 'requires a disposable aarch64 KVM build guest' >&2
+    exit 1
+  }
 media=false
 if [[ $# == 1 && $1 == --media ]]; then
   media=true
 elif ! [[ $# == 2 && $1 =~ ^/opt/canaveral-lab/target/debug/deps/canaverald-[0-9a-f]{16}$ &&
-   $2 == /opt/canaveral-lab/target/debug/examples/qemu-helper &&
-   -x $1 && -x $2 && ! -L $1 && ! -L $2 ]]; then
+  $2 == /opt/canaveral-lab/target/debug/examples/qemu-helper &&
+  -x $1 && -x $2 && ! -L $1 && ! -L $2 ]]; then
   exit 1
 fi
 kernel=/boot/vmlinuz-$(uname -r)
@@ -32,8 +32,8 @@ done
 work=$(mktemp -d /opt/cvl-wire.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 umask 022
-gzip -dc "$kernel" > "$work/Image"
-head -c 1048576 /dev/zero > "$work/base.raw"
+gzip -dc "$kernel" >"$work/Image"
+head -c 1048576 /dev/zero >"$work/base.raw"
 mkdir -p "$work/initramfs/"{bin,dev,proc}
 mknod "$work/initramfs/dev/console" c 5 1
 mknod "$work/initramfs/dev/null" c 1 3
@@ -44,13 +44,13 @@ cd "$work"
 # The init script selects the guest address and routes. Bind the serial
 # marker to that script as well as to the process answering requests.
 marker=CANAVERAL_PHASE1_BOOT_$(sha256sum initramfs/init initramfs/bin/guest-probe | sha256sum | cut -d' ' -f1)
-echo "$marker" > initramfs/marker
-(cd initramfs && find . -print0 | cpio --null -o -H newc --quiet) > initrd
+echo "$marker" >initramfs/marker
+(cd initramfs && find . -print0 | cpio --null -o -H newc --quiet) >initrd
 chmod 0444 base.raw Image initrd
 if "$media"; then
   # One-way transfer from the disposable builder to the nested host.
-  printf '%s\n' "$marker" > marker
-  sha256sum base.raw Image initrd marker > checksums
+  printf '%s\n' "$marker" >marker
+  sha256sum base.raw Image initrd marker >checksums
   tar -cf - base.raw Image initrd marker checksums
   exit 0
 fi
@@ -66,11 +66,11 @@ set +e
 systemd-run --quiet --wait --collect --pipe -p KillMode=control-group \
   -p RuntimeMaxSec=280 -p TimeoutStopSec=10 -p PrivateTmp=yes -p LimitNOFILE=65536 \
   /usr/bin/env CNV_INGRESS_FIXTURE=1 CVL_ROUTED_PROBE=1 \
-    CNV_QEMU_SYSTEM=/usr/bin/qemu-system-aarch64 CNV_QEMU_IMG=/usr/bin/qemu-img \
-    CNV_QEMU_HELPER="$work/qemu-helper" CNV_QEMU_BASE="$work/base.raw" \
-    CNV_QEMU_BASE_SHA256="$(sha256sum base.raw | cut -d' ' -f1)" \
-    CNV_QEMU_KERNEL="$work/Image" CNV_QEMU_INITRD="$work/initrd" CNV_QEMU_SERIAL_MARKER="$marker" \
-    /usr/bin/unshare --net -- /bin/sh -ec '
+  CNV_QEMU_SYSTEM=/usr/bin/qemu-system-aarch64 CNV_QEMU_IMG=/usr/bin/qemu-img \
+  CNV_QEMU_HELPER="$work/qemu-helper" CNV_QEMU_BASE="$work/base.raw" \
+  CNV_QEMU_BASE_SHA256="$(sha256sum base.raw | cut -d' ' -f1)" \
+  CNV_QEMU_KERNEL="$work/Image" CNV_QEMU_INITRD="$work/initrd" CNV_QEMU_SERIAL_MARKER="$marker" \
+  /usr/bin/unshare --net -- /bin/sh -ec '
       ip link set lo up
       if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then
         sysctl -qw net.bridge.bridge-nf-call-iptables=0

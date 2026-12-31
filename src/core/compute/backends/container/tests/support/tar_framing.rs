@@ -1,12 +1,12 @@
 use std::io;
 
-pub struct Case {
+pub(super) struct Case {
     pub name: &'static str,
     pub rule: &'static str,
     pub bytes: Vec<u8>,
 }
 
-pub fn cases() -> [Case; 3] {
+pub(super) fn cases() -> [Case; 3] {
     [
         Case {
             name: "legacy-directory",
@@ -34,9 +34,7 @@ fn directory(kind: u8, size: usize) -> Vec<u8> {
     if size == 1024 {
         body.extend_from_slice(header("padding", b'0', 0).as_bytes());
     }
-    archive
-        .append(&header("d/", kind, size), &body[..])
-        .unwrap();
+    archive.append(&header("d/", kind, size), &*body).unwrap();
     archive.into_inner().unwrap()
 }
 

@@ -161,9 +161,11 @@ fn ingress_projection_pins_named_ready_backends_and_waits_for_share_expiry() {
     let address = "192.0.2.11".parse().unwrap();
     let second_address = "192.0.2.12".parse().unwrap();
     for node in [HOST, SECOND] {
-        assert!(projected(&mut tx, node, IngressObservations::default())
-            .publications
-            .is_empty());
+        assert!(
+            projected(&mut tx, node, IngressObservations::default())
+                .publications
+                .is_empty()
+        );
         tx.put(
             RecordKey::IngressAddresses(node),
             Record::IngressAddresses(vec![address, second_address]),
@@ -286,12 +288,16 @@ fn ingress_projection_pins_named_ready_backends_and_waits_for_share_expiry() {
             work.replica,
             value.observed
         );
-        assert!(network
-            .address(work.node(), permanent_assignment(service, work.replica))
-            .is_some());
-        assert!(network
-            .slices()
-            .any(|slice| slice.node == work.node() && slice.routed));
+        assert!(
+            network
+                .address(work.node(), permanent_assignment(service, work.replica))
+                .is_some()
+        );
+        assert!(
+            network
+                .slices()
+                .any(|slice| slice.node == work.node() && slice.routed)
+        );
     }
     let initial = projected(&mut tx, HOST, IngressObservations::default());
     let [publication] = initial.publications.as_slice() else {
@@ -599,11 +605,13 @@ fn committed_clock_releases_fenced_ingress_claims_only_after_each_grant() {
         unfence(&mut tx, 10_915),
         Applied::Resource(Resource::Node(_))
     ));
-    assert!(committed_project_network(&tx, project)
-        .unwrap()
-        .unwrap()
-        .address(HOST, source_assignment)
-        .is_none());
+    assert!(
+        committed_project_network(&tx, project)
+            .unwrap()
+            .unwrap()
+            .address(HOST, source_assignment)
+            .is_none()
+    );
     assert_eq!(
         tx.get(&RecordKey::IngressPort(9000)).unwrap(),
         Some(Record::PermanentObject(route))

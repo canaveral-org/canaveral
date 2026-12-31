@@ -129,7 +129,7 @@ pub fn source(setting: &Setting, place: SettingsPlace) -> String {
         SettingSource::Cluster if place == SettingsPlace::Cluster => "Chosen here",
         SettingSource::Cluster => "The cluster",
         SettingSource::Project | SettingSource::Machine => "Chosen here",
-        other => other.as_str(),
+        other @ SettingSource::Unknown(_) => other.as_str(),
     };
     // The cluster's limits can change a value that nobody chose here.
     match (setting.limited, &setting.chosen) {
@@ -177,7 +177,7 @@ pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, Str
             Some("Later: this version of Canaveral does not use it yet")
         }
         // A moment that this version does not know.
-        _ => None,
+        SettingTakesEffect::Unknown(_) => None,
     };
     if let Some(works) = works {
         fields.push(("Works", works.into()));

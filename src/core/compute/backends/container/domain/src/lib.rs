@@ -10,13 +10,14 @@ use canaveral_domain_cluster::{
     Ability, HostRole, Node, NodeState, NodeTenancy, PermanentWork, Resources,
 };
 use canaveral_domain_foundation::{
-    architecture, attachment_ids, label, Cursor, ErrorCode, Fingerprint, ProjectScope, SecretRef,
-    Timestamp, Version, CLOCK_TICK_CAP,
+    CLOCK_TICK_CAP, Cursor, ErrorCode, Fingerprint, ProjectScope, SecretRef, Timestamp, Version,
+    architecture, attachment_ids, label,
 };
 
 mod database;
 mod folder;
 mod image;
+pub mod output;
 mod readiness;
 mod remote;
 mod visit;
@@ -24,24 +25,24 @@ mod visit;
 pub use canaveral_plugin::PluginName;
 pub use database::DatabaseLaunch;
 pub use folder::{
-    folders_valid, service_volume_destination_valid, MAX_TEMPORARY_FOLDERS,
-    SERVICE_FOLDERS_FEATURE, TEMPORARY_FOLDER_BYTES,
+    MAX_TEMPORARY_FOLDERS, SERVICE_FOLDERS_FEATURE, TEMPORARY_FOLDER_BYTES, folders_valid,
+    service_volume_destination_valid,
 };
 pub use image::{
-    environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
-    RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE,
-    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_HTTP_CHECK_FEATURE,
+    EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE, EnvironmentVariable,
+    INTERNET_READY_FEATURE, ImageName, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    RegistryImageRef, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_HTTP_CHECK_FEATURE,
     SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE, SERVICE_MODEL_FEATURE,
-    SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
+    SERVICE_SECRET_ENVIRONMENT_FEATURE, SERVICE_SECRETS_FEATURE, ServiceImage,
+    environment_name_valid, environment_value_valid,
 };
 pub use readiness::{
-    healthy, last_seen, observed, observed_until, probe_check, running, valid_until, Health,
+    Health, healthy, last_seen, observed, observed_until, probe_check, running, valid_until,
 };
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 pub use visit::{
-    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, ServiceSlot, VisitAction,
-    VisitPlacement, IMAGE_LOOKUP_SLOT,
+    IMAGE_LOOKUP_SLOT, LostAction, LostPermit, ServiceSlot, VisitAction, VisitPlacement, plan_lost,
+    plan_visit, slot_withdrawing,
 };
 
 use serde::{Deserialize, Serialize};
@@ -525,11 +526,7 @@ pub struct PinnedServiceImages {
 impl ServiceSpec {
     /// The replicas that should run now: none while the service is stopped.
     pub fn desired_replicas(&self) -> u16 {
-        if self.stopped {
-            0
-        } else {
-            self.replicas
-        }
+        if self.stopped { 0 } else { self.replicas }
     }
 
     /// Validate the workload fields before composition checks the total charge.

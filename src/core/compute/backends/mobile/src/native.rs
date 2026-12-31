@@ -10,7 +10,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -88,7 +88,8 @@ fn bounded(command: &Command, limit: u64) -> std::result::Result<CommandOutput, 
 }
 
 fn abandon(mut child: Child) -> std::result::Result<CommandOutput, RunFailure> {
-    // The unreaped leader keeps the group id from being reused until `wait`.
+    // SAFETY: kill takes no pointers. The unreaped leader keeps the group id from being reused
+    // until `wait`.
     unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
     let _ = child.wait();
     Err(RunFailure::OutcomeUnknown)
@@ -152,6 +153,7 @@ fn clock(value: &Value) -> Result<ClockSample> {
 }
 
 fn absent(pid: i32) -> bool {
+    // SAFETY: kill takes no pointers, and signal 0 only asks whether the process exists.
     let answer = unsafe { libc::kill(pid, 0) };
     answer == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
@@ -191,6 +193,8 @@ impl Host for NativeHost {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         // Its own session, so it outlives this host process and its terminal or service.
+        // SAFETY: between fork and exec the closure calls only setsid, which is async-signal-safe,
+        // and reads errno, which does not allocate.
         unsafe {
             command.pre_exec(|| {
                 if libc::setsid() == -1 {
@@ -455,9 +459,10 @@ mod tests {
             let path = Path::new("/nonexistent");
             assert!(host.clock().is_err());
             assert!(host.supervisor(path).is_err());
-            assert!(host
-                .simulator_tree(path, path, "u", TreeProbe::Observe)
-                .is_err());
+            assert!(
+                host.simulator_tree(path, path, "u", TreeProbe::Observe)
+                    .is_err()
+            );
             let launch = host.supervise(path, &serde_json::json!({})).unwrap_err();
             assert_ne!(launch.exit, Some(SUPERVISOR_REFUSED));
         }
@@ -468,6 +473,7 @@ mod tests {
     fn absence_is_positive() {
         let host = NativeHost::new("/nonexistent".into()).unwrap();
         assert!(!host.process_absent(std::process::id() as i32));
+        // SAFETY: getpgrp takes no arguments and cannot fail.
         assert!(!host.group_absent(unsafe { libc::getpgrp() }));
         for nonsense in [1, 0, -1] {
             assert!(!host.process_absent(nonsense));

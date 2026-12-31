@@ -4,8 +4,8 @@ use crate::remote_placement::submit_at;
 use canaveral_network::ProjectAnswer;
 use canaveral_store::replication::MembershipChange;
 use canaverald::{
-    control_membership::{self, ServicesAtRisk},
     ControlMembershipRequest,
+    control_membership::{self, ServicesAtRisk},
 };
 
 const RESOURCES: Resources = Resources {

@@ -17,7 +17,7 @@ use tokio::{
     net::TcpListener,
     task::JoinHandle,
 };
-use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
 
 const APP: &str = "app.example.com";
@@ -63,8 +63,8 @@ impl Connector for Loopback {
 }
 
 use canaveral_domain::{
-    Collection, IngressBackend, IngressProjection, IngressPublication, NodeActor, Object,
-    PermanentKind, ProjectScope, INGRESS_PROJECTION_VERSION,
+    Collection, INGRESS_PROJECTION_VERSION, IngressBackend, IngressProjection, IngressPublication,
+    NodeActor, Object, PermanentKind, ProjectScope,
 };
 
 /// A replica that describes what it was asked.
@@ -192,11 +192,11 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new(ports: &[u16]) -> Self {
-        Self::with_origin(ports, None).await
+    fn new(ports: &[u16]) -> Self {
+        Self::with_origin(ports, None)
     }
 
-    async fn with_origin(ports: &[u16], origin: Option<TunnelDirectory>) -> Self {
+    fn with_origin(ports: &[u16], origin: Option<TunnelDirectory>) -> Self {
         let mut params = rcgen::CertificateParams::new(Vec::new()).unwrap();
         params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         let ca = rcgen::CertifiedIssuer::self_signed(params, rcgen::KeyPair::generate().unwrap())
@@ -474,7 +474,7 @@ async fn raw(fixture: &Fixture, request: &str) -> String {
 #[tokio::test]
 async fn https_forwards_to_every_ready_replica_and_describes_the_real_client() {
     let (first, second) = (replica("first").await, replica("second").await);
-    let mut fixture = Fixture::new(&[first.port, second.port]).await;
+    let mut fixture = Fixture::new(&[first.port, second.port]);
     let report = fixture.apply().await;
     let listener = fixture.projection.hostname_https[0].listener;
     assert_eq!(
@@ -558,7 +558,7 @@ async fn https_explains_what_it_refuses() {
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dead = closed.local_addr().unwrap().port();
     drop(closed);
-    let mut fixture = Fixture::new(&[dead, working.port]).await;
+    let mut fixture = Fixture::new(&[dead, working.port]);
     fixture.apply().await;
     // An unreachable replica costs a retry, not an error.
     for _ in 0..2 {
@@ -605,15 +605,17 @@ async fn https_explains_what_it_refuses() {
     let answer = fixture.client().await.get("/").await;
     assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(answer.headers()["retry-after"], "5");
-    assert!(body(answer)
-        .await
-        .contains("No copy of this service is ready"));
+    assert!(
+        body(answer)
+            .await
+            .contains("No copy of this service is ready")
+    );
 }
 
 #[tokio::test]
 async fn https_waits_only_once_for_a_replica_that_is_silent() {
     let working = replica("working").await;
-    let mut fixture = Fixture::new(&[SILENT, working.port]).await;
+    let mut fixture = Fixture::new(&[SILENT, working.port]);
     fixture.apply().await;
     let ask = async |fixture: &Fixture| {
         for _ in 0..4 {
@@ -646,7 +648,7 @@ async fn https_waits_only_once_for_a_replica_that_is_silent() {
 #[tokio::test]
 async fn https_holds_a_request_while_a_refresh_is_late() {
     let replica = replica("only").await;
-    let mut fixture = Fixture::new(&[replica.port]).await;
+    let mut fixture = Fixture::new(&[replica.port]);
     fixture.apply().await;
     let mut early = fixture.client().await;
 
@@ -670,7 +672,7 @@ async fn https_holds_a_request_while_a_refresh_is_late() {
 #[tokio::test]
 async fn https_carries_large_uploads_and_downloads_beside_a_stalled_client() {
     let replica = replica("only").await;
-    let mut fixture = Fixture::new(&[replica.port]).await;
+    let mut fixture = Fixture::new(&[replica.port]);
     fixture.apply().await;
     // This client asks for 64 MiB and never reads the answer.
     let mut stalled = fixture.tls().await;
@@ -707,7 +709,7 @@ async fn https_carries_large_uploads_and_downloads_beside_a_stalled_client() {
 #[tokio::test]
 async fn https_websocket_echoes_and_closes_with_its_replica_or_hostname() {
     let replica = replica("only").await;
-    let mut fixture = Fixture::new(&[replica.port]).await;
+    let mut fixture = Fixture::new(&[replica.port]);
     fixture.apply().await;
     let mut socket = fixture.socket().await;
     // An ordinary refresh does not disturb it.
@@ -740,7 +742,7 @@ async fn https_websocket_echoes_and_closes_with_its_replica_or_hostname() {
 #[tokio::test]
 async fn https_bounds_slow_headers_and_silence() {
     let replica = replica("only").await;
-    let mut fixture = Fixture::new(&[replica.port]).await;
+    let mut fixture = Fixture::new(&[replica.port]);
     fixture.apply().await;
     let answer = raw(&fixture, "GET / HTTP/1.1\r\nhost: app").await;
     assert!(!answer.contains("200"), "{answer}");
@@ -775,7 +777,7 @@ async fn https_bounds_slow_headers_and_silence() {
 #[tokio::test]
 async fn https_renews_without_an_interruption_and_refuses_a_wrong_delivery() {
     let replica = replica("only").await;
-    let mut fixture = Fixture::new(&[replica.port]).await;
+    let mut fixture = Fixture::new(&[replica.port]);
     fixture.apply().await;
     let leaf = |tls: &Tls| tls.get_ref().1.peer_certificates().unwrap()[0].clone();
     let old = leaf(&fixture.tls().await);
@@ -791,10 +793,12 @@ async fn https_renews_without_an_interruption_and_refuses_a_wrong_delivery() {
     fixture.projection.hostname_https[0].certificate.attempt_id = Uuid::from_u128(60);
     let grant = fixture.projection.hostname_https[0].clone();
     for bad in [&wrong_name, &foreign_key] {
-        assert!(fixture
-            .certificates
-            .deliver(&grant, &bad.chain, &bad.key)
-            .is_err());
+        assert!(
+            fixture
+                .certificates
+                .deliver(&grant, &bad.chain, &bad.key)
+                .is_err()
+        );
     }
     // Until the new certificate arrives, the old one serves.
     assert!(!fixture.certificates.holds(&grant));
@@ -810,7 +814,7 @@ async fn https_renews_without_an_interruption_and_refuses_a_wrong_delivery() {
 #[tokio::test]
 async fn https_serves_up_to_its_connection_limit_at_once() {
     let replica = replica("only").await;
-    let mut fixture = Fixture::new(&[replica.port]).await;
+    let mut fixture = Fixture::new(&[replica.port]);
     fixture.apply().await;
     // An unused connection would close while the others still open.
     let mut sockets = Vec::new();
@@ -861,7 +865,7 @@ async fn direct_https_and_tunnel_hostnames_share_the_project_connection_limit() 
     let uid = rustix::process::geteuid().as_raw();
     let directory = TunnelDirectory::open_at(dir.path().to_owned(), uid, gid).unwrap();
     let replica = replica("shared").await;
-    let mut fixture = Fixture::with_origin(&[replica.port], Some(directory)).await;
+    let mut fixture = Fixture::with_origin(&[replica.port], Some(directory));
     fixture.projection.hostname_https[0].project_connections = 1;
     fixture.projection.hostname_upstreams[0].project_connections = 1;
     let (horizon, projection) = fixture.next();
@@ -904,10 +908,12 @@ async fn direct_https_and_tunnel_hostnames_share_the_project_connection_limit() 
 
     let mut direct = fixture.socket().await;
     let mut excess = tokio::net::UnixStream::connect(&path).await.unwrap();
-    assert!(tokio::time::timeout(LIMIT, excess.read_u8())
-        .await
-        .unwrap()
-        .is_err());
+    assert!(
+        tokio::time::timeout(LIMIT, excess.read_u8())
+            .await
+            .unwrap()
+            .is_err()
+    );
     direct.send(Message::text("still open")).await.unwrap();
     assert_eq!(
         direct.next().await.unwrap().unwrap(),

@@ -7,17 +7,17 @@ use std::{
     ops::Deref,
     pin::Pin,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
 };
 
 use canaveral_sdk::{
-    collect_pages, types::Id, ApiResponse, Call, CanaveralClient, Collected, Error,
-    GetServiceMetricsOptions, ListOptions, Route, WatchSubject,
+    ApiResponse, Call, CanaveralClient, Collected, Error, GetServiceMetricsOptions, ListOptions,
+    Route, WatchSubject, collect_pages, types::Id,
 };
-use futures_util::{future::Shared, FutureExt as _};
+use futures_util::{FutureExt as _, future::Shared};
 use serde_json::Value;
 
 use super::{
@@ -55,8 +55,7 @@ impl Key {
     fn versions<T: Tracked>(&self, value: &T) -> Vec<(Topic, u64)> {
         self.topic
             .filter(|_| self.answer == AnswerKind::Resource)
-            .map(|topic| value.versions(topic, Topic::is_whole(&self.path)))
-            .unwrap_or_default()
+            .map_or_default(|topic| value.versions(topic, Topic::is_whole(&self.path)))
     }
 }
 
@@ -71,7 +70,14 @@ impl Topic {
     fn path(path: &str) -> Option<Self> {
         let pieces: Vec<_> = path.trim_start_matches('/').split('/').collect();
         let (scope, collection, identity) = match pieces.as_slice() {
-            ["organisations", organisation, "projects", project, collection, rest @ ..] => (
+            [
+                "organisations",
+                organisation,
+                "projects",
+                project,
+                collection,
+                rest @ ..,
+            ] => (
                 Scope::Project(organisation.parse().ok()?, project.parse().ok()?),
                 *collection,
                 rest.first().copied(),
@@ -753,7 +759,7 @@ fn attempt<T: Tracked + Clone + Send + Sync + 'static>(
                     entry.good = Some(Cached {
                         asked,
                         value: value.clone(),
-                    })
+                    });
                 }
                 Err(error) if !error.is_transient() => entry.good = None,
                 Err(_) => {}
@@ -795,8 +801,8 @@ mod tests {
     use std::{future::poll_fn, sync::atomic::Ordering::Relaxed, task::Poll};
 
     use canaveral_sdk::{
-        testing::{FakeApi, FakeReply, FakeResponse},
         Uuid,
+        testing::{FakeApi, FakeReply, FakeResponse},
     };
     use serde_json::json;
 
@@ -901,11 +907,11 @@ mod tests {
             let path = call.path();
             let Some(topic) = Topic::path(path) else {
                 let pieces: Vec<_> = path.trim_start_matches('/').split('/').collect();
-                let collection = match pieces.as_slice() {
-                    ["organisations", _, "projects", _, collection, ..]
-                    | ["organisations", _, collection, ..]
-                    | [collection, ..] => collection,
-                    [] => unreachable!(),
+                let (["organisations", _, "projects", _, collection, ..]
+                | ["organisations", _, collection, ..]
+                | [collection, ..]) = pieces.as_slice()
+                else {
+                    unreachable!()
                 };
                 assert!(
                     WITHOUT_REPORTS.contains(collection),
@@ -1324,12 +1330,11 @@ mod tests {
                 surface_live: self.visible && scene.listening,
                 overview_only: false,
             };
-            let reason = match self.visible {
-                true => reason.or(self.unheard.take()),
-                false => {
-                    self.unheard = reason.or(self.unheard);
-                    None
-                }
+            let reason = if self.visible {
+                reason.or(self.unheard.take())
+            } else {
+                self.unheard = reason.or(self.unheard);
+                None
             };
             let reads = (self.reader.is_due(), self.reading.is_some());
             let next = self.pacing.watched(status, reason, reads, scene.now());

@@ -14,8 +14,8 @@ use crate::service_secrets::SecretFile;
 use containers::{GUEST_UID, RAMFS_MAGIC};
 use rustix::{
     fd::OwnedFd,
-    fs::{fchmod, fchown, fstat, fstatfs, mkdirat, open, openat, Gid, Mode, OFlags, Uid},
-    mount::{mount, unmount, MountFlags, UnmountFlags},
+    fs::{Gid, Mode, OFlags, Uid, fchmod, fchown, fstat, fstatfs, mkdirat, open, openat},
+    mount::{MountFlags, UnmountFlags, mount, unmount},
 };
 use std::{io::Write, os::unix::fs::OpenOptionsExt};
 

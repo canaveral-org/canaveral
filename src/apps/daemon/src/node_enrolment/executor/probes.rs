@@ -200,7 +200,7 @@ fn http_healthy(reply: &[u8]) -> Option<bool> {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
+    use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
     use std::{
         fs::File,
         net::{Ipv4Addr, SocketAddr},
@@ -245,7 +245,9 @@ mod linux {
                 }
                 // A machine has no checks. It answers while it runs.
                 PermanentConfig::Vm(_) => (&[][..], None),
-                _ => return Err(local("host_executor_workload_unsupported")),
+                PermanentConfig::Route(_) => {
+                    return Err(local("host_executor_workload_unsupported"));
+                }
             };
             let mut checks = Vec::new();
             for (index, member) in members.iter().enumerate() {
@@ -387,7 +389,7 @@ mod linux {
                             })
                         };
                         let passed = match connect() {
-                            Ok(_) => true,
+                            Ok(()) => true,
                             Err((stage, errno)) => {
                                 tracing::debug!(container, stage, errno, "service health check failed");
                                 false
@@ -442,7 +444,7 @@ mod linux {
                 Some(true) => return Ok(()),
                 Some(false) => return Err(std::io::ErrorKind::InvalidData.into()),
                 None if stream.read_buf(&mut reply).await? == 0 => {
-                    return Err(std::io::ErrorKind::UnexpectedEof.into())
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
                 None => {}
             }

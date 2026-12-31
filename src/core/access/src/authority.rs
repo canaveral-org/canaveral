@@ -2,8 +2,8 @@
 //! revoke a capability caller, and the clock progress they depend on.
 
 use super::{
-    CapabilityFuture, CapabilityResult, LifecycleAuthority, TargetGrant, TargetKey,
-    CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL,
+    CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL, CapabilityFuture, CapabilityResult,
+    LifecycleAuthority, TargetGrant, TargetKey,
 };
 use canaveral_domain_cluster::Node;
 use canaveral_domain_environment::{BulkLeaseRefusal, LeaseScope, LeaseTarget};
@@ -13,7 +13,7 @@ use std::future::pending;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::sync::watch;
-use tokio::time::{interval, timeout, Instant, MissedTickBehavior};
+use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 use uuid::Uuid;
 
 #[cfg(any(test, feature = "testing"))]
@@ -186,7 +186,7 @@ pub trait CommittedState: Send + Sync {
 /// checks depend on, and the bulk-lease proof a control node relays.
 pub trait TargetAuthority: Send + Sync {
     fn authorise(&self, scope: LeaseScope, verifier: Verifier)
-        -> CapabilityFuture<'_, TargetGrant>;
+    -> CapabilityFuture<'_, TargetGrant>;
 
     /// Another target or a missing lease ends the grant.
     fn revalidate(&self, grant: TargetGrant) -> CapabilityFuture<'_, ()>;
@@ -309,7 +309,7 @@ pub async fn monitor(
     loop {
         tokio::select! {
             biased;
-            _ = async {
+            () = async {
                 if let Some(shutdown) = &mut shutdown {
                     let _ = shutdown.changed().await;
                 } else {

@@ -2,7 +2,7 @@
 //! tools are shell scripts; the supervisor, its clock, locks, signals, process table and
 //! records are the real ones. No device is booted.
 use canaveral_mobile::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -71,10 +71,12 @@ impl Drop for Root {
 }
 
 fn kill(pid: i32, signal: i32) {
+    // SAFETY: kill takes no pointers; callers pass the PIDs of stand-ins these tests started.
     unsafe { libc::kill(pid, signal) };
 }
 
 fn gone(pid: i32) -> bool {
+    // SAFETY: kill takes no pointers, and signal 0 only asks whether the process exists.
     unsafe { libc::kill(pid, 0) == -1 }
 }
 
@@ -443,7 +445,11 @@ printf '{"udid":"%s","state":"Booted"}' "$(/usr/bin/basename "$set"/*.device .de
                     "Pages speculative: 32768.\n",
                     "File-backed pages: 557056.\n",
                 ),
-                ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"] => "1\n",
+                [
+                    "/usr/sbin/sysctl",
+                    "-n",
+                    "kern.memorystatus_vm_pressure_level",
+                ] => "1\n",
                 ["/usr/bin/vm_stat" | "/usr/sbin/sysctl", ..] => {
                     panic!("unexpected admission command: {args:?}")
                 }

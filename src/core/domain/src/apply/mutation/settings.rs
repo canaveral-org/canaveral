@@ -5,8 +5,8 @@
 use super::*;
 use crate::apply::identity::account_name;
 use crate::settings::{
-    join_defaults, list, Setting, SettingChange, SettingChangeActor, SettingChoice, SettingChoices,
-    SettingEdit, SettingList, SettingValue, SettingsPlace, JOIN_BUDGETS, JOIN_ROLES,
+    JOIN_BUDGETS, JOIN_ROLES, Setting, SettingChange, SettingChangeActor, SettingChoice,
+    SettingChoices, SettingEdit, SettingList, SettingValue, SettingsPlace, join_defaults, list,
 };
 
 /// What `place` chose. A cluster that chose join defaults before settings

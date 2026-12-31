@@ -18,7 +18,7 @@ use network::AccessPolicy;
 pub use summary::{ImageConfig, ImageProblem, ImageSummary, ImageVolumes, PlatformSummary};
 
 use crate::{Id, ImageDigest};
-use document::{Blob, Document, ImageConfiguration, Manifest, Platform, MANIFEST_ACCEPT};
+use document::{Blob, Document, ImageConfiguration, MANIFEST_ACCEPT, Manifest, Platform};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -338,23 +338,23 @@ impl ResolvedImage {
 
 /// The committed control record of a resolved image. A resolved image never
 /// carries external URLs or inline data: resolution validates each blob.
-impl From<&ResolvedImage> for canaveral_domain::RegistryImageDescriptor {
+impl From<&ResolvedImage> for canaveral_domain_container::RegistryImageDescriptor {
     fn from(image: &ResolvedImage) -> Self {
-        let blob = |blob: &Blob| canaveral_domain::RegistryBlob {
+        let blob = |blob: &Blob| canaveral_domain_container::RegistryBlob {
             digest: blob.digest.clone(),
             size: blob.size,
             media_type: blob.media_type.clone(),
         };
         Self {
-            name: canaveral_domain::RegistryRepository {
+            name: canaveral_domain_container::RegistryRepository {
                 registry: image.name.registry.clone(),
                 repository: image.name.repository.clone(),
             },
             root: blob(&image.root),
             manifest: blob(&image.manifest),
             platform: match image.platform {
-                Platform::Amd64 => canaveral_domain::RegistryPlatform::Amd64,
-                Platform::Arm64 => canaveral_domain::RegistryPlatform::Arm64,
+                Platform::Amd64 => canaveral_domain_container::RegistryPlatform::Amd64,
+                Platform::Arm64 => canaveral_domain_container::RegistryPlatform::Arm64,
             },
         }
     }
@@ -362,9 +362,9 @@ impl From<&ResolvedImage> for canaveral_domain::RegistryImageDescriptor {
 
 /// The image a worker pulls for a committed pin. [`RegistryClient::pull`]
 /// revalidates every field.
-impl From<&canaveral_domain::RegistryImageDescriptor> for ResolvedImage {
-    fn from(pin: &canaveral_domain::RegistryImageDescriptor) -> Self {
-        let blob = |blob: &canaveral_domain::RegistryBlob| Blob {
+impl From<&canaveral_domain_container::RegistryImageDescriptor> for ResolvedImage {
+    fn from(pin: &canaveral_domain_container::RegistryImageDescriptor) -> Self {
+        let blob = |blob: &canaveral_domain_container::RegistryBlob| Blob {
             digest: blob.digest.clone(),
             size: blob.size,
             media_type: blob.media_type.clone(),
@@ -379,8 +379,8 @@ impl From<&canaveral_domain::RegistryImageDescriptor> for ResolvedImage {
             root: blob(&pin.root),
             manifest: blob(&pin.manifest),
             platform: match pin.platform {
-                canaveral_domain::RegistryPlatform::Amd64 => Platform::Amd64,
-                canaveral_domain::RegistryPlatform::Arm64 => Platform::Arm64,
+                canaveral_domain_container::RegistryPlatform::Amd64 => Platform::Amd64,
+                canaveral_domain_container::RegistryPlatform::Arm64 => Platform::Arm64,
             },
         }
     }
@@ -394,21 +394,36 @@ pub struct PulledImage {
     process: Result<ImageProcess, ImageProcessRefusal>,
     config_bytes: Vec<u8>,
     /// Names this project and the source it fetched the image from.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     pub(crate) mark: String,
     /// The engine's name for each unpacked layer, lowest first.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     pub(crate) layers: Vec<String>,
     /// `None` when this machine already has the image, checked and unpacked.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     pub(crate) archive: Option<Archive>,
     /// Keeps the image on this machine until its container is there.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     pub(crate) hold: OnceLock<Arc<()>>,
 }
 
 /// The staged OCI archive has no name in the filesystem.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(crate) struct Archive {
     pub(crate) file: File,
     pub(crate) bytes: u64,
@@ -857,7 +872,7 @@ impl RegistryClient {
         mut progress: impl FnMut(u64),
     ) -> Result<u64, PullError> {
         let mut remaining = self.limits.expanded_bytes;
-        let mut received = 0u64;
+        let mut received = 0_u64;
         for (blob, diff_id) in manifest.layers.iter().zip(&config.rootfs.diff_ids) {
             let layer = blob.layer()?;
             let mut budget = crate::unpack::LayerBudget::new(

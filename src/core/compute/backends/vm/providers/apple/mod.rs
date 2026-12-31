@@ -2,18 +2,18 @@
 //! The lifecycle and wire layer can be exercised with a portable backend.
 
 use crate::{
-    apple_protocol::{Frame, Reply, Request, VERSION},
     Boot, ContinuousInstant, Driver, DriverError, ErrorCode, InstanceHandle, Observation, Prepared,
     Probe, ReservedRun, Result, RunRef, StopOutcome, VmSpec, VmState,
+    apple_protocol::{Frame, Reply, Request, VERSION},
 };
-use crate::{authorize_supervisor, OwnerFile, SupervisorToken};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use crate::{OwnerFile, SupervisorToken, authorize_supervisor};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -327,8 +327,8 @@ fn verify_restore_media(restore: &crate::MacOsRestoreImage) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+    };
     let file = options.open(&restore.path).map_err(|_| refuse())?;
     if !file.metadata().map_err(|_| refuse())?.is_file() {
         return Err(refuse());
@@ -551,8 +551,8 @@ fn read_install_outcome(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+    };
     let file = match options.open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -978,7 +978,7 @@ impl<B: Backend> AppleDriver<B> {
                 VmState::ExitedUnverified => {
                     return Err(DriverError::Refused(
                         ErrorCode::ProcessExitedWithoutConfirmedVcpuHalt,
-                    ))
+                    ));
                 }
                 VmState::Running | VmState::Paused | VmState::Installing | VmState::Installed
                     if run.supervised != supervised =>
@@ -994,7 +994,7 @@ impl<B: Backend> AppleDriver<B> {
                     return Ok(run.reference);
                 }
                 VmState::Running | VmState::Paused | VmState::Installing | VmState::Installed => {
-                    return Ok(run.reference)
+                    return Ok(run.reference);
                 }
                 _ => return Err(unknown()),
             }
@@ -1292,8 +1292,8 @@ impl<B: Backend> Driver for AppleDriver<B> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
+            builder.permissions(fs::Permissions::from_mode(0o700))
+        };
         let stage = builder.tempdir_in(&self.root).map_err(|_| unknown())?;
         let record = Record {
             supervisor_verifier: self.supervisor.as_ref().map(SupervisorToken::verifier),
@@ -1380,13 +1380,13 @@ impl<B: Backend> Driver for AppleDriver<B> {
         let (_lock, directory, owner) = match self.lock_owned(instance) {
             Ok(owned) => owned,
             Err(DriverError::Refused(ErrorCode::InstanceNotOwned)) => {
-                return Ok(Observation::new(VmState::NotOwned, None))
+                return Ok(Observation::new(VmState::NotOwned, None));
             }
             Err(error) => return Err(error),
         };
         let run = match load_run(&directory, &owner) {
             Err(_) if owner.spec.boot.is_macos() => {
-                return Ok(Observation::new(VmState::Unknown, owner.macos_generation))
+                return Ok(Observation::new(VmState::Unknown, owner.macos_generation));
             }
             result => result?,
         };
@@ -1617,8 +1617,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
+            builder.permissions(fs::Permissions::from_mode(0o700))
+        };
         let root = builder.tempdir().unwrap();
         let driver = AppleDriver::new(root.path().to_owned(), Uuid::new_v4(), NoHelper).unwrap();
         let now = std::time::Instant::now;
@@ -1639,8 +1639,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
+            builder.permissions(fs::Permissions::from_mode(0o700))
+        };
         let root = builder.tempdir().unwrap();
         let installation = Uuid::new_v4();
         let driver = AppleDriver::new(root.path().to_owned(), installation, NoHelper).unwrap();

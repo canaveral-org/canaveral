@@ -4,20 +4,19 @@ mod common;
 
 use canaveral_console::{
     model::{
-        route::{Route, AREAS},
+        route::{AREAS, Route},
         text,
     },
     shell::Shell,
 };
 use common::{
-    open, press, settle, visit,
+    Fixture, LAB, PROJECT, open, press, settle, visit,
     walk::{self, Tree},
-    Fixture, LAB, PROJECT,
 };
 use gpui_kit::{
-    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, AppContext as _, Decorations, Entity, TestAppContext, Tiling,
     VisualTestContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 
 /// The window as GNOME shows it on Wayland, where the application draws the

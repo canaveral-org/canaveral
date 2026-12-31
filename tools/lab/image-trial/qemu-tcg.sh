@@ -9,7 +9,7 @@ for index in "${!args[@]}"; do
       args[index]=${args[index]/gic-version=host/gic-version=3}
       ;;
     host)
-      if (( index > 0 )) && [[ ${args[index-1]} == -cpu ]]; then args[index]=max; fi
+      if ((index > 0)) && [[ ${args[index - 1]} == -cpu ]]; then args[index]=max; fi
       ;;
   esac
 done

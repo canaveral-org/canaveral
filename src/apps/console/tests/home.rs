@@ -11,9 +11,9 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
-use common::{click, machine_id, open, settle, spoken, visit, Fixture, LAB, PROJECT};
+use common::{Fixture, LAB, PROJECT, click, machine_id, open, settle, spoken, visit};
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, test::TestWindowExt as _,
 };
 use serde_json::json;
 
@@ -144,9 +144,11 @@ async fn someone_without_machines_hears_that_their_app_is_healthy(cx: &mut TestA
             headline.visible(),
             "the health summary is visible on arrival"
         );
-        assert!(headline
-            .label()
-            .is_some_and(|label| label.starts_with(words::SEEN_HEALTHY)));
+        assert!(
+            headline
+                .label()
+                .is_some_and(|label| label.starts_with(words::SEEN_HEALTHY))
+        );
     })
     .unwrap();
 }

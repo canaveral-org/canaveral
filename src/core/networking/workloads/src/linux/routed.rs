@@ -1,5 +1,5 @@
 use super::*;
-use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
+use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 use std::os::fd::AsFd;
 
 const GUARD: &str = "cnv_project_boundary";

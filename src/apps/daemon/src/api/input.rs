@@ -1,5 +1,5 @@
 use super::{
-    apps, body, cluster, compute, container, environment, identity, network, storage, Endpoint, Ids,
+    Endpoint, Ids, apps, body, cluster, compute, container, environment, identity, network, storage,
 };
 use crate::ApiResult;
 use axum::{extract::Request, http::Method};
@@ -26,7 +26,7 @@ pub(super) fn fingerprint(
         // A plain hash of a value would confirm a guess, and one of its sealed
         // form would differ on every retry.
         Mutation::CreateSecret { .. } | Mutation::ReplaceSecret { .. } => {
-            return Err(ErrorCode::Internal.into())
+            return Err(ErrorCode::Internal.into());
         }
         Mutation::VerifyHostname { route, .. } => serde_json::to_vec(&(version, route)),
         // A request sent before settings were stored can be repeated after it.

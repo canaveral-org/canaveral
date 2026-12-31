@@ -2,7 +2,7 @@
 //! may be asked to do to make room for higher work.
 
 use crate::{
-    make_room, ErrorCode, Object, PlacementNode, PlacementRequest, Timestamp, Version, WorkKind,
+    ErrorCode, Object, PlacementNode, PlacementRequest, Timestamp, Version, WorkKind, make_room,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -320,7 +320,7 @@ impl PriorityLevels {
                     .defaults
                     .get(&kind)
                     .and_then(|id| self.rank(*id))
-                    .unwrap_or(last)
+                    .unwrap_or(last);
             }
             LevelChoice::Level(id) => id,
             LevelChoice::Number(0..=1) => LOW,
@@ -477,7 +477,9 @@ mod tests {
         });
         assert_eq!(
             names,
-            ["Critical", "High", "High", "Low", "Normal", "Normal", "Normal", "Normal"]
+            [
+                "Critical", "High", "High", "Low", "Normal", "Normal", "Normal", "Normal"
+            ]
         );
         // Shipped levels pass the checks an operator's edit has to pass.
         assert_eq!(levels.edited(&edit(&levels)), Ok(levels.clone()));

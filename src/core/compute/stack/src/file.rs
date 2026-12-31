@@ -3,13 +3,12 @@
 //! passes is refused later only for what the cluster knows and a file cannot.
 
 use crate::{
-    label,
+    Architecture, Audience, Bytes, Container, Cpu, Health, Image, Listener, Problem, Restart,
+    Route, Service, Stack, Volume, label,
     model::{DEFAULT_CPU, UNITS},
     yaml::{self, Node, Value},
-    Architecture, Audience, Bytes, Container, Cpu, Health, Image, Listener, Problem, Restart,
-    Route, Service, Stack, Volume,
 };
-use std::collections::{btree_map, BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 
 const MEMORY: (u64, u64) = (1 << 20, 1 << 40);
 const VOLUME: (u64, u64) = (4096, 1 << 40);

@@ -10,14 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use canaveral_api::server::{
-    register_get_installation, BoxedCall, Context, GetInstallation, RawRequest, Registrar,
+    BoxedCall, Context, GetInstallation, RawRequest, Registrar, register_get_installation,
 };
 use canaveral_api::{GetInstallationParams, GetInstallationResponse, OperationId, Problem};
 use canaveral_domain::{
     Actor, Applied, Command, CommandV2, CredentialKind, Fingerprint, MemoryStore, Mutation,
     Operation, Outcome, PasswordHash, Query, QueryKind, Resource, Store, Subject, View,
 };
-use canaverald::{initialise, serve_ports, ApiPorts, BoundListener, CapabilityPorts, ListenConfig};
+use canaverald::{ApiPorts, BoundListener, CapabilityPorts, ListenConfig, initialise, serve_ports};
 use uuid::Uuid;
 
 fn now() -> u64 {

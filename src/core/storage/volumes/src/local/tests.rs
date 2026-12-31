@@ -2,7 +2,7 @@ use super::*;
 use crate::disk::{
     FsEvent, Hook, JOURNAL, LOCK, MARKER, RESERVE, ROOT_MARKER, STAGE_MARKER, STAGE_PREFIX,
 };
-use std::os::unix::fs::{symlink, FileExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt, symlink};
 
 pub(in crate::local) const LIMITS: Limits = Limits {
     max_volumes: 8,
@@ -180,7 +180,7 @@ fn names(engine: &LocalVolumes) -> Vec<String> {
 fn attribute(path: &Path, name: &str) -> Vec<u8> {
     let file = File::open(path).unwrap();
     let mut value = vec![0; 4096];
-    let length = rustix::fs::fgetxattr(&file, name, &mut value[..]).unwrap();
+    let length = rustix::fs::fgetxattr(&file, name, &mut *value).unwrap();
     value.truncate(length);
     value
 }
@@ -348,26 +348,36 @@ fn retiring_an_unprovisioned_copy_requires_same_copy_receipts_and_an_empty_prefi
     // must not serve as fresh proof, including after a caller omits the floor.
     let retired = reopen(&engine).unwrap();
     let floor = Floors::committed([], [delete.identity.volume]);
-    assert!(!retired
-        .confirms_unprovisioned_delete(delete, &floor)
-        .unwrap());
+    assert!(
+        !retired
+            .confirms_unprovisioned_delete(delete, &floor)
+            .unwrap()
+    );
     assert!(!retired.confirms_unprovisioned_delete(delete, NO).unwrap());
-    assert!(!restored
-        .confirms_unprovisioned_delete(req(1, 1), NO)
-        .unwrap());
-    assert!(!restored
-        .confirms_unprovisioned_delete(req(2, 1), NO)
-        .unwrap());
-    assert!(!restored
-        .confirms_unprovisioned_delete(req(3, 2), NO)
-        .unwrap());
+    assert!(
+        !restored
+            .confirms_unprovisioned_delete(req(1, 1), NO)
+            .unwrap()
+    );
+    assert!(
+        !restored
+            .confirms_unprovisioned_delete(req(2, 1), NO)
+            .unwrap()
+    );
+    assert!(
+        !restored
+            .confirms_unprovisioned_delete(req(3, 2), NO)
+            .unwrap()
+    );
     assert_eq!(
         restored.delete(req(4, 2), NO).unwrap(),
         Outcome::Refused(Refusal::Missing)
     );
-    assert!(!restored
-        .confirms_unprovisioned_delete(req(4, 2), NO)
-        .unwrap());
+    assert!(
+        !restored
+            .confirms_unprovisioned_delete(req(4, 2), NO)
+            .unwrap()
+    );
 
     let other = restored.root.path.join(format!("{}99", id(1).prefix()));
     std::fs::write(&other, b"unowned").unwrap();
@@ -567,9 +577,11 @@ fn a_grow_in_use_survives_a_crash_and_keeps_the_writers_lock() {
         writer.write_all_at(b"payload", BLOCK).unwrap();
         engine.trace.borrow_mut().clear();
         engine.cut.set(Some(position));
-        assert!(engine
-            .grow_attached(req(3, 2), 16 * BLOCK, &mut handle, NO)
-            .is_err());
+        assert!(
+            engine
+                .grow_attached(req(3, 2), 16 * BLOCK, &mut handle, NO)
+                .is_err()
+        );
         // Only the descriptor of the loop device is left of the old executor.
         drop(handle);
         let restored = reopen(&engine).unwrap();
@@ -620,8 +632,8 @@ fn only_the_writer_grows_a_volume_in_use() {
 impl Action {
     fn proof(self) -> Option<StopAttestation> {
         match self {
-            Action::Detach(proof) => proof,
-            Action::Resolve(proof) => Some(proof),
+            Self::Detach(proof) => proof,
+            Self::Resolve(proof) => Some(proof),
             _ => None,
         }
     }
@@ -1435,7 +1447,7 @@ fn a_rebuilt_live_floor_equals_the_floor_the_engine_issued() {
 #[test]
 fn rebuilt_live_floors_keep_the_generation_and_deletion_ranking() {
     let key = live(1, 1).key();
-    let only = |floors: Floors| *floors.copies.get(&key).unwrap();
+    let only = |floors: Floors| floors.copies[&key];
     // A higher generation wins whatever epochs the lower one carries, in
     // either order of arrival.
     assert_eq!(
@@ -1689,7 +1701,7 @@ fn ownership_substitutions_are_refused() {
                 symlink(&displaced, &path).unwrap();
             }
             "mode" => {
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap()
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
             }
             "hardlink" => std::fs::hard_link(&path, &displaced).unwrap(),
             "marker" => rustix::fs::fremovexattr(File::open(&path).unwrap(), MARKER).unwrap(),
@@ -1984,7 +1996,7 @@ fn a_provision_that_waited_for_room_survives_a_crash_at_any_step() {
 #[test]
 #[cfg(target_os = "linux")]
 fn an_attachment_takes_the_space_a_volume_still_misses() {
-    use rustix::fs::{fallocate, FallocateFlags};
+    use rustix::fs::{FallocateFlags, fallocate};
     let (_dir, engine) = fixture();
     provision(&engine);
     let file = File::options().write(true).open(path(&engine)).unwrap();
@@ -2003,15 +2015,21 @@ fn limits_and_private_root_are_enforced() {
         ..LIMITS
     });
     assert!("../escape".parse::<VolumeId>().is_err());
-    assert!("00000000-0000-0000-0000-000000000000"
-        .parse::<CopyId>()
-        .is_err());
-    assert!("00000000000000000000000000000001"
-        .parse::<VolumeId>()
-        .is_err());
-    assert!("00000000-0000-0000-0000-00000000000A"
-        .parse::<ConsumerId>()
-        .is_err());
+    assert!(
+        "00000000-0000-0000-0000-000000000000"
+            .parse::<CopyId>()
+            .is_err()
+    );
+    assert!(
+        "00000000000000000000000000000001"
+            .parse::<VolumeId>()
+            .is_err()
+    );
+    assert!(
+        "00000000-0000-0000-0000-00000000000A"
+            .parse::<ConsumerId>()
+            .is_err()
+    );
     assert!(LocalVolumes::open(Path::new("."), LIMITS, NO).is_err());
     assert!(matches!(
         LocalVolumes::open(
@@ -2222,7 +2240,7 @@ fn delete_detects_a_name_swapped_before_unlink() {
     provision(&engine);
     let disk = path(&engine);
     let displaced = disk.with_file_name("displaced");
-    let (from, to) = (disk.clone(), displaced.clone());
+    let (from, to) = (disk, displaced.clone());
     engine.root.hooks.borrow_mut().push((
         Hook::BeforeUnlink,
         Box::new(move || {

@@ -15,3 +15,6 @@ canaveral-plugin-sqlite = { path = "sqlite" }
 
 [dev-dependencies]
 canaveral-plugin = { path = "../core/plugins", features = ["testing"] }
+
+[lints]
+workspace = true

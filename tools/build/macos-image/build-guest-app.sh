@@ -5,8 +5,12 @@
 # need a stable identity. --adhoc builds an ad-hoc signed bundle for packaging checks.
 set -euo pipefail
 adhoc=false
-if [[ "${1:-}" == "--adhoc" ]]; then adhoc=true; shift; fi
-[[ $# == 1 ]] || { echo "Usage: $0 [--adhoc] OUTPUT_DIR" >&2; exit 2; }
+if [[ "${1:-}" == "--adhoc" ]]; then
+  adhoc=true; shift
+fi
+[[ $# == 1 ]] || {
+  echo "Usage: $0 [--adhoc] OUTPUT_DIR" >&2; exit 2
+}
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 here="$root/tools/build/macos-image"
 identity="${CANAVERAL_SIGNING_IDENTITY:-}"
@@ -16,13 +20,15 @@ fi
 configuration="${CANAVERAL_SWIFT_CONFIGURATION:-release}"
 swift build --package-path "$root/src/core/compute/backends/vm/providers/apple/helper" --disable-sandbox -c "$configuration" --product CanaveralAssignedGuest
 bin="$(swift build --package-path "$root/src/core/compute/backends/vm/providers/apple/helper" -c "$configuration" --show-bin-path)"
-mkdir -p "$1"; out="$(cd "$1" && pwd)"
+mkdir -p "$1"
+out="$(cd "$1" && pwd)"
 bundle="$out/canaveral-assigned-guest"
-rm -rf "$bundle"; mkdir -p "$bundle"
+rm -rf "$bundle"
+mkdir -p "$bundle"
 app="$bundle/Canaveral Assigned Guest.app"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin/CanaveralAssignedGuest" "$app/Contents/MacOS/CanaveralAssignedGuest"
-cat > "$app/Contents/Info.plist" <<PLIST
+cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -43,5 +49,5 @@ cp "$here/app.canaveral.assigned-guest.plist" "$here/install-guest.sh" "$here/ch
 plutil -lint "$bundle/app.canaveral.assigned-guest.plist" >/dev/null
 archive="$out/canaveral-assigned-guest-macos-arm64.tar.gz"
 tar -C "$out" -czf "$archive" canaveral-assigned-guest
-(cd "$out" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
+(cd "$out" && shasum -a 256 "$(basename "$archive")" >"$(basename "$archive").sha256")
 cat "$archive.sha256"

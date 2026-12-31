@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, px, App, AppContext as _, Bounds, Context, Corners,
-    Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyUpEvent,
-    KeystrokeEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Render, RenderImage, Role, ScrollDelta,
-    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window,
+    App, AppContext as _, Bounds, Context, Corners, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyUpEvent, KeystrokeEvent, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    Render, RenderImage, Role, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    canvas, component::ActiveTheme as _, div, px,
 };
 use image::{Frame, RgbaImage};
 

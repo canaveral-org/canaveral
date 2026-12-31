@@ -38,3 +38,6 @@ canaveral-domain-cluster = { path = "../cluster/placement", features = ["testing
 canaveral-plugin = { path = "../plugins", features = ["testing"] }
 serde_yaml_ng = "0.10"
 uuid = { workspace = true, features = ["v4"] }
+
+[lints]
+workspace = true

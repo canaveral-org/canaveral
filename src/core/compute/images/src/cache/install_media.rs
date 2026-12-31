@@ -1,4 +1,4 @@
-use super::{stamp, Cache, CHUNK};
+use super::{CHUNK, Cache, stamp};
 use crate::{
     Cancellation, Digest, Error, ImageId, MediaKind, OperationId, Origin, OriginStream, Revision,
 };

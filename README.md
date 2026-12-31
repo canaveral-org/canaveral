@@ -107,8 +107,8 @@ workspace, not in this repository. The last version published here is
 | --- | --- |
 | `src/apps/` | The [CLI](src/apps/cli/README.md), [Console](src/apps/console/README.md) and [daemon](src/apps/daemon/README.md) |
 | `src/core/` | Access, cluster, compute, networking and storage, with the assembled [OpenAPI contract](src/core/api/openapi.yaml) |
+| `src/os/` | [Canaveral OS](src/os/README.md), its mkosi configuration and the boot lab |
 | `src/sdk/rust/` | The [Rust SDK](src/sdk/rust/README.md) used by first-party clients |
-| [canaveral-os](https://github.com/canaveral-org/canaveral-os) | Canaveral OS, its mkosi configuration and the boot lab |
 | `docs/` | Generated references and the tables that checks read |
 | `tools/` | Build, CI, lab and release tooling |
 

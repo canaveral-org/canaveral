@@ -190,10 +190,10 @@ fn plan(
             if *role != OrganisationRole::Owner {
                 other_org_owner(reader, object, &member)?;
             }
-            let account = if member.role != *role {
-                member.account_id
-            } else {
+            let account = if member.role == *role {
                 None
+            } else {
+                member.account_id
             };
             member.role = *role;
             let mut plan = Plan::returning(
@@ -490,7 +490,7 @@ fn bump_access<K: scope::OwnedKey<Value = Cursor>>(
     let next = reader
         .change_bounds()?
         .1
-         .0
+        .0
         .checked_add(1)
         .ok_or(StoreError::Corrupt)?;
     records::stage(plan, key, Cursor(next));

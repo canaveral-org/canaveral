@@ -1,6 +1,6 @@
 use super::cgroup;
 use crate::{Error, Execution};
-use rustix::time::{clock_gettime, ClockId};
+use rustix::time::{ClockId, clock_gettime};
 use std::{
     fs::File,
     os::unix::fs::MetadataExt,

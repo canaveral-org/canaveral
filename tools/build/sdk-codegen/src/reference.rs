@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::methods::{hand_written, request_type, response_type};
 use crate::types::{json_schema, ref_name, snake};
-use crate::{resolve, GenError, Operation, CONTRACT};
+use crate::{CONTRACT, GenError, Operation, resolve};
 
 /// Where the reference is written, relative to the repository.
 pub const REFERENCE_PATH: &str = "docs/api-reference.md";

@@ -1,16 +1,16 @@
 use super::{
     super::simulator::{choose, list as simulators, offered},
     app::App,
-    client::{after_upload, Client, Problem, Target},
+    client::{Client, Problem, Target, after_upload},
     files::{Arrival, Source},
     video::Video,
 };
 use crate::cli::render;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use canaveral_sdk::{Body, ListOptions};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
-use tokio::time::{sleep, timeout, Instant};
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 const MAX_FILE_BYTES: u64 = 8 * 1024;
@@ -1013,7 +1013,7 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
                 &data,
                 read_limit.expect("validated read limit") as usize,
                 false,
-            )?
+            )?;
         }
         "commands_run" => {
             if let Some(ms) = wait {
@@ -1337,7 +1337,7 @@ fn byte_range(data: &Value, limit: usize, page: bool) -> ToolValue {
         Err(error) if page && error.error_len().is_none() && error.valid_up_to() > 0 => {
             &bytes[..error.valid_up_to()]
         }
-        _ => &bytes[..],
+        _ => &*bytes,
     };
     let (encoding, content, size) = match std::str::from_utf8(whole) {
         Ok(text) if !text.contains('\0') => {

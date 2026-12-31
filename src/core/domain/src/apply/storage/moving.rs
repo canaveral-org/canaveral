@@ -329,7 +329,7 @@ pub(super) fn start(
         None => {}
         Some(VolumeMoveBlock::MoveInProgress) => return Err(ErrorCode::VolumeMoving.into()),
         Some(VolumeMoveBlock::SnapshotInProgress) => {
-            return Err(ErrorCode::VolumeSnapshotInProgress.into())
+            return Err(ErrorCode::VolumeSnapshotInProgress.into());
         }
         Some(_) => return Err(ErrorCode::VolumeMoveRefused.into()),
     }

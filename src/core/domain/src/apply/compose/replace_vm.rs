@@ -1,6 +1,6 @@
 use super::*;
-use crate::{persistence::mesh_fences, LeaseBinding};
-use canaveral_domain_cluster::{explain_node, summarize, PlacementDecision, PlacementNode};
+use crate::{LeaseBinding, persistence::mesh_fences};
+use canaveral_domain_cluster::{PlacementDecision, PlacementNode, explain_node, summarize};
 
 /// A durable receipt for one exact source execution. Its operation binds the
 /// installation, source, loss confirmation and mesh revocation.

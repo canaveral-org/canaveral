@@ -26,11 +26,12 @@
 
 use super::*;
 use crate::recovery::tests::grant::{
+    RenewalGate, Survivor as Renewed,
     dispatch::{dispatch, inherited, on_disk},
-    keyed_grants, renewal, RenewalGate, Survivor as Renewed,
+    keyed_grants, renewal,
 };
-use crate::replication::{forwarded_by, MembershipChange, MembershipError, MembershipIntent, Peer};
-use canaveral_domain::{testing::ProtectedSequence, PlacementHold};
+use crate::replication::{MembershipChange, MembershipError, MembershipIntent, Peer, forwarded_by};
+use canaveral_domain::{PlacementHold, testing::ProtectedSequence};
 
 /// The lost voter whose revocation takes slot 0 of the cut.
 const SLOT_0: u128 = 3;

@@ -1,0 +1,11 @@
+[Unit]
+Description=Look for a newer Canaveral OS release and install it when the settings allow
+After=network-online.target boot-complete.target systemd-bless-boot.service canaveral-os-update-status.service time-sync.target
+Wants=network-online.target
+RequiresMountsFor=/var /efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/canaveral-os/update
+# The keys of the track are only put in place for the updater itself.
+PrivateMounts=yes

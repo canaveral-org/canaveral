@@ -1139,7 +1139,10 @@ fn generated_histories_validate_physical_runs_and_commands_without_interlocks() 
                     }
                 }
             }
-            panic!("seed {seed}, interlocks {interlocks}, parameters {parameters:?}: {:?}\nminimal trace: {trace:#?}", run(parameters, interlocks, &trace));
+            panic!(
+                "seed {seed}, interlocks {interlocks}, parameters {parameters:?}: {:?}\nminimal trace: {trace:#?}",
+                run(parameters, interlocks, &trace)
+            );
         }
     }
 }

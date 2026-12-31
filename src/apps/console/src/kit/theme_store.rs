@@ -10,7 +10,7 @@ use std::{
 };
 
 use rustix::{
-    fs::{flock, open, renameat_with, FlockOperation, Mode, OFlags, RenameFlags, CWD},
+    fs::{CWD, FlockOperation, Mode, OFlags, RenameFlags, flock, open, renameat_with},
     process::getuid,
 };
 
@@ -31,7 +31,7 @@ const MAX_BYTES: usize = 1024 * 1024;
 const LAST_BACKUP: usize = 9;
 
 impl Store {
-    pub fn load(&self) -> (Themes, Option<Recovery>) {
+    pub(super) fn load(&self) -> (Themes, Option<Recovery>) {
         self.read_choices()
             .unwrap_or_else(|_| (Themes::default(), Some(Recovery::Damaged)))
     }
@@ -113,7 +113,7 @@ impl Store {
     /// Makes a change to what is in the file, after the ones that could not be
     /// saved before. `shown` already has those, and is used when the file can't
     /// be read.
-    pub fn change(
+    pub(super) fn change(
         &self,
         shown: Themes,
         unsaved: &[Edit],
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn only_owned_regular_files_that_others_cannot_write_are_read() {
-        use std::os::unix::fs::{symlink, PermissionsExt as _};
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
         let folder = tempfile::tempdir().unwrap();
         fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let store = Store(folder.path().join("themes.json"));

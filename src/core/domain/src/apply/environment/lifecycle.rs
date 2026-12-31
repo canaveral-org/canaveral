@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{SettingsPlace, PAUSED_MICROVM_DISK_BUDGET, PAUSED_MICROVM_RETENTION};
+use crate::settings::{PAUSED_MICROVM_DISK_BUDGET, PAUSED_MICROVM_RETENTION, SettingsPlace};
 use std::collections::BTreeMap;
 
 pub(super) const HOLD_SECONDS: u64 = 60;
@@ -842,10 +842,9 @@ pub(in crate::apply) fn prepare(
             if rules.priority_preemption() && lease.priority_interrupted {
                 finish_request_notice(reader, &mut plan, &value, at)?;
                 return Ok(plan);
-            } else {
-                let ended = ending(&value, at, EphemeralState::Preempted)?;
-                end(&mut value, ended)?;
             }
+            let ended = ending(&value, at, EphemeralState::Preempted)?;
+            end(&mut value, ended)?;
             put_request(&mut plan, value)?;
         }
         Mutation::DestroyEphemeral {

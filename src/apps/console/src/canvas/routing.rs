@@ -8,8 +8,8 @@ use std::{
 use gpui_kit::point;
 
 use super::{
-    geometry::{End, Place, Rect, Route, GRID, STUB},
     Side,
+    geometry::{End, GRID, Place, Rect, Route, STUB},
 };
 
 pub(super) fn route(start: End, end: End, lane: f32, blocks: impl Iterator<Item = Rect>) -> Route {

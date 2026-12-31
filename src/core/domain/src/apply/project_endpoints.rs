@@ -5,12 +5,12 @@
 //! `apply::endpoint_projection`, never here.
 
 use crate::apply::{
-    committed_project_network, maintenance, network, Decision, OwnerView, Reader, View,
+    Decision, OwnerView, Reader, View, committed_project_network, maintenance, network,
 };
 use crate::network::EndpointCandidate;
 use crate::{
-    ErrorCode, NodeActor, ProjectScope, StorageResult, StoreError, Timestamp,
-    MAX_INGRESS_ROUTES_PER_PROJECT,
+    ErrorCode, MAX_INGRESS_ROUTES_PER_PROJECT, NodeActor, ProjectScope, StorageResult, StoreError,
+    Timestamp,
 };
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -80,7 +80,7 @@ fn ingress_sources(
 mod tests {
     use super::*;
     use crate::apply::*;
-    use crate::network::testing::{candidate, NetworkBuilder};
+    use crate::network::testing::{NetworkBuilder, candidate};
     use crate::store::MemoryTransaction;
     use std::cell::RefCell;
 

@@ -1108,9 +1108,11 @@ mod tests {
             issue(&mut tx, &first, now).hostname_https[0].project_connections,
             342
         );
-        assert!(issue(&mut tx, &first, certificate.lifetime.expires_at)
-            .hostname_https
-            .is_empty());
+        assert!(
+            issue(&mut tx, &first, certificate.lifetime.expires_at)
+                .hostname_https
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1313,10 +1315,12 @@ mod tests {
             order(&tx, &claim).unwrap().unwrap().failure,
             Some(HostnameOrderFailure::ChallengeTimedOut)
         );
-        assert!(super::super::claim(&tx, claim.route)
-            .unwrap()
-            .unwrap()
-            .order_attempt
-            .is_none());
+        assert!(
+            super::super::claim(&tx, claim.route)
+                .unwrap()
+                .unwrap()
+                .order_attempt
+                .is_none()
+        );
     }
 }

@@ -1,0 +1,22 @@
+#!/bin/sh
+# systemd-sysext loads every extension that it finds, no matter who made it. The
+# system keeps /var/lib/extensions empty, and this offers exactly the driver packs
+# that were built with this release. A pack that is different stays where it is.
+# The next update brings the pack of its own release.
+set -eu
+# The boot file of a system that runs from memory brings its own packs.
+packs=/run/canaveral-os/driver-packs
+[ -d "$packs" ] || packs=/var/lib/canaveral-os/driver-packs
+rm -rf /run/extensions
+mkdir -p /run/extensions
+while read -r digest file; do
+  [ -e "$packs/$file" ] || continue
+  if [ "$(sha256sum <"$packs/$file" | cut -d " " -f 1)" = "$digest" ]; then
+    ln -s "$packs/$file" "/run/extensions/$file"
+    continue
+  fi
+  warning="canaveral-driver-packs: warning: ${file%.raw} is damaged and set aside"
+  echo "$warning" >&2
+  # Not every machine has the console.
+  echo "$warning" >/dev/console || true
+done </usr/lib/canaveral-os/driver-packs.sha256

@@ -1,10 +1,10 @@
-@testable import CanaveralVMHelper
-@testable import CanaveralVMHelperCore
 import CanaveralVMSlotAnchor
-import Darwin
 import CryptoKit
+import Darwin
 import Foundation
 import XCTest
+@testable import CanaveralVMHelper
+@testable import CanaveralVMHelperCore
 
 @MainActor private final class StillGuest: Guest {
     var state: GuestState = .configured
@@ -21,6 +21,7 @@ import XCTest
         }
         state = .paused
     }
+
     func resume() async throws { state = .running }
     func stop() async throws {
         if failStop { throw WireError.invalid }
@@ -52,8 +53,11 @@ private struct FIFOFixture {
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
         input = root.appendingPathComponent("attach.in").path
         output = root.appendingPathComponent("attach.out").path
         guard mkfifo(input, 0o600) == 0, mkfifo(output, 0o600) == 0 else { throw POSIXError(.EIO) }
@@ -88,7 +92,7 @@ private func fifoExchange(input: Int32, output: Int32, frame: Data, id: UInt64) 
             guard poll(&descriptor, 1, 50) > 0 else { continue }
             var chunk = [UInt8](repeating: 0, count: count - data.count)
             let got = Darwin.read(output, &chunk, chunk.count)
-            if got > 0 { data.append(contentsOf: chunk[0..<got]) }
+            if got > 0 { data.append(contentsOf: chunk[0 ..< got]) }
         }
         return data
     }
@@ -131,9 +135,9 @@ private final class ScriptedWire: ControlWire, @unchecked Sendable {
             return (current, written)
         }
         switch step {
-        case .frame(_, let make): return try make(replies)
+        case let .frame(_, make): return try make(replies)
         case .stall: throw WireError.truncated
-        case .failReply(let frame): return frame
+        case let .failReply(frame): return frame
         case .invalidate, nil:
             lock.withLock { isValid = false }
             throw WireError.truncated
@@ -179,7 +183,10 @@ final class ProtocolTests: XCTestCase {
             for request in requests {
                 let frame = try decoder.decode(Request.self, from: json(request))
                 requestKinds.append(frame.message.kind)
-                XCTAssertEqual(try json(JSONSerialization.jsonObject(with: JSONEncoder().encode(frame))), try json(request))
+                XCTAssertEqual(
+                    try json(JSONSerialization.jsonObject(with: JSONEncoder().encode(frame))),
+                    try json(request)
+                )
             }
             let expected = Request.Kind.allCases.filter { !excluded.contains($0) }
             XCTAssertEqual(Set(requestKinds), Set(expected), group)
@@ -200,8 +207,12 @@ final class ProtocolTests: XCTestCase {
 
     @MainActor func testFutureRequestAndSpecAreUnknownWithoutClosingTheChannel() async throws {
         let run = UUID()
-        let service = Service(rendezvous: Rendezvous(generation: run, ticket: UUID(), boot: UUID(),
-                                                     fifos: []))
+        let service = Service(rendezvous: Rendezvous(
+            generation: run,
+            ticket: UUID(),
+            boot: UUID(),
+            fifos: []
+        ))
         let requests = try ordinaryRequests()
         _ = try await service.handle(json(requests[0]))
         let message = try XCTUnwrap(requests[2]["message"] as? [String: Any])
@@ -209,28 +220,42 @@ final class ProtocolTests: XCTestCase {
         var reference = try XCTUnwrap(body["run"] as? [String: Any])
         reference["generation"] = run.uuidString.lowercased()
         body["run"] = reference
-        for (field, value) in [("boot", "FutureBoot" as Any), ("network", ["FutureNetwork": 1] as Any),
-                               ("architecture", "future_architecture" as Any)] {
+        for (field, value) in [
+            ("boot", "FutureBoot" as Any),
+            ("network", ["FutureNetwork": 1] as Any),
+            ("architecture", "future_architecture" as Any),
+        ] {
             var spec = try XCTUnwrap(body["spec"] as? [String: Any])
             spec[field] = value
             body["spec"] = spec
             let reply = try await service.handle(json(["id": 3, "message": ["kind": "configure", "body": body]]))
             let expected = try Reply.frame(id: 3, .unknown)
-            XCTAssertEqual(try json(JSONSerialization.jsonObject(with: reply)),
-                           try json(JSONSerialization.jsonObject(with: expected)))
+            XCTAssertEqual(
+                try json(JSONSerialization.jsonObject(with: reply)),
+                try json(JSONSerialization.jsonObject(with: expected))
+            )
             body["spec"] = (message["body"] as? [String: Any])?["spec"]
         }
         let future = try json(["id": 4, "message": ["kind": "future", "body": ["ignored": true]]])
         let unknown = try await service.handle(future)
-        XCTAssertEqual(try json(JSONSerialization.jsonObject(with: unknown)), try json(["id": 4, "message": ["kind": "unknown"]]))
+        XCTAssertEqual(
+            try json(JSONSerialization.jsonObject(with: unknown)),
+            try json(["id": 4, "message": ["kind": "unknown"]])
+        )
         let hello = try await service.handle(json(requests[0]))
-        XCTAssertEqual(try json(JSONSerialization.jsonObject(with: hello)), try json(["id": 1, "message": ["kind": "hello", "body": ["version": 2]]]))
+        XCTAssertEqual(
+            try json(JSONSerialization.jsonObject(with: hello)),
+            try json(["id": 1, "message": ["kind": "hello", "body": ["version": 2]]])
+        )
     }
 
     func testGarbledFIFOFrameCanBeFollowedByANewFrameAndReplacedFIFOIsRejected() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
         defer { try? FileManager.default.removeItem(at: root) }
         let input = root.appendingPathComponent("attach.in").path
         let output = root.appendingPathComponent("attach.out").path
@@ -275,7 +300,7 @@ final class ProtocolTests: XCTestCase {
         // A reply that fills the limit, prefix included, is written whole.
         try wire.reply(Data(repeating: 0x20, count: fifoFrameLimit - 4))
         XCTAssertEqual(read(outFD, &buffer, buffer.count), fifoFrameLimit)
-        XCTAssertEqual(Array(buffer[0..<4]), [0, 0, 1, 0xFC])
+        XCTAssertEqual(Array(buffer[0 ..< 4]), [0, 0, 1, 0xFC])
         // One byte more is refused before anything is written.
         XCTAssertThrowsError(try wire.reply(Data(repeating: 0x20, count: fifoFrameLimit - 3)))
         XCTAssertEqual(read(outFD, &buffer, buffer.count), -1)
@@ -324,24 +349,37 @@ final class ProtocolTests: XCTestCase {
         let fifos = try FIFOFixture()
         defer { fifos.remove() }
         let generation = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000004"))
-        let service = Service(rendezvous: Rendezvous(generation: generation, ticket: UUID(), boot: UUID(),
-                                                     fifos: []), directory: fifos.root)
+        let service = Service(rendezvous: Rendezvous(
+            generation: generation,
+            ticket: UUID(),
+            boot: UUID(),
+            fifos: []
+        ), directory: fifos.root)
         let counter = Counter()
         service.stageDisk = { _, _ in counter.bump("disk"); return FileHandle.nullDevice }
         service.makeGuest = { _, _, _ in counter.bump("guest"); return StillGuest() }
         let others = requests.filter { ($0["message"] as? [String: Any])?["kind"] as? String != "configure" }
         // The unowned version 1 fixture excludes the version 2 install request.
         let kinds = others.compactMap { ($0["message"] as? [String: Any])?["kind"] as? String }
-        XCTAssertEqual(Set(kinds), Set(Request.Kind.allCases.filter { $0 != .configure && $0 != .install }.map(\.rawValue)))
-        let configure = try XCTUnwrap(requests.first { ($0["message"] as? [String: Any])?["kind"] as? String == "configure" })
-        for _ in 0..<2 {
+        XCTAssertEqual(
+            Set(kinds),
+            Set(Request.Kind.allCases.filter { $0 != .configure && $0 != .install }.map(\.rawValue))
+        )
+        let configure = try XCTUnwrap(
+            requests
+                .first { ($0["message"] as? [String: Any])?["kind"] as? String == "configure" }
+        )
+        for _ in 0 ..< 2 {
             for request in others { _ = try await service.handle(json(request)) }
         }
         XCTAssertEqual(counter.count("disk"), 0)
         XCTAssertEqual(counter.count("guest"), 0)
         XCTAssertNil(service.supervisor)
         let reply = try await service.handle(json(configure))
-        XCTAssertEqual(try json(JSONSerialization.jsonObject(with: reply)), try json(["id": 3, "message": ["kind": "ack"]]))
+        XCTAssertEqual(
+            try json(JSONSerialization.jsonObject(with: reply)),
+            try json(["id": 3, "message": ["kind": "ack"]])
+        )
         XCTAssertEqual(counter.count("disk"), 1)
         XCTAssertEqual(counter.count("guest"), 1)
         XCTAssertNotNil(service.supervisor)
@@ -361,15 +399,23 @@ final class ProtocolTests: XCTestCase {
         let (launched, later) = (UUID(), UUID())
         let parent = String(getpid())
         func arguments(_ generation: UUID) -> [String] { ["helper", parent, generation.uuidString] }
-        try JSONEncoder().encode(Rendezvous(generation: launched, ticket: UUID(), boot: UUID(),
-                                            fifos: fifos.identities)).write(to: record)
+        try JSONEncoder().encode(Rendezvous(
+            generation: launched,
+            ticket: UUID(),
+            boot: UUID(),
+            fifos: fifos.identities
+        )).write(to: record)
         XCTAssertEqual(chmod(record.path, 0o600), 0)
         let started = try XCTUnwrap(Helper.launch(arguments: arguments(launched), directory: fifos.root))
         XCTAssertEqual(started.parent, getpid())
         XCTAssertEqual(started.service.launchGeneration, launched)
 
-        try JSONEncoder().encode(Rendezvous(generation: later, ticket: UUID(), boot: UUID(),
-                                            fifos: fifos.identities)).write(to: record)
+        try JSONEncoder().encode(Rendezvous(
+            generation: later,
+            ticket: UUID(),
+            boot: UUID(),
+            fifos: fifos.identities
+        )).write(to: record)
         XCTAssertEqual(chmod(record.path, 0o600), 0)
         XCTAssertNil(Helper.launch(arguments: arguments(launched), directory: fifos.root))
         XCTAssertNotNil(Helper.launch(arguments: arguments(later), directory: fifos.root))
@@ -389,12 +435,14 @@ final class ProtocolTests: XCTestCase {
         // Input ends before configuration: the helper holds no guest and exits with proof.
         await service.stdioEnded()
         XCTAssertTrue(service.terminal)
-        let proof = try JSONDecoder().decode(StopProof.self, from: Data(contentsOf:
-            fifos.root.appendingPathComponent("framework-stopped-\(launched.uuidString.lowercased()).json")))
+        let proof = try JSONDecoder().decode(StopProof.self, from: Data(
+            contentsOf: fifos.root.appendingPathComponent("framework-stopped-\(launched.uuidString.lowercased()).json")
+        ))
         XCTAssertEqual(proof, StopProof(generation: launched.uuidString.lowercased(), helper_pid: getpid()))
         XCTAssertEqual(try Data(contentsOf: laterProof), published)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fifos.root.appendingPathComponent(
-            "framework-stopped.json").path))
+            "framework-stopped.json"
+        ).path))
     }
 
     /// Drives the helper's FIFO request loop: every accepted attach issues a
@@ -408,8 +456,12 @@ final class ProtocolTests: XCTestCase {
         let fifos = try FIFOFixture()
         defer { fifos.remove() }
         let first = UUID()
-        let rendezvous = Rendezvous(generation: generation, ticket: first, boot: UUID(),
-                                    fifos: fifos.identities)
+        let rendezvous = Rendezvous(
+            generation: generation,
+            ticket: first,
+            boot: UUID(),
+            fifos: fifos.identities
+        )
         let record = fifos.root.appendingPathComponent("attach.json")
         try JSONEncoder().encode(rendezvous).write(to: record)
         let service = Service(rendezvous: rendezvous, directory: fifos.root)
@@ -433,13 +485,14 @@ final class ProtocolTests: XCTestCase {
             if let session { frame["session"] = session }
             let bytes = try json(frame)
             let id = next
-            let data = try await Task.detached { try fifoExchange(input: inFD, output: outFD, frame: bytes, id: id) }.value
+            let data = try await Task.detached { try fifoExchange(input: inFD, output: outFD, frame: bytes, id: id) }
+                .value
             let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             return try XCTUnwrap(reply["message"] as? [String: Any])
         }
         func attach(_ ticket: UUID) async throws -> [String: Any] {
             try await exchange("attach", session: nil, body: [
-                "run": run, "ticket": ticket.uuidString.lowercased(), "parent_pid": Int(getpid())
+                "run": run, "ticket": ticket.uuidString.lowercased(), "parent_pid": Int(getpid()),
             ])
         }
         func session(_ reply: [String: Any]) throws -> String {
@@ -460,23 +513,30 @@ final class ProtocolTests: XCTestCase {
         let permissions = try FileManager.default.attributesOfItem(atPath: record.path)[.posixPermissions] as? NSNumber
         XCTAssertEqual(permissions?.intValue, 0o600)
         let one = try session(await attach(currentTicket()))
-        try XCTAssertReply(await exchange("hello", session: one, body: ["versions": [2]]),
-                           ["kind": "hello", "body": ["version": 2]])
+        try XCTAssertReply(
+            await exchange("hello", session: one, body: ["versions": [2]]),
+            ["kind": "hello", "body": ["version": 2]]
+        )
         let observedOne = try await exchange("observe", session: one, body: observe)
         XCTAssertEqual(observedOne["kind"] as? String, "observed")
         try XCTAssertReply(await exchange("observe", session: nil, body: observe), notOwned)
         // The launching parent's standard I/O channel has lost control too.
         let stdio = try await service.handle(json(["id": 7, "message": ["kind": "observe", "body": observe]]))
-        try XCTAssertReply(try XCTUnwrap(JSONSerialization.jsonObject(with: stdio) as? [String: Any])["message"]
-                           as? [String: Any] ?? [:], notOwned)
+        try XCTAssertReply(
+            try XCTUnwrap(JSONSerialization.jsonObject(with: stdio) as? [String: Any])["message"]
+                as? [String: Any] ?? [:],
+            notOwned
+        )
 
         // A second attach with the rotated ticket revokes the first session.
         let two = try session(await attach(currentTicket()))
         XCTAssertNotEqual(one, two)
         try XCTAssertReply(await exchange("observe", session: one, body: observe), notOwned)
         try XCTAssertReply(await exchange("hello", session: one, body: ["versions": [2]]), notOwned)
-        try XCTAssertReply(await exchange("hello", session: two, body: ["versions": [2]]),
-                           ["kind": "hello", "body": ["version": 2]])
+        try XCTAssertReply(
+            await exchange("hello", session: two, body: ["versions": [2]]),
+            ["kind": "hello", "body": ["version": 2]]
+        )
         let observedTwo = try await exchange("observe", session: two, body: observe)
         XCTAssertEqual(observedTwo["kind"] as? String, "observed")
         // A used ticket cannot attach again.
@@ -492,18 +552,26 @@ final class ProtocolTests: XCTestCase {
     /// A helper whose launching parent was lost and which a controller then
     /// attached over the FIFOs, with a running guest.
     @MainActor private func attachedHelper(now: @escaping @Sendable () -> UInt64 = continuousNanoseconds) async throws
-        -> (service: Service, guest: StillGuest, session: String, run: [String: Any], root: URL) {
+        -> (service: Service, guest: StillGuest, session: String, run: [String: Any], root: URL)
+    {
         let requests = try ordinaryRequests()
         let configure = try XCTUnwrap(requests[2]["message"] as? [String: Any])
         let run = try XCTUnwrap((configure["body"] as? [String: Any])?["run"] as? [String: Any])
         let generation = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(run["generation"] as? String)))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
         // No FIFOs are recorded, so the helper's own FIFO loop ends at once
         // and the test drives the loop with a scripted wire instead.
-        let service = Service(rendezvous: Rendezvous(generation: generation, ticket: UUID(), boot: UUID(),
-                                                     fifos: []), directory: root, now: now)
+        let service = Service(rendezvous: Rendezvous(
+            generation: generation,
+            ticket: UUID(),
+            boot: UUID(),
+            fifos: []
+        ), directory: root, now: now)
         service.fence = FenceWatch(now: now, notice: {}, hardExit: {}, automatic: false)
         let guest = StillGuest()
         service.stageDisk = { _, _ in FileHandle.nullDevice }
@@ -523,7 +591,7 @@ final class ProtocolTests: XCTestCase {
 
     private func attachFrame(run: [String: Any], ticket: UUID, id: Int) throws -> [String: Any] {
         ["id": id, "message": ["kind": "attach", "body": [
-            "run": run, "ticket": ticket.uuidString.lowercased(), "parent_pid": Int(getpid())
+            "run": run, "ticket": ticket.uuidString.lowercased(), "parent_pid": Int(getpid()),
         ]]]
     }
 
@@ -641,6 +709,7 @@ final class ProtocolTests: XCTestCase {
                 let rotated: Bool?
                 let hardExits: Int?
             }
+
             let name: String
             let supervised: Bool
             let steps: [Step]
@@ -663,8 +732,12 @@ final class ProtocolTests: XCTestCase {
             let rendezvous = Rendezvous(generation: generation, ticket: UUID(), boot: UUID(), fifos: [])
             let record = fixture.root.appendingPathComponent("attach.json")
             let service = Service(rendezvous: rendezvous, directory: fixture.root, now: clock.read)
-            service.fence = FenceWatch(now: clock.read, notice: {}, hardExit: { counters.bump("hardExit") },
-                                       automatic: false)
+            service.fence = FenceWatch(
+                now: clock.read,
+                notice: {},
+                hardExit: { counters.bump("hardExit") },
+                automatic: false
+            )
             let guest = StillGuest()
             service.stageDisk = { _, _ in FileHandle.nullDevice }
             service.makeGuest = { _, _, _ in guest }
@@ -676,7 +749,10 @@ final class ProtocolTests: XCTestCase {
             body["supervised"] = scenario.supervised
             _ = try await service.handle(json(["id": 2, "message": ["kind": "configure", "body": body]]))
             if !scenario.supervised {
-                let start = try await service.handle(json(["id": 3, "message": ["kind": "start", "body": ["run": run]]]))
+                let start = try await service.handle(json([
+                    "id": 3,
+                    "message": ["kind": "start", "body": ["run": run]],
+                ]))
                 XCTAssertEqual(try replyMessage(start)["kind"] as? String, "ack")
             }
             var latest: String?
@@ -727,7 +803,10 @@ final class ProtocolTests: XCTestCase {
                 case "arm", "pause", "start", "resume", "stop":
                     var body: [String: Any] = ["run": run]
                     if step.event == "arm" {
-                        body["instant"] = ["secs": clock.read() / 1_000_000_000 + (try XCTUnwrap(step.seconds)), "nanos": 0]
+                        body["instant"] = [
+                            "secs": clock.read() / 1_000_000_000 + (try XCTUnwrap(step.seconds)),
+                            "nanos": 0,
+                        ]
                         body["epoch"] = 1
                     }
                     var frame: [String: Any] = ["id": 27, "message": ["kind": step.event, "body": body]]
@@ -823,15 +902,21 @@ final class ProtocolTests: XCTestCase {
     }
 }
 
+@MainActor
 extension ProtocolTests {
     /// A configured protected helper over standard I/O, with an injected guest.
-    @MainActor private func protectedHelper(directory: URL, fifos: [Rendezvous.FIFOIdentity] = [])
-        throws -> (Service, StillGuest, [[String: Any]]) {
+    private func protectedHelper(directory: URL, fifos: [Rendezvous.FIFOIdentity] = [])
+        throws -> (Service, StillGuest, [[String: Any]])
+    {
         let requests = try XCTUnwrap(fixture()["requests"])
         let configure = try JSONDecoder().decode(Request.self, from: json(requests[2]))
         let generation = try XCTUnwrap(configure.message.body?.run?.generation)
-        let service = Service(rendezvous: Rendezvous(generation: generation, ticket: UUID(), boot: UUID(),
-                                                     fifos: fifos), directory: directory)
+        let service = Service(rendezvous: Rendezvous(
+            generation: generation,
+            ticket: UUID(),
+            boot: UUID(),
+            fifos: fifos
+        ), directory: directory)
         service.fence = FenceWatch(notice: {}, hardExit: {}, automatic: false)
         let guest = StillGuest()
         service.stageDisk = { _, _ in FileHandle.nullDevice }
@@ -839,19 +924,26 @@ extension ProtocolTests {
         return (service, guest, requests)
     }
 
-    @MainActor func testProtectedFramesRequireNegotiatedOwnership() async throws {
+    func testProtectedFramesRequireNegotiatedOwnership() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
         defer { try? FileManager.default.removeItem(at: root) }
         let (service, guest, requests) = try protectedHelper(directory: root)
         let generation = try XCTUnwrap(
-            JSONDecoder().decode(Request.self, from: json(requests[2])).message.body?.run?.generation)
+            JSONDecoder().decode(Request.self, from: json(requests[2])).message.body?.run?.generation
+        )
         func check(_ input: [String: Any], _ expected: Reply.Message.Body, line: UInt = #line) async throws {
             let actual = try await service.handle(json(input))
             let encoded = try Reply.frame(id: try XCTUnwrap((input["id"] as? NSNumber)?.uint64Value), expected)
-            XCTAssertEqual(try json(JSONSerialization.jsonObject(with: actual)),
-                           try json(JSONSerialization.jsonObject(with: encoded)), line: line)
+            XCTAssertEqual(
+                try json(JSONSerialization.jsonObject(with: actual)),
+                try json(JSONSerialization.jsonObject(with: encoded)),
+                line: line
+            )
         }
         // The helper speaks only version 2: a version 1 hello negotiates
         // nothing, so configuration is not understood.
@@ -883,7 +975,7 @@ extension ProtocolTests {
         try await check(arm, .ack)
         arm["owner"] = [UUID().uuidString, UUID().uuidString]
         try await check(arm, .error(["Refused": "supervisor_token_mismatch"]))
-        for index in 4...7 {
+        for index in 4 ... 7 {
             var absent = requests[index]
             absent.removeValue(forKey: "owner")
             absent.removeValue(forKey: "session")
@@ -902,10 +994,13 @@ extension ProtocolTests {
     /// A refused protected attach changes nothing: control stays detached,
     /// the published ticket stays valid and no session is issued. The
     /// supervisor's attach then succeeds with the same ticket.
-    @MainActor func testRefusedProtectedAttachKeepsControlTicketAndSession() async throws {
+    func testRefusedProtectedAttachKeepsControlTicketAndSession() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
         defer { try? FileManager.default.removeItem(at: root) }
         let (service, guest, requests) = try protectedHelper(directory: root)
         _ = try await service.handle(json(requests[0]))
@@ -922,8 +1017,10 @@ extension ProtocolTests {
         let run = try XCTUnwrap((configure["body"] as? [String: Any])?["run"] as? [String: Any])
         let valid = try attachFrame(run: run, ticket: ticket, id: 60)
         let owner = try XCTUnwrap(requests[1]["owner"])
-        for (token, code) in [(nil, "supervisor_token_required"),
-                              ([UUID().uuidString, UUID().uuidString] as Any?, "supervisor_token_mismatch")] {
+        for (token, code) in [
+            (nil, "supervisor_token_required"),
+            ([UUID().uuidString, UUID().uuidString] as Any?, "supervisor_token_mismatch"),
+        ] {
             var refused = valid
             refused["owner"] = token
             let reply = try replyMessage(await service.handle(json(refused), over: .fifo))
@@ -949,8 +1046,10 @@ extension ProtocolTests {
         // revoke the supervisor's session.
         let current = try Rendezvous.read(path: record.path).ticket
         let stolen = try await service.handle(json(attachFrame(run: run, ticket: current, id: 62)), over: .fifo)
-        XCTAssertEqual(try json(replyMessage(stolen)),
-                       try json(["kind": "error", "body": ["Refused": "supervisor_token_required"]]))
+        XCTAssertEqual(
+            try json(replyMessage(stolen)),
+            try json(["kind": "error", "body": ["Refused": "supervisor_token_required"]])
+        )
         XCTAssertEqual(service.control, .attached(try XCTUnwrap(UUID(uuidString: session))))
         XCTAssertEqual(try Rendezvous.read(path: record.path).ticket, current)
     }
@@ -992,8 +1091,10 @@ extension ProtocolTests {
         func exchange(_ frame: [String: Any], _ expected: Reply.Message.Body) async throws {
             let bytes = try await service.handle(json(frame))
             let actual = try JSONDecoder().decode(Reply.self, from: bytes)
-            XCTAssertEqual(try json(JSONSerialization.jsonObject(with: bytes)),
-                           try json(JSONSerialization.jsonObject(with: Reply.frame(id: actual.id, expected))))
+            XCTAssertEqual(
+                try json(JSONSerialization.jsonObject(with: bytes)),
+                try json(JSONSerialization.jsonObject(with: Reply.frame(id: actual.id, expected)))
+            )
         }
         try await exchange(requests[0], .hello(.init(version: 2)))
         try await exchange(config, .ack)
@@ -1011,8 +1112,14 @@ extension ProtocolTests {
         message["body"] = body
         stale["message"] = message
         try await exchange(stale, .error(["Refused": "stale_run"]))
-        try await exchange(requests[7], .stopped(.init(generation: run.generation.uuidString.lowercased(), outcome: "stopped")))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: instance.appendingPathComponent(StopProof.fileName(for: run.generation)).path))
+        try await exchange(
+            requests[7],
+            .stopped(.init(generation: run.generation.uuidString.lowercased(), outcome: "stopped"))
+        )
+        XCTAssertTrue(
+            FileManager.default
+                .fileExists(atPath: instance.appendingPathComponent(StopProof.fileName(for: run.generation)).path)
+        )
     }
 
     @MainActor func testMacOSSlotsCountAcrossInstallationsAndRejectStaleRelease() async throws {
@@ -1045,41 +1152,47 @@ extension ProtocolTests {
         let reopened = slotFixture(directory: root.appendingPathComponent("slots"), session: identity)
         try reopened.reconcile(Reference(instance: live.instance, generation: UUID()))
         XCTAssertThrowsError(try reopened.reconcile(live)) { XCTAssertEqual($0 as? PolicyError, .unproven) }
-        XCTAssertThrowsError(try reopened.reserve(refused, in: refusedDirectory)) { XCTAssertEqual($0 as? ConfigurationError, .guestLimit) }
+        XCTAssertThrowsError(try reopened.reserve(refused, in: refusedDirectory)) { XCTAssertEqual(
+            $0 as? ConfigurationError,
+            .guestLimit
+        ) }
         try persistMacRecoveryStopProof(live, in: liveDirectory)
         try reopened.reconcile(live)
         try reopened.reserve(refused, in: refusedDirectory)
         try FileManager.default.removeItem(at: slots.directory.appendingPathComponent("slots.json"))
-        XCTAssertThrowsError(try reopened.reserve(reference(), in: root)) { XCTAssertEqual($0 as? ConfigurationError, .slotJournalUnavailable) }
+        XCTAssertThrowsError(try reopened.reserve(reference(), in: root)) { XCTAssertEqual(
+            $0 as? ConfigurationError,
+            .slotJournalUnavailable
+        ) }
     }
 }
 
 #if arch(arm64)
-extension ProtocolTests {
-    func testInstalledMacReceiptBindsInstanceAndAuxiliaryFile() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let auxiliary = root.appendingPathComponent("auxiliary")
-        try Data([1]).write(to: auxiliary)
-        XCTAssertEqual(chmod(auxiliary.path, 0o600), 0)
-        var info = stat()
-        XCTAssertEqual(lstat(auxiliary.path, &info), 0)
-        let instance = Reference.Instance(id: UUID(), installation: UUID(), ownership: UUID())
-        let other = Reference.Instance(id: UUID(), installation: instance.installation, ownership: UUID())
-        let run = Reference(instance: instance, generation: UUID())
-        let receipt = MacInstallReceipt(run: run, auxiliaryDevice: info.st_dev, auxiliaryInode: info.st_ino)
-        let reopened = try JSONDecoder().decode(MacInstallReceipt.self, from: JSONEncoder().encode(receipt))
-        XCTAssertEqual(reopened.run, run)
-        XCTAssertTrue(reopened.matches(auxiliary, owner: instance))
-        XCTAssertFalse(reopened.matches(auxiliary, owner: other))
-        let replacement = root.appendingPathComponent("replacement")
-        try Data([1]).write(to: replacement)
-        XCTAssertEqual(chmod(replacement.path, 0o600), 0)
-        XCTAssertEqual(rename(replacement.path, auxiliary.path), 0)
-        XCTAssertFalse(reopened.matches(auxiliary, owner: instance))
+    extension ProtocolTests {
+        func testInstalledMacReceiptBindsInstanceAndAuxiliaryFile() throws {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let auxiliary = root.appendingPathComponent("auxiliary")
+            try Data([1]).write(to: auxiliary)
+            XCTAssertEqual(chmod(auxiliary.path, 0o600), 0)
+            var info = stat()
+            XCTAssertEqual(lstat(auxiliary.path, &info), 0)
+            let instance = Reference.Instance(id: UUID(), installation: UUID(), ownership: UUID())
+            let other = Reference.Instance(id: UUID(), installation: instance.installation, ownership: UUID())
+            let run = Reference(instance: instance, generation: UUID())
+            let receipt = MacInstallReceipt(run: run, auxiliaryDevice: info.st_dev, auxiliaryInode: info.st_ino)
+            let reopened = try JSONDecoder().decode(MacInstallReceipt.self, from: JSONEncoder().encode(receipt))
+            XCTAssertEqual(reopened.run, run)
+            XCTAssertTrue(reopened.matches(auxiliary, owner: instance))
+            XCTAssertFalse(reopened.matches(auxiliary, owner: other))
+            let replacement = root.appendingPathComponent("replacement")
+            try Data([1]).write(to: replacement)
+            XCTAssertEqual(chmod(replacement.path, 0o600), 0)
+            XCTAssertEqual(rename(replacement.path, auxiliary.path), 0)
+            XCTAssertFalse(reopened.matches(auxiliary, owner: instance))
+        }
     }
-}
 #endif
 
 extension ProtocolTests {
@@ -1088,7 +1201,10 @@ extension ProtocolTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let slots = slotFixture(directory: root, session: MacHostBoot(host: UUID(), boot: UUID()))
         let run = Reference(instance: .init(id: UUID(), installation: UUID(), ownership: UUID()), generation: UUID())
-        XCTAssertThrowsError(try slots.reserve(run, in: root)) { XCTAssertEqual($0 as? ConfigurationError, .slotJournalUnavailable) }
+        XCTAssertThrowsError(try slots.reserve(run, in: root)) { XCTAssertEqual(
+            $0 as? ConfigurationError,
+            .slotJournalUnavailable
+        ) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
 }
@@ -1114,8 +1230,13 @@ extension ProtocolTests {
             XCTAssertThrowsError(try slots.recoverUnstarted(abandoned, in: abandonedPath))
         }
         try slots.recoverUnstarted(abandoned, in: abandonedPath)
-        XCTAssertEqual(try JSONDecoder().decode(Reference.self, from: Data(contentsOf: abandonedPath.appendingPathComponent(macRecoveryProofName(abandoned.generation)))),
-                       abandoned)
+        XCTAssertEqual(
+            try JSONDecoder().decode(
+                Reference.self,
+                from: Data(contentsOf: abandonedPath.appendingPathComponent(macRecoveryProofName(abandoned.generation)))
+            ),
+            abandoned
+        )
 
         let active = run(), second = run(), third = run()
         let reboot = MacHostBoot(host: current.host, boot: UUID())
@@ -1126,26 +1247,41 @@ extension ProtocolTests {
         try slots.markStarted(active, in: activePath)
         XCTAssertThrowsError(try slots.recoverUnstarted(active, in: activePath))
         try slots.reserve(second, in: secondPath)
-        XCTAssertThrowsError(try slots.reserve(third, in: thirdPath)) { XCTAssertEqual($0 as? ConfigurationError, .guestLimit) }
+        XCTAssertThrowsError(try slots.reserve(third, in: thirdPath)) { XCTAssertEqual(
+            $0 as? ConfigurationError,
+            .guestLimit
+        ) }
         let foreign = slotFixture(directory: slots.directory, session: MacHostBoot(host: UUID(), boot: UUID()))
-        XCTAssertThrowsError(try foreign.reserve(third, in: thirdPath)) { XCTAssertEqual($0 as? ConfigurationError, .slotJournalUnavailable) }
+        XCTAssertThrowsError(try foreign.reserve(third, in: thirdPath)) { XCTAssertEqual(
+            $0 as? ConfigurationError,
+            .slotJournalUnavailable
+        ) }
         let restarted = slotFixture(directory: slots.directory, session: reboot)
         try restarted.reserve(third, in: thirdPath)
         try restarted.attestStopped(third, in: thirdPath, reason: "fixture: writer independently quiesced")
-        let attestation = try JSONDecoder().decode(MacOperatorStop.self, from: Data(contentsOf: thirdPath.appendingPathComponent("macos-operator-stop.json")))
+        let attestation = try JSONDecoder().decode(
+            MacOperatorStop.self,
+            from: Data(contentsOf: thirdPath.appendingPathComponent("macos-operator-stop.json"))
+        )
         XCTAssertEqual(attestation.run, third)
         XCTAssertEqual(attestation.session, reboot)
     }
 
     private func privateFixture() throws -> URL {
         let root = try physicalPath(FileManager.default.temporaryDirectory).appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
         return root
     }
 
-    private func slotFixture(directory: URL, session: MacHostBoot,
-                             liveProcesses: @escaping @Sendable () throws -> [String] = { [] }) -> MacGuestSlots {
+    private func slotFixture(
+        directory: URL,
+        session: MacHostBoot,
+        liveProcesses: @escaping @Sendable () throws -> [String] = { [] }
+    ) -> MacGuestSlots {
         let key = Data((directory.path + session.boot.uuidString).utf8)
         let digest = SHA256.hash(data: key).prefix(10).map { String(format: "%02x", $0) }.joined()
         let name = "/cvl-test-" + digest
@@ -1159,8 +1295,11 @@ extension ProtocolTests {
 
     private func own(_ run: Reference, in root: URL, session: MacHostBoot) throws -> URL {
         let path = root.appendingPathComponent(run.instance.id.uuidString.lowercased())
-        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: path,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
         try writeOwner(run, in: path, session: session)
         return path
     }
@@ -1168,9 +1307,15 @@ extension ProtocolTests {
     private func writeOwner(_ run: Reference, in path: URL, session: MacHostBoot) throws {
         let instance = try JSONSerialization.jsonObject(with: JSONEncoder().encode(run.instance))
         let boot = try JSONSerialization.jsonObject(with: JSONEncoder().encode(session))
-        try json(["protected_owner_v1": ["instance": instance, "spec": macSpec(),
-                                        "macos_generation": run.generation.uuidString, "macos_session": boot]])
-            .write(to: path.appendingPathComponent("owner.json"))
+        try json(
+            ["protected_owner_v1": [
+                "instance": instance,
+                "spec": macSpec(),
+                "macos_generation": run.generation.uuidString,
+                "macos_session": boot,
+            ]]
+        )
+        .write(to: path.appendingPathComponent("owner.json"))
         XCTAssertEqual(chmod(path.appendingPathComponent("owner.json").path, 0o600), 0)
     }
 
@@ -1215,11 +1360,16 @@ extension ProtocolTests {
                 try json(["protected_owner_v1": owner]).write(to: ownerURL)
                 func writeRun(_ reference: Reference, state: String, stopped: Bool) throws {
                     let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(reference))
-                    try json(["reference": value, "supervised": true, "macos": true,
-                              "state": state, "framework_stop_confirmed": stopped]).write(to: runURL)
+                    try json([
+                        "reference": value,
+                        "supervised": true,
+                        "macos": true,
+                        "state": state,
+                        "framework_stop_confirmed": stopped,
+                    ]).write(to: runURL)
                     XCTAssertEqual(chmod(runURL.path, 0o600), 0)
                 }
-                if ownerFirst && !firstLaunch {
+                if ownerFirst, !firstLaunch {
                     try writeRun(prior, state: "stopped", stopped: false)
                     XCTAssertThrowsError(try slots.initializeEmpty(roots: [root.path]))
                     try writeRun(prior, state: "stopped", stopped: true)
@@ -1299,8 +1449,10 @@ extension ProtocolTests {
             defer { try? FileManager.default.removeItem(at: root) }
             let session = MacHostBoot(host: UUID(), boot: UUID())
             let journal = root.appendingPathComponent("journal")
-            let files = [journal.appendingPathComponent("slots.json"),
-                         journal.appendingPathExtension("ownership").appendingPathComponent("owners.json")]
+            let files = [
+                journal.appendingPathComponent("slots.json"),
+                journal.appendingPathExtension("ownership").appendingPathComponent("owners.json"),
+            ]
             let empty = try {
                 let slots = slotFixture(directory: journal, session: session)
                 try slots.initializeEmpty(roots: [root.path])
@@ -1325,7 +1477,10 @@ extension ProtocolTests {
             }()
             let otherBoot = UUID().uuidString
             let foreign = try files.map { file in
-                var snapshot = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+                var snapshot = try XCTUnwrap(
+                    JSONSerialization
+                        .jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+                )
                 snapshot["boot"] = otherBoot
                 return try json(snapshot)
             }
@@ -1354,8 +1509,10 @@ extension ProtocolTests {
         let journal = root.appendingPathComponent("journal")
         let older = slotFixture(directory: journal, session: old)
         try older.initializeEmpty(roots: [root.path])
-        let paths = [journal.appendingPathComponent("slots.json"),
-                     journal.appendingPathExtension("ownership").appendingPathComponent("owners.json")]
+        let paths = [
+            journal.appendingPathComponent("slots.json"),
+            journal.appendingPathExtension("ownership").appendingPathComponent("owners.json"),
+        ]
         let snapshots = try paths.map { try Data(contentsOf: $0) }
         let writer = slotFixture(directory: journal, session: current)
         var leases = [MacSlotLease]()
@@ -1411,8 +1568,10 @@ extension ProtocolTests {
         try slots.reserve(run, in: instance)
         try slots.markStarted(run, in: instance)
         let replacement = UUID().uuidString
-        for file in [journal.appendingPathComponent("slots.json"),
-                     journal.appendingPathExtension("ownership").appendingPathComponent("owners.json")] {
+        for file in [
+            journal.appendingPathComponent("slots.json"),
+            journal.appendingPathExtension("ownership").appendingPathComponent("owners.json"),
+        ] {
             var snapshot = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
             snapshot["journalID"] = replacement
             try json(snapshot).write(to: file)
@@ -1516,8 +1675,11 @@ extension ProtocolTests {
         try slots.reserve(first, in: firstPath)
         try slots.markStarted(first, in: firstPath)
         try slots.reserve(second, in: own(second, in: root, session: session))
-        try persistVMReceipt(MacOperatorStop(run: first, session: session, reason: "fixture inspection"),
-                             named: "macos-operator-stop.json", in: firstPath)
+        try persistVMReceipt(
+            MacOperatorStop(run: first, session: session, reason: "fixture inspection"),
+            named: "macos-operator-stop.json",
+            in: firstPath
+        )
         let restarted = slotFixture(directory: journal, session: session)
         try restarted.reconcile(first)
         try restarted.reserve(third, in: own(third, in: root, session: session))
@@ -1569,27 +1731,27 @@ extension ProtocolTests {
     }
 
     #if arch(arm64)
-    @MainActor func testPriorUncertainMacInstallHoldsItsMedia() async throws {
-        let directory = try privateFixture()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let disk = directory.appendingPathComponent("disk.raw")
-        let contents = Data("possibly installed disk".utf8)
-        try contents.write(to: disk)
-        let prior = slotTestRun()
-        let run = Reference(instance: prior.instance, generation: UUID())
-        let owner = try JSONSerialization.jsonObject(with: JSONEncoder().encode(prior.instance))
-        let platform = directory.appendingPathComponent("mac-platform.json")
-        let attempt = directory.appendingPathComponent("mac-install-\(prior.generation.uuidString).json")
-        try json(["instance": owner, "hardware": "", "identifier": ""]).write(to: platform)
-        try json(["generation": prior.generation.uuidString, "state": "installing"]).write(to: attempt)
-        for file in [platform, attempt] { XCTAssertEqual(chmod(file.path, 0o600), 0) }
-        let spec = try JSONDecoder().decode(Spec.self, from: json(macSpec()))
-        do {
-            _ = try await MacGuestMaterial.prepare(spec, in: directory, run: run)
-            XCTFail("another install could overwrite uncertain media")
-        } catch { XCTAssertEqual(error as? PolicyError, .installOutcomeUnavailable) }
-        XCTAssertEqual(try Data(contentsOf: disk), contents)
-    }
+        @MainActor func testPriorUncertainMacInstallHoldsItsMedia() async throws {
+            let directory = try privateFixture()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let disk = directory.appendingPathComponent("disk.raw")
+            let contents = Data("possibly installed disk".utf8)
+            try contents.write(to: disk)
+            let prior = slotTestRun()
+            let run = Reference(instance: prior.instance, generation: UUID())
+            let owner = try JSONSerialization.jsonObject(with: JSONEncoder().encode(prior.instance))
+            let platform = directory.appendingPathComponent("mac-platform.json")
+            let attempt = directory.appendingPathComponent("mac-install-\(prior.generation.uuidString).json")
+            try json(["instance": owner, "hardware": "", "identifier": ""]).write(to: platform)
+            try json(["generation": prior.generation.uuidString, "state": "installing"]).write(to: attempt)
+            for file in [platform, attempt] { XCTAssertEqual(chmod(file.path, 0o600), 0) }
+            let spec = try JSONDecoder().decode(Spec.self, from: json(macSpec()))
+            do {
+                _ = try await MacGuestMaterial.prepare(spec, in: directory, run: run)
+                XCTFail("another install could overwrite uncertain media")
+            } catch { XCTAssertEqual(error as? PolicyError, .installOutcomeUnavailable) }
+            XCTAssertEqual(try Data(contentsOf: disk), contents)
+        }
     #endif
 
     @MainActor func testNativeInstallerCancellationCancelsProgress() async throws {
@@ -1608,192 +1770,205 @@ extension ProtocolTests {
 }
 
 #if arch(arm64)
-extension ProtocolTests {
-    @MainActor func testRestoreInspectionUsesPinnedPrivateCopyAndRefusesWritableSource() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let mediaDir = root.appendingPathComponent("media")
-        try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let source = mediaDir.appendingPathComponent("restore.ipsw")
-        let data = Data("pinned fixture".utf8)
-        try data.write(to: source)
-        XCTAssertEqual(chmod(source.path, 0o600), 0)
-        let media = Spec.RestoreBoot.Image(path: source.path, sha256: Array(SHA256.hash(data: data)))
-        XCTAssertThrowsError(try openRestore(media)) { XCTAssertEqual($0 as? ConfigurationError, .restoreUnverified) }
-        XCTAssertEqual(chmod(source.path, 0o400), 0)
-        let (staged, inspected) = try await inspectStagedRestore(media, in: root) { staged in
-            let moved = root.appendingPathComponent("moved")
-            try FileManager.default.moveItem(at: mediaDir, to: moved)
-            try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: false)
-            try Data("substitution".utf8).write(to: source)
-            return try Data(contentsOf: URL(fileURLWithPath: staged.path))
-        }
-        XCTAssertNotEqual(staged.path, source.path)
-        XCTAssertEqual(inspected, data)
-        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: staged.path)), data)
-    }
-
-    @MainActor func testInstallerRefusesSwapOfInspectedStageParentOrFile() async throws {
-        let root = try privateFixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let source = root.appendingPathComponent("source.ipsw")
-        let bytes = Data("inspected image".utf8)
-        try bytes.write(to: source)
-        XCTAssertEqual(chmod(source.path, 0o400), 0)
-        let media = Spec.RestoreBoot.Image(path: source.path, sha256: Array(SHA256.hash(data: bytes)))
-
-        for replaceParent in [true, false] {
-            let (staged, _) = try await inspectStagedRestore(media, in: root) { _ in () }
-            let image = URL(fileURLWithPath: staged.path)
-            let parent = image.deletingLastPathComponent()
-            if replaceParent {
-                try FileManager.default.moveItem(at: parent, to: root.appendingPathComponent("renamed"))
-                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false,
-                                                        attributes: [.posixPermissions: 0o700])
-            } else {
-                try FileManager.default.moveItem(at: image, to: parent.appendingPathComponent("original"))
+    extension ProtocolTests {
+        @MainActor func testRestoreInspectionUsesPinnedPrivateCopyAndRefusesWritableSource() async throws {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let mediaDir = root.appendingPathComponent("media")
+            try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let source = mediaDir.appendingPathComponent("restore.ipsw")
+            let data = Data("pinned fixture".utf8)
+            try data.write(to: source)
+            XCTAssertEqual(chmod(source.path, 0o600), 0)
+            let media = Spec.RestoreBoot.Image(path: source.path, sha256: Array(SHA256.hash(data: data)))
+            XCTAssertThrowsError(try openRestore(media)) {
+                XCTAssertEqual($0 as? ConfigurationError, .restoreUnverified)
             }
-            // Even byte-for-byte identical replacement cannot inherit inspection.
-            try bytes.write(to: image)
-            XCTAssertEqual(chmod(image.path, 0o400), 0)
-            XCTAssertThrowsError(try staged.withVerifiedURL { _ in XCTFail("installer received a substituted URL") }) {
+            XCTAssertEqual(chmod(source.path, 0o400), 0)
+            let (staged, inspected) = try await inspectStagedRestore(media, in: root) { staged in
+                let moved = root.appendingPathComponent("moved")
+                try FileManager.default.moveItem(at: mediaDir, to: moved)
+                try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: false)
+                try Data("substitution".utf8).write(to: source)
+                return try Data(contentsOf: URL(fileURLWithPath: staged.path))
+            }
+            XCTAssertNotEqual(staged.path, source.path)
+            XCTAssertEqual(inspected, data)
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: staged.path)), data)
+        }
+
+        @MainActor func testInstallerRefusesSwapOfInspectedStageParentOrFile() async throws {
+            let root = try privateFixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let source = root.appendingPathComponent("source.ipsw")
+            let bytes = Data("inspected image".utf8)
+            try bytes.write(to: source)
+            XCTAssertEqual(chmod(source.path, 0o400), 0)
+            let media = Spec.RestoreBoot.Image(path: source.path, sha256: Array(SHA256.hash(data: bytes)))
+
+            for replaceParent in [true, false] {
+                let (staged, _) = try await inspectStagedRestore(media, in: root) { _ in () }
+                let image = URL(fileURLWithPath: staged.path)
+                let parent = image.deletingLastPathComponent()
+                if replaceParent {
+                    try FileManager.default.moveItem(at: parent, to: root.appendingPathComponent("renamed"))
+                    try FileManager.default.createDirectory(
+                        at: parent,
+                        withIntermediateDirectories: false,
+                        attributes: [.posixPermissions: 0o700]
+                    )
+                } else {
+                    try FileManager.default.moveItem(at: image, to: parent.appendingPathComponent("original"))
+                }
+                // Even byte-for-byte identical replacement cannot inherit inspection.
+                try bytes.write(to: image)
+                XCTAssertEqual(chmod(image.path, 0o400), 0)
+                XCTAssertThrowsError(try staged.withVerifiedURL { _ in
+                    XCTFail("installer received a substituted URL")
+                }) {
+                    XCTAssertEqual($0 as? ConfigurationError, .restoreUnverified)
+                }
+            }
+            let publicParent = root.appendingPathComponent("public")
+            try FileManager.default.createDirectory(at: publicParent, withIntermediateDirectories: false)
+            XCTAssertEqual(chmod(publicParent.path, 0o777), 0)
+            do {
+                _ = try await inspectStagedRestore(media, in: publicParent) { _ in XCTFail("unsafe path inspected") }
+                XCTFail("untrusted parent staged")
+            } catch { XCTAssertEqual(error as? ConfigurationError, .restoreUnverified) }
+        }
+
+        @MainActor func testInstallerRefusesNewDirectoryHoldingTheOriginalInode() async throws {
+            let root = try privateFixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let source = root.appendingPathComponent("source.ipsw")
+            let bytes = Data("same file".utf8)
+            try bytes.write(to: source)
+            XCTAssertEqual(chmod(source.path, 0o400), 0)
+            let replacement = root.appendingPathComponent("replacement", isDirectory: true)
+            XCTAssertEqual(mkdir(replacement.path, 0o700), 0)
+            let media = Spec.RestoreBoot.Image(path: source.path, sha256: Array(SHA256.hash(data: bytes)))
+            let (staged, _) = try await inspectStagedRestore(media, in: root, clone: { _, directory, name in
+                // A second name for the original inode exists before its final
+                // stamp is taken. Both names share timestamps, bytes and mode.
+                let fd = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL, 0o400)
+                guard fd >= 0 else { return false }
+                let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                guard (try? file.write(contentsOf: bytes)) != nil else { return false }
+                return linkat(directory, name, AT_FDCWD, replacement.appendingPathComponent(name).path, 0) == 0
+            }) { _ in () }
+            let parent = URL(fileURLWithPath: staged.path).deletingLastPathComponent()
+            let original = root.appendingPathComponent("original")
+            try FileManager.default.moveItem(at: parent, to: original)
+            try FileManager.default.moveItem(at: replacement, to: parent)
+            XCTAssertThrowsError(try staged.withVerifiedURL { _ in XCTFail("replaced parent reached installer") }) {
                 XCTAssertEqual($0 as? ConfigurationError, .restoreUnverified)
             }
         }
-        let publicParent = root.appendingPathComponent("public")
-        try FileManager.default.createDirectory(at: publicParent, withIntermediateDirectories: false)
-        XCTAssertEqual(chmod(publicParent.path, 0o777), 0)
-        do {
-            _ = try await inspectStagedRestore(media, in: publicParent) { _ in XCTFail("unsafe path inspected") }
-            XCTFail("untrusted parent staged")
-        } catch { XCTAssertEqual(error as? ConfigurationError, .restoreUnverified) }
-    }
 
-    @MainActor func testInstallerRefusesNewDirectoryHoldingTheOriginalInode() async throws {
-        let root = try privateFixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let source = root.appendingPathComponent("source.ipsw")
-        let bytes = Data("same file".utf8)
-        try bytes.write(to: source)
-        XCTAssertEqual(chmod(source.path, 0o400), 0)
-        let replacement = root.appendingPathComponent("replacement", isDirectory: true)
-        XCTAssertEqual(mkdir(replacement.path, 0o700), 0)
-        let media = Spec.RestoreBoot.Image(path: source.path, sha256: Array(SHA256.hash(data: bytes)))
-        let (staged, _) = try await inspectStagedRestore(media, in: root, clone: { _, directory, name in
-            // A second name for the original inode exists before its final
-            // stamp is taken. Both names share timestamps, bytes and mode.
-            let fd = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL, 0o400)
-            guard fd >= 0 else { return false }
-            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            guard (try? file.write(contentsOf: bytes)) != nil else { return false }
-            return linkat(directory, name, AT_FDCWD, replacement.appendingPathComponent(name).path, 0) == 0
-        }) { _ in () }
-        let parent = URL(fileURLWithPath: staged.path).deletingLastPathComponent()
-        let original = root.appendingPathComponent("original")
-        try FileManager.default.moveItem(at: parent, to: original)
-        try FileManager.default.moveItem(at: replacement, to: parent)
-        XCTAssertThrowsError(try staged.withVerifiedURL { _ in XCTFail("replaced parent reached installer") }) {
-            XCTAssertEqual($0 as? ConfigurationError, .restoreUnverified)
-        }
-    }
+        @MainActor func testCloneOnlyRefusalLeavesNoStageInPreflightOrConfigure() async throws {
+            let root = try privateFixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let image = root.appendingPathComponent("source.ipsw")
+            let bytes = Data("small restore fixture".utf8)
+            try bytes.write(to: image)
+            XCTAssertEqual(chmod(image.path, 0o400), 0)
+            var config = try macSpec()
+            config["boot"] = ["MacOsRestore": ["restore": [
+                "path": image.path,
+                "sha256": Array(SHA256.hash(data: bytes)),
+                "staging_policy": "clone-only",
+            ]]]
+            let spec = try JSONDecoder().decode(Spec.self, from: json(config))
+            let media = try XCTUnwrap(spec.macOSRestore)
+            XCTAssertEqual(media.stagingPolicy, .cloneOnly)
+            let cloneDenied: RestoreClone = { _, _, _ in false }
+            do {
+                try await preflightMacGuest(spec, in: root, clone: cloneDenied)
+                XCTFail("preflight fell back to copying")
+            } catch { XCTAssertEqual(error as? ConfigurationError, .restoreCloneUnavailable) }
+            do {
+                _ = try await MacGuestMaterial.prepare(spec, in: root, run: slotTestRun(), clone: cloneDenied)
+                XCTFail("configure fell back to copying")
+            } catch { XCTAssertEqual(error as? ConfigurationError, .restoreCloneUnavailable) }
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["source.ipsw"])
 
-    @MainActor func testCloneOnlyRefusalLeavesNoStageInPreflightOrConfigure() async throws {
-        let root = try privateFixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let image = root.appendingPathComponent("source.ipsw")
-        let bytes = Data("small restore fixture".utf8)
-        try bytes.write(to: image)
-        XCTAssertEqual(chmod(image.path, 0o400), 0)
-        var config = try macSpec()
-        config["boot"] = ["MacOsRestore": ["restore": ["path": image.path, "sha256": Array(SHA256.hash(data: bytes)),
-                                                       "staging_policy": "clone-only"]]]
-        let spec = try JSONDecoder().decode(Spec.self, from: json(config))
-        let media = try XCTUnwrap(spec.macOSRestore)
-        XCTAssertEqual(media.stagingPolicy, .cloneOnly)
-        let cloneDenied: RestoreClone = { _, _, _ in false }
-        do {
-            try await preflightMacGuest(spec, in: root, clone: cloneDenied)
-            XCTFail("preflight fell back to copying")
-        } catch { XCTAssertEqual(error as? ConfigurationError, .restoreCloneUnavailable) }
-        do {
-            _ = try await MacGuestMaterial.prepare(spec, in: root, run: slotTestRun(), clone: cloneDenied)
-            XCTFail("configure fell back to copying")
-        } catch { XCTAssertEqual(error as? ConfigurationError, .restoreCloneUnavailable) }
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["source.ipsw"])
-
-        let copy = Spec.RestoreBoot.Image(path: media.path, sha256: media.sha256, staging_policy: .copyFallback)
-        let (staged, readBack) = try await inspectStagedRestore(copy, in: root, clone: cloneDenied) {
-            try Data(contentsOf: URL(fileURLWithPath: $0.path))
-        }
-        XCTAssertEqual(readBack, bytes)
-        try staged.remove()
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["source.ipsw"])
-    }
-
-    func testRestoreStagingPolicyProbeAdvertisesCloneOnly() throws {
-        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        func probe(_ policy: String) throws -> Int32 {
-            let process = Process()
-            process.executableURL = products.appendingPathComponent("CanaveralVMHelper")
-            process.arguments = ["--restore-staging-policy", policy]
-            process.standardInput = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus
-        }
-        XCTAssertEqual(try probe("clone-only"), 0)
-        XCTAssertEqual(try probe("copy-fallback"), 0)
-        XCTAssertNotEqual(try probe("unsupported"), 0)
-    }
-
-    func testPreflightRemovesOnlyAbandonedPrivateRestoreStages() throws {
-        let root = try privateFixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let manager = FileManager.default
-        let now = Date()
-        let old = now.addingTimeInterval(-600)
-        func stage(_ name: String = ".restore-\(UUID().uuidString)", age: Date) throws -> URL {
-            let directory = root.appendingPathComponent(name)
-            try manager.createDirectory(at: directory, withIntermediateDirectories: false,
-                                        attributes: [.posixPermissions: 0o700])
-            try Data([1]).write(to: directory.appendingPathComponent("restore.ipsw"))
-            try manager.setAttributes([.modificationDate: age], ofItemAtPath: directory.path)
-            return directory
-        }
-        let abandoned = try stage(age: old)
-        let active = try stage(age: old)
-        let recent = try stage(age: now)
-        let other = try stage(".restore-unrelated", age: old)
-        let alias = root.appendingPathComponent(".restore-\(UUID().uuidString)")
-        try manager.createSymbolicLink(at: alias, withDestinationURL: other)
-        let linkedImage = try stage(age: old)
-        let file = linkedImage.appendingPathComponent("restore.ipsw")
-        try manager.removeItem(at: file)
-        try manager.createSymbolicLink(at: file, withDestinationURL: other.appendingPathComponent("restore.ipsw"))
-        try manager.setAttributes([.modificationDate: old], ofItemAtPath: linkedImage.path)
-        let lease = open(active.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-        XCTAssertGreaterThanOrEqual(lease, 0)
-        defer { close(lease) }
-        XCTAssertEqual(flock(lease, LOCK_EX | LOCK_NB), 0)
-        try StagedMacRestore.removeAbandoned(in: root, now: now)
-        XCTAssertFalse(manager.fileExists(atPath: abandoned.path))
-        for retained in [active, recent, other, alias, linkedImage] {
-            XCTAssertEqual(try Data(contentsOf: retained.appendingPathComponent("restore.ipsw")), Data([1]))
-        }
-    }
-
-    @MainActor func testRestoreMetadataTimeoutRejectsLateCallback() async {
-        let late = expectation(description: "framework callback arrived after timeout")
-        do {
-            let _: Int = try await boundedRestoreLookup(seconds: 0.01) { finish in
-                DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) {
-                    finish(.success(42))
-                    late.fulfill()
-                }
+            let copy = Spec.RestoreBoot.Image(path: media.path, sha256: media.sha256, staging_policy: .copyFallback)
+            let (staged, readBack) = try await inspectStagedRestore(copy, in: root, clone: cloneDenied) {
+                try Data(contentsOf: URL(fileURLWithPath: $0.path))
             }
-            XCTFail("late private restore metadata was accepted")
-        } catch { XCTAssertEqual(error as? ConfigurationError, .restoreTimedOut) }
-        await fulfillment(of: [late], timeout: 2)
+            XCTAssertEqual(readBack, bytes)
+            try staged.remove()
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["source.ipsw"])
+        }
+
+        func testRestoreStagingPolicyProbeAdvertisesCloneOnly() throws {
+            let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+            func probe(_ policy: String) throws -> Int32 {
+                let process = Process()
+                process.executableURL = products.appendingPathComponent("CanaveralVMHelper")
+                process.arguments = ["--restore-staging-policy", policy]
+                process.standardInput = FileHandle.nullDevice
+                try process.run()
+                process.waitUntilExit()
+                return process.terminationStatus
+            }
+            XCTAssertEqual(try probe("clone-only"), 0)
+            XCTAssertEqual(try probe("copy-fallback"), 0)
+            XCTAssertNotEqual(try probe("unsupported"), 0)
+        }
+
+        func testPreflightRemovesOnlyAbandonedPrivateRestoreStages() throws {
+            let root = try privateFixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let manager = FileManager.default
+            let now = Date()
+            let old = now.addingTimeInterval(-600)
+            func stage(_ name: String = ".restore-\(UUID().uuidString)", age: Date) throws -> URL {
+                let directory = root.appendingPathComponent(name)
+                try manager.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: false,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                try Data([1]).write(to: directory.appendingPathComponent("restore.ipsw"))
+                try manager.setAttributes([.modificationDate: age], ofItemAtPath: directory.path)
+                return directory
+            }
+            let abandoned = try stage(age: old)
+            let active = try stage(age: old)
+            let recent = try stage(age: now)
+            let other = try stage(".restore-unrelated", age: old)
+            let alias = root.appendingPathComponent(".restore-\(UUID().uuidString)")
+            try manager.createSymbolicLink(at: alias, withDestinationURL: other)
+            let linkedImage = try stage(age: old)
+            let file = linkedImage.appendingPathComponent("restore.ipsw")
+            try manager.removeItem(at: file)
+            try manager.createSymbolicLink(at: file, withDestinationURL: other.appendingPathComponent("restore.ipsw"))
+            try manager.setAttributes([.modificationDate: old], ofItemAtPath: linkedImage.path)
+            let lease = open(active.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            XCTAssertGreaterThanOrEqual(lease, 0)
+            defer { close(lease) }
+            XCTAssertEqual(flock(lease, LOCK_EX | LOCK_NB), 0)
+            try StagedMacRestore.removeAbandoned(in: root, now: now)
+            XCTAssertFalse(manager.fileExists(atPath: abandoned.path))
+            for retained in [active, recent, other, alias, linkedImage] {
+                XCTAssertEqual(try Data(contentsOf: retained.appendingPathComponent("restore.ipsw")), Data([1]))
+            }
+        }
+
+        @MainActor func testRestoreMetadataTimeoutRejectsLateCallback() async {
+            let late = expectation(description: "framework callback arrived after timeout")
+            do {
+                let _: Int = try await boundedRestoreLookup(seconds: 0.01) { finish in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) {
+                        finish(.success(42))
+                        late.fulfill()
+                    }
+                }
+                XCTFail("late private restore metadata was accepted")
+            } catch { XCTAssertEqual(error as? ConfigurationError, .restoreTimedOut) }
+            await fulfillment(of: [late], timeout: 2)
+        }
     }
-}
 #endif

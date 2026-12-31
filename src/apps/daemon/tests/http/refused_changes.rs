@@ -1,5 +1,5 @@
 use super::*;
-use canaverald::{control_membership::ServicesAtRisk, MembershipRefusal};
+use canaverald::{MembershipRefusal, control_membership::ServicesAtRisk};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Counts the proposals. A durable store writes each one to its log and

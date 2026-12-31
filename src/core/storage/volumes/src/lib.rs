@@ -18,4 +18,4 @@ pub use local::{
     StopAttestation, Usage, VolumeId, VolumeState,
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use transfer::{Copied, CopySource, CopyTarget, Pass, BLOCK_BYTES};
+pub use transfer::{BLOCK_BYTES, Copied, CopySource, CopyTarget, Pass};

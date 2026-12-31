@@ -4,14 +4,14 @@ fn main() {}
 #[cfg(target_os = "linux")]
 mod native {
     use canaveral_vm::{
-        firecracker::{engine_directory, Config, FirecrackerDriver, SandboxRemains},
-        qemu,
-        testing::{supervised_driver_conformance, LaunchCut},
         Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle, Limits,
         Network, Prepared, RunRef, StopOutcome, SupervisorToken, VmSpec, VmState,
+        firecracker::{Config, FirecrackerDriver, SandboxRemains, engine_directory},
+        qemu,
+        testing::{LaunchCut, supervised_driver_conformance},
     };
-    use rustix::event::{poll, PollFd, PollFlags, Timespec};
-    use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags, Signal};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
     use sha2::{Digest, Sha256};
     use std::{
         env, fs,
@@ -271,9 +271,11 @@ mod native {
     fn cgroup_populated(group: &Path) -> bool {
         match fs::read_to_string(group.join("cgroup.events")) {
             Ok(value) => {
-                assert!(value
-                    .lines()
-                    .any(|line| matches!(line, "populated 0" | "populated 1")));
+                assert!(
+                    value
+                        .lines()
+                        .any(|line| matches!(line, "populated 0" | "populated 1"))
+                );
                 value.lines().any(|line| line == "populated 1")
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
@@ -631,13 +633,15 @@ mod native {
             let original = fs::read_to_string(database).unwrap();
             let mock = tempfile::NamedTempFile::new_in(root).unwrap();
             fs::write(mock.path(), format!("{original}\n{collision}\n")).unwrap();
-            assert!(Command::new("mount")
-                .arg("--bind")
-                .arg(mock.path())
-                .arg(database)
-                .status()
-                .unwrap()
-                .success());
+            assert!(
+                Command::new("mount")
+                    .arg("--bind")
+                    .arg(mock.path())
+                    .arg(database)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
             assert_eq!(
                 FirecrackerDriver::new(config(root, installation)).err(),
                 Some(in_use)
@@ -645,11 +649,13 @@ mod native {
             let id = Uuid::new_v4();
             assert_eq!(scoped.prepare(id, &request), Err(in_use));
             assert!(!root.join(format!(".fc-identity-{id}")).exists());
-            assert!(Command::new("umount")
-                .arg(database)
-                .status()
-                .unwrap()
-                .success());
+            assert!(
+                Command::new("umount")
+                    .arg(database)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         }
     }
 
@@ -942,9 +948,10 @@ mod native {
     fn assert_no_pending(root: &Path) {
         for entry in fs::read_dir(root).unwrap() {
             let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
             assert!(
-                !name.to_string_lossy().starts_with(".fc-pending-"),
-                "unpublished staging directory left behind: {name:?}"
+                !name.starts_with(".fc-pending-"),
+                "unpublished staging directory left behind: {name}"
             );
         }
     }
@@ -1083,13 +1090,15 @@ mod native {
         std::os::unix::fs::symlink(&outside, jail.join("escape")).unwrap();
         let bound = jail.join("bound");
         fs::create_dir(&bound).unwrap();
-        assert!(Command::new("mount")
-            .arg("--bind")
-            .arg(&outside)
-            .arg(&bound)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            Command::new("mount")
+                .arg("--bind")
+                .arg(&outside)
+                .arg(&bound)
+                .status()
+                .unwrap()
+                .success()
+        );
         let mut mount = BindMount(bound.clone());
 
         // The next generation tears down the old jail first and stops at
@@ -1111,9 +1120,11 @@ mod native {
         assert!(mount.0.join("sentinel").exists());
         drop(mount);
         scoped.destroy(&prepared.instance).unwrap();
-        assert!(!root
-            .join(format!(".fc-reap-{}", prepared.instance.id))
-            .exists());
+        assert!(
+            !root
+                .join(format!(".fc-reap-{}", prepared.instance.id))
+                .exists()
+        );
         assert_eq!(
             fs::read(outside.join("sentinel")).unwrap(),
             b"outside the jail"
@@ -1354,60 +1365,60 @@ mod native {
     type Case = (&'static str, fn(&Fixture<'_>));
     const CASES: &[Case] = &[
         ("engine_refuses_unverified_executable", |f| {
-            engine_refusal(f.root, f.installation, f.owner)
+            engine_refusal(f.root, f.installation, f.owner);
         }),
         ("jail_identity_range_policy", |f| {
-            identity_range_policy(f.root, f.installation)
+            identity_range_policy(f.root, f.installation);
         }),
         ("failed_prepares_release_identity", |f| {
-            failed_prepares_release_identity(f.root, f.installation, f.owner)
+            failed_prepares_release_identity(f.root, f.installation, f.owner);
         }),
         ("rejects_untrusted_agent_socket", |f| {
-            rejects_untrusted_agent_socket(f.root, f.driver, f.owner)
+            rejects_untrusted_agent_socket(f.root, f.driver, f.owner);
         }),
         ("retired_agent_handle_is_refused", |f| {
-            retired_agent_handle_is_refused(f.root, f.driver, f.owner)
+            retired_agent_handle_is_refused(f.root, f.driver, f.owner);
         }),
         ("identities_are_isolated", |f| {
-            identities_are_isolated(f.root, f.installation, f.owner)
+            identities_are_isolated(f.root, f.installation, f.owner);
         }),
         ("a_kept_sandbox_outlives_its_engine", |f| {
-            a_kept_sandbox_outlives_its_engine(f.root, f.installation, f.owner)
+            a_kept_sandbox_outlives_its_engine(f.root, f.installation, f.owner);
         }),
         ("jailed_lifecycle_and_network", |f| {
-            lifecycle(f.root, f.driver, f.owner)
+            lifecycle(f.root, f.driver, f.owner);
         }),
         ("isolation_positive_control", |f| {
-            isolation_positive_control(f.root, f.driver, f.owner)
+            isolation_positive_control(f.root, f.driver, f.owner);
         }),
         ("shared_supervised_driver_conformance", |f| {
             let reopened = driver(f.root, f.installation);
             supervised_driver_conformance(f.driver, &reopened, Uuid::new_v4(), &spec(), *f.owner);
         }),
         ("crash_cut_cleanup", |f| {
-            crash_recovery(f.root, f.installation, f.driver, f.owner)
+            crash_recovery(f.root, f.installation, f.driver, f.owner);
         }),
         ("directory_transaction_recovery", |f| {
-            directory_recovery(f.root, f.installation, f.driver, f.owner)
+            directory_recovery(f.root, f.installation, f.driver, f.owner);
         }),
         ("directory_substitution_is_refused", |f| {
-            directory_substitution(f.root, f.installation, f.driver, f.owner)
+            directory_substitution(f.root, f.installation, f.driver, f.owner);
         }),
         ("jail_teardown_stays_inside_the_instance", |f| {
-            jail_teardown_stays_inside(f.root, f.installation, f.driver, f.owner)
+            jail_teardown_stays_inside(f.root, f.installation, f.driver, f.owner);
         }),
         ("watchdog_kill_contains_guest", |f| {
-            watchdog_loss(f.root, f.driver, f.owner, false)
+            watchdog_loss(f.root, f.driver, f.owner, false);
         }),
         ("watchdog_error_contains_guest", |f| {
-            watchdog_loss(f.root, f.driver, f.owner, true)
+            watchdog_loss(f.root, f.driver, f.owner, true);
         }),
         ("deadline_after_launcher_death", |f| {
-            deadline(f.root, f.installation, f.driver, f.owner)
+            deadline(f.root, f.installation, f.driver, f.owner);
         }),
     ];
 
-    pub fn main() {
+    pub(crate) fn main() {
         let args: Vec<_> = env::args_os().skip(1).collect();
         if let Some(result) = qemu::run_helper(&args) {
             process::exit(i32::from(result.is_err()));

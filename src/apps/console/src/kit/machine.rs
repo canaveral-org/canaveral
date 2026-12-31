@@ -2,9 +2,9 @@
 
 use super::measure;
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, fill, point, prelude::FluentBuilder as _, px, quad,
-    size, App, BorderStyle, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
-    Styled as _, Window,
+    App, BorderStyle, Bounds, ElementId, Hsla, IntoElement, ParentElement as _, Pixels,
+    Styled as _, Window, canvas, component::ActiveTheme as _, div, fill, point,
+    prelude::FluentBuilder as _, px, quad, size,
 };
 
 use super::hue;
@@ -64,7 +64,7 @@ pub fn rollup(rings: impl IntoElement, machines: Vec<gpui_kit::AnyElement>) -> i
 pub fn machine(shape: Shape, width: f32, lamp: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, cx| {
+        move |bounds, (), window, cx| {
             let mut pen = Pen {
                 bounds,
                 scale: f32::from(bounds.size.width) / WIDTH,

@@ -1,9 +1,9 @@
 //! Operator accounts and the password of the signed-in account.
 
-use super::{resources::Page, secret, token, Api, Failure};
+use super::{Api, Failure, resources::Page, secret, token};
 use canaveral_sdk::{Body, CredentialKind};
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 use uuid::Uuid;
 
@@ -130,9 +130,11 @@ mod tests {
         let current = write("current", "the current password\n", 0o600);
         let new = write("new", "the new password\n", 0o600);
         let open = write("open", "the new password\n", 0o644);
-        assert!(change_password(&api, Some(&current), Some(&open))
-            .await
-            .is_err());
+        assert!(
+            change_password(&api, Some(&current), Some(&open))
+                .await
+                .is_err()
+        );
         assert!(fake.requests().is_empty());
 
         fake.reply("changePassword", FakeResponse::new(204, Value::Null));

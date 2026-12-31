@@ -15,12 +15,12 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, contract, dialog_open, known, machine_id, no_use, node_usage, nodes, open, operations,
-    press, settle, spoken, spread, visit, walk, Fixture, NODE_ONE,
+    Fixture, NODE_ONE, click, contract, dialog_open, known, machine_id, no_use, node_usage, nodes,
+    open, operations, press, settle, spoken, spread, visit, walk,
 };
 use gpui_kit::{
-    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, AppContext as _, Entity, Pixels, Point, TestAppContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 use serde_json::json;
 

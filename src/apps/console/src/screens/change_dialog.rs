@@ -18,17 +18,17 @@ use std::{
     rc::Rc,
 };
 
-use canaveral_sdk::{types::NodeBudgets, Error, ErrorCode, Secret};
+use canaveral_sdk::{Error, ErrorCode, Secret, types::NodeBudgets};
 use gpui_kit::{
-    prelude::FluentBuilder as _, AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent,
-    Context, Entity, FocusHandle, Global, IntoElement, ParentElement as _, Render, ScrollHandle,
-    Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
+    Global, IntoElement, ParentElement as _, Render, ScrollHandle, Styled as _, Subscription,
+    WeakEntity, Window, prelude::FluentBuilder as _,
 };
 use serde_json::Value;
 
 use super::secret_dialog;
 use crate::{
-    api::{displayed, MutationId, MutationState, Mutations, Session},
+    api::{MutationId, MutationState, Mutations, Session, displayed},
     kit::{self, Field},
     model::{
         errors::{self, Wording},
@@ -1010,7 +1010,7 @@ impl ChangeDialog {
                 Stage::Sending => Busy,
                 Stage::Editing(_) => allow_change,
                 Stage::Stale => Off("Reopen this form to get the latest details."),
-                _ => Off("This change has already been sent."),
+                Stage::Uncertain(_) => Off("This change has already been sent."),
             };
             let submit = dialog.clone();
             self.main_action("submit", label, state, move |_, window, cx| {

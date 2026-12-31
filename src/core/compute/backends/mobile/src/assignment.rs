@@ -3,7 +3,7 @@ use crate::error::refuse;
 use crate::store::Binding;
 use crate::{Code, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

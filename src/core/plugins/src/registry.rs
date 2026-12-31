@@ -1,4 +1,4 @@
-use crate::{name, Plugin, Requirement};
+use crate::{Plugin, Requirement, name};
 use std::{collections::BTreeMap, fmt};
 
 /// The plugins of one build, by name.

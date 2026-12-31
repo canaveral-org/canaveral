@@ -41,13 +41,13 @@
 //! and no caller reads the applied snapshot [`Pinned::derive`] takes: nothing
 //! in a shipping build calls this module, and the supervisor's closed gate
 //! refuses `collect` before anything is journaled.
-#![cfg_attr(not(test), allow(dead_code))]
+#![cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 
-use super::maintenance::{log_id, names, Activation, CallError, Offer, MAX_OFFER_CHALLENGES};
+use super::maintenance::{Activation, CallError, MAX_OFFER_CHALLENGES, Offer, log_id, names};
 use super::{Client, Exact, Operation, Reply, SessionView, Slot, State};
 use canaveral_domain::{
-    permanent_assignment, LeaseBinding, NodeActor, PermanentProtection, ProtectedExecution,
-    Version, MAX_MAINTENANCE_DURATION_NS,
+    LeaseBinding, MAX_MAINTENANCE_DURATION_NS, NodeActor, PermanentProtection, ProtectedExecution,
+    Version, permanent_assignment,
 };
 use canaveral_store::replication::{
     AppliedMaintenance, CommittedMaintenanceActivation, CommittedMaintenanceOffer,

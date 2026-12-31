@@ -21,7 +21,9 @@ ps=/usr/bin/ps
 timer_ms=5000
 max_seconds=14400
 
-die() { printf 'lab loss-clock: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab loss-clock: %s\n' "$1" >&2; exit 1
+}
 
 verify_owner() {
   local pin=$1 name=$2 address=$3

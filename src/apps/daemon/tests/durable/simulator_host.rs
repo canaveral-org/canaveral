@@ -6,7 +6,7 @@
 //! `cargo test -p canaverald --test durable simulator_host -- --ignored --nocapture`
 
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -737,7 +737,7 @@ async fn lends_a_simulator(cluster: &Cluster) {
     let first = cluster.borrow("30").await;
     let ready = cluster.until(&first, "ready", START).await;
     let running = cluster.simulators().await;
-    let [(udid, state, kind)] = &running[..] else {
+    let [(udid, state, kind)] = &*running else {
         panic!("one simulator expected: {running:?}");
     };
     assert_eq!((state.as_str(), kind), ("Booted", &device));

@@ -1,8 +1,8 @@
 //! What a plan says for a file and a project, and what it refuses.
 
 use canaveral_stack::{
-    export, plan, read, resource_id, stack_id, Action, Choices, Consent, File, Item, Kind, Live,
-    Manager, Plan, Reason, Resource, Secret, Support,
+    Action, Choices, Consent, File, Item, Kind, Live, Manager, Plan, Reason, Resource, Secret,
+    Support, export, plan, read, resource_id, stack_id,
 };
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ const ALL: Support = Support {
 
 fn shop() -> File {
     file(&format!(
-        r#"stack: shop
+        r"stack: shop
 services:
   web:
     architecture: aarch64
@@ -40,7 +40,7 @@ volumes:
   uploads: {{ size: 10GiB }}
 routes:
   site: {{ tcp: 8443, to: web/http, audience: public }}
-"#
+"
     ))
 }
 
@@ -435,9 +435,11 @@ fn nothing_of_another_owner_is_taken_over_silently() {
     let consents: Vec<_> = refused.blockers.iter().map(|row| row.consent).collect();
     let adopt = Some(Consent::TakeOver);
     assert_eq!(consents, [None, None, adopt, adopt]);
-    assert!(refused.blockers[0]
-        .message
-        .starts_with("service \"web\" belongs to another stack. A stack that got a new name"));
+    assert!(
+        refused.blockers[0]
+            .message
+            .starts_with("service \"web\" belongs to another stack. A stack that got a new name")
+    );
 
     // Another stack's resource cannot be adopted, one that nobody manages can.
     let choices = Choices {
@@ -703,10 +705,11 @@ fn an_exported_app_is_adopted_without_changes() {
     let plan = plan(&file(&exported.text), PROJECT, &live, ALL, &choices);
     assert!(plan.ready());
     assert_eq!(plan.steps.len(), 3);
-    assert!(plan
-        .steps
-        .iter()
-        .all(|step| step.take_over && step.changes.is_empty()));
+    assert!(
+        plan.steps
+            .iter()
+            .all(|step| step.take_over && step.changes.is_empty())
+    );
 
     // The file would start a stopped service, so that is said.
     live.services[0].spec.as_mut().unwrap().stopped = true;
@@ -882,8 +885,7 @@ fn an_export_takes_its_own_of_two_with_the_same_name() {
     live.services.insert(0, beside);
     let both = export("shop", id, &live, &[]);
     assert!(compare(&file(&both.text), &live).matches());
-    let other =
-        "service \"worker\" with the ID 00000000-0000-0000-0000-000000000000 is not in the \
+    let other = "service \"worker\" with the ID 00000000-0000-0000-0000-000000000000 is not in the \
                  file, because there is another service with that name";
     assert_eq!(both.left_out, [other]);
 

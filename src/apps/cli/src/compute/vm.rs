@@ -3,7 +3,7 @@
 //! runs this program again as its proxy command.
 
 use super::{Api, Failure};
-use canaveral_sdk::{collect_pages, CanaveralClient, ListOptions, Url};
+use canaveral_sdk::{CanaveralClient, ListOptions, Url, collect_pages};
 use clap::{Args, Subcommand};
 use std::{
     io::Read,
@@ -11,11 +11,11 @@ use std::{
     pin::Pin,
     process::Command as Program,
     sync::Arc,
-    task::{ready, Context, Poll},
+    task::{Context, Poll, ready},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf, Stdout},
-    sync::{mpsc, Notify},
+    sync::{Notify, mpsc},
 };
 use uuid::Uuid;
 

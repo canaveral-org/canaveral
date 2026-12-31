@@ -1,12 +1,12 @@
 //! The recent lines of one run of a replica's containers, in memory only.
-use canaveral_domain::container_output::{
-    LogLine, LogPosition, LogRun, LogStream, LOG_LINE_BYTES, LOG_LINE_COST,
+use canaveral_domain_container::output::{
+    LOG_LINE_BYTES, LOG_LINE_COST, LogLine, LogPosition, LogRun, LogStream,
 };
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicU64, Ordering},
     },
 };
 use uuid::Uuid;
@@ -282,7 +282,7 @@ pub fn read_runs(
     from: Option<LogPosition>,
     bytes: usize,
     now: u64,
-) -> Option<canaveral_domain::container_output::LogPage> {
+) -> Option<canaveral_domain_container::output::LogPage> {
     /// Where a reader waits whose run is gone, once it knows that.
     const GONE: u64 = u64::MAX;
     let ids: Vec<_> = runs.iter().map(|(log, _)| log.id()).collect();
@@ -293,7 +293,7 @@ pub fn read_runs(
             .unwrap_or(ids.len()),
         None => 0,
     };
-    let mut page = canaveral_domain::container_output::LogPage {
+    let mut page = canaveral_domain_container::output::LogPage {
         runs: Vec::new(),
         next: LogPosition {
             run: from.map_or(*ids.last()?, |from| from.run),

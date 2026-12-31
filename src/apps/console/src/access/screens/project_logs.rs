@@ -7,21 +7,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{Id, ServiceReplicaLogsState, ServiceResource};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
-    FocusHandle, FollowMode, IntoElement, ListState, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FollowMode,
+    IntoElement, ListState, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
     api::{
-        live,
+        Live, Session, live,
         service_logs::{LogReader, ReadState},
-        Live, Session,
     },
     kit::{
-        self, log_view,
+        self, Gap, log_view,
         search::{SearchField, SearchKey},
-        Gap,
     },
     model::{live::LiveState, text::projects as words},
     service_panel::model::{
@@ -37,7 +35,7 @@ use super::project_services::ProjectServices;
 const MAX_READERS: usize = 8;
 type Project = (Id, Id);
 
-pub struct ProjectLogs {
+pub(super) struct ProjectLogs {
     project: Project,
     session: Entity<Session>,
     services: Entity<Live<Vec<ServiceResource>>>,
@@ -64,7 +62,7 @@ struct Reader {
 }
 
 impl ProjectLogs {
-    pub fn new(project: Project, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(project: Project, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let services = live::service_resources(project.0, project.1, cx);
         let mut last_services = ProjectServices::default();
@@ -281,8 +279,7 @@ impl ProjectLogs {
                         let mut chosen = this
                             .last_services
                             .list(this.session.read(cx))
-                            .map(|services| this.selected(services))
-                            .unwrap_or_default();
+                            .map_or_default(|services| this.selected(services));
                         if *value {
                             if chosen.len() < MAX_READERS {
                                 chosen.insert(id);

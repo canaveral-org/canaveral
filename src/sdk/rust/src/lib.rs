@@ -54,7 +54,7 @@ pub use capability::{
 pub use client::{ApiOrigin, ApiResponse, Body, Call, CanaveralClient, ClientOptions, ConfigError};
 pub use client_device::ClientDeviceCredential;
 pub use credentials::{
-    generate_credential, setup_account_id, CredentialError, CredentialKind, Credentials,
+    CredentialError, CredentialKind, Credentials, generate_credential, setup_account_id,
 };
 pub use decode::Decoded;
 pub use error::{
@@ -65,7 +65,7 @@ pub use generated::options::*;
 /// The wire types of the API, generated from its contract.
 pub use generated::types;
 pub use hostname::explain_hostname;
-pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
+pub use join::{ControlAuthority, JoinMaterial, JoinStringError, compose_join_string};
 pub use link::{ConnectionLink, LinkError};
 #[cfg(feature = "local-port")]
 pub use local_port::{
@@ -73,14 +73,14 @@ pub use local_port::{
 };
 pub use machine_keys::MachineKeys;
 pub use mutation::{
-    establishes_outcome, refused_before_change, UncertainMutationError, UncertainReason,
+    UncertainMutationError, UncertainReason, establishes_outcome, refused_before_change,
 };
-pub use network::{NetworkListener, NetworkStream, MAX_FRAME_BYTES};
+pub use network::{MAX_FRAME_BYTES, NetworkListener, NetworkStream};
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use operations::sample_id;
-pub use operations::{routes, Route};
-pub use pages::{collect_pages, pages, Collected, Page};
+pub use operations::{Route, routes};
+pub use pages::{Collected, Page, collect_pages, pages};
 pub use secret::Secret;
 pub use stream::EventStream;
 pub use url::Url;

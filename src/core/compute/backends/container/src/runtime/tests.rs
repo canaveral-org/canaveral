@@ -702,8 +702,8 @@ fn flushes_precede_each_effect_and_receipt() {
 /// card cannot take a rewritten journal for each look.
 #[test]
 fn an_observation_that_changes_nothing_writes_nothing() {
-    use std::os::unix::fs::MetadataExt;
     use Boundary::*;
+    use std::os::unix::fs::MetadataExt;
     let (dir, fake, mut driver) = fixture();
     advance(&mut driver, 2);
     let floors = AuthorityFloors::empty();
@@ -1982,13 +1982,14 @@ fn interrupted_stop_can_be_superseded_by_destroy() {
         run(&mut driver, Effect::Stop, req(3)).unwrap(),
         Outcome::Held
     );
-    assert!(fake
-        .0
-        .lock()
-        .unwrap()
-        .objects
-        .values()
-        .any(|object| object.state == EngineMember::Running));
+    assert!(
+        fake.0
+            .lock()
+            .unwrap()
+            .objects
+            .values()
+            .any(|object| object.state == EngineMember::Running)
+    );
     drop(driver);
     let mut driver = reopen(&dir, &fake);
     assert_eq!(
@@ -2658,8 +2659,8 @@ fn a_member_named_under_both_prefixes_is_held_and_never_mutated() {
         {
             let mut fixture = fake.0.lock().unwrap();
             let copy = fixture.objects[&tracked].clone();
-            fixture.objects.insert(stray.clone(), copy);
-        }
+            fixture.objects.insert(stray.clone(), copy)
+        };
         let observed = observe(&mut driver, 5, Readiness::Ready);
         assert!(observed.held, "before_cvl={before_cvl}");
         assert_eq!(observed.replica, Lifecycle::Unknown);
@@ -3027,10 +3028,12 @@ fn an_exit_request_reaches_only_running_members_that_act_on_it() {
     let running = driver.request_exit(execution, 2).unwrap();
     assert!(!running.contains(&names[1]) && running.contains(&names[0]));
     set(&names[1], EngineMember::Foreign);
-    assert!(!driver
-        .request_exit(execution, 2)
-        .unwrap()
-        .contains(&names[1]));
+    assert!(
+        !driver
+            .request_exit(execution, 2)
+            .unwrap()
+            .contains(&names[1])
+    );
     assert!(!fake.0.lock().unwrap().asked.contains(&names[1]));
 
     // It is no stop: nothing is recorded, and the stop still has to follow.

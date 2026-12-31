@@ -11,7 +11,7 @@ use gpui_kit::{
     ScrollHandle, Subscription, Task, WeakEntity, Window,
 };
 
-use super::{api, apps, kit, step_text, Audience, Live, LiveState, Route, Shell, State};
+use super::{Audience, Live, LiveState, Route, Shell, State, api, apps, kit, step_text};
 use crate::{
     api::{displayed, followers::Scope, live::FindReads},
     kit::search::{SearchField, SearchKey},
@@ -240,8 +240,7 @@ impl<T: Send + 'static> Read<T> {
         progress.can_retry |= failed;
         progress.stale |= live.stale_without_watch(FRESH, cx);
         live.last_authorized_read(cx)
-            .map(|read| read.value.as_slice())
-            .unwrap_or_default()
+            .map_or_default(|read| read.value.as_slice())
     }
 
     fn refresh(&self, reopening: bool, cx: &mut Context<SearchIndex>) {
@@ -346,19 +345,19 @@ impl Workloads {
     ) {
         let mut route =
             |label: &str, target| rows.push(ResultRow::new(label, name, Target::Route(target)));
-        for item in self.services.items(progress, cx).iter() {
+        for item in self.services.items(progress, cx) {
             route(&item.name, Route::Service(organisation, project, item.id));
         }
-        for item in self.databases.items(progress, cx).iter() {
+        for item in self.databases.items(progress, cx) {
             route(
                 &item.spec.name,
                 Route::Database(organisation, project, item.id),
             );
         }
-        for item in self.vms.items(progress, cx).iter() {
+        for item in self.vms.items(progress, cx) {
             route(&item.spec.name, Route::Vm(organisation, project, item.id));
         }
-        for item in self.volumes.items(progress, cx).iter() {
+        for item in self.volumes.items(progress, cx) {
             rows.push(ResultRow::new(
                 &item.spec.name,
                 name,
@@ -472,7 +471,7 @@ impl Directory {
         // Include the first read in the status even before there are projects.
         self.organisations.items(&mut progress, cx);
         for (&organisation, read) in &self.projects {
-            for project in read.items(&mut progress, cx).iter() {
+            for project in read.items(&mut progress, cx) {
                 if self.can_manage {
                     rows.push(ResultRow::new(
                         &project.name,
@@ -509,7 +508,7 @@ impl Directory {
             }
         }
         if let Some(nodes) = &self.nodes {
-            for node in nodes.items(&mut progress, cx).iter() {
+            for node in nodes.items(&mut progress, cx) {
                 rows.push(ResultRow::new(
                     &node.name,
                     "",
@@ -641,10 +640,7 @@ impl Find {
 
     fn updated(&mut self, cx: &mut Context<Self>) {
         let account = self.index.read(cx).account;
-        if self.account != account {
-            self.account = account;
-            self.changed(cx);
-        } else {
+        if self.account == account {
             if let Some(selected) = &self.selected {
                 let (groups, _) = self.matches(cx);
                 let mut offset = 0;
@@ -659,6 +655,9 @@ impl Find {
             }
             self.announce_soon(cx);
             cx.notify();
+        } else {
+            self.account = account;
+            self.changed(cx);
         }
     }
 
@@ -724,7 +723,7 @@ impl Find {
         if let Some(directory) = index.directory.as_ref().filter(|_| can_sign_out) {
             let mut progress = Progress::default();
             for (&organisation, projects) in &directory.projects {
-                for project in projects.items(&mut progress, cx).iter() {
+                for project in projects.items(&mut progress, cx) {
                     let managed =
                         directory
                             .apps

@@ -149,7 +149,7 @@ impl TransitionReceipt {
         let (checksum, payload) = body
             .split_at_checked(DIGEST_SIZE)
             .ok_or(RecordError::ReceiptMismatch)?;
-        if checksum != &Sha256::digest(payload)[..] {
+        if checksum != &*Sha256::digest(payload) {
             return Err(RecordError::ReceiptMismatch);
         }
         serde_json::from_slice(payload).map_err(|_| RecordError::ReceiptMismatch)
@@ -1176,7 +1176,7 @@ mod tests {
 
     /// A fixed record that fills every field of the version 6 format.
     fn golden_record() -> Record {
-        use crate::renewal::{Execution, Heartbeat, LeaseDuration, LogId, JOURNAL_LIMIT};
+        use crate::renewal::{Execution, Heartbeat, JOURNAL_LIMIT, LeaseDuration, LogId};
         let target = Target {
             installation: Uuid::from_u128(0x11),
             host: Uuid::from_u128(0x12),
@@ -1420,15 +1420,17 @@ mod tests {
         next.renewal_policy = Some(policy);
         next.renewal_term = policy.roster.term;
 
-        assert!(store
-            .save_with(&next, |name, bytes| {
-                if name == store.receipt() {
-                    store.write(name, bytes, true)
-                } else {
-                    Err(RecordError::Io(io::Error::other("interrupted publication")))
-                }
-            })
-            .is_err());
+        assert!(
+            store
+                .save_with(&next, |name, bytes| {
+                    if name == store.receipt() {
+                        store.write(name, bytes, true)
+                    } else {
+                        Err(RecordError::Io(io::Error::other("interrupted publication")))
+                    }
+                })
+                .is_err()
+        );
         let recovered = store.load().unwrap();
         assert_eq!(recovered.renewal_policy, next.renewal_policy);
         assert_eq!(recovered.renewal_term, next.renewal_term);

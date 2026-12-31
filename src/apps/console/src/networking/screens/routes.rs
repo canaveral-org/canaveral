@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Kind, Live, Published, Session},
+    api::{self, Kind, Live, Published, Session, live},
     kit::{self, MainAction, OnSelect, Symbol},
     model::{
         databases::ServiceName,
@@ -28,10 +28,10 @@ use crate::{
 };
 
 use super::{
+    Navigate,
     change_dialog::{self, Change, ChangeDialog, ChoiceSpec, FieldSpec, Form, Values},
     permanent::{self, field},
     scope::ProjectChoice,
-    Navigate,
 };
 
 /// The choice of [`words::BACKEND`] that is a service.

@@ -5,10 +5,10 @@
 //! guest could boot from. The whole size is reserved up front, so a guest
 //! cannot run out of space that its disk appears to have. One call works on
 //! a directory at a time, and a finished disk is never replaced.
-use super::{disk, wire::BootInstant, QemuDriver};
+use super::{QemuDriver, disk, wire::BootInstant};
 use crate::{Boot, LastingBoot, VmSpec};
 use rustix::fs::{
-    fallocate, renameat_with, seek, FallocateFlags, OFlags, RenameFlags, SeekFrom, CWD,
+    CWD, FallocateFlags, OFlags, RenameFlags, SeekFrom, fallocate, renameat_with, seek,
 };
 use std::{
     fs::{self, File, OpenOptions},

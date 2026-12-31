@@ -30,7 +30,7 @@
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::pin::Pin;
-use std::task::{ready, Context, Poll};
+use std::task::{Context, Poll, ready};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -54,7 +54,7 @@ impl NonBlocking {
 
 /// Set `O_NONBLOCK` and report whether it was clear before.
 fn set_nonblocking(fd: impl AsFd) -> io::Result<bool> {
-    use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     let flags = fcntl_getfl(&fd)?;
     if flags.contains(OFlags::NONBLOCK) {
         return Ok(false);
@@ -155,7 +155,7 @@ pub struct Restore {
 
 impl Drop for Restore {
     fn drop(&mut self) {
-        use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
         for (restore, raw) in [(self.input, 0), (self.output, 1)] {
             if !restore {
                 continue;
@@ -197,8 +197,8 @@ pub fn standard() -> io::Result<(NonBlocking, NonBlocking, Restore)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::sealed::Sealed;
     use crate::transport::MAX_WRITE_BYTES;
+    use crate::transport::sealed::Sealed;
     use std::io::Read;
 
     /// On a real pipe: a failed check makes no `write(2)`, and a passing one

@@ -470,7 +470,9 @@ fn an_app_where_it_cannot_be_replaced_says_so() {
         Ok("/Applications/Console.app".into())
     );
     assert_eq!(
-        of("/private/var/folders/x/AppTranslocation/1/d/Console.app/Contents/MacOS/canaveral-console"),
+        of(
+            "/private/var/folders/x/AppTranslocation/1/d/Console.app/Contents/MacOS/canaveral-console"
+        ),
         Err(Problem::NotMoved)
     );
     assert_eq!(
@@ -503,7 +505,7 @@ fn a_started_build_says_so_only_in_an_update_folder() {
 mod panel {
     use std::{thread, time::Instant};
 
-    use gpui_kit::{test::TestWindowExt as _, AnyWindowHandle, TestAppContext};
+    use gpui_kit::{AnyWindowHandle, TestAppContext, test::TestWindowExt as _};
 
     use super::*;
     use crate::{kit, model::text::update as text, update::panel::UpdatePanel};

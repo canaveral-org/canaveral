@@ -122,11 +122,13 @@ impl Process {
     }
 
     async fn finish(mut self) {
-        assert!(timeout(LIMIT, self.child.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            timeout(LIMIT, self.child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
     }
 }
 
@@ -673,7 +675,7 @@ async fn control_port_enrols_only_at_the_local_epoch() {
     let inventory = canaverald::inventory(directory.path(), true).await.unwrap();
     let mut attempts = Vec::new();
     let epochs = [Some(0), Some(EPOCH + 1), Some(u64::MAX), None, Some(EPOCH)];
-    for (mesh, epoch) in (1u8..).zip(epochs) {
+    for (mesh, epoch) in (1_u8..).zip(epochs) {
         let (id, token) = join_token(&store, operator).await;
         let signing = key().unwrap();
         let mut request = signed_enrolment(&store, inventory.clone(), token, &signing, epoch);

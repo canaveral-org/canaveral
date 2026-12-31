@@ -7,14 +7,14 @@ use canaveral_console::{
     screens::change_dialog::Stage,
     shell::Shell,
 };
-use canaveral_sdk::{compose_join_string, testing::FakeResponse, JoinMaterial};
+use canaveral_sdk::{JoinMaterial, compose_join_string, testing::FakeResponse};
 use common::{
-    click, click_far, dialog_open, open, operations, retype, settle, spoken, visit, Fixture,
-    RACK_TOKEN,
+    Fixture, RACK_TOKEN, click, click_far, dialog_open, open, operations, retype, settle, spoken,
+    visit,
 };
 use gpui_kit::{
-    point, px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity,
-    InputEvent, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    AnyWindowHandle, AppContext as _, Entity, InputEvent, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size, test::TestWindowExt as _,
 };
 use serde_json::json;
 

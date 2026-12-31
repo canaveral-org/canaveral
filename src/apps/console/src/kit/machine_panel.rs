@@ -1,9 +1,9 @@
 //! The use of a machine and its apps, drawn beside the cluster map.
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, transparent_black, AnyElement, App, Div, ElementId, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, Stateful,
-    StatefulInteractiveElement as _, Styled as _,
+    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, transparent_black,
 };
 
 use crate::model::{
@@ -13,7 +13,7 @@ use crate::model::{
     text::map as words,
 };
 
-use super::{colors, measure, system, Gap};
+use super::{Gap, colors, measure, system};
 
 pub(crate) fn condition(machine: &Machine, cx: &App) -> impl IntoElement {
     let tone = machine.condition.tone();

@@ -3,9 +3,9 @@
 //! A key whose identifier is not committed yet lies next to the key file, so
 //! an attempt that never finished cannot replace a key that is in use.
 
-use super::{invalid_key, KeyBytes, WrappingKey, KEY_FILE_PREFIX, KEY_LEN};
+use super::{KEY_FILE_PREFIX, KEY_LEN, KeyBytes, WrappingKey, invalid_key};
 use crate::private_file;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use canaveral_domain::SecretsKeyId;
 use std::{
     fs, io,
@@ -180,9 +180,9 @@ impl KeyFiles {
     pub(super) fn promote_if_current(
         &self,
         id: SecretsKeyId,
-        state: &Option<canaveral_domain::SecretsKeyState>,
+        state: Option<&canaveral_domain::SecretsKeyState>,
     ) -> io::Result<()> {
-        if state.as_ref().is_some_and(|state| {
+        if state.is_some_and(|state| {
             state.key_id == id
                 && state.change() == Some(canaveral_domain::SecretsKeyChange::Complete)
         }) {
@@ -250,7 +250,7 @@ impl KeyFiles {
         state: canaveral_domain::SecretsKeyState,
     ) -> io::Result<()> {
         let current = state.key_id;
-        self.promote_if_current(current, &Some(state))?;
+        self.promote_if_current(current, Some(&state))?;
         self.committed_key(current)?;
         let _turn = self.turn();
         let prefix = self

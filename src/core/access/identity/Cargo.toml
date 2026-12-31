@@ -23,3 +23,6 @@ serde.workspace = true
 sha2 = "0.10.9"
 subtle = "2.6.1"
 uuid.workspace = true
+
+[lints]
+workspace = true

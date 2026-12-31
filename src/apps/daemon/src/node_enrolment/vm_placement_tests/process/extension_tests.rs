@@ -37,8 +37,8 @@
 //! timing and no permission to operate with maintenance open; a shipping
 //! build keeps the maintenance gate closed.
 
-use super::pre_ack::{exercise, Scenario};
 use super::Portable;
+use super::pre_ack::{Scenario, exercise};
 
 #[test]
 fn separate_supervisor_outlives_the_ordinary_deadline_on_an_installed_extension_without_control() {

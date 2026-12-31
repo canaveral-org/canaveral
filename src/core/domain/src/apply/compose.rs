@@ -17,13 +17,13 @@ mod replace_vm;
 mod restore;
 pub(super) mod work_queue;
 pub use rejoin::{
-    promote_rejoined_node, rejoin_node, RejoinCertificate, RejoinCleanup, RejoinRequest,
+    RejoinCertificate, RejoinCleanup, RejoinRequest, promote_rejoined_node, rejoin_node,
 };
 pub use replace_vm::{
-    lost_vm_needs_release, next_lost_vm, release_lost_vm, replace_stateless_vm,
-    replacement_receipt, StatelessReplacement,
+    StatelessReplacement, lost_vm_needs_release, next_lost_vm, release_lost_vm,
+    replace_stateless_vm, replacement_receipt,
 };
-pub use restore::{supersede_predecessor, Superseded};
+pub use restore::{Superseded, supersede_predecessor};
 pub(super) use work_queue::{
-    permanent_before_resume, permanent_fits_elsewhere, priority_preemption, Ranks,
+    Ranks, permanent_before_resume, permanent_fits_elsewhere, priority_preemption,
 };

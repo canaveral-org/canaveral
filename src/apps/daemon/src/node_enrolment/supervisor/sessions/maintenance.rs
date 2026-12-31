@@ -13,7 +13,7 @@
 //! The supervisor's maintenance gate stays closed in every normal build, so a
 //! session answers each call with `closed`, and no production code calls them.
 use canaveral_domain::NodeActor;
-use canaveral_supervisor::{renewal::LogId, MaintenanceRequest, SolicitationId};
+use canaveral_supervisor::{MaintenanceRequest, SolicitationId, renewal::LogId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -201,7 +201,7 @@ pub(in crate::node_enrolment) use daemon::*;
 /// The host daemon's side: build the calls from its replica's committed
 /// state and turn a confirmation into the store gate's form.
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 mod daemon {
     use super::*;
     use crate::node_enrolment::supervisor::sessions::Exact;

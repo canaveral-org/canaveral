@@ -4,14 +4,14 @@ fn main() {}
 #[cfg(target_os = "linux")]
 mod linux {
     use canaveral_vm::{
-        qemu::{run_helper, Config, Firmware, LastingDisk, QemuDriver, StartStep},
-        testing::{driver_conformance, Fixture, LaunchCut, RecoveryCut, StopCut},
         Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle, LastingBoot,
         Limits, NamespaceLink, Network, PinnedWindowsMedia, RunRef, StopOutcome, SupervisorToken,
         VmSpec, VmState, WindowsBoot, WindowsFirmware, WindowsPhase,
+        qemu::{Config, Firmware, LastingDisk, QemuDriver, StartStep, run_helper},
+        testing::{Fixture, LaunchCut, RecoveryCut, StopCut, driver_conformance},
     };
-    use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags, Signal};
-    use serde_json::{json, Value};
+    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+    use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
     use std::{
         ffi::OsString,
@@ -250,7 +250,7 @@ mod linux {
     }
 
     fn exited(fd: &rustix::fd::OwnedFd) -> bool {
-        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
         let mut fds = [PollFd::new(fd, PollFlags::IN)];
         poll(
             &mut fds,
@@ -411,7 +411,7 @@ mod linux {
         // The space is reserved, not promised.
         assert!(fs::metadata(&disk).unwrap().blocks() * 512 >= LASTING);
 
-        for run in 0..2u8 {
+        for run in 0..2_u8 {
             let (instance, directory) = {
                 let id = Uuid::new_v4();
                 let prepared = driver.prepare(id, &spec).unwrap();
@@ -473,10 +473,12 @@ mod linux {
                 Err(DriverError::Failed(ErrorCode::CannotLaunchWatchdog)),
                 "{name}"
             );
-            assert!(!driver
-                .instance_directory(id)
-                .join("fixture-read-base")
-                .exists());
+            assert!(
+                !driver
+                    .instance_directory(id)
+                    .join("fixture-read-base")
+                    .exists()
+            );
             assert_eq!(state(&driver, &instance), Ok(VmState::Stopped));
             driver.destroy(&instance).unwrap();
         }
@@ -520,13 +522,14 @@ mod linux {
             assert!(
                 matches!(
                     result,
-                    Err(DriverError::Failed(
-                        ErrorCode::ProcessExitedWithoutConfirmedVcpuHalt
-                    )) | Err(DriverError::OutcomeUnknown(
-                        ErrorCode::RunContainmentUnverified
-                            | ErrorCode::LaunchNotConfirmedWithinStartupWindow
-                            | ErrorCode::InstanceLockUnavailable
-                    ))
+                    Err(
+                        DriverError::Failed(ErrorCode::ProcessExitedWithoutConfirmedVcpuHalt)
+                            | DriverError::OutcomeUnknown(
+                                ErrorCode::RunContainmentUnverified
+                                    | ErrorCode::LaunchNotConfirmedWithinStartupWindow
+                                    | ErrorCode::InstanceLockUnavailable
+                            )
+                    )
                 ),
                 "startup without QMP returned {result:?}"
             );
@@ -668,7 +671,7 @@ mod linux {
         // Observe takes the same instance lock as the watchdog's halt-proof
         // path. Wait for the process independent of that lock so the test
         // does not turn its own observation into an unverified stop.
-        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
         let mut fds = [PollFd::new(&guest, PollFlags::IN)];
         let ceiling = Instant::now() + Duration::from_secs(8);
         loop {
@@ -895,7 +898,6 @@ mod linux {
         fs::write(&marker, b"").unwrap();
         let neighbour_start = {
             let driver = fixture.driver();
-            let neighbour = neighbour.clone();
             thread::spawn(move || driver.start(&neighbour))
         };
         eventual(|| neighbour_dir.join("fixture-base-handoff").exists());
@@ -1434,9 +1436,9 @@ mod linux {
         rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::CLOEXEC).unwrap();
         assert!(dir.join("fixture-fds-clean").exists());
         let descriptors = fs::read_dir(format!("/proc/{}/fd", watchdog_pid(&dir))).unwrap();
-        assert!(!descriptors.flatten().any(
-            |entry| fs::read_link(entry.path()).is_ok_and(|path| path.ends_with("fixture-fd"))
-        ));
+        assert!(!descriptors.flatten().any(|entry| {
+            fs::read_link(entry.path()).is_ok_and(|path| path.ends_with("fixture-fd"))
+        }));
         driver.force_stop(&run).unwrap();
     }
 
@@ -2411,9 +2413,11 @@ mod linux {
         let pos = arguments.iter().position(|arg| arg == "-qmp").unwrap();
         if arguments[pos + 1] == "stdio" {
             assert!(arguments.iter().any(|arg| arg == "pc-q35-8.2,smm=on"));
-            assert!(arguments
-                .iter()
-                .any(|arg| arg == "Skylake-Client-noTSX-IBRS,enforce"));
+            assert!(
+                arguments
+                    .iter()
+                    .any(|arg| arg == "Skylake-Client-noTSX-IBRS,enforce")
+            );
             let lines = io::stdin()
                 .lock()
                 .lines()
@@ -2526,7 +2530,7 @@ mod linux {
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(2))
+                    thread::sleep(Duration::from_millis(2));
                 }
                 Err(error) => return Err(error),
             }
@@ -2673,7 +2677,7 @@ mod linux {
             protected_start_requires_scope_broker,
         ),
         ("driver conformance", || {
-            driver_conformance(&FixtureState::new())
+            driver_conformance(&FixtureState::new());
         }),
         (
             "start retries unconfirmed QMP transition",
@@ -2790,14 +2794,14 @@ mod linux {
             windows_media_swap_after_verification,
         ),
         ("Windows stage substitution is refused", || {
-            exercise_windows_directory_substitution(false)
+            exercise_windows_directory_substitution(false);
         }),
         ("Windows reap substitution is refused", || {
-            exercise_windows_directory_substitution(true)
+            exercise_windows_directory_substitution(true);
         }),
         ("Windows install phases and persistence", windows_lifecycle),
         ("Windows completion recovers after a crash", || {
-            windows_completion_recovery(true)
+            windows_completion_recovery(true);
         }),
         (
             "Windows completion recovers after an owner write failure",
@@ -2839,7 +2843,7 @@ mod linux {
         assert!(!strict.instance_directory(id).join("run.json").exists());
     }
 
-    pub fn main() {
+    pub(crate) fn main() {
         let arguments: Vec<_> = std::env::args_os().skip(1).collect();
         if let Some(result) = run_helper(&arguments) {
             std::process::exit(i32::from(result.is_err()));

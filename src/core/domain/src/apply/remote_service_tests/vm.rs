@@ -3,7 +3,7 @@
 
 use super::stop::{drive, execution, held, only, report, runnable, start, stop, tick, work};
 use super::*;
-use crate::container::{plan_visit, VisitAction};
+use crate::container::{VisitAction, plan_visit};
 
 /// A VM whose disk is a volume on SECOND, and hosts that can both run VMs.
 pub(super) fn vm_with_disk() -> ServiceWithVolume {
@@ -423,7 +423,7 @@ fn only_an_admin_of_its_project_enters_a_running_vm() {
 
 #[test]
 fn a_restored_linux_vm_starts_again_beside_its_disk() {
-    use super::restored_control::{offer_again, restore, MARGIN};
+    use super::restored_control::{MARGIN, offer_again, restore};
     let (mut f, first) = running_vm();
     let vm = f.service;
     let disk = f.copy();

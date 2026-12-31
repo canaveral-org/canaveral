@@ -1,14 +1,14 @@
 use crate::{local, local_cli::Failure, private_file, state_backup::copies};
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use canaveral_domain::*;
 use canaveral_store::replication::PeerIdentity;
 use canaverald::control_proof::{Checkpoint, Position, Proof};
 use rcgen::{CertificateParams, DnType, KeyPair, PublicKeyData, SigningKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     io::Read,
     net::SocketAddr,
@@ -28,8 +28,8 @@ mod ingress;
 mod lab_proof10;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 pub(crate) use lab_proof10::{
-    controller as planned_trial_controller, daemon_user_guard, lab_guest, C1_HOST, C1_VALUE,
-    CLEARED_FILE, RELAY_PORT, STOPPED_FILE, STOP_TAIL, TRIGGER_WAIT,
+    C1_HOST, C1_VALUE, CLEARED_FILE, RELAY_PORT, STOP_TAIL, STOPPED_FILE, TRIGGER_WAIT,
+    controller as planned_trial_controller, daemon_user_guard, lab_guest,
 };
 mod client_stream;
 mod member;
@@ -49,12 +49,12 @@ mod superseded;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
 pub(crate) mod system;
-pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport, BOOTSTRAP_FILE};
-pub(crate) use control::{listen, loss_detector, reports_from_its_store, run_local_mesh, Listener};
+pub(crate) use control::replica::{BOOTSTRAP_FILE, BootstrapReplica, ReplicaTransport};
+pub(crate) use control::{Listener, listen, loss_detector, reports_from_its_store, run_local_mesh};
 #[cfg(test)]
 use member::recover_fixture;
 pub(crate) use member::{
-    join, lock_directory, lock_state, run_member, Join, MemberServices, MemberState,
+    Join, MemberServices, MemberState, join, lock_directory, lock_state, run_member,
 };
 pub(crate) use mesh::Advertise as MeshAdvertise;
 pub(crate) use superseded::Fence;

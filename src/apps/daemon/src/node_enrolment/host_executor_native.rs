@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
-    registry_fixture::{reply, request, Registry},
+    registry_fixture::{Registry, reply, request},
 };
-use canaveral_domain::container_output::{LogPage, LogPosition, LogStream, LOG_PAGE_BYTES};
+use canaveral_domain::container_output::{LOG_PAGE_BYTES, LogPage, LogPosition, LogStream};
 use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::PathBuf};
 
 #[path = "host_executor_native/machine.rs"]
@@ -290,8 +290,8 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Ca
         "containerdSocket": root.join("run/containerd.sock"),
         "containerdVersion": std::fs::read_to_string(root.join("version")).unwrap().trim(),
         "cgroupParent": std::fs::read_to_string(root.join("cgroup")).unwrap().trim(),
-        "cpuMillis": 1000, "memoryBytes": 268_435_456u64, "processLimit": 64,
-        "imageRoot": root.join("root"), "imageCacheBytes": 2_147_483_648u64, "imageBytes": 33_554_432u64,
+        "cpuMillis": 1000, "memoryBytes": 268_435_456_u64, "processLimit": 64,
+        "imageRoot": root.join("root"), "imageCacheBytes": 2_147_483_648_u64, "imageBytes": 33_554_432_u64,
         "range": { "base": "10.80.0.0", "prefix": 24, "project_prefix": 28 },
         "ctr": bin("ctr"), "shim": bin("containerd-shim-runc-v2"), "runc": bin("runc"),
         "ip": system("ip"), "nsenter": system("nsenter"), "nft": system("nft"),
@@ -452,10 +452,12 @@ fn assert_restart_contains_before_opening_containerd(
     std::fs::write(group.join("cgroup.procs"), survivor.0.id().to_string()).unwrap();
     exited_worker.0.kill().unwrap();
     assert!(!exited_worker.0.wait().unwrap().success());
-    assert!(std::fs::read_to_string(group.join("cgroup.events"))
-        .unwrap()
-        .lines()
-        .any(|line| line == "populated 1"));
+    assert!(
+        std::fs::read_to_string(group.join("cgroup.events"))
+            .unwrap()
+            .lines()
+            .any(|line| line == "populated 1")
+    );
     let mut wrong_version: serde_json::Value = load(config).unwrap().unwrap();
     wrong_version["containerdVersion"] = "0.0.0-restart-fixture".into();
     let wrong_config = config.with_file_name("restart-worker.json");
@@ -627,7 +629,7 @@ async fn ends_at_its_deadline(root: &Path, project: ProjectScope, queue: &Path) 
     let events = server_cgroup(root, project).join("cgroup.events");
     let due = renewed_deadline(queue).unwrap();
     let clock = canaveral_supervisor::BootClock::open().unwrap();
-    let now = || clock.sample_non_decreasing().unwrap().1 .0;
+    let now = || clock.sample_non_decreasing().unwrap().1.0;
     assert!(now() < due, "the running service had no live lease");
     while !std::fs::read_to_string(&events)
         .unwrap()
@@ -1261,9 +1263,10 @@ impl DatabaseHost<'_> {
         })
         .await;
         self.until(Some(DatabasePhase::Running), None).await;
-        assert!(self
-            .sql("select version()")
-            .contains(&format!("PostgreSQL {}", launch.engine_version)));
+        assert!(
+            self.sql("select version()")
+                .contains(&format!("PostgreSQL {}", launch.engine_version))
+        );
         self.sql("create table kept (value text)");
         self.sql("insert into kept values ('before the crash')");
         // Nobody can log in over the network without a password, not even
@@ -1346,7 +1349,7 @@ const SECRET: &[u8] = b"synthetic fixture secret";
 /// Fail when a file on the disk holds the secret. Returns how many
 /// directories in memory it left out.
 fn search_for_the_secret(directory: &Path) -> usize {
-    use rustix::fs::{fstatfs, open, Mode, OFlags};
+    use rustix::fs::{Mode, OFlags, fstatfs, open};
     let Ok(handle) = open(
         directory,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
@@ -1717,17 +1720,19 @@ async fn run(case: Case) {
                                 .collect(),
                             command: keeps.then(|| vec!["/hello".into()]),
                             args: keeps.then(|| {
-                                vec![match case {
-                                    Case::VolumeAfterRestart
-                                    | Case::VolumeAfterLoss
-                                    | Case::VolumeAfterKeeperLoss => "persist-hold",
-                                    Case::VolumeAfterStop => "persist-term",
-                                    Case::Restart => "count",
-                                    Case::VolumeGrowth => "persist-grow",
-                                    Case::VolumeFull => "persist-full",
-                                    _ => "persist",
-                                }
-                                .into()]
+                                vec![
+                                    match case {
+                                        Case::VolumeAfterRestart
+                                        | Case::VolumeAfterLoss
+                                        | Case::VolumeAfterKeeperLoss => "persist-hold",
+                                        Case::VolumeAfterStop => "persist-term",
+                                        Case::Restart => "count",
+                                        Case::VolumeGrowth => "persist-grow",
+                                        Case::VolumeFull => "persist-full",
+                                        _ => "persist",
+                                    }
+                                    .into(),
+                                ]
                             }),
                             environment: managed.then(|| {
                                 vec![EnvironmentVariable {
@@ -1876,7 +1881,7 @@ async fn run(case: Case) {
             match member::contact_mesh(&state, &key, request).await {
                 Ok(_) => break,
                 Err(Failure::Network) if managed => {
-                    tokio::time::sleep(Duration::from_millis(100)).await
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
                 Err(err) => panic!("test member mesh publication failed: {err:?}"),
             }
@@ -2490,9 +2495,10 @@ async fn run(case: Case) {
                             RemoteResult::Accepted
                             | RemoteResult::Downloading { .. }
                             | RemoteResult::Started => {
-                                assert!(copy
-                                    .attachment
-                                    .is_some_and(|a| a.attached && a.work == work));
+                                assert!(
+                                    copy.attachment
+                                        .is_some_and(|a| a.attached && a.work == work)
+                                );
                             }
                             RemoteResult::Exited {
                                 container: 0,
@@ -3274,11 +3280,13 @@ async fn run(case: Case) {
     else {
         panic!("expected client execution after its committed exit");
     };
-    assert!(!client_view
-        .resource
-        .conditions
-        .iter()
-        .any(|entry| PermanentHold::is_start_reason(&entry.reason)));
+    assert!(
+        !client_view
+            .resource
+            .conditions
+            .iter()
+            .any(|entry| PermanentHold::is_start_reason(&entry.reason))
+    );
     let queue_path = local.path().join("queue");
     let permit = progress.work.permit.id;
     tokio::time::timeout(DEADLINE, async {
@@ -3335,7 +3343,7 @@ async fn run(case: Case) {
     let initial_cutoff = control.first_cutoff_ms.load(Ordering::Acquire);
     assert!(initial_cutoff > 0);
     tokio::time::timeout(Duration::from_secs(100), async {
-        while queue.sample().unwrap().1 .0 / 1_000_000 <= initial_cutoff {
+        while queue.sample().unwrap().1.0 / 1_000_000 <= initial_cutoff {
             let _ = host_member.pass(&probe, Some(&queue), &mut exchange).await;
             assert!(namespace_pin.exists(), "server lost its project attachment");
             tokio::time::sleep(Duration::from_millis(750)).await;
@@ -3612,9 +3620,11 @@ async fn run(case: Case) {
                             execution.reservation_revision,
                             work.permit.reservation_revision
                         );
-                        assert!(!serde_json::to_string(&execution.resource)
-                            .unwrap()
-                            .contains("fixture: known container stderr"));
+                        assert!(
+                            !serde_json::to_string(&execution.resource)
+                                .unwrap()
+                                .contains("fixture: known container stderr")
+                        );
                         break slot;
                     }
                 }
@@ -3807,5 +3817,7 @@ async fn run(case: Case) {
     })
     .await
     .unwrap();
-    println!("enrolled dedicated host verified authority, pulled, attached, started, fenced and detached");
+    println!(
+        "enrolled dedicated host verified authority, pulled, attached, started, fenced and detached"
+    );
 }

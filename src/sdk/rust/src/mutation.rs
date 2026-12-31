@@ -17,22 +17,22 @@
 //! retry says nothing about the earlier dispatch.
 
 use crate::{
-    backoff::{after, retry_after_delay, retry_delay, wait_until},
-    client::{interpret, Call},
-    transport::Request,
     ApiError, ApiResponse, CanaveralClient, Credentials, Error, ErrorCode, InvalidResponseError,
     TransportError,
+    backoff::{after, retry_after_delay, retry_delay, wait_until},
+    client::{Call, interpret},
+    transport::Request,
 };
 use std::{
     fmt,
     time::{Duration, SystemTime},
 };
-use tokio::time::{sleep, timeout_at, Instant};
+use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 /// The daemon keeps operation receipts for 24 hours. The SDK replays only
 /// inside that window.
-pub(crate) const RECEIPT_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+pub(crate) const RECEIPT_WINDOW: Duration = Duration::from_hours(24);
 
 /// Codes that establish a mutation's outcome when they answer a same-ID retry
 /// after an earlier dispatch left the outcome unknown. A code belongs here
@@ -164,6 +164,10 @@ impl UncertainMutationError {
     }
 }
 
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "the private `call` stays out of the output without a mark"
+)]
 impl fmt::Debug for UncertainMutationError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("UncertainMutationError")
@@ -215,7 +219,7 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    pub fn may_have_committed(&self) -> bool {
+    pub(crate) fn may_have_committed(&self) -> bool {
         self.outcome.is_some()
     }
 
@@ -283,7 +287,7 @@ async fn exchange(client: &CanaveralClient, request: &Request) -> Answer {
             match interpret(response) {
                 Ok(response) => return Answer::Success(response),
                 Err(Error::Api(error)) if refused_before_change(&error) => {
-                    return Answer::Refused(error)
+                    return Answer::Refused(error);
                 }
                 Err(error) => {
                     let retry_after = error.retry_after_header().map(str::to_owned);
@@ -490,8 +494,8 @@ fn uncertain(call: &Call, progress: &Progress) -> Error {
 mod tests {
     use super::*;
     use crate::{
-        testing::{FakeApi, FakeResponse},
         CertificateProblem,
+        testing::{FakeApi, FakeResponse},
     };
     use serde_json::json;
 

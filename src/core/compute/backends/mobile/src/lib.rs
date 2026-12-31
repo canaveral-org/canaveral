@@ -26,7 +26,7 @@ mod store;
 mod traces;
 
 pub use android::{
-    foreign_mapping, AndroidConfig, AndroidDriver, GUEST_HOST_ALIAS, LEASE_ISOLATION_ARGUMENTS,
+    AndroidConfig, AndroidDriver, GUEST_HOST_ALIAS, LEASE_ISOLATION_ARGUMENTS, foreign_mapping,
 };
 pub use assignment::{
     AndroidDevice, Arch, Assignment, Desired, Device, Ended, IosDevice, IsolationClass, Offer,
@@ -35,8 +35,8 @@ pub use assignment::{
 pub use error::{Class, Code, MobileError, Result};
 pub use host::{
     Canary, ClockSample, Command, CommandOutput, CommandRunner, Host, LaunchFailure, Platform,
-    RunFailure, SimulatorTree, Supervised, SupervisorState, SupervisorStatus, TreeProbe, TreeState,
-    SUPERVISOR_REFUSED,
+    RunFailure, SUPERVISOR_REFUSED, SimulatorTree, Supervised, SupervisorState, SupervisorStatus,
+    TreeProbe, TreeState,
 };
 pub use ios::{IosConfig, IosDriver, IosImage, SimulatorTarget, SimulatorTools};
 pub use lease::{Grant, GrantSource};

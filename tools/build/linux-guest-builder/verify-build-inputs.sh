@@ -27,15 +27,15 @@ gpgv --keyring "$DEBIAN_ARCHIVE_KEYRING" --status-fd 3 erofs-Release.gpg erofs-R
 require_primary_signature erofs-release.status "$DEBIAN_PRIMARIES"
 fetch https://deb.debian.org/debian/dists/trixie/main/source/Sources.xz erofs-Sources.xz
 awk '$3=="main/source/Sources.xz" && length($1)==64 {print $1 "  erofs-Sources.xz"; found=1} END {if (!found) exit 1}' erofs-Release | shasum -a256 -c -
-xz -dc erofs-Sources.xz > erofs-Sources
+xz -dc erofs-Sources.xz >erofs-Sources
 # Match exact package/version, then authenticate its .dsc through Sources SHA256.
-awk 'BEGIN {RS=""} /^Package: erofs-utils\n/ && /\nVersion: 1.8.6-1\n/ {print; found=1} END {if (!found) exit 1}' erofs-Sources > erofs-source-entry
+awk 'BEGIN {RS=""} /^Package: erofs-utils\n/ && /\nVersion: 1.8.6-1\n/ {print; found=1} END {if (!found) exit 1}' erofs-Sources >erofs-source-entry
 fetch https://deb.debian.org/debian/pool/main/e/erofs-utils/erofs-utils_1.8.6-1.dsc erofs-utils_1.8.6-1.dsc
 awk '/^Checksums-Sha256:/ {section=1; next} section && /^[^ ]/ {section=0} section && $3=="erofs-utils_1.8.6-1.dsc" {print $1 "  " $3; found=1} END {if (!found) exit 1}' erofs-source-entry | shasum -a256 -c -
 fetch https://deb.debian.org/debian/pool/main/e/erofs-utils/erofs-utils_1.8.6.orig.tar.gz erofs-utils-1.8.6.tar.gz
 awk '/^Checksums-Sha256:/ {section=1; next} section && /^[^ ]/ {section=0} section && $3=="erofs-utils_1.8.6.orig.tar.gz" {print $1 "  erofs-utils-1.8.6.tar.gz"; found=1} END {if (!found) exit 1}' erofs-utils_1.8.6-1.dsc | shasum -a256 -c -
 # Pins are additional constraints, never substitutes for signature authentication.
 printf '%s\n' \
- 'a48fb1e853be56ce9b8e2751f5464dbd5e16440cd81e237920f3a5e7e806333e  rust-1.99.1-aarch64-unknown-linux-gnu.tar.xz' \
- '2f3eb0d0610e2b7f6b2121d106e2490ac648decfa0c09b30873bdfc60de6c1ab  rust-std-1.99.1-aarch64-unknown-linux-musl.tar.xz' \
- '5b221dc3fd6d151425b30534ede46fb7a90dc233a8659cba0372796b0a066547  erofs-utils-1.8.6.tar.gz' | shasum -a256 -c -
+  'a48fb1e853be56ce9b8e2751f5464dbd5e16440cd81e237920f3a5e7e806333e  rust-1.99.1-aarch64-unknown-linux-gnu.tar.xz' \
+  '2f3eb0d0610e2b7f6b2121d106e2490ac648decfa0c09b30873bdfc60de6c1ab  rust-std-1.99.1-aarch64-unknown-linux-musl.tar.xz' \
+  '5b221dc3fd6d151425b30534ede46fb7a90dc233a8659cba0372796b0a066547  erofs-utils-1.8.6.tar.gz' | shasum -a256 -c -

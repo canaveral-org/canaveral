@@ -2,8 +2,8 @@ use super::*;
 use crate::storage_host::{VolumeCall, VolumeDriver, VolumeEffect};
 use canaveral_domain::{VolumeEngineFloor, VolumeEvent};
 use canaveral_volume::{
-    snapshot, Confinement, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes,
-    Request as EngineRequest, VolumeId,
+    Confinement, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes,
+    Request as EngineRequest, VolumeId, snapshot,
 };
 use std::fs::{File, OpenOptions};
 use std::num::NonZeroU64;
@@ -279,7 +279,7 @@ async fn a_volume_reaches_the_other_node_and_both_name_the_same_content() {
         })
         .await;
     assert_eq!(control.sent(), control.received());
-    assert!(source.content() == target.content());
+    assert_eq!(source.content(), target.content());
     // The filesystem keeps the ID it was made with.
     assert_eq!(
         content::origin(&target.disk(), target.floor.copy_id).unwrap(),
@@ -333,7 +333,7 @@ async fn a_restored_volume_keeps_the_id_of_its_filesystem_when_it_moves() {
     let room = engine.restore_target(restored.identity, none).unwrap();
     snapshots.restore(id, &room, &stop).unwrap();
     drop(room);
-    assert!(source.content() == content);
+    assert_eq!(source.content(), content);
 
     let mut control = Control::new(VolumeMovePass::Final);
     control
@@ -341,7 +341,7 @@ async fn a_restored_volume_keeps_the_id_of_its_filesystem_when_it_moves() {
             control.sent().is_some() && control.received().is_some()
         })
         .await;
-    assert!(target.content() == content);
+    assert_eq!(target.content(), content);
     assert_eq!(
         content::filesystem(&target.disk(), target.floor.copy_id).unwrap(),
         content::Filesystem::Ready(first)
@@ -383,11 +383,13 @@ async fn either_node_can_restart_at_any_turn() {
             })
             .await;
         assert_eq!(control.sent(), control.received());
-        assert!(source.content() == target.content());
-        assert!(!control
-            .reports
-            .iter()
-            .any(|(_, report)| matches!(report, VolumeMoveReport::Failed { .. })));
+        assert_eq!(source.content(), target.content());
+        assert!(
+            !control
+                .reports
+                .iter()
+                .any(|(_, report)| matches!(report, VolumeMoveReport::Failed { .. }))
+        );
     }
 }
 

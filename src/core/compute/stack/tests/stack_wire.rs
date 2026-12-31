@@ -2,10 +2,10 @@
 
 use canaveral_domain::{ImageName, PermanentSpec};
 use canaveral_stack::{
-    change_body, create_body, plan, read, stack_id, Choices, File, Ids, Item, Live, Manager,
-    Reason, Support,
+    Choices, File, Ids, Item, Live, Manager, Reason, Support, change_body, create_body, plan, read,
+    stack_id,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::slice::from_ref;
 use uuid::Uuid;
 

@@ -1,12 +1,12 @@
 //! A setting's name, value and optional change, in the order they are read.
 
 use gpui_kit::{
-    base::ElementExt as _, div, AnyElement, App, ElementId, InteractiveElement as _, IntoElement,
-    Length, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, Length, ParentElement as _,
+    Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, base::ElementExt as _, div,
 };
 
-use super::{look::hsla, measure, palette, OnSelect};
+use super::{OnSelect, look::hsla, measure, palette};
 
 pub struct SettingRow {
     id: ElementId,
@@ -344,8 +344,8 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit::{
-        px, size, test::TestWindowExt as _, AppContext as _, Context, Render, TestAppContext,
-        VisualTestContext, Window,
+        AppContext as _, Context, Render, TestAppContext, VisualTestContext, Window, px, size,
+        test::TestWindowExt as _,
     };
 
     use super::*;
@@ -359,9 +359,11 @@ mod tests {
             let rows = setting_rows(
                 "example",
                 "Settings",
-                vec![SettingRow::new("disk", "Disk space", "40 GB")
-                    .note("Available to every copy.")
-                    .action("change-disk", "Change", Rc::new(|_, _| {}))],
+                vec![
+                    SettingRow::new("disk", "Disk space", "40 GB")
+                        .note("Available to every copy.")
+                        .action("change-disk", "Change", Rc::new(|_, _| {})),
+                ],
                 cx,
             );
             if self.in_panel {

@@ -32,3 +32,6 @@ gotatun = { version = "=0.10.3", default-features = false, features = ["ring"] }
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
 blake2 = "0.10"
 ring = "0.17"
+
+[lints]
+workspace = true

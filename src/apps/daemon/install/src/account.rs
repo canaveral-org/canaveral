@@ -4,8 +4,8 @@
 //! and `dsimport` can stop after creating a record but before its attributes.
 
 use crate::{
-    host::{command, output_text},
     Error, Host, Kind, Layout, Platform, Result,
+    host::{command, output_text},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -65,7 +65,7 @@ pub(crate) struct Account {
 }
 
 impl Account {
-    pub fn owner(&self) -> (u32, u32) {
+    pub(crate) fn owner(&self) -> (u32, u32) {
         (self.uid, self.gid)
     }
 
@@ -531,7 +531,8 @@ pub(crate) fn import_document(layout: Layout, account: &Account, group: bool) ->
         return format!(
             "0x0A 0x5C 0x3A 0x2C dsRecTypeStandard:Groups 4 dsAttrTypeStandard:RecordName \
              dsAttrTypeStandard:GeneratedUID dsAttrTypeStandard:PrimaryGroupID dsAttrTypeStandard:Password\n{}:{}:{gid}:*\n",
-            account.group(), account.group_marker(),
+            account.group(),
+            account.group_marker(),
         );
     }
     format!(
@@ -539,7 +540,8 @@ pub(crate) fn import_document(layout: Layout, account: &Account, group: bool) ->
          dsAttrTypeStandard:GeneratedUID dsAttrTypeStandard:Password dsAttrTypeStandard:UniqueID \
          dsAttrTypeStandard:PrimaryGroupID dsAttrTypeStandard:RealName dsAttrTypeStandard:NFSHomeDirectory \
          dsAttrTypeStandard:UserShell dsAttrTypeNative:IsHidden\n{}:{}:*:{uid}:{gid}:{comment}:{HOME}:{MAC_SHELL}:1\n",
-        layout.account, account.marker.to_ascii_uppercase(),
+        layout.account,
+        account.marker.to_ascii_uppercase(),
     )
 }
 

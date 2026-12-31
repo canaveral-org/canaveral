@@ -12,7 +12,7 @@ use crate::apply::identity;
 /// membership. Whether they may publish a given route also depends on
 /// Network's own ingress permission record; see [`may_publish`].
 pub(in crate::apply::network) struct Publisher {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
     pub(in crate::apply::network) project: ProjectScope,
     pub(in crate::apply::network) member: Object,
     pub(in crate::apply::network) role: ProjectRole,

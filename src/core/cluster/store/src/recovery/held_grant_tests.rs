@@ -20,7 +20,7 @@
 //! only. It neither qualifies timing nor makes any store eligible to run.
 
 use super::super::super::grant::{
-    committing_term, execution_epoch, keyed_grants, renewal, save_grant, Survivor as GrantSurvivor,
+    Survivor as GrantSurvivor, committing_term, execution_epoch, keyed_grants, renewal, save_grant,
 };
 use super::*;
 
@@ -186,7 +186,7 @@ pub(super) async fn source(cut: &Cut, report: &mut Report) -> Result<HeldGrants,
     for (index, survivor) in cut.survivors.iter().enumerate() {
         if index != cut.selected {
             let other = frozen_grants(survivor, cut.epoch).await?;
-            if !other.grants.is_empty() && !(other.valid && other.restorable) {
+            if !(other.grants.is_empty() || other.valid && other.restorable) {
                 return refuse("the other survivor's held grants are not valid and restorable");
             }
             others += other.grants.len();

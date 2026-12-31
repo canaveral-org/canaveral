@@ -1,6 +1,6 @@
 use crate::disk::{
-    exclusive, no_space, owned_attachment, try_exclusive, usage, Binding, FileId, FsEvent, Root,
-    RootLock,
+    Binding, FileId, FsEvent, Root, RootLock, exclusive, no_space, owned_attachment, try_exclusive,
+    usage,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -270,7 +270,7 @@ impl Limits {
     fn valid(self) -> bool {
         (1..=4096).contains(&self.max_volumes)
             && (1..=32768).contains(&self.max_receipts)
-            && self.max_logical_bytes <= i64::MAX as u64
+            && i64::try_from(self.max_logical_bytes).is_ok()
             && self.size(self.max_logical_bytes)
     }
 
@@ -588,7 +588,7 @@ impl Journal {
             .strip_prefix(JOURNAL_MAGIC)
             .and_then(|body| body.split_at_checked(CHECKSUM_LENGTH))
             .ok_or(Error::Journal)?;
-        if checksum != &Sha256::digest(payload)[..] {
+        if checksum != &*Sha256::digest(payload) {
             return Err(Error::Journal);
         }
         let journal: Self = serde_json::from_slice(payload).map_err(|_| Error::Journal)?;
@@ -1362,42 +1362,42 @@ impl LocalVolumes {
         };
         match intent.action {
             Action::Attach(_) | Action::Delete if entry.attached.is_some() && !lapsed => {
-                return refused(Refusal::NotDetached)
+                return refused(Refusal::NotDetached);
             }
             Action::Grow(_) if entry.attached.is_some() && attachment.is_none() => {
-                return refused(Refusal::NotDetached)
+                return refused(Refusal::NotDetached);
             }
             Action::Grow(_)
                 if attachment.is_some_and(|handle| {
                     entry.attached.is_none() || entry.last_holder != Some(id) || !holds(handle)
                 }) =>
             {
-                return refused(Refusal::AttachmentRequired)
+                return refused(Refusal::AttachmentRequired);
             }
             // Every attachment raises the epoch, so a committed attach always
             // raises the floor above the state before it.
             Action::Attach(_) if id.epoch <= entry.current().epoch => {
-                return refused(Refusal::Stale)
+                return refused(Refusal::Stale);
             }
             Action::Detach(_)
                 if entry.attached.is_none()
                     || entry.last_holder != Some(id)
                     || !(attachment.is_some_and(holds) || retrying_detach()) =>
             {
-                return refused(Refusal::AttachmentRequired)
+                return refused(Refusal::AttachmentRequired);
             }
             Action::Detach(proof)
                 if proof.is_some_and(|proof| proof.stopped != id)
                     || (entry.attached == Some(Exposure::Path) && proof.is_none()) =>
             {
-                return refused(Refusal::InvalidProof)
+                return refused(Refusal::InvalidProof);
             }
             Action::Resolve(proof)
                 if entry.attached.is_none()
                     || entry.last_holder != Some(id)
                     || proof.stopped != id =>
             {
-                return refused(Refusal::InvalidProof)
+                return refused(Refusal::InvalidProof);
             }
             Action::Grow(size) if !self.limits.size(size) => return refused(Refusal::InvalidSize),
             Action::Grow(size) if size < entry.logical => return refused(Refusal::Shrink),

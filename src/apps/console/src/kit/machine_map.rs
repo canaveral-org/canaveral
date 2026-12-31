@@ -3,26 +3,26 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    canvas, div, ease_in_out, prelude::FluentBuilder as _, transparent_black, Animation,
-    AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle,
     FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    canvas, div, ease_in_out, prelude::FluentBuilder as _, transparent_black,
 };
 
 use crate::model::{
     look::Tone,
-    map::{Gauge, Layout, Machine, Share, Tile, BESIDE, GAP},
+    map::{BESIDE, GAP, Gauge, Layout, Machine, Share, Tile},
     text::map as words,
 };
 
-use super::{colors, gauge::gauge, hue, mark::mark, measure, points, system, Gap};
+use super::{Gap, colors, gauge::gauge, hue, mark::mark, measure, points, system};
 
 const FADE: Duration = Duration::from_millis(140);
 
 pub(crate) fn width_probe(
     report: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    canvas(report, |_, _, _, _| {})
+    canvas(report, |_, (), _, _| {})
         .absolute()
         .top_0()
         .left_0()

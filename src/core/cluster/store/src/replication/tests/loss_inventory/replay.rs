@@ -117,11 +117,13 @@ async fn leave_minority(group: &mut Group, authority: LeaderCommandAuthority) ->
         group.applied(replica, slot - 1).await;
         assert_eq!(follower.oldest_historical_loss_pin().await.unwrap(), None);
         let mut reader = crate::raft::Backend(follower.database.clone());
-        assert!(reader
-            .try_get_log_entries(slot..=slot)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            reader
+                .try_get_log_entries(slot..=slot)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
     group.stop(0).await;
     assert!(write.await.unwrap().is_err());
@@ -277,10 +279,12 @@ async fn replay_after_snapshot(
     let before = store.health().await.unwrap().last_applied;
     for now in [600, 600 + WAIT - 1] {
         loss_clock(&group.gates[2], 102, now);
-        assert!(store
-            .propose_leader_command(restored, command.clone())
-            .await
-            .is_err());
+        assert!(
+            store
+                .propose_leader_command(restored, command.clone())
+                .await
+                .is_err()
+        );
         assert_eq!(store.health().await.unwrap().last_applied, before);
         assert_eq!(store.oldest_historical_loss_pin().await.unwrap(), None);
     }

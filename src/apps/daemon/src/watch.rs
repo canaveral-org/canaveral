@@ -1,15 +1,15 @@
 use crate::{
+    ApiResult, Limits,
     api::State,
     auth,
     cursor::{Owner, Position},
     now,
     transport::ConnectionPermit,
-    ApiResult, Limits,
 };
 use axum::{
     extract::{
-        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         FromRequestParts,
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
     http::{header, request::Parts, uri::Authority},
     response::Response,
@@ -22,8 +22,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{watch, OwnedSemaphorePermit, Semaphore},
-    time::{interval_at, timeout, timeout_at, Instant, MissedTickBehavior},
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    time::{Instant, MissedTickBehavior, interval_at, timeout, timeout_at},
 };
 use uuid::Uuid;
 
@@ -434,8 +434,8 @@ async fn serve_watch<S: Store>(
     let interval = state.config.limits.watch_ping_interval;
     let mut ping = interval_at(Instant::now() + interval, interval);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut sequence = 0u64;
-    let mut answered = 0u64;
+    let mut sequence = 0_u64;
+    let mut answered = 0_u64;
 
     loop {
         tokio::select! {
@@ -562,7 +562,7 @@ fn token<S>(state: &State<S>, owner: Owner, scope: Scope, cursor: Cursor) -> Api
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{api::build_state, ApiConfig};
+    use crate::{ApiConfig, api::build_state};
 
     struct CheckpointStore;
 

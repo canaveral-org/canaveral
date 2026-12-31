@@ -62,8 +62,8 @@ fn separate_supervisor_confirms_real_kvm_watchdog_halt() {
 #[cfg(all(target_os = "macos", feature = "native-host-fixture"))]
 #[test]
 #[ignore = "requires an operator-approved Apple silicon Mac, a pre-signed helper and pinned guest media"]
-fn separate_supervisor_echoes_past_the_first_lease_after_renewal_then_confirms_apple_framework_stop(
-) {
+fn separate_supervisor_echoes_past_the_first_lease_after_renewal_then_confirms_apple_framework_stop()
+ {
     exercise::<apple::Apple>(
         "separate_supervisor_echoes_past_the_first_lease_after_renewal_then_confirms_apple_framework_stop",
         true,

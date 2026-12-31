@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::{AgentConnection, TargetCheck, TargetConnector};
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use canaveral_agent_protocol as wire;
 use canaveral_domain_cluster::{HostPlatform, Node, NodeCluster, NodeInventory, PublicControlCa};
 use canaveral_domain_foundation::Timestamp;
@@ -207,8 +207,7 @@ impl CommittedState for State {
                 Err(BulkLeaseRefusal::WrongTenant)
             } else if target.node.node_id != self.caller.target.node.node_id {
                 Err(BulkLeaseRefusal::WrongExecution)
-            } else if !node.is_some_and(|node| node.cluster.incarnation == target.node.incarnation)
-            {
+            } else if node.is_none_or(|node| node.cluster.incarnation != target.node.incarnation) {
                 Err(BulkLeaseRefusal::StaleIncarnation)
             } else if node.is_some_and(|node| node.cluster.placement.fenced) {
                 Err(BulkLeaseRefusal::Fenced)
@@ -434,7 +433,7 @@ impl Loopback {
 }
 
 pub async fn answer_guest(stream: &mut tokio::io::DuplexStream, binding: wire::Binding) {
-    answer_guest_offer(stream, binding, true).await
+    answer_guest_offer(stream, binding, true).await;
 }
 
 pub async fn answer_guest_offer(

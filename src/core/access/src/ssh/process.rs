@@ -1,14 +1,14 @@
 use super::{
-    pending::{Attempt, Pending},
-    transport::{deadline, Connection, Dialer},
     CapabilityResult, MAX_SSH_JOBS,
+    pending::{Attempt, Pending},
+    transport::{Connection, Dialer, deadline},
 };
 use canaveral_capability::{
-    path_parts, ByteRange, Bytes, CommandStatus, Error, Limits, Process, ProcessState,
-    TerminalOutput,
+    ByteRange, Bytes, CommandStatus, Error, Limits, Process, ProcessState, TerminalOutput,
+    path_parts,
 };
 use canaveral_domain_foundation::ErrorCode;
-use russh::{client, ChannelMsg, ChannelWriteHalf, Sig};
+use russh::{ChannelMsg, ChannelWriteHalf, Sig, client};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -514,7 +514,10 @@ async fn buffer(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 /// How a job's channel stopped being read.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Ended {
@@ -532,7 +535,10 @@ enum Ended {
 /// transport belongs to this task alone, so an unread buffer here pauses no
 /// other job, and the transport closes on every exit path: a normal close,
 /// cancel, deadline, eviction, or a panic that drops the task.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 async fn pump(
     connection: Connection,
     mut reader: russh::ChannelReadHalf,
@@ -582,7 +588,7 @@ async fn pump(
     };
     let ended = tokio::select! {
         biased;
-        _ = stop.notified() => Ended::Stopped,
+        () = stop.notified() => Ended::Stopped,
         ran = tokio::time::timeout_at(end, run) => ran.unwrap_or(Ended::Expired),
     };
     if let Ok(mut state) = status.lock() {

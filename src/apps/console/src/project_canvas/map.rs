@@ -381,9 +381,8 @@ impl Map {
 
     fn database(&mut self, database: &DatabaseResource, plugins: &[Plugin]) {
         let thing = Thing::Database(database.id);
-        let state = databases::server_phase(database)
-            .map(|(tone, text)| BlockState { tone, text })
-            .unwrap_or_else(|| BlockState {
+        let state = databases::server_phase(database).map_or_else(
+            || BlockState {
                 tone: Tone::Idle,
                 text: match database.status.as_ref().map(|status| &status.phase) {
                     Some(canaveral_sdk::types::DatabaseStatusPhase::Declared) => {
@@ -392,7 +391,9 @@ impl Map {
                     _ => text::DATABASE_UNKNOWN,
                 }
                 .into(),
-            });
+            },
+            |(tone, text)| BlockState { tone, text },
+        );
         let mut rows = Vec::new();
         match database.service_id {
             Some(id) if self.blocks.contains_key(&Thing::Service(id)) => {
@@ -499,7 +500,7 @@ impl Map {
             }
             // What was borrowed is not a block, so it is named and not joined.
             PermanentRouteConfigBackend::Environment(environment) => {
-                rows.push(row(text::SENDS_TO, text::environment(environment.port)))
+                rows.push(row(text::SENDS_TO, text::environment(environment.port)));
             }
         }
         let state = match (&route.state, gone) {

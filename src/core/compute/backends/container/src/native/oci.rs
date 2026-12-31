@@ -1,5 +1,5 @@
 use crate::attached_volumes::{self, DirectoryMount};
-use crate::{spec::is_launcher, AttachedNetwork, ContainerSpec, Error};
+use crate::{AttachedNetwork, ContainerSpec, Error, spec::is_launcher};
 use serde_json::json;
 
 #[cfg(target_os = "linux")]
@@ -156,7 +156,10 @@ fn matches_spec(
         )?)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn render(
     member: &ContainerSpec,
     cgroup: &str,
@@ -375,7 +378,7 @@ fn render(
             "type":"tmpfs",
             "source":"tmpfs",
             "options":["nosuid","noexec","nodev","tmpcopyup","mode=1777",
-                format!("size={}k", canaveral_domain::TEMPORARY_FOLDER_BYTES >> 10)]
+                format!("size={}k", canaveral_domain_container::TEMPORARY_FOLDER_BYTES >> 10)]
         }));
     }
     for directory in directories {
@@ -416,7 +419,7 @@ fn render(
             "cgroupsPath": cgroup,
             "resources": {
                 "devices": [{"allow":false,"access":"rwm"}],
-                "cpu":{"quota":u64::from(member.limits.cpu_millis)*100,"period":100000},
+                "cpu":{"quota":u64::from(member.limits.cpu_millis)*100,"period":100_000},
                 "memory":{"limit":member.limits.memory_bytes,"swap":member.limits.memory_bytes},
                 "pids":{"limit":member.limits.processes}
             },
@@ -457,7 +460,7 @@ fn render(
         .iter()
         .position(|rule| rule["names"][0] == "socket")
         .expect("the AF_UNIX rule is present");
-    rules.splice(unix + 1..unix + 1, internet_socket_rules(rendering));
+    rules.splice((unix + 1)..=unix, internet_socket_rules(rendering));
     if rendering >= Rendering::FileCalls {
         // Databases set the mode of their own files and lock them. A set-user-ID
         // bit gives nothing: a process owns only files of its own user, it can
@@ -684,28 +687,32 @@ mod tests {
             secret: SecretId(id(3)),
             destination: "/secret".into(),
         });
-        assert!(spec(
-            &invalid,
-            cgroup,
-            owner,
-            None,
-            &directories,
-            &[],
-            Rendering::CURRENT
-        )
-        .is_err());
+        assert!(
+            spec(
+                &invalid,
+                cgroup,
+                owner,
+                None,
+                &directories,
+                &[],
+                Rendering::CURRENT
+            )
+            .is_err()
+        );
         invalid.secrets.clear();
         invalid.volumes.clear();
-        assert!(spec(
-            &invalid,
-            cgroup,
-            owner,
-            None,
-            &directories,
-            &[],
-            Rendering::CURRENT
-        )
-        .is_err());
+        assert!(
+            spec(
+                &invalid,
+                cgroup,
+                owner,
+                None,
+                &directories,
+                &[],
+                Rendering::CURRENT
+            )
+            .is_err()
+        );
 
         for mount in [
             mounted(3, "/config", true),
@@ -724,16 +731,18 @@ mod tests {
                     source: "/run/pilot/media",
                 },
             ];
-            assert!(spec(
-                &invalid,
-                cgroup,
-                owner,
-                None,
-                &bindings,
-                &[],
-                Rendering::CURRENT
-            )
-            .is_err());
+            assert!(
+                spec(
+                    &invalid,
+                    cgroup,
+                    owner,
+                    None,
+                    &bindings,
+                    &[],
+                    Rendering::CURRENT
+                )
+                .is_err()
+            );
         }
     }
 
@@ -915,16 +924,18 @@ mod tests {
             "source":"/run/fixture/resolv.conf",
             "options":["bind","ro","nosuid","nodev","noexec"]
         })));
-        assert!(!matches_spec(
-            &member,
-            cgroup,
-            owner,
-            None,
-            &[],
-            &attached,
-            std::env::consts::ARCH,
-        )
-        .unwrap());
+        assert!(
+            !matches_spec(
+                &member,
+                cgroup,
+                owner,
+                None,
+                &[],
+                &attached,
+                std::env::consts::ARCH,
+            )
+            .unwrap()
+        );
     }
 
     #[test]
@@ -1093,19 +1104,23 @@ mod tests {
             assert_eq!(process["noNewPrivileges"], true);
             assert_eq!(process["oomScoreAdj"], 1000);
             assert_eq!(process["user"]["uid"], 65534);
-            assert!(process["capabilities"]
-                .as_object()
-                .unwrap()
-                .values()
-                .all(|list| list.as_array().unwrap().is_empty()));
-            for (name, cap) in [("RLIMIT_CORE", 0), ("RLIMIT_NOFILE", 1024)] {
-                assert!(process["rlimits"]
-                    .as_array()
+            assert!(
+                process["capabilities"]
+                    .as_object()
                     .unwrap()
-                    .iter()
-                    .any(|entry| entry["type"] == name
-                        && entry["soft"] == cap
-                        && entry["hard"] == cap));
+                    .values()
+                    .all(|list| list.as_array().unwrap().is_empty())
+            );
+            for (name, cap) in [("RLIMIT_CORE", 0), ("RLIMIT_NOFILE", 1024)] {
+                assert!(
+                    process["rlimits"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|entry| entry["type"] == name
+                            && entry["soft"] == cap
+                            && entry["hard"] == cap)
+                );
             }
             assert_eq!(process["rlimits"].as_array().unwrap().len(), 2);
             assert_eq!(value["root"]["readonly"], true);
@@ -1122,10 +1137,12 @@ mod tests {
                 "/proc/uptime",
                 "/sys/firmware",
             ] {
-                assert!(value["linux"]["maskedPaths"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&Value::from(masked)));
+                assert!(
+                    value["linux"]["maskedPaths"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&Value::from(masked))
+                );
             }
             assert_eq!(value["linux"]["seccomp"]["defaultAction"], "SCMP_ACT_ERRNO");
             let allow: Vec<_> = value["linux"]["seccomp"]["syscalls"]
@@ -1151,10 +1168,12 @@ mod tests {
                 "sched_setparam",
                 "sched_setscheduler",
             ] {
-                assert!(!allow.iter().any(|rule| rule["names"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&Value::from(forbidden))));
+                assert!(!allow.iter().any(|rule| {
+                    rule["names"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&Value::from(forbidden))
+                }));
             }
             for (name, wanted) in [("socketpair", vec![1]), ("prctl", vec![15, 16, 39, 1])] {
                 let mut selected = Vec::new();

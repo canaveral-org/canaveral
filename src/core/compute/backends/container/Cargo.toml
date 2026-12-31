@@ -9,7 +9,7 @@ rust-version.workspace = true
 description = "Owned, journaled Linux container replicas behind the containerd adapter"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-canaveral-domain = { path = "../../../domain" }
+canaveral-domain-container = { path = "domain" }
 flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots"] }
 ring = "0.17"
@@ -28,7 +28,14 @@ hyper = { version = "1", features = ["client", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 prost = "=0.14.4"
 rustix = { version = "1.1", features = ["time"] }
-tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = [
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt-multi-thread",
+  "time",
+] }
 
 [[test]]
 name = "containerd_native"
@@ -47,4 +54,9 @@ hyper = { version = "1", features = ["server"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+canaveral-domain-cluster = { path = "../../../cluster/placement" }
+canaveral-domain-foundation = { path = "../../../foundation" }
 tokio = { version = "1", features = ["macros", "test-util"] }
+
+[lints]
+workspace = true

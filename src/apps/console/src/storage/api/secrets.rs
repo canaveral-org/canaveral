@@ -2,14 +2,14 @@
 //! new value and delete one. No answer holds a value.
 
 use canaveral_sdk::{
-    types::{Id, SecretPatch, SecretPut},
     Secret, Uuid,
+    types::{Id, SecretPatch, SecretPut},
 };
 use gpui_kit::App;
 
 use super::{
-    changes::{client, send},
     MutationId,
+    changes::{client, send},
 };
 use crate::model::errors::Wording;
 

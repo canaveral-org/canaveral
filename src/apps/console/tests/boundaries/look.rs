@@ -341,7 +341,7 @@ fn look_count(source: &str) -> usize {
 
 #[test]
 fn the_appearance_guard_recognises_shorthand_and_renamed_imports() {
-    let code = r#"
+    let code = r"
         use gpui_kit::{px as pixels, Styled as Appearance, Rems as FontUnits};
         div().p_1p5().text_3xl().italic().style();
         Appearance::h(div(), pixels(8.));
@@ -350,7 +350,7 @@ fn the_appearance_guard_recognises_shorthand_and_renamed_imports() {
         let width = bounds.right();
         let bottom = some_rectangle.bottom();
         div().right(pixels(8.)).bottom_0();
-    "#;
+    ";
     assert_eq!(look_count(code), 11);
 }
 
@@ -524,7 +524,7 @@ fn sized_method(method: &str) -> bool {
 
 #[test]
 fn the_measure_guard_checks_named_shorthand_and_local_numeric_bindings() {
-    let code = r#"
+    let code = r"
         use gpui_kit::px as pixels;
         const PADDING: f32 = 8.;
         let width = 24.;
@@ -532,7 +532,7 @@ fn the_measure_guard_checks_named_shorthand_and_local_numeric_bindings() {
         div().p(pixels(PADDING)).w(width).gap(points(step)).text_2xs().py_1p5();
         let fitted = bounds.size.width / 2.;
         div().w(pixels(fitted)).text_size(measure::DETAIL);
-    "#;
+    ";
     assert_eq!(
         unnamed_sizes(code),
         ["pixels", "w", "points", "text_2xs", "py_1p5"]
@@ -564,9 +564,11 @@ fn part_types(source: &str) -> BTreeSet<&str> {
     tokens(visible_source(source))
         .windows(3)
         .filter_map(|words| match words {
-            [Word("RenderOnce" | "IntoElement" | "Element"), Word("for"), Word(name)] => {
-                Some(*name)
-            }
+            [
+                Word("RenderOnce" | "IntoElement" | "Element"),
+                Word("for"),
+                Word(name),
+            ] => Some(*name),
             _ => None,
         })
         .collect()

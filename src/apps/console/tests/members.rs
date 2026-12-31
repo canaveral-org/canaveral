@@ -10,11 +10,11 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, dialog_open, open, operations, press, settle, spoken, visit, Fixture, ADA_IN_LAB, GRACE,
-    GRACE_SETUP, LAB, PENDING,
+    ADA_IN_LAB, Fixture, GRACE, GRACE_SETUP, LAB, PENDING, click, dialog_open, open, operations,
+    press, settle, spoken, visit,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Example Works, where Ada Example is a member, not an owner.
 const WORKS: &str = "7e000000-0000-4000-8000-000000000002";
@@ -301,9 +301,11 @@ async fn the_last_owner_cannot_be_removed(cx: &mut TestAppContext) {
     answer_reload(&fixture);
     click(cx, window, "submit");
     assert!(!dialog_open(cx, window));
-    assert!(request(&fixture, "deleteOrganisationMember")
-        .path
-        .ends_with(GRACE));
+    assert!(
+        request(&fixture, "deleteOrganisationMember")
+            .path
+            .ends_with(GRACE)
+    );
     assert_eq!(count(&fixture, "listOrganisationMembers"), 2);
 }
 
@@ -462,9 +464,11 @@ async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
         &format!("audit-details-{GRACE_SETUP}"),
     );
     settle(cx);
-    assert!(request(&fixture, "getSetupAudit")
-        .path
-        .ends_with(GRACE_SETUP));
+    assert!(
+        request(&fixture, "getSetupAudit")
+            .path
+            .ends_with(GRACE_SETUP)
+    );
     let tree = spoken(cx, window);
     for expected in [
         "For: Grace Example",

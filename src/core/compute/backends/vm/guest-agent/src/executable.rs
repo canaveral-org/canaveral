@@ -201,11 +201,13 @@ async fn serve_vsock(
 #[cfg(unix)]
 fn inherited_broker(fd: i32) -> Option<std::os::unix::net::UnixStream> {
     use std::os::fd::{FromRawFd, OwnedFd};
-    // SAFETY: F_GETFD checks that fd is open; the supervisor transfers this
-    // inherited descriptor's ownership to the binary. Exclude standard I/O.
+    // SAFETY: F_GETFD takes no argument, and fcntl rejects a number that is not open. Exclude
+    // standard I/O.
     if fd < 3 || unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
         return None;
     }
+    // SAFETY: `fd` is open, and the supervisor transfers this inherited descriptor's ownership to
+    // the binary, which adopts it only here.
     let owned = unsafe { OwnedFd::from_raw_fd(fd) };
     crate::broker_from_fd(owned).ok()
 }

@@ -41,10 +41,16 @@ cleanup() {
     done
   fi
   if [[ $topology_a == true ]]; then
-    prepare_topology teardown "$host_a" "$a" "$control_node" 1 2 192.0.2.2 || { ip netns del "$a"; result=1; }
+    prepare_topology teardown "$host_a" "$a" "$control_node" 1 2 192.0.2.2 || {
+      ip netns del "$a"
+      result=1
+    }
   fi
   if [[ $topology_b == true ]]; then
-    prepare_topology teardown "$host_b" "$b" "$member_node" 2 1 192.0.2.6 || { ip netns del "$b"; result=1; }
+    prepare_topology teardown "$host_b" "$b" "$member_node" 2 1 192.0.2.6 || {
+      ip netns del "$b"
+      result=1
+    }
   fi
   for ns in "$host_a" "$host_b" "$router" "$guest"; do ip netns del "$ns" 2>/dev/null || true; done
   if mountpoint -q "$pins"; then umount "$pins" || result=1; fi
@@ -167,13 +173,17 @@ management_route() {
   route=$(mesh_run ip -n "$1" -j -4 route get "$2") || return
   jq -ce 'select(type == "array" and length == 1) | .[0] |
     select(.dev | type == "string") | {dev, prefsrc, gateway, via}' <<<"$route" ||
-    { printf 'Expected one management route to %s in %s, observed: %s\n' "$2" "$1" "$route" >&2; return 1; }
+    {
+      printf 'Expected one management route to %s in %s, observed: %s\n' "$2" "$1" "$route" >&2; return 1
+    }
 }
 assert_management_route() {
   local namespace=$1 target=$2 expected=$3 actual
   actual=$(management_route "$namespace" "$target") || return
   jq -en --argjson expected "$expected" --argjson actual "$actual" '$expected == $actual' >/dev/null ||
-    { printf 'Management route to %s in %s changed\n  expected: %s\n  observed: %s\n' "$target" "$namespace" "$expected" "$actual" >&2; return 1; }
+    {
+      printf 'Management route to %s in %s changed\n  expected: %s\n  observed: %s\n' "$target" "$namespace" "$expected" "$actual" >&2; return 1
+    }
 }
 old_a=$(management_route "$host_a" 192.0.2.2)
 old_b=$(management_route "$host_b" 192.0.2.6)
@@ -236,7 +246,7 @@ data_path() {
 }
 both_paths() {
   a_overlay=$(data_path "$member_dir" "$control_node") &&
-  b_overlay=$(data_path "$control_dir" "$member_node")
+    b_overlay=$(data_path "$control_dir" "$member_node")
 }
 wait_for 60 both_paths
 ping_peer() {
@@ -321,7 +331,7 @@ echo 'ASSERT ACTUAL_DAEMON_MESH_AUTHORITY_RECOVERY'
 
 remove_member() {
   cli node show "$member_node" >"$scratch/member-node" &&
-  cli node remove "$member_node" --version "$(jq -er .version "$scratch/member-node")" >/dev/null
+    cli node remove "$member_node" --version "$(jq -er .version "$scratch/member-node")" >/dev/null
 }
 wait_for 15 remove_member
 withdrawn() {

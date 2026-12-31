@@ -81,7 +81,10 @@ mod tests {
                 Some("/var/lib/app"),
             ),
             // Its parent is a system directory, so the folder itself is named.
-            ("mkdir: can't create directory '/var/app/': Read-only file system", Some("/var/app")),
+            (
+                "mkdir: can't create directory '/var/app/': Read-only file system",
+                Some("/var/app"),
+            ),
             ("mkdir /data: read-only file system", Some("/data")),
             // The last message counts.
             (

@@ -7,7 +7,9 @@
 # with canaveral beside it)
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-[[ $# == 1 && -x $1 && -x $(dirname "$1")/canaveral ]] || { echo 'usage: test-linux.sh CANAVERALD' >&2; exit 2; }
+[[ $# == 1 && -x $1 && -x $(dirname "$1")/canaveral ]] || {
+  echo 'usage: test-linux.sh CANAVERALD' >&2; exit 2
+}
 if [[ $EUID != 0 ]]; then exec sudo -n --preserve-env=CNV_HTTPS_RUNTIME,CNV_HTTPS_LOG_LINES bash "$0" "$1"; fi
 # Clean-up kills every process it can see, so go on only as process 1.
 if [[ ${CNV_HTTPS_INSIDE:-} != 1 || $$ != 1 ]]; then
@@ -119,7 +121,10 @@ disabled_plugins = ["io.containerd.cri.v1.images", "io.containerd.cri.v1.runtime
 [grpc]
   address = "$host/run/containerd.sock"
 TOML
-(umask 022; PATH="$tools/bin:$PATH" in_ns host "$tools/bin/containerd" --config "$host/containerd.toml" >"$scratch/containerd.log" 2>&1) &
+(
+  umask 022
+  PATH="$tools/bin:$PATH" in_ns host "$tools/bin/containerd" --config "$host/containerd.toml" >"$scratch/containerd.log" 2>&1
+) &
 wait_for containerd 30 "$tools/bin/ctr" --address "$host/run/containerd.sock" --timeout 1s version
 chmod 0600 "$host/run/containerd.sock"
 tool() {
@@ -171,7 +176,9 @@ hostname_status() { hostname status "$1" | jq -c '{state,certificate,nodeStatus,
 hostname_is() { # ROUTE FILTER
   local seen
   seen=$(hostname status "$1") || return 1
-  jq -e "$2" >/dev/null <<<"$seen" || { jq -c '{state,verification,certificate,nodeStatus}' <<<"$seen" >&2; return 1; }
+  jq -e "$2" >/dev/null <<<"$seen" || {
+    jq -c '{state,verification,certificate,nodeStatus}' <<<"$seen" >&2; return 1
+  }
 }
 claim() { # NAME HOSTNAME, sets route
   route=$(uuid)

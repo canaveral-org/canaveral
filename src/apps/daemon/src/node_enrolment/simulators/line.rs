@@ -2,9 +2,9 @@
 //! the borrower asks and the worker writes each answer when it is there.
 
 use super::*;
-use canaveral_capability::{Advertisement, Operation, Reply as Outcome, Request as Call};
+use canaveral_capability::{Operation, Reply as Outcome, Request as Call};
 use canaveral_mobile_control::SimulatorControl;
-use canaverald::capability_lines::{contract_error, Answer, Ask, Carrier, DISPLAY_FRAME_BYTES};
+use canaverald::capability_lines::{Answer, Ask, Carrier, DISPLAY_FRAME_BYTES, contract_error};
 use std::{
     collections::BTreeSet,
     future::Future,
@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::{
     io::split,
-    sync::{mpsc, oneshot, Semaphore},
+    sync::{Semaphore, mpsc, oneshot},
     time::{sleep, timeout},
 };
 
@@ -94,7 +94,7 @@ pub(in crate::node_enrolment) async fn serve(
     // Dropping it answers every caller that still waits.
     let waiting = Waiting::default();
     let asks = async {
-        for id in 1u64.. {
+        for id in 1_u64.. {
             let down = match timeout(BEAT, carrier.next()).await {
                 Err(_) => Down::Beat,
                 Ok(None) => return Ok(()),
@@ -283,7 +283,7 @@ async fn open(
     let opened = async {
         let mut stream =
             super::super::member::connect_as(state, subject, state.endpoints()).await?;
-        let offer: Advertisement = SimulatorControl::advertisement();
+        let offer = SimulatorControl::advertisement();
         let request = Request::SimulatorLineV1 { lease, offer };
         write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
         match read_frame(&mut stream, REPLY_LIMIT).await? {

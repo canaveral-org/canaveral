@@ -1,6 +1,6 @@
 //! A person's colours and the text they can share with someone else.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::palette::{Appearance, Rgb};
 
@@ -161,11 +161,11 @@ impl BuiltIn {
     pub fn theme(self) -> Theme {
         use super::text::appearance as words;
         let (name, background, text, accent) = match self {
-            Self::NeutralLight => (words::NEUTRAL_LIGHT, 0xf6f6f7, 0x1b1b1d, None),
-            Self::NeutralDark => (words::NEUTRAL_DARK, 0x131314, 0xededee, None),
-            Self::Clay => (words::CLAY, 0xf7f1ea, 0x2b211b, Some(0x8f4a3e)),
-            Self::Harbour => (words::HARBOUR, 0x0e171b, 0xe4eef0, Some(0x3fa7b5)),
-            Self::Moss => (words::MOSS, 0x141812, 0xe9ede2, Some(0x8fb255)),
+            Self::NeutralLight => (words::NEUTRAL_LIGHT, 0x00f6_f6f7, 0x001b_1b1d, None),
+            Self::NeutralDark => (words::NEUTRAL_DARK, 0x0013_1314, 0x00ed_edee, None),
+            Self::Clay => (words::CLAY, 0x00f7_f1ea, 0x002b_211b, Some(0x008f_4a3e)),
+            Self::Harbour => (words::HARBOUR, 0x000e_171b, 0x00e4_eef0, Some(0x003f_a7b5)),
+            Self::Moss => (words::MOSS, 0x0014_1812, 0x00e9_ede2, Some(0x008f_b255)),
         };
         Theme {
             name: name.into(),
@@ -377,15 +377,12 @@ impl Themes {
         let mut indices = Vec::new();
         if let Some(items) = value["own"].as_array() {
             for item in items {
-                match Theme::from_value(item) {
-                    Ok(item) => {
-                        indices.push(Some(themes.own.len()));
-                        themes.own.push(item);
-                    }
-                    Err(_) => {
-                        indices.push(None);
-                        damaged = true;
-                    }
+                if let Ok(item) = Theme::from_value(item) {
+                    indices.push(Some(themes.own.len()));
+                    themes.own.push(item);
+                } else {
+                    indices.push(None);
+                    damaged = true;
                 }
             }
         } else {

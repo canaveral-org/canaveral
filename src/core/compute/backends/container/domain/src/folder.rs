@@ -1,6 +1,6 @@
 //! Where a container may have a volume or a temporary folder.
 
-use crate::{absolute_guest_path, ServiceContainer, ServiceVolumeRef};
+use crate::{ServiceContainer, ServiceVolumeRef, absolute_guest_path};
 
 /// A host with this feature mounts volumes and temporary folders below a
 /// directory, and starts a service's own command by its name.

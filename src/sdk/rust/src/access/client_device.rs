@@ -30,11 +30,11 @@ impl ClientDeviceCredential {
 #[cfg(all(unix, feature = "stored-credentials"))]
 pub(crate) mod local {
     use super::*;
-    use crate::{stored::SessionStore, Body, CanaveralClient, ErrorCode};
+    use crate::{Body, CanaveralClient, ErrorCode, stored::SessionStore};
     use serde_json::json;
     use std::sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     };
     use tokio::sync::OnceCell;
 
@@ -48,7 +48,7 @@ pub(crate) mod local {
     }
 
     impl LocalDevice {
-        pub fn new(store: SessionStore) -> Self {
+        pub(crate) fn new(store: SessionStore) -> Self {
             Self {
                 store,
                 account: None,
@@ -58,11 +58,11 @@ pub(crate) mod local {
             }
         }
 
-        pub fn take_enrolled(&self) -> bool {
+        pub(crate) fn take_enrolled(&self) -> bool {
             self.newly_enrolled.swap(false, Ordering::Relaxed)
         }
 
-        pub async fn bind(
+        pub(crate) async fn bind(
             &self,
             client: &CanaveralClient,
         ) -> Result<ClientDeviceCredential, Error> {

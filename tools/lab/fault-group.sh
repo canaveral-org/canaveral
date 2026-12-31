@@ -46,7 +46,7 @@ group_topology() {
 launch_group_guest() {
   local evidence=$group_evidence
   group_actions+=("$1 $2")
-  fault_guest "$@" >> "$evidence/$1.log" 2>&1 &
+  fault_guest "$@" >>"$evidence/$1.log" 2>&1 &
   group_children+=("$!")
 }
 
@@ -54,13 +54,13 @@ wait_group_guests() {
   local deadline=$((SECONDS + $1)) index pid stamp status=0
   for index in "${!group_children[@]}"; do
     pid=${group_children[index]}
-    while kill -0 "$pid" 2>/dev/null && (( SECONDS < deadline )); do sleep 0.1; done
+    while kill -0 "$pid" 2>/dev/null && ((SECONDS < deadline)); do sleep 0.1; done
     if kill -0 "$pid" 2>/dev/null; then
       # Job control puts the wrapper, limactl and SSH in the same process
       # group. Killing only the wrapper would leave SSH behind.
       kill -KILL -- "-$pid" 2>/dev/null || true
       stamp=$(fault_stamp) || stamp=timestamp_unavailable
-      printf '%s %s timed_out\n' "$stamp" "${group_actions[index]}" >> "$group_evidence/run.log"
+      printf '%s %s timed_out\n' "$stamp" "${group_actions[index]}" >>"$group_evidence/run.log"
       printf 'lab: %s timed out; terminated local SSH job\n' "${group_actions[index]}" >&2
       status=1
     else
@@ -84,7 +84,7 @@ stop_group_fault() {
   wait_group_guests 20 || status=1
   for guest in ${group_started[@]+"${group_started[@]}"}; do
     if grep -q "id=$group_id ready$" "$evidence/$guest.log" &&
-       ! grep -q "id=$group_id cleanup_finished$" "$evidence/$guest.log"; then
+      ! grep -q "id=$group_id cleanup_finished$" "$evidence/$guest.log"; then
       status=1
     fi
   done
@@ -98,7 +98,7 @@ stop_group_fault() {
   fi
   if [[ -n $evidence && -f $evidence/run.log ]]; then
     stamp=$(fault_stamp) || return 1
-    printf 'finished=%s\ncleanup_status=%s\n' "$stamp" "$status" >> "$evidence/run.log"
+    printf 'finished=%s\ncleanup_status=%s\n' "$stamp" "$status" >>"$evidence/run.log"
     group_evidence=
   fi
   return "$status"
@@ -109,8 +109,8 @@ run_group_fault() {
   local actor peer guest pairs=- record description iface row target stamp semantics status=0
   local -a actors peers all own_args
   [[ -f $topology && -r $topology ]] || die 'expected a deployment topology file'
-  IFS=, read -ra actors <<< "$from"
-  IFS=, read -ra peers <<< "$to"
+  IFS=, read -ra actors <<<"$from"
+  IFS=, read -ra peers <<<"$to"
   all=("${actors[@]}" "${peers[@]}")
   record=$(group_topology "$from" "$to" "$mode" "$topology") ||
     die 'invalid deployment topology, repeated slot, or unsupported cut targets'
@@ -143,8 +143,8 @@ run_group_fault() {
   group_evidence=$evidence
   # Put each background guest call in its own local process group.
   set -m
-  printf '%s\n' "$evidence" > "$held_lab_lock/evidence"
-  printf '%s\n' "$record" > "$evidence/topology.json"
+  printf '%s\n' "$evidence" >"$held_lab_lock/evidence"
+  printf '%s\n' "$record" >"$evidence/topology.json"
   case $mode in
     paths) semantics='bidirectional user-v2 IPv4 and routed WireGuard UDP, including the recorded Raft TCP listeners' ;;
     paths-one-way) semantics='actor-to-peer packets on user-v2 IPv4 and routed WireGuard UDP; TCP and WireGuard may lose both directions' ;;
@@ -152,12 +152,12 @@ run_group_fault() {
   esac
   stamp=$(fault_stamp) || die 'cannot record fault start time'
   printf 'id=%s\nmode=%s\nfrom=%s\nto=%s\nseconds=%s\nstarted=%s\nsemantics=%s\n' \
-    "$group_id" "$mode" "$from" "$to" "$seconds" "$stamp" "$semantics" > "$evidence/run.log"
+    "$group_id" "$mode" "$from" "$to" "$seconds" "$stamp" "$semantics" >"$evidence/run.log"
   if [[ $mode == raft-requests-one-way ]]; then
     local request_frames=Append,Vote,Progress,ActiveLeafPin,Barrier,Propose,MeshReadBack,Voters,SnapshotBegin,SnapshotChunk,SnapshotFinish
     local response_frames=Vote,Append,Boundary,Progress,ActiveLeafPin,Outcome,Voters,Snapshot,Unit,Refused,Deferred,MissingHistory,Failed
     printf 'actor_to_peer_suppressed_requests=%s\npeer_to_actor_passing_requests=%s\nbidirectional_passing_responses=%s\nbidirectional_passing_control_frame=Keepalive\n' \
-      "$request_frames" "$request_frames" "$response_frames" >> "$evidence/run.log"
+      "$request_frames" "$request_frames" "$response_frames" >>"$evidence/run.log"
   fi
   printf 'lab: fault %s evidence in %s\n' "$group_id" "$evidence" >&2
 
@@ -170,14 +170,14 @@ run_group_fault() {
   done
 
   local index=0 installation
-  installation=$(jq -er .installation_id <<< "$record") || exit 1
+  installation=$(jq -er .installation_id <<<"$record") || exit 1
   for guest in "${all[@]}"; do
     row=$(jq -er --arg guest "$guest" '
       .guests[] | select(.guest == $guest) |
       [.node_id, .management_ipv4, (.raft_port // 0), .mesh.namespace, .mesh.host_link, .mesh.interface,
        .mesh.endpoint, .mesh.port] | @tsv
-    ' <<< "$record") || exit 1
-    IFS=$'\t' read -ra own_args <<< "$row"
+    ' <<<"$record") || exit 1
+    IFS=$'\t' read -ra own_args <<<"$row"
     launch_group_guest "$guest" group-check "$group_id" "$mode" "${interfaces[index]}" "$installation" "${own_args[@]}" \
       "${CANAVERAL_LAB_FAULT_DAEMON_UNIT:-canaveral-core.service}" \
       "${CANAVERAL_LAB_FAULT_DAEMON_BINARY:-/usr/lib/canaveral-core/canaverald}"
@@ -195,14 +195,14 @@ run_group_fault() {
   local -a plans=()
   for guest in "${all[@]}"; do
     local other=$to
-    if (( index >= ${#actors[@]} )); then other=$from; fi
+    if ((index >= ${#actors[@]})); then other=$from; fi
     # Short tabular plan, validated once on the host and again in the guest.
     target=$(jq -er --arg actor "$guest" --arg to "$other" '
       (.guests[] | select(.guest == $actor) |
        [.management_ipv4, (.raft_port // 0), .mesh.host_link, .mesh.endpoint, .mesh.port, .mesh.namespace, .mesh.interface] | @tsv),
       (.guests[] | select(.guest as $guest | ($to | split(",")) | index($guest)) |
        [.node_id, .management_ipv4, (.raft_port // 0), .mesh.endpoint, .mesh.port] | @tsv)
-    ' <<< "$record") || exit 1
+    ' <<<"$record") || exit 1
     plans+=("$target")
     launch_group_guest "$guest" group-routes "$group_id" "${interfaces[index]}" "$installation" "$target"
     index=$((index + 1))
@@ -217,18 +217,18 @@ run_group_fault() {
     index=$((index + 1))
   done
   wait_group_guests 20 || status=1
-  if (( status == 0 )); then
+  if ((status == 0)); then
     # Guest deadlines start on injection. The host can request earlier cleanup.
     local deadline=$((SECONDS + seconds + 1))
-    while [[ ! -e $held_lab_lock/heal ]] && (( SECONDS < deadline )); do sleep 0.1; done
+    while [[ ! -e $held_lab_lock/heal ]] && ((SECONDS < deadline)); do sleep 0.1; done
     if [[ -e $held_lab_lock/heal ]]; then
       stamp=$(fault_stamp) || status=1
-      printf 'heal_requested=%s\n' "$stamp" >> "$evidence/run.log"
+      printf 'heal_requested=%s\n' "$stamp" >>"$evidence/run.log"
     fi
   fi
   stop_group_fault || status=1
-  printf 'status=%s\n' "$status" >> "$evidence/run.log"
-  (( status == 0 )) || die 'group cut or evidence collection failed; check the evidence logs'
+  printf 'status=%s\n' "$status" >>"$evidence/run.log"
+  ((status == 0)) || die 'group cut or evidence collection failed; check the evidence logs'
 }
 
 heal_group_fault() {
@@ -241,13 +241,13 @@ heal_group_fault() {
     [[ $lock == "$active_lab_lock-cut-$id.cvl-"* ]] ||
       die "cut $id has no cvl label of this checkout and was not signalled: heal it with the checkout that started it."
     [[ -d $lock && ! -L $lock && -f $lock/evidence ]] || die "no active group cut with ID $id"
-    IFS= read -r evidence < "$lock/evidence" || die "cannot locate evidence for $id"
-    : > "$lock/heal"
+    IFS= read -r evidence <"$lock/evidence" || die "cannot locate evidence for $id"
+    : >"$lock/heal"
     break
   done
   unlock_partition_guard
   deadline=$((SECONDS + 60))
-  while [[ -d $lock ]] && (( SECONDS < deadline )); do sleep 0.1; done
+  while [[ -d $lock ]] && ((SECONDS < deadline)); do sleep 0.1; done
   [[ ! -d $lock ]] || die "timed out waiting for $id to heal; see $evidence"
   grep -qx 'status=0' "$evidence/run.log" || die "cut $id did not confirm recovery; see $evidence"
   printf 'lab: healed %s; evidence in %s\n' "$id" "$evidence"

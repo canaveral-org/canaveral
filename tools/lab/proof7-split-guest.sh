@@ -12,7 +12,9 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-die() { printf 'lab proof7-split: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab proof7-split: %s\n' "$1" >&2; exit 1
+}
 base=/opt/canaveral-lab-managed
 account=canaveral-core
 unit=canaveral-core.service
@@ -62,7 +64,7 @@ local_status() {
   [[ $realtime =~ ^[1-9][0-9]{18}$ ]] || die 'could not read the guest realtime'
   [[ $realtime < $before ]] && die 'the guest realtime went backwards during a status read'
   jq -ce --arg service "$service" --arg boot "$boot" --arg realtime "$realtime" \
-    'objects | . + {service_state:$service, boot_id:$boot, sampled_realtime_ns:$realtime}' <<< "$status" ||
+    'objects | . + {service_state:$service, boot_id:$boot, sampled_realtime_ns:$realtime}' <<<"$status" ||
     die 'could not read the local control status'
 }
 

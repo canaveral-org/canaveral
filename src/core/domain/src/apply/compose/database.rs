@@ -9,7 +9,7 @@ use crate::apply::{
     storage::database as records,
 };
 use crate::{DatabaseLaunch, DatabaseStart, DatabaseStatus, ServiceImages};
-use canaveral_domain_cluster::{explain_node, PlacementDecision, PlacementNode};
+use canaveral_domain_cluster::{PlacementDecision, PlacementNode, explain_node};
 use canaveral_domain_container::eligible;
 
 fn service_object(project: ProjectScope, id: Uuid) -> Object {

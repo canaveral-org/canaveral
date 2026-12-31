@@ -2,9 +2,9 @@
 //! contract and every body of the first-release exchange corpus decodes into
 //! its type, fits the contract and encodes back to the same JSON.
 
-use canaveral_sdk::types::{self, round_trip, Problem, ProjectRole, ServiceMemberOutput};
 use canaveral_sdk::ErrorCode;
-use serde_json::{json, Value};
+use canaveral_sdk::types::{self, Problem, ProjectRole, ServiceMemberOutput, round_trip};
+use serde_json::{Value, json};
 
 fn contract() -> Value {
     serde_yaml_ng::from_str(include_str!("../../../core/api/openapi.yaml")).unwrap()
@@ -185,7 +185,7 @@ fn every_contract_example_round_trips() {
         match holder.get("examples") {
             Some(Value::Array(list)) => found.extend(list.iter().cloned()),
             Some(Value::Object(named)) => {
-                found.extend(named.values().filter_map(|one| one.get("value")).cloned())
+                found.extend(named.values().filter_map(|one| one.get("value")).cloned());
             }
             _ => {}
         }

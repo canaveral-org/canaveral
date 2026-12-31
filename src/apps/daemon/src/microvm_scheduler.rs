@@ -6,8 +6,8 @@ use canaveral_domain::{
 };
 use canaveral_store::SqliteStore;
 use canaverald::{
-    ephemeral_scheduler::{Control, Failure, Offers, Scheduler},
     ChangeSignal,
+    ephemeral_scheduler::{Control, Failure, Offers, Scheduler},
 };
 use std::{
     collections::BTreeSet,

@@ -51,7 +51,7 @@ import Virtualization
                 }
                 let local = accept(fd, nil, nil)
                 guard local >= 0 else {
-                    if errno != EAGAIN && errno != EINTR { return }
+                    if errno != EAGAIN, errno != EINTR { return }
                     try? await Task.sleep(for: .milliseconds(50))
                     continue
                 }
@@ -63,14 +63,14 @@ import Virtualization
                 guard let self else { close(local); return }
                 let attempt = UUID()
                 self.attempt = attempt
-                self.pending = local
+                pending = local
                 device.connect(toPort: 1024) { [weak self] result in
                     guard let self, self.attempt == attempt else {
                         if let connected = try? result.get() { connected.close() }
                         return
                     }
                     self.attempt = nil
-                    self.pending = nil
+                    pending = nil
                     guard let connected = try? result.get() else {
                         close(local)
                         return
@@ -81,8 +81,8 @@ import Virtualization
                         close(local)
                         return
                     }
-                    self.connection = connected
-                    self.pump = RelayPump(local: local, peer: peer) { [weak self] in
+                    connection = connected
+                    pump = RelayPump(local: local, peer: peer) { [weak self] in
                         Task { @MainActor in
                             self?.connection?.close()
                             self?.connection = nil

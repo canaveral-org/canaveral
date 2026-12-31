@@ -2,7 +2,7 @@
 
 use crate::apply::endpoint_projection::{every_row, service_object};
 use crate::apply::*;
-use canaveral_domain_container::{ProjectImage, MAX_PROJECT_IMAGES};
+use canaveral_domain_container::{MAX_PROJECT_IMAGES, ProjectImage};
 use std::collections::BTreeSet;
 
 /// How many services one read looks at. With more it fails, and the host keeps

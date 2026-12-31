@@ -1,13 +1,13 @@
 //! Android emulator leases: one AVD per device, in the device's own storage.
-use crate::assignment::{offered, Desired, Device, Ended, Offer, Phase, Report};
+use crate::assignment::{Desired, Device, Ended, Offer, Phase, Report, offered};
 use crate::error::refuse;
 use crate::host::{Command, CommandRunner, Host, Platform, RunFailure, SupervisorState};
 use crate::lease::{self, Grant, GrantSource, Launch, Lease, SupervisorRecord};
 use crate::removal::{HeldRegistration, Registration, Removal};
 use crate::store::{
-    checked_private, entries, exists_at, inspect_at, open_at, open_directory_at, private_child,
-    private_dir, read_identified_at, read_owned_at, read_regular_at, root_directory, Binding,
-    Directory, FileLock, Layout, Stored,
+    Binding, Directory, FileLock, Layout, Stored, checked_private, entries, exists_at, inspect_at,
+    open_at, open_directory_at, private_child, private_dir, read_identified_at, read_owned_at,
+    read_regular_at, root_directory,
 };
 use crate::{AndroidDevice, Arch, Assignment, Code, MobileError, Result};
 use rustix::fs::{FileType, Mode, OFlags};
@@ -341,13 +341,13 @@ impl AndroidDriver {
         let storage = match (self.layout.find(&binding)?, desired) {
             (Stored::Present(storage), _) => storage,
             (Stored::Never(_), Desired::Stopped) => {
-                return Ok(fenced(Phase::Stopped, "The device was never started."))
+                return Ok(fenced(Phase::Stopped, "The device was never started."));
             }
             (Stored::Missing, _) => {
                 return Ok(fenced(
                     Phase::Unknown,
                     "The device's storage is gone without a removal; inspect the host.",
-                ))
+                ));
             }
             (Stored::Never(_), Desired::Running) => {
                 // Refused before anything is created.
@@ -765,7 +765,7 @@ impl AndroidDriver {
                 return refuse(
                     Code::CommandUnknown,
                     "The emulator is offline or unauthorized for adb.",
-                )
+                );
             }
         }
         // The serial is only a port number. The AVD name shows whose emulator answers.
@@ -832,7 +832,7 @@ impl AndroidDriver {
                     storage,
                     launch,
                     "Leased Android images must be user builds; the device was fenced before use.",
-                )
+                );
             }
         }
         let receipt: Option<IsolationReceipt> = storage.read(ISOLATION)?;
@@ -971,19 +971,20 @@ impl AndroidDriver {
             return Ok(());
         }
         closed?;
-        let storage =
-            match self.layout.find(&binding)? {
-                Stored::Never(storage) => {
-                    // At most an empty directory is left from an interrupted creation.
-                    // Nothing validated a registration, so there must be none.
-                    return removal.remove(request, ended, storage.as_ref(), None, dispose);
-                }
-                Stored::Missing => return refuse(
+        let storage = match self.layout.find(&binding)? {
+            Stored::Never(storage) => {
+                // At most an empty directory is left from an interrupted creation.
+                // Nothing validated a registration, so there must be none.
+                return removal.remove(request, ended, storage.as_ref(), None, dispose);
+            }
+            Stored::Missing => {
+                return refuse(
                     Code::StorageMissing,
                     "The device's storage is gone without a removal; its stop cannot be proven.",
-                ),
-                Stored::Present(storage) => storage,
-            };
+                );
+            }
+            Stored::Present(storage) => storage,
+        };
         if !self.stopped(machine, &storage)? {
             return refuse(
                 Code::StopUnconfirmed,

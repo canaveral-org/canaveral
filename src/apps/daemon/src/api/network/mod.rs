@@ -5,13 +5,13 @@
 //! decodes the hostname and ingress reads and commands, shapes their answers
 //! and runs the hostname proof.
 
-use super::{body, required, set_etag, Binding, Endpoint, Ids, State};
+use super::{Binding, Endpoint, Ids, State, body, required, set_etag};
 use crate::ApiResult;
 use axum::{
+    Json,
     extract::Request,
     http::Method,
     response::{IntoResponse, Response},
-    Json,
 };
 use canaveral_api::OperationId;
 use canaveral_domain::*;

@@ -1,9 +1,11 @@
-export const rustRuns = [{
-  job: 'core/host-supervisor',
-  command: 'cargo test -p canaveral-supervisor --locked',
-  targets: ['canaveral_supervisor', 'supervision'],
-  platformJob: true,
-}];
+export const rustRuns = [
+  {
+    job: 'core/host-supervisor',
+    command: 'cargo test -p canaveral-supervisor --locked',
+    targets: ['canaveral_supervisor', 'supervision'],
+    platformJob: true,
+  },
+];
 
 export function derive(add, rustMembers) {
   const root = 'src/core/compute/supervisor/src';
@@ -22,7 +24,14 @@ export function derive(add, rustMembers) {
   ]) {
     add(kind, rustMembers(`${root}/${file}`, `pub enum ${name}\\b`, /^    ([A-Z]\w*)[ {(,]/gm));
   }
-  add('supervisor-timing-limit', rustMembers(`${root}/timing.rs`, 'pub struct TimingLimits', /^    pub (\w+):/gm));
-  add('trait', rustMembers(`${root}/record.rs`, 'pub trait Store', /^    fn (\w+)\b/gm)
-    .map(method => `SupervisorStore.${method}`));
+  add(
+    'supervisor-timing-limit',
+    rustMembers(`${root}/timing.rs`, 'pub struct TimingLimits', /^    pub (\w+):/gm),
+  );
+  add(
+    'trait',
+    rustMembers(`${root}/record.rs`, 'pub trait Store', /^    fn (\w+)\b/gm).map(
+      (method) => `SupervisorStore.${method}`,
+    ),
+  );
 }

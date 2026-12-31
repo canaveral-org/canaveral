@@ -2,7 +2,7 @@
 //! mesh worker lets project traffic in only after it. The worker runs under
 //! the daemon's account, which need not be the executor's.
 use super::*;
-use std::os::unix::fs::{fchown, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 
 /// A guard is three short values.
 const LIMIT: u64 = 4096;

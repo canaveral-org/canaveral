@@ -1,7 +1,7 @@
 use super::{Api, Failure};
 use canaveral_sdk::Body;
 use clap::{Subcommand, ValueEnum};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// An own image is never edited, so it keeps its first version.

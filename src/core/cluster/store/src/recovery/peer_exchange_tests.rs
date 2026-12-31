@@ -20,8 +20,8 @@
 
 use super::*;
 use crate::recovery::peer_exchange::{
-    enrolled_transport, leaf_key, marker, Claim, Endpoint, ExchangeError, Reply, ReplyFate,
-    Request, Served,
+    Claim, Endpoint, ExchangeError, Reply, ReplyFate, Request, Served, enrolled_transport,
+    leaf_key, marker,
 };
 use crate::replication::{Peer, TlsTransport, Transport};
 use canaveral_domain::SignedRecoveryApproval;
@@ -841,7 +841,7 @@ async fn an_endpoint_refuses_an_identity_that_does_not_fit_its_survivor() {
         (rig.higher.local, peer, address.clone()),
         (lower, rig.identity(Side::Lower), address.clone()),
         (lower, altered(peer, Fault::Epoch), address.clone()),
-        (lower, altered(peer, Fault::Installation), address.clone()),
+        (lower, altered(peer, Fault::Installation), address),
         (lower, peer, Vec::new()),
     ] {
         assert_eq!(

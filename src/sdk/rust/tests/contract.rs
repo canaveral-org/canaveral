@@ -1,9 +1,9 @@
 //! Compares the SDK with `src/core/api/openapi.yaml`.
 
 use canaveral_sdk::{
-    routes, sample_id,
+    ApiOrigin, CapabilityCall, ClientOptions, Credentials, ErrorCode, Uuid, WatchScope, routes,
+    sample_id,
     testing::{FakeApi, FakeResponse},
-    ApiOrigin, CapabilityCall, ClientOptions, Credentials, ErrorCode, Uuid, WatchScope,
 };
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};

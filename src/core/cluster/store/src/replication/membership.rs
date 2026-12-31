@@ -1,14 +1,14 @@
 use super::{
-    admission, control, persistence, raft_voter, transport::deadline, valid_peer,
-    CommittedTrustEvidence, GateEntry, LogPosition, MembershipEffect, MembershipIntent,
-    MembershipReceipt, MembershipStep, Peer, Replication, MAX_PEERS, RPC_TIMEOUT,
+    CommittedTrustEvidence, GateEntry, LogPosition, MAX_PEERS, MembershipEffect, MembershipIntent,
+    MembershipReceipt, MembershipStep, Peer, RPC_TIMEOUT, Replication, admission, control,
+    persistence, raft_voter, transport::deadline, valid_peer,
 };
 use crate::{
-    raft::{LogId, Member, Membership, Payload, Prepared, Voters},
     SqliteStore,
+    raft::{LogId, Member, Membership, Payload, Prepared, Voters},
 };
 use canaveral_domain::{
-    read_view, Actor, Cursor, Query, QueryKind, StorageResult, StoreError, View,
+    Actor, Cursor, Query, QueryKind, StorageResult, StoreError, View, read_view,
 };
 use openraft::{raft::Precondition, vote::RaftLeaderId};
 use std::{
@@ -913,11 +913,11 @@ impl SqliteStore {
         caller: canaveral_domain::NodeActor,
         consumer: canaveral_domain::PermanentWork,
         project: impl FnOnce(
-                &crate::records::Rows<'_>,
-                canaveral_domain::network::ProjectEndpointSnapshot,
-            ) -> StorageResult<T>
-            + Send
-            + 'static,
+            &crate::records::Rows<'_>,
+            canaveral_domain::network::ProjectEndpointSnapshot,
+        ) -> StorageResult<T>
+        + Send
+        + 'static,
     ) -> canaveral_domain::ReadResult<T> {
         // To a host this is no answer, as if the network were cut. It keeps the
         // names of its own running containers until a leader answers.

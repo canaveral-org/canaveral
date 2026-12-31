@@ -3,8 +3,8 @@
 //! Data is renamed, never copied. Two copies of a node could both start, and
 //! the records of volumes know each disk by its file number.
 use crate::{
-    host::ROOT, layout::CONTAINERS, parent, Error, Host, Installer, Kind, Manifest, Platform,
-    Result,
+    Error, Host, Installer, Kind, Manifest, Platform, Result, host::ROOT, layout::CONTAINERS,
+    parent,
 };
 use serde::{Deserialize, Serialize};
 

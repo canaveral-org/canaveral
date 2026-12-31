@@ -4,8 +4,8 @@
 use super::*;
 use crate::tests::{command, next_admission, operator, seed_ephemeral_queue};
 use canaveral_domain::{
-    Actor, Applied, EphemeralSpec, Mutation, NodeBudgets, Outcome, Resource, Resources,
-    CLOCK_TICK_CAP,
+    Actor, Applied, CLOCK_TICK_CAP, EphemeralSpec, Mutation, NodeBudgets, Outcome, Resource,
+    Resources,
 };
 
 /// Longer than a request waits before a machine is kept free for it.
@@ -115,8 +115,8 @@ async fn leader_ticks_keep_a_machine_free_for_a_request_that_waited_too_long() {
 #[tokio::test(start_paused = true)]
 async fn the_replicated_scheduler_extends_an_earlier_pause_using_the_chosen_setting() {
     use canaveral_domain::{
-        settings::{edit, SettingsPlace, PAUSED_MICROVM_RETENTION},
         CommandRules, EphemeralState, Query, QueryKind, View,
+        settings::{PAUSED_MICROVM_RETENTION, SettingsPlace, edit},
     };
 
     let group = Group::start_group(9_313, 1, GateMode::Test, true).await;

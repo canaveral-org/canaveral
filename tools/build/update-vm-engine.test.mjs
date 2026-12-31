@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import { closure, neededBy, readIndex } from './update-vm-engine.mjs';
 
 const index = readIndex(`Package: qemu
@@ -20,7 +21,12 @@ Description: firmware
 `);
 
 test('a set has every package that QEMU needs, once', () => {
-  assert.deepEqual(closure(index, ['qemu']).map(item => item.Package).sort(), ['libaio1t64', 'libc6', 'qemu', 'seabios']);
+  assert.deepEqual(
+    closure(index, ['qemu'])
+      .map((item) => item.Package)
+      .toSorted(),
+    ['libaio1t64', 'libc6', 'qemu', 'seabios'],
+  );
 });
 
 test('a package is found by what it provides', () => {
@@ -38,12 +44,16 @@ function elf(names) {
   file.writeUInt16LE(2, 56);
   const segment = (start, type, offset, address, size) => {
     file.writeUInt32LE(type, start);
-    [offset, address, size].forEach((value, place) => file.writeBigUInt64LE(BigInt(value), start + [8, 16, 32][place]));
+    for (const [place, value] of [offset, address, size].entries()) {
+      file.writeBigUInt64LE(BigInt(value), start + [8, 16, 32][place]);
+    }
   };
   segment(64, 1, 0x100, 0x1100, 0x200);
-  const entries = [...names.map(name => [1, strings.indexOf(name)]), [5, 0x1200], [0, 0]];
+  const entries = [...names.map((name) => [1, strings.indexOf(name)]), [5, 0x1200], [0, 0]];
   segment(120, 2, 0x100, 0x1100, entries.length * 16);
-  entries.flat().forEach((value, place) => file.writeBigUInt64LE(BigInt(value), 0x100 + place * 8));
+  for (const [place, value] of entries.flat().entries()) {
+    file.writeBigUInt64LE(BigInt(value), 0x100 + place * 8);
+  }
   file.set(strings, 0x200);
   return file;
 }

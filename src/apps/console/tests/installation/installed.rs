@@ -18,12 +18,12 @@ use canaveral_console::{
     screens::installation::InstallationScreen,
 };
 use canaveral_sdk::{
+    ApiOrigin, CanaveralClient, ClientOptions, Credentials, Uuid,
     stored::SessionStore,
     types::{
         Account, Installation, NamePatch, SessionCreated, SessionPut, SessionPutDelivery,
         SetupRedeem, SetupRedeemNewAccount,
     },
-    ApiOrigin, CanaveralClient, ClientOptions, Credentials, Uuid,
 };
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use serde_json::Value;
@@ -183,7 +183,7 @@ fn assert_listener_closed(address: SocketAddr) {
 }
 
 #[gpui_kit::test]
-async fn loads_installation_and_recovers_after_daemon_restart(cx: &mut TestAppContext) {
+fn loads_installation_and_recovers_after_daemon_restart(cx: &mut TestAppContext) {
     let work = private_folder();
     let (daemon, address) = Daemon::start(work.path(), ([127, 0, 0, 1], 0).into());
     let api_url = format!("http://{address}");

@@ -1,6 +1,6 @@
 use super::{
-    contract_error, CapabilityFuture, CapabilityProvider, CapabilityResult, HostCapabilityProvider,
-    ProviderBindings,
+    CapabilityFuture, CapabilityProvider, CapabilityResult, HostCapabilityProvider,
+    ProviderBindings, contract_error,
 };
 use canaveral_capability::{
     Advertisement, CommandId, Empty, Inspect, Limits, Operation, Reply, Request, TerminalId,

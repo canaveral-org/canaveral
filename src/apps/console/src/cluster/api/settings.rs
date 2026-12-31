@@ -3,17 +3,17 @@
 //! that the API returns, so a new setting needs no new code here.
 
 use canaveral_sdk::{
-    types::{Id, Setting, SettingChange, SettingPatch},
     ListOptions,
+    types::{Id, Setting, SettingChange, SettingPatch},
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
 
-use super::{pages, Live};
+use super::{Live, pages};
 use crate::{
     api::{
-        changes::{client, send},
         MutationId,
+        changes::{client, send},
     },
     model::{
         errors::Wording,

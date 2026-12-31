@@ -4,16 +4,20 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
 if [[ ! ${1:-} =~ ^[0-9a-f]{40}$ ]] ||
-   [[ $# != 1 && ( $# != 2 || $2 != --supervised ) ]]; then
+  [[ $# != 1 && ($# != 2 || $2 != --supervised) ]]; then
   echo 'usage: bash tools/lab/build-phase1.sh FULL_COMMIT [--supervised]' >&2
   exit 2
 fi
-[[ $(uname -s) == Linux && $(uname -m) == aarch64 ]] || { echo 'requires a Linux ARM64 builder' >&2; exit 1; }
+[[ $(uname -s) == Linux && $(uname -m) == aarch64 ]] || {
+  echo 'requires a Linux ARM64 builder' >&2; exit 1
+}
 check_source() {
   local current changes
   current=$(git rev-parse HEAD)
   changes=$(git status --porcelain --untracked-files=normal)
-  [[ $current == "$1" && -z $changes ]] || { echo 'expected a clean checkout at FULL_COMMIT' >&2; exit 1; }
+  [[ $current == "$1" && -z $changes ]] || {
+    echo 'expected a clean checkout at FULL_COMMIT' >&2; exit 1
+  }
 }
 check_source "$1"
 mkdir -p target
@@ -31,7 +35,7 @@ export CFLAGS="-ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$PWD=/cana
 # request. No other build turns it on.
 cargo build --locked --release -p canaverald -p canaveral-cli --features lab-raft-faults,lab-sleep-rehearsal
 cargo build --locked --release -p canaveral-vm --example qemu-helper
-cargo test --locked --release -p canaveral-vm --test native --no-run --message-format=json,json-render-diagnostics > "$build/artifacts.jsonl"
+cargo test --locked --release -p canaveral-vm --test native --no-run --message-format=json,json-render-diagnostics >"$build/artifacts.jsonl"
 native=$(jq -ser '
   [.[] | select(.reason == "compiler-artifact" and .target.name == "native" and
                  .target.kind == ["test"] and .executable != null) | .executable]
@@ -41,7 +45,7 @@ cp "$native" "$out/qemu-native"
 lab_binaries=("$out/qemu-helper" "$out/qemu-native")
 if [[ ${2:-} == --supervised ]]; then
   cargo test --locked --release -p canaverald --bin canaverald --features native-host-fixture \
-    --no-run --message-format=json,json-render-diagnostics > "$build/supervisor-artifacts.jsonl"
+    --no-run --message-format=json,json-render-diagnostics >"$build/supervisor-artifacts.jsonl"
   supervisor=$(jq -ser '
     [.[] | select(.reason == "compiler-artifact" and .target.name == "canaverald" and
                    .target.kind == ["bin"] and .profile.test == true and
@@ -68,7 +72,7 @@ node tools/release/cli.mjs describe --build "$out" --target linux-arm64 >/dev/nu
 cd "$out"
 ./canaverald --openapi | cmp - "$OLDPWD/src/core/api/openapi.json"
 if ! ./canaverald serve --help | grep -F -- '--loss-timing-lab' >/dev/null ||
-   ! LC_ALL=C grep -aFq 'lab dropped outbound Raft request' ./canaverald; then
+  ! LC_ALL=C grep -aFq 'lab dropped outbound Raft request' ./canaverald; then
   echo 'phase 1 daemon lacks the lab timing option or the Raft fault hook' >&2
   exit 1
 fi
@@ -95,6 +99,6 @@ jq --arg commit "$1" --arg api "$(sha "$OLDPWD/src/core/api/openapi.json")" \
   | .binaries += [{name:"qemu-helper", sha256:$helper, size:$helper_size},
                   {name:"qemu-native", sha256:$probe, size:$probe_size}] + $supervisor
   | select((.binaries | map(.size) | add) <= 268435456)
-' build.json > phase1.json
+' build.json >phase1.json
 printf 'directory=%s\ncommit=%s\n' "$out" "$1"
 sha256sum phase1.json

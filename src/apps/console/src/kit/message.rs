@@ -54,15 +54,15 @@ pub fn badge(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement
 use crate::model::{
     errors, format,
     live::LiveState,
-    text::{frame, TRY_AGAIN},
+    text::{TRY_AGAIN, frame},
 };
 use gpui_kit::{
-    component::{label::Label, ActiveTheme as _},
-    div,
-    prelude::FluentBuilder as _,
     App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
+    component::{ActiveTheme as _, label::Label},
+    div,
+    prelude::FluentBuilder as _,
 };
 
 /// Paragraphs of text. The first one leads and the rest support it.
@@ -159,15 +159,17 @@ pub fn page_note(id: &'static str, texts: Vec<String>, cx: &App) -> impl IntoEle
         id,
         texts.join(" "),
         None,
-        vec![super::line("page-note", super::Gap::Small)
-            .flex_nowrap()
-            .items_start()
-            .child(super::mark::mark(
-                crate::model::look::Tone::Idle,
-                measure::STATUS_MARK,
-            ))
-            .child(div().min_w_0().child(note_in_card("text", texts, cx)))
-            .into_any_element()],
+        vec![
+            super::line("page-note", super::Gap::Small)
+                .flex_nowrap()
+                .items_start()
+                .child(super::mark::mark(
+                    crate::model::look::Tone::Idle,
+                    measure::STATUS_MARK,
+                ))
+                .child(div().min_w_0().child(note_in_card("text", texts, cx)))
+                .into_any_element(),
+        ],
     )
 }
 

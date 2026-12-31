@@ -3,7 +3,7 @@ use axum::body::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response};
 use instant_acme::{BodyWrapper, BytesResponse, Error, HttpClient};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
@@ -94,7 +94,7 @@ impl HttpClient for FakeHttp {
     ) -> Pin<Box<dyn Future<Output = Result<BytesResponse, Error>> + Send>> {
         let state = self.0.clone();
         Box::pin(async move {
-            use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+            use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
             assert!(Directory::Staging.allows(request.uri()));
             let (parts, body) = request.into_parts();
             let body = body.collect().await.unwrap().to_bytes();
@@ -127,7 +127,7 @@ impl HttpClient for FakeHttp {
                 "/nonce" => {
                     return Ok(BytesResponse::from(
                         response.status(200).body(Full::new(Bytes::new())).unwrap(),
-                    ))
+                    ));
                 }
                 "/account" => {
                     assert_eq!(payload["termsOfServiceAgreed"], true);
@@ -288,11 +288,13 @@ async fn lost_finalise_reply_recovers_the_existing_order_before_sending_a_csr() 
             .unwrap(),
         Phase::Valid
     );
-    assert!(resumed
-        .download(&locator, HOSTNAME)
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        resumed
+            .download(&locator, HOSTNAME)
+            .await
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
         resumed.download(&locator, "other.example.com").await,
         Err(AuthorityError::InvalidAuthorization)
