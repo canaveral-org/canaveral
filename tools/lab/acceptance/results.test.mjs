@@ -1834,8 +1834,8 @@ function runRenewalOutage(
     `#!/usr/bin/env bash
 printf '%s %s\\n' "$1" "$2" >>"$CVL_TEST_TMP/events"
 if [[ $1 == off ]]; then
-  printf '2000\\n' >"$CVL_TEST_TMP/time.$$"
-  mv "$CVL_TEST_TMP/time.$$" "$CVL_TEST_TMP/time"
+  printf '2000\\n' >"$CVL_TEST_TMP/time.$$" &&
+    mv "$CVL_TEST_TMP/time.$$" "$CVL_TEST_TMP/time"
 fi
 `,
   );
@@ -1893,8 +1893,8 @@ fi
     now_ms() { cat "$scratch/time"; }
     # The probes read the time in parallel, so they must never find it empty.
     set_time() {
-      printf '%s\\n' "$1" >"$scratch/time.$BASHPID"
-      mv "$scratch/time.$BASHPID" "$scratch/time"
+      printf '%s\\n' "$1" >"$scratch/time.$BASHPID" &&
+        mv "$scratch/time.$BASHPID" "$scratch/time"
     }
     sleep() { set_time 152000; }
     fixture_samples() {
