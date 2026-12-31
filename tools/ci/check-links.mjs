@@ -111,6 +111,7 @@ export const allowedDocs = new Set([
   'src/core/cluster/mesh/src/macos/fixtures/README.md',
   'src/core/cluster/store/README.md',
   'src/core/cluster/store/src/replication/tests/loss_inventory/legacy-vm/README.md',
+  'src/os/README.md',
   'src/sdk/rust/README.md',
 ]);
 

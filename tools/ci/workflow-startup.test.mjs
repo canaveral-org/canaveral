@@ -573,12 +573,15 @@ test('hosted validation, image builds and dispatches never execute development s
     assert.ok(jobs[id].steps.some(step => step.run === run && !step.if && !step['continue-on-error']), id);
   }
   const suites = /\b(?:cargo (?:test|nextest)|swift test|node --test|npm (?:run )?test|npm run check:stack|repeat-tests\.sh|check\.sh (?:proofs|joint-|loss-|projection|mutations|witnesses|soak)|image-trial\/|host-executor-(?:vm-)?fixture|check-protected-vm-lifecycle|check-supervisor-systemd|test-(?:linux|macos)\.sh)/;
+  // Canaveral OS is only proven by building and booting it. A pull request that
+  // changes it does so on hosted machines, and that is the os-ci check.
+  const osSuites = ['Test the release tracks, and who can sign for them', 'Check the format, the lint and the tests'];
   for (const file of readdirSync(directory).filter(name => /\.ya?ml$/.test(name))) {
     const workflow = parse(readFileSync(new URL(file, directory), 'utf8'));
     for (const [id, job] of Object.entries(workflow.jobs)) {
       for (const step of job.steps ?? []) {
         const command = step.run ?? '';
-        assert.doesNotMatch(command, suites, file + '/' + id);
+        if (!(file === 'os.yaml' && osSuites.includes(step.name))) assert.doesNotMatch(command, suites, file + '/' + id);
         for (const line of command.split('\n').filter(line => line.includes('check-coverage.mjs'))) {
           assert.equal(line.trim(), 'node tools/ci/check-coverage.mjs --sources', file + '/' + id);
         }
@@ -626,6 +629,8 @@ test('nothing that a pull request starts can reach a signing key', () => {
     if (!jobs.length && !secrets.length) continue;
     guarded.push(file);
     for (const event of typeof workflow.on === 'string' ? [workflow.on] : Array.isArray(workflow.on) ? workflow.on : Object.keys(workflow.on)) {
+      // GitHub starts a schedule only from the default branch.
+      if (file === 'os-nightly-build.yaml' && event === 'schedule') continue;
       assert.ok(allowed.has(event), `${file} holds keys and starts on ${event}`);
     }
     // Outside its environment a job has no key to read.
@@ -633,19 +638,17 @@ test('nothing that a pull request starts can reach a signing key', () => {
       if (JSON.stringify(job).includes('secrets')) assert.ok(job.environment, `${file} job ${name} reads a secret outside an environment`);
     }
   }
-  assert.deepEqual(guarded.sort(), ['console-release.yaml', 'os-build.yaml', 'release-candidate.yaml']);
+  assert.deepEqual(guarded.sort(), ['console-release.yaml', 'os-dev-build.yaml', 'os-nightly-build.yaml', 'os-stable-build.yaml', 'release-candidate.yaml']);
 });
 
-test('a merge can only start the OS build, once the owner has turned that on', () => {
-  const { on: events, permissions, jobs } = parse(readFileSync(new URL('os-build.yaml', directory), 'utf8'));
-  assert.deepEqual(events, { push: { branches: ['main'] } });
-  assert.deepEqual(permissions, {});
-  assert.deepEqual(Object.keys(jobs), ['start']);
-  assert.equal(jobs.start.if, "vars.CANAVERAL_OS_BUILDS == 'enabled'");
-  assert.equal(jobs.start.environment, 'os-build');
-  assert.deepEqual(jobs.start.steps.map(step => step.env), [{ GH_TOKEN: '${{ secrets.OS_BUILD_TOKEN }}' }]);
-  // It passes nothing on, so the other repository decides what it builds.
-  assert.deepEqual(jobs.start.steps.map(step => step.run), ['gh workflow run dev-build.yaml --repo canaveral-org/canaveral-os --ref main']);
+test('the OS publishes nothing until the owner has turned that on', () => {
+  for (const track of ['dev', 'nightly', 'stable']) {
+    const { permissions, jobs } = parse(readFileSync(new URL(`os-${track}-build.yaml`, directory), 'utf8'));
+    assert.deepEqual(permissions, {});
+    assert.equal(jobs.plan.if, "github.repository_id == '1445961009' && vars.CANAVERAL_OS_PUBLISHING == 'enabled' && github.ref == 'refs/heads/main'");
+    // Every other job needs the plan, which also refuses unprotected keys.
+    for (const [name, job] of Object.entries(jobs)) if (name !== 'plan') assert.ok([job.needs].flat().includes('plan'), `${track} ${name}`);
+  }
 });
 
 test('the console release stays off, builds without keys and publishes without them', () => {

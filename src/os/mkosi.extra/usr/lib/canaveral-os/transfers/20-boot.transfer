@@ -1,0 +1,20 @@
+# Last, because a release that has its boot file starts.
+[Transfer]
+ProtectVersion=%A
+
+[Source]
+Type=url-file
+Path={folder}
+MatchPattern=canaveral-{track}_@v.{form}-%a.efi
+
+[Target]
+Type=regular-file
+Path=/EFI/Linux
+PathRelativeTo=esp
+MatchPattern=canaveral_@v+@l-@d.efi \
+             canaveral_@v+@l.efi \
+             canaveral_@v.efi
+Mode=0444
+TriesLeft=3
+TriesDone=0
+InstancesMax=2

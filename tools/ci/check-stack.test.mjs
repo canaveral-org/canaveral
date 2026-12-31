@@ -180,6 +180,16 @@ test('checks every crate when the workspace, compiler or lockfile changes alone'
     [['three'], ['three']]);
 });
 
+test('Canaveral OS gets its own checks and never joins the workspace', t => {
+  const { cwd, base, commit } = repository(t);
+  const plan = files => planChecks(cwd, base, commit(files)).checks;
+  const lab = plan({ 'src/os/lab/lib.sh': 'true' });
+  assert.deepEqual(lab.filter(check => check.directory !== '.'), [{ command: 'sh', args: ['dev', 'check'], directory: 'src/os' }]);
+  const crate = plan({ 'src/os/setup/Cargo.toml': '[package]\nname = "canaveral-setup"\n' });
+  assert.deepEqual(crate.filter(check => check.directory === 'src/os/setup').map(check => check.args[0]), ['fmt', 'clippy', 'test']);
+  assert.ok(crate.every(check => !check.args.includes('canaveral-setup') && check.args[0] !== 'deny'));
+});
+
 test('selects portable crate, CLI, Node, generated and Console checks', t => {
   const vm = 'src/core/compute/backends/vm';
   const console = 'src/apps/console';
