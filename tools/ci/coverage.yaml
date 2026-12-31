@@ -495,6 +495,7 @@ coverage:
           - "lab::local cluster leaves no node or file behind after SIGKILL"
           - "lab::local cluster leaves nothing behind when it is killed while it starts"
           - "lab::local cluster signals only children that have not ended"
+          - "lab::local cluster ends the command with the programs it started"
           - "lab::local cluster ends and leaves nothing behind when a node fails to start"
           - "lab::local cluster ends and leaves nothing behind when a log cannot be written"
       - job: core/lab-macos
@@ -507,6 +508,7 @@ coverage:
           - "lab::local cluster leaves no node or file behind after SIGKILL"
           - "lab::local cluster leaves nothing behind when it is killed while it starts"
           - "lab::local cluster signals only children that have not ended"
+          - "lab::local cluster ends the command with the programs it started"
           - "lab::local cluster ends and leaves nothing behind when a node fails to start"
           - "lab::local cluster ends and leaves nothing behind when a log cannot be written"
   # Lab harness tests drive tools/lab/lab against a stubbed limactl. They

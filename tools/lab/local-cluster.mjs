@@ -7,8 +7,8 @@
 // separate clocks still need a Linux guest from tools/lab/lab.
 //
 // Nothing outlives this process. A supervisor in a session of its own makes the
-// directory and starts every Canaveral program. It ends them and removes the
-// directory once its channel to this process closes, also when this is killed.
+// directory and starts every program, the command too. It ends them and removes
+// the directory once its channel to this process closes, also when this is killed.
 import { fork, spawn } from 'node:child_process';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ With COMMAND, runs it and stops the cluster when it ends. Without, keeps the
 cluster until Ctrl-C. Either way it stops after --minutes (default 60).
 
 Build first: cargo build --locked -p canaverald -p canaveral-cli
-COMMAND gets CANAVERAL_CLUSTER, the path of a JSON file with each node's id,
+COMMAND has no standard input. It gets CANAVERAL_CLUSTER, the path of a JSON file with each node's id,
 API address, process id, configuration, directories and log, and the paths of the
 daemon and of the CLI with its session. Import killNode from this file to crash a
 node: it never signals another process that got the same id.`;
@@ -63,12 +63,22 @@ export class Children {
   async spawn(program, args, options) {
     if (this.#closed) throw new Error('The cluster is stopping.');
     const child = spawn(program, args, options);
+    child.leadsGroup = Boolean(options.detached);
     this.#running.set(child, new Promise(done => {
       const ended = () => { this.#running.delete(child); done(); };
       child.once('exit', ended).once('error', () => { if (child.pid === undefined) ended(); });
     }));
     await new Promise((done, fail) => child.once('spawn', done).once('error', fail));
     return child;
+  }
+
+  // A detached child leads a process group, which its own children are in. The
+  // group keeps its id for as long as the child has not been seen to end.
+  #signal(signal) {
+    for (const child of this.#running.keys()) {
+      if (!child.leadsGroup) child.kill(signal);
+      else try { process.kill(-child.pid, signal); } catch { /* It is ending. */ }
+    }
   }
 
   // Resolves once the child has ended. Refuses one that ended before.
@@ -82,9 +92,9 @@ export class Children {
   async stop() {
     this.#closed = true;
     const ended = Promise.all(this.#running.values());
-    for (const child of this.#running.keys()) child.kill('SIGTERM');
+    this.#signal('SIGTERM');
     await Promise.race([ended, delay(5000)]);
-    for (const child of this.#running.keys()) child.kill('SIGKILL');
+    this.#signal('SIGKILL');
     await ended;
   }
 }
@@ -351,7 +361,7 @@ export async function killNode({ control }, name) {
 // The first argument of the supervisor, which only this file starts.
 const supervise = '--supervise';
 
-async function supervisor({ nodes, binDir }) {
+async function supervisor({ nodes, binDir, command: [program, ...args] }) {
   // Ctrl-C and a closed terminal reach the other process, which then lets go.
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {});
   const released = new Promise(done => process.once('disconnect', done));
@@ -367,10 +377,15 @@ async function supervisor({ nodes, binDir }) {
   try {
     directory = realpathSync(mkdtempSync(join(tmpdir(), 'cvl-local-')));
     cluster = new Cluster({ binDir, directory, children, log: line => send({ log: line }) });
-    const formed = cluster.form(nodes).then(() => cluster.listen()).then(() => {
+    const formed = cluster.form(nodes).then(() => cluster.listen()).then(async () => {
       const file = join(directory, 'cluster.json');
       writeFileSync(file, JSON.stringify(cluster.describe(), null, 2), { mode: 0o600 });
       send({ ready: { file, cli: cluster.client, api: cluster.nodes[0].api, session: cluster.session } });
+      if (!program) return;
+      const command = await children.spawn(program, args, { detached: true, stdio: ['ignore', 'inherit', 'inherit'],
+        env: { ...process.env, CANAVERAL_CLUSTER: file } });
+      const status = await new Promise(done => command.once('exit', (code, signal) => done(code ?? 128 + constants.signals[signal])));
+      send({ ended: status });
     });
     await Promise.race([formed.then(() => released), released, broken]);
   } catch (error) {
@@ -393,45 +408,35 @@ export async function main(args, log = line => process.stderr.write(`${line}\n`)
     log(`${error.message}\n\n${usage}`);
     return 2;
   }
-  let child, stop;
+  let stop;
   const stopped = new Promise(done => { stop = done; });
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const onSignal = signal => stop(128 + constants.signals[signal]);
   for (const signal of signals) process.on(signal, onSignal);
   const timer = setTimeout(() => { log(`Stopping after ${options.minutes} minutes`); stop(124); }, options.minutes * 60_000);
   const keeper = fork(fileURLToPath(import.meta.url), [supervise, JSON.stringify(options)],
-    { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    { detached: true, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   const ended = new Promise(done => keeper.once('exit', done).once('error', done));
   // Also after the cluster is ready: without a supervisor there is none.
   let lost;
   const broken = new Promise((_, fail) => { lost = fail; });
   ended.then(() => lost(new Error('The supervisor ended early.')));
-  const work = async () => {
-    const { file, cli, api, session } = await new Promise((done, fail) => {
-      keeper.on('message', message => {
-        if (message.log) log(message.log);
-        if (message.ready) done(message.ready);
-        if (message.failed) lost(new Error(message.failed));
-      });
-      broken.catch(fail);
-    });
-    if (!options.command.length) {
+  keeper.on('message', message => {
+    if (message.log) log(message.log);
+    if (message.failed) lost(new Error(message.failed));
+    if (message.ended !== undefined) stop(message.ended);
+    if (message.ready && !options.command.length) {
+      const { file, cli, api, session } = message.ready;
       log(`Ready: ${file}\n${cli} --api ${api} --session-file ${session} node list\nCtrl-C stops it.`);
-      return new Promise(() => {});
     }
-    const [program, ...rest] = options.command;
-    child = spawn(program, rest, { stdio: 'inherit', env: { ...process.env, CANAVERAL_CLUSTER: file } });
-    return new Promise((done, fail) => child.once('error', fail)
-      .once('exit', (code, signal) => done(code ?? 128 + constants.signals[signal])));
-  };
+  });
   try {
-    return await Promise.race([work(), stopped, broken]);
+    return await Promise.race([stopped, broken]);
   } catch (error) {
     log(`Failed: ${error.message}`);
     return 1;
   } finally {
     clearTimeout(timer);
-    child?.kill('SIGTERM');
     if (keeper.connected) keeper.disconnect();
     await ended;
     for (const signal of signals) process.off(signal, onSignal);

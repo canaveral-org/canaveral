@@ -38,8 +38,10 @@ async function within(what, check) {
   assert.fail(`Not within ten seconds: ${what}`);
 }
 
-// The stand-in daemons end by themselves after a minute, longer than any wait
-// here. So a failed test leaves none for long, and no test kills by process id.
+// The stand-in programs end by themselves after a minute, so a failed test
+// leaves none for long and no test kills by process id. A test stops waiting
+// well before that, or a program that was left running would look ended.
+const limited = { timeout: 30_000 };
 
 // A daemon that never reports a listener keeps the runner waiting for it.
 async function hung(t) {
@@ -65,7 +67,7 @@ async function hung(t) {
 }
 
 for (const [signal, result] of [['SIGINT', 130], ['SIGHUP', 129], ['SIGTERM', 143], ['SIGKILL', 'SIGKILL']]) {
-  test(`local cluster leaves no node or file behind after ${signal}`, async t => {
+  test(`local cluster leaves no node or file behind after ${signal}`, limited, async t => {
     const { child, ended, pid, temporary } = await hung(t);
     child.kill(signal);
     assert.equal(await ended, result);
@@ -74,7 +76,7 @@ for (const [signal, result] of [['SIGINT', 130], ['SIGHUP', 129], ['SIGTERM', 14
   });
 }
 
-test('local cluster leaves nothing behind when it is killed while it starts', async t => {
+test('local cluster leaves nothing behind when it is killed while it starts', limited, async t => {
   const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
   const bin = join(root, 'bin'), temporary = join(root, 'tmp'), pids = join(root, 'pids');
   for (const directory of [bin, temporary, pids]) mkdirSync(directory);
@@ -100,7 +102,7 @@ test('local cluster leaves nothing behind when it is killed while it starts', as
   });
 });
 
-test('local cluster signals only children that have not ended', async () => {
+test('local cluster signals only children that have not ended', limited, async () => {
   const children = new Children();
   const options = { stdio: 'ignore' };
   const gone = await children.spawn('/bin/sh', ['-c', 'exit 0'], options);
@@ -116,12 +118,23 @@ test('local cluster signals only children that have not ended', async () => {
   await assert.rejects(new Children().spawn('/nonexistent/canaverald', [], options), /ENOENT/);
 });
 
+test('local cluster ends the command with the programs it started', limited, async () => {
+  const children = new Children();
+  const command = await children.spawn('/bin/sh', ['-c', 'sleep 60 & echo started; wait'],
+    { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  // The pipe closes only once the program in the background has ended too.
+  const closed = new Promise(done => command.once('close', done));
+  await new Promise(done => command.stdout.once('data', done));
+  await children.stop();
+  await closed;
+});
+
 for (const [what, script] of [
   ['a node fails to start', 'exit 1'],
   // The next line of its log then has no directory to go to.
   ['a log cannot be written', 'mv "$(dirname "$7")" "$(dirname "$7").gone"; echo lost >&2; exec sleep 60'],
 ]) {
-  test(`local cluster ends and leaves nothing behind when ${what}`, async t => {
+  test(`local cluster ends and leaves nothing behind when ${what}`, limited, async t => {
     const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
     const bin = join(root, 'bin'), temporary = join(root, 'tmp'), pidFile = join(root, 'pid');
     mkdirSync(bin);
