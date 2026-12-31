@@ -63,7 +63,7 @@ async function hung(t) {
   return { child, ended, pid, temporary };
 }
 
-for (const [signal, result] of [['SIGTERM', 143], ['SIGKILL', 'SIGKILL']]) {
+for (const [signal, result] of [['SIGINT', 130], ['SIGHUP', 129], ['SIGTERM', 143], ['SIGKILL', 'SIGKILL']]) {
   test(`local cluster leaves no node or file behind after ${signal}`, async t => {
     const { child, ended, pid, temporary } = await hung(t);
     child.kill(signal);
@@ -110,7 +110,30 @@ test('local cluster signals only children that have not ended', async () => {
   const running = await children.spawn('/bin/sleep', ['600'], options);
   await children.stop();
   assert.deepEqual(signals, []);
+  await assert.rejects(children.kill(gone), /already ended/);
   assert.equal(running.signalCode, 'SIGTERM');
   await assert.rejects(children.spawn('/bin/sleep', ['600'], options), /stopping/);
   await assert.rejects(new Children().spawn('/nonexistent/canaverald', [], options), /ENOENT/);
 });
+
+for (const [what, script] of [
+  ['a node fails to start', 'exit 1'],
+  // The next line of its log then has no directory to go to.
+  ['a log cannot be written', 'mv "$(dirname "$7")" "$(dirname "$7").gone"; echo lost >&2; exec sleep 600'],
+]) {
+  test(`local cluster ends and leaves nothing behind when ${what}`, async t => {
+    const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
+    const bin = join(root, 'bin'), temporary = join(root, 'tmp'), pidFile = join(root, 'pid');
+    mkdirSync(bin);
+    mkdirSync(temporary);
+    writeFileSync(join(bin, 'canaverald'), `#!/bin/sh\necho $$ >'${pidFile}'\n${script}\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'canaveral'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const { status, stderr } = spawnSync(process.execPath, [runner, `--bin-dir=${bin}`],
+      { encoding: 'utf8', timeout: 20_000, env: { ...process.env, TMPDIR: temporary } });
+    assert.equal(status, 1, stderr);
+    assert.match(stderr, what.startsWith('a log') ? /Failed: ENOENT/ : /Failed: node-1 ended/);
+    assert.ok(!alive(Number(readFileSync(pidFile, 'utf8'))));
+    assert.deepEqual(readdirSync(temporary), []);
+  });
+}

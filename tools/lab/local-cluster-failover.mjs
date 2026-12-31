@@ -9,8 +9,10 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { killNode } from './local-cluster.mjs';
 
-const { nodes, session, daemon } = JSON.parse(readFileSync(process.env.CANAVERAL_CLUSTER, 'utf8'));
+const cluster = JSON.parse(readFileSync(process.env.CANAVERAL_CLUSTER, 'utf8'));
+const { nodes, session, daemon } = cluster;
 const { token } = JSON.parse(readFileSync(session, 'utf8'));
 const limit = 60_000;
 const log = line => process.stdout.write(`${line}\n`);
@@ -83,29 +85,29 @@ const leader = live => until('agreeing on the leader', async () => {
   return found ? { done: { node: found, term } } : seen;
 });
 
-async function kill(node) {
-  process.kill(node.pid, 'SIGKILL');
-  await until(`${node.name} ending`, async () => ({ done: (await call(node, 'GET', 'installation/control-set')).status === 0 }));
+// Asks for the leader right before it kills: one may have been elected since
+// the last write or read.
+async function killLeader(live) {
+  const lost = await leader(live);
+  await killNode(cluster, lost.node.name);
+  return { ...lost, live: live.filter(node => node !== lost.node) };
 }
 
 assert.ok(nodes.length >= 3, 'Failover needs at least three nodes.');
 const majority = (nodes.length + 1) / 2;
 let live = nodes;
-let current = await leader(live);
 const written = [await write(live, 'before the failure')];
 while (live.length > majority) {
-  const lost = current;
-  await kill(lost.node);
+  const lost = await killLeader(live);
   const started = Date.now();
-  live = live.filter(node => node !== lost.node);
+  ({ live } = lost);
   written.push(await write(live, `after losing ${lost.node.name}`));
   log(`Lost leader ${lost.node.name}; the others accepted a write after ${Date.now() - started} ms`);
-  current = await leader(live);
-  assert.ok(current.term > lost.term, `Term ${current.term} does not follow ${lost.term}`);
+  const { term } = await leader(live);
+  assert.ok(term > lost.term, `Term ${term} does not follow ${lost.term}`);
   for (const id of written) assert.equal((await read(live, id)).id, id);
 }
-await kill(current.node);
-live = live.filter(node => node !== current.node);
+({ live } = await killLeader(live));
 assert.equal(live.length, majority - 1);
 await until('noticing the lost majority', async () => {
   const seen = await Promise.all(live.map(raftStatus));
