@@ -177,8 +177,7 @@ reboot_node
 booted 2 "$reboot_off"
 run "grep -qx 2 /run/marker-marker" || die "the runtime of release 2 is not active"
 marker 4 marker
-publish 4
-sign dev "$new_keys/offline/list-spare.key"
+publish 4 dev "$new_keys/offline/list-spare.key"
 update
 boot=/efi/EFI/Linux/canaveral_4
 bytes=$(wc -c <"$folder/canaveral-dev_4.root-$lab_arch.raw")

@@ -105,7 +105,7 @@ test('a set of keys keeps what must stay offline apart, and a replaced key gets 
   });
   make('replace', 'stable', 'keys');
   assert.deepEqual(trust().stable, ['stable-2', 'key 5, key 1']);
-  // The old key still has to sign the last list of its folder.
+  // The old key stays. The spare key signs the last list of its folder.
   assert.equal(read('keys/list-dev-1.key'), old);
   assert.notEqual(read('keys/list-dev.key'), old);
 

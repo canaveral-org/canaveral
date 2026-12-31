@@ -147,16 +147,21 @@ get() {
   fetch "$1" && checked "$new" "$1"
 }
 # A version means the same files for ever, so an older set that has them all is
-# enough. Then a runtime can also go without the server.
-reuse() {
+# enough. Then a runtime can also go without the server. A description that is
+# only on offer may lack, once the server cannot send it either.
+reuse() { # all|needed
   for old in "$at"/set.*; do
     [ "$old" != "$new" ] && signed "$old" || continue
     names=
-    for id in $(offered); do names="$names $(file_of "$id" json)"; done
+    for id in $(offered); do
+      name=$(file_of "$id" json)
+      [ "$1" = needed ] && ! checked "$old" "$name" || names="$names $name"
+    done
     for id in $needed; do names="$names $(file_of "$id" json) $(file_of "$id" raw)"; done
     whole=true
     for name in $names; do checked "$old" "$name" || whole=false; done
     [ "$whole" = true ] || continue
+    rm -f "${new:?}"/*
     for name in track SHA256SUMS SHA256SUMS.gpg $names; do ln -f "$old/$name" "$new/$name" || return 1; done
     return 0
   done
@@ -221,7 +226,8 @@ stage() {
   why="This machine cannot write the runtimes to its disk."
   make_room
   mkdir -p "$at" && new=$(mktemp -d "$at/set.XXXXXXXX") || return 1
-  reuse || download || return 1
+  reuse all || download || reuse needed || return 1
+  bad=
   why="This machine cannot write the runtimes to its disk."
   printf '%s\n' "$chosen" >"$new/ids" || return 1
   for id in $chosen; do
@@ -288,12 +294,16 @@ report() { # the chosen ids
 works_on() { has "$2" "$store/$1/worked"; } # RELEASE ID
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
 # Only this makes a release on trial fail. Someone who goes back to an older
-# release needs that one, whatever the runtimes do there.
+# release needs that one, whatever the runtimes do there. A release that this
+# machine no longer has does not count: a power cut can leave its notes.
 worked_before() { # ID
+  known=$(installed)
   for old in "$store"/*/worked; do
     old=${old%/worked}
     has "$1" "$old/next/ids" || has "$1" "$old/good/ids" || continue
     old=${old##*/}
+    # Without its own boot file in sight, it cannot tell which ones are there.
+    ! printf '%s\n' "$known" | grep -Fqx "$running" || printf '%s\n' "$known" | grep -Fqx "$old" || continue
     if older "$old" "$running" && works_on "$old" "$1"; then return 0; fi
   done
   return 1
@@ -460,7 +470,7 @@ health() { # trial or working
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
   [ ! -e "$2" ] || systemctl daemon-reload
-  works=true whole=true gone='' lost=false fine='' refused=''
+  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing=''
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -480,7 +490,7 @@ health() { # trial or working
       whole=false
     elif try "$id"; then
       echo "$id" >>"$live/active"
-      works_on "$running" "$id" || fine="$fine $id"
+      if [ "$new_one" = true ]; then added="$added $id"; else works_on "$running" "$id" || fine="$fine $id"; fi
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
     else
       problem "$id" "$why"
@@ -492,9 +502,29 @@ health() { # trial or working
       else
         works=false
         ! worked_before "$id" || lost=true
+        failing="$failing $id"
+        has "$id" "$at/failing" || broke=$id
       fi
     fi
   done
+  # A new one can take what another one needs, such as a port. It goes, unless
+  # the other one did not work at the last start either.
+  if [ -n "$broke" ] && [ -n "$added" ]; then
+    failing=
+    for id in $added; do
+      problem "$id" "Runtime $broke does not work together with it, so it is set aside."
+      [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$id.service" ] ||
+        systemctl stop --no-block "canaveral-runtime-$id.service" || :
+      sed -i "/^$id\$/d" "$live/active"
+    done
+    gone="$gone$added"
+  else
+    fine="$fine$added"
+  fi
+  # shellcheck disable=SC2086 # one word for each id
+  if [ -d "$at" ] && { [ -n "$failing" ] || [ -s "$at/failing" ]; }; then
+    printf '%s\n' $failing | rewrite "$at/failing" || say "cannot note what does not work:$failing"
+  fi
   # The choice changed, and the power failed before this release got its files.
   for id in $choices; do
     if [ "$mode" = trial ] && ! printf '%s\n' "$fetched" | grep -Fqx -- "$id" && worked_before "$id"; then
@@ -503,7 +533,12 @@ health() { # trial or working
     fi
   done
   report "$chosen"
-  [ "$lost" = false ] || [ "$mode" = working ] || return 1
+  if [ "$lost" = true ] && [ "$mode" = trial ]; then
+    # The next try of this release goes without the new ones that did not work.
+    # shellcheck disable=SC2086 # one word for each id
+    [ -z "$gone" ] || set_aside $gone || say "cannot set these aside:$gone"
+    return 1
+  fi
   if [ -n "$selected" ]; then
     # shellcheck disable=SC2086 # one word for each id
     if [ -n "$fine" ] && ! remember $fine; then

@@ -700,6 +700,83 @@ test('a runtime that nobody needs holds up nothing when its description is missi
   assert.match(box.states().b, /description/);
 });
 
+test('a runtime can go without the server when the description of another one never came', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a');
+  rmSync(join(box.dir, 'server', box.name('1', 'b', 'json')));
+  box.fetch('1');
+  box.boot('1');
+  rmSync(join(box.dir, 'server'), { recursive: true });
+  box.choose();
+  box.fetch('1');
+  assert.match(box.read('asked-systemd'), /reboot/);
+  assert.deepEqual(box.boot('1').offered, []);
+});
+
+// The check of ID fails while OTHER is there too.
+const clashes = (box, id, other) => {
+  const file = join(box.dir, 'usr/lib/extension-release.d');
+  const path = `${file}/extension-release.canaveral-runtime-${other}`;
+  const check = join(box.dir, `usr/lib/canaveral-runtimes/${id}/check`);
+  writeFileSync(check, `#!/bin/sh\n[ ! -e ${path} ]\n`);
+};
+
+test('a new runtime that stops one that worked is set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('b');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  box.fetch('1');
+  assert.deepEqual(box.start('1'), ['a', 'b']);
+  clashes(box, 'b', 'a');
+  assert.equal(box.health('1'), 10);
+  assert.match(box.states().a, /Runtime b does not work together/);
+  let next = box.boot('1');
+  assert.deepEqual([next.offered, next.result, next.states.b], [['b'], 0, 'active']);
+  // A release on trial fails, and tries again without the new one.
+  box.fetch('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  assert.deepEqual(box.start('2'), ['a', 'b']);
+  clashes(box, 'b', 'a');
+  assert.equal(box.health('2', 'trial'), 1);
+  next = box.boot('2', 'trial');
+  assert.deepEqual([next.offered, next.result, next.states.b], [['b'], 0, 'active']);
+});
+
+test('a new runtime does not go for one that already did not work', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('b');
+  box.fetch('1');
+  box.boot('1');
+  breaks(box, 'b', '1');
+  assert.equal(box.boot('1').result, 0);
+  box.choose('a', 'b');
+  box.fetch('1');
+  for (let time = 0; time < 2; time++) {
+    const { offered, result, states } = box.boot('1');
+    assert.deepEqual([offered, result, states.a], [['a', 'b'], 0, 'active']);
+    assert.match(states.b, /check failed/);
+  }
+});
+
+test('the notes of a release that is gone reject no other one', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  breaks(box, 'a', '2');
+  assert.equal(box.boot('2', 'trial').result, 1);
+  // The power failed after its boot file went, and before its notes did.
+  rmSync(join(box.dir, 'efi/EFI/Linux/canaveral_1.efi'));
+  assert.equal(box.boot('2', 'trial').result, 0);
+});
+
 test('a disk that fails at any moment leaves a whole set', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'] });
