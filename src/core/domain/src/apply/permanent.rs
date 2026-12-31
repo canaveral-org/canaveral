@@ -2446,7 +2446,7 @@ pub(super) fn execution(
         runtime_missing: match slot.reservation {
             // Only control offers a start, and only without a permit.
             Some(held) if control && permit.is_none() => {
-                container::placement::lacks_runtime(reader, held.node.node_id, &resource.spec)?
+                container::placement::lacks_runtime(reader, held.node.node_id, object, &resource)?
             }
             _ => false,
         },

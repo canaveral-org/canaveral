@@ -95,10 +95,10 @@ impl PinnedRuntime {
     }
 }
 
-/// Whether this program can run: its mode says so, and its file system does not
-/// forbid it.
+/// Whether this program can run: its mode says so, its file system does not
+/// forbid it, and it is not for another kind of processor.
 pub fn can_run(program: &Path) -> io::Result<()> {
-    let runs = fs::metadata(program)?.mode() & 0o100 != 0;
+    let runs = fs::metadata(program)?.mode() & 0o100 != 0 && fits_processor(program)?;
     if runs && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok() {
         return Ok(());
     }
@@ -106,6 +106,23 @@ pub fn can_run(program: &Path) -> io::Result<()> {
         "{} cannot run here",
         program.display()
     )))
+}
+
+/// The kind of processor in the header of a program, or none for a script.
+fn processor(program: &Path) -> io::Result<Option<[u8; 2]>> {
+    let mut header = Vec::new();
+    File::open(program)?.take(20).read_to_end(&mut header)?;
+    Ok(header
+        .starts_with(b"\x7fELF")
+        .then(|| header.get(18..20)?.try_into().ok())
+        .flatten())
+}
+
+fn fits_processor(program: &Path) -> io::Result<bool> {
+    let Some(found) = processor(program)? else {
+        return Ok(true);
+    };
+    Ok(processor(&std::env::current_exe()?)?.is_none_or(|own| own == found))
 }
 
 /// The pinned runtime under `root`, a directory only root can change. It is
@@ -413,6 +430,18 @@ mod tests {
         install(root.path(), &engine_pin, &runc_pin, fetch).unwrap();
         assert_eq!(fetches.get(), 2, "a complete set needs no network");
         PinnedRuntime::provided(&runtime.directory).unwrap();
+        // A program for a processor that this test does not run on.
+        let own = std::env::current_exe().unwrap();
+        can_run(&own).unwrap();
+        let mut foreign = fs::read(&own).unwrap();
+        if foreign.starts_with(b"\x7fELF") {
+            foreign[18] ^= 1;
+            let path = root.path().join("foreign");
+            fs::write(&path, &foreign[..20]).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(can_run(&path).is_err());
+            fs::remove_file(path).unwrap();
+        }
         for name in ["ctr", "containerd-shim-runc-v2"] {
             let path = runtime.program(name).unwrap().0;
             let mode = |mode| fs::Permissions::from_mode(mode);

@@ -1170,6 +1170,8 @@ struct Told {
     /// Why each broken runtime is broken, to log it once.
     containers: Option<String>,
     machines: Option<String>,
+    /// Since when the watch of each runtime looks at it, containers first.
+    looking: [Option<std::time::Instant>; 2],
     /// The file does not say all of this yet, also after a failed write.
     behind: bool,
     /// This executor ends, and the file is for the next one to write.
@@ -1239,6 +1241,31 @@ impl Offers {
         Ok(told.behind)
     }
 
+    /// Notes that the watch of a runtime begins or ends a look.
+    fn looks(&self, machine: bool, since: Option<std::time::Instant>) {
+        self.told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .looking[usize::from(machine)] = since;
+    }
+
+    /// A look can hang, such as on a file system that is gone. A runtime that
+    /// was ready is broken then, until the look ends and says what it found.
+    /// Whether the file has yet to say so.
+    fn give_up(&self, now: std::time::Instant) -> Result<bool, Failure> {
+        let mut hangs = false;
+        for machine in [false, true] {
+            let told = self.told.lock().map_err(engine_unavailable)?;
+            let ready = told.offer.refusal(machine).is_none();
+            let since = told.looking[usize::from(machine)];
+            drop(told);
+            if ready && since.is_some_and(|since| now.duration_since(since) >= LOOK_BOUND) {
+                hangs |= self.note(machine, Err(Failure::Startup(HANGS.into())))?;
+            }
+        }
+        Ok(hangs)
+    }
+
     fn offer(&self) -> Result<Offer, Failure> {
         Ok(self.told.lock().map_err(engine_unavailable)?.offer)
     }
@@ -1277,6 +1304,10 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// How long it waits to read the files of QEMU.
 const MACHINE_PATIENCE: Duration = Duration::from_secs(10);
 const PROBE_PAUSE: Duration = Duration::from_secs(5);
+/// How long a look at a runtime that worked can take. One reads all of QEMU
+/// when a file of it changed.
+const LOOK_BOUND: Duration = Duration::from_secs(30);
+const HANGS: &str = "a look at it does not end";
 
 /// When to look at a runtime again. What was missing can come after the
 /// executor started, such as KVM or a connection to download QEMU, and a
@@ -1363,10 +1394,7 @@ impl Host {
             .transpose()?;
         // Again, because a runtime can have changed since, and so that a
         // failure is noted and the next look repeats it.
-        if let Err(error) = offers.publish(None) {
-            tracing::warn!(condition = "host_executor_features_unpublished", %error,
-                "executor could not tell its daemon which features it has");
-        }
+        self.publish_offer();
         Ok(Open {
             offers: Arc::clone(offers),
             _door: door,
@@ -1395,10 +1423,35 @@ impl Host {
         let host = self.clone();
         let longest = Duration::from_secs(if machine { 300 } else { 60 });
         RuntimeWatch::start(first, move |pause| {
+            host.offers.looks(machine, Some(std::time::Instant::now()));
+            let found = host.look(machine);
+            host.offers.looks(machine, None);
             // A failure to note what was found is as short as a look.
-            host.look(machine)
-                .map_or(PROBE_PAUSE, |now| next_probe(pause, now, longest))
+            found.map_or(PROBE_PAUSE, |now| next_probe(pause, now, longest))
         })
+    }
+
+    /// Looks at a runtime just before a start. Both runtimes share the places
+    /// for starts, so one that hangs may not keep them.
+    fn look_before_start(&self, machine: bool) -> Result<(), Failure> {
+        let host = self.clone();
+        let looked = threads::within("host-runtime-look", LOOK_BOUND, move || host.look(machine));
+        match looked.map_err(engine_unavailable)? {
+            Some(found) => found.map(|_| ()),
+            None => {
+                self.offers
+                    .note(machine, Err(Failure::Startup(HANGS.into())))?;
+                self.publish_offer();
+                Ok(())
+            }
+        }
+    }
+
+    fn publish_offer(&self) {
+        if let Err(error) = self.offers.publish(None) {
+            tracing::warn!(condition = "host_executor_features_unpublished", %error,
+                "executor could not tell its daemon which features it has");
+        }
     }
 
     /// Looks at one runtime and tells the daemon when that changed.
@@ -1409,10 +1462,7 @@ impl Host {
             self.probe_containers()
         };
         if self.offers.note(machine, found)? {
-            if let Err(error) = self.offers.publish(None) {
-                tracing::warn!(condition = "host_executor_features_unpublished", %error,
-                    "executor could not tell its daemon which features it has");
-            }
+            self.publish_offer();
         }
         let offer = self.offers.offer()?;
         Ok(if machine {
@@ -1704,6 +1754,9 @@ impl Host {
                     self.retire_namespace(&mut reaper.namespace);
                 }
                 return Ok(());
+            }
+            if self.offers.give_up(std::time::Instant::now())? {
+                self.publish_offer();
             }
             dns.check();
             if let Some(prefixes) = &mut prefixes {
@@ -2932,7 +2985,7 @@ impl Host {
         );
         let probes = super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         // Its images can have taken long, and the runtime can be gone since.
-        self.look(driver.machine().is_some())?;
+        self.look_before_start(driver.machine().is_some())?;
         self.offers.admit(driver.machine().is_some())?;
         let started = cut.issue(
             recovery::Effect::Start,
@@ -4126,6 +4179,31 @@ mod offer_tests {
             Err(Failure::Local("host_executor_container_runtime_broken"))
         ));
         assert!(offers.admit(true).is_ok());
+    }
+
+    #[test]
+    fn a_look_that_hangs_makes_only_a_ready_runtime_broken() {
+        let offers = offers(PathBuf::new());
+        let began = std::time::Instant::now();
+        let late = began + LOOK_BOUND;
+        for machine in [false, true] {
+            offers.note(machine, Ok(true)).unwrap();
+        }
+        offers.looks(false, Some(began));
+        offers.give_up(late - Duration::from_secs(1)).unwrap();
+        assert!(offers.admit(false).is_ok());
+        assert!(offers.give_up(late).unwrap());
+        assert!(offers.admit(false).is_err() && offers.admit(true).is_ok());
+        // It ends after all, and says what it found.
+        offers.note(false, Ok(true)).unwrap();
+        offers.looks(false, None);
+        offers.give_up(late).unwrap();
+        assert!(offers.admit(false).is_ok());
+        // To download QEMU can take long, and it is not ready before that.
+        offers.note(true, Ok(false)).unwrap();
+        offers.looks(true, Some(began));
+        offers.give_up(late).unwrap();
+        assert_eq!(offers.offer().unwrap().machines, Availability::Absent);
     }
 
     /// A look can block for longer than its executor waits for it. The next

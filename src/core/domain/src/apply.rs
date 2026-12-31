@@ -2697,7 +2697,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 // Nothing makes room for work that then cannot start there.
                 Some(scheduled) => {
                     let value = permanent::row(reader, object)?;
-                    !container::placement::lacks_runtime(reader, scheduled.node, &value.spec)?
+                    !container::placement::lacks_runtime(reader, scheduled.node, object, &value)?
                 }
                 None => false,
             })

@@ -710,3 +710,30 @@ fn a_vm_brings_the_address_of_its_own_image_to_its_host() {
         assert_eq!(written.get("ownImage").is_some(), expected.is_some());
     }
 }
+
+/// A supervisor starts a VM that moves between hosts. What the executor says
+/// about its own runtime means nothing for it.
+#[test]
+fn a_vm_of_a_supervisor_needs_no_runtime_of_the_executor() {
+    let mut f = vm_with_disk();
+    report_features(&mut f.tx, SECOND, &[LINUX_VM_FEATURE]);
+    drive(&mut f.tx, f.service);
+    let lacks = |tx: &MemoryTransaction| {
+        let value = permanent::row(tx, f.service).ok().unwrap();
+        crate::apply::container::placement::lacks_runtime(tx, SECOND.node_id, f.service, &value)
+            .unwrap()
+    };
+    assert!(!lacks(&f.tx));
+    for reported in [VM_RUNTIME_ABSENT, VM_RUNTIME_BROKEN] {
+        report_features(&mut f.tx, SECOND, &[reported]);
+        assert!(lacks(&f.tx));
+        let mut moves = f.tx.clone();
+        moves
+            .put(
+                RecordKey::PermanentProtection(f.service),
+                Record::PermanentProtection(PermanentProtection::FailoverProtected),
+            )
+            .unwrap();
+        assert!(!lacks(&moves));
+    }
+}

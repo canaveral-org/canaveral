@@ -44,15 +44,18 @@ fn runtime_missing(node: &Node, spec: &PermanentSpec) -> bool {
 }
 
 /// Whether this host says that it lacks the runtime. One that was removed says
-/// nothing any more.
+/// nothing any more. Only the executor says it, so it means nothing for a VM
+/// that a supervisor runs.
 pub(in crate::apply) fn lacks_runtime(
     reader: &impl Reader,
     node: Uuid,
-    spec: &PermanentSpec,
+    object: Object,
+    value: &PermanentResource,
 ) -> StorageResult<bool> {
-    Ok(nodes(reader)?
-        .iter()
-        .any(|host| host.id == node && runtime_missing(host, spec)))
+    Ok(for_executor(reader, object, value)?
+        && nodes(reader)?
+            .iter()
+            .any(|host| host.id == node && runtime_missing(host, &value.spec)))
 }
 
 /// Whether the host that the placement rules choose lacks the runtime. Only a
