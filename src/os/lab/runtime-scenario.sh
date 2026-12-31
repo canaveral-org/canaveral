@@ -141,13 +141,13 @@ choose marker
 
 step "The disk is full"
 write_choice marker second-marker
-run "free=\$((\$(stat -f -c %f $state) * \$(stat -f -c %S $state))); fallocate -l \$((free - 67108864)) $state/full; dd if=/dev/zero of=$state/rest bs=1M 2>/dev/null; sync" 120 || true
+run "dd if=/dev/zero of=$state/full bs=1M 2>/dev/null; sync" 300 || true
 if run "$fetch" 180; then die "the machine fetches a runtime to a full disk"; fi
 is second-marker failed
 active 1 marker
 restart 1
 active 1 marker
-run "rm $state/full $state/rest && $fetch" 180 || die "cannot fetch"
+run "rm $state/full && $fetch" 180 || die "cannot fetch"
 is second-marker chosen
 choose marker
 

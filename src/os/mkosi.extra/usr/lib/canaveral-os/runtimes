@@ -153,7 +153,7 @@ reuse() {
     [ "$old" != "$new" ] && signed "$old" || continue
     names=
     for id in $(offered); do names="$names $(file_of "$id" json)"; done
-    for id in $chosen; do names="$names $(file_of "$id" json) $(file_of "$id" raw)"; done
+    for id in $needed; do names="$names $(file_of "$id" json) $(file_of "$id" raw)"; done
     whole=true
     for name in $names; do checked "$old" "$name" || whole=false; done
     [ "$whole" = true ] || continue
@@ -186,12 +186,12 @@ download() {
     get "$(file_of "$id" json)" || return 1
   done
   bad=
-  for id in $chosen; do
+  for id in $needed; do
     { listed "$(file_of "$id" json)" && listed "$(file_of "$id" raw)"; } || bad="$bad $id"
   done
   why="Release $version has no runtime$bad for this kind of machine."
   [ -z "$bad" ] || return 1
-  for id in $chosen; do
+  for id in $needed; do
     bad=$id why="Runtime $id did not arrive, or it was changed."
     get "$(file_of "$id" raw)" || return 1
   done
@@ -204,6 +204,11 @@ stage() {
   bad='' at=$store/$version
   why="The file with the chosen runtimes has a line that is not an id."
   chosen=$(ids "$choice") || return 1
+  # What is set aside stays chosen, and an update does not depend on it.
+  needed=
+  for id in $chosen; do
+    [ "$again" = false ] && has "$id" "$store/aside" && ! works_on "$running" "$id" || needed="$needed $id"
+  done
   followed=$(setting track)
   why="This machine cannot write the runtimes to its disk."
   make_room
@@ -219,7 +224,9 @@ stage() {
   exec 8>"$run/update-settings.lock"
   flock 8
   result=0
-  if [ "$(setting track)" != "$followed" ] || [ "$(ids "$choice")" != "$chosen" ]; then
+  if ! now=$(ids "$choice"); then
+    result=1 why="The file with the chosen runtimes cannot be read."
+  elif [ "$(setting track)" != "$followed" ] || [ "$now" != "$chosen" ]; then
     result=2 why="The settings changed meanwhile."
   else
     point next "${new##*/}" && new='' || result=1
@@ -245,6 +252,7 @@ report() { # the chosen ids
       [ ! -d "$live/descriptions" ] || (cd "$live/descriptions" && find . -type f | cut -c 3-)
       printf '%s\n' "$1"
       cat "$live/active"
+      cut -d ' ' -f 1 "$live/problems"
     } | sort -u); do
       reason=$(sed -n "s/^$id //p" "$live/problems" | tail -n 1)
       now=available
@@ -269,7 +277,8 @@ report() { # the chosen ids
 
 works_on() { has "$2" "$store/$1/good/ids" && ! has "$2" "$store/$1/good/untested"; } # RELEASE ID
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
-# Someone can go back to a release that never had it, so only older ones count.
+# Only this makes a release on trial fail. Someone who goes back to an older
+# release needs that one, whatever the runtimes do there.
 worked_before() { # ID
   for old in "$store"/*/good; do
     old=${old%/good} old=${old##*/}
@@ -428,7 +437,7 @@ health() { # trial or working
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
   [ ! -e "$2" ] || systemctl daemon-reload
-  works=true whole=true gone=
+  works=true whole=true gone='' lost=false
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -439,6 +448,8 @@ health() { # trial or working
         whole=false
         untested "$id" || works=false
       fi
+      # Also when it stopped the machine twice, and this start is without it.
+      ! worked_before "$id" || lost=true
     elif [ "$new_one" = true ] && ! tries start "$id"; then
       problem "$id" "It is new, and this machine cannot write to its disk to try it safely."
       whole=false
@@ -454,6 +465,7 @@ health() { # trial or working
         gone="$gone $id"
       else
         works=false
+        ! worked_before "$id" || lost=true
       fi
     fi
   done
@@ -461,11 +473,11 @@ health() { # trial or working
   for id in $choices; do
     if [ "$mode" = trial ] && ! printf '%s\n' "$fetched" | grep -Fqx -- "$id" && worked_before "$id"; then
       problem "$id" "It works on an earlier release, and this one does not have it."
-      works=false
+      lost=true
     fi
   done
   report "$chosen"
-  [ "$works" = true ] || [ "$mode" = working ] || return 1
+  [ "$lost" = false ] || [ "$mode" = working ] || return 1
   if [ -n "$selected" ]; then
     # shellcheck disable=SC2086 # one word for each id
     if [ -n "$gone" ] && ! set_aside $gone; then
@@ -480,6 +492,7 @@ health() { # trial or working
   fi
   # The choice changed while another release ran, or came with the disk.
   if [ "$choices" != "$fetched" ] || { [ -z "$latest" ] && [ -n "$choices" ]; }; then
+    : >"$live/by-itself"
     systemctl start --no-block canaveral-os-runtimes.service
   fi
   [ -z "$gone" ] || return 10
@@ -507,6 +520,9 @@ fetch_chosen() {
   mkdir -p "$live"
   : >"$live/problems"
   [ -e "$live/active" ] || : >"$live/active"
+  # Whoever chooses again also wants to try again, unlike the check of a start.
+  [ -e "$live/by-itself" ] || again=true
+  rm -f "$live/by-itself"
   if ! stage_again; then
     say "$why"
     [ -z "$new" ] || describe "$new" || :
@@ -514,8 +530,9 @@ fetch_chosen() {
     report "$chosen"
     exit 1
   fi
-  # Whoever chooses again also wants to try again.
-  rm -f "${store:?}/aside" && sync -f "$store" || say "what was set aside stays aside"
+  if [ "$again" = true ]; then
+    rm -f "${store:?}/aside" && sync -f "$store" || say "what was set aside stays aside"
+  fi
   describe "$at/$(named next)" || :
   report "$chosen"
   wanted=$chosen
@@ -546,7 +563,7 @@ case " $(cat /proc/cmdline) " in
     ;;
 esac
 [ -d "$run" ] || mkdir -m 755 "$run"
-at=$store/$version new='' good='' mode=''
+at=$store/$version new='' good='' mode='' again=false
 work=$(mktemp -d "$run/runtimes.XXXXXXXX")
 trap 'rm -rf "${work:?}"; discard' EXIT
 trap 'exit 1' INT TERM

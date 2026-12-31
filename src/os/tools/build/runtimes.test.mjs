@@ -357,9 +357,13 @@ test('a release on trial only goes for a runtime that worked before', (t) => {
   breaks(box, 'b', '1');
   next = box.boot('1', 'trial');
   assert.deepEqual([next.offered, next.result], [['a'], 0]);
-  // The one that worked does count.
+  // Whoever goes back needs this release, also without the one that worked.
   breaks(box, 'a', '1');
-  assert.equal(box.boot('1', 'trial').result, 1);
+  const back = box.boot('1', 'trial');
+  assert.deepEqual([back.result, back.states.a], [0, 'Its check failed.']);
+  // On a newer one it does count.
+  breaks(box, 'a', '2');
+  assert.equal(box.boot('2', 'trial').result, 1);
 });
 
 test('what a stopped download left goes before the next one, and what a release still needs stays', (t) => {
@@ -495,6 +499,60 @@ test('a release that waits has to work with what worked since', (t) => {
   assert.equal(readFileSync(join(box.set('2', 'next'), 'untested'), 'utf8'), '');
   breaks(box, 'a', '2');
   assert.equal(box.boot('2', 'trial').result, 1);
+});
+
+test('a release that a working runtime stops goes, also when the power failed before it knew', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  writeFileSync(join(box.set('2', 'next'), 'untested'), 'a\n');
+  assert.deepEqual([box.start('2'), box.start('2')], [['a'], ['a']]);
+  const { offered, result } = box.boot('2', 'trial');
+  assert.deepEqual([offered, result], [[], 1]);
+  assert.deepEqual(box.boot('1').offered, ['a']);
+});
+
+test('only someone who chooses again brings back what was set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'], 3: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  box.fetch('2');
+  breaks(box, 'b', '2');
+  assert.equal(box.boot('2').result, 10);
+  // Back on 1, whose set has no b, the check of the start fetches it.
+  box.boot('1', 'trial');
+  assert.match(box.read('asked-systemd'), /canaveral-os-runtimes.service/);
+  box.fetch('1');
+  assert.deepEqual(box.boot('1').offered, ['a']);
+  // An update to a release without it does not wait for it either.
+  assert.equal(box.run('1', '--stage', '3').status, 0);
+  const { offered, result } = box.boot('3', 'trial');
+  assert.deepEqual([offered, result], [['a'], 0]);
+  box.start('1');
+  box.fetch('1');
+  assert.deepEqual(box.boot('1').offered, ['a', 'b']);
+});
+
+test('a choice that cannot be read any more during the download changes nothing', (t) => {
+  const box = machine(t);
+  const file = join(box.dir, 'var/lib/canaveral-os/runtimes.conf');
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  const before = box.set('1', 'next');
+  rmSync(file);
+  box.publish({ 1: ['a', 'b'] });
+  box.write('swap', `mkdir -p ${file}\n`);
+  rmSync(join(before, 'SHA256SUMS'));
+  assert.equal(box.run('1').status, 1);
+  assert.equal(box.set('1', 'next'), before);
 });
 
 test('only the runtime that stopped the machine is set aside', (t) => {
