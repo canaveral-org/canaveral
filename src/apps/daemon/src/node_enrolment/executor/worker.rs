@@ -998,13 +998,59 @@ fn serving(
 
 type Settling = std::thread::JoinHandle<Option<Result<usize, Failure>>>;
 
+/// Ends what an earlier executor left of one runtime, one execution at a time.
+/// Each runtime has its own, so guests that do not answer hold up no container.
+#[derive(Default)]
+struct Recovery {
+    /// The last permit that had its turn.
+    after: u64,
+    job: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Recovery {
+    fn idle(&self) -> bool {
+        self.job.is_none()
+    }
+
+    fn collect(&mut self) {
+        let finished = self.job.take_if(|job| job.is_finished());
+        if finished.is_some_and(|job| job.join().is_err()) {
+            tracing::error!(
+                thread = "host-executor-recovery",
+                "host executor recovery thread failed"
+            );
+        }
+    }
+
+    /// Gives the next execution its turn. They are in the order of their
+    /// permits, and one that stays held does not keep the others waiting.
+    fn start<T: Send + 'static>(
+        &mut self,
+        mut left: Vec<(u64, T)>,
+        end: impl FnOnce(u64, T) + Send + 'static,
+    ) -> std::io::Result<()> {
+        if left.is_empty() || !self.idle() {
+            return Ok(());
+        }
+        let next = left.partition_point(|(permit, _)| *permit <= self.after);
+        let (permit, execution) = left.swap_remove(next % left.len());
+        self.after = permit;
+        self.job = Some(
+            std::thread::Builder::new()
+                .name("host-executor-recovery".into())
+                .spawn(move || end(permit, execution))?,
+        );
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Reaper {
     next: Option<std::time::Instant>,
     after: u64,
     query: Option<FloorRead>,
-    recovery_after: u64,
-    recovery: Option<std::thread::JoinHandle<()>>,
+    container_recovery: Recovery,
+    machine_recovery: Recovery,
     network_sweep: routed::Sweep,
     volumes: volumes::Sweep,
     images: images::Sweep,
@@ -1617,7 +1663,8 @@ impl Host {
             if stopping
                 && jobs.is_empty()
                 && reaper.query.is_none()
-                && reaper.recovery.is_none()
+                && reaper.container_recovery.idle()
+                && reaper.machine_recovery.idle()
                 && reaper.settling.is_none()
                 && reaper.network_sweep.idle()
                 && reaper.volumes.idle()
@@ -1697,22 +1744,8 @@ impl Host {
                 tracing::error!(thread = "host-execution", "host executor thread failed");
             }
         }
-        if reaper
-            .recovery
-            .as_ref()
-            .is_some_and(|job| job.is_finished())
-            && reaper
-                .recovery
-                .take()
-                .expect("finished recovery")
-                .join()
-                .is_err()
-        {
-            tracing::error!(
-                thread = "host-executor-recovery",
-                "host executor recovery thread failed"
-            );
-        }
+        reaper.container_recovery.collect();
+        reaper.machine_recovery.collect();
         let retired = if reaper
             .query
             .as_ref()
@@ -1732,12 +1765,16 @@ impl Host {
         let mut queued = Vec::new();
         let mut held = BTreeSet::new();
         let mut done = Vec::new();
-        let mut recovery = Vec::new();
+        let (mut containers, mut machines) = (Vec::new(), Vec::new());
         let intents = self.queue.queued_intents()?;
         // With no execution queued or running, nothing can be unpacking
         // images into the namespace, so this journal's emptied one can go
         // once its last image is gone.
-        if !intents.is_empty() || !jobs.is_empty() || reaper.recovery.is_some() {
+        if !intents.is_empty()
+            || !jobs.is_empty()
+            || !reaper.container_recovery.idle()
+            || !reaper.machine_recovery.idle()
+        {
             reaper.namespace.busy();
         } else if reaper.namespace.due(std::time::Instant::now()) {
             self.retire_namespace(&mut reaper.namespace);
@@ -1814,9 +1851,12 @@ impl Host {
                 jobs.insert(permit, job);
                 continue;
             }
-            if reaper.recovery.is_none() {
-                recovery.push((intent, cut_file, cut));
-            }
+            let left = if is_machine(&intent) {
+                &mut machines
+            } else {
+                &mut containers
+            };
+            left.push((permit, (intent, cut_file, cut)));
         }
         if !done.is_empty() {
             if let Err(error) = self.reap_finished(&done, &retired) {
@@ -1877,24 +1917,21 @@ impl Host {
             }).map_err(engine_unavailable)?;
             jobs.insert(id, job);
         }
-        if !recovery.is_empty() {
-            let index = recovery.partition_point(|(intent, _, _)| {
-                intent.dispatch.work.permit.id <= reaper.recovery_after
-            });
-            let (intent, cut_file, cut) = recovery.swap_remove(index % recovery.len());
-            let permit = intent.dispatch.work.permit.id;
-            reaper.recovery_after = permit;
+        for (recovery, left) in [
+            (&mut reaper.container_recovery, containers),
+            (&mut reaper.machine_recovery, machines),
+        ] {
             let mut host = self.clone();
-            reaper.recovery = Some(std::thread::Builder::new()
-                .name("host-executor-recovery".into())
-                .spawn(move || {
+            recovery
+                .start(left, move |permit, (intent, cut_file, cut)| {
                     if !host.can_end(&intent, &cut) {
                         return;
                     }
                     if let Err(error) = host.run_intent(intent, cut_file, Some(cut)) {
                         tracing::warn!(condition = "host_executor_execution_held", permit, %error, "container recovery held");
                     }
-                }).map_err(engine_unavailable)?);
+                })
+                .map_err(engine_unavailable)?;
         }
         Ok(())
     }
@@ -4135,5 +4172,45 @@ mod rate_limit_tests {
             .is_err()
         );
         assert_eq!(asked, RATE_LIMIT_RETRIES + 1);
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::Recovery;
+
+    #[test]
+    fn guests_that_do_not_answer_hold_up_no_container() {
+        let (told, tells) = std::sync::mpsc::channel();
+        let (answer, waits) = std::sync::mpsc::channel::<()>();
+        let mut machines = Recovery::default();
+        let start = |recovery: &mut Recovery, left: &[u64]| {
+            let told = told.clone();
+            let left = left.iter().map(|permit| (*permit, ())).collect();
+            recovery.start(left, move |permit, ()| told.send(permit).unwrap())
+        };
+        machines
+            .start(vec![(1, waits)], |_, waits| waits.recv().unwrap())
+            .unwrap();
+        // One that is busy takes no other.
+        start(&mut machines, &[2]).unwrap();
+        let mut containers = Recovery::default();
+        // Each has its turn, and one that is still held comes back after the rest.
+        for expected in [3, 4, 3] {
+            start(&mut containers, &[3, 4]).unwrap();
+            assert_eq!(tells.recv().unwrap(), expected);
+            while !containers.idle() {
+                containers.collect();
+                std::thread::yield_now();
+            }
+        }
+        machines.collect();
+        assert!(!machines.idle());
+        answer.send(()).unwrap();
+        while !machines.idle() {
+            machines.collect();
+            std::thread::yield_now();
+        }
+        assert!(tells.try_recv().is_err());
     }
 }

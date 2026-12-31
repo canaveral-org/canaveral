@@ -113,8 +113,10 @@ mod linux {
     /// Where a provided folder really is. Its programs run as root and its
     /// receipt lies next to them, so nobody else may be able to change either,
     /// or to put another folder in its place: not in it, and not in any folder
-    /// or link on the way to it.
-    fn only_ours(bundle: &Path) -> io::Result<PathBuf> {
+    /// or link on the way to it. The checks of the single programs refuse a
+    /// folder such as `/tmp` on the way too, so this does. Only a test, which
+    /// has no other place, says that one is `temporary`.
+    fn only_ours(bundle: &Path, temporary: bool) -> io::Result<PathBuf> {
         use std::path::Component;
         let refuse = |path: &Path| {
             Err(io::Error::other(format!(
@@ -137,8 +139,7 @@ mod linux {
             }
             let path = bundle.join(step);
             let entry = path.symlink_metadata()?;
-            // Nobody can rename what is not theirs in a folder such as /tmp.
-            let shared = entry.mode() & 0o022 != 0 && entry.mode() & 0o1000 == 0;
+            let shared = entry.mode() & 0o022 != 0 && !(temporary && entry.mode() & 0o1000 != 0);
             if !ours(&entry) || (shared && !entry.is_symlink()) {
                 return refuse(&path);
             }
@@ -201,7 +202,7 @@ mod linux {
             };
             let bundle = root.join(name);
             match bundle.symlink_metadata() {
-                Ok(_) if bundle.metadata()?.is_dir() => only_ours(&bundle).map(Some),
+                Ok(_) if bundle.metadata()?.is_dir() => only_ours(&bundle, cfg!(test)).map(Some),
                 Ok(_) => Err(io::Error::other("runtime bundle is not a directory")),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(error),
@@ -1201,6 +1202,13 @@ mod linux {
             }
             let source = RuntimeSource::Provided(root.clone());
             assert_eq!(source.bundle("containers").unwrap().as_ref(), Some(&bundle));
+            // Nobody can rename it in a folder like this, and still it is refused
+            // here and not only when a program starts.
+            mode(&root, 0o1777);
+            assert!(only_ours(&bundle, true).is_ok());
+            let error = only_ours(&bundle, false).unwrap_err().to_string();
+            assert!(error.contains("others can change"), "{error}");
+            mode(&root, 0o755);
             for path in [&root, &bundle, &program] {
                 mode(path, 0o775);
                 let error = source.bundle("containers").unwrap_err().to_string();
