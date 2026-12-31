@@ -1833,7 +1833,10 @@ function runRenewalOutage(
     power,
     `#!/usr/bin/env bash
 printf '%s %s\\n' "$1" "$2" >>"$CVL_TEST_TMP/events"
-if [[ $1 == off ]]; then printf '2000\\n' >"$CVL_TEST_TMP/time"; fi
+if [[ $1 == off ]]; then
+  printf '2000\\n' >"$CVL_TEST_TMP/time.$$" &&
+    mv "$CVL_TEST_TMP/time.$$" "$CVL_TEST_TMP/time"
+fi
 `,
   );
   writeFileSync(join(tmp, 'events'), '');
@@ -1888,7 +1891,12 @@ if [[ $1 == off ]]; then printf '2000\\n' >"$CVL_TEST_TMP/time"; fi
     connect() { :; }
     renewal_page() { :; }
     now_ms() { cat "$scratch/time"; }
-    sleep() { printf '152000\\n' >"$scratch/time"; }
+    # The probes read the time in parallel, so they must never find it empty.
+    set_time() {
+      printf '%s\\n' "$1" >"$scratch/time.$BASHPID" &&
+        mv "$scratch/time.$BASHPID" "$scratch/time"
+    }
+    sleep() { set_time 152000; }
     fixture_samples() {
       cat "$scratch/$1"
       touch "$scratch/$1-ready"
@@ -1916,7 +1924,7 @@ if [[ $1 == off ]]; then printf '2000\\n' >"$CVL_TEST_TMP/time"; fi
       done
       kill -0 "$record_visitor" "$record_direct_visitor" || return 1
       printf 'settled\\n' >>"$scratch/events"
-      printf '169000\\n' >"$scratch/time"
+      set_time 169000
     }
     api() {
       if [[ $1 == --operation-id && $* == *' project --organisation lab create '* ]]; then
