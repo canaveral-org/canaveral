@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <!-- The macOS icon grid: an 824 pixel tile in a 1024 pixel canvas. -->
   <rect width="824" height="824" x="100" y="100" fill="#111112" rx="186"/>
-  <!-- The Canaveral mark, from brand/ in github.com/canaveral-org/.github. -->
+  <!-- The Canaveral mark, from brand/ in github.com/canaveralhq/.github. -->
   <g fill="none" stroke="#ededee" stroke-linecap="round" stroke-linejoin="round" stroke-width="32.32">
   <path d="M473.91 418.5c-51.94-31.16-107.34-24.23-148.9 17.32-27.7 27.7-43.28 60.6-51.94 93.5 51.94-10.4 103.88-13.86 152.36-6.93m180.06 27.7c31.17 51.94 24.24 107.34-17.31 148.9-27.7 27.7-60.6 43.28-93.5 51.94 10.4-51.94 13.86-103.88 6.93-152.36"/>
   <path d="M733.61 290.39c-90.03-13.85-162.74 17.31-214.68 69.25-45.02 45.02-76.18 103.88-93.5 162.75l76.18 76.18c58.87-17.32 117.73-48.48 162.75-93.5 51.94-51.94 83.1-124.65 69.25-214.68m-145.43 96.95 48.48 48.48m-103.88 6.93 48.47 48.47"/>

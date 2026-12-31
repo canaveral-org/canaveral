@@ -16,8 +16,8 @@ use super::{Offer, Problem, Quitting, Track};
 
 pub const MANIFEST: &str = "update.json";
 pub const SIGNATURE: &str = "update.json.sig";
-const LIST: &str = "https://api.github.com/repos/canaveral-org/canaveral/releases?per_page=100";
-const DOWNLOADS: &str = "https://github.com/canaveral-org/canaveral/releases/download";
+const LIST: &str = "https://api.github.com/repos/canaveralhq/canaveral/releases?per_page=100";
+const DOWNLOADS: &str = "https://github.com/canaveralhq/canaveral/releases/download";
 const LARGEST_LIST: u64 = 32 << 20;
 const LARGEST_MANIFEST: u64 = 64 << 10;
 

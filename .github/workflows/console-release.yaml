@@ -17,7 +17,7 @@ name: Console release
 #   2. adds the secrets MACOS_DEVELOPER_ID_P12, MACOS_DEVELOPER_ID_PASSWORD,
 #      NOTARY_KEY_P8, NOTARY_KEY_ID and NOTARY_ISSUER to console-signing;
 #   3. runs `node tools/release/console-update.mjs new-keys --repository
-#      canaveral-org/canaveral`, which adds the update keys to both;
+#      canaveralhq/canaveral`, which adds the update keys to both;
 #   4. sets the variable CANAVERAL_CONSOLE_SIGNING to enabled.
 on:
   push:
