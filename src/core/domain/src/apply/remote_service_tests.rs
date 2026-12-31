@@ -3910,12 +3910,17 @@ fn a_service_waits_for_a_host_that_understands_it() {
             "{features:?}"
         );
     }
+    // Only what people see names the runtime. Voters of the earlier release
+    // apply the same decision.
+    let decided = |tx: &MemoryTransaction| format!("{:?}", placement(tx, object, 0));
+    let before = decided(&tx);
     for missing in [CONTAINER_RUNTIME_ABSENT, CONTAINER_RUNTIME_BROKEN] {
         report_features(&mut tx, HOST, &[missing]);
         assert_eq!(
             steps(&tx, owner, object),
             [blocked(PlacementBlockReason::RoleMissing)]
         );
+        assert_eq!(decided(&tx), before);
     }
     assert!(dispatch(&tx, HOST, None).0.is_none());
 

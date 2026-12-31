@@ -743,12 +743,7 @@ fn check_host_request(
     } else if required.is_some_and(|required| required != actor) {
         Some(VolumeHostMismatch)
     } else if !supported(node, &value.spec, secret_files) {
-        // Both refuse the host for good, so the reason only tells people why.
-        Some(if runtime_missing(node, &value.spec) {
-            RoleMissing
-        } else {
-            HostOutdated
-        })
+        Some(HostOutdated)
     } else if !allow_transient && !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
     } else if !internet_ready(node, &value.spec) {
@@ -1201,6 +1196,13 @@ fn host_step(
             HostVerdict::Hidden => continue,
             HostVerdict::Refused(reason) => {
                 use PlacementBlockReason::*;
+                // Only what people see tells the two apart. The rules that
+                // voters apply know nothing of a missing runtime.
+                let reason = if reason == HostOutdated && runtime_missing(node, &value.spec) {
+                    RoleMissing
+                } else {
+                    reason
+                };
                 let possible = match reason {
                     InternetAccessUnavailable
                     | ProjectNetworkPoolExhausted

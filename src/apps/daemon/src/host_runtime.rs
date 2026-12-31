@@ -329,6 +329,10 @@ mod linux {
             ] {
                 private_state_dir(&self.data(name))?;
             }
+            // containerd and the executor start together, and only one of them
+            // may put this mount there.
+            let only = std::fs::File::open(&self.root)?;
+            only.lock()?;
             let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
             // Volume mounts must not appear in other mount namespaces, and
             // systemd shares every mount by default.

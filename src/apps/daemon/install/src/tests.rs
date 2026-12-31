@@ -3756,7 +3756,10 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
         text("/etc/systemd/system/canaveral-containerd.service")
             .contains("\nExecCondition=/usr/lib/canaveral-core/canaverald host-runtime provided\n")
     );
-    assert!(definition.contains("\nAfter=canaveral-network.service canaveral-keeper.service canaveral-containerd.service canaveral-core.service\n"));
+    // containerd can take very long to start, and virtual machines do not wait.
+    assert!(definition.contains(
+        "\nAfter=canaveral-network.service canaveral-keeper.service canaveral-core.service\n"
+    ));
 
     // What only starts at its second attempt brings the services that need it.
     let brings = |unit: &str, others: &str| {

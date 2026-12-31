@@ -139,6 +139,9 @@ impl Layout {
     ///
     /// Nothing holds a deadline once the keeper has stopped, so its unit then
     /// ends every container.
+    ///
+    /// The executor has no order after containerd, whose start can take many
+    /// minutes or hang. Virtual machines do not wait for that.
     fn container_units(self) -> [(Self, String); 3] {
         let queue = format!("{CONTAINERS}/queue");
         [
@@ -187,7 +190,7 @@ impl Layout {
                 format!(
                     "[Unit]\nDescription=Canaveral workload executor\n\
                      Requires={NETWORK_UNIT} {KEEPER_UNIT}\nWants={CONTAINERD_UNIT}\n\
-                     After={NETWORK_UNIT} {KEEPER_UNIT} {CONTAINERD_UNIT} {UNIT}\n\
+                     After={NETWORK_UNIT} {KEEPER_UNIT} {UNIT}\n\
                      StartLimitIntervalSec=0\n\n\
                      [Service]\nType=exec\nEnvironment=HOME=/root\n\
                      ExecStartPre={binary} host-executor-trust-control --state-dir {state} --queue {queue} \

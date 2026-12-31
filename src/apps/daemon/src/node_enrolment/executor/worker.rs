@@ -1084,6 +1084,8 @@ struct Told {
     machines: Option<String>,
     /// The last write failed, so the file is behind.
     behind: bool,
+    /// This executor ends, and the file is for the next one to write.
+    closed: bool,
 }
 
 impl Offers {
@@ -1095,6 +1097,9 @@ impl Offers {
     }
 
     fn write(&self, told: &mut Told) -> Result<(), Failure> {
+        if told.closed {
+            return Ok(());
+        }
         let result = match &self.served {
             Some(served) => served
                 .publish_features(told.offer)
@@ -1145,6 +1150,34 @@ impl Offers {
 
     fn offer(&self) -> Result<Offer, Failure> {
         Ok(self.told.lock().map_err(engine_unavailable)?.offer)
+    }
+
+    /// Refuses a start whose runtime is gone.
+    fn admit(&self, machine: bool) -> Result<(), Failure> {
+        self.offer()?
+            .refusal(machine)
+            .map_or(Ok(()), |condition| Err(local(condition)))
+    }
+
+    /// Waits for a write that goes on, and lets no other one follow.
+    fn close(&self) {
+        let told = self.told.lock();
+        told.unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed = true;
+    }
+}
+
+/// What an executor has open for its daemon. A look at a runtime can outlive
+/// this, but it then tells the daemon nothing.
+struct Open {
+    offers: Arc<Offers>,
+    _door: Option<socket::Door>,
+    _watches: [RuntimeWatch; 2],
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.offers.close();
     }
 }
 
@@ -1200,9 +1233,9 @@ impl Drop for RuntimeWatch {
 impl Host {
     /// Opens the runtimes that are there, answers a daemon with an account of
     /// its own, and keeps looking at both.
-    fn open_to_daemon(&self) -> Result<(Option<socket::Door>, [RuntimeWatch; 2]), Failure> {
+    fn open_to_daemon(&self) -> Result<Open, Failure> {
         let offers = &self.offers;
-        offers.note(false, self.probe_containers())?;
+        offers.note(false, self.first_containers())?;
         // The containers do not wait for a download.
         offers.note(true, self.probe_machines(engine::installed))?;
         let offer = offers.offer()?;
@@ -1215,10 +1248,26 @@ impl Host {
         if door.is_none() {
             offers.publish(None)?;
         }
-        Ok((
-            door,
-            [self.watch_runtime(false)?, self.watch_runtime(true)?],
-        ))
+        Ok(Open {
+            offers: Arc::clone(offers),
+            _door: door,
+            _watches: [self.watch_runtime(false)?, self.watch_runtime(true)?],
+        })
+    }
+
+    /// containerd usually starts together with this executor, and work that
+    /// waits here would be refused before it is ready. Virtual machines wait
+    /// no longer than this for one that does not come.
+    fn first_containers(&self) -> Result<bool, Failure> {
+        const PATIENCE: Duration = Duration::from_secs(20);
+        let started = std::time::Instant::now();
+        loop {
+            let found = self.probe_containers();
+            if found.is_ok() || started.elapsed() >= PATIENCE {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
     }
 
     fn watch_runtime(&self, machine: bool) -> Result<RuntimeWatch, Failure> {
@@ -2700,6 +2749,8 @@ impl Host {
             screen,
         );
         let probes = super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
+        // Its images can have taken long, and the runtime can be gone since.
+        self.offers.admit(driver.machine().is_some())?;
         let started = cut.issue(
             recovery::Effect::Start,
             |cut| save(cut_file, cut, true),
@@ -3869,6 +3920,68 @@ fn timing() -> Result<ss::Timing, Failure> {
         timer_quantum_ns: 25_000_000,
     })
     .map_err(engine_unavailable)
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use super::*;
+
+    fn offers(queue: PathBuf) -> Arc<Offers> {
+        Arc::new(Offers {
+            served: None,
+            queue,
+            told: Mutex::default(),
+        })
+    }
+
+    #[test]
+    fn work_that_was_taken_does_not_start_once_its_runtime_is_gone() {
+        let offers = offers(PathBuf::new());
+        for machine in [false, true] {
+            offers.note(machine, Ok(true)).unwrap();
+        }
+        assert!(offers.admit(false).is_ok() && offers.admit(true).is_ok());
+        offers
+            .note(false, Err(Failure::Startup("containerd".into())))
+            .unwrap();
+        assert!(matches!(
+            offers.admit(false),
+            Err(Failure::Local("host_executor_container_runtime_broken"))
+        ));
+        assert!(offers.admit(true).is_ok());
+    }
+
+    /// A look can block for longer than its executor waits for it. The next
+    /// executor has the file by then.
+    #[test]
+    fn a_look_that_outlives_its_executor_tells_the_daemon_nothing() {
+        use std::sync::mpsc::channel;
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join(canaverald::EXECUTOR_FEATURES_FILE);
+        let offers = offers(directory.path().to_path_buf());
+        offers.note(false, Ok(true)).unwrap();
+        offers.publish(None).unwrap();
+        assert!(file.exists());
+
+        let (blocks, blocked) = channel();
+        let (go_on, waits) = channel::<()>();
+        let late = Arc::clone(&offers);
+        let look = std::thread::spawn(move || {
+            blocks.send(()).unwrap();
+            waits.recv().unwrap();
+            assert!(late.note(false, Ok(false)).unwrap());
+            late.publish(None).unwrap();
+        });
+        blocked.recv().unwrap();
+        offers.close();
+        std::fs::write(&file, "of the next executor").unwrap();
+        go_on.send(()).unwrap();
+        look.join().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "of the next executor"
+        );
+    }
 }
 
 #[cfg(test)]
