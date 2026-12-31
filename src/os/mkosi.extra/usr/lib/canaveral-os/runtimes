@@ -13,7 +13,8 @@
 # /var/lib/canaveral-os/runtimes/VERSION holds sets. A set is a folder with the
 # signed list, the files, and the ids they were fetched for. "untested" has those
 # that still have to show that they work, also when they did in another set.
-# "starts" counts the starts with those, and "tried" says which of them began and
+# "proven" has the others, each after the release that it works on. "starts"
+# counts the starts with untested ones, and "tried" says which of them began and
 # ended. The link "next" names the set for the next start, and "good" the last one
 # that worked. A set is on the disk before
 # a link names it, and a link changes in one step, so a power cut leaves the old
@@ -238,7 +239,11 @@ stage() {
   why="This machine cannot write the runtimes to its disk."
   printf '%s\n' "$chosen" >"$new/ids" || return 1
   for id in $chosen; do
-    proven "$base" "$id" || proven "$version" "$id" || echo "$id" >>"$new/untested" || return 1
+    if proven "$base" "$id"; then
+      echo "$base $id" >>"$new/proven" || return 1
+    else
+      proven "$version" "$id" || echo "$id" >>"$new/untested" || return 1
+    fi
   done
   sync -f "$new" || return 1
   # Whoever changes a choice holds this lock.
@@ -319,7 +324,9 @@ worked_before() { # ID
     old=${old##*/}
     # Without its own boot file in sight, it cannot tell which ones are there.
     ! printf '%s\n' "$known" | grep -Fqx "$running" || printf '%s\n' "$known" | grep -Fqx "$old" || continue
-    if older "$old" "$running" && proven "$old" "$1"; then return 0; fi
+    older "$old" "$running" || continue
+    # What was active when this set was made can be in no set of that release.
+    if proven "$old" "$1" || has "$old $1" "$at/$latest/proven"; then return 0; fi
   done
   return 1
 }
@@ -447,25 +454,28 @@ prepare() {
   echo "$selected" >"$live/selected"
 }
 
-# Whether the service UNIT is up, or did its work when it is made to run once. One
-# that starts again gets a moment.
-runs() {
-  [ -e "/usr/lib/systemd/system/$1" ] || return 0
-  for _ in 1 2 3 4 5; do
-    ! systemctl -q is-active "$1" || return 0
-    case $(systemctl show -p ActiveState -p RemainAfterExit -p Result -p Type "$1" | sort | tr '\n' ' ') in
-      'ActiveState=inactive RemainAfterExit=no Result=success Type=oneshot ') return 0 ;;
-      'ActiveState=activating '*) sleep 1 ;;
+# Whether the service of ID is up, or did its work when it is made to run once. One
+# that starts again gets a moment. Fails with the reason in $why.
+up() { # ID
+  why="Its service failed or stopped."
+  [ -e "/usr/lib/systemd/system/canaveral-runtime-$1.service" ] || return 0
+  for wait in 1 1 1 1 1 0; do
+    case $(systemctl show -p ActiveState -p ConditionResult -p RemainAfterExit -p Result -p Type \
+      "canaveral-runtime-$1.service" | sort | tr '\n' ' ') in
+      'ActiveState=active '* | 'ActiveState=reloading '* | 'ActiveState=refreshing '*) return 0 ;;
+      'ActiveState=inactive ConditionResult=yes RemainAfterExit=no Result=success Type=oneshot ') return 0 ;;
+      'ActiveState=activating '*) sleep "$wait" ;;
       *) return 1 ;;
     esac
   done
   return 1
 }
 check() { # ID. Fails with the reason in $why.
-  why="Its service failed or stopped."
-  runs "canaveral-runtime-$1.service" || return 1
+  up "$1" || return 1
   why="Its check failed."
-  [ ! -e "/usr/lib/canaveral-runtimes/$1/check" ] || timeout -k 2 30 "/usr/lib/canaveral-runtimes/$1/check" >&2
+  [ ! -e "/usr/lib/canaveral-runtimes/$1/check" ] || timeout -k 2 30 "/usr/lib/canaveral-runtimes/$1/check" >&2 || return 1
+  # It can end while its check runs.
+  up "$1"
 }
 try() { # Start ID and run its own check. Fails with the reason in $why.
   why="It is not active."
@@ -485,9 +495,9 @@ broken() { # ID
   failing="$failing $1"
   if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
 }
-stop() { # ID
+stop() { # ID. Waits a moment, because the end of one can end another one too.
   [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$1.service" ] ||
-    systemctl stop --no-block "canaveral-runtime-$1.service" || :
+    timeout 20 systemctl stop "canaveral-runtime-$1.service" || :
 }
 still_active() { for id in "$@"; do ! has "$id" "$live/active" || printf ' %s' "$id"; done; } # ID...
 inactive() { sed -i "/^$1\$/d" "$live/active"; }                                              # ID
@@ -530,10 +540,13 @@ health() { # trial or working
       if has "$id" "$live/refused" && untested "$id"; then refused="$refused $id"; fi
       # Also when it stopped the machine twice, and this start is without it.
       ! worked_before "$id" || lost=true
-    elif [ "$new_one" = true ] && ! tries start "$id"; then
-      problem "$id" "It is new, and this machine cannot write to its disk to try it safely."
-      whole=false
-    elif tried=$((tried + 1)) && try "$id"; then
+    elif
+      # The disk already has that this start tries new ones, and what they
+      # replace is not here. So one that cannot be named is tried too.
+      [ "$new_one" = false ] || tries start "$id" || say "cannot note that $id is tried now"
+      tried=$((tried + 1))
+      try "$id"
+    then
       echo "$id" >>"$live/active"
       if [ "$new_one" = true ]; then added="$added $id"; else works_on "$running" "$id" || fine="$fine $id"; fi
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
@@ -549,19 +562,21 @@ health() { # trial or working
     fi
   done
   # One can take what another one needs, such as a port. Those before it were
-  # checked too early to notice.
+  # checked too early to notice, and a check can end a service too.
   if [ "$tried" -gt 1 ]; then
-    for id in $(ids "$live/active"); do
-      ! check "$id" || continue
-      inactive "$id"
-      case " $added " in
-        *" $id "*)
-          problem "$id" "$why"
-          stop "$id"
-          gone="$gone $id"
-          ;;
-        *) broken "$id" ;;
-      esac
+    for look in check up; do
+      for id in $(ids "$live/active"); do
+        ! "$look" "$id" || continue
+        inactive "$id"
+        case " $added " in
+          *" $id "*)
+            problem "$id" "$why"
+            stop "$id"
+            gone="$gone $id"
+            ;;
+          *) broken "$id" ;;
+        esac
+      done
     done
     # shellcheck disable=SC2086 # one word for each id
     added=$(still_active $added) fine=$(still_active $fine)

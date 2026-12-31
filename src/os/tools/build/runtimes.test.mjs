@@ -102,8 +102,7 @@ sed '1d; s/^/[GNUPG:] /' "$before"
     `#!/bin/sh
 for unit; do :; done
 case "$1 $2" in
-  '-q is-active') [ ! -e "${dir}/state-$unit" ] ;;
-  'show -p') cat "${dir}/state-$unit" ;;
+  'show -p') cat "${dir}/state-$unit" 2>/dev/null || echo ActiveState=active Type=simple ;;
   '-q '*) exit 1 ;;
   *) echo "$*" >> ${dir}/asked-systemd ;;
 esac
@@ -192,8 +191,8 @@ esac
   const service = (id) => {
     const unit = `canaveral-runtime-${id}.service`;
     write(`usr/lib/systemd/system/${unit}`);
-    return (state, type = 'simple') =>
-      `printf '%s\\n' ActiveState=${state} Result=${state === 'failed' ? 'exit-code' : 'success'} RemainAfterExit=no Type=${type} > ${dir}/state-${unit}\n`;
+    return (state, type = 'simple', condition = 'yes') =>
+      `printf '%s\\n' ActiveState=${state} ConditionResult=${condition} Result=${state === 'failed' ? 'exit-code' : 'success'} RemainAfterExit=no Type=${type} > ${dir}/state-${unit}\n`;
   };
   const health = (version, when = 'working') => run(version, '--health', when).status;
   const boot = (version, when) => ({
@@ -326,7 +325,7 @@ test(
     assert.deepEqual(box.start('1'), ['a', 'b']);
     box.writable(false);
     assert.equal(box.health('1'), 0);
-    assert.match(box.states().b, /cannot write to its disk/);
+    assert.match(box.states().b, /check failed/);
     for (let time = 0; time < 4; time++) {
       const { offered, result, states } = box.boot('1');
       assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
@@ -853,6 +852,8 @@ test('a service that another runtime stops is not active, unless it runs once', 
   assert.equal(both('inactive'), 10);
   assert.match(box.states().a, /service failed or stopped/);
   assert.equal(box.boot('1').states.a, 'active');
+  // One that systemd did not start, because a condition of its unit is not met.
+  assert.equal(both('inactive', 'oneshot', 'no'), 10);
   assert.equal(both('inactive', 'oneshot'), 0);
   assert.deepEqual(box.states(), { a: 'active', b: 'active' });
 });
@@ -886,6 +887,56 @@ test('a runtime that another one stops never counts as one that works', (t) => {
   assert.equal(box.run('1', '--stage', '2').status, 0);
   assert.equal(late(box, '2', 'trial'), 1);
   assert.equal(box.set('2', 'good'), null);
+});
+
+test('a runtime whose service ends during a check does not count as one that works', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  const ends = box.service('a')('failed');
+  // In its own check.
+  box.choose('a');
+  box.fetch('1');
+  box.start('1');
+  box.write('usr/lib/canaveral-runtimes/a/check', `#!/bin/sh\n${ends}`, 0o755);
+  assert.equal(box.health('1'), 10);
+  assert.match(box.states().a, /service failed or stopped/);
+  assert.ok(!existsSync(join(box.store, '1/worked')));
+  rmSync(join(box.dir, 'state-canaveral-runtime-a.service'));
+  // In the last check of all, which is the second one of b.
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.boot('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  box.start('2');
+  const again = join(box.dir, 'again');
+  box.write(
+    'usr/lib/canaveral-runtimes/b/check',
+    `#!/bin/sh\n[ -e ${again} ] || exec touch ${again}\n${ends}`,
+    0o755,
+  );
+  assert.equal(box.health('2', 'trial'), 1);
+  assert.equal(box.set('2', 'good'), null);
+});
+
+test('a runtime that was active when an update came has to work with it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  for (const ids of [['b'], ['a', 'b']]) {
+    box.choose(...ids);
+    box.fetch('1');
+    if (ids.length === 1) {
+      box.boot('1');
+    }
+  }
+  // Without a fetch, so the set with both starts, and is not good.
+  box.choose('a');
+  assert.deepEqual(box.boot('1').offered, ['a']);
+  box.choose('b');
+  box.fetch('1');
+  box.choose('a');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  breaks(box, 'a', '2');
+  assert.equal(box.boot('2', 'trial').result, 1);
 });
 
 test('a runtime that comes back is new for a release that an update brings too', (t) => {
@@ -945,7 +996,13 @@ test(
     assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
     assert.match(states.b, /cannot write to its disk/);
     box.writable(true);
-    assert.deepEqual(box.boot('1').offered, ['b']);
+    // From here the disk fails only after the start counted, so a is not there.
+    assert.deepEqual(box.start('1'), ['b']);
+    box.writable(false);
+    assert.equal(box.health('1'), 0);
+    assert.equal(box.states().b, 'active');
+    box.writable(true);
+    assert.deepEqual(box.boot('1').states, { a: 'available', b: 'active' });
   },
 );
 
