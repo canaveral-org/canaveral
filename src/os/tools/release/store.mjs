@@ -26,10 +26,14 @@ export const directoryStore = (root) => ({
     mkdirSync(join(root, folder), { recursive: true });
   },
   download(folder, names, to) {
-    for (const name of names) copyFileSync(join(root, folder, name), join(to, name));
+    for (const name of names) {
+      copyFileSync(join(root, folder, name), join(to, name));
+    }
   },
   upload(folder, paths) {
-    for (const path of paths) copyFileSync(path, join(root, folder, basename(path)));
+    for (const path of paths) {
+      copyFileSync(path, join(root, folder, basename(path)));
+    }
   },
   rename(folder, from, to) {
     renameSync(join(root, folder, from), join(root, folder, to));
@@ -49,7 +53,9 @@ export function githubStore(
   const api = (...args) => run('api', ...args);
   const seen = new Map();
   function look(folder) {
-    if (seen.has(folder)) return seen.get(folder);
+    if (seen.has(folder)) {
+      return seen.get(folder);
+    }
     // Not releases/tags/NAME: an error there does not tell a missing release from a bad answer.
     const release = api(
       '--paginate',
@@ -60,7 +66,9 @@ export function githubStore(
       .split('\n')
       .map((line) => line.split('\t'))
       .find(([, tag, draft]) => tag === folder && draft === 'false');
-    if (!release) return null;
+    if (!release) {
+      return null;
+    }
     const [id] = release;
     const assets = api(
       '--paginate',
@@ -118,8 +126,9 @@ export function githubStore(
       );
     },
     download(folder, names, to) {
-      for (const name of names)
+      for (const name of names) {
         run('release', 'download', folder, '--repo', repository, '--pattern', name, '--dir', to);
+      }
     },
     upload(folder, paths) {
       seen.delete(folder);

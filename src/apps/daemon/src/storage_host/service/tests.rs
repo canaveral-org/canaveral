@@ -395,7 +395,7 @@ impl ServiceVolumeDriver for Driver {
         Ok(copy.epoch)
     }
 
-    fn mount_writer(&self, holder: &mut u64, _: &()) -> Result<(), VolumeFault> {
+    fn mount_writer(&self, holder: &mut u64, (): &()) -> Result<(), VolumeFault> {
         assert_eq!(*holder, 2);
         let mut effects = self.0.lock().unwrap();
         if let Some(fault) = effects.mount_error.take() {

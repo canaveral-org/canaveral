@@ -41,7 +41,7 @@ async fn initialise(peer: &mut UnixStream, width: u16, height: u16) -> std::io::
     init.extend(width.to_be_bytes());
     init.extend(height.to_be_bytes());
     init.extend([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
-    init.extend(7u32.to_be_bytes());
+    init.extend(7_u32.to_be_bytes());
     init.extend(b"fixture");
     peer.write_all(&init).await?;
     let mut format = [0; 20];
@@ -68,7 +68,7 @@ async fn run_screen(
     events: mpsc::UnboundedSender<Received>,
 ) -> std::io::Result<()> {
     initialise(&mut peer, width, height).await?;
-    let mut updates = 0u64;
+    let mut updates = 0_u64;
     loop {
         match peer.read_u8().await {
             Ok(3) => {
@@ -95,7 +95,7 @@ async fn run_screen(
                         let mut resize = vec![0, 0, 0, 1, 0, 0, 0, 0];
                         resize.extend(w.to_be_bytes());
                         resize.extend(h.to_be_bytes());
-                        resize.extend((-223i32).to_be_bytes());
+                        resize.extend((-223_i32).to_be_bytes());
                         peer.write_all(&resize).await?;
                         (width, height) = (w, h);
                         continue;
@@ -918,7 +918,7 @@ async fn rfb_socket_refuses_public_paths_symlinks_and_regular_files() {
     use std::io::ErrorKind::PermissionDenied;
     let guest = Scripted::new(1, 1);
     let rejected = |result: std::io::Result<RfbSocket>| {
-        assert_eq!(result.err().unwrap().kind(), PermissionDenied)
+        assert_eq!(result.err().unwrap().kind(), PermissionDenied);
     };
     let link = guest._root.path().join("link");
     let file = guest._root.path().join("file");

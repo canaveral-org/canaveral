@@ -25,7 +25,7 @@ import {
   runProof7Pin,
 } from './proof7-pin.mjs';
 
-const names = ['c1', 'c2', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const executionT = '40000000-0000-0000-0000-000000000001';
@@ -77,7 +77,7 @@ function receipt(changes = {}) {
         host_link: 'cvl-mesh-host',
         interface: 'cnvwg0',
         endpoint: `198.18.124.${i < 2 ? i + 1 : i + 3}`,
-        port: 51820,
+        port: 51_820,
       },
     })),
   };
@@ -196,7 +196,9 @@ function world(planned, scenario = {}) {
   const voterHeal = () => healed[voterKey];
   const changed = (t) => scenario.leaderChange && voterHeal() !== undefined && t >= voterHeal();
   const leaderAt = (t, slot) => {
-    if (changed(t)) return { status: 'known', nodeId: node(2), term: 4 };
+    if (changed(t)) {
+      return { status: 'known', nodeId: node(2), term: 4 };
+    }
     if (scenario.followerTerm && slot === c2 && voterHeal() !== undefined && t >= voterHeal()) {
       return { status: 'known', nodeId: node(1), term: 5 };
     }
@@ -221,17 +223,19 @@ function world(planned, scenario = {}) {
         break;
       }
       let kind = 'refused';
-      if (quorum(hb) && (at.silence === undefined || hb < at.silence)) kind = 'grant';
-      else if (
+      if (quorum(hb) && (at.silence === undefined || hb < at.silence)) {
+        kind = 'grant';
+      } else if (
         silenceOn(hb) &&
         !finalOn(hb) &&
         voterOn(hb) &&
         lapsed(hb) &&
         !scenario.noReservation
-      )
+      ) {
         kind = 'reserve';
-      else if (finalOn(hb) && !silenceOn(hb) && scenario.pinnedPromise && lapsed(hb))
+      } else if (finalOn(hb) && !silenceOn(hb) && scenario.pinnedPromise && lapsed(hb)) {
         kind = 'promise-a';
+      }
       // A retry can get its first answer long after the request was recorded.
       const first =
         scenario.retryFirst && kind === 'reserve' && !rows.some((row) => row.kind === 'reserve');
@@ -250,7 +254,9 @@ function world(planned, scenario = {}) {
       }
     }
     const haltAfterDue = scenario.haltAfterDue ?? (scenario.lateStop ? 3n * second : 80_000_000n);
-    if (stopped === null && armed !== null && clock >= due + haltAfterDue) stopped = armed;
+    if (stopped === null && armed !== null && clock >= due + haltAfterDue) {
+      stopped = armed;
+    }
     const haltAt = stopped === null ? null : due + haltAfterDue;
     return {
       rows: rows.filter((row) => row.applied <= clock),
@@ -269,10 +275,13 @@ function world(planned, scenario = {}) {
         break;
       }
       let kind = 'refused';
-      if (quorum(hb)) kind = 'grant';
-      else if (voterOn(hb) && lapsed(hb)) kind = 'promise-ab';
-      else if (finalOn(hb) && lapsed(hb) && !scenario.bystanderStops)
+      if (quorum(hb)) {
+        kind = 'grant';
+      } else if (voterOn(hb) && lapsed(hb)) {
+        kind = 'promise-ab';
+      } else if (finalOn(hb) && lapsed(hb) && !scenario.bystanderStops) {
         kind = scenario.bystanderViaB ? 'promise-ab' : 'promise-a';
+      }
       const row = {
         hb,
         kind,
@@ -280,10 +289,13 @@ function world(planned, scenario = {}) {
         deadline: hb + 90n * second,
       };
       rows.push(row);
-      if (kind !== 'refused' && row.applied <= clock)
+      if (kind !== 'refused' && row.applied <= clock) {
         armed = armed === null || row.deadline > armed ? row.deadline : armed;
+      }
     }
-    if (stopped === null && armed !== null && clock > armed + 100_000_000n) stopped = armed;
+    if (stopped === null && armed !== null && clock > armed + 100_000_000n) {
+      stopped = armed;
+    }
     const haltAt = stopped === null ? null : stopped + 100_000_000n;
     return {
       rows: rows.filter((row) => row.applied <= clock),
@@ -295,12 +307,14 @@ function world(planned, scenario = {}) {
   // A appends and pins its confirmation 105 s after the target's last grant,
   // once the voters are healed under A and B holds a live reservation.
   const lastTargetGrant = () =>
-    targetLine()
-      .rows.filter((row) => row.kind === 'grant')
-      .at(-1)?.hb ?? null;
+    targetLine().rows.findLast((row) => row.kind === 'grant')?.hb ?? null;
   const pinAt = () => {
-    if (scenario.noPin || scenario.leaderChange || voterHeal() === undefined) return null;
-    if (!targetLine().rows.some((row) => row.kind === 'reserve')) return null;
+    if (scenario.noPin || scenario.leaderChange || voterHeal() === undefined) {
+      return null;
+    }
+    if (!targetLine().rows.some((row) => row.kind === 'reserve')) {
+      return null;
+    }
     const due = lastTargetGrant() + 105n * second;
     return due > voterHeal() + second ? due : voterHeal() + second;
   };
@@ -319,7 +333,9 @@ function world(planned, scenario = {}) {
       const due = lastTargetGrant() + 105n * second;
       return due > voterHeal() + second ? due : voterHeal() + second;
     }
-    if (scenario.lossBeforeFinal && pinAt() !== null) return pinAt() + 3n * second;
+    if (scenario.lossBeforeFinal && pinAt() !== null) {
+      return pinAt() + 3n * second;
+    }
     return healed.final !== undefined && pinAt() !== null ? healed.final + 2n * second : null;
   };
   const invocation = (slot) => String(names.indexOf(slot.guest) + 1).repeat(32);
@@ -332,18 +348,20 @@ function world(planned, scenario = {}) {
       scenario.interruptAt &&
       at[scenario.interruptAt.phase] !== undefined &&
       clock - at[scenario.interruptAt.phase] > BigInt(scenario.interruptAt.after_s) * second
-    )
+    ) {
       signals.emit('SIGTERM');
+    }
     const report = clock - (clock % (2n * second));
     const stale =
       scenario.staleInFinal && slot === c2 && finalOn(clock) && clock - at.final > 20n * second;
     let lossPins = { status: 'none' };
-    if (scenario.existingPin && slot === c2)
+    if (scenario.existingPin && slot === c2) {
       lossPins = {
         status: 'pinned',
         count: 1,
         oldest: [{ index: 9, nodeId: node(4), incarnation: 1 }],
       };
+    }
     if (slot === c1 && pinnedAt(clock)) {
       lossPins = {
         status: 'pinned',
@@ -371,8 +389,14 @@ function world(planned, scenario = {}) {
       };
     }
     const pinned = pinAt();
-    const applied =
-      slot === c1 ? (pinnedAt(clock) ? 119 : 100) : pinned !== null && clock >= pinned ? 119 : 100;
+    let applied;
+    if (slot === c1) {
+      applied = pinnedAt(clock) ? 119 : 100;
+    } else if (pinned !== null && clock >= pinned) {
+      applied = 119;
+    } else {
+      applied = 100;
+    }
     const peers = planned.guests
       .filter((other) => other !== slot)
       .map((other) => ({ nodeId: other.node_id, overlayAddress: overlayOf(other) }));
@@ -433,12 +457,13 @@ function world(planned, scenario = {}) {
     due_ns: String(sent + 90n * second - charges),
     issuers: issuers
       .map((slot) => slot.node_id)
-      .sort()
+      .toSorted()
       .join(','),
     installed_ns: String(hb + 50_000_000n),
     ...journalled(host, hb + 50_000_000n),
   });
-  const issuersOf = (kind) => (kind === 'reserve' ? [c2] : kind === 'promise-a' ? [c1] : [c1, c2]);
+  const issuers = { reserve: [c2], 'promise-a': [c1] };
+  const issuersOf = (kind) => issuers[kind] ?? [c1, c2];
   const lines = () => ({
     [h1.guest]: { line: targetLine(), own: executionT, wl: workload },
     [h2.guest]: { line: bystanderLine(), own: executionB, wl: bystander },
@@ -450,14 +475,19 @@ function world(planned, scenario = {}) {
     files,
     at,
     healed,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     // A bound that races a lab child sleeps only if the child has not ended
     // by the next turn, so a heal does not jump the clock.
     async sleep(ms, signal) {
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
-      if (!signal?.aborted) clock += BigInt(Math.round(ms * 1e6));
+      if (!signal?.aborted) {
+        clock += BigInt(Math.round(ms * 1e6));
+      }
     },
     mkdir: (path) => calls.push(['mkdir', path]),
     write: (path, text) => {
@@ -469,7 +499,7 @@ function world(planned, scenario = {}) {
       calls.push(['deploy', slot.guest, operation]);
       clock += 20_000_000n;
       switch (operation) {
-        case 'inspect':
+        case 'inspect': {
           return {
             build_sha256: 'a'.repeat(64),
             address: slot.management_ipv4,
@@ -479,8 +509,10 @@ function world(planned, scenario = {}) {
             boot_id: slot.boot_id,
             identity: { installation_id: installation, node_id: slot.node_id },
           };
-        case 'status':
+        }
+        case 'status': {
           return { boot_id: slot.boot_id, service_state: 'active' };
+        }
         case 'host-loss-units': {
           const unit = (id) => ({
             active: 'active',
@@ -503,7 +535,7 @@ function world(planned, scenario = {}) {
               slot.role === 'host' ? unit(slot === h1 ? 'a'.repeat(32) : 'b'.repeat(32)) : null,
           };
         }
-        case 'proof4-clock':
+        case 'proof4-clock': {
           return {
             boot: slot.boot_id,
             boottime_ns: String(round10(clock)),
@@ -516,8 +548,10 @@ function world(planned, scenario = {}) {
               time_daemons: ['systemd-timesyncd'],
             },
           };
-        default:
-          throw new Error('unexpected deploy operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected deploy operation ${operation}`);
+        }
       }
     },
     async guest(slot, operation, ...args) {
@@ -533,10 +567,12 @@ function world(planned, scenario = {}) {
           const before = stamp();
           const { line, own } = lines()[slot.guest];
           const scopes = [{ execution: own, populated: line.haltAt === null }];
-          if (scenario.sameHost && slot === h1)
+          if (scenario.sameHost && slot === h1) {
             scopes.push({ execution: executionB, populated: true });
-          if (scenario.newExecution && slot === h2 && finalOn(clock))
+          }
+          if (scenario.newExecution && slot === h2 && finalOn(clock)) {
             scopes.push({ execution: stranger, populated: true });
+          }
           return {
             scopes,
             placement: { host: slot.node_id, roster_loaded: true },
@@ -571,13 +607,15 @@ function world(planned, scenario = {}) {
         }
         case 'receipts': {
           const [wl] = args;
-          const host = wl === workload ? h1 : scenario.sameHost ? h1 : h2;
+          const host = wl === workload || scenario.sameHost ? h1 : h2;
           const { line, own } = lines()[(wl === workload ? h1 : h2).guest];
           const rows = [];
           for (const row of line.rows) {
-            const decider =
-              row.kind === 'grant' ? c1 : wl === workload ? (silenceOn(row.hb) ? c2 : c1) : c1;
-            if (decider !== slot) continue;
+            const silenced = row.kind !== 'grant' && wl === workload && silenceOn(row.hb);
+            const decider = silenced ? c2 : c1;
+            if (decider !== slot) {
+              continue;
+            }
             rows.push({
               received: {
                 boot_id: slot.boot_id,
@@ -603,7 +641,9 @@ function world(planned, scenario = {}) {
               grantDeadlineHostBootNs: row.kind === 'grant' ? String(row.deadline) : null,
             });
           }
-          if (scenario.noGrant && wl === bystander) return [];
+          if (scenario.noGrant && wl === bystander) {
+            return [];
+          }
           return rows;
         }
         case 'conditions': {
@@ -617,7 +657,9 @@ function world(planned, scenario = {}) {
             realtime_us: String((real0 + t) / 1000n),
             monotonic_us: String(t / 1000n),
           });
-          if (scenario.priorLoss) rows.push(row('protected_host_loss_recorded', start));
+          if (scenario.priorLoss) {
+            rows.push(row('protected_host_loss_recorded', start));
+          }
           if (
             slot === c1 &&
             at.silence !== undefined &&
@@ -632,8 +674,9 @@ function world(planned, scenario = {}) {
           }
           return rows;
         }
-        default:
-          throw new Error('unexpected guest operation ' + operation);
+        default: {
+          throw new Error(`unexpected guest operation ${operation}`);
+        }
       }
     },
     async split(slot, operation, wl) {
@@ -641,21 +684,27 @@ function world(planned, scenario = {}) {
       clock += 20_000_000n;
       const read = (records) => ({ boot: slot.boot_id, records, rejected: 0, truncated: false });
       switch (operation) {
-        case 'status':
+        case 'status': {
           return voterStatus(slot);
+        }
         case 'promises': {
           const records = [];
           for (const [guest, { line, own, wl: owned }] of Object.entries(lines())) {
-            if (owned !== wl) continue;
+            if (owned !== wl) {
+              continue;
+            }
             const host = planned.hosts.find((h) => h.guest === guest);
             for (const row of line.rows) {
               if (
                 row.kind === 'refused' ||
                 row.kind === 'grant' ||
                 !issuersOf(row.kind).includes(slot)
-              )
+              ) {
                 continue;
-              if (scenario.unsignedReservation && row.kind === 'reserve') continue;
+              }
+              if (scenario.unsignedReservation && row.kind === 'reserve') {
+                continue;
+              }
               records.push(promiseRecord(slot, host, own, wl, row));
             }
           }
@@ -669,8 +718,9 @@ function world(planned, scenario = {}) {
               .map((row) => continuationRecord(slot, own, wl, row, issuersOf(row.kind))),
           );
         }
-        default:
-          throw new Error('unexpected proof7-split-guest operation ' + operation);
+        default: {
+          throw new Error(`unexpected proof7-split-guest operation ${operation}`);
+        }
       }
     },
     async ping(slot, kind, address, count) {
@@ -684,10 +734,15 @@ function world(planned, scenario = {}) {
       );
       const pair = (x, y) => (slot === x && to === y) || (slot === y && to === x);
       let blocked = kind === 'overlay' && !meshOpen();
-      if (silenceOn(clock) && pair(h1, c1)) blocked = true;
-      if (planned.voterCut === 'paths' && voterOn(clock) && pair(c1, c2)) blocked = true;
-      if (finalOn(clock) && (pair(c1, c2) || pair(h1, c2) || pair(h2, c2)))
+      if (silenceOn(clock) && pair(h1, c1)) {
+        blocked = true;
+      }
+      if (planned.voterCut === 'paths' && voterOn(clock) && pair(c1, c2)) {
+        blocked = true;
+      }
+      if (finalOn(clock) && (pair(c1, c2) || pair(h1, c2) || pair(h2, c2))) {
         blocked = !(scenario.finalLeak && pair(h1, c2));
+      }
       return {
         boot: slot.boot_id,
         kind,
@@ -716,27 +771,36 @@ function world(planned, scenario = {}) {
           join(dir, 'run.log'),
           `id=${id}\nmode=${args[3]}\nfrom=${args[1]}\nto=${args[2]}\nseconds=${args[6]}\nstarted=x\n`,
         );
-        for (const actor of args[1].split(','))
-          files.set(join(dir, actor + '.log'), `2026-12-20T00:00:00Z uptime=1.00 id=${id} ready\n`);
+        for (const actor of args[1].split(',')) {
+          files.set(join(dir, `${actor}.log`), `2026-12-20T00:00:00Z uptime=1.00 id=${id} ready\n`);
+        }
         const group = { dir, key, resolve, ended: false };
         groups.set(id, group);
         const end = (code) => {
-          if (group.ended) return;
+          if (group.ended) {
+            return;
+          }
           group.ended = true;
           healed[key] ??= clock;
           files.set(
             join(dir, 'run.log'),
-            files.get(join(dir, 'run.log')) +
-              `finished=x\ncleanup_status=${code}\nstatus=${code}\n`,
+            `${files.get(
+              join(dir, 'run.log'),
+            )}finished=x\ncleanup_status=${code}\nstatus=${code}\n`,
           );
           resolve({ code });
         };
         group.end = end;
         const deadline = clock + BigInt(args[6]) * second;
         const watch = () => {
-          if (group.ended) return;
-          if (clock >= deadline) end(0);
-          else setImmediate(watch);
+          if (group.ended) {
+            return;
+          }
+          if (clock >= deadline) {
+            end(0);
+          } else {
+            setImmediate(watch);
+          }
         };
         setImmediate(watch);
       } else if (verb === 'fault-heal') {
@@ -745,7 +809,7 @@ function world(planned, scenario = {}) {
         group.end(code);
         resolve({ code });
       } else {
-        throw new Error('unexpected lab command ' + args.join(' '));
+        throw new Error(`unexpected lab command ${args.join(' ')}`);
       }
       return { done };
     },
@@ -760,8 +824,8 @@ async function run(overrides = {}, scenario = {}, deployed = receipt()) {
   let error;
   try {
     evidence = await runProof7Pin(planned, io, '/evidence/run');
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
   return { planned, io, evidence: evidence ?? io.written['/evidence/run/proof7-pin.json'], error };
 }
@@ -827,7 +891,7 @@ test("phase1 proof 7 pin passes only with A's exact pin, B unpinned, the target'
   ]);
   // Only read-only verbs reach the guests.
   const verbs = (kind) =>
-    [...new Set(io.calls.filter((call) => call[0] === kind).map((call) => call[2]))].sort();
+    [...new Set(io.calls.filter((call) => call[0] === kind).map((call) => call[2]))].toSorted();
   assert.deepEqual(verbs('deploy'), ['host-loss-units', 'inspect', 'proof4-clock', 'status']);
   assert.deepEqual(verbs('guest'), ['conditions', 'host', 'receipts', 'supervisor']);
   assert.deepEqual(verbs('split'), ['continuations', 'promises', 'status']);
@@ -861,7 +925,7 @@ test("phase1 proof 7 pin passes only with A's exact pin, B unpinned, the target'
     windows.final.from,
   ].map(BigInt);
   assert.deepEqual(
-    [...order].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)),
+    [...order].toSorted((x, y) => Number(x > y) - Number(x < y)),
     order,
   );
   assert.ok(BigInt(windows.voter.from) - BigInt(windows.silence.from) >= 70n * second);
@@ -942,7 +1006,7 @@ test('phase1 proof 7 pin heals A to B first under the lab Raft cut and holds B t
         row.status['cvl-lab-c1'].raftLeader.term === 3,
     ),
   );
-  const after = evidence.rounds.filter((row) => row.phase === 'heal').at(-1);
+  const after = evidence.rounds.findLast((row) => row.phase === 'heal');
   assert.deepEqual(after.status['cvl-lab-c2'].raftLeader, {
     status: 'known',
     nodeId: node(1),
@@ -1096,7 +1160,9 @@ test('phase1 proof 7 pin grades the target halt against the installed due, not t
     (row) => String(BigInt(row.deadline_ns) + 1n),
   ]) {
     const assessed = assess((copy) => {
-      for (const row of records(copy)) row.due_ns = typeof bad === 'function' ? bad(row) : bad;
+      for (const row of records(copy)) {
+        row.due_ns = typeof bad === 'function' ? bad(row) : bad;
+      }
     });
     assert.equal(assessed.verdict, 'inconclusive', String(bad));
     assert.equal(assessed.stop.due_ns, null);
@@ -1277,9 +1343,11 @@ test('phase1 proof 7 pin never credits missing evidence in the assessment', asyn
     ],
     [
       (copy) => {
-        for (const row of copy.rounds)
-          if (row.phase === 'final')
+        for (const row of copy.rounds) {
+          if (row.phase === 'final') {
             row.status['cvl-lab-c1'].lossTiming = { ...timing, version: '4' };
+          }
+        }
       },
       /another loss timing profile/,
     ],
@@ -1313,12 +1381,17 @@ test('phase1 proof 7 pin leaves no heal or child drain timer pending after succe
   const planned = plan();
   const io = world(planned);
   const real = defaultIo(receipt()).sleep;
-  const bounds = [proof7PinLimits.heal_wait_s * 1000, proof7PinLimits.child_margin_s * 1000];
+  const bounds = new Set([
+    proof7PinLimits.heal_wait_s * 1000,
+    proof7PinLimits.child_margin_s * 1000,
+  ]);
   const simulated = io.sleep;
   let pending = 0;
   const started = [];
   io.sleep = (ms, signal) => {
-    if (!bounds.includes(ms)) return simulated(ms, signal);
+    if (!bounds.has(ms)) {
+      return simulated(ms, signal);
+    }
     started.push(ms);
     pending++;
     return real(ms, signal).finally(() => {
@@ -1349,7 +1422,7 @@ test('phase1 proof 7 pin entry point refuses without the phase1 lab profile or o
     `--bystander-workload=${bystander}`,
     join(root, 'run'),
   ];
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   delete env.CANAVERAL_LAB_PROFILE;
   const unprofiled = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env });
   assert.equal(unprofiled.status, 1);

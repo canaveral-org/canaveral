@@ -43,14 +43,16 @@ const summary =
 // supervisor's ok, its summary, Control's ok and summary.
 export const maintenanceLibtest = (name) => {
   const start = `test ${maintenanceCases[name].test} ... `;
-  if (name === 'session') return [start + 'ok', summary];
-  return [start, start, start + 'ok', summary, 'ok', summary];
+  if (name === 'session') {
+    return [`${start}ok`, summary];
+  }
+  return [start, start, `${start}ok`, summary, 'ok', summary];
 };
 
 const hash = (c) => c.repeat(64);
 const reply = (name, patch = {}) => ({
   case: name,
-  result: maintenanceCases[name].test + ' passed',
+  result: `${maintenanceCases[name].test} passed`,
   libtest: maintenanceLibtest(name),
   observations: maintenanceObservations[name],
   helper_sha256: hash('c'),
@@ -59,7 +61,9 @@ const reply = (name, patch = {}) => ({
 });
 const swap = (name, i, from, to) =>
   maintenanceObservations[name].map((line, j) => {
-    if (i !== j) return line;
+    if (i !== j) {
+      return line;
+    }
     assert.ok(line.includes(from), `${from} in observation ${i}`);
     return line.replace(from, to);
   });
@@ -268,8 +272,9 @@ test('phase1 maintenance probe checks both rounded session deadlines and the shu
     swap('session', 0, '10000124010000000', '10000132500500001'),
     swap('session', 0, '10000124020000000', '10000123999999999'),
     swap('session', 0, '10000124020000000', '10000138500500001'),
-  ])
+  ]) {
     assert.throws(() => check({ observations }), refused);
+  }
   check({ observations: swap('session', 0, '10000124020000000', '10000138500500000') });
 });
 
@@ -280,7 +285,7 @@ test('phase1 maintenance probe requires a passing supervisor child and Control i
     // The supervisor's and relay's start lines can share a line.
     libtestPassed(maintenanceCases[name].test, [
       start,
-      start + start + 'ok',
+      `${start + start}ok`,
       summary,
       'ok',
       summary,
@@ -288,28 +293,28 @@ test('phase1 maintenance probe requires a passing supervisor child and Control i
     const other = maintenanceCases[name === 'pre-ack' ? 'extension' : 'pre-ack'].test;
     for (const lines of [
       maintenanceLibtest(name === 'pre-ack' ? 'extension' : 'pre-ack'),
-      [start, start + 'ok', summary, 'ok', summary],
-      [start, start, start, start + 'ok', summary, 'ok', summary],
+      [start, `${start}ok`, summary, 'ok', summary],
+      [start, start, start, `${start}ok`, summary, 'ok', summary],
       [start, start, start, summary, 'ok', summary],
-      [start + start, start + 'ok', summary, 'ok', summary],
-      [start, start, start + 'ok', summary, 'ok'],
-      [start, start, start + 'ok', summary, 'ok', summary, summary],
-      [start, start, start + 'ok', 'ok', summary, summary],
-      [start, start, start + 'ok', summary, summary, 'ok'],
-      [start, start, start + 'ok', summary, 'ok', 'ok', summary],
-      [start, start, start + 'ok', summary.replace('1 passed', '0 passed'), 'ok', summary],
+      [start + start, `${start}ok`, summary, 'ok', summary],
+      [start, start, `${start}ok`, summary, 'ok'],
+      [start, start, `${start}ok`, summary, 'ok', summary, summary],
+      [start, start, `${start}ok`, 'ok', summary, summary],
+      [start, start, `${start}ok`, summary, summary, 'ok'],
+      [start, start, `${start}ok`, summary, 'ok', 'ok', summary],
+      [start, start, `${start}ok`, summary.replace('1 passed', '0 passed'), 'ok', summary],
       [
         start,
         start,
-        start + 'ok',
+        `${start}ok`,
         'test result: FAILED. 0 passed; 1 failed; 0 ignored;',
         'ok',
         summary,
       ],
-      [start, start + 'ok', start, summary, 'ok', summary],
-      [start, start, start + 'FAILED', summary, 'ok', summary],
+      [start, `${start}ok`, start, summary, 'ok', summary],
+      [start, start, `${start}FAILED`, summary, 'ok', summary],
       [start, start, `test ${other} ... ok`, summary, 'ok', summary],
-      [start, start, start + 'ok', summary, 'ok', summary, 'x'],
+      [start, start, `${start}ok`, summary, 'ok', summary, 'x'],
       Array(9).fill('ok'),
       'test',
     ]) {
@@ -328,7 +333,7 @@ test('phase1 maintenance probe requires a passing supervisor child and Control i
 test('phase1 maintenance probe refuses a reply for another case, test or binary pin', () => {
   for (const [name, patch] of [
     ['pre-ack', { case: 'extension' }],
-    ['pre-ack', { result: maintenanceCases.extension.test + ' passed' }],
+    ['pre-ack', { result: `${maintenanceCases.extension.test} passed` }],
     [
       'extension',
       {
@@ -374,11 +379,11 @@ test('phase1 maintenance probe receipts are never read as renewal probe measurem
       kernel_sha256: hash('e'),
       initrd_sha256: hash('f'),
       base_sha256: hash('0'),
-      marker: 'CANAVERAL_PHASE1_BOOT_' + hash('1'),
+      marker: `CANAVERAL_PHASE1_BOOT_${hash('1')}`,
       commit: deployment.commit,
       helper_sha256: hash('c'),
       supervisor_sha256: hash('d'),
-      result: maintenanceCases[name].test + ' passed',
+      result: `${maintenanceCases[name].test} passed`,
     };
     const receipt = maintenanceReceipt(name, base, maintenanceEvidence(name, reply(name)));
     assert.deepEqual(Object.keys(receipt).slice(0, 3), ['kind', 'schema', 'case']);

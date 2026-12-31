@@ -68,26 +68,29 @@ export function checksumOf(sums, file, algorithm) {
     .split('\n')
     .map((line) => {
       const plain = /^([0-9a-f]+) [ *](.+)$/.exec(line);
-      if (plain) return { sum: plain[1], name: plain[2] };
+      if (plain) {
+        return { sum: plain[1], name: plain[2] };
+      }
       const named = /^(SHA\d+) \((.+)\) = ([0-9a-f]+)$/.exec(line);
       return named?.[1].toLowerCase() === algorithm ? { sum: named[3], name: named[2] } : {};
     })
     .filter(({ name }) => name === file);
-  if (found.length !== 1 || found[0].sum.length !== digits)
+  if (found.length !== 1 || found[0].sum.length !== digits) {
     throw new Error(`No single ${algorithm} checksum for ${file}`);
+  }
   return `${algorithm}:${found[0].sum}`;
 }
 
 /** The newest build. Its numbers count: 45-1.10 comes after 45-1.4. */
 export function newestBuild(builds) {
-  return [...builds].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+  return [...builds].toSorted((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
 }
 
 /** A stable UUID (version 8) made from the checksum. */
 export function idOf(checksum) {
   const hex = checksum.split(':')[1].slice(0, 32).split('');
   hex[12] = '8';
-  hex[16] = '89ab'[parseInt(hex[16], 16) & 3];
+  hex[16] = '89ab'[Number.parseInt(hex[16], 16) & 3];
   return hex.join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
@@ -106,15 +109,18 @@ export function merge(list, found) {
 
 async function get(url, method = 'GET') {
   const response = await fetch(url, { method, signal: AbortSignal.timeout(30_000) });
-  if (!response.ok || !response.url.startsWith('https://'))
+  if (!response.ok || !response.url.startsWith('https://')) {
     throw new Error(`${url} answered ${response.status}`);
+  }
   return response;
 }
 
 async function newest(system) {
   const page = await (await get(system.index)).text();
   const build = newestBuild([...page.matchAll(system.build)].map((match) => match[1]));
-  if (!build) throw new Error(`No dated build at ${system.index}`);
+  if (!build) {
+    throw new Error(`No dated build at ${system.index}`);
+  }
   return Promise.all(
     architectures.map(async (arch) => {
       const folder = new URL(system.folder(arch, build), system.index).href;
@@ -122,7 +128,9 @@ async function newest(system) {
       const sums = await (await get(folder + system.sums(arch, build))).text();
       const checksum = checksumOf(sums, file, system.algorithm);
       const size = Number((await get(folder + file, 'HEAD')).headers.get('content-length'));
-      if (!Number.isSafeInteger(size) || size <= 0) throw new Error(`No length for ${file}`);
+      if (!Number.isSafeInteger(size) || size <= 0) {
+        throw new Error(`No length for ${file}`);
+      }
       return {
         id: idOf(checksum),
         system: system.system,
@@ -147,7 +155,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     list = JSON.parse(readFileSync(target, 'utf8'));
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (error.code !== 'ENOENT') {
+      throw error;
+    }
   }
   const found = (await Promise.all(systems.map(newest))).flat();
   writeFileSync(target, `${JSON.stringify(merge(list, found), null, 2)}\n`);

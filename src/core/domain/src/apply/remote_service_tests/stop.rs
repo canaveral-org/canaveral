@@ -263,7 +263,7 @@ fn a_host_keeps_the_images_of_services_that_run_or_are_stopped() {
     };
     let replaced = ProjectImage {
         digest: format!("sha256:{}", "b2".repeat(32)),
-        ..image.clone()
+        ..image
     };
     // The same digest in a project whose services do not have it.
     let elsewhere = ProjectImage {

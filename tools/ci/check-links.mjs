@@ -21,15 +21,18 @@ export function stripCode(text, mask = ' ') {
         opening[1][0] === fence[0] &&
         opening[1].length >= fence.length &&
         /^ {0,3}[`~]+\s*$/.test(line)
-      )
+      ) {
         fence = null;
+      }
       return '';
     }
     if (opening) {
       fence = opening[1];
       return '';
     }
-    return line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, (match) => mask.repeat(match.length));
+    return line.replaceAll(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, (match) =>
+      mask.repeat(match.length),
+    );
   });
   return out.join('\n');
 }
@@ -37,13 +40,13 @@ export function stripCode(text, mask = ' ') {
 // The GitHub slug of one heading's text, before the -1, -2 duplicate suffix.
 export function slug(heading) {
   return heading
-    .replace(/<[^>]*>/g, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[`*~]/g, '')
+    .replaceAll(/<[^>]*>/g, '')
+    .replaceAll(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replaceAll(/[`*~]/g, '')
     .trim()
     .toLowerCase()
-    .replace(/[^\p{L}\p{N} _-]/gu, '')
-    .replace(/ /g, '-');
+    .replaceAll(/[^\p{L}\p{N} _-]/gu, '')
+    .replaceAll(' ', '-');
 }
 
 // Every anchor a Markdown document offers: heading slugs and explicit ids.
@@ -57,11 +60,12 @@ export function anchors(text) {
       const base = slug(heading[1]);
       const n = counts.get(base) ?? 0;
       counts.set(base, n + 1);
-      found.add(n === 0 ? base : base + '-' + n);
+      found.add(n === 0 ? base : `${base}-${n}`);
     }
   }
-  for (const match of stripped.matchAll(/<a\s[^>]*\b(?:id|name)\s*=\s*["']([^"']+)["']/gi))
+  for (const match of stripped.matchAll(/<a\s[^>]*\b(?:id|name)\s*=\s*["']([^"']+)["']/gi)) {
     found.add(match[1]);
+  }
   return found;
 }
 
@@ -71,7 +75,7 @@ export function anchors(text) {
 const label = /\[(?:\\.|[^\\\][!]|!(?!\[)|!\[(?:\\.|[^\\\]])*\]|\[(?:\\.|[^\\\]])*\](?!\())*\]/
   .source;
 const destination =
-  /(<(?:\\.|[^\\<>\0])*>|(?!<)(?:\\[^\0-\x20\x7f]|[^\0-\x20\x7f()\\]|\((?:\\[^\0-\x20\x7f]|[^\0-\x20\x7f()\\])*\))*)/
+  /(<(?:\\.|[^\\<>\0])*>|(?!<)(?:\\[^\0-\x20\x7F]|[^\0-\x20\x7F()\\]|\((?:\\[^\0-\x20\x7F]|[^\0-\x20\x7F()\\])*\))*)/
     .source;
 const title = /(?:"(?:\\.|[^\\"\0])*"|'(?:\\.|[^\\'\0])*'|\((?:\\.|[^\\()\0])*\))/.source;
 const unescaped = /(?<!(?<!\\)(?:\\\\)*\\)/.source;
@@ -91,8 +95,10 @@ export function inlineLinks(text) {
   const rest = stripCode(text, '\0')
     .split('\n')
     .map((line) =>
-      line.replace(inline, (link, target) => {
-        if (link.startsWith('!')) return link;
+      line.replaceAll(inline, (link, target) => {
+        if (link.startsWith('!')) {
+          return link;
+        }
         targets.push(unwrap(target));
         return '';
       }),
@@ -105,15 +111,19 @@ export function inlineLinks(text) {
 // and HTML href attributes.
 export function links(text) {
   const found = [];
-  stripCode(text)
-    .split('\n')
-    .forEach((line, index) => {
-      const add = (target) => found.push({ line: index + 1, target });
-      for (const match of line.matchAll(inline)) add(unwrap(match[1]));
-      const definition = /^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)/.exec(line);
-      if (definition) add(unwrap(definition[1]));
-      for (const match of line.matchAll(/\bhref\s*=\s*["']([^"']*)["']/gi)) add(match[1]);
-    });
+  for (const [index, line] of stripCode(text).split('\n').entries()) {
+    const add = (target) => found.push({ line: index + 1, target });
+    for (const match of line.matchAll(inline)) {
+      add(unwrap(match[1]));
+    }
+    const definition = /^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)/.exec(line);
+    if (definition) {
+      add(unwrap(definition[1]));
+    }
+    for (const match of line.matchAll(/\bhref\s*=\s*["']([^"']*)["']/gi)) {
+      add(match[1]);
+    }
+  }
   return found.filter((link) => link.target !== '');
 }
 
@@ -156,7 +166,7 @@ export function unexpectedDocs(tracked, allowed = allowedDocs) {
           path,
         ) && !allowed.has(path),
     )
-    .map((path) => path + ': write documentation in Linear, not in the repository; see AGENTS.md');
+    .map((path) => `${path}: write documentation in Linear, not in the repository; see AGENTS.md`);
 }
 
 const scheme = /^[a-z][a-z\d+.-]*:/i;
@@ -164,7 +174,9 @@ const scheme = /^[a-z][a-z\d+.-]*:/i;
 // Problems with one link, or null. `tracked` is the set of tracked paths and
 // `read` returns the text of a tracked Markdown file.
 export function linkProblem(file, target, tracked, read) {
-  if (scheme.test(target) || target.startsWith('//')) return null;
+  if (scheme.test(target) || target.startsWith('//')) {
+    return null;
+  }
   const hash = target.indexOf('#');
   const rawPath = hash === -1 ? target : target.slice(0, hash);
   const fragment = hash === -1 ? '' : target.slice(hash + 1);
@@ -174,20 +186,30 @@ export function linkProblem(file, target, tracked, read) {
   } catch {
     return 'malformed escape';
   }
-  const resolved =
-    path === ''
-      ? file
-      : path.startsWith('/')
-        ? path.slice(1)
-        : posix.normalize(posix.join(posix.dirname(file), path));
-  if (resolved.startsWith('..')) return 'leaves the repository';
+  let resolved;
+  if (path === '') {
+    resolved = file;
+  } else if (path.startsWith('/')) {
+    resolved = path.slice(1);
+  } else {
+    resolved = posix.normalize(posix.join(posix.dirname(file), path));
+  }
+  if (resolved.startsWith('..')) {
+    return 'leaves the repository';
+  }
   const clean = resolved.replace(/\/$/, '') || '.';
   const isFile = tracked.has(clean);
   const isDirectory =
-    !isFile && (clean === '.' || [...tracked].some((entry) => entry.startsWith(clean + '/')));
-  if (!isFile && !isDirectory) return 'no such tracked file or directory';
-  if (fragment === '') return null;
-  if (isDirectory) return 'an anchor on a directory';
+    !isFile && (clean === '.' || [...tracked].some((entry) => entry.startsWith(`${clean}/`)));
+  if (!isFile && !isDirectory) {
+    return 'no such tracked file or directory';
+  }
+  if (fragment === '') {
+    return null;
+  }
+  if (isDirectory) {
+    return 'an anchor on a directory';
+  }
   if (clean.endsWith('.md')) {
     let wanted;
     try {
@@ -210,7 +232,9 @@ export function checkLinks(tracked, read) {
   for (const file of tracked.filter((path) => path.endsWith('.md'))) {
     for (const { line, target } of links(read(file))) {
       const reason = linkProblem(file, target, set, read);
-      if (reason) problems.push(file + ':' + line + ': ' + target + ': ' + reason);
+      if (reason) {
+        problems.push(`${file}:${line}: ${target}: ${reason}`);
+      }
     }
   }
   return problems;
@@ -231,10 +255,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const tracked = trackedFiles(root);
   const cache = new Map();
   const read = (path) => {
-    if (!cache.has(path)) cache.set(path, readFileSync(root + '/' + path, 'utf8'));
+    if (!cache.has(path)) {
+      cache.set(path, readFileSync(`${root}/${path}`, 'utf8'));
+    }
     return cache.get(path);
   };
   const problems = [...unexpectedDocs(tracked), ...checkLinks(tracked, read)];
-  for (const problem of problems) console.log(problem);
-  if (problems.length > 0) process.exit(1);
+  for (const problem of problems) {
+    console.log(problem);
+  }
+  if (problems.length > 0) {
+    process.exit(1);
+  }
 }

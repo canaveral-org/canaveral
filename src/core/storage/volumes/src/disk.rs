@@ -56,7 +56,10 @@ impl From<&Metadata> for FileId {
 }
 
 impl FileId {
-    #[allow(clippy::unnecessary_cast)] // The field widths differ by platform.
+    #[allow(
+        clippy::unnecessary_cast,
+        reason = "the field widths differ by platform"
+    )]
     fn of(stat: &fs::Stat) -> Self {
         Self {
             device: stat.st_dev as u64,
@@ -121,7 +124,7 @@ pub(super) enum FsEvent {
 }
 
 /// Test interception points.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hook {
     BeforeDataOpen,
@@ -145,7 +148,10 @@ pub(super) fn no_space(error: &Error) -> bool {
 /// Linux filesystems with local `flock` on open file descriptions, durable
 /// renames and user extended attributes. Everything else is refused,
 /// including network, FUSE, 9p, FAT, exFAT, tmpfs and overlay mounts.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) fn linux_filesystem(magic: u64) -> bool {
     const EXT: u64 = 0xef53; // ext2, ext3 and ext4 share the magic.
     const XFS: u64 = 0x5846_5342;
@@ -154,7 +160,10 @@ pub(super) fn linux_filesystem(magic: u64) -> bool {
 }
 
 /// Darwin requires a local APFS or HFS+ mount that enforces ownership.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "only macOS uses it")
+)]
 pub(super) fn darwin_filesystem(name: &[u8], flags: u64) -> bool {
     const MNT_LOCAL: u64 = 0x0000_1000;
     const MNT_IGNORE_OWNERSHIP: u64 = 0x0020_0000;
@@ -166,7 +175,7 @@ fn supported_filesystem(directory: &File) -> bool {
         return false;
     };
     #[cfg(target_os = "linux")]
-    #[allow(clippy::unnecessary_cast)] // f_type is signed on some targets.
+    #[allow(clippy::unnecessary_cast, reason = "f_type is signed on some targets")]
     return linux_filesystem(stat.f_type as u64);
     #[cfg(target_os = "macos")]
     {
@@ -208,8 +217,9 @@ fn extended_acl(file: &File) -> Result<bool, Error> {
         fn acl_free(acl: *mut c_void) -> c_int;
     }
 
-    // Darwin ACL grants can bypass Unix mode bits. There is no rustix
-    // wrapper for this descriptor-relative check. The File keeps fd valid.
+    // Darwin ACL grants can bypass Unix mode bits. There is no rustix wrapper for this
+    // descriptor-relative check.
+    // SAFETY: acl_get_fd_np takes only integers, and the File keeps fd valid.
     let acl = unsafe { acl_get_fd_np(file.as_raw_fd(), ACL_TYPE_EXTENDED) };
     if acl.is_null() {
         let error = std::io::Error::last_os_error();
@@ -218,7 +228,7 @@ fn extended_acl(file: &File) -> Result<bool, Error> {
             _ => Err(error.into()),
         };
     }
-    // The nonnull ACL is allocated by acl_get_fd_np and released once.
+    // SAFETY: The nonnull ACL is allocated by acl_get_fd_np and released once.
     if unsafe { acl_free(acl) } == 0 {
         Ok(true)
     } else {
@@ -270,7 +280,7 @@ pub(super) fn read_attributes(
     except: &[&str],
 ) -> Result<BTreeMap<String, Vec<u8>>, Error> {
     let mut names = vec![0; 64 * 1024];
-    let length = fs::flistxattr(file, &mut names[..])?;
+    let length = fs::flistxattr(file, &mut *names)?;
     let mut found = BTreeMap::new();
     for name in names[..length].split(|byte| *byte == 0) {
         let Ok(name) = std::str::from_utf8(name) else {
@@ -339,7 +349,7 @@ pub(super) struct Root {
     #[cfg(test)]
     pub(super) events: std::cell::RefCell<Vec<FsEvent>>,
     #[cfg(test)]
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "only tests read this list")]
     pub(super) hooks: std::cell::RefCell<Vec<(Hook, Box<dyn FnOnce()>)>>,
     #[cfg(test)]
     pub(super) faults: std::cell::RefCell<Vec<Hook>>,
@@ -518,7 +528,7 @@ impl Root {
         // The name may have been replaced between open and flock.
         let named = fs::statat(&self.directory, LOCK, fs::AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|_| Error::PrivateRoot)?;
-        #[allow(clippy::unnecessary_cast)] // st_nlink differs by platform.
+        #[allow(clippy::unnecessary_cast, reason = "st_nlink differs by platform")]
         let links = named.st_nlink as u64;
         if FileId::of(&named) != lock.id
             || links != 1
@@ -715,7 +725,10 @@ impl Root {
     /// write inside it later. Without room, or on a filesystem that cannot do
     /// this, the file keeps its holes and works as before. The next attachment
     /// tries again.
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(unused_variables, reason = "only Linux uses it")
+    )]
     pub(super) fn reserve(&self, file: &File, size: u64) {
         // An allocation that fails keeps what it got, which would fill the disk
         // for everyone else. So look before trying.

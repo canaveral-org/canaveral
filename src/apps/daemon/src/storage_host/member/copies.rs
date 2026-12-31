@@ -587,7 +587,7 @@ mod tests {
         assert!(result.stored_bytes >= 4096 && result.taken_at > 0);
 
         let (call, floor) = node.provision(3);
-        assert!(node.read(&call) != node.read(&source));
+        assert_ne!(node.read(&call), node.read(&source));
         let mut waited = false;
         loop {
             match node.fill(&call, &floor) {
@@ -598,7 +598,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(waited);
-        assert!(node.read(&call) == node.read(&source));
+        assert_eq!(node.read(&call), node.read(&source));
         // The answer can get lost. The volume itself says that it is filled.
         while !matches!(node.fill(&call, &floor), Ok(Filling::Done)) {
             tokio::time::sleep(Duration::from_millis(5)).await;

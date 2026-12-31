@@ -14,12 +14,12 @@ use uuid::Uuid;
 /// Covers the supervisor's 100 ms polling and the write itself.
 const DEADLINE_MARGIN: f64 = 0.25;
 
-pub const LAUNCH: &str = "launch.json";
-pub const AUTHORIZATION: &str = "lease-authorization.json";
-pub const SUPERVISOR: &str = "lease-supervisor.json";
-pub const STOPPED: &str = "lease-stopped.json";
-pub const FENCED: &str = "lease-fenced.json";
-pub const ENFORCED: &str = "lease-enforced.json";
+pub(crate) const LAUNCH: &str = "launch.json";
+pub(crate) const AUTHORIZATION: &str = "lease-authorization.json";
+pub(crate) const SUPERVISOR: &str = "lease-supervisor.json";
+pub(crate) const STOPPED: &str = "lease-stopped.json";
+pub(crate) const FENCED: &str = "lease-fenced.json";
+pub(crate) const ENFORCED: &str = "lease-enforced.json";
 
 /// What control currently allows, for exactly one lease.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,7 +37,7 @@ pub type GrantSource<'a> = &'a dyn Fn() -> Grant;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Authorization {
+pub(crate) struct Authorization {
     pub version: u8,
     pub machine_id: Uuid,
     pub lease_id: Uuid,
@@ -54,7 +54,7 @@ pub struct Authorization {
 /// Version 3; release 0.9 wrote version 2 and its storage is never taken over.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Launch {
+pub(crate) struct Launch {
     pub version: u8,
     pub boot_id: Uuid,
     pub machine_id: Uuid,
@@ -76,7 +76,7 @@ pub struct Launch {
 /// The fields of `lease-supervisor.json` and `lease-stopped.json` that decide anything.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SupervisorRecord {
+pub(crate) struct SupervisorRecord {
     pub machine_id: Uuid,
     pub lease_id: Uuid,
     pub boot_id: Uuid,
@@ -93,7 +93,7 @@ pub struct SupervisorRecord {
     pub device_state: Option<String>,
 }
 
-pub fn launch(storage: &Directory) -> Result<Option<Launch>> {
+pub(crate) fn launch(storage: &Directory) -> Result<Option<Launch>> {
     let found: Option<Launch> = storage.read(LAUNCH)?;
     match found {
         Some(found) if found.version != 3 => {
@@ -103,7 +103,7 @@ pub fn launch(storage: &Directory) -> Result<Option<Launch>> {
     }
 }
 
-pub fn ended<T>(message: &str) -> Result<T> {
+pub(crate) fn ended<T>(message: &str) -> Result<T> {
     refuse(Code::LeaseEnded, message)
 }
 
@@ -130,7 +130,7 @@ fn authorization_lock(storage: &Directory) -> Result<Option<FileLock>> {
 
 /// The authority over one assignment's device: who may use it, until when, and whether
 /// that has ended for good.
-pub struct Lease<'a> {
+pub(crate) struct Lease<'a> {
     pub host: &'a dyn Host,
     pub layout: &'a Layout,
     pub binding: &'a Binding,
@@ -152,7 +152,7 @@ impl Lease<'_> {
     // Fence
 
     /// Whether the assignment is fenced for good, also before anything of it exists.
-    pub fn fenced(&self) -> Result<bool> {
+    pub(crate) fn fenced(&self) -> Result<bool> {
         self.layout.fenced(self.binding)
     }
 
@@ -161,7 +161,7 @@ impl Lease<'_> {
     /// the storage, which every access, launch and renewal checks, and the authorization,
     /// which the supervisor polls. `publish` reads the first one while it holds the lock
     /// for the second, so none of them can undo a fence that is being recorded.
-    pub fn fence(&self) -> Result<()> {
+    pub(crate) fn fence(&self) -> Result<()> {
         let recorded = self.layout.record_fence(self.binding);
         let closed = self.close();
         recorded.and(closed)
@@ -189,7 +189,7 @@ impl Lease<'_> {
 
     /// Fences when the grant of this lease says so, whatever its revision. Nothing else in
     /// the grant is needed for that, and nothing else in it is judged.
-    pub fn heed(&self, grant: &Grant) -> Result<bool> {
+    pub(crate) fn heed(&self, grant: &Grant) -> Result<bool> {
         let fenced = grant.fenced && grant.lease == self.id;
         if fenced {
             self.fence()?;
@@ -202,7 +202,11 @@ impl Lease<'_> {
     /// Device access needs a live supervisor that enforces a current, unfenced
     /// authorization on this boot's clock. A supervisor that is gone, however it ended, no
     /// longer enforces anything. It is a look at one moment: ask again after every wait.
-    pub fn require_access(&self, storage: &Directory, launch: Option<&Launch>) -> Result<()> {
+    pub(crate) fn require_access(
+        &self,
+        storage: &Directory,
+        launch: Option<&Launch>,
+    ) -> Result<()> {
         let over = || ended("Access to the leased device has ended.");
         let closed = || -> Result<bool> {
             Ok(self.fenced()? || storage.exists(FENCED)? || storage.exists(STOPPED)?)
@@ -245,7 +249,7 @@ impl Lease<'_> {
 
     /// Turns a finding into an answer. Finding it took several commands, so only an access
     /// check made after the last of them lets it stand.
-    pub fn confirm(
+    pub(crate) fn confirm(
         &self,
         storage: &Directory,
         launch: &Launch,
@@ -269,7 +273,12 @@ impl Lease<'_> {
     /// One revision only ever shortens its deadline, a revision never moves backwards, and
     /// nothing is renewed after a fence or after its deadline passed. Without `extend` no
     /// revision lengthens the deadline either.
-    pub fn publish(&self, storage: &Directory, grant: GrantSource, extend: bool) -> Result<()> {
+    pub(crate) fn publish(
+        &self,
+        storage: &Directory,
+        grant: GrantSource,
+        extend: bool,
+    ) -> Result<()> {
         let Some(launch) = launch(storage)? else {
             return refuse(Code::Ownership, "A grant needs its launch record.");
         };
@@ -330,7 +339,12 @@ impl Lease<'_> {
     }
 
     /// Applies the current grant to a launched device. True when the device is fenced.
-    pub fn refresh(&self, storage: &Directory, grant: GrantSource, extend: bool) -> Result<bool> {
+    pub(crate) fn refresh(
+        &self,
+        storage: &Directory,
+        grant: GrantSource,
+        extend: bool,
+    ) -> Result<bool> {
         if !self.fenced()? {
             match self.publish(storage, grant, extend) {
                 Ok(()) => return Ok(false),
@@ -346,7 +360,7 @@ impl Lease<'_> {
     // Launch
 
     /// Refuses a launch that is fenced or could not outlive its own boot.
-    pub fn require_current(&self, grant: &Grant) -> Result<()> {
+    pub(crate) fn require_current(&self, grant: &Grant) -> Result<()> {
         if self.heed(grant)? || self.fenced()? {
             return ended("The lease is fenced; its device never starts.");
         }
@@ -362,7 +376,7 @@ impl Lease<'_> {
     /// The supervisor and the device tools take the storage and every directory in
     /// `handed_off` by path. Each path must still name its held directory before anything is
     /// recorded, and again right before the supervisor is asked.
-    pub fn start(
+    pub(crate) fn start(
         &self,
         storage: &Directory,
         handed_off: &[&Directory],

@@ -43,7 +43,9 @@ const clockTimes = [
 ];
 
 function need(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const exactKeys = (value, keys) =>
@@ -267,15 +269,15 @@ function measurement(deployment, bound, value, samples, method) {
 // binaries. The receipt value is the largest per-run upper bound. It is not
 // a tail bound beyond the runs taken.
 export function assessRuns(deployment, runs, { slowHostPpm, lostHostNs } = {}) {
-  need(runs.length >= 1 && runs.length <= MAX_RUNS, `Expected 1 to ${MAX_RUNS} run records.`);
-  const indexes = runs.map((run) => run.index).sort((a, b) => a - b);
+  need(runs.length > 0 && runs.length <= MAX_RUNS, `Expected 1 to ${MAX_RUNS} run records.`);
+  const indexes = runs.map((run) => run.index).toSorted((a, b) => a - b);
   need(
     indexes.every((index, i) => index === i + 1),
     'Run records must be numbered 1 to N without gaps.',
   );
   const failed = runs.filter((run) => run.failed);
   need(
-    !failed.length,
+    failed.length === 0,
     `Run ${failed[0]?.index} failed (${failed[0]?.failed}); a failed or censored expiry ` +
       'can hide the slowest stop, so no receipt is emitted.',
   );
@@ -297,7 +299,7 @@ export function assessRuns(deployment, runs, { slowHostPpm, lostHostNs } = {}) {
       .map((key) => run.probe[key])
       .join(' ');
   need(new Set(runs.map(media)).size === 1, 'Runs used different media or supervised binaries.');
-  const ordered = runs.slice().sort((a, b) => a.index - b.index);
+  const ordered = runs.slice().toSorted((a, b) => a.index - b.index);
   const samples = ordered.map((run) => ({
     index: run.index,
     generation: run.probe.generation,
@@ -353,7 +355,7 @@ export function assessRuns(deployment, runs, { slowHostPpm, lostHostNs } = {}) {
   }
   return {
     label,
-    status: missing.length ? 'partial' : 'measured',
+    status: missing.length > 0 ? 'partial' : 'measured',
     host: deployment.guest,
     deployment: {
       installation_id: deployment.installation_id,
@@ -405,7 +407,7 @@ export function writeReceipts(dir, report) {
   const paths = {};
   for (const [bound, receipt] of Object.entries(report.receipts)) {
     const path = join(dir, `${bound}-${report.host}.json`);
-    const bytes = Buffer.from(JSON.stringify(receipt, null, 2) + '\n');
+    const bytes = Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`);
     writeOnce(path, bytes);
     paths[bound] = { path, sha256: `sha256:${digest(bytes)}` };
   }
@@ -417,7 +419,7 @@ const runName = (index) => `run-${String(index).padStart(3, '0')}.json`;
 export function readRuns(dir, deployment) {
   const names = readdirSync(dir)
     .filter((name) => /^run-\d{3}\.json$/.test(name))
-    .sort();
+    .toSorted();
   return names.map((name) => {
     const run = parseRun(read(join(dir, name), 1 << 20), deployment);
     need(name === runName(run.index), `${name} holds run ${run.index}.`);
@@ -440,11 +442,15 @@ export async function runSeries({ deployment, runs, dir, probeArgs }, io) {
       probeTimes(record.probe, deployment);
       record.after = bracket(await io.status(deployment), deployment);
     } catch (error) {
-      for (const key of ['before', 'probe', 'after']) delete record[key];
+      for (const key of ['before', 'probe', 'after']) {
+        delete record[key];
+      }
       record.failed = error.message;
     }
-    writeOnce(join(dir, runName(index)), Buffer.from(JSON.stringify(record, null, 2) + '\n'));
-    if (record.failed) break;
+    writeOnce(join(dir, runName(index)), Buffer.from(`${JSON.stringify(record, null, 2)}\n`));
+    if (record.failed) {
+      break;
+    }
   }
   return readRuns(dir, deployment);
 }
@@ -461,16 +467,24 @@ function probeThroughLab(guest, probeArgs, env) {
     });
     const forward = (signal) => () => child.kill(signal);
     const handlers = { SIGINT: forward('SIGINT'), SIGTERM: forward('SIGTERM') };
-    for (const [signal, handler] of Object.entries(handlers)) process.once(signal, handler);
+    for (const [signal, handler] of Object.entries(handlers)) {
+      process.once(signal, handler);
+    }
     let output = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
-      if (output.length < 65536) output += chunk;
+      if (output.length < 65_536) {
+        output += chunk;
+      }
     });
     child.on('error', reject);
     child.on('close', (code, signal) => {
-      for (const [name, handler] of Object.entries(handlers)) process.off(name, handler);
-      if (code !== 0) return reject(new Error(`lab renewal-probe exited with ${signal ?? code}.`));
+      for (const [name, handler] of Object.entries(handlers)) {
+        process.off(name, handler);
+      }
+      if (code !== 0) {
+        return reject(new Error(`lab renewal-probe exited with ${signal ?? code}.`));
+      }
       try {
         resolve(JSON.parse(output));
       } catch {
@@ -500,10 +514,12 @@ function rates(deployment, slowPath, lostPath) {
     Boolean(slowPath) === Boolean(lostPath),
     'Give both the slowHostPpm and the lostHostNs receipt, or neither.',
   );
-  if (!slowPath) return {};
+  if (!slowPath) {
+    return {};
+  }
   return {
-    slowHostPpm: rateReceipt(read(slowPath, 65536), deployment, 'slowHostPpm'),
-    lostHostNs: rateReceipt(read(lostPath, 65536), deployment, 'lostHostNs'),
+    slowHostPpm: rateReceipt(read(slowPath, 65_536), deployment, 'slowHostPpm'),
+    lostHostNs: rateReceipt(read(lostPath, 65_536), deployment, 'lostHostNs'),
   };
 }
 
@@ -519,7 +535,7 @@ export async function main(args, { env = process.env, io, log = console.log } = 
       (verb === 'assess' && (rest.length === 1 || rest.length === 3)),
     usage,
   );
-  const deployment = stopDeployment(JSON.parse(read(receiptPath, 262144)), host);
+  const deployment = stopDeployment(JSON.parse(read(receiptPath, 262_144)), host);
   let runs;
   let dir;
   if (verb === 'run') {
@@ -532,8 +548,11 @@ export async function main(args, { env = process.env, io, log = console.log } = 
     let runIo = io;
     if (!runIo) {
       env.LIMA_HOME = labHome(env);
-      for (const key of Object.keys(env))
-        if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') delete env[key];
+      for (const key of Object.keys(env)) {
+        if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') {
+          delete env[key];
+        }
+      }
       runIo = defaultIo(env);
     }
     runs = await runSeries(

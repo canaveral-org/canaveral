@@ -78,7 +78,7 @@ function probe(i, stopNs, extra = {}) {
     kernel_sha256: 'c'.repeat(64),
     initrd_sha256: 'd'.repeat(64),
     base_sha256: 'e'.repeat(64),
-    marker: 'CANAVERAL_PHASE1_BOOT_' + 'f'.repeat(64),
+    marker: `CANAVERAL_PHASE1_BOOT_${'f'.repeat(64)}`,
     helper_sha256: '1'.repeat(64),
     supervisor_sha256: '2'.repeat(64),
     result: `${supervisorTest} passed`,
@@ -196,7 +196,7 @@ test('phase1 loss stop assessment bounds stop from the deadline to the halt reco
     new RegExp(`CLOCK_BOOTTIME of cvl-lab-h1 boot ${boot(5)}`),
   );
   const stop = report.receipts.stopHostNs;
-  assert.deepEqual(Object.keys(stop).sort(), receiptKeys.slice().sort());
+  assert.deepEqual(Object.keys(stop).toSorted(), receiptKeys.slice().toSorted());
   assert.deepEqual(stop.subject, { node_id: node(5), boot_id: boot(5) });
   assert.equal(stop.kind, measurementKind);
   assert.equal(stop.provenance, 'measured-lab');
@@ -220,8 +220,8 @@ test('phase1 loss stop converts the initiation bound to real time only with this
   assert.equal(report.initiation.real_upper_ns, '970970971');
   assert.equal(report.initiation.slow_host_ppm_receipt, `sha256:${digest(slow)}`);
   assert.deepEqual(
-    Object.keys(report.receipts.initiationRealNs).sort(),
-    receiptKeys.slice().sort(),
+    Object.keys(report.receipts.initiationRealNs).toSorted(),
+    receiptKeys.slice().toSorted(),
   );
   assert.ok(Buffer.byteLength(report.receipts.initiationRealNs.method) <= 512);
   // A nominal clock and no lost time give the host bound unchanged.
@@ -305,7 +305,7 @@ test('phase1 loss stop series brackets every probe with the deployed boot and st
     calls.map((call) => call[0]),
     ['status', 'probe', 'status', 'status', 'probe', 'status', 'status', 'probe', 'status'],
   );
-  assert.deepEqual(readdirSync(dir).sort(), ['run-001.json', 'run-002.json', 'run-003.json']);
+  assert.deepEqual(readdirSync(dir).toSorted(), ['run-001.json', 'run-002.json', 'run-003.json']);
   assert.equal(
     runs[2].failed,
     'cvl-lab-h1: the managed daemon, boot or identity differs from the deployment receipt.',

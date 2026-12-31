@@ -1,0 +1,6 @@
+# Tests stop at the first broken expectation, so these are clear there.
+allow-dbg-in-tests = false
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-unwrap-in-tests = true

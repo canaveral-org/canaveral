@@ -451,7 +451,7 @@ fn cluster_vm_planning_requires_recent_contact_and_linux_host_only_capacity() {
             last_report_at: Some(at),
         })
         .into_write();
-        tx.put(key, record).unwrap()
+        tx.put(key, record).unwrap();
     };
     contact(&mut tx, HOST.incarnation, 54);
     assert!(blocked(&tx, 100));
@@ -1319,7 +1319,7 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
         );
         assert!(matches!(result, Applied::EphemeralPolicyChanged { .. }));
         let mut active = BTreeMap::<Object, PermanentResource>::new();
-        for step in 0..96u64 {
+        for step in 0..96_u64 {
             let project = [first, second][rng.next(2) as usize];
             let kind = [
                 PermanentKind::Vm,
@@ -1330,8 +1330,8 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
                 .keys()
                 .copied()
                 .nth(rng.next(active.len().max(1) as u64) as usize);
-            let (actor, version, mutation, target) = match indexed.filter(|_| rng.next(2) == 1) {
-                Some(object) => {
+            let (actor, version, mutation, target) =
+                if let Some(object) = indexed.filter(|_| rng.next(2) == 1) {
                     let before = &active[&object];
                     if before.state == PermanentState::Deleting {
                         (
@@ -1365,8 +1365,7 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
                             object,
                         )
                     }
-                }
-                None => {
+                } else {
                     let object = object(project, kind, u128::from(step) + 10_000);
                     (
                         owner,
@@ -1378,8 +1377,7 @@ fn generated_permanent_intent_preserves_quota_versions_and_project_parents() {
                         ),
                         object,
                     )
-                }
-            };
+                };
             let command = command(actor, step + 3, version, mutation);
             let result = run(&mut tx, command.clone());
             assert_eq!(run(&mut tx, command), result);
@@ -1540,7 +1538,7 @@ fn permanent_project_list_and_watch_are_bounded_at_scale() {
     let mut last = None;
     for member in 5..55 {
         let (owner, account) = put_person(&mut tx, member, false);
-        for child in 0..20u128 {
+        for child in 0..20_u128 {
             let number = u128::from(member) * 20 + child;
             let project = ProjectScope {
                 organisation_id: id(100_000 + number),
@@ -1551,7 +1549,7 @@ fn permanent_project_list_and_watch_are_bounded_at_scale() {
                 project,
                 &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
             );
-            for i in 0..10u64 {
+            for i in 0..10_u64 {
                 let object = object(project, PermanentKind::Vm, u128::from(i + 1));
                 resource_reply(run(
                     &mut tx,
@@ -2018,7 +2016,7 @@ fn independent_permanent_writes_have_the_same_state_when_permuted() {
 fn permanent_invariant_check_detects_drifted_copies_and_orphans() {
     let (base, _, owner, project) = fixture_with_project();
     let object = object(project, PermanentKind::Vm, 30);
-    let mut tx = base.clone();
+    let mut tx = base;
     let created = resource_reply(run(
         &mut tx,
         command(
@@ -2219,7 +2217,7 @@ fn permanent_macos_guest_uses_the_same_mac_only_two_guest_limit() {
     ));
     host.inventory.platform = HostPlatform::Macos;
     put_node(&mut tx, host.clone());
-    for i in [1u64, 3] {
+    for i in [1_u64, 3] {
         let object = object(project, PermanentKind::Vm, u128::from(i + 1990));
         resource_reply(run(
             &mut tx,
@@ -3013,7 +3011,7 @@ fn tenancy_cannot_share_a_node_that_runs_direct_containers() {
     // No placement puts a direct container on a shared node either.
     let mut second = fixture_node(&tx, SECOND);
     second.cluster.roles.host.insert(HostRole::Container);
-    put_node(&mut tx, second.clone());
+    put_node(&mut tx, second);
     let mut direct = spec.placement_for(project, &host).unwrap();
     direct.required_node = Some(SECOND.node_id);
     assert_eq!(direct.workload_kind, WorkloadKind::General);
@@ -3040,7 +3038,7 @@ fn tenancy_cannot_share_a_node_that_runs_direct_containers() {
     );
     // A shared node holding a direct reservation breaks the state invariant.
     let mut bypass = tx.clone();
-    let mut shared = host.clone();
+    let mut shared = host;
     shared.cluster.tenancy = NodeTenancy::Shared;
     put_node(&mut bypass, shared);
     assert!(
@@ -3089,7 +3087,7 @@ fn permit_pins_its_compute_reservation_and_not_a_reused_one() {
     host.cluster.tenancy = NodeTenancy::Dedicated {
         organisation_id: project.organisation_id,
     };
-    put_node(&mut tx, host.clone());
+    put_node(&mut tx, host);
     let service = object(project, PermanentKind::Service, 1004);
     let spec = spec(PermanentKind::Service, 10);
     run(
@@ -4484,7 +4482,7 @@ fn terminal_reports_record_each_fact_once_and_leave_budgets_free() {
     });
     assert!(matches!(
         tx.get(&receipt).unwrap(),
-        Some(Record::Receipt { outcome, .. }) if outcome == first.clone().into()
+        Some(Record::Receipt { outcome, .. }) if outcome == first.into()
     ));
     let terminal_host = ReceiptBudget::Terminal(HOST);
     let terminal_control = ReceiptBudget::Terminal(CONTROL);
@@ -5943,7 +5941,7 @@ fn frozen_clock_probe_failures_can_withdraw_but_cannot_flap() {
             Applied::Rejected(ErrorCode::PermanentReportStale)
         );
     }
-    assert!(tx == before_repeats);
+    assert_eq!(tx, before_repeats);
 }
 
 fn service_health_records(tx: &MemoryTransaction) -> usize {
@@ -6261,7 +6259,7 @@ fn drive_report_channel(seed: u64, channel: &ReportChannel) -> (MemoryTransactio
                     item.valid_until - page.clock >= SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS + 2,
                     "seed {seed} at {now}: {} seconds left",
                     item.valid_until - page.clock
-                )
+                );
             }
         }
     }

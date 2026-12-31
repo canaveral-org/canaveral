@@ -1205,13 +1205,12 @@ async fn wait_snapshot(store: &SqliteStore, index: u64) {
         }
     })
     .await;
-    if result.is_err() {
-        panic!(
-            "seed {SEED}: node {} has no snapshot through {index}: {:?}",
-            store.identity().node_id,
-            store.health().await.unwrap()
-        );
-    }
+    assert!(
+        result.is_ok(),
+        "seed {SEED}: node {} has no snapshot through {index}: {:?}",
+        store.identity().node_id,
+        store.health().await.unwrap()
+    );
 }
 
 async fn wait_applied(stores: &[impl std::borrow::Borrow<SqliteStore>], index: u64) {

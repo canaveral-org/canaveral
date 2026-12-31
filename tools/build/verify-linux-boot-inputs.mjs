@@ -40,8 +40,12 @@ export function verificationCommand(args) {
 
 export function run(args, spawn = spawnSync) {
   const result = spawn('cargo', verificationCommand(args), { stdio: 'inherit', shell: false });
-  if (result.error) throw result.error;
-  if (result.signal || result.status === null) throw new Error('Boot-input verifier interrupted.');
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.signal || result.status === null) {
+    throw new Error('Boot-input verifier interrupted.');
+  }
   return result.status;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

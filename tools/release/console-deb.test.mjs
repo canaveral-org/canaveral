@@ -29,8 +29,8 @@ const temporary = (t) => {
 
 /** A real program that answers `--version` as the Console does. */
 function program(directory, prints) {
-  const source = join(directory, 'program.c'),
-    output = join(directory, 'program');
+  const source = join(directory, 'program.c');
+  const output = join(directory, 'program');
   writeFileSync(
     source,
     `#include <stdio.h>\nint main(void) { fputs(${JSON.stringify(prints)}, stdout); return 0; }\n`,
@@ -55,15 +55,16 @@ test('a package is complete, depends on what the Console uses and runs', { skip:
   assert.match(depends, /\blibc6 \(>= 2\.\d+\)/);
   assert.match(depends, /mesa-vulkan-drivers \| vulkan-icd/);
   // A machine without a desktop has neither a font nor the Wayland side of OpenGL.
-  for (const name of ['fontconfig-config', 'libwayland-egl1'])
+  for (const name of ['fontconfig-config', 'libwayland-egl1']) {
     assert.ok(depends.trim().split(', ').includes(name), name);
+  }
   // The same build gives the same bytes.
   assert.ok(readFileSync(make(temporary(t))).equals(readFileSync(path)));
 });
 
 test('a newer build replaces an older one and leaves the sign-ins alone', { skip: debian }, (t) => {
-  const root = temporary(t),
-    admin = join(root, 'var/lib/dpkg');
+  const root = temporary(t);
+  const admin = join(root, 'var/lib/dpkg');
   execFileSync('mkdir', [
     '-p',
     join(admin, 'updates'),
@@ -86,7 +87,9 @@ test('a newer build replaces an older one and leaves the sign-ins alone', { skip
       { encoding: 'utf8', stdio: 'pipe' },
     );
   // Build 10 is newer than build 9, although it sorts before it as text.
-  for (const build of [9, 10]) dpkg('--install', make(temporary(t), { ...BUILD, build }));
+  for (const build of [9, 10]) {
+    dpkg('--install', make(temporary(t), { ...BUILD, build }));
+  }
   assert.match(dpkg('--status', 'canaveral-console'), /^Version: 1\.2\.3-10$/m);
   checkProgram(join(root, 'usr/bin/canaveral-console'), { ...BUILD, build: 10 });
   dpkg('--remove', 'canaveral-console');
@@ -107,9 +110,9 @@ test('a package that is incomplete or wrong is refused', { skip: debian }, (t) =
   );
   const original = make(temporary(t));
   const changed = (change) => {
-    const directory = temporary(t),
-      content = join(directory, 'content'),
-      path = join(directory, 'changed.deb');
+    const directory = temporary(t);
+    const content = join(directory, 'content');
+    const path = join(directory, 'changed.deb');
     execFileSync('dpkg-deb', ['--raw-extract', original, content]);
     change(content);
     execFileSync('dpkg-deb', ['--root-owner-group', '--build', content, path], { stdio: 'pipe' });

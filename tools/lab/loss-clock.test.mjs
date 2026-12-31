@@ -85,7 +85,7 @@ function receipt({ voters = 4, ...options } = {}) {
 
 // A simulated Mac: one monotonic clock and a wall clock that can jump.
 function macClock() {
-  const mac = { now: 1_000n * second, wallJumps: [] };
+  const mac = { now: 1000n * second, wallJumps: [] };
   mac.hrtime = () => mac.now;
   mac.wallMs = () =>
     Number(
@@ -107,7 +107,7 @@ function guestClock(
     jumps = [],
     suspends = [],
     wakeNs = 1_500_000n,
-    bootAt = () => undefined,
+    bootAt = () => {},
     dropAt = Infinity,
   } = {},
 ) {
@@ -116,7 +116,10 @@ function guestClock(
   const missing = (t) =>
     pauses.reduce((sum, p) => {
       const start = at(p.at);
-      return sum + (t <= start ? 0n : t >= start + p.ns ? p.ns : t - start);
+      if (t <= start) {
+        return sum;
+      }
+      return sum + (t >= start + p.ns ? p.ns : t - start);
     }, 0n);
   const extra = (list, t) => list.filter((j) => t >= at(j.at)).reduce((sum, j) => sum + j.ns, 0n);
   const mono = (t) =>
@@ -127,8 +130,8 @@ function guestClock(
     read(seq) {
       const t = mac.now;
       const m = mono(t);
-      const after = m + 3_000n;
-      const bootNs = m + 1_000n + 20n * second + extra(suspends, t);
+      const after = m + 3000n;
+      const bootNs = m + 1000n + 20n * second + extra(suspends, t);
       const timers = [];
       while (t >= nextTimer) {
         const start = mono(nextTimer - 5n * second);
@@ -176,7 +179,9 @@ function sampleGuest(
       reply,
     });
     const next = start + BigInt(seq) * interval;
-    if (next - start > seconds * second) break;
+    if (next - start > seconds * second) {
+      break;
+    }
     mac.now = next;
   }
   return samples;
@@ -251,8 +256,12 @@ test('phase1 loss clock bounds derive a coupled rate and allowance from brackets
         const g = list[j].m - list[i].m;
         const missing = ceilDiv(s.ppm * (list[j].r - list[i].s), 1_000_000n) - g;
         const excess = g - floorDiv(f.ppm * (list[j].s - list[i].r), 1_000_000n);
-        if (missing > lost) lost = missing;
-        if (excess > gain) gain = excess;
+        if (missing > lost) {
+          lost = missing;
+        }
+        if (excess > gain) {
+          gain = excess;
+        }
         assert.ok(ceilDiv((s.ppm - 10n) * (list[j].r - list[i].s), 1_000_000n) - g <= s.lost_ns);
         assert.ok(g - floorDiv((f.ppm + 10n) * (list[j].s - list[i].r), 1_000_000n) <= f.gain_ns);
       }
@@ -282,7 +291,9 @@ test('phase1 loss clock bounds derive a coupled rate and allowance from brackets
       const q = list.slice(j).reduce((least, row) => (row.hi < least ? row.hi : least), list[j].hi);
       const excess =
         list[j].m + q - list[i].m - p - floorDiv(b * (list[j].s - list[i].r), 1_000_000n);
-      if (excess > worst) worst = excess;
+      if (excess > worst) {
+        worst = excess;
+      }
     }
   }
   assert.equal(result.bounds.observer_error_ns, String(worst));
@@ -361,8 +372,12 @@ function fakeIo(deployment, guests = {}, { hello = {}, interruptAt } = {}) {
     utc: () => '2026-12-20T00:00:00.000Z',
     async sleepUntil(target) {
       rounds += 1;
-      if (rounds === interruptAt) signals.emit('SIGINT');
-      if (target > mac.now) mac.now = target;
+      if (rounds === interruptAt) {
+        signals.emit('SIGINT');
+      }
+      if (target > mac.now) {
+        mac.now = target;
+      }
     },
     open(slot, seconds) {
       calls.push(['open', slot.guest, seconds]);
@@ -389,18 +404,20 @@ function fakeIo(deployment, guests = {}, { hello = {}, interruptAt } = {}) {
               timer_ms: 5000,
               clocksource: 'arch_sys_counter',
               discipline: {
-                tick_us: 10000,
+                tick_us: 10_000,
                 frequency_scaled_ppm: 0,
                 status: 8193,
                 time_daemons: ['systemd-timesyncd'],
               },
-              ...(hello[slot.guest] ?? {}),
+              ...hello[slot.guest],
             },
           });
         },
         request(text) {
           calls.push(['request', slot.guest, text]);
-          if (text === 'd') return reply({ kind: 'discipline', discipline: { tick_us: 10000 } });
+          if (text === 'd') {
+            return reply({ kind: 'discipline', discipline: { tick_us: 10_000 } });
+          }
           mac.now += 1n * ms;
           return reply(clock.read(Number(text.slice(2))));
         },
@@ -455,7 +472,7 @@ test('phase1 loss clock run emits matching receipts per role with auditable evid
     const bytes = readFileSync(join(output, entry.path));
     assert.equal(entry.sha256, `sha256:${digest(bytes)}`);
     const parsed = JSON.parse(bytes);
-    assert.deepEqual(Object.keys(parsed).sort(), [...receiptKeys].sort());
+    assert.deepEqual(Object.keys(parsed).toSorted(), [...receiptKeys].toSorted());
     assert.equal(parsed.kind, measurementKind);
     assert.equal(parsed.schema, 1);
     assert.equal(parsed.provenance, 'measured-lab');
@@ -514,13 +531,14 @@ test('phase1 loss clock run withholds receipts for refused, rebooted or interrup
   const index = JSON.parse(readFileSync(join(output, 'index.json'), 'utf8'));
   assert.equal(index.status, 'partial');
   const guests = new Set(index.receipts.map((r) => r.guest));
-  for (const refused of ['cvl-lab-h2', 'cvl-lab-c3', 'cvl-lab-c4'])
+  for (const refused of ['cvl-lab-h2', 'cvl-lab-c3', 'cvl-lab-c4']) {
     assert.ok(!guests.has(refused), refused);
+  }
   assert.deepEqual(
     index.receipts
       .filter((r) => r.guest === 'cvl-lab-c2')
       .map((r) => r.bound)
-      .sort(),
+      .toSorted(),
     [
       'fastControllerPpm',
       'fastObserverPpm',
@@ -641,7 +659,13 @@ setInterval(() => {}, 1000);
   );
   chmodSync(stub, 0o755);
   let stamp = 0n;
-  const clock = { hrtime: () => (stamp += 10n), wallMs: () => 42 };
+  const clock = {
+    hrtime: () => {
+      stamp += 10n;
+      return stamp;
+    },
+    wallMs: () => 42,
+  };
   const session = openSession('cvl-lab-c1', [pin, 'cvl-lab-c1', '192.168.104.2', '300'], clock, {
     command: stub,
   });
@@ -735,7 +759,9 @@ async function guest(
   const hello = new Promise((resolve) => {
     child.stdout.on('data', (chunk) => {
       stdout += chunk;
-      if (stdout.includes('\n')) resolve();
+      if (stdout.includes('\n')) {
+        resolve();
+      }
     });
   });
   child.stderr.on('data', (chunk) => {
@@ -748,7 +774,9 @@ async function guest(
   const timeout = setTimeout(() => child.kill('SIGKILL'), 10_000);
   let status;
   try {
-    if (lines.length) await Promise.race([hello, closed]);
+    if (lines.length > 0) {
+      await Promise.race([hello, closed]);
+    }
     for (const line of lines) {
       await new Promise((done) => setTimeout(done, 150));
       child.stdin.write(`${line}\n`);
@@ -761,7 +789,9 @@ async function guest(
   let log = '';
   try {
     log = readFileSync(join(directory, 'log'), 'utf8');
-  } catch {}
+  } catch {
+    // No log means that nothing was recorded.
+  }
   return {
     status,
     stdout,
@@ -791,7 +821,7 @@ test('phase1 loss clock guest checks its slot and answers read-only clock sample
     timer_ms: 20,
     clocksource: 'arch_sys_counter',
     discipline: {
-      tick_us: 10000,
+      tick_us: 10_000,
       frequency_scaled_ppm: -1234,
       status: 8193,
       time_daemons: ['systemd-timesyncd'],
@@ -803,7 +833,7 @@ test('phase1 loss clock guest checks its slot and answers read-only clock sample
   assert.equal(first.steal_ticks, '8');
   assert.ok(BigInt(first.monotonic_after_ns) >= BigInt(first.monotonic_ns));
   assert.ok(
-    first.timers.length >= 1 &&
+    first.timers.length > 0 &&
       first.timers.every(([start, end]) => BigInt(end) - BigInt(start) >= 15_000_000n),
   );
   assert.equal(first.timers_dropped, 0);
@@ -900,7 +930,7 @@ test('phase1 loss clock run samples an opted-in spare learner for the voter boun
   assert.deepEqual(index.candidate.supplies, Object.keys(boundSources.candidate));
   assert.equal(index.receipts.length, 3 * 6 + 2 * 4 + 4);
   const spare = index.receipts.filter((entry) => entry.guest === 'cvl-lab-c4');
-  assert.deepEqual(spare.map((entry) => entry.bound).sort(), voterBounds);
+  assert.deepEqual(spare.map((entry) => entry.bound).toSorted(), voterBounds);
   const evidenceBytes = readFileSync(join(output, 'evidence.json'));
   const evidence = JSON.parse(evidenceBytes);
   assert.equal(evidence.guests.at(-1).guest, 'cvl-lab-c4');

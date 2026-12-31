@@ -519,15 +519,12 @@ mod tests {
             // Standard input ends once the other side has closed the log pipe.
             std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
             let log = || tracing::warn!("nobody reads this line");
-            match logger.as_str() {
-                "daemon" => {
-                    let logger = super::daemon_logger(std::io::stderr, None);
-                    tracing::subscriber::with_default(logger, log);
-                }
-                _ => {
-                    let logger = super::supervisor_logger(std::io::stderr);
-                    tracing::subscriber::with_default(logger, log);
-                }
+            if logger.as_str() == "daemon" {
+                let logger = super::daemon_logger(std::io::stderr, None);
+                tracing::subscriber::with_default(logger, log);
+            } else {
+                let logger = super::supervisor_logger(std::io::stderr);
+                tracing::subscriber::with_default(logger, log);
             }
             println!("still running after the log line");
             return;

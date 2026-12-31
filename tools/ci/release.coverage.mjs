@@ -4,6 +4,12 @@ export const nodeRuns = [
   {
     job: 'core/tools',
     command: 'npm run test:tools',
+    files: ['tools/ci/style.test.mjs'],
+    target: 'style',
+  },
+  {
+    job: 'core/tools',
+    command: 'npm run test:tools',
     files: [
       'candidate',
       'console-app',

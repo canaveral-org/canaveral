@@ -223,7 +223,7 @@ mod tests {
     }
 
     fn burst(entries: &mut Entries, source: Prefix, at: Instant) -> u32 {
-        (0..)
+        (0..=u32::MAX)
             .find(|_| entries.pass(source, verifier(), at).is_err())
             .unwrap()
     }

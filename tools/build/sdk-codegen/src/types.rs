@@ -42,26 +42,26 @@ enum Ty {
     /// Only null.
     Unit,
     Value,
-    Option(Box<Ty>),
-    Vec(Box<Ty>),
-    Map(Box<Ty>),
+    Option(Box<Self>),
+    Vec(Box<Self>),
+    Map(Box<Self>),
 }
 
 impl Ty {
     fn render(&self) -> String {
         match self {
-            Ty::Named(name) => name.clone(),
-            Ty::String => "String".into(),
-            Ty::Uuid => "uuid::Uuid".into(),
-            Ty::U64 => "u64".into(),
-            Ty::I64 => "i64".into(),
-            Ty::F64 => "f64".into(),
-            Ty::Bool => "bool".into(),
-            Ty::Unit => "()".into(),
-            Ty::Value => "serde_json::Value".into(),
-            Ty::Option(inner) => format!("Option<{}>", inner.render()),
-            Ty::Vec(inner) => format!("Vec<{}>", inner.render()),
-            Ty::Map(inner) => format!("std::collections::BTreeMap<String, {}>", inner.render()),
+            Self::Named(name) => name.clone(),
+            Self::String => "String".into(),
+            Self::Uuid => "uuid::Uuid".into(),
+            Self::U64 => "u64".into(),
+            Self::I64 => "i64".into(),
+            Self::F64 => "f64".into(),
+            Self::Bool => "bool".into(),
+            Self::Unit => "()".into(),
+            Self::Value => "serde_json::Value".into(),
+            Self::Option(inner) => format!("Option<{}>", inner.render()),
+            Self::Vec(inner) => format!("Vec<{}>", inner.render()),
+            Self::Map(inner) => format!("std::collections::BTreeMap<String, {}>", inner.render()),
         }
     }
 }
@@ -588,19 +588,21 @@ impl Emitter<'_> {
         let mut members = Vec::new();
         let mut used = BTreeSet::new();
         for (index, variant) in variants.iter().enumerate() {
-            let mut label = ref_name(variant).map(str::to_owned).unwrap_or_else(|| {
-                variant
-                    .get("properties")
-                    .and_then(Value::as_object)
-                    .and_then(|properties| {
-                        properties
-                            .values()
-                            .find_map(|p| p.get("const").and_then(Value::as_str))
-                    })
-                    .or_else(|| variant.get("const").and_then(Value::as_str))
-                    .map(pascal)
-                    .unwrap_or_else(|| format!("Variant{}", index + 1))
-            });
+            let mut label = ref_name(variant).map_or_else(
+                || {
+                    variant
+                        .get("properties")
+                        .and_then(Value::as_object)
+                        .and_then(|properties| {
+                            properties
+                                .values()
+                                .find_map(|p| p.get("const").and_then(Value::as_str))
+                        })
+                        .or_else(|| variant.get("const").and_then(Value::as_str))
+                        .map_or_else(|| format!("Variant{}", index + 1), pascal)
+                },
+                str::to_owned,
+            );
             while !used.insert(label.clone()) {
                 label.push('_');
             }
@@ -637,7 +639,7 @@ impl Emitter<'_> {
 //! holds the rules that map a schema to a type.
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
-#![allow(clippy::all)]
+#![allow(clippy::all, clippy::nursery, clippy::pedantic, clippy::restriction, reason = \"A generator owns this file\")]
 
 use serde::{Deserialize, Serialize};
 

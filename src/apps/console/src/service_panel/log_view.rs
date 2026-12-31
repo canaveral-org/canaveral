@@ -174,7 +174,7 @@ impl LogView {
         if changed {
             match state {
                 ReadState::Current if matches!(self.last, ReadState::Behind(_)) => {
-                    say.push(words::CURRENT.into())
+                    say.push(words::CURRENT.into());
                 }
                 ReadState::Behind(since) => say.push(words::behind(since, &self.zone)),
                 ReadState::Missing => say.push(words::MISSING.into()),
@@ -326,15 +326,15 @@ impl LogView {
                 {
                     return;
                 }
-                if this.filter != filter {
-                    this.refilter(cx);
-                    cx.notify();
-                } else {
+                if this.filter == filter {
                     // Lines that arrived or left meanwhile do not start the
                     // search again: it would never end while many arrive.
                     let (keys, lines) = brought_up(found, serial, &filter, &reader.history);
                     this.applied = filter;
                     this.replace(keys, lines, cx);
+                } else {
+                    this.refilter(cx);
+                    cx.notify();
                 }
             });
         })
@@ -812,7 +812,7 @@ impl ServicePanel {
         let sources = Sources::new(&read.resource, service.nodes(cx));
         let logs = cx.new(|cx| LogView::new(self.place, sources, self.beside.clone(), window, cx));
         logs.update(cx, |logs, cx| {
-            logs.set_paused(self.change_unavailable.is_some(), cx)
+            logs.set_paused(self.change_unavailable.is_some(), cx);
         });
         let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
             let service = this.service.read(cx).service().clone();

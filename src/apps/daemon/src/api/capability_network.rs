@@ -65,7 +65,7 @@ pub(super) async fn serve<S: Store>(
         }
     };
     let mut ready = false;
-    let mut credit = 0u32;
+    let mut credit = 0_u32;
     loop {
         tokio::select! {
             frame = socket.recv() => {

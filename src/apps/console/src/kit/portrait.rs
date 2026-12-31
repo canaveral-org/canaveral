@@ -7,7 +7,7 @@ use gpui_kit::{
 
 use super::{Symbol, look::hsla, measure, palette};
 
-pub fn initials(name: &str) -> String {
+pub(super) fn initials(name: &str) -> String {
     name.split_whitespace()
         .filter_map(|word| word.chars().next())
         .take(2)

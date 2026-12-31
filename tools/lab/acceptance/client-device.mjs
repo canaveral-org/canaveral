@@ -26,7 +26,9 @@ async function readJson(path) {
 
 async function authorization(path) {
   const { token } = await readJson(path);
-  if (!sessionToken.test(token ?? '')) throw new TrialError('test session file is invalid');
+  if (!sessionToken.test(token ?? '')) {
+    throw new TrialError('test session file is invalid');
+  }
   return `Bearer ${token}`;
 }
 
@@ -34,7 +36,9 @@ async function device(path) {
   const files = (await readdir(dirname(path))).filter((name) =>
     name.startsWith(`${basename(path)}.device.`),
   );
-  if (files.length !== 1) throw new TrialError('expected one enrolled device file');
+  if (files.length !== 1) {
+    throw new TrialError('expected one enrolled device file');
+  }
   const { id, token, pending } = await readJson(join(dirname(path), files[0]));
   if (!uuid.test(id ?? '') || !deviceToken.test(token ?? '') || pending !== false) {
     throw new TrialError('test device was not enrolled');
@@ -44,7 +48,9 @@ async function device(path) {
 
 async function api(port, route, auth, method = 'GET', timeout = 6000) {
   const headers = { authorization: auth };
-  if (method === 'DELETE') headers['operation-id'] = randomUUID();
+  if (method === 'DELETE') {
+    headers['operation-id'] = randomUUID();
+  }
   const response = await fetch(`http://127.0.0.1:${port}/api/v1${route}`, {
     headers,
     method,
@@ -83,7 +89,9 @@ export function probeDevice(port, authority, path, auth, proof) {
         let body = '';
         for await (const chunk of response) {
           body += chunk;
-          if (body.length > 64 * 1024) throw new TrialError('problem response was too large');
+          if (body.length > 64 * 1024) {
+            throw new TrialError('problem response was too large');
+          }
         }
         const { code } = JSON.parse(body);
         resolve({
@@ -114,7 +122,9 @@ function postgresArgs(port, query) {
     '-d',
     'postgres',
   ];
-  if (query !== undefined) args.push('-c', query);
+  if (query !== undefined) {
+    args.push('-c', query);
+  }
   return args;
 }
 
@@ -123,7 +133,9 @@ async function backendPid(client, output, exited) {
   client.stdin.write('select pg_backend_pid();\n');
   try {
     const [pid] = await Promise.race([reply, exited.then(() => [])]);
-    if (/^[1-9]\d*$/.test(pid ?? '')) return pid;
+    if (/^[1-9]\d*$/.test(pid ?? '')) {
+      return pid;
+    }
   } catch {
     // Report the trial failure without passing child output to diagnostics.
   }
@@ -136,7 +148,9 @@ async function observeActive(port, exited) {
   while (!exited() && performance.now() < deadline) {
     try {
       const { stdout } = await exec('psql', postgresArgs(port, query), { timeout: 3000 });
-      if (stdout.trim() === '1') return;
+      if (stdout.trim() === '1') {
+        return;
+      }
     } catch {
       // The separate observer must prove a real query before removal.
     }
@@ -147,7 +161,7 @@ async function observeActive(port, exited) {
 
 async function removeAcrossVoters(context, route, proof, auth, marker) {
   // Keep the connection through a different enrollment open across removal.
-  const survivor = spawn('psql', postgresArgs(19808), {
+  const survivor = spawn('psql', postgresArgs(19_808), {
     stdio: ['pipe', 'pipe', 'ignore'],
     env: { ...process.env, PGCONNECT_TIMEOUT: '4' },
   });
@@ -187,13 +201,17 @@ async function removeAcrossVoters(context, route, proof, auth, marker) {
         requestDeadlineMs,
       );
     } catch (error) {
-      if (error.name !== 'TimeoutError') throw error;
+      if (error.name !== 'TimeoutError') {
+        throw error;
+      }
       throw new TrialError(
         'the removal request timed out after 3000 ms; the device may have been removed',
       );
     }
     const confirmed = performance.now();
-    if (removed.status !== 204) throw new TrialError('second control did not remove the device');
+    if (removed.status !== 204) {
+      throw new TrialError('second control did not remove the device');
+    }
     await writeFile(marker, '204\n', { mode: 0o600 });
     const remaining = Math.min(confirmationDeadlineMs, requestDeadlineMs - (confirmed - requested));
     const end = await Promise.race([closed, sleep(Math.max(0, remaining), null, { ref: false })]);
@@ -222,7 +240,9 @@ async function removeAcrossVoters(context, route, proof, auth, marker) {
     }
     console.log('other_device_same_connection=1');
   } finally {
-    if (!ended) client.kill('SIGKILL');
+    if (!ended) {
+      client.kill('SIGKILL');
+    }
     output.close();
     survivor.kill();
     await Promise.allSettled([closed, survivorClosed]);
@@ -260,17 +280,21 @@ export async function requireDeviceListenerRevocation(log, timeout = 5000) {
   do {
     const lines = (await readFile(log, 'utf8')).split(/\r?\n/);
     let lastError;
-    for (const line of lines.reverse()) {
+    for (const line of lines.toReversed()) {
       try {
         const problem = JSON.parse(line);
-        if (typeof problem?.code !== 'string') continue;
+        if (typeof problem?.code !== 'string') {
+          continue;
+        }
         lastError = problem.code;
         break;
       } catch {
         // Ignore non-JSON diagnostics and a line the client is still writing.
       }
     }
-    if (lastError === 'client_device_revoked') return;
+    if (lastError === 'client_device_revoked') {
+      return;
+    }
     await sleep(Math.max(0, Math.min(100, deadline - performance.now())));
   } while (performance.now() < deadline);
   throw new TrialError('the local client did not report client_device_revoked within the deadline');
@@ -306,17 +330,19 @@ export async function projectMemberHistory(port, history, member, account) {
 async function historyVisibility(context, base, proof) {
   const admin = await authorization(context.admin);
   const other = await authorization(context.otherProjectMember);
-  const memberAccount = (await readFile(context.member + '.account', 'utf8')).trim();
-  if (!uuid.test(memberAccount))
+  const memberAccount = (await readFile(`${context.member}.account`, 'utf8')).trim();
+  if (!uuid.test(memberAccount)) {
     throw new TrialError('the ordinary project member account ID is invalid');
+  }
   const member = await authorization(context.member);
   const history = `${base}/client-connections`;
   const deadline = performance.now() + 35_000;
   let closed;
   do {
     const reply = await api(context.voters[0], `${history}?limit=200`, admin);
-    if (reply.status !== 200 || !Array.isArray(reply.body.items))
+    if (reply.status !== 200 || !Array.isArray(reply.body.items)) {
       throw new TrialError('the project admin could not read connection history');
+    }
     closed = reply.body.items.find(
       (row) =>
         row.deviceId === proof.id &&
@@ -329,12 +355,15 @@ async function historyVisibility(context, base, proof) {
         row.bytesFromClient > 0 &&
         row.bytesToClient > 0,
     );
-    if (!closed) await sleep(500);
+    if (!closed) {
+      await sleep(500);
+    }
   } while (!closed && performance.now() < deadline);
-  if (!closed)
+  if (!closed) {
     throw new TrialError(
       'the admin never saw a completed revocation record with traffic in both directions',
     );
+  }
   const visibility = await projectMemberHistory(context.voters[0], history, member, memberAccount);
   console.log(
     `member_project_http_status=${visibility.projectStatus} member_own_rows=${visibility.personalRows}`,
@@ -356,7 +385,7 @@ async function historyVisibility(context, base, proof) {
     ) ||
     personal.status !== 200 ||
     !Array.isArray(personal.body.items) ||
-    personal.body.items.length !== 0
+    personal.body.items.length > 0
   ) {
     throw new TrialError('a member of another project must not see the admin history');
   }
@@ -369,7 +398,7 @@ async function main(mode, path, listenerLog) {
     context.voters.length !== 3 ||
     new Set(context.voters).size !== 3 ||
     [...context.voters, context.listen].some(
-      (port) => !Number.isInteger(port) || port < 1024 || port > 65535,
+      (port) => !Number.isInteger(port) || port < 1024 || port > 65_535,
     ) ||
     [context.org, context.project, context.service, context.account, context.otherProject].some(
       (id) => !uuid.test(id ?? ''),
@@ -381,13 +410,17 @@ async function main(mode, path, listenerLog) {
   const auth = await authorization(context.session);
   const base = `/organisations/${context.org}/projects/${context.project}`;
   const route = `${base}/services/${context.service}/ports/pg/connect`;
-  if (mode === 'remove') return removeAcrossVoters(context, route, proof, auth, `${path}.removed`);
+  if (mode === 'remove') {
+    return removeAcrossVoters(context, route, proof, auth, `${path}.removed`);
+  }
   if (mode === 'refused') {
     await requireDeviceListenerRevocation(listenerLog);
     console.log('device_listener_problem=client_device_revoked');
     return removedEverywhere(context, route, auth, proof);
   }
-  if (mode === 'history') return historyVisibility(context, base, proof);
+  if (mode === 'history') {
+    return historyVisibility(context, base, proof);
+  }
   throw new TrialError('unknown installed device trial');
 }
 

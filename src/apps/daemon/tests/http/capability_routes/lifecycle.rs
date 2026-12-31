@@ -434,7 +434,7 @@ impl LifecycleFixture {
 impl conformance::lifecycle::Harness for LifecycleFixture {
     async fn invoke(&mut self, operation: cap::Operation, operation_id: u128) -> cap::Result<()> {
         let ad = self.ad().await;
-        let result = LifecycleFixture::invoke(self, ad.channel, operation, operation_id).await;
+        let result = Self::invoke(self, ad.channel, operation, operation_id).await;
         if result.status == 200 {
             assert_eq!(result.json(), json!({}));
             Ok(())
@@ -726,7 +726,7 @@ async fn lifecycle_stop_closes_command_terminal_and_network_and_keeps_reservatio
             channel_closed(terminal.socket.as_mut().unwrap()),
             network_problem(&mut network, ErrorCode::CapabilityChannelLost, 4412),
             async {
-                assert_eq!(peer.read(&mut [0u8; 1]).await.unwrap(), 0);
+                assert_eq!(peer.read(&mut [0_u8; 1]).await.unwrap(), 0);
             },
             relay.finished.notified(),
         );

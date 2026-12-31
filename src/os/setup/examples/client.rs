@@ -74,7 +74,7 @@ fn main() -> Outcome<()> {
             link.send(&Request::Describe)?;
             match link.receive()?.ok_or("the machine hung up")? {
                 Reply::Description(description) => {
-                    println!("{}", serde_json::to_string_pretty(&description)?)
+                    println!("{}", serde_json::to_string_pretty(&description)?);
                 }
                 _ => return Err("an unexpected answer".into()),
             }

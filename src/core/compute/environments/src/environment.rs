@@ -142,7 +142,10 @@ pub struct EphemeralCapacity {
 impl EphemeralCapacity {
     /// One more request of `resources`, saturating. Named for what it does
     /// rather than as `std::ops::Add`.
-    #[allow(clippy::should_implement_trait)]
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "an operator would hide the saturation"
+    )]
     pub fn add(self, resources: Resources) -> Self {
         Self {
             count: self.count.saturating_add(1),

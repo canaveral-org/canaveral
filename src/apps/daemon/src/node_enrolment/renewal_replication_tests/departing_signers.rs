@@ -134,7 +134,7 @@ async fn departing_voter_signs_the_step_it_cannot_read_from_a_quorum() {
     let [
         (joint, first, first_signatures),
         (anchor, second, second_signatures),
-    ] = &steps[..]
+    ] = &*steps
     else {
         panic!("expected two archived steps, got {}", steps.len());
     };

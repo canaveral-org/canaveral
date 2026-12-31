@@ -186,8 +186,8 @@ impl Containers {
                     let mut world = world.lock().unwrap();
                     world.send();
                     world.send();
-                    world.observed.insert(permit, RemoteResult::Accepted);
-                }
+                    world.observed.insert(permit, RemoteResult::Accepted)
+                };
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let mut world = world.lock().unwrap();
                 world.send();

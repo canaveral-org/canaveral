@@ -187,7 +187,7 @@ async fn deleting_from_database_details_stages_only_on_the_canvas(cx: &mut TestA
         details.contains("The database and its data will be removed."),
         "{details}"
     );
-    click(cx, window, ("take-back-draft", 0usize));
+    click(cx, window, ("take-back-draft", 0_usize));
     assert!(!common::dialog_open(cx, window));
 
     shop.answer_lists(&fixture);
@@ -344,7 +344,7 @@ async fn a_database_line_waits_for_deploy_and_can_be_taken_back(cx: &mut TestApp
     click(cx, window, "review");
     let tree = spoken(cx, window);
     assert!(tree.contains("Connects to cache."), "{tree}");
-    click(cx, window, ("take-back-draft", 0usize));
+    click(cx, window, ("take-back-draft", 0_usize));
     assert!(!spoken(cx, window).contains("not applied yet"));
     assert!(volume_changes(&fixture, "bindDatabase").is_empty());
 
@@ -498,7 +498,7 @@ async fn disconnecting_in_storage_applies_at_once_and_keeps_its_details_open(
         assert_eq!(
             shell.read(cx).route(),
             Route::Database(parsed(LAB), parsed(PROJECT), orders)
-        )
+        );
     });
     let before = volume_changes(&fixture, "listDatabases").len();
     common::choose(cx, window, "database-more", database_words::DISCONNECT);

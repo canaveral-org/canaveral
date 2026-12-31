@@ -15,14 +15,15 @@ const dates = [
   ...readFileSync(file, 'utf8').matchAll(/^URIs: \S+\/(\d{4})(\d\d)(\d\d)T\d{6}Z$/gm),
 ].map(([, year, month, day]) => Date.parse(`${year}-${month}-${day}T00:00:00Z`));
 const days = Math.floor((Date.parse(today) - Math.min(...dates)) / 86_400_000);
-if (!dates.length || !(days <= maxDays)) {
+if (dates.length === 0 || !(days <= maxDays)) {
   console.error(
-    dates.length
+    dates.length > 0
       ? `The Debian packages of the image are ${days} days old, more than ${maxDays}. Move the dates in mkosi.sources, then build and boot the image.`
       : `No snapshot dates in ${file}`,
   );
   process.exitCode = 1;
-} else
+} else {
   console.log(
     `The Debian packages of the image are ${Math.max(days, 0)} days old, of at most ${maxDays}.`,
   );
+}

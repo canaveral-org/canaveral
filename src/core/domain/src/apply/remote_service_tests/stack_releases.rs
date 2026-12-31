@@ -309,7 +309,7 @@ fn a_release_preflights_every_service_before_changing_any() {
         preview: false,
         resources: Vec::new(),
     };
-    let mut missing_volume = second.clone().with_replica_count(1);
+    let mut missing_volume = second.with_replica_count(1);
     let PermanentConfig::Service(service) = &mut missing_volume.workload else {
         unreachable!()
     };
@@ -787,7 +787,7 @@ fn default_rollback_skips_rolled_back_releases_and_preserves_run_state() {
     for (number, version) in [(1, first.clone()), (2, bad)] {
         let began = release(send(
             &mut cluster,
-            apply_target(object.id, version, 13330 + number as u128),
+            apply_target(object.id, version, 13330 + u128::from(number)),
         ));
         assert_eq!(finish(&mut cluster, began).number, number);
     }
@@ -853,7 +853,7 @@ fn default_rollback_skips_rolled_back_releases_and_preserves_run_state() {
         )
         .is_ok()
     );
-    assert!(object.collection.project() == Some(project));
+    assert_eq!(object.collection.project(), Some(project));
 }
 
 #[test]
@@ -2504,7 +2504,7 @@ fn the_previous_writer_stops_before_a_receiver_that_comes_first_in_the_file() {
         ),
         Applied::Resource(_)
     ));
-    let (fresh_donor, _) = release_spec(current.spec.clone(), "without-volume", false);
+    let (fresh_donor, _) = release_spec(current.spec, "without-volume", false);
     let mut mounted = fresh_donor.clone();
     let PermanentConfig::Service(service) = &mut mounted.workload else {
         unreachable!()

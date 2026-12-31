@@ -628,26 +628,25 @@ impl VolumeAuthority {
                 && volume.state == VolumeState::Deleting
                 && effect(dispatch).is_some_and(VolumeEffect::takes_room)
         };
-        let dispatch = match copy.dispatch.filter(|dispatch| !waits(dispatch)) {
-            Some(dispatch) => dispatch,
-            None => {
-                let operation = match next(&volume, &copy) {
-                    Ok(Some(operation)) => operation,
-                    Ok(None) => return Ok(Err(StorageStep::Idle)),
-                    Err(hold) => return Ok(Err(StorageStep::Held(hold))),
-                };
-                let mutation = Mutation::BeginVolumeOperation {
-                    object,
-                    copy_id: copy.id,
-                    generation: volume.generation,
-                    epoch: copy.epoch,
-                    operation,
-                };
-                match self.propose(store, mutation, None, Uuid::new_v4()).await? {
-                    Applied::VolumeDispatch(dispatch) => dispatch,
-                    Applied::Rejected(code) => return Ok(Err(StorageStep::Rejected(code))),
-                    _ => return Err(StoreError::Corrupt.into()),
-                }
+        let dispatch = if let Some(dispatch) = copy.dispatch.filter(|dispatch| !waits(dispatch)) {
+            dispatch
+        } else {
+            let operation = match next(&volume, &copy) {
+                Ok(Some(operation)) => operation,
+                Ok(None) => return Ok(Err(StorageStep::Idle)),
+                Err(hold) => return Ok(Err(StorageStep::Held(hold))),
+            };
+            let mutation = Mutation::BeginVolumeOperation {
+                object,
+                copy_id: copy.id,
+                generation: volume.generation,
+                epoch: copy.epoch,
+                operation,
+            };
+            match self.propose(store, mutation, None, Uuid::new_v4()).await? {
+                Applied::VolumeDispatch(dispatch) => dispatch,
+                Applied::Rejected(code) => return Ok(Err(StorageStep::Rejected(code))),
+                _ => return Err(StoreError::Corrupt.into()),
             }
         };
         let Some(effect) = effect(&dispatch) else {

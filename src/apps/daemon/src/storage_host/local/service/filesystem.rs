@@ -12,7 +12,10 @@ use std::{
 use uuid::Uuid;
 
 /// Every service volume is mounted on its own directory of this name.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) const MOUNT_PREFIX: &str = "service-volume-";
 
 /// Make sure that the disk of copy `uuid` holds a filesystem. Only a disk
@@ -77,7 +80,10 @@ pub(super) fn private_mount(info: &str, id: u64) -> bool {
 
 /// The volume mounts right under mount `parent`: each mount's ID, its
 /// directory name and its device numbers.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) fn volume_mounts(info: &str, parent: u64) -> Vec<(u64, &str, &str)> {
     info.lines()
         .filter_map(|line| {
@@ -99,7 +105,10 @@ pub(super) fn volume_mounts(info: &str, parent: u64) -> Vec<(u64, &str, &str)> {
 /// also in a new process, so only a file outside the volume can remember it.
 /// The file exists before the flush: a crash during it counts as a failure,
 /// and a disk without room for the file refuses before anything is lost.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) fn flush_or_hold(
     mount: &Path,
     flush: impl FnOnce() -> io::Result<()>,
@@ -121,7 +130,10 @@ pub(super) fn flush_or_hold(
 }
 
 /// Refuse a volume with lost writes until an operator deletes its hold file.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code, unreachable_pub))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, unreachable_pub, reason = "only Linux uses it")
+)]
 pub fn not_held(mount: &Path) -> io::Result<()> {
     if hold_file(mount).try_exists()? {
         return Err(held(mount));

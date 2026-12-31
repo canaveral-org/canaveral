@@ -289,7 +289,7 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
             Ok(_) => {
                 binding.disable(Outcome::InvalidDeadline);
             }
-            Err(_) => {
+            Err(()) => {
                 binding.disable(Outcome::DriverTimedOut);
             }
         }
@@ -602,7 +602,7 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
     fn clock(&self) -> Result<Instant, Outcome> {
         let reading = self
             .call(self.timeout, |driver, _| driver.continuous_now())
-            .map_err(|_| Outcome::DriverTimedOut)?
+            .map_err(|()| Outcome::DriverTimedOut)?
             .map_err(|_| Outcome::ClockUncertain)?;
         u64::try_from(reading.elapsed().as_nanos())
             .map(Instant)
@@ -790,8 +790,8 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
         }
         let stop_timeout = self.timeout.min(self.machine.stop_bound());
         let (generation, stop) = match &self.escalation {
-            Some((worker, quiesced)) => match worker.wait(&*self.wait_clock, stop_timeout) {
-                Ok((generation, stop)) => {
+            Some((worker, quiesced)) => {
+                if let Ok((generation, stop)) = worker.wait(&*self.wait_clock, stop_timeout) {
                     let quiesced = *quiesced;
                     self.escalation = None;
                     (
@@ -802,14 +802,13 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
                             EmergencyStopResult::MutationPending
                         },
                     )
-                }
-                Err(()) => {
+                } else {
                     if worker.completed.try_recv() == Err(mpsc::TryRecvError::Disconnected) {
                         self.escalation = None;
                     }
                     (generation, EmergencyStopResult::TimedOut)
                 }
-            },
+            }
             None => (generation, EmergencyStopResult::TimedOut),
         };
         self.machine
@@ -980,8 +979,7 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
                 };
                 match command {
                     Command::Observe => observe(driver, containment, &instance)
-                        .map(Completion::Observed)
-                        .unwrap_or(Completion::Failed),
+                        .map_or(Completion::Failed, Completion::Observed),
                     Command::StartPaused => {
                         if let Some(reserved) = reserved {
                             let expected = reserved.reference().clone();
@@ -1004,8 +1002,7 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
                             };
                         }
                         scoped(driver, owner, |driver| driver.start_paused(&instance))
-                            .map(|run| Completion::Started(run.generation))
-                            .unwrap_or(Completion::Failed)
+                            .map_or(Completion::Failed, |run| Completion::Started(run.generation))
                     }
                     Command::Arm {
                         generation,
@@ -1043,18 +1040,17 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
                 }
             })
             .ok_or(Outcome::DriverTimedOut)?;
-        match worker.wait(&*self.wait_clock, timeout) {
-            Ok(completion) => Ok(completion),
-            Err(()) => {
-                if command != Command::Observe {
-                    let _ = writeln!(
-                        io::stderr(),
-                        "Protected VM driver operation timed out: {command:?}"
-                    );
-                    self.pending_mutation = Some(worker);
-                }
-                Err(Outcome::DriverTimedOut)
+        if let Ok(completion) = worker.wait(&*self.wait_clock, timeout) {
+            Ok(completion)
+        } else {
+            if command != Command::Observe {
+                let _ = writeln!(
+                    io::stderr(),
+                    "Protected VM driver operation timed out: {command:?}"
+                );
+                self.pending_mutation = Some(worker);
             }
+            Err(Outcome::DriverTimedOut)
         }
     }
 }

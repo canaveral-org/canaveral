@@ -69,7 +69,7 @@ const receipt = {
 // Simulated guest samplers against one Mac clock. Each guest runs at its own
 // rate, so the slowest and fastest subjects differ.
 function clockIo() {
-  const mac = { now: 1_000n * second };
+  const mac = { now: 1000n * second };
   const wallMs = () => Number((1_797_000_000_000n * ms + mac.now) / ms);
   return {
     hrtime: () => mac.now,
@@ -77,7 +77,9 @@ function clockIo() {
     utc: () => '2026-12-20T00:00:00.000Z',
     signals: new EventEmitter(),
     async sleepUntil(target) {
-      if (target > mac.now) mac.now = target;
+      if (target > mac.now) {
+        mac.now = target;
+      }
     },
     open(slot) {
       const n = Number(slot.node_id.at(-1));
@@ -101,7 +103,9 @@ function clockIo() {
             },
           }),
         request(text) {
-          if (text === 'd') return reply({ discipline: {} });
+          if (text === 'd') {
+            return reply({ discipline: {} });
+          }
           mac.now += 1n * ms;
           const monotonic = mono(mac.now);
           const timers = [];
@@ -134,9 +138,9 @@ function stopRecords(directory, host, endpoint, stops) {
     boot_id: boot(endpoint),
     identity: { installation_id: installation, node_id: node(endpoint) },
   };
-  stops.forEach((stop, i) => {
+  for (const [i, stop] of stops.entries()) {
     const index = i + 1;
-    const base = BigInt(index) * 1_000n * second;
+    const base = BigInt(index) * 1000n * second;
     const due = base + 102n * second;
     const halt = due + BigInt(stop);
     const probe = {
@@ -160,7 +164,7 @@ function stopRecords(directory, host, endpoint, stops) {
           renewed_due: due,
           running: base + 90n * second + 1n,
           halt_record: halt,
-          complete_by: due + 2_200n * ms,
+          complete_by: due + 2200n * ms,
           stopped: halt + 3n * ms,
         }).map(([key, value]) => [key, String(value)]),
       ),
@@ -177,7 +181,7 @@ function stopRecords(directory, host, endpoint, stops) {
         after: status,
       }),
     );
-  });
+  }
 }
 
 // Every receipt the two measurement commands write for this deployment.
@@ -271,6 +275,13 @@ function guests(scenario = {}) {
         grants,
       });
       const running = (execution, stopped) => [{ execution, deadline: true, stopped }];
+      const hostExecutions = () =>
+        slot.guest === 'cvl-lab-h1'
+          ? [
+              ...running(e1, scenario.idle ?? false),
+              ...(scenario.ungranted ? running('40000000-0000-0000-0000-000000000003', false) : []),
+            ]
+          : running(e2, Boolean(scenario.idle || scenario.h2Idle));
       return {
         guest: slot.guest,
         boot_id: scenario.rebooted === slot.guest ? boot(9) : slot.boot_id,
@@ -296,16 +307,7 @@ function guests(scenario = {}) {
               ...(scenario.foreign ? [row(e1, 9, 1 + renewed)] : []),
             ],
         conditions: host ? null : [],
-        executions: !host
-          ? null
-          : slot.guest === 'cvl-lab-h1'
-            ? [
-                ...running(e1, scenario.idle ?? false),
-                ...(scenario.ungranted
-                  ? running('40000000-0000-0000-0000-000000000003', false)
-                  : []),
-              ]
-            : running(e2, Boolean(scenario.idle || scenario.h2Idle)),
+        executions: host ? hostExecutions() : null,
       };
     },
   };
@@ -340,7 +342,7 @@ test('phase1 loss profile composes the conservative edges of real clock and stop
       .filter(
         (m) =>
           m.bound === bound &&
-          (!subjects.length || subjects.includes(Number(m.subject.node_id.at(-1)))),
+          (subjects.length === 0 || subjects.includes(Number(m.subject.node_id.at(-1)))),
       )
       .map((m) => Number(m.conservative_value));
   const { code, result, profilePath, io } = await run();
@@ -358,7 +360,7 @@ test('phase1 loss profile composes the conservative edges of real clock and stop
       Buffer.from(
         paths
           .map((path) => `sha256:${digest(readFileSync(path))}\n`)
-          .sort()
+          .toSorted()
           .join(''),
       ),
     )}`,
@@ -396,7 +398,7 @@ test('phase1 loss profile composes the conservative edges of real clock and stop
     io.calls.filter((call) => call[0] === 'sleep'),
     [['sleep', renewalWindowMs]],
   );
-  assert.deepEqual([...new Set(io.calls.map((call) => call[0]))].sort(), [
+  assert.deepEqual([...new Set(io.calls.map((call) => call[0]))].toSorted(), [
     'observe',
     'sleep',
     'status',
@@ -410,20 +412,22 @@ test("phase1 loss profile leaves out an idle host's receipts and passes the appl
   const { directory, receiptPath, paths, run } = await workspace(t);
   const measurements = join(directory, 'measurements');
   mkdirSync(measurements);
-  for (const path of paths) copyFileSync(path, join(measurements, basename(path)));
+  for (const path of paths) {
+    copyFileSync(path, join(measurements, basename(path)));
+  }
   const { code, result, profilePath } = await run({ h2Idle: true }, { list: [measurements] });
   assert.equal(code, 0, JSON.stringify(result));
   assert.deepEqual(result.executions, [{ execution: e1, host: 'cvl-lab-h1' }]);
   const unused = ['initiationRealNs', 'lostHostNs', 'slowHostPpm', 'stopHostNs'];
   assert.deepEqual(
-    result.unused_measurements.map((m) => [m.bound, m.guest]).sort(),
+    result.unused_measurements.map((m) => [m.bound, m.guest]).toSorted(),
     unused.map((bound) => [bound, 'cvl-lab-h2']),
   );
   assert.deepEqual(
-    [...result.apply_receipts, ...result.unused_measurements.map((m) => m.path)].sort(),
+    [...result.apply_receipts, ...result.unused_measurements.map((m) => m.path)].toSorted(),
     readdirSync(measurements)
       .map((name) => join(measurements, name))
-      .sort(),
+      .toSorted(),
   );
 
   const input = (list) => ({
@@ -486,9 +490,9 @@ test('phase1 loss profile writes nothing without complete, matching and current 
   const { directory, receiptPath, paths, run } = await workspace(t);
   const refused = async (expected, scenario, options = {}) => {
     const name = `refused-${Math.random()}.json`;
-    if (expected instanceof RegExp)
+    if (expected instanceof RegExp) {
       await assert.rejects(run(scenario, { ...options, name }), expected);
-    else {
+    } else {
       const { code, result } = await run(scenario, { ...options, name });
       assert.equal(code, 3);
       assert.equal(result.status, 'missing_evidence');
@@ -563,7 +567,9 @@ function spareGuests(scenario = {}) {
   io.deploy = async (slot, operation) => {
     const state = await deploy(slot, operation);
     state.lastApplied = 815;
-    if (slot.guest !== 'cvl-lab-c4') return state;
+    if (slot.guest !== 'cvl-lab-c4') {
+      return state;
+    }
     return {
       ...state,
       identity: { installation_id: installation, node_id: node(4) },

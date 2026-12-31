@@ -262,7 +262,7 @@ fn snapshot_renewal_history_checks_epoch_and_full_leadership() {
     assert!(history.valid(next, based(4, 8).epochs(), log(Uuid::from_u128(9), 4)));
     assert!(!history.valid(next, based(3, 8).epochs(), log(Uuid::from_u128(9), 4)));
     assert!(!history.valid(next, based(4, 7).epochs(), log(Uuid::from_u128(9), 4)));
-    let mut retagged = history.clone();
+    let mut retagged = history;
     retagged.recent[0].authority.leader.epoch = 2;
     assert!(!retagged.valid(next, based(4, 8).epochs(), log(Uuid::from_u128(9), 4)));
     assert!(!retagged.valid(next, none.epochs(), log(node_id, 3)));
@@ -918,7 +918,7 @@ pub(crate) fn supersede(tx: &Connection, through: LogId) -> StorageResult<()> {
     }
     forget_copied_clock(tx)?;
     super::promises::forget_copied_clock(tx)?;
-    super::save_pending(tx, &None)?;
+    super::save_pending(tx, None)?;
     super::loss_retention::installed(tx, through.index)?;
     super::loss_history::supersede(tx)
 }
@@ -2235,7 +2235,7 @@ fn prepare_signing(
         return Ok(Err(RenewalError::ConfirmationUnavailable));
     }
     Ok(Ok(Signing {
-        command: grant.command.clone(),
+        command: grant.command,
         applied,
         cutoff,
         cutoff_revision: state.cutoff_revision,

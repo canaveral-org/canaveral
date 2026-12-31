@@ -73,18 +73,18 @@ impl BoundListener {
         };
         let listener = TcpListener::bind(config.bind).await?;
         let scheme = if tls.is_some() { "https" } else { "http" };
-        let origin = match config.origin {
-            Some(origin) => {
-                let url = url::Url::parse(&origin).map_err(|_| "invalid configured origin")?;
-                if url.scheme() != scheme || url.origin().ascii_serialization() != origin {
-                    return Err("origin must be an HTTP(S) origin with the listener's scheme, without a path".into());
-                }
-                origin
+        let origin = if let Some(origin) = config.origin {
+            let url = url::Url::parse(&origin).map_err(|_| "invalid configured origin")?;
+            if url.scheme() != scheme || url.origin().ascii_serialization() != origin {
+                return Err(
+                    "origin must be an HTTP(S) origin with the listener's scheme, without a path"
+                        .into(),
+                );
             }
-            None => {
-                let url = url::Url::parse(&format!("{scheme}://{}", listener.local_addr()?))?;
-                url.origin().ascii_serialization()
-            }
+            origin
+        } else {
+            let url = url::Url::parse(&format!("{scheme}://{}", listener.local_addr()?))?;
+            url.origin().ascii_serialization()
         };
         let api = ApiConfig {
             origin,
@@ -146,7 +146,7 @@ pub async fn serve_ports<S: Store + 'static>(
     let mut retry_at = tokio::time::Instant::now();
     loop {
         tokio::select! {
-            _ = &mut shutdown => break,
+            () = &mut shutdown => break,
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
             (mut stream, peer) = accept_resilient(|| listener.listener.accept(), &mut retry_at) => {
                 let Some(permit) = slots.take(peer.ip()) else {

@@ -37,9 +37,9 @@ pub(super) enum AppendRelay {
 pub(super) fn append_relay(payload: &Payload) -> AppendRelay {
     match payload {
         Payload::Blank
-        | Payload::Normal(Prepared::Command { .. })
         | Payload::Normal(
-            Prepared::MembershipIntent(_)
+            Prepared::Command { .. }
+            | Prepared::MembershipIntent(_)
             | Prepared::MembershipAbort { .. }
             | Prepared::ArchiveTrust(_)
             | Prepared::LeaderIntent(_)
@@ -532,10 +532,10 @@ mod tests {
         let Command::V2(inner) = command;
         let node = actor(origin);
         match (&inner.actor, &inner.mutation) {
-            (Actor::Node(_), Mutation::ActivateNode { .. })
-            | (Actor::Node(_), Mutation::ReplaceNodeEnrolmentKey { .. }) => {
-                with_actor(command, Actor::Node(node))
-            }
+            (
+                Actor::Node(_),
+                Mutation::ActivateNode { .. } | Mutation::ReplaceNodeEnrolmentKey { .. },
+            ) => with_actor(command, Actor::Node(node)),
             (Actor::Node(_), _) => with_actor(&with_node(command, node), Actor::Node(node)),
             (Actor::Internal, _) => with_node(command, node),
             _ => command.clone(),
@@ -543,7 +543,7 @@ mod tests {
     }
 
     fn session() -> Actor {
-        Actor::Session(serde_json::from_value(serde_json::to_value([7u8; 32]).unwrap()).unwrap())
+        Actor::Session(serde_json::from_value(serde_json::to_value([7_u8; 32]).unwrap()).unwrap())
     }
 
     #[test]

@@ -27,11 +27,15 @@ export function phase1ClockDiscipline() {
         .filter((name) => daemons.has(name))
         .map((name) => (name === 'systemd-timesyn' ? 'systemd-timesyncd' : name)),
     ),
+    // The guest runs Ubuntu's Node.js 18, which has no `toSorted`.
+    // oxlint-disable-next-line unicorn/no-array-sort -- see above, and the array is new
   ].sort();
   const settings = readClockSetting('/usr/sbin/adjtimex', ['--print'], options);
   const tick = /^[ \t]*tick:[ \t]+(\d+)[ \t]*$/m.exec(settings);
   const frequency = /^[ \t]*frequency:[ \t]+(-?\d+)[ \t]*$/m.exec(settings);
-  if (!tick || !frequency) throw new Error('Cannot read phase 1 guest adjtimex settings');
+  if (!tick || !frequency) {
+    throw new Error('Cannot read phase 1 guest adjtimex settings');
+  }
   return { time_daemons, tick_us: Number(tick[1]), frequency_scaled_ppm: Number(frequency[1]) };
 }
 
@@ -39,7 +43,9 @@ export function phase1ClockSample() {
   const boot = readClockFile('/proc/sys/kernel/random/boot_id', 'utf8').trim();
   const monotonic = process.hrtime.bigint();
   const uptime = /^(\d+)\.(\d{2}) /.exec(readClockFile('/proc/uptime', 'utf8'));
-  if (!uptime) throw new Error('Invalid phase 1 guest uptime');
+  if (!uptime) {
+    throw new Error('Invalid phase 1 guest uptime');
+  }
   const realtime = BigInt(Date.now()) * 1_000_000n;
   const monotonicAfter = process.hrtime.bigint();
   return {

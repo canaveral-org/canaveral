@@ -72,17 +72,17 @@ fn open_dir_at(parent: impl AsFd, name: impl rustix::path::Arg) -> rustix::io::R
 }
 
 // Stat field widths differ between Linux and macOS.
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, reason = "the type differs by platform")]
 fn mode_of(stat: &sys::Stat) -> u32 {
     stat.st_mode as u32
 }
 
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, reason = "the type differs by platform")]
 fn device_of(stat: &sys::Stat) -> u64 {
     stat.st_dev as u64
 }
 
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, reason = "the type differs by platform")]
 fn inode_of(stat: &sys::Stat) -> u64 {
     stat.st_ino as u64
 }
@@ -993,7 +993,7 @@ fn capture(pipe: &mut impl Read, output: &mut Vec<u8>) -> io::Result<()> {
         match pipe.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
-                let remaining = (64 * 1024usize).saturating_sub(output.len());
+                let remaining = (64 * 1024_usize).saturating_sub(output.len());
                 output.extend_from_slice(&buffer[..read.min(remaining)]);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
@@ -1468,7 +1468,7 @@ mod tests {
     fn native_source_image_is_the_verified_running_executable() {
         let (_temp, host) = fixture();
         let executable = std::env::current_exe().unwrap();
-        assert!(host.source_image().unwrap() == fs::read(&executable).unwrap());
+        assert_eq!(host.source_image().unwrap(), fs::read(&executable).unwrap());
         let running = fs::metadata(&executable).unwrap();
         let identity = Some((running.dev() as u32, running.ino()));
         #[cfg(target_os = "macos")]

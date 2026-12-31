@@ -87,6 +87,9 @@
       "tools/ci/dependency-graph.test.mjs",
       "tools/ci/githooks.mjs",
       "tools/ci/githooks.test.mjs",
+      "tools/ci/style-tools.json",
+      "tools/ci/style.mjs",
+      "tools/ci/style.test.mjs",
       "tools/build/verify-linux-boot-inputs.mjs",
       "tools/build/verify-linux-boot-inputs.test.mjs",
       "tools/build/",
@@ -458,7 +461,7 @@
     },
     "tools/ci/githooks.mjs": {
       "areas": ["tooling"],
-      "reason": "Runs git, rustfmt, yq and actionlint from the paths it finds them at, on a temporary snapshot of the proposed tree. It starts no Cargo command."
+      "reason": "Runs git, yq, actionlint and the formatters and linters of tools/ci/style.mjs from the paths it finds them at, on a temporary snapshot of the proposed tree. It starts no Cargo command."
     },
     "tools/release/sign-macos.test.mjs": {
       "areas": ["release"],

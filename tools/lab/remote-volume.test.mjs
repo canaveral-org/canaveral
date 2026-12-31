@@ -79,7 +79,9 @@ function fakeLab(run, faults = {}) {
   };
   const verbs = {
     preflight: ({ role }) => {
-      if (faults.hostname?.[role]) refuse('hostname');
+      if (faults.hostname?.[role]) {
+        refuse('hostname');
+      }
       return {
         hostname: roles[role].hostname,
         kernel: '6.8.0-147-generic',
@@ -141,8 +143,11 @@ function fakeLab(run, faults = {}) {
       const allowed = e && e.hostnqn === hostnqn && e.enabled;
       const result =
         allowed || (faults.allowSecondEarly && role === 'second') ? 'connected' : 'refused';
-      if (!e) bump(`invalid-subsystem:${tag}:`);
-      else if (!allowed && !faults.noRefusalLog) bump(`not-allowed:${tag}:${hostnqn}`);
+      if (!e) {
+        bump(`invalid-subsystem:${tag}:`);
+      } else if (!allowed && !faults.noRefusalLog) {
+        bump(`not-allowed:${tag}:${hostnqn}`);
+      }
       return {
         before: '',
         after: result === 'connected' ? 'nvme9' : '',
@@ -168,12 +173,16 @@ function fakeLab(run, faults = {}) {
       };
     },
     'initiator-write': ({ role, args: [region, tag] }) => {
-      if (!live(role)) throw new GuestFailure('write on a withdrawn export');
+      if (!live(role)) {
+        throw new GuestFailure('write on a withdrawn export');
+      }
       tags[Number(region)] = tag;
       return { region, flushed: '1', sha: sha256(pattern(run, tag)) };
     },
     'initiator-read': ({ role }) => {
-      if (!live(role)) throw new GuestFailure('read on a withdrawn export');
+      if (!live(role)) {
+        throw new GuestFailure('read on a withdrawn export');
+      }
       return hashes();
     },
     'holder-start': () => ({
@@ -185,13 +194,16 @@ function fakeLab(run, faults = {}) {
       const region = n === '1' ? 1 : 3;
       const tag = `stale${n}`;
       const base = { attempt_n: n, attempt_region: String(region) };
-      if (faults.stale === 'hang')
+      if (faults.stale === 'hang') {
         return { ...base, attempt: 'hung', attempt_rc: 'none', attempt_err: 'none' };
+      }
       if (faults.stale === 'lands') {
         tags[region] = tag;
         return { ...base, attempt: 'ok', attempt_rc: '0', attempt_err: '' };
       }
-      if (faults.stale === 'silent') tags[region] = tag; // reported as an error, yet it reached the file
+      if (faults.stale === 'silent') {
+        tags[region] = tag;
+      } // reported as an error, yet it reached the file
       return { ...base, attempt: 'error', attempt_rc: '1', attempt_err: 'pwrite:EIO' };
     },
     'initiator-state': () => ({
@@ -206,15 +218,17 @@ function fakeLab(run, faults = {}) {
   const runner = async (request) => {
     const { role, verb } = request;
     calls.push({ role, verb, args: request.args });
-    if (faults.failOn === verb)
+    if (faults.failOn === verb) {
       return {
         code: 1,
         stdout: records(run, role, verb, {}, false),
         stderr: 'boom: no space left on device\n',
         timedOut: false,
       };
-    if (faults.timeoutOn === verb)
+    }
+    if (faults.timeoutOn === verb) {
       return { code: null, stdout: '', stderr: '', timedOut: true, aborted: false };
+    }
     if (faults.abortOn === verb) {
       process.emit('SIGINT');
       return { code: null, stdout: '', stderr: '', timedOut: false, aborted: true };
@@ -231,24 +245,35 @@ function fakeLab(run, faults = {}) {
           timedOut: false,
         };
       }
-      if (error instanceof GuestFailure)
+      if (error instanceof GuestFailure) {
         return {
           code: 1,
           stdout: records(run, role, verb, {}, false),
           stderr: `${error.message}\n`,
           timedOut: false,
         };
+      }
       throw error;
     }
-    facts.boot = '4284665f-404b-476a-bb78-e49c457690a' + Object.keys(roles).indexOf(role);
+    facts.boot = `4284665f-404b-476a-bb78-e49c457690a${Object.keys(roles).indexOf(role)}`;
     facts.uptime = '10.05';
-    if (verb === 'target-read') Object.assign(facts, faults.clock);
+    if (verb === 'target-read') {
+      Object.assign(facts, faults.clock);
+    }
     emitted.set(verb, new Set([...(emitted.get(verb) ?? []), ...Object.keys(facts)]));
     let stdout = records(run, role, verb, facts);
-    if (faults.truncateOn === verb) stdout = stdout.slice(0, -1);
-    if (faults.repeatOn === verb) stdout = stdout.replace('status=ok\n', 'verb=again\nstatus=ok\n');
-    if (faults.noStatusOn === verb) stdout = stdout.replace('status=ok\n', '');
-    if (faults.otherRunOn === verb) stdout = stdout.replace(`run=${run}`, 'run=ffffffffffffffff');
+    if (faults.truncateOn === verb) {
+      stdout = stdout.slice(0, -1);
+    }
+    if (faults.repeatOn === verb) {
+      stdout = stdout.replace('status=ok\n', 'verb=again\nstatus=ok\n');
+    }
+    if (faults.noStatusOn === verb) {
+      stdout = stdout.replace('status=ok\n', '');
+    }
+    if (faults.otherRunOn === verb) {
+      stdout = stdout.replace(`run=${run}`, 'run=ffffffffffffffff');
+    }
     return { code: 0, stdout, stderr: '', timedOut: false, aborted: false };
   };
   return { runner, calls, emitted };
@@ -321,8 +346,9 @@ test('a full rehearsal passes only on exact read-back and cleans every guest aft
     'final-read-back-second-host',
     'final-read-back-target',
     'overlay-only-exposure',
-  ])
+  ]) {
     assert.ok(result.checks.includes(name), name);
+  }
   assert.deepEqual(cleanupRoles(lab), ['first', 'second', 'target']);
   assert.equal(lab.calls.at(-1).verb, 'cleanup');
   // The order is the claim: withdraw before any stale attempt, the stale attempt before the handover read.
@@ -468,7 +494,7 @@ test("a failure keeps the guest's exit status and stderr tail, and a timeout is 
   assert.equal(failed.exit, 1);
   assert.match(failed.stderr, /no space left/);
   assert.equal(failed.outcome, 'failed');
-  assert.equal(broken.events.filter((event) => event.kind === 'failure').at(-1).outcome, 'failed');
+  assert.equal(broken.events.findLast((event) => event.kind === 'failure').outcome, 'failed');
   const timeout = await execute({ timeoutOn: 'initiator-write' });
   const timedOut = timeout.events.find(
     (event) => event.kind === 'failure' && event.verb === 'initiator-write',
@@ -793,9 +819,9 @@ test('record parsing refuses anything that is not a complete, unrepeated answer'
     ok.replace('r0=ab', 'r0'),
     ok.replace('r0=ab', 'R0=ab'),
     ok.replace('r0=ab', 'r0=a b'),
-    ok + 'r0=cd\n',
+    `${ok}r0=cd\n`,
     ok.replace('role=target', 'role=first'),
-    'warning: oops\n' + ok,
+    `warning: oops\n${ok}`,
   ]) {
     assert.throws(() => parseRecords(bad, want), VolumeError, JSON.stringify(bad));
   }
@@ -846,8 +872,9 @@ test('guest script: syntax is valid and it does not use broad or host-affecting 
     assert.doesNotMatch(code, forbidden, String(forbidden));
   }
   // Every disconnect names one controller.
-  for (const line of code.split('\n').filter((l) => /nvme disconnect/.test(l)))
+  for (const line of code.split('\n').filter((l) => /nvme disconnect/.test(l))) {
     assert.match(line, /--device="\$c"/);
+  }
   assert.match(code, /readonly overlay_if=cvlvol0/);
   assert.match(code, /readonly target_address=10\.77\.0\.1/);
 });
@@ -855,7 +882,11 @@ test('guest script: syntax is valid and it does not use broad or host-affecting 
 test('guest script: it emits every key the host reads', async () => {
   const { lab } = await execute();
   const keys = new Set();
-  for (const set of lab.emitted.values()) for (const key of set) keys.add(key);
+  for (const set of lab.emitted.values()) {
+    for (const key of set) {
+      keys.add(key);
+    }
+  }
   assert.ok(keys.size > 40);
   for (const key of keys) {
     if (/^r[0-3]$/.test(key)) {
@@ -868,8 +899,9 @@ test('guest script: it emits every key the host reads', async () => {
       : new RegExp(`emit "?${key}"? `);
     assert.match(guestText, pattern, key);
   }
-  for (const verb of lab.emitted.keys())
+  for (const verb of lab.emitted.keys()) {
     assert.match(guestText, new RegExp(`\\b${verb}[:)]`), verb);
+  }
 });
 
 test("guest script: region bytes match the Mac's digests", () => {
@@ -886,8 +918,9 @@ test("guest script: region bytes match the Mac's digests", () => {
 });
 
 test('guest script: the marker, host, kernel, nvme-cli and overlay predicates', () => {
-  for (const ok of ['regular file|0|0|600', 'regular empty file|0|0|600'])
+  for (const ok of ['regular file|0|0|600', 'regular empty file|0|0|600']) {
     assert.ok(holds('marker_ok', ok), ok);
+  }
   for (const bad of [
     '',
     'symbolic link|0|0|777',
@@ -1014,5 +1047,7 @@ test('the claim names its limits', () => {
 });
 
 test.after(() => {
-  for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -29,14 +29,14 @@ pub(super) struct Rect {
 
 impl Rect {
     /// Positions a viewport rectangle inside its window.
-    pub fn in_window(self, viewport: Bounds<Pixels>) -> Bounds<Pixels> {
+    pub(super) fn in_window(self, viewport: Bounds<Pixels>) -> Bounds<Pixels> {
         Bounds {
             origin: viewport.origin + point(px(self.x), px(self.y)),
             size: size(px(self.width), px(self.height)),
         }
     }
 
-    pub fn between(a: Place, b: Place) -> Self {
+    pub(super) fn between(a: Place, b: Place) -> Self {
         Self {
             x: a.x.min(b.x),
             y: a.y.min(b.y),
@@ -45,19 +45,19 @@ impl Rect {
         }
     }
 
-    pub fn right(&self) -> f32 {
+    pub(super) fn right(&self) -> f32 {
         self.x + self.width
     }
 
-    pub fn bottom(&self) -> f32 {
+    pub(super) fn bottom(&self) -> f32 {
         self.y + self.height
     }
 
-    pub fn center(&self) -> Place {
+    pub(super) fn center(&self) -> Place {
         point(self.x + self.width / 2., self.y + self.height / 2.)
     }
 
-    pub fn contains(&self, at: Place) -> bool {
+    pub(super) fn contains(&self, at: Place) -> bool {
         at.x >= self.x && at.x <= self.right() && at.y >= self.y && at.y <= self.bottom()
     }
 
@@ -66,14 +66,14 @@ impl Rect {
         y >= self.y && y <= self.bottom()
     }
 
-    pub fn meets(&self, other: &Self) -> bool {
+    pub(super) fn meets(&self, other: &Self) -> bool {
         self.x <= other.right()
             && other.x <= self.right()
             && self.y <= other.bottom()
             && other.y <= self.bottom()
     }
 
-    pub fn moved(&self, by: Place) -> Self {
+    pub(super) fn moved(&self, by: Place) -> Self {
         Self {
             x: self.x + by.x,
             y: self.y + by.y,
@@ -81,7 +81,7 @@ impl Rect {
         }
     }
 
-    pub fn grown(&self, by: f32) -> Self {
+    pub(super) fn grown(&self, by: f32) -> Self {
         Self {
             x: self.x - by,
             y: self.y - by,
@@ -90,7 +90,7 @@ impl Rect {
         }
     }
 
-    pub fn joined(&self, other: &Self) -> Self {
+    pub(super) fn joined(&self, other: &Self) -> Self {
         Self::between(
             point(self.x.min(other.x), self.y.min(other.y)),
             point(
@@ -149,14 +149,14 @@ impl Default for Camera {
 }
 
 impl Camera {
-    pub const CLOSEST: f32 = 2.;
-    pub const FURTHEST: f32 = 0.1;
+    pub(super) const CLOSEST: f32 = 2.;
+    pub(super) const FURTHEST: f32 = 0.1;
 
-    pub fn magnification(self) -> f32 {
+    pub(super) fn magnification(self) -> f32 {
         self.zoom * self.text_scale
     }
 
-    pub fn to_view(self, at: Place) -> Place {
+    pub(super) fn to_view(self, at: Place) -> Place {
         point(
             (at.x - self.origin.x) * self.magnification(),
             (at.y - self.origin.y) * self.magnification(),
@@ -164,7 +164,7 @@ impl Camera {
     }
 
     /// Where an area of the canvas is in the viewport.
-    pub fn project(self, area: Rect) -> Rect {
+    pub(super) fn project(self, area: Rect) -> Rect {
         let start = self.to_view(point(area.x, area.y));
         Rect {
             x: start.x,
@@ -174,7 +174,7 @@ impl Camera {
         }
     }
 
-    pub fn to_canvas(self, at: Place) -> Place {
+    pub(super) fn to_canvas(self, at: Place) -> Place {
         point(
             at.x / self.magnification() + self.origin.x,
             at.y / self.magnification() + self.origin.y,
@@ -182,7 +182,7 @@ impl Camera {
     }
 
     /// Moves what is shown along with a pointer that moved this far.
-    pub fn panned(self, by: Place) -> Self {
+    pub(super) fn panned(self, by: Place) -> Self {
         Self {
             origin: point(
                 self.origin.x - by.x / self.magnification(),
@@ -193,7 +193,7 @@ impl Camera {
     }
 
     /// Zooms while the place under `around` stays where it is.
-    pub fn zoomed(self, zoom: f32, around: Place) -> Self {
+    pub(super) fn zoomed(self, zoom: f32, around: Place) -> Self {
         let zoom = zoom.clamp(Self::FURTHEST, Self::CLOSEST);
         let fixed = self.to_canvas(around);
         let magnification = zoom * self.text_scale;
@@ -207,7 +207,7 @@ impl Camera {
         }
     }
 
-    pub fn shown(self, viewport: Place) -> Rect {
+    pub(super) fn shown(self, viewport: Place) -> Rect {
         Rect {
             x: self.origin.x,
             y: self.origin.y,
@@ -217,7 +217,7 @@ impl Camera {
     }
 
     /// Shows all of `area`, never larger than life.
-    pub fn fitting(self, area: Rect, viewport: Rect) -> Self {
+    pub(super) fn fitting(self, area: Rect, viewport: Rect) -> Self {
         let zoom = (viewport.width / area.width / self.text_scale)
             .min(viewport.height / area.height / self.text_scale)
             .clamp(Self::FURTHEST, 1.);
@@ -235,7 +235,7 @@ impl Camera {
     }
 
     /// Shows this place in the middle.
-    pub fn centered(self, at: Place, viewport: Place) -> Self {
+    pub(super) fn centered(self, at: Place, viewport: Place) -> Self {
         let (x, y) = (
             viewport.x / self.magnification(),
             viewport.y / self.magnification(),
@@ -247,11 +247,11 @@ impl Camera {
     }
 
     /// Moves no further than needed to show `area`.
-    pub fn revealing(self, area: Rect, viewport: Place) -> Self {
+    pub(super) fn revealing(self, area: Rect, viewport: Place) -> Self {
         self.revealing_with_margin(area, Rect::between(Place::default(), viewport), 32.)
     }
 
-    pub fn revealing_with_margin(self, area: Rect, viewport: Rect, margin: f32) -> Self {
+    pub(super) fn revealing_with_margin(self, area: Rect, viewport: Rect, margin: f32) -> Self {
         let area = area.grown(margin);
         let shown = Rect::between(
             self.to_canvas(point(viewport.x, viewport.y)),
@@ -274,7 +274,7 @@ impl Camera {
     }
 
     /// A step on the way to another camera, from 0 to 1.
-    pub fn towards(self, other: Self, step: f32) -> Self {
+    pub(super) fn towards(self, other: Self, step: f32) -> Self {
         let mix = |from: f32, to: f32| from + (to - from) * step;
         Self {
             origin: point(
@@ -308,7 +308,7 @@ impl Route {
     /// Leaves both ports straight, and passes around the two blocks when
     /// the ports face away from each other. `lane` sets lines that turn at
     /// the same place apart.
-    pub fn new(start: End, end: End, lane: f32) -> Self {
+    pub(super) fn new(start: End, end: End, lane: f32) -> Self {
         let upright = |side| matches!(side, Side::Top | Side::Bottom);
         match (upright(start.side), upright(end.side)) {
             (false, false) => Self::level(start, end, lane),
@@ -339,7 +339,11 @@ impl Route {
         }
         if (back - out) * from >= 0. {
             let room = (back - out).abs() / 2.;
-            let turn = on_grid((out + back) / 2. + lane.clamp(-room, room), out, back);
+            let turn = on_grid(
+                f32::midpoint(out, back) + lane.clamp(-room, room),
+                out,
+                back,
+            );
             return Self::of(&[a, point(turn, a.y), point(turn, b.y), b]);
         }
         // Back between the blocks when they leave room, else below both.
@@ -349,7 +353,11 @@ impl Route {
             (end.block, start.block)
         };
         let between = if lower.y - upper.bottom() >= STUB {
-            on_grid((lower.y + upper.bottom()) / 2., lower.y, upper.bottom())
+            on_grid(
+                f32::midpoint(lower.y, upper.bottom()),
+                lower.y,
+                upper.bottom(),
+            )
         } else {
             upper.bottom().max(lower.bottom()) + STUB
         };
@@ -413,12 +421,12 @@ impl Route {
         route
     }
 
-    pub fn places(&self) -> &[Place] {
+    pub(super) fn places(&self) -> &[Place] {
         self.detour.as_deref().unwrap_or(&self.corners[..self.len])
     }
 
     /// The tip and two rear corners of the arrow at the destination.
-    pub fn arrow(&self, size: f32) -> Option<[Place; 3]> {
+    pub(super) fn arrow(&self, size: f32) -> Option<[Place; 3]> {
         let [.., before, end] = self.places() else {
             return None;
         };
@@ -442,7 +450,7 @@ impl Route {
         self
     }
 
-    pub fn bounds(&self) -> Rect {
+    pub(super) fn bounds(&self) -> Rect {
         let first = self.places()[0];
         self.places()
             .iter()
@@ -451,7 +459,7 @@ impl Route {
             })
     }
 
-    pub fn distance(&self, to: Place) -> f32 {
+    pub(super) fn distance(&self, to: Place) -> f32 {
         self.places()
             .windows(2)
             .map(|part| Rect::between(part[0], part[1]).distance(to))
@@ -459,7 +467,7 @@ impl Route {
     }
 
     /// The place at a share of the way, from 0 to 1.
-    pub fn along(&self, share: f32) -> Place {
+    pub(super) fn along(&self, share: f32) -> Place {
         let length = |part: &[Place]| (part[1].x - part[0].x).abs() + (part[1].y - part[0].y).abs();
         let mut left = self.places().windows(2).map(length).sum::<f32>() * share;
         for part in self.places().windows(2) {

@@ -76,7 +76,7 @@ async fn the_engine_and_the_system_image_are_on_this_host() {
         tokio::runtime::Handle::current(),
     )
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(1800), async {
+    tokio::time::timeout(Duration::from_mins(30), async {
         loop {
             match images.prepare(Uuid::new_v4(), system().id, MediaKind::RawDisk) {
                 ImageState::Ready => break,

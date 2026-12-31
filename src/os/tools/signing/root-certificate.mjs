@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 
 const file = readFileSync(process.argv[2]);
 const content = file.subarray(16 + file.readUInt32LE(16));
-if (content.readUInt32LE(16) !== content.length)
+if (content.readUInt32LE(16) !== content.length) {
   throw new Error('This file does not hold exactly one certificate');
+}
 process.stdout.write(new X509Certificate(content.subarray(44)).toString());

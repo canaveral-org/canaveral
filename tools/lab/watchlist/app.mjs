@@ -28,7 +28,9 @@ async function sync() {
       console.log('PostgreSQL connected');
     }
   } catch {
-    if (!disconnected) console.error('Sync unavailable. Keeping changes in SQLite.');
+    if (!disconnected) {
+      console.error('Sync unavailable. Keeping changes in SQLite.');
+    }
     disconnected = true;
   }
 }

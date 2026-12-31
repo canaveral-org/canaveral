@@ -18,11 +18,16 @@ export function matrices({ core, full }, stage) {
 
 export function stageErrors(results, { stage, sha, draft, pullRequest }) {
   const errors = [];
-  if (stage !== 'full' && (!pullRequest || stage !== (draft ? 'draft' : 'ready')))
+  if (stage !== 'full' && (!pullRequest || stage !== (draft ? 'draft' : 'ready'))) {
     return ['Invalid CI stage for this event.'];
+  }
   const { detect, validate, builds } = results;
-  if (detect?.result !== 'success') return ['Change detection did not succeed.'];
-  if (validate?.outputs?.inventory !== 'sources') errors.push('Missing source coverage proof.');
+  if (detect?.result !== 'success') {
+    return ['Change detection did not succeed.'];
+  }
+  if (validate?.outputs?.inventory !== 'sources') {
+    errors.push('Missing source coverage proof.');
+  }
   let expected = { builds: [] };
   if (stage !== 'full') {
     let plan;
@@ -34,16 +39,21 @@ export function stageErrors(results, { stage, sha, draft, pullRequest }) {
     if (!/^[a-f0-9]{40}$/.test(sha ?? '') || plan?.ready?.tree !== sha || plan.stage !== stage) {
       return ['PR plan does not match the tested revision.'];
     }
-    if (!plan.impact?.areas || !plan.impact.validate || !plan.impact.core)
+    if (!plan.impact?.areas || !plan.impact.validate || !plan.impact.core) {
       return ['Missing PR impact.'];
+    }
     expected = matrices(plan.impact, stage);
-    if (JSON.stringify(plan.builds) !== JSON.stringify(expected.builds))
+    if (JSON.stringify(plan.builds) !== JSON.stringify(expected.builds)) {
       errors.push('Invalid build selection.');
+    }
   }
-  const output = expected.builds.length ? JSON.stringify(expected.builds) : '';
-  if ((detect.outputs?.builds ?? '') !== output) errors.push('Incorrect build matrix output.');
-  if (builds?.result !== (expected.builds.length ? 'success' : 'skipped'))
+  const output = expected.builds.length > 0 ? JSON.stringify(expected.builds) : '';
+  if ((detect.outputs?.builds ?? '') !== output) {
+    errors.push('Incorrect build matrix output.');
+  }
+  if (builds?.result !== (expected.builds.length > 0 ? 'success' : 'skipped')) {
     errors.push('Missing or unsuccessful build matrix.');
+  }
   return errors;
 }
 
@@ -71,7 +81,7 @@ const decode = (value) => {
   try {
     return JSON.parse(value);
   } catch {
-    return undefined;
+    // Text that is not JSON decodes to undefined.
   }
 };
 
@@ -87,8 +97,9 @@ export function readyOmissions(plan, sha) {
     !Array.isArray(plan.omitted) ||
     !object(plan.validate) ||
     !object(plan.core)
-  )
+  ) {
     return [];
+  }
   return plan.omitted.filter(
     (id) =>
       readyScoped.includes(id) &&
@@ -97,8 +108,12 @@ export function readyOmissions(plan, sha) {
 }
 
 export function gateErrors(results, cancelled = false, { full = false, ready } = {}) {
-  if (cancelled) return ['The validation run was cancelled.'];
-  if (results?.detect?.result !== 'success') return ['Change detection did not succeed.'];
+  if (cancelled) {
+    return ['The validation run was cancelled.'];
+  }
+  if (results?.detect?.result !== 'success') {
+    return ['Change detection did not succeed.'];
+  }
   const reportedCore = decode(results.core?.outputs?.results);
   const plan = full
     ? {
@@ -113,8 +128,11 @@ export function gateErrors(results, cancelled = false, { full = false, ready } =
     : decode(results.detect.outputs?.plan);
   if (full && ready) {
     for (const id of readyOmissions(decode(results.detect.outputs?.plan), ready.sha)) {
-      if (id.startsWith('core/')) plan.core[id.slice(5)] = false;
-      else plan.validate[id] = false;
+      if (id.startsWith('core/')) {
+        plan.core[id.slice(5)] = false;
+      } else {
+        plan.validate[id] = false;
+      }
     }
     plan.validate.core = Object.values(plan.core).some(Boolean);
   }
@@ -124,8 +142,8 @@ export function gateErrors(results, cancelled = false, { full = false, ready } =
     !requiredJobs.every((id) => Object.hasOwn(plan.validate, id)) ||
     plan.validate.validate !== true ||
     plan.validate['workflow-lint'] !== true ||
-    !Object.keys(plan.core).length ||
-    plan.validate.core !== Object.values(plan.core).some((value) => value === true)
+    Object.keys(plan.core).length === 0 ||
+    plan.validate.core !== Object.values(plan.core).includes(true)
   ) {
     return ['Missing or invalid job plan.'];
   }
@@ -141,18 +159,24 @@ export function gateErrors(results, cancelled = false, { full = false, ready } =
         continue;
       }
       const job = actual[id];
-      if (job?.result === 'skipped' && expected[id] === false) continue;
+      if (job?.result === 'skipped' && expected[id] === false) {
+        continue;
+      }
       if (job?.result !== 'success') {
         errors.push(`${prefix}${id} did not succeed (${job?.result ?? 'missing'}).`);
         continue;
       }
-      if (!prefix && id === 'validate' && job.outputs?.['core-coverage'] !== 'true')
+      if (!prefix && id === 'validate' && job.outputs?.['core-coverage'] !== 'true') {
         errors.push('The core coverage check did not complete successfully.');
+      }
     }
   }
-  const { detect, ...top } = results;
+  const top = { ...results };
+  delete top.detect;
   check(plan.validate, top);
-  if (top.core?.result === 'success') check(plan.core, reportedCore, 'core/');
+  if (top.core?.result === 'success') {
+    check(plan.core, reportedCore, 'core/');
+  }
   return errors;
 }
 
@@ -162,8 +186,9 @@ export function gateErrors(results, cancelled = false, { full = false, ready } =
 // base unless its merge queue is confirmed to revalidate against the current
 // base.
 export function freshnessErrors(tested, current) {
-  if (!tested || !current)
+  if (!tested || !current) {
     return ['Could not re-read the pull request and its base branch. Re-run this job.'];
+  }
   if (
     tested.parents !== 2 ||
     ![tested.base, tested.head, current.base, current.head].every((sha) =>
@@ -175,10 +200,12 @@ export function freshnessErrors(tested, current) {
     return ['The tested commit is not a pull request merge commit with a known base.'];
   }
   const errors = [];
-  if (current.ref !== tested.ref)
+  if (current.ref !== tested.ref) {
     errors.push(`The pull request now targets ${current.ref}; this run tested ${tested.ref}.`);
-  if (current.head !== tested.head)
+  }
+  if (current.head !== tested.head) {
     errors.push(`The pull request head is now ${current.head}; this run tested ${tested.head}.`);
+  }
   if (current.ref === tested.ref && current.base !== tested.base && current.mergeQueue !== true) {
     errors.push(
       `Base branch ${tested.ref} moved from ${tested.base} to ${current.base} after this run's merge commit was made. ` +
@@ -192,7 +219,7 @@ export function freshnessErrors(tested, current) {
 // API, retrying after each delay. The error names no URL: network errors may
 // include internal addresses.
 function repositoryReader({ api, token, repository, request, delays, deadline, timeout = 15_000 }) {
-  const endpoint = new URL(`repos/${repository}/`, api.endsWith('/') ? api : api + '/');
+  const endpoint = new URL(`repos/${repository}/`, api.endsWith('/') ? api : `${api}/`);
   return async function get(path, binary = false) {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -210,19 +237,22 @@ function repositoryReader({ api, token, repository, request, delays, deadline, t
       } catch {
         // Network errors may include internal URLs. Do not copy them to logs.
       }
-      if (deadline?.aborted || attempt >= delays.length) throw Error('GitHub API unavailable');
+      if (deadline?.aborted || attempt >= delays.length) {
+        throw new Error('GitHub API unavailable');
+      }
       await new Promise((done) => setTimeout(done, delays[attempt]));
     }
   };
 }
 
 const branchTip = async (get, name) =>
-  (await get('git/ref/heads/' + name.split('/').map(encodeURIComponent).join('/')))?.object?.sha;
+  (await get(`git/ref/heads/${name.split('/').map(encodeURIComponent).join('/')}`))?.object?.sha;
 
 // Actions uses the stack's target as GITHUB_BASE_REF. The REST pull names
 // the preceding layer instead. Walk the tested merge's first-parent chain
 // back to the target, checking each layer against its live branch.
-async function stackBase(get, pull, pr, ref, base) {
+async function stackBase(get, pull, pr, ref, testedBase) {
+  let base = testedBase;
   const meta = pull.stack;
   if (
     !Number.isSafeInteger(meta?.number) ||
@@ -230,8 +260,9 @@ async function stackBase(get, pull, pr, ref, base) {
     meta.base?.ref !== ref ||
     !Number.isSafeInteger(meta.position) ||
     meta.position < 2
-  )
+  ) {
     return;
+  }
   const stack = await get(`stacks/${meta.number}`);
   if (
     stack?.id !== meta.id ||
@@ -239,8 +270,9 @@ async function stackBase(get, pull, pr, ref, base) {
     stack.open !== true ||
     stack.base?.ref !== ref ||
     !Array.isArray(stack.pull_requests)
-  )
+  ) {
     return;
+  }
   // GitHub counts merged PRs in both size and position. Locate this PR
   // before selecting the open layers that still contribute merge parents.
   const top = stack.pull_requests[meta.position - 1];
@@ -251,12 +283,17 @@ async function stackBase(get, pull, pr, ref, base) {
     top.head?.sha !== pull.head?.sha ||
     top.base?.ref !== pull.base?.ref ||
     top.base?.sha !== pull.base?.sha
-  )
+  ) {
     return;
+  }
   const prefix = stack.pull_requests.slice(0, meta.position);
-  if (prefix.some((layer) => !['open', 'closed'].includes(layer?.state))) return;
+  if (prefix.some((layer) => !['open', 'closed'].includes(layer?.state))) {
+    return;
+  }
   const layers = prefix.filter((layer) => layer.state === 'open');
-  if (layers.length < 2) return;
+  if (layers.length < 2) {
+    return;
+  }
   // GitHub can merge directly over the live predecessor when the stack
   // is linear. In that case each lower head must be a single commit on
   // its advertised base, all the way back to the target.
@@ -266,8 +303,9 @@ async function stackBase(get, pull, pr, ref, base) {
     (!top.head.ref ||
       top.head.ref !== pull.head.ref ||
       (await branchTip(get, top.head.ref)) !== top.head.sha)
-  )
+  ) {
     return;
+  }
   for (let i = layers.length - 1; i > 0; i--) {
     const lower = layers[i - 1];
     const { head } = lower;
@@ -279,11 +317,14 @@ async function stackBase(get, pull, pr, ref, base) {
       !/^[\da-f]{40}$/i.test(base) ||
       !/^[\da-f]{40}$/i.test(head.sha) ||
       (await branchTip(get, head.ref)) !== head.sha
-    )
+    ) {
       return;
+    }
     const commit = await get(`commits/${base}`);
     const parents = commit?.parents;
-    if (!Array.isArray(parents)) return;
+    if (!Array.isArray(parents)) {
+      return;
+    }
     if (linear) {
       if (
         base !== head.sha ||
@@ -291,13 +332,17 @@ async function stackBase(get, pull, pr, ref, base) {
         parents.length !== 1 ||
         parents[0]?.sha !== lower.base?.sha ||
         !/^[\da-f]{40}$/i.test(parents[0]?.sha)
-      )
+      ) {
         return;
-    } else if (parents.length !== 2 || parents[1]?.sha !== head.sha) return;
+      }
+    } else if (parents.length !== 2 || parents[1]?.sha !== head.sha) {
+      return;
+    }
     base = parents[0]?.sha;
   }
-  if (layers[0].base?.ref === ref && layers[0].base.sha === base && meta.base.sha === base)
+  if (layers[0].base?.ref === ref && layers[0].base.sha === base && meta.base.sha === base) {
     return base;
+  }
 }
 
 export async function readFreshness({
@@ -317,8 +362,9 @@ export async function readFreshness({
     !/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') ||
     !/^[\da-f]{40}$/i.test(sha ?? '') ||
     !/^[1-9]\d*$/.test(String(pr ?? ''))
-  )
+  ) {
     return {};
+  }
   const get = repositoryReader({ api, token, repository, request, delays });
   try {
     const commit = await get(`commits/${sha}`);
@@ -331,7 +377,9 @@ export async function readFreshness({
     const current = { ref: branch, head: pull?.head?.sha };
     if (branch && branch !== ref && pull.stack) {
       const root = await stackBase(get, pull, pr, ref, tested.base);
-      if (!root) return {};
+      if (!root) {
+        return {};
+      }
       tested.base = root;
       tested.layer = {
         id: pull.stack.id,
@@ -341,22 +389,28 @@ export async function readFreshness({
         sha: pull.base.sha,
       };
       current.base = await branchTip(get, ref);
-      if (current.base !== root) return {};
+      if (current.base !== root) {
+        return {};
+      }
       current.ref = ref;
     } else {
       current.base = branch && (await branchTip(get, branch));
     }
     if (current.ref && current.ref === ref && (requireQueue || current.base !== tested.base)) {
       try {
-        const path = 'rules/branches/' + encodeURIComponent(current.ref);
+        const path = `rules/branches/${encodeURIComponent(current.ref)}`;
         for (let page = 1; ; page++) {
           const rules = await get(`${path}?per_page=100&page=${page}`);
-          if (!Array.isArray(rules)) break;
+          if (!Array.isArray(rules)) {
+            break;
+          }
           if (rules.some((rule) => rule?.type === 'merge_queue')) {
             current.mergeQueue = true;
             break;
           }
-          if (rules.length < 100) break;
+          if (rules.length < 100) {
+            break;
+          }
         }
       } catch {
         // Keep the base-moved error when the queue cannot be confirmed.
@@ -366,10 +420,13 @@ export async function readFreshness({
     // since moved directly onto it. Only a genuine ancestor can be an
     // older trunk tip. A synthetic merge of lower layers is not one.
     if (current.mergeQueue && tested.base !== current.base) {
-      if (![tested.base, current.base].every((value) => /^[\da-f]{40}$/i.test(value))) return {};
-      const comparison = await get(`compare/${tested.base}...${current.base}?per_page=1`);
-      if (comparison?.status !== 'ahead' || comparison.merge_base_commit?.sha !== tested.base)
+      if (![tested.base, current.base].every((value) => /^[\da-f]{40}$/i.test(value))) {
         return {};
+      }
+      const comparison = await get(`compare/${tested.base}...${current.base}?per_page=1`);
+      if (comparison?.status !== 'ahead' || comparison.merge_base_commit?.sha !== tested.base) {
+        return {};
+      }
     }
     return { tested, current };
   } catch {
@@ -388,7 +445,7 @@ export async function readFreshness({
 // carryTitle only labels the run for people; carryVerdict and replacedBy read
 // it only where selecting on it can only fail closed.
 export const carryTitle = 'Unchanged validation inputs';
-const carryTitles = [carryTitle, 'Carry forward ci-required (unchanged input)'];
+const carryTitles = new Set([carryTitle, 'Carry forward ci-required (unchanged input)']);
 
 // Every full ready pull request run's gate records whose run it is, success
 // or failure, in an artifact named for the run attempt. GitHub's own record of
@@ -426,7 +483,9 @@ export function gateProof({ repository, pr, run, attempt, tested, ref, passed })
 // than this one, newest first. Which pull request and base a run belongs to is
 // read from its proof (see proofVerdict), not from the run's live list.
 export function carryCandidates(runs, { self, head, repo, branch }) {
-  if (!Number.isSafeInteger(repo) || typeof branch !== 'string' || !branch) return [];
+  if (!Number.isSafeInteger(repo) || typeof branch !== 'string' || !branch) {
+    return [];
+  }
   return (Array.isArray(runs) ? runs : [])
     .filter(
       (run) =>
@@ -438,7 +497,7 @@ export function carryCandidates(runs, { self, head, repo, branch }) {
         run.head_repository?.id === repo &&
         run.head_branch === branch,
     )
-    .sort((a, b) => b.id - a.id);
+    .toSorted((a, b) => b.id - a.id);
 }
 
 // The newer carried run that replaces this one, if any. Both share a
@@ -448,7 +507,7 @@ export function carryCandidates(runs, { self, head, repo, branch }) {
 // instead. This one fails, so a full run titled like a carried run never passes.
 export function replacedBy(candidates, self) {
   return candidates.find(
-    (run) => run.id > self && run.status !== 'completed' && carryTitles.includes(run.display_title),
+    (run) => run.id > self && run.status !== 'completed' && carryTitles.has(run.display_title),
   );
 }
 
@@ -462,12 +521,14 @@ export function replacedBy(candidates, self) {
 // (a newer edit replaced it while it was pending), and fails closed otherwise.
 // A full run needs its proof; a draft run reports `ci-draft` and fails.
 export function carryVerdict(run, jobs) {
-  if (run?.status !== 'completed')
+  if (run?.status !== 'completed') {
     return { state: 'wait', message: `Waiting for run ${run?.id} to finish.` };
-  if (!Array.isArray(jobs))
+  }
+  if (!Array.isArray(jobs)) {
     return { state: 'fail', message: `Could not read the jobs of run ${run.id}.` };
-  if (!jobs.length) {
-    return carryTitles.includes(run.display_title)
+  }
+  if (jobs.length === 0) {
+    return carryTitles.has(run.display_title)
       ? { state: 'skip' }
       : {
           state: 'fail',
@@ -478,16 +539,19 @@ export function carryVerdict(run, jobs) {
   if (
     jobs.some((job) => job?.name === 'ci-unchanged') ||
     (validate.length === 1 && validate[0].conclusion === 'skipped')
-  )
+  ) {
     return { state: 'skip' };
-  if (validate.length !== 1)
+  }
+  if (validate.length !== 1) {
     return { state: 'fail', message: `Run ${run.id} for this head did not run validate.` };
+  }
   const gates = jobs.filter((job) => job?.name === 'ci-required');
-  if (gates.length !== 1)
+  if (gates.length !== 1) {
     return {
       state: 'fail',
       message: `Full run ${run.id} for this head reported no ci-required job.`,
     };
+  }
   return {
     state: 'proof',
     passed: gates[0].status === 'completed' && gates[0].conclusion === 'success',
@@ -520,23 +584,26 @@ export function proofVerdict(run, gate, proof, { repository, pr, head, base, pul
       message: `The ${proofName} artifact of run ${run.id} does not describe that run.`,
     };
   }
-  if (proof.pr !== pr || proof.baseRef !== base) return { state: 'skip' };
+  if (proof.pr !== pr || proof.baseRef !== base) {
+    return { state: 'skip' };
+  }
   // Match readFreshness: a PR can target the trunk directly while still
   // occupying position two or higher after its predecessors have merged.
   // Carry-forward does not repeat the queue and ancestry checks. Require
   // the exact base commit for every stack position, including the trunk.
-  if (pull?.stack && (!/^[\da-f]{40}$/i.test(proof.baseSha) || proof.baseSha !== pull.base?.sha))
+  if (pull?.stack && (!/^[\da-f]{40}$/i.test(proof.baseSha) || proof.baseSha !== pull.base?.sha)) {
     return { state: 'skip' };
+  }
   const upperLayer = pull?.stack && pull.stack.base?.ref !== base;
-  if (proof.stack || upperLayer) {
-    if (
-      !proof.stack ||
+  if (
+    (proof.stack || upperLayer) &&
+    (!proof.stack ||
       !upperLayer ||
       proof.stack.id !== pull.stack.id ||
       proof.stack.position !== pull.stack.position ||
-      proof.stack.target !== pull.stack.base?.ref
-    )
-      return { state: 'skip' };
+      proof.stack.target !== pull.stack.base?.ref)
+  ) {
+    return { state: 'skip' };
   }
   if (!proof.passed || !gate.passed || proof.head !== head) {
     return {
@@ -581,7 +648,7 @@ export async function carryForward({
   run,
   pr,
   request = fetch,
-  delays = [1000, 5000, 15000],
+  delays = [1000, 5000, 15_000],
   interval = 60_000,
   polls = Infinity,
   grace = 3,
@@ -594,8 +661,9 @@ export async function carryForward({
     !/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') ||
     !/^[1-9]\d*$/.test(String(run ?? '')) ||
     !/^[1-9]\d*$/.test(String(pr ?? ''))
-  )
+  ) {
     return ['Missing the run context needed to carry ci-required forward.'];
+  }
   const get = repositoryReader({ api, token, repository, request, delays });
   const self = Number(run);
   try {
@@ -614,15 +682,19 @@ export async function carryForward({
       const all = [];
       for (let page = 1; page <= 10; page++) {
         const list = await get(`actions/runs/${id}/jobs?filter=latest&per_page=100&page=${page}`);
-        if (!Array.isArray(list?.jobs)) return undefined;
+        if (!Array.isArray(list?.jobs)) {
+          return;
+        }
         all.push(...list.jobs);
-        if (list.jobs.length < 100 || all.length >= list.total_count) return all;
+        if (list.jobs.length < 100 || all.length >= list.total_count) {
+          return all;
+        }
       }
-      return undefined;
     }
     async function proof(candidate) {
-      if (!Number.isSafeInteger(candidate.run_attempt) || candidate.run_attempt < 1)
-        return undefined;
+      if (!Number.isSafeInteger(candidate.run_attempt) || candidate.run_attempt < 1) {
+        return;
+      }
       const name = `${proofName}-${candidate.run_attempt}`;
       const list = await get(
         `actions/runs/${candidate.id}/artifacts?${new URLSearchParams({ name, per_page: '10' })}`,
@@ -634,25 +706,31 @@ export async function carryForward({
           Number.isSafeInteger(item.id) &&
           item.size_in_bytes <= 64_000,
       );
-      if (found.length !== 1) return undefined;
+      if (found.length !== 1) {
+        return;
+      }
       try {
         return unzip(await get(`actions/artifacts/${found[0].id}/zip`, true), proofFile);
       } catch {
-        return undefined;
+        // An unreadable proof artifact counts as no proof.
       }
     }
     let reported;
     let missing = 0;
     for (let poll = 1; ; poll++) {
       const pull = await get(`pulls/${pr}`);
-      if (pull?.head?.sha !== head)
+      if (pull?.head?.sha !== head) {
         return [`The pull request head is now ${pull?.head?.sha}; this run is for ${head}.`];
+      }
       const base = pull?.base?.ref;
-      if (typeof base !== 'string' || !base)
+      if (typeof base !== 'string' || !base) {
         return ["Could not read the pull request's base branch."];
+      }
       const query = new URLSearchParams({ head_sha: head, event: 'pull_request', per_page: '100' });
       const list = await get(`actions/workflows/${own.workflow_id}/runs?${query}`);
-      if (!Array.isArray(list?.workflow_runs)) return ['Could not list the runs for this head.'];
+      if (!Array.isArray(list?.workflow_runs)) {
+        return ['Could not list the runs for this head.'];
+      }
       const candidates = carryCandidates(list.workflow_runs, {
         self,
         head,
@@ -660,8 +738,9 @@ export async function carryForward({
         branch: own.head_branch,
       });
       const newer = replacedBy(candidates, self);
-      if (newer)
+      if (newer) {
         return [`Run ${newer.id} for a later edit replaces this run and reports ci-required.`];
+      }
       let verdict = { state: 'skip' };
       for (const candidate of candidates) {
         // A run still in progress is not read job by job; its jobs can still change.
@@ -678,7 +757,9 @@ export async function carryForward({
             pull,
           });
         }
-        if (verdict.state !== 'skip') break;
+        if (verdict.state !== 'skip') {
+          break;
+        }
       }
       if (verdict.state === 'skip') {
         if (++missing >= grace) {
@@ -697,12 +778,17 @@ export async function carryForward({
         log(verdict.message);
         return [];
       }
-      if (verdict.state === 'fail') return [verdict.message];
-      if (poll >= polls)
+      if (verdict.state === 'fail') {
+        return [verdict.message];
+      }
+      if (poll >= polls) {
         return [
           `Gave up waiting for the full run for head ${head}. Re-run this job after it finishes.`,
         ];
-      if (verdict.message !== reported) log((reported = verdict.message));
+      }
+      if (verdict.message !== reported) {
+        log((reported = verdict.message));
+      }
       await wait(interval);
     }
   } catch {
@@ -730,27 +816,32 @@ export function queueCandidates(runs, { repository, sha, workflowId, self }) {
         sameRepo(run.repository?.full_name, repository) &&
         sameRepo(run.head_repository?.full_name, repository),
     )
-    .sort((a, b) => b.id - a.id);
+    .toSorted((a, b) => b.id - a.id);
 }
 
 // The aggregate at the landed SHA already checks requiredJobs and
 // requiredCoreJobs, including the outputs of the reusable workflows. REST
 // job names are display names and may include caller and matrix labels.
 export function queueAttemptReason(run, jobs) {
-  if (!positiveInt(run.run_attempt)) return 'Malformed queue run attempt.';
+  if (!positiveInt(run.run_attempt)) {
+    return 'Malformed queue run attempt.';
+  }
   if (['queued', 'in_progress', 'pending', 'requested', 'waiting'].includes(run.status)) {
     return run.run_attempt > 1
       ? 'A newer queue attempt is still pending.'
       : 'The queue run is still pending.';
   }
-  if (run.status !== 'completed' || typeof run.conclusion !== 'string' || !run.conclusion)
+  if (run.status !== 'completed' || typeof run.conclusion !== 'string' || !run.conclusion) {
     return 'Malformed queue run result.';
+  }
   if (run.conclusion !== 'success') {
     return run.run_attempt > 1
       ? 'The latest queue attempt was unsuccessful.'
       : 'The queue run was unsuccessful.';
   }
-  if (jobs === undefined) return '';
+  if (jobs === undefined) {
+    return '';
+  }
   if (
     !jobs.every(
       (job) =>
@@ -768,8 +859,9 @@ export function queueAttemptReason(run, jobs) {
     return 'Malformed or incomplete queue job results.';
   }
   const gates = jobs.filter((job) => job.name === 'ci-required');
-  if (gates.length !== 1 || gates[0].conclusion !== 'success')
+  if (gates.length !== 1 || gates[0].conclusion !== 'success') {
     return 'Expected one successful queue job named ci-required.';
+  }
   const gate = gates[0];
   // GitHub labels carried jobs with the latest attempt number too, but keeps
   // their original start time. The aggregate itself must have executed again.
@@ -780,10 +872,12 @@ export function queueAttemptReason(run, jobs) {
     return 'ci-required did not run in the latest queue attempt.';
   }
   const validation = jobs.filter((job) => job.name === 'validate');
-  if (validation.length !== 1 || validation[0].conclusion !== 'success')
+  if (validation.length !== 1 || validation[0].conclusion !== 'success') {
     return 'Expected one successful queue job named validate.';
-  if (jobs.some((job) => !['success', 'skipped'].includes(job.conclusion)))
+  }
+  if (jobs.some((job) => !['success', 'skipped'].includes(job.conclusion))) {
     return 'The queue job set contains an unsuccessful job.';
+  }
   return '';
 }
 
@@ -820,7 +914,7 @@ export async function readMainValidation({
       const entries = [];
       const ids = new Set();
       let total;
-      for (let page = 1; page <= Math.ceil(1_000 / perPage); page++) {
+      for (let page = 1; page <= Math.ceil(1000 / perPage); page++) {
         const data = await get(`${path}&per_page=${perPage}&page=${page}`);
         const items = data?.[key];
         total ??= data?.total_count;
@@ -830,16 +924,21 @@ export async function readMainValidation({
           total < 0 ||
           data.total_count !== total ||
           items.length !== Math.min(perPage, total - entries.length)
-        )
+        ) {
           break;
+        }
         for (const item of items) {
-          if (!positiveInt(item?.id) || ids.has(item.id)) throw Error('Invalid GitHub list entry');
+          if (!positiveInt(item?.id) || ids.has(item.id)) {
+            throw new Error('Invalid GitHub list entry');
+          }
           ids.add(item.id);
         }
         entries.push(...items);
-        if (entries.length === total) return entries;
+        if (entries.length === total) {
+          return entries;
+        }
       }
-      throw Error('Incomplete GitHub list');
+      throw new Error('Incomplete GitHub list');
     }
 
     const workflow = await get('actions/workflows/validate.yaml');
@@ -865,7 +964,9 @@ export async function readMainValidation({
       return mainFallback('Malformed queue run metadata.');
     }
     const candidates = queueCandidates(runs, context);
-    if (!candidates.length) return mainFallback('No exact-SHA main queue run.');
+    if (candidates.length === 0) {
+      return mainFallback('No exact-SHA main queue run.');
+    }
     const queueRunUrl = `https://github.com/${repository}/actions/runs/${candidates[0].id}`;
     const outcomes = [];
     for (const candidate of candidates) {
@@ -878,7 +979,7 @@ export async function readMainValidation({
         // A re-run may start while reading the latest job pages.
         reason =
           latest?.id !== candidate.id ||
-          !queueCandidates([latest], context).length ||
+          queueCandidates([latest], context).length === 0 ||
           latest.run_attempt !== candidate.run_attempt ||
           latest.status !== candidate.status ||
           latest.conclusion !== candidate.conclusion
@@ -887,9 +988,12 @@ export async function readMainValidation({
       }
       outcomes.push(reason);
     }
-    if (outcomes.some((reason) => reason !== outcomes[0]))
+    if (outcomes.some((reason) => reason !== outcomes[0])) {
       return mainFallback('Queue results for this SHA disagree.', queueRunUrl);
-    if (outcomes[0]) return mainFallback(outcomes[0], queueRunUrl);
+    }
+    if (outcomes[0]) {
+      return mainFallback(outcomes[0], queueRunUrl);
+    }
 
     return { verified: true, reason: 'Exact-SHA queue validation passed.', queueRunUrl };
   } catch {
@@ -916,12 +1020,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       mode === 'shadow'
         ? `Shadow mode runs full validation. Enforce mode verdict: ${outcome}`
         : outcome;
-    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summary + '\n');
-    if (env.GITHUB_OUTPUT)
+    if (env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+    }
+    if (env.GITHUB_OUTPUT) {
       appendFileSync(
         env.GITHUB_OUTPUT,
         `verified=${verified}\nreason=${reason}\nqueue-run-url=${queueRunUrl}\nmode=${mode}\n`,
       );
+    }
     console.log(JSON.stringify(result));
     process.exit(0);
   }
@@ -944,8 +1051,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       run: process.env.GITHUB_RUN_ID,
       pr: process.env.PR_NUMBER,
     });
-    for (const error of errors) console.error(error);
-    process.exit(errors.length ? 1 : 0);
+    for (const error of errors) {
+      console.error(error);
+    }
+    process.exit(errors.length > 0 ? 1 : 0);
   }
   const results = decode(process.env.RESULTS);
   const draft = process.env.DRAFT_FEEDBACK === 'true';
@@ -978,8 +1087,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
       [
-        '## ' + (draft ? 'Draft' : 'Ready') + ' validation',
-        '- Deferred to full validation: ' + (omitted.join(', ') || 'none'),
+        `## ${draft ? 'Draft' : 'Ready'} validation`,
+        `- Deferred to full validation: ${omitted.join(', ') || 'none'}`,
         '- Every other required job must succeed.',
         '',
       ].join('\n'),
@@ -996,10 +1105,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       requireQueue: scoped,
     });
     errors.push(...freshnessErrors(tested, current));
-    if (scoped && !current?.mergeQueue)
+    if (scoped && !current?.mergeQueue) {
       errors.push(
         'Merge queue unavailable. Add ci:full to validate this candidate before merging.',
       );
+    }
     if (current?.mergeQueue === true) {
       console.log('The merge queue revalidates against the current base.');
     }
@@ -1014,11 +1124,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           attempt: process.env.GITHUB_RUN_ATTEMPT,
           tested,
           ref: process.env.GITHUB_BASE_REF,
-          passed: !errors.length,
+          passed: errors.length === 0,
         }),
       ),
     );
   }
-  for (const error of errors) console.error(error);
-  if (errors.length) process.exitCode = 1;
+  for (const error of errors) {
+    console.error(error);
+  }
+  if (errors.length > 0) {
+    process.exitCode = 1;
+  }
 }

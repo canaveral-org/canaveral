@@ -43,18 +43,21 @@ const active = (short) => world.units[unitName(short)]?.active === true;
 const unitFile = (unit) => join(G, '.units', unit);
 function markUnit(unit, pid) {
   mkdirSync(join(G, '.units'), { recursive: true });
-  if (pid) writeFileSync(unitFile(unit), String(pid));
-  else rmSync(unitFile(unit), { force: true });
+  if (pid) {
+    writeFileSync(unitFile(unit), String(pid));
+  } else {
+    rmSync(unitFile(unit), { force: true });
+  }
 }
 
 appendFileSync(
   join(G, '.calls'),
-  JSON.stringify([
+  `${JSON.stringify([
     name,
     ...(name === 'curl'
       ? args.map((arg, i) => (args[i - 1] === '--config' ? '<config>' : arg))
       : args),
-  ]) + '\n',
+  ])}\n`,
 );
 
 function startProcess(comm, exe) {
@@ -65,7 +68,9 @@ function startProcess(comm, exe) {
     join(dir, 'stat'),
     `${pid} (${comm}) S 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 ${pid * 10} 0 0\n`,
   );
-  if (exe) symlinkSync(exe, join(dir, 'exe'));
+  if (exe) {
+    symlinkSync(exe, join(dir, 'exe'));
+  }
   return pid;
 }
 const stopProcess = (pid) => rmSync(join(G, 'proc', String(pid)), { recursive: true, force: true });
@@ -74,7 +79,7 @@ const releaseOf = (exe) => (readFileSync(exe, 'utf8').includes('# release new') 
 function journal(magic) {
   const dir = join(root, 'host/runtime/org');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, '.replicas'), magic + '{"replicas":[]}');
+  writeFileSync(join(dir, '.replicas'), `${magic}{"replicas":[]}`);
 }
 
 // The change log the watch reads: the service after each commit.
@@ -157,10 +162,15 @@ function systemdRun() {
         return [key, value.join('=')];
       }),
   );
-  const props = args.flatMap((arg, i) =>
-    arg === '-p' ? [args[i + 1]] : arg.startsWith('--property=') ? [arg.slice(11)] : [],
-  );
-  if (world.units[unit]?.active) return done(1);
+  const props = args.flatMap((arg, i) => {
+    if (arg === '-p') {
+      return [args[i + 1]];
+    }
+    return arg.startsWith('--property=') ? [arg.slice(11)] : [];
+  });
+  if (world.units[unit]?.active) {
+    return done(1);
+  }
   const short = unit.replace('canaveral-upgrade-lab-', '');
   const pid = startProcess(short, command[0]);
   world.units[unit] = { active: true, pid, command, env, props };
@@ -189,9 +199,14 @@ function systemdRun() {
     journal(release === 'old' ? 'CNVREPL4' : 'CNVREPL5');
     if (world.service) {
       const survivors = world.tasks.slice();
-      survivors.forEach(fence);
-      if (survivors.length) world.pendingLaunch = { release, after: world.launchDelay ?? 3 };
-      else launch(release);
+      for (const task of survivors) {
+        fence(task);
+      }
+      if (survivors.length > 0) {
+        world.pendingLaunch = { release, after: world.launchDelay ?? 3 };
+      } else {
+        launch(release);
+      }
     }
   }
   return done(0);
@@ -199,34 +214,42 @@ function systemdRun() {
 
 function systemctl() {
   const [verb, ...rest] = args;
-  const unit = rest.filter((arg) => !arg.startsWith('-')).pop();
+  const unit = rest.findLast((arg) => !arg.startsWith('-'));
   switch (verb) {
     case 'is-active': {
       const on = world.units[unit]?.active === true;
-      if (!rest.includes('--quiet')) out(on ? 'active\n' : 'inactive\n');
+      if (!rest.includes('--quiet')) {
+        out(on ? 'active\n' : 'inactive\n');
+      }
       return done(on ? 0 : 3);
     }
-    case 'show':
+    case 'show': {
       out(`${world.units[unit]?.active ? world.units[unit].pid : 0}\n`);
       return done(0);
+    }
     case 'stop': {
       const record = world.units[unit];
       if (record?.active) {
         record.active = false;
         markUnit(unit, 0);
         stopProcess(record.pid);
-        if (unit === unitName('serve')) world.gate = 'closed';
+        if (unit === unitName('serve')) {
+          world.gate = 'closed';
+        }
       }
       return done(0);
     }
-    case 'list-units':
+    case 'list-units': {
       out(world.knownUnits ?? '');
       return done(0);
-    case 'list-unit-files':
+    }
+    case 'list-unit-files': {
       out(world.unitFiles ?? '');
       return done(0);
-    default:
+    }
+    default: {
       return done(0);
+    }
   }
 }
 
@@ -297,7 +320,7 @@ const CLI_HELP = {
   'permanent service watch': ['--cursor'],
 };
 // The daemon has no operator commands; clap refuses them as unknown.
-const OPERATOR_COMMANDS = [
+const OPERATOR_COMMANDS = new Set([
   'setup',
   'login',
   'logout',
@@ -306,10 +329,11 @@ const OPERATOR_COMMANDS = [
   'node',
   'permanent',
   'whoami',
-];
+]);
 
-function globals(list, names) {
+function globals(argv, names) {
   const options = {};
+  let list = argv;
   while (names.includes(list[0])) {
     options[list[0]] = list[1];
     list = list.slice(2);
@@ -321,17 +345,19 @@ function globals(list, names) {
 // is none or no cursor was given.
 function watchMessage(more) {
   const cursor = flag(more, '--cursor');
-  if (world.watchRefused || (cursor !== undefined && world.watchFails)) return done(1);
+  if (world.watchRefused || (cursor !== undefined && world.watchFails)) {
+    return done(1);
+  }
   const changes = world.changes ?? [];
   const at = cursor === undefined ? changes.length : Number(cursor.split('-').pop());
   const next = (n) => `CURSOR-must-stay-in-the-guest-${n}`;
   if (at >= changes.length) {
-    out(JSON.stringify({ version: 1, type: 'checkpoint', cursor: next(at) }) + '\n');
+    out(`${JSON.stringify({ version: 1, type: 'checkpoint', cursor: next(at) })}\n`);
     return done(0);
   }
   const { id } = world.service;
   out(
-    JSON.stringify({
+    `${JSON.stringify({
       version: 1,
       type: 'upsert',
       cursor: next(at + 1),
@@ -343,7 +369,7 @@ function watchMessage(more) {
       },
       resourceVersion: at + 1,
       resource: { id, spec: { name: 'upgrade-web' }, ...changes[at] },
-    }) + '\n',
+    })}\n`,
   );
   return done(0);
 }
@@ -357,12 +383,10 @@ function help(binary, release, table, list) {
   }
   const missing = world.helpMissing?.[`${release} ${binary} ${key}`] ?? [];
   out(
-    `Usage: ${binary} ${key}\n\nOptions:\n` +
-      table[key]
-        .filter((flag) => !missing.includes(flag))
-        .map((flag) => `      ${flag} <VALUE>\n`)
-        .join('') +
-      '  -h, --help  Print help\n',
+    `Usage: ${binary} ${key}\n\nOptions:\n${table[key]
+      .filter((flag) => !missing.includes(flag))
+      .map((flag) => `      ${flag} <VALUE>\n`)
+      .join('')}  -h, --help  Print help\n`,
   );
   return done(0);
 }
@@ -373,29 +397,31 @@ function canaverald() {
   const [command] = list;
   if (command === '--version') {
     out(
-      (release === 'old'
-        ? (world.oldVersion ?? 'canaverald 0.10.0-rc.1')
-        : (world.newVersion ?? 'canaverald 0.10.0')) + '\n',
+      `${
+        release === 'old'
+          ? (world.oldVersion ?? 'canaverald 0.10.0-rc.1')
+          : (world.newVersion ?? 'canaverald 0.10.0')
+      }\n`,
     );
     return done(0);
   }
-  if (list.includes('--help')) return help('canaverald', release, DAEMON_HELP, list);
-  if (
-    OPERATOR_COMMANDS.includes(command) ||
-    list.includes('--api') ||
-    list.includes('--session-file')
-  ) {
+  if (list.includes('--help')) {
+    return help('canaverald', release, DAEMON_HELP, list);
+  }
+  if (OPERATOR_COMMANDS.has(command) || list.includes('--api') || list.includes('--session-file')) {
     world.daemonRefusals = [...(world.daemonRefusals ?? []), list];
     process.stderr.write(`error: unrecognized subcommand '${command}'\n`);
     return done(2);
   }
   if (command === 'status') {
-    if (!list.includes('--system') || !existsSync(flag(list, '--config'))) return done(1);
+    if (!list.includes('--system') || !existsSync(flag(list, '--config'))) {
+      return done(1);
+    }
     out(
-      JSON.stringify({
+      `${JSON.stringify({
         daemonRunning: active('serve'),
         mesh: { gate: active('serve') ? world.gate : 'closed' },
-      }) + '\n',
+      })}\n`,
     );
     return done(0);
   }
@@ -409,45 +435,58 @@ function canaveral() {
   const [command, ...more] = list;
   if (command === '--version') {
     out(
-      (release === 'old'
-        ? (world.oldCliVersion ?? 'canaveral 0.10.0-rc.1')
-        : (world.newCliVersion ?? 'canaveral 0.10.0')) + '\n',
+      `${
+        release === 'old'
+          ? (world.oldCliVersion ?? 'canaveral 0.10.0-rc.1')
+          : (world.newCliVersion ?? 'canaveral 0.10.0')
+      }\n`,
     );
     return done(0);
   }
-  if (rest.includes('--help'))
+  if (rest.includes('--help')) {
     return help(
       'canaveral',
       release,
       CLI_HELP,
       rest.filter((arg) => arg !== '--output' && arg !== 'json'),
     );
-  if (options['--api'] !== 'http://127.0.0.1:18080' || !options['--session-file']) return done(2);
-  if (!active('serve')) return done(1);
+  }
+  if (options['--api'] !== 'http://127.0.0.1:18080' || !options['--session-file']) {
+    return done(2);
+  }
+  if (!active('serve')) {
+    return done(1);
+  }
   switch (command) {
-    case 'setup':
-      if (!existsSync(flag(more, '--credential-file'))) return done(1);
-      out(JSON.stringify({ id: world.account }) + '\n');
+    case 'setup': {
+      if (!existsSync(flag(more, '--credential-file'))) {
+        return done(1);
+      }
+      out(`${JSON.stringify({ id: world.account })}\n`);
       return done(0);
-    case 'login':
+    }
+    case 'login': {
       writeFileSync(
         options['--session-file'],
         JSON.stringify({ token: world.token, accountId: more[0] }),
         { mode: 0o600 },
       );
-      out(JSON.stringify({ token: world.token }) + '\n');
+      out(`${JSON.stringify({ token: world.token })}\n`);
       return done(0);
-    case 'org':
+    }
+    case 'org': {
       world.org = flag(more, '--id');
       out('{}\n');
       return done(0);
-    case 'project':
+    }
+    case 'project': {
       world.project = flag(more, '--id');
       out('{}\n');
       return done(0);
-    case 'node':
+    }
+    case 'node': {
       if (more[0] === 'show') {
-        out(JSON.stringify({ id: more[1], version: 7 }) + '\n');
+        out(`${JSON.stringify({ id: more[1], version: 7 })}\n`);
         return done(0);
       }
       world.nodeUpdate = {
@@ -458,6 +497,7 @@ function canaveral() {
       };
       out('{}\n');
       return done(0);
+    }
     case 'permanent': {
       const verb = more[more.indexOf('service') + 1];
       if (verb === 'create') {
@@ -467,17 +507,24 @@ function canaveral() {
           observed: [],
           spec: JSON.parse(readFileSync(flag(more, '--spec'), 'utf8')),
         };
-        if (active('executor')) launch(releaseOf(world.units[unitName('executor')].command[0]));
+        if (active('executor')) {
+          launch(releaseOf(world.units[unitName('executor')].command[0]));
+        }
         out('{}\n');
         return done(0);
       }
-      if (!world.service) return done(1);
-      if (verb === 'watch') return watchMessage(more);
-      out(JSON.stringify(serviceResource()) + '\n');
+      if (!world.service) {
+        return done(1);
+      }
+      if (verb === 'watch') {
+        return watchMessage(more);
+      }
+      out(`${JSON.stringify(serviceResource())}\n`);
       return done(0);
     }
-    default:
+    default: {
       return done(2);
+    }
   }
 }
 
@@ -488,7 +535,9 @@ function ctr() {
     options[list[0]] = list[1];
     list = list.slice(2);
   }
-  if (list[0] === 'version') return done(active('containerd') ? 0 : 1);
+  if (list[0] === 'version') {
+    return done(active('containerd') ? 0 : 1);
+  }
   // A read the guest could not complete: a timeout or a refused connection.
   if (world.ctrFails > 0) {
     world.ctrFails -= 1;
@@ -498,18 +547,23 @@ function ctr() {
   if (
     !active('containerd') ||
     options['--namespace'] !== `org-${(world.org ?? '').replaceAll('-', '')}`
-  )
+  ) {
     return done(1);
+  }
   const key = list.join(' ');
-  if (key === 'tasks list')
+  if (key === 'tasks list') {
     out(
-      'TASK PID STATUS\n' +
-        world.tasks.map((task) => `${task.id}    ${task.pid}    RUNNING\n`).join(''),
+      `TASK PID STATUS\n${world.tasks
+        .map((task) => `${task.id}    ${task.pid}    RUNNING\n`)
+        .join('')}`,
     );
-  else if (key === 'containers list -q') out(world.containers.map((id) => id + '\n').join(''));
-  else if (key === 'snapshots ls')
-    out('KEY PARENT KIND\n' + world.snapshots.map((id) => `${id} sha256:00 Active\n`).join(''));
-  else return done(2);
+  } else if (key === 'containers list -q') {
+    out(world.containers.map((id) => `${id}\n`).join(''));
+  } else if (key === 'snapshots ls') {
+    out(`KEY PARENT KIND\n${world.snapshots.map((id) => `${id} sha256:00 Active\n`).join('')}`);
+  } else {
+    return done(2);
+  }
   return done(0);
 }
 
@@ -517,15 +571,18 @@ function nsenter() {
   const pid = Number(flag(args, '--target'));
   const task = world.tasks.find((item) => item.pid === pid);
   const command = args.slice(args.indexOf('--') + 1);
-  if (!task) return done(1);
+  if (!task) {
+    return done(1);
+  }
   if (command[0] === 'ip') {
     out(`2: eth0    inet ${task.address}/28 brd 10.84.0.15 scope global eth0\n`);
     return done(0);
   }
   if (command[0] === 'busybox' && command[1] === 'nslookup') {
     const options = command.slice(2).filter((arg) => arg.startsWith('-'));
-    if (options.some((option) => option !== '-type=a' || world.nslookupTypes === false))
+    if (options.some((option) => option !== '-type=a' || world.nslookupTypes === false)) {
       return done(1);
+    }
     const [queried, server] = command.slice(2).filter((arg) => !arg.startsWith('-'));
     const zone = queried.split('.').pop();
     out(`Server:\t\t${server}\nAddress:\t${server}:53\n\n`);
@@ -542,41 +599,48 @@ function nsenter() {
     out(`Name:\t${queried}\nAddress: ${task.address}\n\n`);
     return done(0);
   }
-  if (command[0] === 'busybox' && command[1] === 'wget') return done(world.httpFails ? 1 : 0);
+  if (command[0] === 'busybox' && command[1] === 'wget') {
+    return done(world.httpFails ? 1 : 0);
+  }
   return done(2);
 }
 
 function ip() {
   const key = args.join(' ');
   const extraAddresses = world.extraAddresses ?? '';
-  if (key === '-4 -o addr show dev eth0 scope global')
+  if (key === '-4 -o addr show dev eth0 scope global') {
     out(
       '2: eth0    inet 192.168.104.10/24 metric 100 brd 192.168.104.255 scope global dynamic eth0\n',
     );
-  else if (key === '-4 -o addr show')
+  } else if (key === '-4 -o addr show') {
     out(
-      '1: lo    inet 127.0.0.1/8 scope host lo\n2: eth0    inet 192.168.104.10/24 scope global eth0\n' +
-        extraAddresses,
+      `1: lo    inet 127.0.0.1/8 scope host lo\n2: eth0    inet 192.168.104.10/24 scope global eth0\n${
+        extraAddresses
+      }`,
     );
-  else if (key === '-4 route show default')
+  } else if (key === '-4 route show default') {
     out('default via 192.168.104.2 dev eth0 proto dhcp src 192.168.104.10 metric 100\n');
-  else if (key === '-4 route show table all')
-    out('default via 192.168.104.2 dev eth0 proto dhcp\n' + (world.extraRoutes ?? ''));
-  else if (args[0] === 'link' && args[1] === 'show')
+  } else if (key === '-4 route show table all') {
+    out(`default via 192.168.104.2 dev eth0 proto dhcp\n${world.extraRoutes ?? ''}`);
+  } else if (args[0] === 'link' && args[1] === 'show') {
     return done((world.links ?? []).includes(args[3]) ? 0 : 1);
-  else if (key === '-o link show')
+  } else if (key === '-o link show') {
     out(
-      '1: lo: <LOOPBACK,UP> mtu 65536\n2: eth0: <UP> mtu 1500\n' +
-        (world.links ?? []).map((link, i) => `${i + 3}: ${link}: <UP> mtu 1500\n`).join(''),
+      `1: lo: <LOOPBACK,UP> mtu 65536\n2: eth0: <UP> mtu 1500\n${(world.links ?? [])
+        .map((link, i) => `${i + 3}: ${link}: <UP> mtu 1500\n`)
+        .join('')}`,
     );
-  else if (key === 'netns list') out((world.netns ?? []).map((entry) => entry + '\n').join(''));
-  else return done(2);
+  } else if (key === 'netns list') {
+    out((world.netns ?? []).map((entry) => `${entry}\n`).join(''));
+  } else {
+    return done(2);
+  }
   return done(0);
 }
 
 function sha256sum() {
   if (args.includes('--check')) {
-    const file = args[args.length - 1];
+    const file = args.at(-1);
     const ok = readFileSync(file, 'utf8')
       .trim()
       .split('\n')
@@ -586,7 +650,7 @@ function sha256sum() {
       });
     return done(ok ? 0 : 1);
   }
-  const file = args.filter((arg) => arg !== '--')[0];
+  const file = args.find((arg) => arg !== '--');
   if (!existsSync(file)) {
     process.stderr.write(`sha256sum: ${file}: No such file\n`);
     return done(1);
@@ -597,18 +661,18 @@ function sha256sum() {
 
 const handlers = {
   uname: () => {
-    out((args[0] === '-s' ? (world.kernel ?? 'Linux') : (world.machine ?? 'aarch64')) + '\n');
+    out(`${args[0] === '-s' ? (world.kernel ?? 'Linux') : (world.machine ?? 'aarch64')}\n`);
     return done(0);
   },
   'systemd-detect-virt': () => {
     const virt = world.virt ?? 'kvm';
-    out(virt + '\n');
+    out(`${virt}\n`);
     return done(virt === 'none' ? 1 : 0);
   },
   stat: () => {
-    const path = args[args.length - 1];
+    const path = args.at(-1);
     if (world.stat?.[path]) {
-      out(world.stat[path] + '\n');
+      out(`${world.stat[path]}\n`);
       return done(0);
     }
     out(`0 ${(statSync(path).mode & 0o777).toString(8)}\n`);
@@ -624,11 +688,7 @@ const handlers = {
   sha256sum,
   // world.processes names executables; pgrep -x sees Linux's 15-character comm.
   pgrep: () =>
-    done(
-      (world.processes ?? []).some((process) => process.slice(0, 15) === args[args.length - 1])
-        ? 0
-        : 1,
-    ),
+    done((world.processes ?? []).some((process) => process.slice(0, 15) === args.at(-1)) ? 0 : 1),
   ss: () => {
     out(world.listeners ?? '');
     return done(0);
@@ -646,30 +706,36 @@ const handlers = {
       );
       return done(1);
     }
-    if (args[0] !== '--list') return done(1);
-    out((world.busyboxApplets ?? ['httpd', 'nslookup', 'wget']).join('\n') + '\n');
+    if (args[0] !== '--list') {
+      return done(1);
+    }
+    out(`${(world.busyboxApplets ?? ['httpd', 'nslookup', 'wget']).join('\n')}\n`);
     return done(0);
   },
   flock: () => done(0),
   mount: () => {
-    world.mounts.push(resolve(args[args.length - 1]));
+    world.mounts.push(resolve(args.at(-1)));
     return done(0);
   },
   umount: () => {
-    const target = resolve(args[args.length - 1]);
-    if ((world.stuckMounts ?? []).includes(target)) return done(32);
+    const target = resolve(args.at(-1));
+    if ((world.stuckMounts ?? []).includes(target)) {
+      return done(32);
+    }
     world.mounts = world.mounts.filter((item) => item !== target);
     return done(0);
   },
-  mountpoint: () => done(world.mounts.includes(resolve(args[args.length - 1])) ? 0 : 1),
+  mountpoint: () => done(world.mounts.includes(resolve(args.at(-1))) ? 0 : 1),
   findmnt: () => {
-    out(world.mounts.map((item) => item + '\n').join(''));
+    out(world.mounts.map((item) => `${item}\n`).join(''));
     return done(0);
   },
   sysctl: () => {
     if (args[0] === '-n') {
-      if (!(args[1] in world.sysctl)) return done(1);
-      out(world.sysctl[args[1]] + '\n');
+      if (!(args[1] in world.sysctl)) {
+        return done(1);
+      }
+      out(`${world.sysctl[args[1]]}\n`);
       return done(0);
     }
     for (const setting of args.filter((arg) => arg.includes('='))) {
@@ -683,7 +749,7 @@ const handlers = {
     return done(0);
   },
   truncate: () => {
-    writeFileSync(args[args.length - 1], '');
+    writeFileSync(args.at(-1), '');
     return done(0);
   },
   'mkfs.ext4': () => done(0),
@@ -696,15 +762,19 @@ const handlers = {
   },
   // cgroupfs removes a directory together with its interface files.
   rmdir: () => {
-    const path = resolve(args[args.length - 1]);
-    if (!path.startsWith(G + '/')) return done(1);
+    const path = resolve(args.at(-1));
+    if (!path.startsWith(`${G}/`)) {
+      return done(1);
+    }
     try {
       if (path.startsWith(join(G, 'sys/fs/cgroup'))) {
-        if (readdirSync(path, { withFileTypes: true }).some((entry) => entry.isDirectory()))
+        if (readdirSync(path, { withFileTypes: true }).some((entry) => entry.isDirectory())) {
           return done(1);
+        }
         const events = join(path, 'cgroup.events');
-        if (existsSync(events) && readFileSync(events, 'utf8').includes('populated 1'))
+        if (existsSync(events) && readFileSync(events, 'utf8').includes('populated 1')) {
           return done(1);
+        }
         rmSync(path, { recursive: true });
       } else {
         rmdirSync(path);

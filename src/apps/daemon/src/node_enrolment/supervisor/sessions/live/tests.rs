@@ -896,11 +896,7 @@ fn continuation_evidence_names_verified_issuers_only_once_installed() {
             }
             assert!(continuations().is_empty(), "{:?}", continuations());
             assert!(matches!(
-                deliver(
-                    heartbeat,
-                    &attestations,
-                    vec![forged.clone(), valid.clone()]
-                ),
+                deliver(heartbeat, &attestations, vec![forged, valid.clone()]),
                 Reply::Delivered
             ));
             // The replay is delivered again but installs nothing new.

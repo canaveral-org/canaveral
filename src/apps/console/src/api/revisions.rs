@@ -164,7 +164,7 @@ mod tests {
             "move": null,
         });
         let revision = Revision::from_read(&before).unwrap();
-        let mut report = before.clone();
+        let mut report = before;
         report["version"] = json!(7);
         report["observed"] = json!({ "sizeBytes": 1000, "attached": false });
         assert!(revision.same_settings(&Revision::from_read(&report).unwrap()));

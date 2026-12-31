@@ -6,6 +6,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+
 test('mirror binds metadata and rejects corrupt archives before apt receives bytes', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'canaveral-mirror-'));
   const hash = createHash('sha256').update('good').digest('hex');
@@ -15,8 +16,9 @@ test('mirror binds metadata and rejects corrupt archives before apt receives byt
     'Release.gpg': 'signature',
     'debian-Packages.xz': 'compressed index',
     'debian-Packages': `Filename: pool/a+1.deb\nSHA256: ${hash}\n`,
-  }))
+  })) {
     writeFileSync(join(root, name), bytes);
+  }
   writeFileSync(join(root, 'bin/curl'), '#!/bin/sh\ncat "$MIRROR_TEST_BYTES"\n', { mode: 0o700 });
   writeFileSync(join(root, 'bytes'), 'good');
   const child = spawn(
@@ -25,7 +27,7 @@ test('mirror binds metadata and rejects corrupt archives before apt receives byt
     {
       env: {
         ...process.env,
-        PATH: join(root, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(root, 'bin')}:${process.env.PATH}`,
         MIRROR_TEST_BYTES: join(root, 'bytes'),
       },
       stdio: 'ignore',
@@ -37,17 +39,17 @@ test('mirror binds metadata and rejects corrupt archives before apt receives byt
     rmSync(root, { recursive: true, force: true });
   });
   for (let n = 0; !existsSync(join(root, 'port')); n++) {
-    assert(n < 100);
+    assert.ok(n < 100);
     await new Promise((r) => setTimeout(r, 20));
   }
-  const origin = 'http://127.0.0.1:' + readFileSync(join(root, 'port'), 'utf8');
+  const origin = `http://127.0.0.1:${readFileSync(join(root, 'port'), 'utf8')}`;
   assert.equal(
-    await (await fetch(origin + '/dists/bookworm/Release')).text(),
+    await (await fetch(`${origin}/dists/bookworm/Release`)).text(),
     'authenticated release',
   );
-  assert.equal((await fetch(origin + '/dists/bookworm/InRelease')).status, 404);
-  assert.equal(await (await fetch(origin + '/pool/a%2b1.deb')).text(), 'good');
+  assert.equal((await fetch(`${origin}/dists/bookworm/InRelease`)).status, 404);
+  assert.equal(await (await fetch(`${origin}/pool/a%2b1.deb`)).text(), 'good');
   writeFileSync(join(root, 'bytes'), 'corrupt');
-  assert.equal((await fetch(origin + '/pool/a%2b1.deb')).status, 502);
-  assert.equal((await fetch(origin + '/pool/unknown.deb')).status, 404);
+  assert.equal((await fetch(`${origin}/pool/a%2b1.deb`)).status, 502);
+  assert.equal((await fetch(`${origin}/pool/unknown.deb`)).status, 404);
 });

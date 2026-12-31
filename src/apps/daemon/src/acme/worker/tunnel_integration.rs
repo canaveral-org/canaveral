@@ -164,7 +164,7 @@ async fn configure_tunnel_through_http_seals_the_provider_key() {
     let restored = checked
         .open_tunnel_secret(operation, false, &provider.key)
         .unwrap();
-    assert!(restored.as_slice() == KEY.as_bytes());
+    assert_eq!(restored.as_slice(), KEY.as_bytes());
     assert!(
         checked
             .open_tunnel_secret(operation, true, &provider.key)

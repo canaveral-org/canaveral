@@ -480,7 +480,7 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
             network(&format!("/run/netns/{}", link.workload))
         );
 
-        let limit = Instant::now() + Duration::from_secs(900);
+        let limit = Instant::now() + Duration::from_mins(15);
         while link.ssh(&key, address, "true").is_none() {
             assert!(
                 Instant::now() < limit,

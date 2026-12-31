@@ -54,8 +54,8 @@ import {
 } from './test-data.mjs';
 import { rustStdNotices, toolchainChannel } from './toolchain.mjs';
 
-const VERSION = '0.10.0-rc.1',
-  COMMIT = 'a'.repeat(40);
+const VERSION = '0.10.0-rc.1';
+const COMMIT = 'a'.repeat(40);
 const FORMAT = { schema: 50, raft: 47, snapshot: 'CNVSNP42' };
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const STD = { version: '1.99.1', bytes: Buffer.from('<p>Rust standard library notices</p>\n') };
@@ -72,18 +72,21 @@ function temporary(t) {
 
 /** A source tree with two registry packages, and placeholder builds for every target. */
 function fixture(t, { version = VERSION } = {}) {
-  const root = temporary(t),
-    builds = join(root, 'builds');
+  const root = temporary(t);
+  const builds = join(root, 'builds');
   writeFileSync(join(root, 'LICENSE'), 'MIT License\n');
   // The files copied into every release, as the repository has them.
-  for (const path of Object.values(EXTRA_ASSETS)) cpSync(join(ROOT, path), join(root, path));
+  for (const path of Object.values(EXTRA_ASSETS)) {
+    cpSync(join(ROOT, path), join(root, path));
+  }
   writeFileSync(join(root, 'THIRD_PARTY_NOTICES.md'), '# Third-party notices\n');
   for (const name of ['alpha', 'beta']) {
     mkdirSync(join(root, name));
     writeFileSync(join(root, name, 'LICENSE'), `Licence of ${name}\n`);
   }
-  for (const target of Object.keys(TARGETS))
+  for (const target of Object.keys(TARGETS)) {
     writePlaceholderBuild({ builds, target, version, commit: COMMIT, stateFormat: FORMAT });
+  }
   const item = (name, version, registry, license = 'MIT') => ({
     name,
     version,
@@ -136,7 +139,7 @@ function fixture(t, { version = VERSION } = {}) {
 function resum(directory) {
   const lines = readdirSync(directory)
     .filter((name) => name !== SUMS)
-    .sort()
+    .toSorted()
     .map((name) => `${sha256(readFileSync(join(directory, name)))}  ${name}\n`);
   writeFileSync(join(directory, SUMS), lines.join(''));
 }
@@ -150,14 +153,15 @@ test('two runs over the same inputs give the same bytes', (t) => {
     chmodSync(join(builds, target, 'canaveral'), 0o700);
   }
   run('second');
-  const names = readdirSync(join(root, 'first')).sort();
-  assert.deepEqual(names, [...coveredAssets(VERSION), SUMS].sort());
-  assert.deepEqual(readdirSync(join(root, 'second')).sort(), names);
-  for (const name of names)
+  const names = readdirSync(join(root, 'first')).toSorted();
+  assert.deepEqual(names, [...coveredAssets(VERSION), SUMS].toSorted());
+  assert.deepEqual(readdirSync(join(root, 'second')).toSorted(), names);
+  for (const name of names) {
     assert.ok(
       readFileSync(join(root, 'first', name)).equals(readFileSync(join(root, 'second', name))),
       name,
     );
+  }
 });
 
 test('an archive holds the binaries and licences without host details', (t) => {
@@ -167,8 +171,8 @@ test('an archive holds the binaries and licences without host details', (t) => {
     release.targets.map((item) => `${item.os}-${item.arch}`),
     Object.keys(TARGETS),
   );
-  const archive = join(root, 'out', archiveName(VERSION, 'linux-arm64')),
-    prefix = `canaveral-${VERSION}-linux-arm64/`;
+  const archive = join(root, 'out', archiveName(VERSION, 'linux-arm64'));
+  const prefix = `canaveral-${VERSION}-linux-arm64/`;
   const files = unpack(readFileSync(archive));
   assert.deepEqual(
     files.map((file) => [file.name, file.mode]),
@@ -252,7 +256,7 @@ test('verify fails on a missing, extra or altered asset', (t) => {
   );
   assert.throws(
     broken((at) =>
-      appendFileSync(join(at, SUMS), readFileSync(join(at, SUMS), 'utf8').split('\n')[0] + '\n'),
+      appendFileSync(join(at, SUMS), `${readFileSync(join(at, SUMS), 'utf8').split('\n')[0]}\n`),
     ),
     /invalid or repeated line/,
   );
@@ -264,8 +268,8 @@ test('verify fails on a missing, extra or altered asset', (t) => {
 
 test('verify compares consistent checksums with the release record', (t) => {
   const { root, run, verify } = fixture(t);
-  const directory = join(root, 'out'),
-    archive = join(directory, archiveName(VERSION, 'macos-arm64'));
+  const directory = join(root, 'out');
+  const archive = join(directory, archiveName(VERSION, 'macos-arm64'));
   const attempt = (change) => {
     rmSync(directory, { recursive: true, force: true });
     run('out');
@@ -293,7 +297,7 @@ test('verify compares consistent checksums with the release record', (t) => {
       writeFileSync(archive, bytes);
       const release = JSON.parse(readFileSync(join(directory, RECORD), 'utf8'));
       Object.assign(release.targets[2].archive, { sha256: sha256(bytes), size: bytes.length });
-      writeFileSync(join(directory, RECORD), JSON.stringify(release, null, 2) + '\n');
+      writeFileSync(join(directory, RECORD), `${JSON.stringify(release, null, 2)}\n`);
     }),
     /canaverald in .*macos-arm64.* differs/,
   );
@@ -331,11 +335,11 @@ test('every release carries the install script byte for byte', (t) => {
 
 test('package refuses builds that do not belong to the release', (t) => {
   const { root, builds, run } = fixture(t);
-  const directory = join(builds, 'linux-arm64'),
-    path = join(directory, 'build.json'),
-    original = readFileSync(path, 'utf8');
+  const directory = join(builds, 'linux-arm64');
+  const path = join(directory, 'build.json');
+  const original = readFileSync(path, 'utf8');
   const attempt = (change) => {
-    writeFileSync(path, JSON.stringify({ ...JSON.parse(original), ...change }, null, 2) + '\n');
+    writeFileSync(path, `${JSON.stringify({ ...JSON.parse(original), ...change }, null, 2)}\n`);
     return () => run('out');
   };
   assert.throws(attempt({ commit: 'b'.repeat(40) }), /is of commit b+, not a+/);
@@ -360,7 +364,7 @@ test('package refuses builds that do not belong to the release', (t) => {
   });
   cpSync(join(root, 'swapped', 'linux-x86_64'), directory, { recursive: true });
   const record = { ...JSON.parse(readFileSync(path, 'utf8')), target: 'linux-arm64' };
-  writeFileSync(path, JSON.stringify(record, null, 2) + '\n');
+  writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
   assert.throws(() => run('out'), /not an executable for linux-arm64/);
   writeFileSync(path, original);
   assert.throws(() => run('out'), /changed after they were described/);
@@ -431,8 +435,9 @@ test('the release record follows its schema', (t) => {
 
 test('records are read in the exact form they are written', () => {
   assert.deepEqual(parseRecord(Buffer.from('{\n  "a": 1\n}\n')), { a: 1 });
-  for (const text of ['{"a":1}', '{\n  "a": 2,\n  "a": 1\n}\n', '{\n  "a": 1\n}\n\n'])
+  for (const text of ['{"a":1}', '{\n  "a": 2,\n  "a": 1\n}\n', '{\n  "a": 1\n}\n\n']) {
     assert.throws(() => parseRecord(Buffer.from(text)), /not written by the release tooling/);
+  }
 });
 
 test('the state format line is read as the installer reads it', () => {
@@ -524,8 +529,8 @@ test('dependency facts come from Cargo and unknown sources fail', () => {
     'version = 4\n\n[[package]]\nname = "alpha"\nversion = "1.0.0"\nchecksum = "abc"\n\n[[package]]\nname = "local"\nversion = "0.1.0"\n';
   assert.deepEqual([...lockChecksums(lock)], [['alpha@1.0.0', 'abc']]);
   assert.throws(() => parseTree('alpha\n'), /Unexpected cargo tree line/);
-  const trees = { canaverald: parseTree('0 alpha v1.0.0\n') },
-    item = { name: 'alpha', version: '1.0.0', manifest_path: '/x/Cargo.toml', license: 'MIT' };
+  const trees = { canaverald: parseTree('0 alpha v1.0.0\n') };
+  const item = { name: 'alpha', version: '1.0.0', manifest_path: '/x/Cargo.toml', license: 'MIT' };
   assert.throws(
     () => combine({ packages: [] }, trees, new Map()),
     /does not describe alpha@1\.0\.0/,
@@ -572,8 +577,8 @@ const fakeRustc =
     args[0] === '--version' ? version : `${join(root, 'sysroot')}\n`;
 
 test('the standard library notices come from the pinned toolchain', (t) => {
-  const root = temporary(t),
-    docs = join(root, 'sysroot', 'share', 'doc', 'rust');
+  const root = temporary(t);
+  const docs = join(root, 'sysroot', 'share', 'doc', 'rust');
   writeFileSync(
     join(root, 'rust-toolchain.toml'),
     '[toolchain]\nchannel = "1.99.1"\nprofile = "minimal"\n',
@@ -614,7 +619,7 @@ test('every archive and SBOM carries the standard library notices', (t) => {
   const release = run('out');
   for (const target of release.targets) {
     const files = unpack(readFileSync(join(root, 'out', target.archive.name)));
-    assert.ok(files.find((file) => file.name.endsWith('/' + STD_NOTICES)).bytes.equals(STD.bytes));
+    assert.ok(files.find((file) => file.name.endsWith(`/${STD_NOTICES}`)).bytes.equals(STD.bytes));
     const sbom = JSON.parse(readFileSync(join(root, 'out', target.sbom.name), 'utf8'));
     assert.deepEqual(sbom.components.find((item) => item.name === 'rust-std').properties, [
       { name: 'canaveral:notices:sha256', value: sha256(STD.bytes) },
@@ -645,7 +650,7 @@ function elf(needs, machine = 62, { bss = 0 } = {}) {
   const names = [];
   const string = (text) => {
     const at = Buffer.concat(names).length + 1;
-    names.push(Buffer.from(text + '\0', 'latin1'));
+    names.push(Buffer.from(`${text}\0`, 'latin1'));
     return at;
   };
   const entries = Object.entries(needs).map(([file, versions], index, all) => {
@@ -661,15 +666,15 @@ function elf(needs, machine = 62, { bss = 0 } = {}) {
     }
     return entry;
   });
-  const strings = Buffer.concat([Buffer.alloc(1), ...names]),
-    verneed = Buffer.concat(entries);
+  const strings = Buffer.concat([Buffer.alloc(1), ...names]);
+  const verneed = Buffer.concat(entries);
   const header = Buffer.alloc(64);
-  header.write('\x7fELF\x02\x01\x01', 'latin1');
+  header.write('\x7FELF\x02\x01\x01', 'latin1');
   header.writeUInt16LE(2, 16);
   header.writeUInt16LE(machine, 18);
-  const count = bss ? 4 : 3,
-    table = Buffer.alloc(count * 64),
-    tableOffset = 64 + strings.length + verneed.length;
+  const count = bss ? 4 : 3;
+  const table = Buffer.alloc(count * 64);
+  const tableOffset = 64 + strings.length + verneed.length;
   const section = (index, type, offset, size, link = 0, info = 0) => {
     table.writeUInt32LE(type, index * 64 + 4);
     table.writeBigUInt64LE(BigInt(offset), index * 64 + 24);
@@ -679,16 +684,18 @@ function elf(needs, machine = 62, { bss = 0 } = {}) {
   };
   section(1, 3, 64, strings.length);
   section(2, 0x6ffffffe, 64 + strings.length, verneed.length, 1, entries.length);
-  if (bss) section(3, 8, tableOffset, bss);
+  if (bss) {
+    section(3, 8, tableOffset, bss);
+  }
   header.writeBigUInt64LE(BigInt(tableOffset), 0x28);
   header.writeUInt16LE(64, 0x3a);
   header.writeUInt16LE(count, 0x3c);
   return Buffer.concat([header, strings, verneed, table]);
 }
 
-const LC_BUILD_VERSION = 0x32,
-  LC_VERSION_MIN_MACOSX = 0x24,
-  LC_UUID = 0x1b;
+const LC_BUILD_VERSION = 0x32;
+const LC_VERSION_MIN_MACOSX = 0x24;
+const LC_UUID = 0x1b;
 const packed = (major, minor, patch = 0) => (major << 16) | (minor << 8) | patch;
 /** A 64-bit arm64 Mach-O executable with the given load commands, each `[command, ...words]`. */
 function macho(commands) {
@@ -696,7 +703,9 @@ function macho(commands) {
     const body = Buffer.alloc(8 + 4 * words.length);
     body.writeUInt32LE(command, 0);
     body.writeUInt32LE(body.length, 4);
-    words.forEach((word, index) => body.writeUInt32LE(word, 8 + 4 * index));
+    for (const [index, word] of words.entries()) {
+      body.writeUInt32LE(word, 8 + 4 * index);
+    }
     return body;
   });
   const header = Buffer.alloc(32);
@@ -730,8 +739,9 @@ test('a Linux binary may need no glibc newer than the floor', () => {
     'GLIBC_2.4',
     'GLIBC_PRIVATE',
   ]);
-  for (const target of ['linux-x86_64', 'linux-arm64'])
+  for (const target of ['linux-x86_64', 'linux-arm64']) {
     checkPlatformFloor('canaverald', debian, target);
+  }
   // Versions compare by number, and every library that glibc provides counts.
   const newer = elf({
     'libc.so.6': ['GLIBC_2.17'],
@@ -772,8 +782,8 @@ test('a malformed ELF section table is refused', () => {
     change(bytes);
     return () => elfVersionNeeds(bytes);
   };
-  const tableOffset = Number(good.readBigUInt64LE(0x28)),
-    verneedOffset = Number(good.readBigUInt64LE(tableOffset + 2 * 64 + 24));
+  const tableOffset = Number(good.readBigUInt64LE(0x28));
+  const verneedOffset = Number(good.readBigUInt64LE(tableOffset + 2 * 64 + 24));
   assert.throws(
     broken((bytes) => bytes.writeBigUInt64LE(BigInt(good.length), 0x28)),
     /malformed ELF section table/,
@@ -917,16 +927,18 @@ test('package and describe refuse binaries above the platform floors', (t) => {
   const { root, builds, run } = fixture(t);
   /** Replace one target's placeholders with a real-looking build of these binaries. */
   const rebuild = (target, bytes) => {
-    const directory = join(builds, target),
-      record = JSON.parse(readFileSync(join(directory, 'build.json'), 'utf8'));
-    for (const name of ['canaverald', 'canaveral']) writeFileSync(join(directory, name), bytes);
+    const directory = join(builds, target);
+    const record = JSON.parse(readFileSync(join(directory, 'build.json'), 'utf8'));
+    for (const name of ['canaverald', 'canaveral']) {
+      writeFileSync(join(directory, name), bytes);
+    }
     record.binaries = record.binaries.map((file) => ({
       ...file,
       sha256: sha256(bytes),
       size: bytes.length,
     }));
     delete record.test_data;
-    writeFileSync(join(directory, 'build.json'), JSON.stringify(record, null, 2) + '\n');
+    writeFileSync(join(directory, 'build.json'), `${JSON.stringify(record, null, 2)}\n`);
   };
   rebuild('linux-x86_64', elf({ 'libc.so.6': ['GLIBC_2.36'] }));
   rebuild('linux-arm64', elf({ 'libc.so.6': ['GLIBC_2.17'] }, 183));
@@ -939,7 +951,9 @@ test('package and describe refuse binaries above the platform floors', (t) => {
   assert.throws(() => run('macos'), /canaverald for macos-arm64 needs macOS 26\.0/);
   rebuild('macos-arm64', macho([UUID]));
   assert.throws(() => run('unknown'), /has no LC_BUILD_VERSION/);
-  for (const name of ['glibc', 'macos', 'unknown']) assert.ok(!existsSync(join(root, name)));
+  for (const name of ['glibc', 'macos', 'unknown']) {
+    assert.ok(!existsSync(join(root, name)));
+  }
   // describe checks before it runs anything.
   rebuild('macos-arm64', macho([buildVersion(26, 0)]));
   assert.throws(
@@ -965,10 +979,10 @@ test('package and describe refuse binaries above the platform floors', (t) => {
 
 /** Mark one target's placeholder build as signed with `signature`, as describe records it. */
 function recordSignature(builds, target, signature) {
-  const path = join(builds, target, 'build.json'),
-    record = JSON.parse(readFileSync(path, 'utf8'));
+  const path = join(builds, target, 'build.json');
+  const record = JSON.parse(readFileSync(path, 'utf8'));
   record.signature = signature;
-  writeFileSync(path, JSON.stringify(record, null, 2) + '\n');
+  writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
 }
 
 test('describe records the macOS signature and refuses one without Developer ID', (t) => {
@@ -1017,10 +1031,11 @@ test('describe records the macOS signature and refuses one without Developer ID'
     /signed differently: adhoc and developer-id/,
   );
   // describe reads the signature before it runs a binary.
-  const { builds } = fixture(t),
-    directory = join(builds, 'macos-arm64');
-  for (const name of ['canaverald', 'canaveral'])
+  const { builds } = fixture(t);
+  const directory = join(builds, 'macos-arm64');
+  for (const name of ['canaverald', 'canaveral']) {
     writeFileSync(join(directory, name), signed('signed'));
+  }
   assert.throws(
     () =>
       describeBuild({
@@ -1031,8 +1046,9 @@ test('describe records the macOS signature and refuses one without Developer ID'
       }),
     /not with a Developer ID Application certificate/,
   );
-  for (const name of ['canaverald', 'canaveral'])
+  for (const name of ['canaverald', 'canaveral']) {
     writeFileSync(join(directory, name), macho([buildVersion(15, 0)]));
+  }
   assert.throws(
     () => describeBuild({ directory, target: 'macos-arm64', commit: COMMIT }),
     /is unsigned/,
@@ -1062,7 +1078,7 @@ test('a candidate may be ad-hoc signed and a final release may not', (t) => {
   cpSync(join(final.root, 'signed'), copy, { recursive: true });
   const record = JSON.parse(readFileSync(join(copy, RECORD), 'utf8'));
   record.targets[2].signature = 'adhoc';
-  writeFileSync(join(copy, RECORD), JSON.stringify(record, null, 2) + '\n');
+  writeFileSync(join(copy, RECORD), `${JSON.stringify(record, null, 2)}\n`);
   resum(copy);
   assert.throws(
     () => final.verify('edited'),

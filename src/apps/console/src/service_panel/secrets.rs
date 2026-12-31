@@ -198,7 +198,7 @@ impl ServicePanel {
         if !offers.is_empty() {
             let give: kit::OnSelect = Rc::new(move |window, cx| {
                 let _ = service.update(cx, |service, cx| {
-                    service.give_secret(offers.clone(), window, cx)
+                    service.give_secret(offers.clone(), window, cx);
                 });
             });
             entries.push((entry(words::USE), give));

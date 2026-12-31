@@ -63,7 +63,10 @@ pub(super) struct Claim {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 // A test-only message that is built once per exchange.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only a few exist at a time, so a box saves nothing"
+)]
 pub(super) enum Request {
     Claim(Claim),
     /// The sender durably recorded this receipt, which the receiver issued.
@@ -73,7 +76,10 @@ pub(super) enum Request {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 // A test-only message that is built once per exchange.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only a few exist at a time, so a box saves nothing"
+)]
 pub(super) enum Reply {
     /// The receiver's durable receipt after it took the claimant's approval.
     Converted(Receipt),
@@ -85,7 +91,10 @@ pub(super) enum Reply {
 
 /// What the receiving side does with its reply. Only tests inject a fault.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only a few exist at a time, so a box saves nothing"
+)]
 pub(super) enum ReplyFate {
     Send,
     /// The reply is lost: the store has acted and the channel closes.

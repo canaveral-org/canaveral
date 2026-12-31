@@ -17,7 +17,7 @@ pub(super) struct Source {
 }
 
 impl Source {
-    pub fn open(path: &Path) -> Result<Self, Problem> {
+    pub(super) fn open(path: &Path) -> Result<Self, Problem> {
         absolute(path)?;
         let unusable = |_| Problem::local("file_not_readable");
         // Opening a pipe would wait for its other side.
@@ -27,7 +27,7 @@ impl Source {
         File::open(path).and_then(Self::measure).map_err(unusable)
     }
 
-    pub fn measure(mut file: File) -> io::Result<Self> {
+    pub(super) fn measure(mut file: File) -> io::Result<Self> {
         let mut hash = Sha256::new();
         let (mut part, mut bytes) = (vec![0; 64 * 1024], 0);
         file.rewind()?;
@@ -58,7 +58,7 @@ pub(super) struct Arrival {
 }
 
 impl Arrival {
-    pub fn prepare(path: &Path, replace: bool) -> Result<Self, Problem> {
+    pub(super) fn prepare(path: &Path, replace: bool) -> Result<Self, Problem> {
         absolute(path)?;
         let refused = |code: &str| Err(Problem::local(code));
         match std::fs::symlink_metadata(path) {
@@ -82,13 +82,13 @@ impl Arrival {
         })
     }
 
-    pub fn write(&mut self, part: &[u8]) -> Result<(), Problem> {
+    pub(super) fn write(&mut self, part: &[u8]) -> Result<(), Problem> {
         self.hash.update(part);
         let written = self.file.write_all(part);
         written.map_err(|_| Problem::local("file_not_writable"))
     }
 
-    pub fn keep(self, sha256: &str) -> Result<(), Problem> {
+    pub(super) fn keep(self, sha256: &str) -> Result<(), Problem> {
         if format!("{:x}", self.hash.finalize()) != sha256 {
             return Err(Problem::local("integrity_mismatch"));
         }

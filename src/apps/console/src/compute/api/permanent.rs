@@ -45,9 +45,9 @@ impl Kind {
     /// The contract's name of the kind, which its spec's workload names.
     fn name(self) -> &'static str {
         match self {
-            Kind::Vm => "vm",
-            Kind::Service => "service",
-            Kind::Route => "route",
+            Self::Vm => "vm",
+            Self::Service => "service",
+            Self::Route => "route",
         }
     }
 }

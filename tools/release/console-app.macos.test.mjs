@@ -35,8 +35,8 @@ function program(
   directory,
   { minimum = '15.0', arch = 'arm64', prints = versionLine(BUILD), library } = {},
 ) {
-  const source = join(directory, 'program.c'),
-    output = join(directory, 'program');
+  const source = join(directory, 'program.c');
+  const output = join(directory, 'program');
   writeFileSync(
     source,
     `#include <stdio.h>\nint main(void) { fputs(${JSON.stringify(prints)}, stdout); return 0; }\n`,
@@ -57,8 +57,8 @@ const resign = (app, ...args) =>
   execFileSync('codesign', ['--force', ...args, '--sign', '-', app], { stdio: 'pipe' });
 
 test('a bundle is complete, signed with the hardened runtime and runs', { skip: mac }, (t) => {
-  const directory = temporary(t),
-    app = build(directory);
+  const directory = temporary(t);
+  const app = build(directory);
   assert.deepEqual(checkApp(app), BUILD);
   assert.throws(
     () => checkApp(app, { signature: 'developer-id' }),
@@ -66,8 +66,8 @@ test('a bundle is complete, signed with the hardened runtime and runs', { skip: 
   );
 
   // What comes out of the archive is the same app.
-  const archive = zipApp(app, directory, BUILD),
-    unpacked = join(directory, 'unpacked');
+  const archive = zipApp(app, directory, BUILD);
+  const unpacked = join(directory, 'unpacked');
   assert.match(archive, /canaveral-console-1\.2\.3-45-macos-arm64\.zip$/);
   execFileSync('ditto', ['-x', '-k', archive, unpacked]);
   assert.deepEqual(checkApp(join(unpacked, APP)), BUILD);
@@ -103,8 +103,8 @@ test('a bundle can be checked without running anything of it', { skip: mac }, (t
 });
 
 test('a changed bundle is refused', { skip: mac }, (t) => {
-  const directory = temporary(t),
-    original = build(directory);
+  const directory = temporary(t);
+  const original = build(directory);
   const changed = (change) => {
     const app = join(mkdtempSync(join(directory, 'changed-')), APP);
     cpSync(original, app, { recursive: true });

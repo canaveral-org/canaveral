@@ -26,7 +26,7 @@ pub fn state(state: &OrganisationState) -> &str {
         OrganisationState::Active => "Active",
         OrganisationState::Disabled => "Disabled",
         // A state that this version does not know, as the API names it.
-        other => other.as_str(),
+        other @ OrganisationState::Unknown(_) => other.as_str(),
     }
 }
 
@@ -34,7 +34,7 @@ pub fn owner_setup(setup: &OwnerSetup) -> &str {
     match setup {
         OwnerSetup::Complete => "Set up",
         OwnerSetup::Pending => "Not set up yet",
-        other => other.as_str(),
+        other @ OwnerSetup::Unknown(_) => other.as_str(),
     }
 }
 

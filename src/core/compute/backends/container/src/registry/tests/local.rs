@@ -83,7 +83,7 @@ impl Engine {
 }
 
 impl Store for Engine {
-    fn namespace(&self) -> &str {
+    fn namespace(&self) -> &'static str {
         "org-fixture"
     }
 
@@ -169,7 +169,7 @@ impl Store for Engine {
                 if !kept.layers.contains_key(&chain) {
                     let directory = self.folder.path().join(Uuid::new_v4().to_string());
                     let contents = &entries[&text(&layer["digest"])];
-                    tar::Archive::new(&contents[..]).unpack(&directory).unwrap();
+                    tar::Archive::new(&**contents).unpack(&directory).unwrap();
                     let (parent, files) = (top.clone(), None);
                     let layer = Unpacked {
                         parent,

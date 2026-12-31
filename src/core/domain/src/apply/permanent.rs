@@ -499,7 +499,7 @@ fn validate_spec(
 fn active_host(reader: &impl Reader, actor: NodeActor) -> Decision<Node> {
     let node = mutation::cluster_view::node_at(reader, actor).map_err(|err| match err {
         Failure::Rejected(_) => Failure::Rejected(ErrorCode::PermanentReportAuthority),
-        other => other,
+        other @ Failure::Store(_) => other,
     })?;
     if node.cluster.state != NodeState::Active || node.cluster.placement.fenced {
         return Err(ErrorCode::PermanentReportAuthority.into());
@@ -1423,7 +1423,7 @@ pub(super) fn restart_suppressed(
 /// The restart back-off after `attempts` counted exits: it doubles per exit
 /// from one tick and is capped at 64 ticks.
 pub(super) fn restart_delay(attempts: u32) -> u64 {
-    1u64 << attempts.min(6)
+    1_u64 << attempts.min(6)
 }
 
 /// Whether a committed exit asks for an in-place restart whose back-off has
@@ -2774,7 +2774,7 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
                 .map(|_| ())
                 .map_err(|error| match error {
                     Failure::Rejected(_) => Failure::Rejected(ErrorCode::PermanentReportAuthority),
-                    other => other,
+                    other @ Failure::Store(_) => other,
                 })
         }
         _ => Ok(()),

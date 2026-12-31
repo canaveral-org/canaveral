@@ -50,8 +50,8 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Decode(error) => write!(f, "{error}"),
-            Error::Invalid(invalid) => write!(f, "{invalid}"),
+            Self::Decode(error) => write!(f, "{error}"),
+            Self::Invalid(invalid) => write!(f, "{invalid}"),
         }
     }
 }

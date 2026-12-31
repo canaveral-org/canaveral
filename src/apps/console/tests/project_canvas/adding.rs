@@ -204,7 +204,7 @@ async fn a_large_canvas_opens_centred_at_the_largest_text_size(cx: &mut TestAppC
             .display_nodes(Zoom::Normal)
             .filter_map(|node| match node {
                 DisplayNode::Block { id, .. } => view.block_bounds(id),
-                _ => None,
+                DisplayNode::Group { .. } => None,
             });
         let overview = cards
             .reduce(|area, card| {
@@ -659,7 +659,7 @@ async fn check_held_block(cx: &mut TestAppContext, mut shop: Shop, change: impl 
     assert_eq!(position(cx), before);
 }
 
-pub fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+pub(crate) fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
     cx.update_window(window, |_, window, cx| {
         let down = MouseDownEvent {
             button: MouseButton::Right,
@@ -984,7 +984,7 @@ fn said_on_block(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) -> Str
     cx.update(|cx| {
         let view = screen.read(cx).view().unwrap().read(cx);
         match view.canvas().view(BlockId(3), Zoom::Normal) {
-            Some(BlockView::Known(block)) => block.state.clone().unwrap().text.to_string(),
+            Some(BlockView::Known(block)) => block.state.unwrap().text,
             other => panic!("the block is not known: {other:?}"),
         }
     })
@@ -1307,7 +1307,7 @@ async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppCo
     answer_places(&fixture, &json!([]));
     answer_places(&fixture, &json!([]));
     stop_moving(cx);
-    let [saved] = &saves(&fixture)[..] else {
+    let [saved] = &*saves(&fixture) else {
         panic!("one service is one save: {:?}", saves(&fixture));
     };
     let saved = saved["places"].as_array().unwrap();

@@ -240,20 +240,19 @@ impl InternetPath {
         // side names them as well, for when the host's rules are gone.
         let (own, broadcasts) = self.host_addresses()?;
         let named: BTreeSet<Ipv4Addr> = denied.iter().chain(&own).copied().collect();
-        let denied = &named.into_iter().collect::<Vec<_>>()[..];
+        let denied = &*named.into_iter().collect::<Vec<_>>();
         let links = self.host_links()?;
-        let handoff = match self.ready_handoff(&links)? {
-            Some(handoff) => handoff,
-            None => {
-                self.remove_link()?;
-                let routes = self.tools.ip.run(&crate::range::ROUTE_LIST, None)?;
-                let handoff = Handoff::free(&routes)?;
-                // Both sides drop everything before the link exists.
-                self.install_mesh(denied, None)?;
-                self.install_host(handoff, None, denied, false)?;
-                self.create_link(handoff)?;
-                handoff
-            }
+        let handoff = if let Some(handoff) = self.ready_handoff(&links)? {
+            handoff
+        } else {
+            self.remove_link()?;
+            let routes = self.tools.ip.run(&crate::range::ROUTE_LIST, None)?;
+            let handoff = Handoff::free(&routes)?;
+            // Both sides drop everything before the link exists.
+            self.install_mesh(denied, None)?;
+            self.install_host(handoff, None, denied, false)?;
+            self.create_link(handoff)?;
+            handoff
         };
         // Without this the kernel answers no route question for the link.
         write_setting(&forwarding(HOST_LINK), "1")?;
@@ -798,8 +797,8 @@ fn listing(json: &[u8]) -> Result<String, Error> {
                     .get("flags")
                     .is_some_and(|flags| flags.to_string().contains("\"dynamic\""));
                 fields.retain(|name, _| {
-                    !matches!(name.as_str(), "handle" | "metainfo" | "packets" | "bytes")
-                        && !(filled_by_packets && name == "elem")
+                    !(matches!(name.as_str(), "handle" | "metainfo" | "packets" | "bytes")
+                        || filled_by_packets && name == "elem")
                 });
                 fields.values_mut().for_each(strip);
             }

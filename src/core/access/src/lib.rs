@@ -362,9 +362,8 @@ impl CapabilityHop for LocalCapabilityHop {
                 Err(mpsc::error::TrySendError::Full(_)) => return Err(ErrorCode::CapabilityBusy),
                 Err(mpsc::error::TrySendError::Closed(_)) => return Err(session.failure().await),
             }
-            let result = match result.await {
-                Ok(reply) => reply,
-                Err(_) => return Err(session.failure().await),
+            let Ok(result) = result.await else {
+                return Err(session.failure().await);
             };
             self.check(caller).await?;
             result

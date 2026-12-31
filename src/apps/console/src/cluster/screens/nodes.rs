@@ -212,7 +212,7 @@ impl NodesScreen {
                 })
                 .on_prepaint(move |_, window, cx| {
                     // Back, Forward and links can leave focus on all the content.
-                    let panel = panel.clone();
+                    let panel = panel;
                     window.defer(cx, move |window, cx| {
                         if window
                             .focused(cx)
@@ -560,7 +560,7 @@ impl NodesScreen {
                         ButtonKind::Usual,
                         ButtonState::Ready,
                         cx.listener(move |this, _, window, cx| {
-                            this.membership(step.clone(), window, cx)
+                            this.membership(step.clone(), window, cx);
                         }),
                     )
                     .into_any_element()

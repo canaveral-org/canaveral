@@ -1,16 +1,23 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { resolve, join } from 'node:path';
+
 const roots = process.argv.slice(2).map((p) => resolve(p));
 async function walk(path) {
   const s = fs.lstatSync(path);
   if (s.isDirectory()) {
-    for (const name of fs.readdirSync(path).sort()) await walk(join(path, name));
+    for (const name of fs.readdirSync(path).toSorted()) {
+      await walk(join(path, name));
+    }
     return;
   }
-  if (!s.isFile() || s.nlink !== 1) throw Error(`unsafe report input ${path}`);
+  if (!s.isFile() || s.nlink !== 1) {
+    throw new Error(`unsafe report input ${path}`);
+  }
   const hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(path)) hash.update(chunk);
+  for await (const chunk of fs.createReadStream(path)) {
+    hash.update(chunk);
+  }
   files.push({
     path,
     size: s.size,
@@ -19,7 +26,9 @@ async function walk(path) {
   });
 }
 const files = [];
-for (const root of roots) await walk(root);
+for (const root of roots) {
+  await walk(root);
+}
 console.log(
   JSON.stringify(
     {

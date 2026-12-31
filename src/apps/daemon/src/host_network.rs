@@ -23,7 +23,10 @@ enum Action {
 /// file system and WireGuard link. Run `prepare` as root after each boot; it
 /// changes nothing that is already there. `remove` leaves nothing behind.
 #[derive(Args)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(crate) struct HostNetwork {
     action: Action,
     #[arg(long, default_value = NAMESPACE)]
@@ -153,8 +156,7 @@ fn check(port: u16, linked: bool) -> Result<(), Failure> {
     }));
     if let Some(error) = free_port(port).err().filter(|_| !linked) {
         problems.push(format!(
-            "UDP port {} is not free for the mesh: {error}. Stop what uses it.",
-            port
+            "UDP port {port} is not free for the mesh: {error}. Stop what uses it."
         ));
     }
     if problems.is_empty() {

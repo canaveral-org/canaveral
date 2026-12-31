@@ -152,7 +152,11 @@ impl Origin for StalledReader {
 }
 struct KeepWriter(
     tokio::io::DuplexStream,
-    #[allow(dead_code)] tokio::io::DuplexStream,
+    #[allow(
+        dead_code,
+        reason = "held, never read: dropping the writer ends the stream"
+    )]
+    tokio::io::DuplexStream,
 );
 impl tokio::io::AsyncRead for KeepWriter {
     fn poll_read(
@@ -674,7 +678,7 @@ async fn pin_and_collect_have_a_deterministic_winner() {
             *hook.borrow_mut() = Some(Box::new(move || {
                 entered.send(()).unwrap();
                 paused.recv_timeout(WAIT).unwrap();
-            }))
+            }));
         });
         collector.collect(id, op(4), &floors(1, &[]))
     });
@@ -1786,7 +1790,7 @@ async fn degraded_open_refuses_fetch_until_collection_restores_the_reserve() {
             assert_eq!(
                 cache.test_fetch_admission(new_id, new_revision, op(1), origin),
                 Err(Error::DiskFull)
-            )
+            );
         },
     );
     let root = path.clone();

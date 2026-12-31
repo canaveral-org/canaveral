@@ -9,11 +9,7 @@ use std::sync::Weak;
 struct Echo(StateLock<Vec<Uuid>>);
 
 impl AnswerPeers for Echo {
-    fn answer<'a>(
-        &'a self,
-        peer: PeerIdentity,
-        question: Vec<u8>,
-    ) -> Task<'a, io::Result<Vec<u8>>> {
+    fn answer(&self, peer: PeerIdentity, question: Vec<u8>) -> Task<'_, io::Result<Vec<u8>>> {
         Box::pin(async move {
             self.0.lock().unwrap().push(peer.node_id);
             match question.as_slice() {

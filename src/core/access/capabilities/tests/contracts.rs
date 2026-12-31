@@ -319,7 +319,7 @@ fn stream_roles_and_reply_shapes_cover_all_ten_capabilities() {
         match role {
             Some(StreamRole::Tunnel) => assert!(call.arguments["stream"].as_u64().unwrap() > 0),
             Some(StreamRole::ForwardControl | StreamRole::DisplayControl) => {
-                assert!(call.arguments["control"].as_u64().unwrap() > 0)
+                assert!(call.arguments["control"].as_u64().unwrap() > 0);
             }
             _ => assert!(
                 call.arguments.get("stream").is_none() && call.arguments.get("control").is_none()

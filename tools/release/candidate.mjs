@@ -72,19 +72,24 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
  * left unchecked.
  */
 export function checkFrozenGoldens(version, root = ROOT) {
-  if (compareVersions(version, FORWARD_MIGRATION_FROM) < 0) return;
+  if (compareVersions(version, FORWARD_MIGRATION_FROM) < 0) {
+    return;
+  }
   const manifest = readManifest(root);
-  if (!manifest.frozen_at)
+  if (!manifest.frozen_at) {
     throw new Error(
       `Version ${version} needs the state goldens frozen: from ${FORWARD_MIGRATION_FROM} every release migrates existing state forward. Run node tools/release/goldens.mjs freeze v${FORWARD_MIGRATION_FROM} in the change that prepares ${FORWARD_MIGRATION_FROM}.`,
     );
+  }
   const { problems, untagged } = checkFrozen(root, manifest);
-  if (problems.length)
+  if (problems.length > 0) {
     throw new Error(`The state goldens do not match ${MANIFEST}:\n${problems.join('\n')}`);
-  if (untagged.length && compareVersions(version, versionFromTag(manifest.frozen_at)) > 0)
+  }
+  if (untagged.length > 0 && compareVersions(version, versionFromTag(manifest.frozen_at)) > 0) {
     throw new Error(
       `Version ${version} is above ${manifest.frozen_at}, but that tag is not in the checkout, so the frozen goldens cannot be compared with it. Fetch the tags.`,
     );
+  }
 }
 
 /** The value of the repository variable CANAVERAL_MACOS_SIGNING once Developer ID signing is set up. */
@@ -98,13 +103,15 @@ export const MACOS_SIGNING_ENABLED = 'enabled';
  */
 export function planCandidate({ version, root = ROOT, macosSigning }) {
   const parsed = parseVersion(version);
-  if (parsed.rc === undefined && macosSigning !== MACOS_SIGNING_ENABLED)
+  if (parsed.rc === undefined && macosSigning !== MACOS_SIGNING_ENABLED) {
     throw new Error(
       `Version ${version} is final. A final release needs Developer ID signing of the macOS binaries; candidates (-rc.N) may be ad-hoc signed.`,
     );
+  }
   checkWorkspaceVersion(version, root);
-  if (JSON.stringify(Object.keys(BUILDERS)) !== JSON.stringify(Object.keys(TARGETS)))
+  if (JSON.stringify(Object.keys(BUILDERS)) !== JSON.stringify(Object.keys(TARGETS))) {
     throw new Error('Every release target needs one builder.');
+  }
   return {
     version,
     tag: `v${version}`,
@@ -124,7 +131,9 @@ export function planCandidate({ version, root = ROOT, macosSigning }) {
 /** A GitHub REST call. Resolves to `{ status, value }`; only a network failure throws. */
 async function github(fetch, path, { token, api = GITHUB_API } = {}) {
   const headers = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' };
-  if (token) headers.authorization = `Bearer ${token}`;
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  }
   const response = await fetch(`${api}${path}`, { headers });
   const text = await response.text();
   let value;
@@ -138,10 +147,11 @@ async function github(fetch, path, { token, api = GITHUB_API } = {}) {
 
 async function githubOk(fetch, path, options, what) {
   const { status, value } = await github(fetch, path, options);
-  if (status !== 200)
+  if (status !== 200) {
     throw new Error(
       `Reading ${what} answered ${status}: ${JSON.stringify(value?.message ?? value)}.`,
     );
+  }
   return value;
 }
 
@@ -176,8 +186,9 @@ export async function readMainVerification({
       run.head_branch === 'main' &&
       run.event === 'push',
   );
-  if (!matching.length)
+  if (matching.length === 0) {
     throw new Error(`No '${MAIN_VALIDATION.name}' run exists for a push of ${commit} to main.`);
+  }
   // A listed run carries its latest attempt; a newer run of the same commit wins.
   const run = matching.reduce((latest, item) => (item.id > latest.id ? item : latest));
   if (run.status !== 'completed' || run.conclusion !== 'success') {
@@ -207,13 +218,17 @@ export async function checkPlan({
   readVerification,
 }) {
   const plan = planCandidate({ version, root, macosSigning });
-  if (ref !== 'refs/heads/main')
+  if (ref !== 'refs/heads/main') {
     throw new Error(`Candidates are built from refs/heads/main, not ${ref}.`);
-  if (!/^[0-9a-f]{40}$/.test(commit ?? '')) throw new Error(`Commit ${commit} is not a full SHA.`);
+  }
+  if (!/^[0-9a-f]{40}$/.test(commit ?? '')) {
+    throw new Error(`Commit ${commit} is not a full SHA.`);
+  }
   goldens(version, root);
   const tags = await listTags();
-  if (tags.includes(plan.tag))
+  if (tags.includes(plan.tag)) {
     throw new Error(`Tag ${plan.tag} exists already. Raise the rc number for a new candidate.`);
+  }
   for (const tag of tags.filter((name) => name.startsWith('v'))) {
     let tagged;
     // Tags that are not release versions do not order releases.
@@ -222,8 +237,9 @@ export async function checkPlan({
     } catch {
       continue;
     }
-    if (compareVersions(version, tagged) <= 0)
+    if (compareVersions(version, tagged) <= 0) {
       throw new Error(`Version ${version} is not above the existing tag ${tag}.`);
+    }
   }
   const validation = await readVerification(commit);
   return { ...plan, commit, validation_run: validation.url };
@@ -245,29 +261,38 @@ const archiveDigest = (release, target) =>
 
 /** Check the trials of a candidate record against the archives in `release`. */
 function checkTrials(trials, release) {
-  if (!trials || typeof trials !== 'object' || Array.isArray(trials))
+  if (!trials || typeof trials !== 'object' || Array.isArray(trials)) {
     throw new Error(`${CANDIDATE_RECORD} has no trials.`);
-  for (const target of Object.keys(trials))
-    if (!Object.hasOwn(TARGETS, target))
+  }
+  for (const target of Object.keys(trials)) {
+    if (!Object.hasOwn(TARGETS, target)) {
       throw new Error(`${CANDIDATE_RECORD} has a trial of unknown target ${target}.`);
+    }
+  }
   for (const target of Object.keys(TARGETS)) {
-    const trial = trials[target],
-      optional = OPTIONAL_TRIALS.includes(target);
+    const trial = trials[target];
+    const optional = OPTIONAL_TRIALS.includes(target);
     if (trial === undefined || trial?.status === 'not-trialled') {
-      if (optional && trial !== undefined) continue;
+      if (optional && trial !== undefined) {
+        continue;
+      }
       throw new Error(
         optional
           ? `${CANDIDATE_RECORD} must record ${target} as trialled or not-trialled.`
           : `The required ${target} trial is missing.`,
       );
     }
-    if (trial.archive_sha256 !== archiveDigest(release, target))
+    if (trial.archive_sha256 !== archiveDigest(release, target)) {
       throw new Error(
         `The ${target} trial ran on archive ${trial.archive_sha256}, not the ${archiveDigest(release, target)} that release.json records.`,
       );
-    if (trial.ok !== true) throw new Error(`The ${target} trial failed.`);
-    if (typeof trial.runner !== 'string' || !SHA256.test(trial.evidence_sha256 ?? ''))
+    }
+    if (trial.ok !== true) {
+      throw new Error(`The ${target} trial failed.`);
+    }
+    if (typeof trial.runner !== 'string' || !SHA256.test(trial.evidence_sha256 ?? '')) {
       throw new Error(`The ${target} trial names no runner or evidence digest.`);
+    }
   }
 }
 
@@ -284,22 +309,29 @@ export function candidateRecord({
   allowTestData = false,
 }) {
   const release = verifyRelease({ directory: assets, allowTestData });
-  if (!RUN_ID.test(String(candidateRun)))
+  if (!RUN_ID.test(String(candidateRun))) {
     throw new Error(`Candidate run ${candidateRun} is not a workflow run id.`);
-  if (!String(release.candidate_run).startsWith(`${candidateRun}-`))
+  }
+  if (!String(release.candidate_run).startsWith(`${candidateRun}-`)) {
     throw new Error(
       `release.json was packaged by run ${release.candidate_run}, not run ${candidateRun}.`,
     );
-  if (typeof validationRun !== 'string' || !validationRun)
+  }
+  if (typeof validationRun !== 'string' || !validationRun) {
     throw new Error('The candidate record needs the main validation run.');
+  }
   const recorded = {};
   for (const { target, bytes } of trials) {
-    if (!Object.hasOwn(TARGETS, target))
+    if (!Object.hasOwn(TARGETS, target)) {
       throw new Error(`Trial evidence of unknown target ${target}.`);
-    if (Object.hasOwn(recorded, target)) throw new Error(`Two trials of ${target}.`);
+    }
+    if (Object.hasOwn(recorded, target)) {
+      throw new Error(`Two trials of ${target}.`);
+    }
     const evidence = JSON.parse(Buffer.from(bytes).toString('utf8'));
-    if (evidence.target !== target)
+    if (evidence.target !== target) {
       throw new Error(`The ${target} trial evidence names target ${evidence.target}.`);
+    }
     recorded[target] = {
       archive_sha256: evidence.archive_sha256 ?? null,
       ok:
@@ -310,7 +342,9 @@ export function candidateRecord({
       evidence_sha256: sha256(bytes),
     };
   }
-  for (const target of OPTIONAL_TRIALS) recorded[target] ??= { status: 'not-trialled' };
+  for (const target of OPTIONAL_TRIALS) {
+    recorded[target] ??= { status: 'not-trialled' };
+  }
   const ordered = Object.fromEntries(
     Object.keys(TARGETS)
       .filter((target) => Object.hasOwn(recorded, target))
@@ -331,7 +365,7 @@ export function candidateRecord({
 /** Write the candidate record to the new file `output`. */
 export function writeCandidateRecord({ output, ...options }) {
   const record = candidateRecord(options);
-  writeFileSync(output, JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
+  writeFileSync(output, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
   return record;
 }
 
@@ -340,27 +374,32 @@ export function writeCandidateRecord({ output, ...options }) {
  * `SHA256SUMS`, with the same trial rules as when it was written.
  */
 export function checkCandidateRecord(record, release, sums) {
-  if (record?.schema_version !== CANDIDATE_SCHEMA)
+  if (record?.schema_version !== CANDIDATE_SCHEMA) {
     throw new Error(
       `${CANDIDATE_RECORD} has schema ${record?.schema_version}, not ${CANDIDATE_SCHEMA}.`,
     );
-  if (record.version !== release.version || record.commit !== release.commit)
+  }
+  if (record.version !== release.version || record.commit !== release.commit) {
     throw new Error(
       `${CANDIDATE_RECORD} names ${record.version} of ${record.commit}, not ${release.version} of ${release.commit}.`,
     );
+  }
   if (
     !RUN_ID.test(String(record.candidate_run)) ||
     !String(release.candidate_run).startsWith(`${record.candidate_run}-`)
-  )
+  ) {
     throw new Error(
       `${CANDIDATE_RECORD} names run ${record.candidate_run}, but release.json was packaged by ${release.candidate_run}.`,
     );
-  if (record.sums_sha256 !== sha256(sums))
+  }
+  if (record.sums_sha256 !== sha256(sums)) {
     throw new Error(
       `${SUMS} does not match the digest ${record.sums_sha256} in ${CANDIDATE_RECORD}.`,
     );
-  if (typeof record.validation_run !== 'string' || !record.validation_run)
+  }
+  if (typeof record.validation_run !== 'string' || !record.validation_run) {
     throw new Error(`${CANDIDATE_RECORD} names no main validation run.`);
+  }
   checkTrials(record.trials, release);
   return record;
 }
@@ -385,14 +424,16 @@ export function tagTrailers(message) {
     [...String(message).matchAll(new RegExp(`^${name}: *(\\S+) *$`, 'gm'))].map(
       (match) => match[1],
     );
-  const runs = values('Candidate-Run'),
-    digests = values('Candidate-Digest');
-  if (runs.length !== 1 || !RUN_ID.test(runs[0]))
+  const runs = values('Candidate-Run');
+  const digests = values('Candidate-Digest');
+  if (runs.length !== 1 || !RUN_ID.test(runs[0])) {
     throw new Error('The tag message needs exactly one Candidate-Run: <run id> trailer.');
-  if (digests.length !== 1 || !/^sha256:[0-9a-f]{64}$/.test(digests[0]))
+  }
+  if (digests.length !== 1 || !/^sha256:[0-9a-f]{64}$/.test(digests[0])) {
     throw new Error(
       'The tag message needs exactly one Candidate-Digest: sha256:<SHA256SUMS digest> trailer.',
     );
+  }
   return { candidateRun: runs[0], digest: digests[0].slice('sha256:'.length) };
 }
 
@@ -403,8 +444,9 @@ async function readCandidateRun(fetch, options, repository, candidateRun, tagged
     options,
     `candidate run ${candidateRun}`,
   );
-  if (String(run.path).replace(/@.*$/, '') !== CANDIDATE_WORKFLOW)
+  if (String(run.path).replace(/@.*$/, '') !== CANDIDATE_WORKFLOW) {
     throw new Error(`Run ${candidateRun} is of ${run.path}, not ${CANDIDATE_WORKFLOW}.`);
+  }
   if (
     String(run.id) !== candidateRun ||
     run.head_repository?.full_name !== repository ||
@@ -413,20 +455,27 @@ async function readCandidateRun(fetch, options, repository, candidateRun, tagged
   ) {
     throw new Error(`Candidate run ${candidateRun} must be a dispatch on main in ${repository}.`);
   }
-  if (!/^[0-9a-f]{40}$/.test(run.head_sha ?? ''))
+  if (!/^[0-9a-f]{40}$/.test(run.head_sha ?? '')) {
     throw new Error(`Candidate run ${candidateRun} did not report a full commit SHA.`);
-  if (taggedCommit !== undefined && run.head_sha !== taggedCommit)
+  }
+  if (taggedCommit !== undefined && run.head_sha !== taggedCommit) {
     throw new Error(
       `Candidate run ${candidateRun} built ${run.head_sha}, not the tagged commit ${taggedCommit}.`,
     );
-  if (run.status !== 'completed' || run.conclusion !== 'success')
+  }
+  if (run.status !== 'completed' || run.conclusion !== 'success') {
     throw new Error(
       `Candidate run ${candidateRun} is ${run.status}${run.conclusion ? ` with conclusion ${run.conclusion}` : ''}, not a success.`,
     );
+  }
   return run;
 }
 
-async function resolveArtifacts(fetch, options, { repository, candidateRun, digest, version }) {
+async function resolveArtifacts(
+  fetch,
+  options,
+  { repository, candidateRun, digest, version: requested },
+) {
   const { artifacts = [] } = await githubOk(
     fetch,
     `/repos/${repository}/actions/runs/${candidateRun}/artifacts?per_page=100`,
@@ -437,30 +486,35 @@ async function resolveArtifacts(fetch, options, { repository, candidateRun, dige
   const candidates = unexpired
     .map((artifact) => /^canaveral-(.+)-candidate$/.exec(artifact.name))
     .filter(Boolean);
-  if (candidates.length !== 1)
+  if (candidates.length !== 1) {
     throw new Error(
       `Candidate run ${candidateRun} must have exactly one unexpired canaveral-<version>-candidate artifact.`,
     );
+  }
   const [assets, artifactVersion] = candidates[0];
-  version ??= parseVersion(artifactVersion).version;
-  if (artifactVersion !== version)
+  const version = requested ?? parseVersion(artifactVersion).version;
+  if (artifactVersion !== version) {
     throw new Error(
       `Candidate run ${candidateRun} has no unexpired artifact canaveral-${version}-candidate.`,
     );
+  }
   const records = unexpired.filter((artifact) => artifact.name === 'candidate-record');
-  if (!records.length)
+  if (records.length === 0) {
     throw new Error(`Candidate run ${candidateRun} has no unexpired artifact candidate-record.`);
-  if (records.length !== 1)
+  }
+  if (records.length !== 1) {
     throw new Error(
       `Candidate run ${candidateRun} has multiple unexpired candidate-record artifacts.`,
     );
+  }
   const attestation = await github(
     fetch,
     `/repos/${repository}/attestations/sha256:${digest}`,
     options,
   );
-  if (attestation.status !== 200 || !attestation.value?.attestations?.length)
+  if (attestation.status !== 200 || !attestation.value?.attestations?.length) {
     throw new Error(`${SUMS} with digest ${digest} has no attestation in ${repository}.`);
+  }
   return { version, candidate_run: candidateRun, digest, assets };
 }
 
@@ -485,28 +539,36 @@ export async function resolveRelease({
   checkWorkspaceVersion(version, root);
   const options = { token, api };
   const ref = await github(fetch, `/repos/${repository}/git/ref/tags/${tag}`, options);
-  if (ref.status === 404) throw new Error(`Tag ${tag} does not exist.`);
-  if (ref.status !== 200) throw new Error(`Reading tag ${tag} answered ${ref.status}.`);
-  if (ref.value?.object?.type !== 'tag')
+  if (ref.status === 404) {
+    throw new Error(`Tag ${tag} does not exist.`);
+  }
+  if (ref.status !== 200) {
+    throw new Error(`Reading tag ${tag} answered ${ref.status}.`);
+  }
+  if (ref.value?.object?.type !== 'tag') {
     throw new Error(
       `Tag ${tag} is not an annotated tag. An administrator's annotated tag is the publish approval.`,
     );
+  }
   const annotated = await githubOk(
     fetch,
     `/repos/${repository}/git/tags/${ref.value.object.sha}`,
     options,
     `tag ${tag}`,
   );
-  if (annotated.object?.type !== 'commit')
+  if (annotated.object?.type !== 'commit') {
     throw new Error(`Tag ${tag} points at a ${annotated.object?.type}, not a commit.`);
+  }
   const commit = annotated.object.sha;
-  if (checkedOut !== commit)
+  if (checkedOut !== commit) {
     throw new Error(`The checkout is ${checkedOut}, not the tagged commit ${commit}.`);
+  }
   const trailers = tagTrailers(annotated.message);
-  if (candidateRun && String(candidateRun) !== trailers.candidateRun)
+  if (candidateRun && String(candidateRun) !== trailers.candidateRun) {
     throw new Error(
       `Tag ${tag} names candidate run ${trailers.candidateRun}, not ${candidateRun}.`,
     );
+  }
   await readCandidateRun(fetch, options, repository, trailers.candidateRun, commit);
   const candidate = await resolveArtifacts(fetch, options, { repository, version, ...trailers });
   return { ...candidate, tag, commit };
@@ -525,10 +587,12 @@ export async function resolvePreTag({
   token,
   api,
 }) {
-  if (!RUN_ID.test(candidateRun ?? ''))
+  if (!RUN_ID.test(candidateRun ?? '')) {
     throw new Error('Provide --candidate-run as a workflow run id.');
-  if (!/^sha256:[0-9a-f]{64}$/.test(candidateDigest ?? ''))
+  }
+  if (!/^sha256:[0-9a-f]{64}$/.test(candidateDigest ?? '')) {
     throw new Error('Provide --candidate-digest as sha256:<SHA256SUMS digest>.');
+  }
   const options = { token, api };
   const run = await readCandidateRun(fetch, options, repository, candidateRun);
   const commit = run.head_sha;
@@ -545,10 +609,11 @@ export function checkCandidate({ assets, record, digest, version, commit, allowT
     release,
     readFileSync(join(assets, SUMS)),
   );
-  if (digest !== undefined && parsed.sums_sha256 !== digest)
+  if (digest !== undefined && parsed.sums_sha256 !== digest) {
     throw new Error(
       `Expected ${SUMS} digest ${digest}, but the candidate has ${parsed.sums_sha256}.`,
     );
+  }
   return parsed;
 }
 
@@ -573,7 +638,11 @@ const USAGE = `Usage: node tools/release/candidate.mjs <command>
 GitHub calls use the token in GITHUB_TOKEN.`;
 
 function required(values, names) {
-  for (const name of names) if (!values[name]) throw new Error(`Missing --${name}.\n${USAGE}`);
+  for (const name of names) {
+    if (!values[name]) {
+      throw new Error(`Missing --${name}.\n${USAGE}`);
+    }
+  }
 }
 
 /** Each command resolves to what it prints and, for plan and resolve, its step outputs. */
@@ -624,7 +693,9 @@ const commands = {
       allowTestData: values['allow-test-data'],
     });
     const summary = `## Candidate ${record.version}\n\nEvery required trial passed. To approve publishing, an administrator tags the candidate:\n\n\`\`\`sh\n${tagCommand(record)}\n\`\`\`\n`;
-    if (values.summary) appendFileSync(values.summary, summary);
+    if (values.summary) {
+      appendFileSync(values.summary, summary);
+    }
     return { printed: summary };
   },
   async resolve(values) {
@@ -698,11 +769,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         'allow-test-data': { type: 'boolean' },
       },
     });
-    if (positionals.length !== 1 || !Object.hasOwn(commands, positionals[0]))
+    if (positionals.length !== 1 || !Object.hasOwn(commands, positionals[0])) {
       throw new Error(USAGE);
+    }
     const { printed, output } = await commands[positionals[0]](values);
-    if (values['github-output'] && output !== undefined)
+    if (values['github-output'] && output !== undefined) {
       appendFileSync(values['github-output'], output);
+    }
     process.stdout.write(printed);
   } catch (error) {
     console.error(error.message);

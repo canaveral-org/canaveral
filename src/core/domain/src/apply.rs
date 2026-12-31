@@ -1015,7 +1015,7 @@ fn hand_lease_generations(
     for event in std::mem::take(&mut plan.lease_generations) {
         match event {
             LeaseGeneration::Started { object, generation } => {
-                lease_key::register(plan, object, identity, generation)
+                lease_key::register(plan, object, identity, generation);
             }
             LeaseGeneration::Suspended { object } => lease_key::withdraw(plan, reader, object)?,
             LeaseGeneration::Ended { object } => lease_key::remove(plan, object),

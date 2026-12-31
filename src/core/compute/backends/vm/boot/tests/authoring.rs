@@ -36,26 +36,26 @@ impl Drop for Temp {
 fn fixture(t: &Temp) -> Value {
     let mut kernel = vec![0; 64];
     kernel[56..60].copy_from_slice(b"ARM\x64");
-    kernel[16..24].copy_from_slice(&64u64.to_le_bytes());
+    kernel[16..24].copy_from_slice(&64_u64.to_le_bytes());
     let mut root = vec![0; 4096];
-    root[1024..1028].copy_from_slice(&0xe0f5e1e2u32.to_le_bytes());
+    root[1024..1028].copy_from_slice(&0xe0f5_e1e2_u32.to_le_bytes());
     root[1036] = 12;
-    root[1060..1064].copy_from_slice(&1u32.to_le_bytes());
+    root[1060..1064].copy_from_slice(&1_u32.to_le_bytes());
     let mut elf = vec![0; 128];
     elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    elf[16..18].copy_from_slice(&2u16.to_le_bytes());
-    elf[18..20].copy_from_slice(&183u16.to_le_bytes());
-    elf[20..24].copy_from_slice(&1u32.to_le_bytes());
-    elf[24..32].copy_from_slice(&0x400000u64.to_le_bytes());
-    elf[32..40].copy_from_slice(&64u64.to_le_bytes());
-    elf[52..54].copy_from_slice(&64u16.to_le_bytes());
-    elf[54..56].copy_from_slice(&56u16.to_le_bytes());
-    elf[56..58].copy_from_slice(&1u16.to_le_bytes());
-    elf[64..68].copy_from_slice(&1u32.to_le_bytes());
-    elf[68..72].copy_from_slice(&5u32.to_le_bytes());
-    elf[80..88].copy_from_slice(&0x400000u64.to_le_bytes());
-    elf[96..104].copy_from_slice(&128u64.to_le_bytes());
-    elf[104..112].copy_from_slice(&128u64.to_le_bytes());
+    elf[16..18].copy_from_slice(&2_u16.to_le_bytes());
+    elf[18..20].copy_from_slice(&183_u16.to_le_bytes());
+    elf[20..24].copy_from_slice(&1_u32.to_le_bytes());
+    elf[24..32].copy_from_slice(&0x0040_0000_u64.to_le_bytes());
+    elf[32..40].copy_from_slice(&64_u64.to_le_bytes());
+    elf[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    elf[54..56].copy_from_slice(&56_u16.to_le_bytes());
+    elf[56..58].copy_from_slice(&1_u16.to_le_bytes());
+    elf[64..68].copy_from_slice(&1_u32.to_le_bytes());
+    elf[68..72].copy_from_slice(&5_u32.to_le_bytes());
+    elf[80..88].copy_from_slice(&0x0040_0000_u64.to_le_bytes());
+    elf[96..104].copy_from_slice(&128_u64.to_le_bytes());
+    elf[104..112].copy_from_slice(&128_u64.to_le_bytes());
     let mut artifacts = Vec::new();
     for (name, bytes) in [("kernel", kernel), ("rootfs", root), ("bootstrap", elf)] {
         fs::write(t.0.join(name), &bytes).unwrap();
@@ -85,12 +85,14 @@ fn deterministic_archive_independent_decoder() {
             .arg(&t.0)
             .arg("--output")
             .arg(t.0.join("out"));
+        // SAFETY: between fork and exec the closure calls only umask, which is async-signal-safe,
+        // with a mask it owns by copy.
         unsafe {
             cmd.pre_exec(move || {
                 libc::umask(mask);
                 Ok(())
-            });
-        }
+            })
+        };
         assert!(cmd.status().unwrap().success());
     }
     for name in [
@@ -134,13 +136,13 @@ fn deterministic_archive_independent_decoder() {
         assert_eq!(fields[0], names.len() as u32 + 1);
         assert_eq!(fields[5], 123);
         if name == "init" {
-            assert_eq!(fields[1], 0o100500);
+            assert_eq!(fields[1], 0o100_500);
             assert_eq!(
                 &data[pos..pos + size],
                 fs::read(a.0.join("bootstrap")).unwrap()
             );
         } else {
-            assert_eq!(fields[1], 0o040700);
+            assert_eq!(fields[1], 0o040_700);
             assert_eq!(size, 0);
         }
         names.push(name.to_owned());
@@ -210,7 +212,7 @@ fn links_corruption_and_publication() {
                 let name = if case == 5 { "bootstrap" } else { "rootfs" };
                 let mut b = fs::read(t.0.join(name)).unwrap();
                 if case == 5 {
-                    b[64..68].copy_from_slice(&3u32.to_le_bytes());
+                    b[64..68].copy_from_slice(&3_u32.to_le_bytes());
                 } else {
                     b[1036] = 0;
                 }
@@ -218,7 +220,7 @@ fn links_corruption_and_publication() {
                 r[name]["sha256"] = format!("{:x}", Sha256::digest(&b)).into();
             }
             _ => unreachable!(),
-        };
+        }
         assert!(assemble(&bytes(&r), &t.0, &out).is_err());
         if case == 4 {
             assert_eq!(fs::read(out.join("interrupted")).unwrap(), b"keep");
@@ -293,6 +295,7 @@ fn unsafe_ancestry_nonregular_and_leftover_staging() {
     assert!(assemble(&bytes(&r), &t.0, &t.0.join("alias/out")).is_err());
     fs::remove_file(t.0.join("kernel")).unwrap();
     let fifo = std::ffi::CString::new(t.0.join("kernel").to_str().unwrap()).unwrap();
+    // SAFETY: `fifo` is a NUL-terminated path that outlives the call.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     assert!(assemble(&bytes(&r), &t.0, &t.0.join("out")).is_err());
     assert_eq!(
@@ -308,12 +311,12 @@ fn malformed_elf_headers_and_recipe_files() {
         let mut r = fixture(&t);
         let mut b = fs::read(t.0.join("bootstrap")).unwrap();
         match case {
-            0 => b[18..20].copy_from_slice(&62u16.to_le_bytes()),
+            0 => b[18..20].copy_from_slice(&62_u16.to_le_bytes()),
             1 => b[4] = 1,
             2 => b[32..40].copy_from_slice(&u64::MAX.to_le_bytes()),
-            3 => b[64..68].copy_from_slice(&2u32.to_le_bytes()),
+            3 => b[64..68].copy_from_slice(&2_u32.to_le_bytes()),
             4 => b[24..32].copy_from_slice(&u64::MAX.to_le_bytes()),
-            5 => b[96..104].copy_from_slice(&1024u64.to_le_bytes()),
+            5 => b[96..104].copy_from_slice(&1024_u64.to_le_bytes()),
             _ => unreachable!(),
         }
         fs::write(t.0.join("bootstrap"), &b).unwrap();
@@ -428,7 +431,7 @@ fn local_input_missing_duplicate_path_size_and_trust_negatives() {
             4 => evidence["files"][0]["path"] = "a//b".into(),
             5 => evidence["files"][0]["role"] = "unknown".into(),
             6 => evidence["files"][0]["size"] = 0.into(),
-            7 => evidence["files"][0]["size"] = (9u64 << 30).into(),
+            7 => evidence["files"][0]["size"] = (9_u64 << 30).into(),
             8 => evidence["files"][0]["size"] = 1.into(),
             9 => fs::remove_file(t.0.join(&path)).unwrap(),
             10 => {

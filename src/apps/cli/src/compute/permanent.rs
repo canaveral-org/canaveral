@@ -411,8 +411,7 @@ pub(super) fn status(resource: &Value) -> Cell {
         let why = if reason == "ordinary_renewal_disabled" {
             blocked["message"]
                 .as_str()
-                .map(render::safe)
-                .unwrap_or_else(|| why_blocked(reason))
+                .map_or_else(|| why_blocked(reason), render::safe)
         } else {
             why_blocked(reason)
         };
@@ -422,8 +421,7 @@ pub(super) fn status(resource: &Value) -> Cell {
         if condition["type"] == "renewal_unavailable" {
             let why = condition["message"]
                 .as_str()
-                .map(render::safe)
-                .unwrap_or_else(|| why_blocked("ordinary_renewal_disabled"));
+                .map_or_else(|| why_blocked("ordinary_renewal_disabled"), render::safe);
             return Cell::toned(why, Tone::Bad);
         }
         return Cell::toned(render::words(&condition["type"]), Tone::Waiting);
@@ -607,15 +605,14 @@ impl Command {
                 if !spec_known(kind, &value) {
                     return Err(Failure::Api(super::Refusal::invalid_request()));
                 }
-                let id = match id {
-                    Some(id) => id,
-                    None => {
-                        // Without an ID nothing else tells a second attempt
-                        // from a second service.
-                        let name = value["name"].as_str().unwrap_or_default();
-                        reference::refuse_taken(name, api, org, project, kind).await?;
-                        *target.insert(Uuid::new_v4())
-                    }
+                let id = if let Some(id) = id {
+                    id
+                } else {
+                    // Without an ID nothing else tells a second attempt
+                    // from a second service.
+                    let name = value["name"].as_str().unwrap_or_default();
+                    reference::refuse_taken(name, api, org, project, kind).await?;
+                    *target.insert(Uuid::new_v4())
                 };
                 changed = Some(id);
                 let body = json!({"spec": value});

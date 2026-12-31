@@ -30,7 +30,7 @@ import {
   stagedOptions,
 } from './proof6.mjs';
 
-const names = ['c1', 'c2', 'c3', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'c3', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const execution = '40000000-0000-0000-0000-000000000001';
@@ -275,16 +275,15 @@ function world(planned, scenario = {}) {
       scenario.timing?.guest === guest && (scenario.timing.from ?? (() => true))(state);
     return changed ? scenario.timing.value : planned.profile.applied;
   };
-  const roleOf = (guest) =>
-    guest === 'cvl-lab-c4'
-      ? membership.voterSets[0].includes(n4)
-        ? 'voter'
-        : c4.learner
-          ? 'learner'
-          : 'unverified'
-      : guest === 'cvl-lab-c1'
-        ? undefined
-        : 'voter';
+  const roleOf = (guest) => {
+    if (guest !== 'cvl-lab-c4') {
+      return guest === 'cvl-lab-c1' ? undefined : 'voter';
+    }
+    if (membership.voterSets[0].includes(n4)) {
+      return 'voter';
+    }
+    return c4.learner ? 'learner' : 'unverified';
+  };
   const membership = {
     voterSets: [[node(1), node(2), node(3)]],
     index: 40,
@@ -307,8 +306,11 @@ function world(planned, scenario = {}) {
   const advance = (ns) => {
     clock += ns;
     for (const timer of timers.splice(0)) {
-      if (clock >= timer.at) timer.resolve();
-      else timers.push(timer);
+      if (clock >= timer.at) {
+        timer.resolve();
+      } else {
+        timers.push(timer);
+      }
     }
   };
   const after = (ns) => new Promise((resolve) => timers.push({ at: clock + ns, resolve }));
@@ -341,10 +343,15 @@ function world(planned, scenario = {}) {
         state.pauseFrom !== null &&
         at >= state.pauseFrom &&
         (state.electedAt === null || at < state.electedAt);
-      if (frozen || (scenario.noRenewAfter && state.electedAt !== null && at >= state.electedAt))
+      if (frozen || (scenario.noRenewAfter && state.electedAt !== null && at >= state.electedAt)) {
         continue;
-      if (guestOf(leaderAt(at).nodeId) !== guest) continue;
-      if (stopAt() && at >= stopAt()) continue;
+      }
+      if (guestOf(leaderAt(at).nodeId) !== guest) {
+        continue;
+      }
+      if (stopAt() && at >= stopAt()) {
+        continue;
+      }
       rows.push({
         workloadId: workload,
         executionId: execution,
@@ -365,12 +372,15 @@ function world(planned, scenario = {}) {
     }
     return rows;
   };
-  const kindOf = (change) =>
-    change.Transition
-      ? 'transition_voters'
-      : change.UpdateEndpoints
-        ? 'update_endpoints'
-        : 'add_learner';
+  const kindOf = (change) => {
+    if (change.Transition) {
+      return 'transition_voters';
+    }
+    if (change.UpdateEndpoints) {
+      return 'update_endpoints';
+    }
+    return 'add_learner';
+  };
   const io = {
     calls,
     signals,
@@ -378,10 +388,15 @@ function world(planned, scenario = {}) {
     files,
     state,
     membership,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     async sleep(ms, signal) {
-      if (!signal?.aborted) advance(BigInt(Math.round(ms * 1e6)));
+      if (!signal?.aborted) {
+        advance(BigInt(Math.round(ms * 1e6)));
+      }
       await new Promise((resolve) => setImmediate(resolve));
     },
     mkdir: (path) => calls.push(['mkdir', path]),
@@ -391,16 +406,20 @@ function world(planned, scenario = {}) {
     },
     id: () => 'f'.repeat(32),
     harness: () => scenario.harness ?? { revision: 'c'.repeat(40), dirty: false },
-    uuid: () => '60000000-0000-0000-0000-00000000000' + (membership.kinds.length + 1),
+    uuid: () => `60000000-0000-0000-0000-00000000000${membership.kinds.length + 1}`,
     readText: (path) => files.get(path) ?? '',
-    async deploy(slot, operation, args = [], input) {
+    async deploy(slot, operation, given, input) {
+      const args = given ?? [];
       calls.push(['deploy', slot.guest, operation, ...args]);
       advance(20_000_000n);
-      if (scenario.failOn === operation) throw new Error(`Guest ${operation} failed.`);
-      const control = /^cvl-lab-c/.test(slot.guest);
+      if (scenario.failOn === operation) {
+        throw new Error(`Guest ${operation} failed.`);
+      }
+      const control = slot.guest.startsWith('cvl-lab-c');
       switch (operation) {
-        case 'inspect':
+        case 'inspect': {
           if (slot.guest === 'cvl-lab-c4') {
+            const installed = c4.staged ? plannedLab : null;
             return {
               build_sha256: scenario.c4Build ?? 'a'.repeat(64),
               address: scenario.c4Address ?? '192.168.104.20',
@@ -411,12 +430,7 @@ function world(planned, scenario = {}) {
               identity: c4.identity,
               replicated: c4.replicated,
               mesh_endpoints: scenario.c4Mesh ?? null,
-              lab_settings:
-                scenario.c4Settings !== undefined
-                  ? scenario.c4Settings
-                  : c4.staged
-                    ? plannedLab
-                    : null,
+              lab_settings: scenario.c4Settings === undefined ? installed : scenario.c4Settings,
               lab_guest: scenario.c4Guest ?? true,
               ...(state.electedAt !== null && scenario.afterSpare),
             };
@@ -432,7 +446,8 @@ function world(planned, scenario = {}) {
             lab_settings: control ? plannedLab : noLab,
             lab_guest: true,
           };
-        case 'lab-controls':
+        }
+        case 'lab-controls': {
           assert.ok(
             control && (slot.guest !== 'cvl-lab-c4' || c4.active),
             'lab-controls needs an active control service',
@@ -440,12 +455,16 @@ function world(planned, scenario = {}) {
           return slot.guest === 'cvl-lab-c4' && scenario.c4Running
             ? scenario.c4Running
             : plannedLab;
-        case 'status':
-          if (slot.guest === 'cvl-lab-c1' && paused())
+        }
+        case 'status': {
+          if (slot.guest === 'cvl-lab-c1' && paused()) {
             throw new Error('Guest transfer or verification failed.');
+          }
           if (slot.guest === 'cvl-lab-c2' && state.electedAt !== null) {
             state.rounds++;
-            if (state.rounds === scenario.interruptAtRound) signals.emit('SIGTERM');
+            if (state.rounds === scenario.interruptAtRound) {
+              signals.emit('SIGTERM');
+            }
           }
           // Between the promotion and the pause, a scenario may replace one
           // voter's answer: a leader, an Error or undefined for the usual one.
@@ -456,7 +475,9 @@ function world(planned, scenario = {}) {
             slot.guest === scenario.confirm?.guest
           ) {
             confirming = scenario.confirm.answer(++state.confirmations, signals, advance);
-            if (confirming instanceof Error) throw confirming;
+            if (confirming instanceof Error) {
+              throw confirming;
+            }
           }
           // c3 may report c4 as leader in one status read only.
           const glimpse =
@@ -478,6 +499,7 @@ function world(planned, scenario = {}) {
               ...(lossTiming(slot.guest) !== undefined && { lossTiming: lossTiming(slot.guest) }),
             }),
           };
+        }
         case 'host-loss-units': {
           const unit = (id) => ({
             active: 'active',
@@ -496,7 +518,7 @@ function world(planned, scenario = {}) {
             supervisor: slot.role === 'host' ? unit('a'.repeat(31) + index) : null,
           };
         }
-        case 'roster':
+        case 'roster': {
           return {
             controlSet: {
               current: {
@@ -513,26 +535,35 @@ function world(planned, scenario = {}) {
               ...(c4.identity ? [{ id: n4, state: 'active' }] : []),
             ],
           };
-        case 'stage':
+        }
+        case 'stage': {
           c4.staged = true;
           return {};
-        case 'offer':
+        }
+        case 'offer': {
           return { joinString: 'cnv1.offer' };
-        case 'join':
+        }
+        case 'join': {
           assert.equal(input.joinString, 'cnv1.offer');
           c4.identity = { installation_id: installation, node_id: n4 };
           return {};
-        case 'grant-control':
+        }
+        case 'grant-control': {
           return {};
-        case 'request-control':
+        }
+        case 'request-control': {
           return { AddLearner: { node: n4 } };
-        case 'install':
+        }
+        case 'install': {
           c4.active = true;
           return {};
-        case 'endpoints':
+        }
+        case 'endpoints': {
           return { UpdateEndpoints: { node: n4 } };
-        case 'membership-receipt':
+        }
+        case 'membership-receipt': {
           return c4.endpoints ? { position: { index: 1 } } : { missing: true };
+        }
         case 'membership': {
           assert.equal(slot.guest, 'cvl-lab-c1');
           if (input.action === 'prepare') {
@@ -545,18 +576,24 @@ function world(planned, scenario = {}) {
           } else if (input.action === 'apply') {
             const { kind } = membership.pending;
             membership.kinds.push(kind);
-            if (kind === 'add_learner') Object.assign(c4, { learner: true, replicated: true });
-            if (kind === 'update_endpoints') c4.endpoints = true;
-            if (kind === 'transition_voters' && !scenario.noTransition)
+            if (kind === 'add_learner') {
+              Object.assign(c4, { learner: true, replicated: true });
+            }
+            if (kind === 'update_endpoints') {
+              c4.endpoints = true;
+            }
+            if (kind === 'transition_voters' && !scenario.noTransition) {
               membership.voterSets = [membership.pending.change.Transition.voters];
+            }
             membership.pending = null;
             membership.index++;
-            if (kind === 'transition_voters' && scenario.slowTransition)
+            if (kind === 'transition_voters' && scenario.slowTransition) {
               advance(BigInt(scenario.slowTransition) * second);
+            }
           }
           return { position: { index: membership.index } };
         }
-        case 'proof4-clock':
+        case 'proof4-clock': {
           return {
             boot: bootOf(slot.guest),
             boottime_ns: rounded(),
@@ -569,21 +606,26 @@ function world(planned, scenario = {}) {
               time_daemons: ['systemd-timesyncd'],
             },
           };
-        case 'proof4-receipts':
+        }
+        case 'proof4-receipts': {
           return scenario.noGrant ? [] : receipts(slot.guest);
-        case 'proof4-supervisor':
+        }
+        case 'proof4-supervisor': {
           return [
             { execution: args[0], boot: slot.boot_id, deadline_ns: String(t0 + 90n * second) },
             ...(stopAt() && clock >= stopAt()
               ? [{ execution: args[0], boot: slot.boot_id, stopped_ns: String(stopAt()) }]
               : []),
           ];
-        case 'proof4-scope':
+        }
+        case 'proof4-scope': {
           return {
             populated: slot === target && args[0] === execution && !(stopAt() && clock >= stopAt()),
           };
-        default:
-          throw new Error('unexpected deploy operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected deploy operation ${operation}`);
+        }
       }
     },
     async conditions(slot, since) {
@@ -591,26 +633,30 @@ function world(planned, scenario = {}) {
       advance(20_000_000n);
       const at = String((real0 + clock) / 1000n);
       const core = [];
-      if (slot.guest === 'cvl-lab-c2' && scenario.lossRecorded)
+      if (slot.guest === 'cvl-lab-c2' && scenario.lossRecorded) {
         core.push({
           condition: 'protected_host_loss_recorded',
           node: target.node_id,
           realtime_us: at,
         });
-      if (slot.guest === 'cvl-lab-c2' && scenario.disabled)
+      }
+      if (slot.guest === 'cvl-lab-c2' && scenario.disabled) {
         core.push({
           condition: 'no_qualified_timing_profile',
           node: target.node_id,
           realtime_us: at,
         });
-      if (slot.guest === 'cvl-lab-c2' && scenario.suspect)
+      }
+      if (slot.guest === 'cvl-lab-c2' && scenario.suspect) {
         core.push({ condition: 'protected_host_suspect', node: target.node_id, realtime_us: at });
-      if (slot.guest === 'cvl-lab-c2' && scenario.admission)
+      }
+      if (slot.guest === 'cvl-lab-c2' && scenario.admission) {
         core.push({
           condition: 'loss_raft_admission_refused',
           node: target.node_id,
           realtime_us: at,
         });
+      }
       return { core, supervisor: null };
     },
     lab(args, base) {
@@ -649,8 +695,8 @@ async function run(overrides = {}, scenario = {}) {
   let error;
   try {
     evidence = await runProof6(planned, io, '/evidence/run');
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
   return { planned, io, evidence: evidence ?? io.written['/evidence/run/proof6.json'], error };
 }
@@ -969,7 +1015,9 @@ test('phase1 proof 6 waits for all four voters to confirm the initial leader and
       {
         guest: 'cvl-lab-c4',
         answer: (read, signals) => {
-          if (read === 2) signals.emit('SIGTERM');
+          if (read === 2) {
+            signals.emit('SIGTERM');
+          }
           return unknown;
         },
       },
@@ -1288,7 +1336,9 @@ test('phase1 proof 6 is never positive when the loss path is disabled or unshown
     /cvl-lab-c4 \(round 2: an unreadable local status/,
   );
   const silent = structuredClone(evidence);
-  for (const round of silent.rounds) delete round.status['cvl-lab-c1'];
+  for (const round of silent.rounds) {
+    delete round.status['cvl-lab-c1'];
+  }
   assert.match(
     assessProof6(planned, silent).missing.join(' '),
     /cvl-lab-c1 \(after the pause: never answered/,
@@ -1426,7 +1476,7 @@ test('phase1 proof 6 is inconclusive without a distinct election, activation, re
   const discipline = reassess((copy) => {
     copy.clocks['cvl-lab-c4'].after.discipline = {
       ...copy.clocks['cvl-lab-c4'].after.discipline,
-      tick_us: 9_999,
+      tick_us: 9999,
     };
   });
   assert.match(discipline.missing.join(' '), /cvl-lab-c4: clock calibration discipline changed/);
@@ -1449,8 +1499,11 @@ test('phase1 proof 6 is inconclusive without a distinct election, activation, re
   assert.match(unread.missing.join(' '), /control set after the run was not read/);
   const role = reassess((copy) => {
     copy.activation.statuses['cvl-lab-c4'].controlJoinRole = 'learner';
-    for (const round of copy.rounds)
-      if (round.status['cvl-lab-c4']) round.status['cvl-lab-c4'].controlJoinRole = null;
+    for (const round of copy.rounds) {
+      if (round.status['cvl-lab-c4']) {
+        round.status['cvl-lab-c4'].controlJoinRole = null;
+      }
+    }
   });
   assert.match(role.missing.join(' '), /never reported controlJoinRole voter/);
   const undated = reassess((copy) => {
@@ -1469,12 +1522,15 @@ function measured(options = {}) {
   const values = { ...bounds, ...profile().meshDrain };
   const measurementBytes = [];
   for (const [bound, rule] of Object.entries(boundRules)) {
-    const subjects =
-      rule.subjects === 'host' ? [4] : rule.subjects === 'voters' ? [1, 2, 3, 7] : [1, 2, 3, 4, 5];
+    const subjects = { host: [4], voters: [1, 2, 3, 7] }[rule.subjects] ?? [1, 2, 3, 4, 5];
     for (const n of subjects) {
-      if (n === 7 && options.skip === bound) continue;
+      if (n === 7 && options.skip === bound) {
+        continue;
+      }
       const subject = { node_id: node(n), boot_id: boot(n) };
-      if (n === 7) Object.assign(subject, options.subject);
+      if (n === 7) {
+        Object.assign(subject, options.subject);
+      }
       measurementBytes.push(
         Buffer.from(
           JSON.stringify({
@@ -1510,7 +1566,7 @@ function measured(options = {}) {
 test('phase1 proof 6 credits a measured learner elected on its original boot only with the bound receipts', async () => {
   const args = [
     '--receipt=r',
-    '--workload=' + workload,
+    `--workload=${workload}`,
     '--witness=cvl-lab-c3',
     '--timing-profile=p',
     'out',
@@ -1819,7 +1875,7 @@ test('phase1 proof 6 records the harness revision and marks the reset hint befor
   };
   assert.deepEqual(
     harnessRevision(
-      fake({ status: 0, stdout: sha + '\n' }, { status: 0, stdout: ' M tools/lab/proof6.mjs\n' }),
+      fake({ status: 0, stdout: `${sha}\n` }, { status: 0, stdout: ' M tools/lab/proof6.mjs\n' }),
     ),
     { revision: sha, dirty: true },
   );
@@ -1871,7 +1927,9 @@ test('phase1 proof 6 leaves no pause or child drain timer pending once the child
     // Only the bounds that race a lab child also run on real timers.
     io.sleep = (ms, signal) => {
       const advanced = simulated(ms, signal);
-      if (ms !== bound) return advanced;
+      if (ms !== bound) {
+        return advanced;
+      }
       started++;
       pending++;
       return real(ms, signal).finally(() => {
@@ -1903,7 +1961,7 @@ test('phase1 proof 6 entry point refuses without the phase1 lab profile or owned
     '--witness=cvl-lab-c3',
     join(root, 'run'),
   ];
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   delete env.CANAVERAL_LAB_PROFILE;
   const unprofiled = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env });
   assert.equal(unprofiled.status, 1);

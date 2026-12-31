@@ -16,8 +16,8 @@ const COUNTER: BlockId = BlockId(1);
 const READOUT: BlockId = BlockId(2);
 const OTHER_COUNTER: BlockId = BlockId(3);
 const PLAIN: BlockColor = BlockColor::Fixed {
-    light: Rgb(0x57534d),
-    dark: Rgb(0xd6d2cb),
+    light: Rgb(0x0057_534d),
+    dark: Rgb(0x00d6_d2cb),
 };
 
 fn endpoint(block: BlockId, port: &str) -> Endpoint {
@@ -355,7 +355,7 @@ fn a_connection_from_the_app_is_real_without_asking_and_can_go_again() {
         (start.clone(), endpoint(BlockId(99), readout::INPUT)),
         (start.clone(), endpoint(READOUT, "missing")),
         (start.clone(), endpoint(OTHER_COUNTER, counter::OUTPUT)),
-        (endpoint(COUNTER, counter::OTHER_OUTPUT), end.clone()),
+        (endpoint(COUNTER, counter::OTHER_OUTPUT), end),
     ] {
         assert!(canvas.observe_connection(from, to).is_err());
     }

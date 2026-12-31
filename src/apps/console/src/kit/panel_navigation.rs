@@ -247,7 +247,7 @@ pub(super) fn index_link(
         .hover(move |item| item.bg(hover))
         .child(div().id("settings-index-label").test_support().child(name));
     super::pressable(id, name, surface, move |_, window, cx| {
-        on_select(window, cx)
+        on_select(window, cx);
     })
     .chosen(current)
 }

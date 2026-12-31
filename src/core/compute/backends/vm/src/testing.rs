@@ -997,7 +997,7 @@ mod tests {
             self.interrupt_recovery(handle, cut);
         }
         fn interrupt_destroy(&self) -> bool {
-            MemoryDriver::interrupt_destroy(self);
+            Self::interrupt_destroy(self);
             true
         }
 

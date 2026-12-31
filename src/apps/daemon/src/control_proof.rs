@@ -831,7 +831,7 @@ mod tests {
             forged.verify(crate::control_renewal::AuthorityEpoch::BOOTSTRAP),
             Err(Refusal::InsufficientQuorum)
         ));
-        let mut forged = handoff.clone();
+        let mut forged = handoff;
         forged.steps[0].signatures.get_mut(&voter(2)).unwrap()[0] ^= 1;
         assert!(matches!(
             forged.verify(crate::control_renewal::AuthorityEpoch::BOOTSTRAP),
@@ -841,7 +841,7 @@ mod tests {
         let mut skipped = finalized;
         skipped.predecessor = Some(initial.id().unwrap());
         let skipped = RosterHandoff {
-            anchor: initial.clone(),
+            anchor: initial,
             steps: vec![signed(skipped, &keys, &[2, 3])],
         };
         assert!(matches!(

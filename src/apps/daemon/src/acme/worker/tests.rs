@@ -464,11 +464,11 @@ impl Fixture {
         Self {
             store,
             identity,
+            route,
+            generation,
             node,
             operator,
             operator_token,
-            route,
-            generation,
             owner,
             dns,
             wrapping,
@@ -1233,7 +1233,7 @@ async fn a_control_that_was_off_for_days_still_stores_and_renews_in_time() {
             keep_certificate_clock(&fixture.scheduler().await.control, time_of_day)
                 .await
                 .unwrap()
-        )
+        );
     };
     // The service clock stood still while control was off. The authority's did
     // not.
@@ -1352,7 +1352,7 @@ async fn an_impossible_date_pauses_orders_but_not_withdrawals() {
         scheduler.keep_date(time_of_day).await.unwrap();
         tick_scheduler(&scheduler, &authority, &mut RouteRetries::default())
             .await
-            .unwrap()
+            .unwrap();
     };
     let too_early = EARLIEST_CERTIFICATE_DATE - 1;
     tick(too_early).await;

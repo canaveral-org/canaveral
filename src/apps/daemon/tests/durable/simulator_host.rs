@@ -737,7 +737,7 @@ async fn lends_a_simulator(cluster: &Cluster) {
     let first = cluster.borrow("30").await;
     let ready = cluster.until(&first, "ready", START).await;
     let running = cluster.simulators().await;
-    let [(udid, state, kind)] = &running[..] else {
+    let [(udid, state, kind)] = &*running else {
         panic!("one simulator expected: {running:?}");
     };
     assert_eq!((state.as_str(), kind), ("Booted", &device));

@@ -134,7 +134,7 @@ async fn themes_can_be_made_changed_copied_and_deleted_with_keys(cx: &mut TestAp
     let text = cx.read_from_clipboard().unwrap().text().unwrap();
     let copied = Theme::from_text(&text).unwrap();
     assert_eq!(copied.name(), "My theme");
-    assert_eq!(copied.accent, Some(Rgb(0x247584)));
+    assert_eq!(copied.accent, Some(Rgb(0x0024_7584)));
 
     let delete = words::for_theme(words::DELETE, "My theme");
     choose(cx, window, &delete);
@@ -329,7 +329,7 @@ async fn a_second_console_sees_choices_after_its_window_becomes_active(cx: &mut 
         assert_eq!(
             theme::choices(cx).chosen(Appearance::Dark),
             BuiltIn::NeutralDark.theme()
-        )
+        );
     });
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();

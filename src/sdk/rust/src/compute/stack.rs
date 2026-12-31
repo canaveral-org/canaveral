@@ -582,7 +582,10 @@ impl CanaveralClient {
         .map_err(|error| release_error(name, error.into()))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     pub async fn rollback_stack_watching(
         &self,
         organisation: Uuid,

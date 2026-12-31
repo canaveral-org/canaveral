@@ -250,13 +250,12 @@ fn refusal(value: Refusal) -> Option<VolumeRefusal> {
 impl VolumeDriver for LocalVolumeDriver {
     fn open(&mut self, committed: &[VolumeEngineFloor]) -> Result<(), VolumeFault> {
         let floors = floors(committed)?;
-        match &self.engine {
-            Some(engine) => engine.recover(&floors).map(|_| ()).map_err(fault),
-            None => {
-                self.engine =
-                    Some(LocalVolumes::open(&self.root, self.limits, &floors).map_err(fault)?);
-                Ok(())
-            }
+        if let Some(engine) = &self.engine {
+            engine.recover(&floors).map(|_| ()).map_err(fault)
+        } else {
+            self.engine =
+                Some(LocalVolumes::open(&self.root, self.limits, &floors).map_err(fault)?);
+            Ok(())
         }
     }
 

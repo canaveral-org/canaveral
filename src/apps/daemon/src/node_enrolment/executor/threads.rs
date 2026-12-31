@@ -304,7 +304,7 @@ mod tests {
                 }))
             },
             move |result: Result<((), Result<u32, Failure>), Failure>| {
-                sent.send(result.ok().and_then(|(_, read)| read.ok()))
+                sent.send(result.ok().and_then(|((), read)| read.ok()))
                     .unwrap();
                 false
             },
@@ -416,9 +416,7 @@ mod tests {
         let counted = polls.clone();
         let mut dns = Polling::start(&DNS, move || {
             outside_runtime();
-            if counted.fetch_add(1, Ordering::AcqRel) == 2 {
-                panic!("poll failed");
-            }
+            assert!(counted.fetch_add(1, Ordering::AcqRel) != 2, "poll failed");
         })
         .unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(10);

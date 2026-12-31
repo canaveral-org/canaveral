@@ -2168,7 +2168,7 @@ async fn network_websockets_route_duplex_and_isolate_tickets() {
     )
     .await;
     assert_eq!(
-        timeout(WAIT, rejected.read(&mut [0u8; 1]))
+        timeout(WAIT, rejected.read(&mut [0_u8; 1]))
             .await
             .unwrap()
             .unwrap(),
@@ -2208,7 +2208,7 @@ async fn network_websockets_route_duplex_and_isolate_tickets() {
 
     send_network(&mut reverse, json!({"type":"half_close"})).await;
     assert_eq!(
-        timeout(WAIT, reverse_peer.read(&mut [0u8; 1]))
+        timeout(WAIT, reverse_peer.read(&mut [0_u8; 1]))
             .await
             .unwrap()
             .unwrap(),
@@ -2228,7 +2228,7 @@ async fn network_websockets_route_duplex_and_isolate_tickets() {
         matches!(next_network(&mut listening).await, Message::Close(Some(frame)) if u16::from(frame.code) == 1000)
     );
     assert_eq!(
-        timeout(WAIT, reverse_peer.read(&mut [0u8; 1]))
+        timeout(WAIT, reverse_peer.read(&mut [0_u8; 1]))
             .await
             .unwrap()
             .unwrap(),
@@ -2244,7 +2244,7 @@ async fn network_websockets_route_duplex_and_isolate_tickets() {
     .await;
     network_problem(&mut closed_ticket, ErrorCode::NotFound, 4404).await;
     assert_eq!(
-        timeout(WAIT, pending.read(&mut [0u8; 1]))
+        timeout(WAIT, pending.read(&mut [0_u8; 1]))
             .await
             .unwrap()
             .unwrap(),
@@ -2433,7 +2433,7 @@ async fn network_streams_end_on_live_revocation() {
         let peer_closes = futures_util::future::join_all(streams.into_iter().map(
             |(mut socket, mut peer)| async move {
                 tokio::join!(network_problem(&mut socket, error, code), async {
-                    assert_eq!(peer.read(&mut [0u8; 1]).await.unwrap(), 0);
+                    assert_eq!(peer.read(&mut [0_u8; 1]).await.unwrap(), 0);
                 },);
             },
         ));
@@ -2515,7 +2515,7 @@ async fn network_channel_loss_is_explicit_and_closes_the_socket() {
     break_link.send_replace(());
     network_problem(&mut socket, ErrorCode::CapabilityChannelLost, 4412).await;
     assert_eq!(
-        timeout(WAIT, peer.read(&mut [0u8; 1]))
+        timeout(WAIT, peer.read(&mut [0_u8; 1]))
             .await
             .unwrap()
             .unwrap(),

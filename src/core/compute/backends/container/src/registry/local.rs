@@ -389,7 +389,7 @@ impl Checks {
         for (index, layer) in image.layers.iter().enumerate() {
             match present.get(layer).map(|layer| &layer.files) {
                 None => found.missing = true,
-                Some(files) if self.seen(store, layer, files) => {}
+                Some(files) if self.seen(store, layer, files.as_ref()) => {}
                 Some(None) => found.unknown.push(layer.clone()),
                 Some(files) => unread.push((index, files)),
             }
@@ -398,7 +398,7 @@ impl Checks {
             return Ok(found);
         }
         let _reading = self.reading.lock().await;
-        unread.retain(|(index, files)| !self.seen(store, &image.layers[*index], files));
+        unread.retain(|(index, files)| !self.seen(store, &image.layers[*index], files.as_ref()));
         let Some((highest, _)) = unread.last() else {
             return Ok(found);
         };
@@ -437,9 +437,10 @@ impl Checks {
         }
     }
 
-    fn seen<S: Store>(&self, store: &S, layer: &str, files: &Option<String>) -> bool {
+    fn seen<S: Store>(&self, store: &S, layer: &str, files: Option<&String>) -> bool {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.get(&(store.namespace().to_owned(), layer.to_owned())) == Some(files)
+        seen.get(&(store.namespace().to_owned(), layer.to_owned()))
+            .is_some_and(|known| known.as_ref() == files)
     }
 
     fn remember<S: Store>(&self, store: &S, layer: &str, files: Option<String>) {

@@ -706,7 +706,7 @@ pub(super) fn finish_reap(
         std::process::exit(86);
     }
     fs::remove_file(receipt)
-        .and_then(|_| parent.sync_all())
+        .and_then(|()| parent.sync_all())
         .map_err(|_| DriverError::OutcomeUnknown(ErrorCode::CannotConfirmDurableInstanceDeletion))
 }
 

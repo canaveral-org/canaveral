@@ -75,10 +75,10 @@ impl Process {
     /// watched helper is never reaped by this process.
     fn reaped(&self) -> bool {
         match self {
-            Process::Child { child, .. } => child
+            Self::Child { child, .. } => child
                 .lock()
                 .is_ok_and(|mut child| child_reaped(&mut child).unwrap_or(false)),
-            Process::Watched(..) => false,
+            Self::Watched(..) => false,
         }
     }
 }
@@ -169,7 +169,7 @@ impl ControlChannel {
                 },
                 &frame,
             )
-            .and_then(|_| {
+            .and_then(|()| {
                 apple_protocol::read(Budgeted {
                     file: output,
                     deadline,
@@ -578,8 +578,8 @@ impl Backend for NativeBackend {
         let ok = unsafe {
             libc::sysctlbyname(
                 c"kern.hv_support".as_ptr(),
-                (&mut supported as *mut libc::c_int).cast(),
-                &mut size,
+                (&raw mut supported).cast(),
+                &raw mut size,
                 std::ptr::null_mut(),
                 0,
             )
@@ -618,7 +618,7 @@ impl Backend for NativeBackend {
         let mut scale = Timebase { numer: 0, denom: 0 };
         // SAFETY: the OS writes a timebase into valid storage and returns a clock count.
         let ticks = unsafe {
-            if mach_timebase_info(&mut scale) != 0 || scale.denom == 0 {
+            if mach_timebase_info(&raw mut scale) != 0 || scale.denom == 0 {
                 return Err(DriverError::Failed(ErrorCode::DeadlineUnsupported));
             }
             mach_continuous_time()
@@ -692,8 +692,8 @@ impl Backend for NativeBackend {
                     }
                 }
                 Ok(())
-            });
-        }
+            })
+        };
         // std reaps a child whose exec failed before spawn returns an error,
         // so an error here means no helper process exists for this generation.
         let mut child = command
@@ -710,7 +710,7 @@ impl Backend for NativeBackend {
                     &(run.generation, helper),
                 )
             });
-        let wire = record_identity.and_then(|_| {
+        let wire = record_identity.and_then(|()| {
             let input = child.stdin.take().ok_or_else(unknown)?;
             let output = child.stdout.take().ok_or_else(unknown)?;
             use std::os::fd::AsRawFd;
@@ -925,7 +925,7 @@ impl NativeBackend {
                 match child.try_wait() {
                     Ok(Some(status)) if status.success() => return Ok(()),
                     Ok(None) if Instant::now() < deadline => {
-                        thread::sleep(Duration::from_millis(5))
+                        thread::sleep(Duration::from_millis(5));
                     }
                     _ => {
                         let _ = child.kill();
@@ -1031,7 +1031,7 @@ trait Reapable {
 
 impl Reapable for Process {
     fn reaped(&self) -> bool {
-        Process::reaped(self)
+        Self::reaped(self)
     }
 }
 
@@ -1341,7 +1341,7 @@ fn host_identity() -> Result<Uuid> {
         tv_nsec: 0,
     };
     // SAFETY: Darwin writes exactly one 16-byte UUID into the buffer.
-    let status = unsafe { libc::gethostuuid(buffer.as_mut_ptr(), &timeout) };
+    let status = unsafe { libc::gethostuuid(buffer.as_mut_ptr(), &raw const timeout) };
     let identity = Uuid::from_bytes(buffer);
     if status != 0 || identity.is_nil() {
         return Err(unknown());
@@ -1350,14 +1350,14 @@ fn host_identity() -> Result<Uuid> {
 }
 
 fn boot_session() -> Result<Uuid> {
-    let mut buffer = [0u8; 64];
+    let mut buffer = [0_u8; 64];
     let mut size = buffer.len();
     // SAFETY: sysctl receives writable storage of exactly the supplied size.
     let status = unsafe {
         libc::sysctlbyname(
             c"kern.bootsessionuuid".as_ptr(),
             buffer.as_mut_ptr().cast(),
-            &mut size,
+            &raw mut size,
             std::ptr::null_mut(),
             0,
         )
@@ -1387,9 +1387,9 @@ fn private_directory(path: &Path) -> io::Result<()> {
 
 fn private_fifo_metadata(info: &fs::Metadata) -> io::Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    // SAFETY: geteuid has no arguments or preconditions.
     if !info.file_type().is_fifo()
         || info.mode() & 0o077 != 0
+        // SAFETY: geteuid has no arguments or preconditions.
         || info.uid() != unsafe { libc::geteuid() }
     {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -1462,7 +1462,7 @@ impl<T> Budgeted<'_, T> {
             }
             match call(self.file) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(2))
+                    thread::sleep(Duration::from_millis(2));
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
                 result => return result,
@@ -1490,7 +1490,7 @@ impl FifoChannel {
     fn discard_stale_replies(&mut self) -> io::Result<()> {
         use io::Read;
         self.verify()?;
-        let mut junk = [0u8; 4096];
+        let mut junk = [0_u8; 4096];
         for _ in 0..256 {
             match self.reply.read(&mut junk) {
                 Ok(0) => return Ok(()),
@@ -1811,7 +1811,7 @@ mod tests {
             .unwrap();
         let directory = root.path();
         let set = |path: &Path, mode: u32| {
-            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
         };
         let (input, output) = (directory.join("attach.in"), directory.join("attach.out"));
 

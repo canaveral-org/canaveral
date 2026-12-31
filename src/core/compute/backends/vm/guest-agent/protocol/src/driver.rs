@@ -52,7 +52,7 @@ impl Default for Deadlines {
             terminal_lifetime: Duration::from_secs(3600),
             display_lifetime: Duration::from_secs(600),
             network_lifetime: Duration::from_secs(3600),
-            network_idle: Duration::from_secs(900),
+            network_idle: Duration::from_mins(15),
         }
     }
 }
@@ -414,7 +414,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> NodeDriver<R, W> {
             let work = tokio::select! {
                 biased;
                 (kind, id) = timer => Work::Timer(kind, id),
-                _ = sleep_until(heartbeat) => Work::Heartbeat,
+                () = sleep_until(heartbeat) => Work::Heartbeat,
                 work = async {
                     tokio::select! {
                         message = self.frame.receive_active(reader, self.last_received) => Work::Incoming(message),

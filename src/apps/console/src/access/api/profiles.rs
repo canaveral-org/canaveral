@@ -136,7 +136,7 @@ impl Session {
         let in_use = current
             .then(|| self.client.clone().zip(self.credentials.clone()))
             .flatten();
-        let removing = (profiles.clone(), name.clone());
+        let removing = (profiles.clone(), name);
         let removed = bridge::run(cx, async move {
             let (profiles, name) = removing;
             remove(&clients, &profiles, &name, in_use).await
@@ -220,7 +220,7 @@ fn new_profile(
             ConfigError::InvalidCaCertificate | ConfigError::Unavailable => {
                 errors::PROFILE_CA_INVALID
             }
-            error => errors::config(error),
+            error @ ConfigError::InvalidOrigin => errors::config(error),
         })?;
         Some(pem)
     } else {

@@ -62,7 +62,9 @@ const seconds = (n) => BigInt(n) * 1_000_000_000n;
 const big = (value) => (typeof value === 'string' && ns.test(value) ? BigInt(value) : null);
 
 function requireHostLoss(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 const options = [
@@ -96,9 +98,13 @@ export function parseHostLossArgs(argv) {
     positional.length === 1 && positional[0] && !positional[0].startsWith('-'),
     'Expected one new evidence directory after the options.',
   );
-  for (const name of options.slice(0, 7)) requireHostLoss(flags[name], `--${name} is required.`);
+  for (const name of options.slice(0, 7)) {
+    requireHostLoss(flags[name], `--${name} is required.`);
+  }
   const count = (name) => {
-    if (!Object.hasOwn(flags, name)) return undefined;
+    if (!Object.hasOwn(flags, name)) {
+      return;
+    }
     requireHostLoss(/^[1-9][0-9]{0,3}$/.test(flags[name]), `--${name} takes whole seconds.`);
     return Number(flags[name]);
   };
@@ -126,7 +132,7 @@ export function hostLossProfile(profile, labLossTiming) {
     version: measured.version,
     provenance: measured.provenance,
     evidence: measured.evidence,
-    executions: Object.keys(measured.executions).sort(),
+    executions: Object.keys(measured.executions).toSorted(),
     applied: timingSummary(measured),
   };
 }
@@ -141,11 +147,22 @@ const meshRecord = (mesh) =>
   link(mesh.interface) &&
   Number.isSafeInteger(mesh.port) &&
   mesh.port > 0 &&
-  mesh.port <= 65535;
+  mesh.port <= 65_535;
 
 export function hostLossPlan(
   receipt,
-  { proof, variant, target, witness, workload, withinS, cutS, profile, profileSha256, receiptPath },
+  {
+    proof,
+    variant,
+    target,
+    witness,
+    workload,
+    withinS,
+    cutS: requestedCutS,
+    profile,
+    profileSha256,
+    receiptPath,
+  },
 ) {
   requireHostLoss(
     ['1', '2'].includes(proof) && variants[proof].includes(variant),
@@ -171,7 +188,7 @@ export function hostLossPlan(
           slot.mesh?.endpoint === endpoints[i] &&
           meshRecord(slot.mesh) &&
           (i < 3
-            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65535
+            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65_535
             : slot.raft_port === null),
       ) &&
       new Set(receipt.guests.map((slot) => slot.management_ipv4)).size === slots.length &&
@@ -224,18 +241,19 @@ export function hostLossPlan(
     typeof workload === 'string' && uuid.test(workload),
     'Expected the replica reservation UUID from workloadId.',
   );
+  let cutS;
   if (proof === '1') {
     requireHostLoss(
       Number.isSafeInteger(withinS) && withinS >= 1 && withinS <= hostLossLimits.within_max_s,
       `Proof 1 needs the stated replacement bound as --within-s, 1 to ${hostLossLimits.within_max_s} seconds.`,
     );
-    requireHostLoss(cutS === undefined, 'Proof 1 takes no --cut-s.');
+    requireHostLoss(requestedCutS === undefined, 'Proof 1 takes no --cut-s.');
   } else {
     requireHostLoss(
       withinS === undefined || (withinS >= 1 && withinS <= hostLossLimits.within_max_s),
       `--within-s is 1 to ${hostLossLimits.within_max_s} seconds.`,
     );
-    cutS ??= hostLossLimits.cut_default_s;
+    cutS = requestedCutS ?? hostLossLimits.cut_default_s;
     requireHostLoss(
       cutS >= hostLossLimits.cut_min_s && cutS <= hostLossLimits.cut_max_s,
       `--cut-s is ${hostLossLimits.cut_min_s} to ${hostLossLimits.cut_max_s} seconds.`,
@@ -291,7 +309,9 @@ export function parseRunLog(text) {
   const fields = {};
   for (const line of String(text ?? '').split('\n')) {
     const match = /^([a-z_]+)=(.*)$/.exec(line);
-    if (match) fields[match[1]] = match[2];
+    if (match) {
+      fields[match[1]] = match[2];
+    }
   }
   return fields;
 }
@@ -330,8 +350,8 @@ export function defaultIo(receipt) {
         4 << 20,
       ),
     lab(args, base) {
-      const out = openSync(base + '.stdout', 'wx', 0o600);
-      const err = openSync(base + '.stderr', 'wx', 0o600);
+      const out = openSync(`${base}.stdout`, 'wx', 0o600);
+      const err = openSync(`${base}.stderr`, 'wx', 0o600);
       try {
         // The managed deployment's daemon, whatever the operator's shell holds.
         const child = spawn(labPath, args, {
@@ -450,7 +470,9 @@ export async function runHostLoss(plan, io, output) {
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const calibrated = proof === 1 ? voters : [...voters, target];
@@ -485,7 +507,9 @@ export async function runHostLoss(plan, io, output) {
     const end = io.hrtime() + BigInt(ms) * 1_000_000n;
     while (!abort.signal.aborted && io.hrtime() < end) {
       const result = await check();
-      if (result) return result;
+      if (result) {
+        return result;
+      }
       await io.sleep(500, abort.signal);
     }
     throw new Error(abort.signal.aborted ? 'Interrupted.' : message);
@@ -511,7 +535,7 @@ export async function runHostLoss(plan, io, output) {
     // Owned, active deployment: each guest's lab owner stamp names this build
     // and address, and its identity is the receipt's installation and node.
     const inspected = await Promise.all(guests.map((slot) => io.deploy(slot, 'inspect')));
-    inspected.forEach((row, i) =>
+    for (const [i, row] of inspected.entries()) {
       requireHostLoss(
         row?.build_sha256 === plan.receipt.build_sha256 &&
           row.address === guests[i].management_ipv4 &&
@@ -522,11 +546,11 @@ export async function runHostLoss(plan, io, output) {
           row.pending === false &&
           row.replacing_build === false,
         `${guests[i].guest} is not the receipt's active, owned deployment.`,
-      ),
-    );
+      );
+    }
     const states = await Promise.all(guests.map((slot) => io.deploy(slot, 'status')));
     const units = await Promise.all(guests.map((slot) => io.deploy(slot, 'host-loss-units')));
-    guests.forEach((slot, i) => {
+    for (const [i, slot] of guests.entries()) {
       requireHostLoss(
         states[i].boot_id === slot.boot_id &&
           states[i].service_state === 'active' &&
@@ -546,7 +570,7 @@ export async function runHostLoss(plan, io, output) {
         supervisor: units[i].supervisor,
       };
       since[slot.guest] = sinceOf(units[i].realtime_ns);
-    });
+    }
     requireHostLoss(
       units[guests.indexOf(target)].core.freezer === 'running',
       'The target daemon unit is frozen.',
@@ -609,7 +633,9 @@ export async function runHostLoss(plan, io, output) {
         (await io.deploy(survivor, 'proof4-scope', grant.executionId)).populated === false,
       'The protected execution has no live supervisor deadline and populated scope on the target alone.',
     );
-    for (const slot of calibrated) evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    for (const slot of calibrated) {
+      evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    }
     // The last heartbeat before the fault must fall inside the calibration.
     await io.sleep(hostLossLimits.settle_s * 1000, abort.signal);
     requireHostLoss(!abort.signal.aborted, 'Interrupted before any fault.');
@@ -648,11 +674,13 @@ export async function runHostLoss(plan, io, output) {
       await waitFor(
         () => {
           const log = parseRunLog(io.readText(join(dir('cut'), 'run.log')));
-          if (cut.settled()) throw new Error('The cut ended before it was confirmed.');
+          if (cut.settled()) {
+            throw new Error('The cut ended before it was confirmed.');
+          }
           if (
             /^[0-9a-f]{32}$/.test(log.id ?? '') &&
             new RegExp(` id=${log.id} ready$`, 'm').test(
-              io.readText(join(dir('cut'), target.guest + '.log')),
+              io.readText(join(dir('cut'), `${target.guest}.log`)),
             )
           ) {
             cut.record.id = log.id;
@@ -679,7 +707,9 @@ export async function runHostLoss(plan, io, output) {
         pause.record.seconds = duration;
         await waitFor(
           async () => {
-            if (pause.settled()) throw new Error('The daemon pause ended before it was observed.');
+            if (pause.settled()) {
+              throw new Error('The daemon pause ended before it was observed.');
+            }
             return (await units()).core?.freezer === 'frozen';
           },
           hostLossLimits.ready_s * 1000,
@@ -718,7 +748,7 @@ export async function runHostLoss(plan, io, output) {
         ...live.map((slot) => timed(() => io.deploy(slot, 'status'))),
         ...live.map((slot) => timed(() => io.deploy(slot, 'host-loss-units'))),
       ]);
-      live.forEach((slot, i) => {
+      for (const [i, slot] of live.entries()) {
         const state = samples[i];
         const unit = samples[live.length + i];
         round.status[slot.guest] = state.error
@@ -732,7 +762,7 @@ export async function runHostLoss(plan, io, output) {
         round.units[slot.guest] = unit.error
           ? { error: unit.error }
           : { ...unit.value, mac_sent_ns: unit.mac_sent_ns, mac_received_ns: unit.mac_received_ns };
-      });
+      }
       const agreed = leaderOf(round.status, voters);
       leaderNow = voters.find((slot) => slot.node_id === agreed?.nodeId) ?? leaderNow;
       const found = await timed(() =>
@@ -746,8 +776,9 @@ export async function runHostLoss(plan, io, output) {
         const fresh = found.value.find(
           (row) => uuid.test(row.executionId ?? '') && row.executionId !== evidence.execution,
         );
-        if (fresh && !replacement)
+        if (fresh && !replacement) {
           replacement = { execution: fresh.executionId, node: fresh.sender?.nodeId };
+        }
         round.receipts.replacement = replacement;
         round.receipts.mac_sent_ns = found.mac_sent_ns;
       }
@@ -760,7 +791,9 @@ export async function runHostLoss(plan, io, output) {
               mac_sent_ns: scope.mac_sent_ns,
               mac_received_ns: scope.mac_received_ns,
             };
-        if (scope.value?.populated === false) emptied = true;
+        if (scope.value?.populated === false) {
+          emptied = true;
+        }
         if (emptied && !stopped) {
           const rows = await timed(() =>
             io.deploy(target, 'proof4-supervisor', evidence.execution, since[target.guest]),
@@ -780,12 +813,18 @@ export async function runHostLoss(plan, io, output) {
               mac_sent_ns: scope.mac_sent_ns,
               mac_received_ns: scope.mac_received_ns,
             };
-        if (scope.value?.populated === true) running = true;
+        if (scope.value?.populated === true) {
+          running = true;
+        }
       }
       round.mac_received_ns = String(io.hrtime());
       evidence.rounds.push(round);
-      if (replacement && replacement.node !== survivor.node_id) break;
-      if (running && (proof === 1 || (emptied && stopped))) break;
+      if (replacement && replacement.node !== survivor.node_id) {
+        break;
+      }
+      if (running && (proof === 1 || (emptied && stopped))) {
+        break;
+      }
       await io.sleep(hostLossLimits.round_s * 1000, abort.signal);
     }
     evidence.replacement = replacement;
@@ -820,17 +859,19 @@ export async function runHostLoss(plan, io, output) {
             ? unit
             : { boot_id: unit.boot_id, core: unit.core, supervisor: unit.supervisor };
         }
-        for (const slot of voters)
+        for (const slot of voters) {
           evidence.receipts[slot.guest] = await collect(() =>
             io.deploy(slot, 'proof4-receipts', workload, since[slot.guest]),
           );
+        }
         if (!evidence.replacement) {
           const rows = Object.values(evidence.receipts).filter(Array.isArray).flat();
           const fresh = rows.find(
             (row) => uuid.test(row.executionId ?? '') && row.executionId !== evidence.execution,
           );
-          if (fresh)
+          if (fresh) {
             evidence.replacement = { execution: fresh.executionId, node: fresh.sender?.nodeId };
+          }
         }
         if (proof === 2 && evidence.execution) {
           evidence.supervisor.target = await collect(() =>
@@ -847,14 +888,17 @@ export async function runHostLoss(plan, io, output) {
             ),
           );
         }
-        for (const slot of reachable())
+        for (const slot of reachable()) {
           evidence.conditions[slot.guest] = await collect(() =>
             io.conditions(slot, since[slot.guest]),
           );
+        }
         // Second anchors after the journal reads, so every collected event
         // since the first anchor lies inside the calibration.
         for (const slot of calibrated) {
-          if (!evidence.clocks[slot.guest]?.before) continue;
+          if (!evidence.clocks[slot.guest]?.before) {
+            continue;
+          }
           try {
             evidence.clocks[slot.guest].after = await calibrate(slot);
           } catch (error) {
@@ -865,9 +909,13 @@ export async function runHostLoss(plan, io, output) {
     }
   } finally {
     const bound = hostLossLimits.child_margin_s * 1000 + (pause ? pause.record.seconds * 1000 : 0);
-    if (children.length) await within(Promise.all(children), bound);
+    if (children.length > 0) {
+      await within(Promise.all(children), bound);
+    }
     for (const [key, record] of Object.entries(evidence.faults)) {
-      if (key !== 'heal') record.run_log = parseRunLog(io.readText(join(output, key, 'run.log')));
+      if (key !== 'heal') {
+        record.run_log = parseRunLog(io.readText(join(output, key, 'run.log')));
+      }
       record.id ??= record.run_log?.id;
     }
     io.signals.off('SIGINT', onInt);
@@ -882,16 +930,19 @@ export async function runHostLoss(plan, io, output) {
         evidence.faults[key] &&
         (evidence.faults[key].exit_code !== 0 || evidence.faults[key].run_log?.status !== '0'),
     );
-    evidence.cleanup =
-      !evidence.faults.cut && !evidence.faults.daemon
-        ? 'none'
-        : pending.length
-          ? 'unconfirmed'
-          : 'confirmed';
+    if (!evidence.faults.cut && !evidence.faults.daemon) {
+      evidence.cleanup = 'none';
+    } else if (pending.length > 0) {
+      evidence.cleanup = 'unconfirmed';
+    } else {
+      evidence.cleanup = 'confirmed';
+    }
     evidence.finished_utc = io.utc();
-    io.write(join(output, 'host-loss.json'), JSON.stringify(evidence, null, 2) + '\n');
+    io.write(join(output, 'host-loss.json'), `${JSON.stringify(evidence, null, 2)}\n`);
   }
-  if (evidence.status === 'refused') throw new Error(evidence.error);
+  if (evidence.status === 'refused') {
+    throw new Error(evidence.error);
+  }
   return evidence;
 }
 
@@ -929,7 +980,9 @@ export function assessHostLoss(plan, evidence) {
   const failures = [];
   const missing = [...(evidence.errors ?? [])];
   const notes = [];
-  if (evidence.interrupted) missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  if (evidence.interrupted) {
+    missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  }
   const map = mappings(plan, evidence, missing);
   const faults = evidence.faults ?? {};
   const execution = evidence.execution;
@@ -967,7 +1020,7 @@ export function assessHostLoss(plan, evidence) {
       window = {
         from: BigInt(cut.mac_spawned_ns),
         confirmed: BigInt(cut.mac_confirmed_ns),
-        end: end.length ? end.reduce((a, b) => (a < b ? a : b)) : null,
+        end: end.length > 0 ? end.reduce((a, b) => (a < b ? a : b)) : null,
       };
     } else {
       missing.push('The cut was not confirmed active on the target.');
@@ -984,10 +1037,12 @@ export function assessHostLoss(plan, evidence) {
         daemon.exit_code !== 0 ||
         daemon.run_log?.status !== '0' ||
         daemon.run_log?.mode !== 'daemon-pause'
-      )
+      ) {
         missing.push('The daemon pause was not observed and completed.');
-      if (!sameUnit(core[0], core[1]))
+      }
+      if (!sameUnit(core[0], core[1])) {
         missing.push('The target daemon restarted during the pause.');
+      }
       if (window && daemon?.seconds && big(daemon.mac_spawned_ns)) {
         window.thaw = BigInt(daemon.mac_spawned_ns) + seconds(daemon.seconds);
       }
@@ -1022,19 +1077,24 @@ export function assessHostLoss(plan, evidence) {
 
   // Identities: no other reboot or systemd restart.
   for (const slot of guests) {
-    if (proof === 1 && slot === target) continue;
+    if (proof === 1 && slot === target) {
+      continue;
+    }
     const was = before[slot.guest];
     const now = after[slot.guest];
     if (!was || !now || now.error) {
       missing.push(`${slot.guest}: no unit identity after the fault.`);
       continue;
     }
-    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id)
+    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id) {
       missing.push(`${slot.guest}: guest boot changed.`);
-    if (slot !== target && !sameUnit(was.core, now.core))
+    }
+    if (slot !== target && !sameUnit(was.core, now.core)) {
       missing.push(`${slot.guest}: daemon restarted.`);
-    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor))
+    }
+    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor)) {
       missing.push(`${slot.guest}: supervisor restarted.`);
+    }
   }
   const killSent = variant === 'kill' ? big(faults.daemon?.mac_spawned_ns) : null;
   for (const round of rounds) {
@@ -1077,7 +1137,9 @@ export function assessHostLoss(plan, evidence) {
       continue;
     }
     for (const row of rows) {
-      if (row.workloadId !== evidence.workload) continue;
+      if (row.workloadId !== evidence.workload) {
+        continue;
+      }
       const at =
         row.received?.boot_id === slot.boot_id
           ? map(slot, slot.boot_id, row.received.boot_ns)
@@ -1092,12 +1154,14 @@ export function assessHostLoss(plan, evidence) {
       executions.set(id, [...(executions.get(id) ?? []), entry]);
     }
   }
-  if (executions.size > 1)
+  if (executions.size > 1) {
     failures.push(`More than one replacement execution: ${[...executions.keys()].join(', ')}.`);
+  }
   for (const [id, entries] of executions) {
     const hosts = [...new Set(entries.map((entry) => entry.row.sender?.nodeId))];
-    if (hosts.some((node) => node !== survivor.node_id))
+    if (hosts.some((node) => node !== survivor.node_id)) {
       failures.push(`Execution ${id} ran on unexpected host ${hosts.join(', ')}.`);
+    }
   }
   const [replacementId, replacementRows = []] = executions.size === 1 ? [...executions][0] : [];
 
@@ -1106,7 +1170,9 @@ export function assessHostLoss(plan, evidence) {
   for (const slot of proof === 1 ? guests.filter((slot) => slot !== target) : guests) {
     const seen = evidence.conditions?.[slot.guest];
     if (!Array.isArray(seen?.core)) {
-      if (slot.role === 'control') missing.push(`${slot.guest}: no daemon loss conditions.`);
+      if (slot.role === 'control') {
+        missing.push(`${slot.guest}: no daemon loss conditions.`);
+      }
       continue;
     }
     const from = big(before[slot.guest]?.realtime_ns ?? '') ?? null;
@@ -1114,10 +1180,15 @@ export function assessHostLoss(plan, evidence) {
       const at = /^[1-9][0-9]*$/.test(String(row.realtime_us ?? ''))
         ? BigInt(row.realtime_us) * 1000n
         : null;
-      if (from !== null && at !== null && at < from) continue;
+      if (from !== null && at !== null && at < from) {
+        continue;
+      }
       if (row.condition === 'protected_host_loss_recorded') {
-        if (row.node === target.node_id) loss.recorded.push(slot.guest);
-        else failures.push(`${slot.guest}: loss recorded for node ${row.node}, not the target.`);
+        if (row.node === target.node_id) {
+          loss.recorded.push(slot.guest);
+        } else {
+          failures.push(`${slot.guest}: loss recorded for node ${row.node}, not the target.`);
+        }
       } else if (lossRefusals.has(row.condition) && row.node === target.node_id) {
         loss.refused.push(`${slot.guest}: ${row.condition}`);
       } else if (row.condition === 'protected_vm_replacement' && row.node === target.node_id) {
@@ -1130,27 +1201,31 @@ export function assessHostLoss(plan, evidence) {
   // grant, so the earliest receipt received for that execution bounds it.
   let start = null;
   let runningAt = null;
-  if (replacementId && !failures.length) {
+  if (replacementId && failures.length === 0) {
     const initial = replacementRows.filter(
       ({ row }) =>
         row.stage === 'initial_authority' &&
         row.outcome === 'granted' &&
         row.hostBootId === survivor.boot_id,
     );
-    if (!initial.length) missing.push('No initial authority grant for the replacement execution.');
+    if (initial.length === 0) {
+      missing.push('No initial authority grant for the replacement execution.');
+    }
     // Later rows on one voter's clock are later in fact; each voter's first
     // receipt for the replacement must map.
     const first = new Map();
     for (const entry of replacementRows) {
       const at = big(entry.row.received?.boot_ns);
       const seen = first.get(entry.voter);
-      if (at === null) first.set(entry.voter, { ...entry, at: null, raw: -1n });
-      else if (!seen || (seen.raw >= 0n && at < seen.raw))
+      if (at === null) {
+        first.set(entry.voter, { ...entry, at: null, raw: -1n });
+      } else if (!seen || (seen.raw >= 0n && at < seen.raw)) {
         first.set(entry.voter, { ...entry, raw: at });
+      }
     }
     if ([...first.values()].some((entry) => !entry.at)) {
       missing.push('A first replacement receipt lies outside the voter clock calibration.');
-    } else if (initial.length) {
+    } else if (initial.length > 0) {
       start = [...first.values()]
         .map((entry) => entry.at)
         .reduce((a, b) => (BigInt(a.earliest_ns) < BigInt(b.earliest_ns) ? a : b));
@@ -1163,35 +1238,41 @@ export function assessHostLoss(plan, evidence) {
           row.boot === survivor.boot_id &&
           ns.test(row.deadline_ns ?? ''),
       );
-    if (!armed)
+    if (!armed) {
       missing.push('The survivor supervisor never applied a deadline for the replacement.');
+    }
     const seen = rounds.find(
       (round) =>
         round.replacement_scope?.execution === replacementId &&
         round.replacement_scope.populated === true,
     );
-    if (seen) runningAt = BigInt(seen.replacement_scope.mac_received_ns);
-    else missing.push('The replacement was never observed running on the survivor.');
-  } else if (!replacementId && !failures.length) {
+    if (seen) {
+      runningAt = BigInt(seen.replacement_scope.mac_received_ns);
+    } else {
+      missing.push('The replacement was never observed running on the survivor.');
+    }
+  } else if (!replacementId && failures.length === 0) {
     missing.push(
-      loss.refused.length
+      loss.refused.length > 0
         ? `No replacement; the leader refused the loss: ${loss.refused.join(', ')}.`
         : 'No replacement execution was observed.',
     );
   }
-  if (replacementId && !loss.recorded.length)
+  if (replacementId && loss.recorded.length === 0) {
     missing.push('No voter logged the loss of the target.');
+  }
 
   // Original stop: power-off confirmed by Lima, or the target supervisor's
   // confirmation that the execution's scope is empty.
   let stop = null;
   if (proof === 1) {
-    if (window)
+    if (window) {
       stop = {
         earliest_ns: String(window.from),
         latest_ns: String(window.confirmed),
         source: 'lab fault guest-power-off',
       };
+    }
   } else if (execution) {
     const rows = evidence.supervisor?.target;
     const row = Array.isArray(rows)
@@ -1203,18 +1284,22 @@ export function assessHostLoss(plan, evidence) {
         )
       : null;
     const interval = row && map(target, target.boot_id, row.stopped_ns);
-    if (!Array.isArray(rows)) missing.push('No supervisor records from the target.');
-    else if (!row)
+    if (!Array.isArray(rows)) {
+      missing.push('No supervisor records from the target.');
+    } else if (!row) {
       missing.push('The target supervisor recorded no stop of the original execution.');
-    else if (!interval) missing.push('The target stop lies outside its clock calibration.');
-    else
+    } else if (!interval) {
+      missing.push('The target stop lies outside its clock calibration.');
+    } else {
       stop = {
         ...interval,
         stopped_host_boot_ns: row.stopped_ns,
         source: 'target supervisor scope confirmed empty',
       };
-    if (!rounds.some((round) => round.target_scope?.populated === false))
+    }
+    if (!rounds.some((round) => round.target_scope?.populated === false)) {
       missing.push('The target scope was never observed empty.');
+    }
     if (stop && window && window.end !== null && BigInt(stop.latest_ns) >= window.end) {
       missing.push('The target stop is not shown while the cut was active.');
     }
@@ -1241,12 +1326,14 @@ export function assessHostLoss(plan, evidence) {
           round.target_scope?.populated === true &&
           BigInt(round.target_scope.mac_sent_ns) >= runningAt,
       );
-      if (both)
+      if (both) {
         failures.push(
           `The original and the replacement were observed running together in round ${both.index}.`,
         );
-      if (stop && BigInt(stop.earliest_ns) > runningAt)
+      }
+      if (stop && BigInt(stop.earliest_ns) > runningAt) {
         failures.push('The target stopped only after the replacement ran.');
+      }
     }
   }
   if (proof === 1 && runningAt !== null && window && runningAt < window.from) {
@@ -1262,8 +1349,9 @@ export function assessHostLoss(plan, evidence) {
       original_last_execution_by: stop,
       replacement_start_not_before: start,
     };
-    if (gap <= 0n)
+    if (gap <= 0n) {
       missing.push('The original stop and replacement start intervals touch or overlap.');
+    }
   }
 
   // Elapsed time from the target's last heartbeat received by any voter.
@@ -1277,32 +1365,37 @@ export function assessHostLoss(plan, evidence) {
   const reference = window
     ? original.filter(({ at }) => BigInt(at.earliest_ns) <= window.confirmed)
     : original;
-  const lastHeartbeat = reference.length
-    ? {
-        earliest_ns: String(
-          reference.map(({ at }) => BigInt(at.earliest_ns)).reduce((a, b) => (a > b ? a : b)),
-        ),
-        latest_ns: String(
-          reference.map(({ at }) => BigInt(at.latest_ns)).reduce((a, b) => (a > b ? a : b)),
-        ),
-      }
-    : null;
+  const lastHeartbeat =
+    reference.length > 0
+      ? {
+          earliest_ns: String(
+            reference.map(({ at }) => BigInt(at.earliest_ns)).reduce((a, b) => (a > b ? a : b)),
+          ),
+          latest_ns: String(
+            reference.map(({ at }) => BigInt(at.latest_ns)).reduce((a, b) => (a > b ? a : b)),
+          ),
+        }
+      : null;
   const elapsed = {
     last_heartbeat_received: lastHeartbeat,
     bound_ns: plan.withinS ? String(seconds(plan.withinS)) : null,
   };
-  if (lastHeartbeat && runningAt !== null)
+  if (lastHeartbeat && runningAt !== null) {
     elapsed.max_ns = String(runningAt - BigInt(lastHeartbeat.earliest_ns));
-  if (lastHeartbeat && start)
+  }
+  if (lastHeartbeat && start) {
     elapsed.min_ns = String(BigInt(start.earliest_ns) - BigInt(lastHeartbeat.latest_ns));
-  if (window && runningAt !== null) elapsed.since_fault_max_ns = String(runningAt - window.from);
+  }
+  if (window && runningAt !== null) {
+    elapsed.since_fault_max_ns = String(runningAt - window.from);
+  }
   if (proof === 1) {
     const bound = seconds(plan.withinS);
-    if (!lastHeartbeat)
+    if (!lastHeartbeat) {
       missing.push('No heartbeat from the target inside the voter clock calibration.');
-    else if (elapsed.min_ns && BigInt(elapsed.min_ns) > bound)
+    } else if (elapsed.min_ns && BigInt(elapsed.min_ns) > bound) {
       failures.push('The replacement ran later than the stated bound.');
-    else if (!replacementId && !failures.length) {
+    } else if (!replacementId && failures.length === 0) {
       const last = rounds.findLast(
         (round) => round.receipts && !round.receipts.error && round.receipts.mac_sent_ns,
       );
@@ -1318,7 +1411,14 @@ export function assessHostLoss(plan, evidence) {
     );
   }
 
-  const verdict = failures.length ? 'failed' : missing.length ? 'inconclusive' : 'passed';
+  let verdict;
+  if (failures.length > 0) {
+    verdict = 'failed';
+  } else if (missing.length > 0) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'passed';
+  }
   return {
     verdict,
     failures,
@@ -1355,13 +1455,17 @@ async function main(argv) {
   const listing = spawnSync(labPath, ['list'], { encoding: 'utf8', timeout: 60_000 });
   requireHostLoss(
     listing.status === 0,
-    'lab list refused the lab home: ' + String(listing.stderr).trim(),
+    `lab list refused the lab home: ${String(listing.stderr).trim()}`,
   );
   labSlotsReady(listing.stdout);
   // As tools/lab/lab does, Lima sees no LIMA_* or LIMACTL_* setting but the home.
-  for (const key of Object.keys(process.env)) if (/^LIMA(CTL)?_/.test(key)) delete process.env[key];
+  for (const key of Object.keys(process.env)) {
+    if (/^LIMA(CTL)?_/.test(key)) {
+      delete process.env[key];
+    }
+  }
   process.env.LIMA_HOME = realpathSync(home);
-  const receiptBytes = read(options.receiptPath, 262144);
+  const receiptBytes = read(options.receiptPath, 262_144);
   const profileBytes = read(options.profilePath, 1 << 20);
   const receipt = JSON.parse(receiptBytes);
   const plan = hostLossPlan(receipt, {

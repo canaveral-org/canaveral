@@ -155,7 +155,7 @@ pub(in crate::apply) fn check_invariants(
             return fail(format!("deadline row {row:?} holds {record:?}"));
         };
         let hold = resolve_stored_hold(tx, *reference).map_err(|e| format!("{e:?}"))?;
-        if !hold.is_some_and(|hold| hold.expiry_key() == *row) {
+        if hold.is_none_or(|hold| hold.expiry_key() != *row) {
             return fail(format!("deadline row {row:?} names no recorded hold"));
         }
     }
@@ -331,8 +331,8 @@ pub(in crate::apply) fn check_invariants(
         for (position, object) in entries {
             if object.collection != (Collection::Ephemeral { project: *project })
                 || get(&terminal_key(*position))? != Some(Record::EphemeralObject(*object))
-                || !stored(*object)?
-                    .is_some_and(|value| value.sequence == position_sequence(*position))
+                || stored(*object)?
+                    .is_none_or(|value| value.sequence != position_sequence(*position))
             {
                 return fail(format!(
                     "history entry {position} does not name its request"

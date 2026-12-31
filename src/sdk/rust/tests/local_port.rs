@@ -133,7 +133,7 @@ async fn a_connection_waits_while_no_copy_can_take_it() {
         api.reply(
             "connectService",
             FakeResponse::problem(503, "client_no_healthy_copy"),
-        )
+        );
     };
     // Nothing runs yet. That does not keep the port from opening.
     none();

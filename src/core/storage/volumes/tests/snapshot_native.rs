@@ -309,7 +309,7 @@ fn snapshot_under_load(filesystem: &str, clones: bool) {
     let second = records(&restored.path.join("second"));
     assert!(first == second || first == second + 1, "{first} {second}");
     assert!((before..=after).contains(&second), "{second}");
-    assert!(std::fs::read(restored.path.join("large")).unwrap() == fill);
+    assert_eq!(std::fs::read(restored.path.join("large")).unwrap(), fill);
 }
 
 #[test]
@@ -425,7 +425,10 @@ fn the_kernel_names_every_write_to_the_disk_of_a_volume() {
     let many = volume.path.join("many");
     std::fs::write(&many, vec![7; 16 << 20]).unwrap();
     let disk = File::from(volume.writer.disk().unwrap().try_clone_to_owned().unwrap());
-    // As a process that ended while it followed the disk.
+    #[expect(
+        clippy::mem_forget,
+        reason = "stands in for a process that ended while following"
+    )]
     std::mem::forget(volume.follow().unwrap());
     let mut writes = volume.follow().unwrap();
     volume.freeze().unwrap();

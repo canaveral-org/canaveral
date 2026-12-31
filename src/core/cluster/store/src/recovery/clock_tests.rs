@@ -54,7 +54,7 @@ impl ConsensusGate for ClockGate {
 struct ControlEffect;
 
 impl MembershipDomainEffect for ControlEffect {
-    fn version(&self) -> &str {
+    fn version(&self) -> &'static str {
         "test-control-role/1"
     }
 

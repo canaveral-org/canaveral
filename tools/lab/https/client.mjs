@@ -36,7 +36,9 @@ function request(path, more, send = (stream) => stream.end()) {
       response.on('data', (part) => {
         size += part.length;
         hash.update(part);
-        if (size < 65536) parts.push(part);
+        if (size < 65_536) {
+          parts.push(part);
+        }
       });
       response.on('error', reject);
       response.on('end', () =>
@@ -57,12 +59,15 @@ function request(path, more, send = (stream) => stream.end()) {
 /** The byte pattern that the service sends and expects. */
 const BLOCK = Buffer.from(Array.from({ length: 251 * 256 }, (_, index) => index % 251));
 function* pattern(size) {
-  for (let left = size; left > 0; left -= BLOCK.length)
+  for (let left = size; left > 0; left -= BLOCK.length) {
     yield BLOCK.subarray(0, Math.min(left, BLOCK.length));
+  }
 }
 function patternHash(size) {
   const hash = crypto.createHash('sha256');
-  for (const part of pattern(size)) hash.update(part);
+  for (const part of pattern(size)) {
+    hash.update(part);
+  }
   return hash.digest('hex');
 }
 
@@ -168,7 +173,9 @@ const commands = {
 
     const socket = await websocket();
     const many = [];
-    for (let index = 0; index < 150; index += 1) many.push(request('/page'));
+    for (let index = 0; index < 150; index += 1) {
+      many.push(request('/page'));
+    }
     const pages = await Promise.all(many);
     assert.deepEqual([...new Set(pages.map((page) => page.status))], [200]);
     const replicas = new Set(pages.map((page) => JSON.parse(page.text).replica));
@@ -176,13 +183,18 @@ const commands = {
     const started = Date.now();
     const [upload, download] = await Promise.all([
       request('/upload', { method: 'POST' }, async (stream) => {
-        for (const part of pattern(size))
-          if (!stream.write(part)) await new Promise((done) => stream.once('drain', done));
+        for (const part of pattern(size)) {
+          if (!stream.write(part)) {
+            await new Promise((done) => stream.once('drain', done));
+          }
+        }
         stream.end();
       }),
       request(`/download?bytes=${size}`),
       (async () => {
-        for (let index = 0; index < 20; index += 1) await say(socket, `message ${index}`);
+        for (let index = 0; index < 20; index += 1) {
+          await say(socket, `message ${index}`);
+        }
       })(),
     ]);
     const expected = patternHash(size);
@@ -194,7 +206,9 @@ const commands = {
       sleep(20_000).then(() => assert.fail('a slow header kept its connection')),
     ]);
     clearInterval(drip);
-    for (const other of [silent, stalled, socket]) other.destroy();
+    for (const other of [silent, stalled, socket]) {
+      other.destroy();
+    }
     console.log(
       JSON.stringify({ replicas: replicas.size, transferSeconds: (Date.now() - started) / 1000 }),
     );
@@ -214,6 +228,7 @@ const commands = {
     socket.on('close', () => {
       closed = true;
     });
+    // oxlint-disable-next-line no-unmodified-loop-condition -- the socket's close handler sets it
     for (let count = 1; !closed; count += 1) {
       const sent = performance.now();
       try {
@@ -261,7 +276,9 @@ const commands = {
     };
     for (;;) {
       visit('any', addresses);
-      for (const host of addresses) visit(host, [host]);
+      for (const host of addresses) {
+        visit(host, [host]);
+      }
       await sleep(250);
     }
   },

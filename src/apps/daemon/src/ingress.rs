@@ -299,7 +299,7 @@ impl Engine {
                     receiver,
                     #[cfg(test)]
                     fail_first_accept,
-                ))
+                ));
             })?;
         Ok(Self {
             commands: Some(sender),

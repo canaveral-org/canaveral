@@ -279,14 +279,13 @@ impl<T: ServedTarget + Send + 'static, X> Open<T, X> {
         self.closed.store(true, Ordering::SeqCst);
         drop(self.transport.take());
         let disconnect = Disconnect(Some(Arc::clone(&self.target)));
-        match tokio::runtime::Handle::try_current() {
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             // A pool that is shutting down drops the job unrun; dropping
             // `disconnect` then runs it on the dropping thread.
-            Ok(runtime) => Some(runtime.spawn_blocking(move || disconnect.run())),
-            Err(_) => {
-                disconnect.run();
-                None
-            }
+            Some(runtime.spawn_blocking(move || disconnect.run()))
+        } else {
+            disconnect.run();
+            None
         }
     }
 
@@ -379,7 +378,7 @@ pub async fn serve_with_tick<T: ServedTarget + Send + 'static>(
 async fn session<T: ServedTarget + Send + 'static>(
     target: &Channel<'_, T>,
     expected: Option<Binding>,
-    mut reader: &mut (impl AsyncRead + Unpin),
+    reader: &mut (impl AsyncRead + Unpin),
     writer: &mut impl Transport,
     interval: Duration,
 ) -> protocol::Result<()> {
@@ -389,7 +388,7 @@ async fn session<T: ServedTarget + Send + 'static>(
     let mut tick = tokio::time::interval(interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let hello = {
-        let receive = protocol::receive(&mut reader, IO_TIMEOUT);
+        let receive = protocol::receive(&mut *reader, IO_TIMEOUT);
         tokio::pin!(receive);
         loop {
             tokio::select! {
@@ -728,7 +727,7 @@ async fn active<T: ServedTarget + Send + 'static>(
                             }
                         } => Ok(Event::Completed(result)),
                         result = incoming.recv() => Ok(Event::Message(result.ok_or(Fault::Disconnected)?)),
-                        _ = std::future::ready(()), if idle_worker && !pending.is_empty() => Ok(Event::Dispatch),
+                        () = std::future::ready(()), if idle_worker && !pending.is_empty() => Ok(Event::Dispatch),
                     }
                 };
                 let timer = tick.next();

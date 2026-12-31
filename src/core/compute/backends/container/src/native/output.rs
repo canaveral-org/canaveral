@@ -379,8 +379,8 @@ async fn drain(
             value = async {
                 if capture {
                     tokio::select! {
-                        ready = stdout.readable() => ready.and_then(|_| read(&stdout, &mut out)).map(|n| (0, n)),
-                        ready = stderr.readable() => ready.and_then(|_| read(&stderr, &mut err)).map(|n| (1, n)),
+                        ready = stdout.readable() => ready.and_then(|()| read(&stdout, &mut out)).map(|n| (0, n)),
+                        ready = stderr.readable() => ready.and_then(|()| read(&stderr, &mut err)).map(|n| (1, n)),
                     }
                 } else {
                     // Tokio's readiness or read path failed. Keep the FIFO readers

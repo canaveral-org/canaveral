@@ -127,12 +127,11 @@ impl ProjectChoice {
         }
         let last = self.session.read(cx).last_project();
         let last = last.and_then(|(last, _)| items.iter().find(|item| item.id == last));
-        match last.or(items.first()) {
-            Some(first) => self.choose_organisation(first.id, cx),
-            None => {
-                self.projects = None;
-                self.project = None;
-            }
+        if let Some(first) = last.or(items.first()) {
+            self.choose_organisation(first.id, cx);
+        } else {
+            self.projects = None;
+            self.project = None;
         }
     }
 
@@ -174,12 +173,11 @@ impl ProjectChoice {
         let last = self.session.read(cx).last_project();
         let last = last.filter(|(organisation, _)| *organisation == projects.organisation);
         let last = last.and_then(|(_, last)| items.iter().find(|item| item.id == last));
-        match last.or(items.first()).map(|item| item.id) {
-            Some(first) => self.choose_project(first, cx),
-            None => {
-                self.project = None;
-                cx.notify();
-            }
+        if let Some(first) = last.or(items.first()).map(|item| item.id) {
+            self.choose_project(first, cx);
+        } else {
+            self.project = None;
+            cx.notify();
         }
     }
 

@@ -28,8 +28,8 @@ test('filled descriptions allow CRLF, extra sections and case-insensitive headin
   assert.deepEqual(descriptionProblems(filled, template), []);
   assert.deepEqual(descriptionProblems(filled.replaceAll('\n', '\r\n'), template), []);
   const extra = filled.replace('## Checks', '## Extra\n\nOptional context\n\n## cHeCkS  ');
-  assert.deepEqual(descriptionProblems('## Background\n\nOptional\n\n' + extra, template), []);
-  assert.deepEqual(descriptionProblems(filled + '\n\n## Follow-up', template), []);
+  assert.deepEqual(descriptionProblems(`## Background\n\nOptional\n\n${extra}`, template), []);
+  assert.deepEqual(descriptionProblems(`${filled}\n\n## Follow-up`, template), []);
 });
 
 test('missing and comment-only sections fail independently', () => {
@@ -46,10 +46,10 @@ test('fenced headings and unterminated comments do not fill a section', () => {
   for (const fence of ['```', '~~~~']) {
     const fenced = filled.replace(
       '## Checks\n\nThe Node tests passed.',
-      fence + 'text\n## Checks\n\nThe Node tests passed.\n' + fence,
+      `${fence}text\n## Checks\n\nThe Node tests passed.\n${fence}`,
     );
     assert.deepEqual(problemHeadings(fenced), ['Checks']);
-    assert.deepEqual(problemHeadings(fence + '\n' + filled + '\n' + fence), [
+    assert.deepEqual(problemHeadings(`${fence}\n${filled}\n${fence}`), [
       'What',
       'Wire and export changes',
       'Checks',
@@ -81,7 +81,7 @@ test('empty bodies report every section and the template default fills only wire
     ]);
   }
   assert.deepEqual(problemHeadings(template), ['What', 'Checks', 'Not verified']);
-  assert.equal(descriptionProblems(filled, template + '\n## New requirement\n').length, 1);
+  assert.equal(descriptionProblems(filled, `${template}\n## New requirement\n`).length, 1);
 });
 
 test('only the Renovate author is exempt', () => {

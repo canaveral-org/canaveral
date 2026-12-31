@@ -457,9 +457,8 @@ async fn serve<S: Store>(
             Err(error) => return Some(error),
         };
         idle = Instant::now() + SOCKET_TIMEOUT;
-        let call = match decode_call(frame.as_bytes()) {
-            Ok(call) => call,
-            Err(_) => return Some(ErrorCode::InvalidRequest),
+        let Ok(call) = decode_call(frame.as_bytes()) else {
+            return Some(ErrorCode::InvalidRequest);
         };
         let current_channel = call.channel;
         let request = invoke(state, caller, call, None);

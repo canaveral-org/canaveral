@@ -864,7 +864,10 @@ impl QemuDriver {
         StartHold { reached, release }
     }
 
-    #[cfg_attr(not(feature = "testing"), allow(unused_variables))]
+    #[cfg_attr(
+        not(feature = "testing"),
+        allow(unused_variables, reason = "only tests use it")
+    )]
     fn start_step(&self, step: StartStep, deadline: &mut BootInstant) {
         #[cfg(feature = "testing")]
         {

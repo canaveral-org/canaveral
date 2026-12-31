@@ -781,14 +781,13 @@ pub fn check_golden(path: &Path, actual: &[u8]) {
             path.display()
         )
     });
-    if golden != actual {
-        panic!(
-            "{} differs from this build's encoding; if the change is intended, \
-             rerun with {UPDATE_GOLDEN}=1 and review the diff\n--- actual ---\n{}",
-            path.display(),
-            String::from_utf8_lossy(actual)
-        );
-    }
+    assert!(
+        golden == actual,
+        "{} differs from this build's encoding; if the change is intended, \
+         rerun with {UPDATE_GOLDEN}=1 and review the diff\n--- actual ---\n{}",
+        path.display(),
+        String::from_utf8_lossy(actual)
+    );
 }
 
 #[cfg(test)]
@@ -833,7 +832,7 @@ mod tests {
                         Outcome::V1(Applied::Rejected(ErrorCode::Forbidden)) => {
                             json!({ "error": ErrorCode::Forbidden })
                         }
-                        _ => json!({ "replay": outcome }),
+                        Outcome::V1(_) => json!({ "replay": outcome }),
                     };
                     assert_eq!(transcript.receipts[index], receipt, "step {index} receipt");
                 }

@@ -977,9 +977,9 @@ impl Member {
                 ..self.journal
             })?;
             // Check the gate after the last durable step, immediately before dispatch.
-            if !mesh::probe_grant(probe, controller.node_id)
+            if mesh::probe_grant(probe, controller.node_id)
                 .await
-                .is_some_and(|remaining| remaining > 0)
+                .is_none_or(|remaining| remaining == 0)
             {
                 // This pass knows it never called start. A crash before
                 // saving this fact still recovers conservatively via observe.
@@ -2011,7 +2011,7 @@ mod tests {
     async fn every_running_execution_reports_within_seven_seconds_inside_its_budget() {
         let directory = tempfile::tempdir().unwrap();
         let subject = subject();
-        let dispatches: Vec<_> = (0..8u16)
+        let dispatches: Vec<_> = (0..8_u16)
             .map(|replica| {
                 let mut next = dispatch();
                 next.work.replica = replica;
@@ -2653,7 +2653,7 @@ mod tests {
                             },
                             sequence: 1,
                             result: RemoteResult::Accepted,
-                        })
+                        });
                     }
                     _ => unreachable!(),
                 }
@@ -3205,9 +3205,7 @@ mod tests {
                             && !(lapsed.get()
                                 && matches!(progress.result, RemoteResult::Probe { .. })));
                     reports.borrow_mut().push((clock.get(), progress, accepted));
-                    if !accepted {
-                        Err(Failure::Api(ErrorCode::PermanentReportStale))
-                    } else {
+                    if accepted {
                         if progress.result == RemoteResult::Started {
                             lapsed.set(false);
                         }
@@ -3217,6 +3215,8 @@ mod tests {
                             recipient: subject,
                             progress,
                         })
+                    } else {
+                        Err(Failure::Api(ErrorCode::PermanentReportStale))
                     }
                 }
                 _ => panic!("member loop sent an executor request"),

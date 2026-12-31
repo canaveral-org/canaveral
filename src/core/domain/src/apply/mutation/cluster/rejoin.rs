@@ -248,7 +248,7 @@ pub(in crate::apply) fn promote(
     if value.cluster.state != NodeState::Joining {
         return Err(ErrorCode::NodeNotActive.into());
     }
-    if !recovery.is_some_and(|fence| fence.cleaned.is_none())
+    if recovery.is_none_or(|fence| fence.cleaned.is_some())
         || value.cluster.roles.control
         || value.cluster.control_ca.is_some()
     {

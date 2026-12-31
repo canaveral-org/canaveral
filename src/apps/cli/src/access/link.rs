@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const DAY: Duration = Duration::from_hours(24);
 
 #[derive(Subcommand)]
 pub(super) enum Cluster {

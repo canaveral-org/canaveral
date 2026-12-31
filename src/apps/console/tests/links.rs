@@ -320,7 +320,7 @@ async fn a_saved_cluster_comes_before_the_ways_to_another(cx: &mut TestAppContex
     click(cx, window, "this-computer");
     let title = text::sign_in_to(model::THIS_COMPUTER);
     assert!(spoken(cx, window).contains(&title));
-    click(cx, window, ("use", 0usize));
+    click(cx, window, ("use", 0_usize));
     let tree = spoken(cx, window);
     assert!(tree.contains(&text::sign_in_to("lab")), "{tree}");
     // From a cluster in use the one on this computer is one step away too.

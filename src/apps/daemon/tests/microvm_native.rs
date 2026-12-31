@@ -435,7 +435,7 @@ fn only_the_pinned_engine_is_installed() {
     let store = node.root.join("other");
     let mut changed = fs::read(fixture().join("engine.tgz")).unwrap();
     *changed.last_mut().unwrap() ^= 1;
-    assert!(firecracker::install(&changed[..], &store).is_err());
+    assert!(firecracker::install(&*changed, &store).is_err());
     assert!(!store.exists(), "a refused archive leaves nothing");
     assert!(firecracker::installed(&store).is_err());
 

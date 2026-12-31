@@ -7,7 +7,7 @@
 //! owner can name one of these records through a typed key.
 
 // The reads without a caller yet gain theirs as peers switch to the view.
-#![cfg_attr(not(test), allow(dead_code))]
+#![cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 
 use super::*;
 use crate::apply::ports::{
@@ -346,7 +346,9 @@ impl ExecutionPermits for ClusterPermits {
             AdmitRefusal::Lease(_) => ErrorCode::InvalidRequest,
             AdmitRefusal::Taken => ErrorCode::AlreadyExists,
         })?;
-        staged.into_iter().for_each(|write| plan.stage(write));
+        for write in staged {
+            plan.stage(write);
+        }
         Ok(())
     }
 
@@ -367,7 +369,9 @@ impl ExecutionPermits for ClusterPermits {
             RenewRefusal::Lease(_) => ErrorCode::InvalidRequest,
             RenewRefusal::Code(code) => code,
         })?;
-        staged.into_iter().for_each(|write| plan.stage(write));
+        for write in staged {
+            plan.stage(write);
+        }
         Ok(())
     }
 
@@ -392,7 +396,9 @@ impl ExecutionPermits for ClusterPermits {
         }
         let staged = protected::retire(&plan.view(reader), execution_generation)?
             .ok_or(ErrorCode::NotFound)?;
-        staged.into_iter().for_each(|write| plan.stage(write));
+        for write in staged {
+            plan.stage(write);
+        }
         Ok(())
     }
 

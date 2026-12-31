@@ -372,19 +372,20 @@ pub(super) async fn mutation(
 ) -> Decoded {
     use Endpoint::*;
     match (endpoint, method) {
-        (Logout | AccountClientDevice, &Method::DELETE)
+        (
+            Logout | AccountClientDevice | OrganisationMember | Operator | Project | ProjectMember
+            | Key,
+            &Method::DELETE,
+        )
         | (ClientDevice, &Method::PUT | &Method::DELETE)
-        | (OrganisationMember | Operator | Project | ProjectMember | Key, &Method::DELETE)
         | (Me, &Method::PATCH)
-        | (Organisation, &Method::PUT | &Method::PATCH)
-        | (OrganisationMember, &Method::PUT | &Method::PATCH)
-        | (SetupCredential, &Method::PUT)
-        | (FirstOwnerSetup, &Method::PUT)
-        | (Operator, &Method::PUT)
-        | (Project, &Method::PUT | &Method::PATCH)
-        | (ProjectCanvas, &Method::PUT)
-        | (ProjectMember, &Method::PUT | &Method::PATCH)
-        | (Key, &Method::PUT) => Ok(decode(endpoint, method, ids, request).await),
+        | (
+            Organisation | OrganisationMember | Project | ProjectMember,
+            &Method::PUT | &Method::PATCH,
+        )
+        | (SetupCredential | FirstOwnerSetup | Operator | ProjectCanvas | Key, &Method::PUT) => {
+            Ok(decode(endpoint, method, ids, request).await)
+        }
         _ => Err(Box::new(request)),
     }
 }

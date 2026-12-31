@@ -43,8 +43,8 @@ pub(super) fn mark(directory: &Path) -> io::Result<Option<Directory>> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+        options.mode(0o600)
+    };
     let mut file = options.open(directory.join(MARKER))?;
     io::Write::write_all(&mut file, marker.as_hyphenated().to_string().as_bytes())?;
     file.sync_all()?;
@@ -70,17 +70,16 @@ pub(super) fn detach(
     detached: &str,
     expected: Option<&Directory>,
 ) -> io::Result<()> {
-    match expected {
-        Some(expected) => imp::detach(root, name, detached, expected),
-        None => {
-            verify(root, name, None)?;
-            match fs::symlink_metadata(root.join(detached)) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
-                Err(error) => return Err(error),
-            }
-            fs::rename(root.join(name), root.join(detached))
+    if let Some(expected) = expected {
+        imp::detach(root, name, detached, expected)
+    } else {
+        verify(root, name, None)?;
+        match fs::symlink_metadata(root.join(detached)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(error) => return Err(error),
         }
+        fs::rename(root.join(name), root.join(detached))
     }
 }
 
@@ -262,9 +261,7 @@ mod imp {
         if stream.is_null() {
             let error = io::Error::last_os_error();
             // SAFETY: fdopendir failed, so copy is still owned here.
-            unsafe {
-                libc::close(copy);
-            }
+            unsafe { libc::close(copy) };
             return Err(error);
         }
         let stream = Stream(stream);
@@ -345,7 +342,7 @@ mod imp {
         for entry in names(&directory)? {
             let info = status(&directory, &entry)?;
             if info.st_mode & libc::S_IFMT == libc::S_IFDIR {
-                #[allow(clippy::unnecessary_cast)]
+                #[allow(clippy::unnecessary_cast, reason = "the type differs by platform")]
                 let (entry_dev, entry_ino) = (info.st_dev as u64, info.st_ino as u64);
                 if entry_dev != dev {
                     return Err(refused());

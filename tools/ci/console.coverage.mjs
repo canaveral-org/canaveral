@@ -6,7 +6,7 @@ import { readdirSync } from 'node:fs';
 const testFiles = readdirSync(new URL('../../src/apps/console/tests/', import.meta.url))
   .filter((name) => name.endsWith('.rs') && name !== 'snapshot.rs')
   .map((name) => name.slice(0, -'.rs'.length))
-  .sort();
+  .toSorted();
 export const runners = {
   'core/console': ['ubuntu-24.04', 'macos-26'],
   'core/console-app': ['macos-26'],

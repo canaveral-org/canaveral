@@ -55,7 +55,7 @@ impl Global for SystemAppearance {}
 
 pub fn kept_in(path: Option<PathBuf>, cx: &mut App) {
     let store = path.map(Store);
-    let (themes, seen) = store.as_ref().map(Store::load).unwrap_or_default();
+    let (themes, seen) = store.as_ref().map_or_default(Store::load);
     let notice = store
         .as_ref()
         .and_then(|store| seen.map(|reason| words::recovery(reason, &store.0)));

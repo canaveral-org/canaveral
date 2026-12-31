@@ -142,7 +142,7 @@ fn failed(message: &str) -> ! {
     finish(Err(io::Error::other(message).into()));
 }
 
-pub fn run() -> ! {
+pub(crate) fn run() -> ! {
     if cfg!(debug_assertions) {
         eprintln!("Debug build. Run with --release to measure performance.");
     }
@@ -547,7 +547,7 @@ fn summary(times: &mut [Duration], refresh: Option<Duration>) -> String {
     times.sort_unstable();
     let frames = times.len();
     let ms = |index: usize| times[index].as_secs_f64() * 1_000.;
-    let median = (ms((frames - 1) / 2) + ms(frames / 2)) / 2.;
+    let median = f64::midpoint(ms((frames - 1) / 2), ms(frames / 2));
     let at = |percent: usize| ms((frames * percent).div_ceil(100) - 1);
     let late = |interval: Duration| {
         let count = times.iter().filter(|&&time| time > interval).count();

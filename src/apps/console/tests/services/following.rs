@@ -493,7 +493,7 @@ async fn switching_account_and_cluster_closes_the_old_watch(cx: &mut TestAppCont
     person["account"]["id"] = json!(other_id);
     fixture.api.reply("getMe", ok(person));
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx));
     });
     settle(cx);
     closed(&mut stream);

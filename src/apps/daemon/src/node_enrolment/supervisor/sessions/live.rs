@@ -17,7 +17,7 @@ mod sleep_rehearsal {
         None
     }
 
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "no guard exists, so nothing reads its facts")]
     pub(super) struct Facts<'a> {
         pub(super) exact: Exact,
         pub(super) boot: Uuid,
@@ -616,7 +616,7 @@ enum Action {
     Activate(Box<RosterHandoff>),
     Stop,
     /// Answered on its own channel before the ordinary reply.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
     Maintenance(maintenance::Step, maintenance::Reply),
 }
 

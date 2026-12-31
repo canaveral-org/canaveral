@@ -110,7 +110,7 @@ impl Default for Limits {
             total_bytes: 64 << 30,
             entries: 1024,
             concurrent_fetches: 4,
-            fetch_time: Duration::from_secs(30 * 60),
+            fetch_time: Duration::from_mins(30),
             pins: 4096,
             receipts: 4096,
             retirement_floors: 4096,
@@ -125,7 +125,7 @@ impl Limits {
             && self.total_bytes > 0
             && (1..=4096).contains(&self.entries)
             && (1..=32).contains(&self.concurrent_fetches)
-            && (Duration::ZERO..=Duration::from_secs(24 * 3600)).contains(&self.fetch_time)
+            && (Duration::ZERO..=Duration::from_hours(24)).contains(&self.fetch_time)
             && !self.fetch_time.is_zero()
             && (1..=16384).contains(&self.pins)
             && (1..=16384).contains(&self.receipts)

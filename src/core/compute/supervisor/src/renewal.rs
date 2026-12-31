@@ -316,7 +316,7 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
-    pub fn prune(&mut self, now: Instant) {
+    pub(crate) fn prune(&mut self, now: Instant) {
         for entry in &mut self.entries {
             if entry.is_some_and(|h| {
                 h.request

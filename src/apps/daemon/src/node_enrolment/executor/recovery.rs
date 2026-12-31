@@ -618,8 +618,8 @@ mod tests {
             ),
         ] {
             let mut cut = Cut {
-                attach_issued,
                 attachment,
+                attach_issued,
                 may_have_started,
                 start_confirmed,
                 ..Cut::new(id)

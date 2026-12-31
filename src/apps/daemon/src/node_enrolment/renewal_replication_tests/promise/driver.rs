@@ -863,34 +863,33 @@ async fn exercise_withdrawal(case: Withdrawal) -> Vec<Seen> {
                                 && renewal::decode_message(&envelope)
                                     == Ok(Message::Request(target)) =>
                         {
-                            match attempt {
-                                None => Reply::RenewalReady { term: 1 },
-                                Some(_) => {
-                                    attempted.send_replace(true);
-                                    stop.wait_for(|stopped| *stopped).await.unwrap();
-                                    let envelope = Message::Grant(RenewalGrant {
-                                        heartbeat: target,
-                                        issuer,
-                                        renewal: LogId {
-                                            term: 1,
-                                            index: target.policy.roster.index + 1,
-                                            leader: issuer,
-                                        },
-                                        required_revocation: 0,
-                                    })
-                                    .encode()
+                            if attempt.is_none() {
+                                Reply::RenewalReady { term: 1 }
+                            } else {
+                                attempted.send_replace(true);
+                                stop.wait_for(|stopped| *stopped).await.unwrap();
+                                let envelope = Message::Grant(RenewalGrant {
+                                    heartbeat: target,
+                                    issuer,
+                                    renewal: LogId {
+                                        term: 1,
+                                        index: target.policy.roster.index + 1,
+                                        leader: issuer,
+                                    },
+                                    required_revocation: 0,
+                                })
+                                .encode()
+                                .unwrap();
+                                let signature = signing_key
+                                    .sign(&Message::signing_bytes(&envelope))
                                     .unwrap();
-                                    let signature = signing_key
-                                        .sign(&Message::signing_bytes(&envelope))
-                                        .unwrap();
-                                    let reply = Reply::Renewal {
-                                        envelope: STANDARD.encode(envelope),
-                                        signature: STANDARD.encode(signature),
-                                    };
-                                    write_frame(&mut stream, &reply, REPLY_LIMIT).await.unwrap();
-                                    granted.send_replace(true);
-                                    return;
-                                }
+                                let reply = Reply::Renewal {
+                                    envelope: STANDARD.encode(envelope),
+                                    signature: STANDARD.encode(signature),
+                                };
+                                write_frame(&mut stream, &reply, REPLY_LIMIT).await.unwrap();
+                                granted.send_replace(true);
+                                return;
                             }
                         }
                         // Everything else meets a deposed leader's unsigned

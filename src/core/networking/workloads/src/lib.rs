@@ -148,7 +148,7 @@ impl Range {
 
     fn plan(self, project: ProjectId, occupied: impl Iterator<Item = u32>) -> Option<Subnet> {
         let busy: BTreeSet<_> = occupied.collect();
-        let slots = 1u32 << (self.project_prefix - self.prefix);
+        let slots = 1_u32 << (self.project_prefix - self.prefix);
         let hash = Sha256::digest(project.0.as_bytes());
         let index = u32::from_be_bytes(hash[..4].try_into().expect("SHA256 has 32 bytes")) % slots;
         (0..slots)
@@ -189,7 +189,7 @@ impl Subnet {
     pub fn usable(self, address: Ipv4Addr) -> bool {
         self.contains(address)
             && (1..31).contains(&self.prefix)
-            && (2..(1u32 << (32 - self.prefix)) - 1)
+            && (2..(1_u32 << (32 - self.prefix)) - 1)
                 .contains(&u32::from(address).wrapping_sub(u32::from(self.base)))
     }
 
@@ -200,7 +200,7 @@ impl Subnet {
     fn allocate(self, used: impl Iterator<Item = Ipv4Addr>) -> Option<Ipv4Addr> {
         let used: BTreeSet<_> = used.collect();
         let base = u32::from(self.base);
-        (2..(1u32 << (32 - self.prefix)) - 1)
+        (2..(1_u32 << (32 - self.prefix)) - 1)
             .map(|offset| Ipv4Addr::from(base + offset))
             .find(|address| !used.contains(address))
     }
@@ -882,7 +882,7 @@ impl<E: Engine> ProjectNetworks<E> {
         }
         match command {
             Command::Ensure(_) | Command::EnsureAssigned { routed: None, .. } => {
-                self.check_range()?
+                self.check_range()?;
             }
             Command::EnsureRouted(_, subnet)
             | Command::EnsureAssigned {
@@ -2227,29 +2227,26 @@ impl<E: Engine> ProjectNetworks<E> {
                 }
                 self.engine
                     .admit(spec, target.ok_or(Refusal::InvalidTarget)?)?;
-                let address = match command {
-                    Command::AttachRouted(_, address) => {
-                        if !project.subnet.routed()
-                            || !project.subnet.usable(*address)
-                            || spec.deadline.is_none()
-                            || project
-                                .endpoints
-                                .values()
-                                .any(|endpoint| endpoint.address == *address)
-                        {
-                            return Err(Refusal::Conflict);
-                        }
-                        *address
+                let address = if let Command::AttachRouted(_, address) = command {
+                    if !project.subnet.routed()
+                        || !project.subnet.usable(*address)
+                        || spec.deadline.is_none()
+                        || project
+                            .endpoints
+                            .values()
+                            .any(|endpoint| endpoint.address == *address)
+                    {
+                        return Err(Refusal::Conflict);
                     }
-                    _ => {
-                        if project.subnet.routed() {
-                            return Err(Refusal::Conflict);
-                        }
-                        project
-                            .subnet
-                            .allocate(project.endpoints.values().map(|endpoint| endpoint.address))
-                            .ok_or(Refusal::Capacity)?
+                    *address
+                } else {
+                    if project.subnet.routed() {
+                        return Err(Refusal::Conflict);
                     }
+                    project
+                        .subnet
+                        .allocate(project.endpoints.values().map(|endpoint| endpoint.address))
+                        .ok_or(Refusal::Capacity)?
                 };
                 let handle = AttachmentHandle {
                     network,
@@ -2419,7 +2416,10 @@ fn ready_addresses(project: &Project, name: &EndpointName, now: Deadline) -> Vec
 
 /// What the project resolver may answer: the controller's committed state as
 /// of its last journal write or authority refresh.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 #[derive(Clone, Default)]
 pub(crate) struct DnsView {
     boot: Uuid,
@@ -2430,7 +2430,10 @@ pub(crate) struct DnsView {
     assignments: BTreeSet<AssignmentId>,
 }
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", test)),
+    allow(dead_code, reason = "only Linux and the tests use it")
+)]
 #[derive(Default)]
 struct DnsAuthority {
     view: Arc<DnsView>,
@@ -2510,7 +2513,10 @@ impl DnsSnapshot {
 
 /// What one query from a project member gets.
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(crate) enum DnsServe {
     /// Send it unless this deadline has passed by then.
     Reply(Vec<u8>, Option<Deadline>),

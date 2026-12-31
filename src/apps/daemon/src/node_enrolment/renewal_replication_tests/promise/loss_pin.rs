@@ -391,12 +391,11 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
             if summary.count > 0 {
                 break summary;
             }
-            if proposal.is_finished() {
-                panic!(
-                    "the loss proposal ended without a pin: {:?}",
-                    (&mut proposal).await
-                );
-            }
+            assert!(
+                !proposal.is_finished(),
+                "the loss proposal ended without a pin: {:?}",
+                (&mut proposal).await
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })

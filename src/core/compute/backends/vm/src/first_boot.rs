@@ -35,7 +35,7 @@ const DATA: usize = ROOT + ROOT_ENTRIES * 32 / SECTOR;
 const LAST: u16 = 0xfff;
 const LABEL: &[u8; 11] = b"CIDATA     ";
 /// 1 January 1980. The contents alone decide the bytes of the disk.
-const DATE: [u8; 2] = 0x0021u16.to_le_bytes();
+const DATE: [u8; 2] = 0x0021_u16.to_le_bytes();
 
 pub fn mac_text(mac: [u8; 6]) -> String {
     mac.map(|byte| format!("{byte:02x}")).join(":")
@@ -110,7 +110,7 @@ impl FirstBoot {
 fn volume(files: &[(&str, &[u8; 11], String)]) -> io::Result<Vec<u8>> {
     let mut disk = vec![0; SECTORS * SECTOR];
     boot_sector(&mut disk[..SECTOR]);
-    let mut table = vec![0u16; SECTORS - DATA + 2];
+    let mut table = vec![0_u16; SECTORS - DATA + 2];
     table[0] = 0xff0;
     table[1] = LAST;
     let mut entries: Vec<[u8; 32]> = vec![directory_entry(LABEL, 0x08, 0, 0)];
@@ -191,7 +191,7 @@ fn long_name(name: &str, short: &[u8; 11]) -> Vec<[u8; 32]> {
     const PLACES: [usize; 13] = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
     let checksum = short
         .iter()
-        .fold(0u8, |sum, byte| sum.rotate_right(1).wrapping_add(*byte));
+        .fold(0_u8, |sum, byte| sum.rotate_right(1).wrapping_add(*byte));
     let units: Vec<u16> = name.encode_utf16().collect();
     let parts: Vec<_> = units.chunks(PLACES.len()).collect();
     let mut entries: Vec<_> = parts

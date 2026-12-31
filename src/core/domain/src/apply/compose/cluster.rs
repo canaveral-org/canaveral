@@ -223,7 +223,10 @@ fn refusal<T>(decision: Decision<T>) -> StorageResult<Result<T, ErrorCode>> {
 /// Gathers the slot (Compute and Container) and the hold (Environment) for
 /// one assignment, has Cluster admit and reserve it, then consumes the hold
 /// in the same plan.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn assign<H: PlacementHolds>(
     reader: &impl Reader,
     holds: &H,

@@ -411,7 +411,9 @@ impl Session {
                     Outcome::V1(Applied::Rejected(code)) => refuse(format!(
                         "earlier incarnation {probe:?} returned {code:?} instead of StaleIncarnation"
                     )),
-                    _ => refuse(format!("earlier incarnation {probe:?} was not refused")),
+                    Outcome::V1(_) => {
+                        refuse(format!("earlier incarnation {probe:?} was not refused"))
+                    }
                 };
             }
         }
@@ -444,7 +446,7 @@ impl Session {
                 Outcome::V1(Applied::Rejected(code)) => {
                     return refuse(format!("new incarnation {probe:?} returned {code:?}"));
                 }
-                _ => return refuse("a command for the new incarnation did not apply"),
+                Outcome::V1(_) => return refuse("a command for the new incarnation did not apply"),
             }
         }
         let after = self.row(node.next.node_id)?;
@@ -575,7 +577,9 @@ impl Session {
                 report.put("return_lost", "skipped:node-has-demands");
                 return Ok(());
             }
-            _ => return refuse("the store refused the join for another reason"),
+            Outcome::V1(_) => {
+                return refuse("the store refused the join for another reason");
+            }
         }
         let joined = self.fences_after_join(node, &journal)?;
         if !joined
@@ -1248,7 +1252,7 @@ async fn the_stage_names_the_lost_voter_from_the_cut_and_refuses_a_published_ima
         fence.cleaned = Some(NodeActor {
             node_id: lost,
             incarnation: 2,
-        })
+        });
     });
     assert_eq!(
         name(&cut, &published).unwrap().err(),

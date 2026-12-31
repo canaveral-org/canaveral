@@ -30,3 +30,6 @@ libc = "0.2"
 [dev-dependencies]
 canaveral-store = { path = "../../../core/cluster/store" }
 tempfile = "3"
+
+[lints]
+workspace = true

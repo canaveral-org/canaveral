@@ -40,7 +40,9 @@ const ownerTimes = [
 const haltTimes = ['running_ns', 'halt_record_ns', 'stopped_ns'];
 
 function requireEvidence(condition, field) {
-  if (!condition) throw new Error(`Invalid move evidence: ${field}.`);
+  if (!condition) {
+    throw new Error(`Invalid move evidence: ${field}.`);
+  }
 }
 
 function isUuid(value) {
@@ -63,7 +65,9 @@ function parseReceipt(raw, role) {
   requireEvidence(typeof raw === 'string', `${role} receipt`);
   try {
     return JSON.parse(raw, (_key, value, context) => {
-      if (typeof value !== 'number') return value;
+      if (typeof value !== 'number') {
+        return value;
+      }
       // Read the Rust u64 token before JavaScript can round it.
       const { source } = context;
       requireEvidence(/^(?:0|[1-9][0-9]{0,19})$/.test(source), `${role} integer`);
@@ -80,7 +84,7 @@ function checkMedia(bytes, pin, field) {
   requireEvidence(
     Array.isArray(bytes) &&
       bytes.length === 32 &&
-      bytes.every((byte, i) => byte === BigInt(parseInt(pin.slice(i * 2, i * 2 + 2), 16))),
+      bytes.every((byte, i) => byte === BigInt(Number.parseInt(pin.slice(i * 2, i * 2 + 2), 16))),
     field,
   );
   return bytes.map(Number);
@@ -173,8 +177,12 @@ function checkOwner(owner, role, control, media, grace) {
     `${role} timing`,
   );
 
-  for (const field of ownerTimes) owner[field] = String(owner[field]);
-  for (const field of haltTimes) halt[field] = String(halt[field]);
+  for (const field of ownerTimes) {
+    owner[field] = String(owner[field]);
+  }
+  for (const field of haltTimes) {
+    halt[field] = String(halt[field]);
+  }
   return owner;
 }
 
@@ -214,7 +222,8 @@ function grade({ run, media, receipts }, graces) {
     );
   }
   for (const [role, receipt] of Object.entries(owners)) {
-    control[`${role}_permit`] = receipt.permit = String(receipt.permit);
+    receipt.permit = String(receipt.permit);
+    control[`${role}_permit`] = receipt.permit;
   }
   return { control, source: owners.source, destination: owners.destination };
 }
@@ -280,7 +289,9 @@ export function mixedMoveOrdering(options, calibrations) {
   );
   const guest = phase1ClockMapping(linux);
   const onHost = (role, ns) => {
-    if (role === apple) return { earliest_ns: ns, latest_ns: ns };
+    if (role === apple) {
+      return { earliest_ns: ns, latest_ns: ns };
+    }
     const mapped = guest.map(evidence[role].boot, ns);
     return {
       earliest_ns: String(BigInt(mapped.earliest_ns) - leading),

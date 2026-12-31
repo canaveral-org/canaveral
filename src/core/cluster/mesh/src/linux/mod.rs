@@ -2,7 +2,10 @@
 #[cfg(any(target_os = "linux", test))]
 mod program;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 mod wire;
 
 #[cfg(target_os = "linux")]

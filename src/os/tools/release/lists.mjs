@@ -28,8 +28,9 @@ export function buildVersion(created, run, attempt) {
   const date = /^(\d{4})-(\d\d)-(\d\d)T/.exec(created);
   const version = date && `${date.slice(1).join('')}.${run}.${attempt}`;
   // The name of a partition has 36 characters: canaveral-verity_VERSION.
-  if (!isVersion(version) || version.length > 19)
+  if (!isVersion(version) || version.length > 19) {
     throw new Error(`No version for run ${run}, attempt ${attempt}, of ${created}`);
+  }
   return version;
 }
 export const isVersion = (text) => /^20\d{6}\.[1-9]\d*\.[1-9]\d*$/.test(text ?? '');
@@ -59,9 +60,12 @@ export function parseList(track, text) {
       continue;
     }
     const parsed = parseName(name ?? '');
-    if (parsed?.track !== track)
+    if (parsed?.track !== track) {
       throw new Error(`Unexpected line in the list of ${track}: ${line}`);
-    if (!releases.has(parsed.version)) releases.set(parsed.version, new Map());
+    }
+    if (!releases.has(parsed.version)) {
+      releases.set(parsed.version, new Map());
+    }
     releases.get(parsed.version).set(parsed.file, sha256);
   }
   return { releases, expires };
@@ -69,19 +73,24 @@ export function parseList(track, text) {
 /// A new release has every file, for both kinds of machine, and no other.
 export function complete(version, found) {
   const missing = files.filter((file) => !found.has(file));
-  if (missing.length) throw new Error(`Release ${version} lacks ${missing.join(', ')}`);
+  if (missing.length > 0) {
+    throw new Error(`Release ${version} lacks ${missing.join(', ')}`);
+  }
   const extra = [...found.keys()].filter((file) => !files.includes(file));
-  if (extra.length) throw new Error(`Release ${version} has unexpected files: ${extra.join(', ')}`);
+  if (extra.length > 0) {
+    throw new Error(`Release ${version} has unexpected files: ${extra.join(', ')}`);
+  }
 }
-export const versions = (releases) => [...releases.keys()].sort(compareVersions).reverse();
+export const versions = (releases) => [...releases.keys()].toSorted(compareVersions).toReversed();
 
 /// A version means the same files on every track, for ever. `lists` maps each
 /// track to its releases.
 export function checkSame(version, found, lists) {
   for (const [track, releases] of lists) {
     for (const [file, sha256] of releases.get(version) ?? []) {
-      if (found.get(file) !== sha256)
+      if (found.get(file) !== sha256) {
         throw new Error(`Release ${version} is on ${track} with another ${file}`);
+      }
     }
   }
 }
@@ -93,8 +102,9 @@ export function nextReleases(track, releases, version, found) {
     const [newest] = versions(releases);
     // Two dev builds can overtake each other. On the other tracks an older
     // release would reach no machine, so somebody made a mistake.
-    if (track !== 'dev' && newest && compareVersions(version, newest) < 0)
+    if (track !== 'dev' && newest && compareVersions(version, newest) < 0) {
       throw new Error(`${track} already has ${newest}, which is newer than ${version}`);
+    }
     next.set(version, found);
   }
   return new Map(

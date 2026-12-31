@@ -309,7 +309,7 @@ pub async fn monitor(
     loop {
         tokio::select! {
             biased;
-            _ = async {
+            () = async {
                 if let Some(shutdown) = &mut shutdown {
                     let _ = shutdown.changed().await;
                 } else {

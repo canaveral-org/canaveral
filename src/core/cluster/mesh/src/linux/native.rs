@@ -1,4 +1,4 @@
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "talks to the system through its C interface")]
 
 use super::gate::KernelGate;
 use super::{context, netlink, program, wire};
@@ -55,7 +55,7 @@ pub(super) fn boot_time() -> io::Result<Duration> {
         tv_nsec: 0,
     };
     // SAFETY: time is writable and the clock does not need external state.
-    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut time) } != 0 {
+    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut time) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(Duration::new(time.tv_sec as u64, time.tv_nsec as u32))
@@ -867,7 +867,7 @@ impl Adapter for LinuxAdapter {
     }
 
     fn bind_relay(&mut self, listener: SocketAddr) -> io::Result<()> {
-        LinuxAdapter::bind_relay(self, listener)
+        Self::bind_relay(self, listener)
     }
 
     fn receive_relay(
@@ -875,7 +875,7 @@ impl Adapter for LinuxAdapter {
         listener: SocketAddr,
         buffer: &mut [u8],
     ) -> io::Result<Option<(usize, SocketAddr)>> {
-        LinuxAdapter::receive_relay(self, listener, buffer)
+        Self::receive_relay(self, listener, buffer)
     }
 
     fn admission(&self) -> u64 {
@@ -883,11 +883,11 @@ impl Adapter for LinuxAdapter {
     }
 
     fn kernel_endpoints(&self) -> io::Result<BTreeMap<PublicKey, Option<SocketAddr>>> {
-        LinuxAdapter::kernel_endpoints(self)
+        Self::kernel_endpoints(self)
     }
 
     fn uninstall(&mut self) -> io::Result<()> {
-        LinuxAdapter::uninstall(self)
+        Self::uninstall(self)
     }
 
     fn configure(&mut self, config: &InterfaceConfig) -> io::Result<()> {
@@ -1303,7 +1303,7 @@ fn intent_path(config: &LinuxConfig) -> PathBuf {
 
 fn creation_nonce() -> io::Result<u32> {
     loop {
-        let mut bytes = [0u8; 4];
+        let mut bytes = [0_u8; 4];
         // SAFETY: bytes is writable for its full length.
         let read = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
         if read < 0 {
@@ -1545,9 +1545,9 @@ fn check_routes(underlay: Option<u32>, overlay: Option<u32>) -> io::Result<()> {
             match kind {
                 4 => {
                     let index = wire::u32_at(value, 0)?;
-                    if ![underlay, Some(loopback), overlay].contains(&Some(index))
-                        && !(bridges.contains(&index) && wire::project_bridge_route(data)?)
-                        && !(Some(index) == internet && wire::internet_route(data)?)
+                    if !([underlay, Some(loopback), overlay].contains(&Some(index))
+                        || bridges.contains(&index) && wire::project_bridge_route(data)?
+                        || Some(index) == internet && wire::internet_route(data)?)
                     {
                         return Err(invalid("mesh namespace has a route around the gate"));
                     }

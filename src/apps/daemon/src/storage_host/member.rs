@@ -12,7 +12,10 @@ use uuid::Uuid;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 // Only the worker on Linux makes snapshots. The others can fill a volume.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 mod copies;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod disk;
@@ -233,16 +236,15 @@ impl Member<'_> {
             .filter(|(_, job)| job.id == id)
             .ok_or(ErrorCode::VolumeReportStale)?;
         let mutation = Mutation::ReportVolumeMove { object, id, report };
-        match owner
+        if let Applied::Rejected(code) = owner
             .propose(store, mutation, None, Uuid::new_v4())
             .await
             .map_err(unavailable)?
         {
-            Applied::Rejected(code) => Err(code),
-            _ => {
-                notify();
-                Ok(Reply::Reported)
-            }
+            Err(code)
+        } else {
+            notify();
+            Ok(Reply::Reported)
         }
     }
 

@@ -76,7 +76,10 @@ pub(in crate::apply) fn placement_contact_recent(
 /// has a mesh endpoint, the identity revision is current, the observation is
 /// younger than five seconds on the controller's clock and the expiry lies
 /// within five seconds of `clock`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 pub(in crate::apply) fn attest(
     plan: &mut Plan,
     controller: NodeActor,
@@ -102,10 +105,10 @@ pub(in crate::apply) fn attest(
         node.node_id,
         MeshPlacementAdmission {
             node,
-            identity_revision,
-            expires_at,
             controller,
             observed,
+            identity_revision,
+            expires_at,
         },
     ));
     Ok(())
@@ -148,7 +151,10 @@ mod tests {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     fn attest_with(
         target: &Node,
         identity_revision: Version,

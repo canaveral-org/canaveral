@@ -1,6 +1,6 @@
 #![cfg(all(unix, feature = "installer"))]
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 #[path = "../src/install_cli.rs"]
 mod install_cli;
 

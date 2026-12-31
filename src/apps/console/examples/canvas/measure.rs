@@ -16,7 +16,7 @@ const LINES: u64 = 1_000;
 const FRAMES: usize = 240;
 const SIZE: (u16, u16) = (1728, 1080);
 
-pub fn run() -> Result<()> {
+pub(crate) fn run() -> Result<()> {
     if cfg!(debug_assertions) {
         println!("This is not a release build, so the times say little.");
     }

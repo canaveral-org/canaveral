@@ -65,7 +65,7 @@ export function summarize(records, groups) {
   return [
     '## Installed Linux acceptance',
     '',
-    ...(left.length ? [`Not selected, so nothing is known of: ${left.join(', ')}.`, ''] : []),
+    ...(left.length > 0 ? [`Not selected, so nothing is known of: ${left.join(', ')}.`, ''] : []),
     ...(prioritySkipped > 0 && ranPriorityFallback(preflight)
       ? [
           `**Group K ran ${priorityChecks.length - prioritySkipped} of ${priorityChecks.length} installed checks.**`,
@@ -93,8 +93,9 @@ export function summarize(records, groups) {
 export function collect(root, groups) {
   return groups.flatMap((lane) => {
     const report = join(root, `installed-linux-results-${lane}`, 'cvl-acceptance-results.jsonl');
-    if (!existsSync(report))
+    if (!existsSync(report)) {
       return [{ lane, preflight: 'result artifact missing', status: 'fail' }];
+    }
     try {
       const records = readFileSync(report, 'utf8')
         .trim()
@@ -102,10 +103,11 @@ export function collect(root, groups) {
         .filter(Boolean)
         .map((line) => JSON.parse(line));
       if (
-        !records.length ||
+        records.length === 0 ||
         records.some((record) => !record || (record.group && record.group !== lane))
-      )
-        throw new Error();
+      ) {
+        throw new Error('invalid result records');
+      }
       return records.map((record) => ({ ...record, lane }));
     } catch {
       return [{ lane, preflight: 'invalid result artifact', status: 'fail' }];
@@ -120,9 +122,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ['Build', process.env.CVL_BUILD_RESULT],
     ['Matrix', process.env.CVL_MATRIX_RESULT],
   ]) {
-    if (result !== 'success')
+    if (result !== 'success') {
       records.unshift({ preflight: `${name} job`, status: 'fail', exit: result });
+    }
   }
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summarize(records, groups));
-  if (failedChecks(records, groups).length) process.exitCode = 1;
+  if (failedChecks(records, groups).length > 0) {
+    process.exitCode = 1;
+  }
 }

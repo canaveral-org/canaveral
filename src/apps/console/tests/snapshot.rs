@@ -3,17 +3,17 @@
 
 // The test draws two of the fake sessions, and the example offers all of them.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 #[path = "../examples/snapshot/render.rs"]
 mod render;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 #[path = "../examples/canvas/render.rs"]
 mod canvas;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 #[path = "../examples/canvas/samples/mod.rs"]
 mod samples;
 
@@ -857,8 +857,8 @@ fn canvas_pictures() {
         let palette = Palette::of(appearance, Contrast::Usual);
         let card = colour(palette.chrome);
         let readout = match appearance {
-            Appearance::Light => Rgb(0x99500f),
-            Appearance::Dark => Rgb(0xeda06a),
+            Appearance::Light => Rgb(0x0099_500f),
+            Appearance::Dark => Rgb(0x00ed_a06a),
         };
         let readout = palette.firm(Contrast::Usual, readout);
         for moment in [Moment::Rest, Moment::Fits] {
@@ -902,7 +902,7 @@ fn canvas_pictures() {
                     (columns((199, 84), blue), columns((199, 198), green), 212.),
                     (columns((619, 142), amber), columns((619, 263), amber), 632.),
                 ] {
-                    let middle = |(left, right)| (left + right) / 2.;
+                    let middle = |(left, right)| f32::midpoint(left, right);
                     let (icon, mark) = (middle(icon), middle(mark));
                     assert!(
                         (icon - expected).abs() <= 1.,

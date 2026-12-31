@@ -233,7 +233,7 @@ tcp_open() { timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/nul
 ctrl_live() { [[ $(ctrl_state "$1") == live ]]; }
 no_subsystems() { [[ -z $(subsys_for_nqn "$(nqn_for first)")$(subsys_for_nqn "$(nqn_for second)") ]]; }
 region_sha() { # device-or-file region direct
-  dd if="$1" bs=$block count=1 skip=$(($2 * region_blocks)) iflag=direct status=none | sha256sum | cut -d' ' -f1
+  dd if="$1" bs="$block" count=1 skip=$(($2 * region_blocks)) iflag=direct status=none | sha256sum | cut -d' ' -f1
 }
 
 # -------------------------------------------------------------- verb: preflight
@@ -302,7 +302,7 @@ verb_target_prepare() {
   truncate -s "$volume_bytes" "$img"
   for i in 0 1 2 3; do
     write_pattern "base$i"
-    dd if="$run_dir/pattern-base$i.bin" of="$img" bs=$block count=1 seek=$((i * region_blocks)) conv=notrunc status=none
+    dd if="$run_dir/pattern-base$i.bin" of="$img" bs="$block" count=1 seek=$((i * region_blocks)) conv=notrunc status=none
   done
   sync "$img"
   file_ok "$(stat -c '%F|%u|%g|%a|%h' -- "$img")" || fail 'the scratch file is not private'
@@ -548,7 +548,7 @@ verb_initiator_write() {
   open_run
   dev=$(device_for_role)
   write_pattern "$tag"
-  dd if="$run_dir/pattern-$tag.bin" of="/dev/$dev" bs=$block count=1 seek=$((region * region_blocks)) oflag=direct conv=fsync status=none
+  dd if="$run_dir/pattern-$tag.bin" of="/dev/$dev" bs="$block" count=1 seek=$((region * region_blocks)) oflag=direct conv=fsync status=none
   nvme flush "/dev/$dev" >/dev/null
   emit region "$region"
   emit flushed 1

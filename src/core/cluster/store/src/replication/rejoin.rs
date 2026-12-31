@@ -192,8 +192,7 @@ fn committed_authority(
     if marker.epoch <= INITIAL_EPOCH || installation_epoch(rows)? != marker.epoch {
         return Ok(None);
     }
-    if !installation_row(rows)?
-        .is_some_and(|installation| installation.id == marker.installation_id)
+    if installation_row(rows)?.is_none_or(|installation| installation.id != marker.installation_id)
     {
         return Ok(None);
     }
@@ -493,7 +492,7 @@ impl SqliteStore {
         match outcome {
             Outcome::V1(Applied::Empty) => Ok(RejoinPromotionStep::Promoted),
             Outcome::V1(Applied::Rejected(code)) => Ok(RejoinPromotionStep::Refused(code)),
-            _ => Err(StoreError::Corrupt),
+            Outcome::V1(_) => Err(StoreError::Corrupt),
         }
     }
 }

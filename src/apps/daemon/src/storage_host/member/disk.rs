@@ -299,12 +299,12 @@ impl MemberDisk {
             return Ok(());
         } else if self.haste.disk_turn(now) {
             let disk = self.step(&mut exchange).await;
-            if !self.haste.active(Instant::now()) {
+            if self.haste.active(Instant::now()) {
+                disk?;
+            } else {
                 let pause = |floor: &_, stop: &_| writers.pause(floor, stop);
                 let copies = self.copies.step(&self.driver, pause, &mut exchange);
                 copies.await.and(disk)?;
-            } else {
-                disk?;
             }
             if !self.haste.spend(Instant::now()) {
                 return Ok(());

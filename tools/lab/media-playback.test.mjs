@@ -13,7 +13,7 @@ test('media playback accepts only an exact partial response at both source offse
   const length = 128 << 10;
   for (const start of [0, size / 2]) {
     const end = start + length - 1;
-    const valid = 'bytes ' + start + '-' + end + '/' + size;
+    const valid = `bytes ${start}-${end}/${size}`;
     const reply = (range, code = 206, bytes = length) => ({
       status: code,
       headers: new Headers({ 'Content-Range': range, 'Content-Length': String(bytes) }),
@@ -22,9 +22,9 @@ test('media playback accepts only an exact partial response at both source offse
     for (const bad of [
       reply(valid, 200),
       reply(valid, 206, length + 1),
-      reply('bytes */' + size),
-      reply('bytes ' + (start + 1) + '-' + (end + 1) + '/' + size),
-      reply('bytes ' + start + '-' + end + '/' + (size + 1)),
+      reply(`bytes */${size}`),
+      reply(`bytes ${start + 1}-${end + 1}/${size}`),
+      reply(`bytes ${start}-${end}/${size + 1}`),
     ]) {
       assert.throws(() => checkRange(bad, start, length, size), /range response/);
     }
@@ -32,7 +32,7 @@ test('media playback accepts only an exact partial response at both source offse
   }
 });
 test('media playback needs a later generation and the saved item and position in both API views', () => {
-  const saved = { id: 'm', generation: '7', ticks: 99000000 };
+  const saved = { id: 'm', generation: '7', ticks: 99_000_000 };
   const entry = (id, ticks) => ({ Id: id, UserData: { PlaybackPositionTicks: ticks } });
   const result = ({
     generation = '8',
@@ -64,8 +64,9 @@ test('media playback needs a later generation and the saved item and position in
     { resumeItem: 'n' },
     { position: saved.ticks + 1 },
     { present: false },
-  ])
+  ]) {
     assert.throws(() => result(bad));
+  }
 });
 test('media playback keeps requests on loopback and refuses outside the disposable guest', () => {
   assert.equal(localEndpoint('/health').href, 'http://127.0.0.1:8096/health');
@@ -76,8 +77,9 @@ test('media playback keeps requests on loopback and refuses outside the disposab
     '/foo?other',
     '/bar#tail',
     'https://127.0.0.1:8096/',
-  ])
+  ]) {
     assert.throws(() => localEndpoint(path), /URL/);
+  }
   const target = fileURLToPath(new URL('./media-playback.mjs', import.meta.url));
   for (const args of [['init'], ['status', 'wrong-guest'], ['unauthorised', 'disposable-guest']]) {
     const result = spawnSync(process.execPath, [target, ...args], { encoding: 'utf8' });
@@ -105,7 +107,7 @@ test('directory replica requires a live task and read-only media before serving 
             functions,
             'mount_flags() { :; }; mountpoint() { :; }; findmnt() { echo ext4; }; stat() { echo 0:0:700; }',
             'systemd-run() { :; }; systemctl() { SECONDS=1000; }',
-            'start ' + generation + ' image@sha256:' + '1'.repeat(64),
+            `start ${generation} image@sha256:${'1'.repeat(64)}`,
           ].join('\n'),
         ],
         { cwd: dir, encoding: 'utf8' },
@@ -124,7 +126,7 @@ test('directory replica requires a live task and read-only media before serving 
   assert.match(script, /--socket-property=ListenStream=127\.0\.0\.1:8096/);
   const listen = script.slice(script.indexOf('listen()'), script.indexOf('stop()'));
   assert.ok(
-    listen.indexOf('healthy "$pid"') >= 0 &&
+    listen.includes('healthy "$pid"') &&
       listen.indexOf('healthy "$pid"') < listen.indexOf('systemd-run'),
   );
   const check = script.slice(script.indexOf('healthy()'), script.indexOf('listen()'));

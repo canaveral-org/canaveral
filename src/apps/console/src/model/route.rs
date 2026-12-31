@@ -77,7 +77,7 @@ impl Audience {
     /// person may not see. A project can explain who may open it.
     pub fn may_visit(self, route: Route) -> bool {
         matches!(route, Route::ProjectCanvas(..))
-            || self != Audience::Members
+            || self != Self::Members
             || route.parent().is_offered(self)
     }
 }
@@ -169,7 +169,7 @@ impl Route {
 
     /// Every screen that a bar leads to, in the order of the places. A screen
     /// that shows one thing is reached from its parent.
-    pub fn all() -> impl Iterator<Item = Route> {
+    pub fn all() -> impl Iterator<Item = Self> {
         AREAS.iter().flat_map(|area| area.routes).copied()
     }
 
@@ -196,22 +196,22 @@ impl Route {
     /// them, or at Projects, which says how what they run and the machines they look
     /// after do. Someone who has neither yet starts at their account, which is
     /// where they accept an invitation.
-    pub fn home(me: &Me, audience: Audience) -> Route {
+    pub fn home(me: &Me, audience: Audience) -> Self {
         if audience == Audience::Members && !me.memberships.is_empty() {
-            Route::Dashboard
-        } else if Route::Projects.is_open_to(me, audience) {
-            Route::Projects
+            Self::Dashboard
+        } else if Self::Projects.is_open_to(me, audience) {
+            Self::Projects
         } else {
-            Route::Account
+            Self::Account
         }
     }
 
     /// Where a person starts once signed in: where they `left` off, if they may
     /// still go there, and otherwise at [`Route::home`].
-    pub fn start(me: &Me, audience: Audience, left: Option<Route>) -> Route {
-        left.map(Route::canonical)
+    pub fn start(me: &Me, audience: Audience, left: Option<Self>) -> Self {
+        left.map(Self::canonical)
             .filter(|route| audience.may_visit(*route) && route.is_open_to(me, audience))
-            .unwrap_or_else(|| Route::home(me, audience))
+            .unwrap_or_else(|| Self::home(me, audience))
     }
 
     /// Whether there is anything on this screen for this person. The screens of
@@ -222,20 +222,18 @@ impl Route {
             memberships.any(|membership| membership.organisation_id == of)
         };
         match self {
-            Route::ProjectCanvas(organisation, _)
-            | Route::Project(organisation, _)
-            | Route::ProjectCharts(organisation, _)
-            | Route::ProjectLogs(organisation, _) => is_member(organisation),
-            Route::Projects => {
+            Self::ProjectCanvas(organisation, _)
+            | Self::Project(organisation, _)
+            | Self::ProjectCharts(organisation, _)
+            | Self::ProjectLogs(organisation, _) => is_member(organisation),
+            Self::Projects => {
                 audience != Audience::Members && (me.account.operator || !me.memberships.is_empty())
             }
-            Route::Services
-            | Route::VirtualMachines
-            | Route::Routes
-            | Route::Queue
-            | Route::Limits => !me.memberships.is_empty(),
-            Route::Databases => !me.memberships.is_empty(),
-            Route::Database(organisation, ..) => is_member(organisation),
+            Self::Services | Self::VirtualMachines | Self::Routes | Self::Queue | Self::Limits => {
+                !me.memberships.is_empty()
+            }
+            Self::Databases => !me.memberships.is_empty(),
+            Self::Database(organisation, ..) => is_member(organisation),
             route => route.is_offered(audience),
         }
     }
@@ -245,25 +243,25 @@ impl Route {
     /// screens of the account are no place to start.
     pub fn keep(self) -> Option<&'static str> {
         match self {
-            Route::ProjectCanvas(..) => Some(self.title()),
-            Route::Account
-            | Route::Connection
-            | Route::Appearance
-            | Route::Organisations
-            | Route::Organisation(_)
-            | Route::Invitations => None,
+            Self::ProjectCanvas(..) => Some(self.title()),
+            Self::Account
+            | Self::Connection
+            | Self::Appearance
+            | Self::Organisations
+            | Self::Organisation(_)
+            | Self::Invitations => None,
             route => Some(route.parent().title()),
         }
     }
 
     /// The screen that `name` keeps, if this version has it. `project` is the
     /// one chosen last, after its organisation.
-    pub fn kept(name: &str, project: Option<(Id, Id)>) -> Option<Route> {
+    pub fn kept(name: &str, project: Option<(Id, Id)>) -> Option<Self> {
         if name == Self::Home.title() {
             return Some(Self::Projects);
         }
-        let project = project.map(|(organisation, id)| Route::ProjectCanvas(organisation, id));
-        Route::all()
+        let project = project.map(|(organisation, id)| Self::ProjectCanvas(organisation, id));
+        Self::all()
             .chain(project)
             .find(|route| route.keep() == Some(name))
     }
@@ -271,16 +269,16 @@ impl Route {
     /// Whether the navigation offers this screen.
     pub fn is_offered(self, audience: Audience) -> bool {
         match self {
-            Route::Nodes
-            | Route::ClusterSummary
-            | Route::Settings
-            | Route::Placement
-            | Route::Installation => audience == Audience::Operators,
-            Route::Dashboard
-            | Route::Account
-            | Route::Connection
-            | Route::Appearance
-            | Route::Invitations => true,
+            Self::Nodes
+            | Self::ClusterSummary
+            | Self::Settings
+            | Self::Placement
+            | Self::Installation => audience == Audience::Operators,
+            Self::Dashboard
+            | Self::Account
+            | Self::Connection
+            | Self::Appearance
+            | Self::Invitations => true,
             _ => audience != Audience::Members,
         }
     }
@@ -288,37 +286,37 @@ impl Route {
     /// The name of the screen, the same wherever it appears.
     pub fn title(self) -> &'static str {
         match self {
-            Route::Home => "Home",
-            Route::Connection => "Connection",
-            Route::Account => "Account",
-            Route::Appearance => super::text::appearance::TITLE,
-            Route::Installation => "Installation",
-            Route::Organisations => "Organisations",
-            Route::Invitations => "Invitations",
-            Route::Organisation(_) => "Organisation",
-            Route::Nodes => "Cluster",
-            Route::ClusterSummary => "Cluster health",
-            Route::Node(_) => "Machine",
-            Route::Placement => "Placement",
-            Route::Limits => "Limits",
-            Route::Settings => "Settings",
-            Route::Projects => "Projects",
-            Route::ProjectCanvas(..) => "Project",
-            Route::Project(..) => "Project settings",
-            Route::ProjectCharts(..) => "Project charts",
-            Route::ProjectLogs(..) => "Project logs",
-            Route::Services => "Services",
-            Route::Service(..) => "Service",
-            Route::NewService(..) => "New service",
-            Route::VirtualMachines => "Virtual machines",
-            Route::Vm(..) => "Virtual machine",
-            Route::Queue => "Queue",
-            Route::Ephemeral(..) => "Borrowed environment",
-            Route::Routes => "Routes",
-            Route::RouteDetail(..) => "Route",
-            Route::Databases => "Databases",
-            Route::Database(..) => "Database",
-            Route::Dashboard => "Apps",
+            Self::Home => "Home",
+            Self::Connection => "Connection",
+            Self::Account => "Account",
+            Self::Appearance => super::text::appearance::TITLE,
+            Self::Installation => "Installation",
+            Self::Organisations => "Organisations",
+            Self::Invitations => "Invitations",
+            Self::Organisation(_) => "Organisation",
+            Self::Nodes => "Cluster",
+            Self::ClusterSummary => "Cluster health",
+            Self::Node(_) => "Machine",
+            Self::Placement => "Placement",
+            Self::Limits => "Limits",
+            Self::Settings => "Settings",
+            Self::Projects => "Projects",
+            Self::ProjectCanvas(..) => "Project",
+            Self::Project(..) => "Project settings",
+            Self::ProjectCharts(..) => "Project charts",
+            Self::ProjectLogs(..) => "Project logs",
+            Self::Services => "Services",
+            Self::Service(..) => "Service",
+            Self::NewService(..) => "New service",
+            Self::VirtualMachines => "Virtual machines",
+            Self::Vm(..) => "Virtual machine",
+            Self::Queue => "Queue",
+            Self::Ephemeral(..) => "Borrowed environment",
+            Self::Routes => "Routes",
+            Self::RouteDetail(..) => "Route",
+            Self::Databases => "Databases",
+            Self::Database(..) => "Database",
+            Self::Dashboard => "Apps",
         }
     }
 
@@ -365,27 +363,27 @@ impl Route {
     }
 
     /// The screen that this one is reached from, or itself when a bar leads to it.
-    pub fn parent(self) -> Route {
+    pub fn parent(self) -> Self {
         match self {
-            Route::Organisation(_) => Route::Organisations,
-            Route::Node(_) => Route::Nodes,
-            Route::Home
-            | Route::ProjectCanvas(..)
-            | Route::Project(..)
-            | Route::ProjectCharts(..)
-            | Route::ProjectLogs(..) => Route::Projects,
-            Route::Service(..) | Route::NewService(..) => Route::Services,
-            Route::Vm(..) => Route::VirtualMachines,
-            Route::Ephemeral(..) => Route::Queue,
-            Route::RouteDetail(..) => Route::Routes,
-            Route::Database(..) => Route::Databases,
+            Self::Organisation(_) => Self::Organisations,
+            Self::Node(_) => Self::Nodes,
+            Self::Home
+            | Self::ProjectCanvas(..)
+            | Self::Project(..)
+            | Self::ProjectCharts(..)
+            | Self::ProjectLogs(..) => Self::Projects,
+            Self::Service(..) | Self::NewService(..) => Self::Services,
+            Self::Vm(..) => Self::VirtualMachines,
+            Self::Ephemeral(..) => Self::Queue,
+            Self::RouteDetail(..) => Self::Routes,
+            Self::Database(..) => Self::Databases,
             route => route,
         }
     }
 
-    pub fn canonical(self) -> Route {
-        if self == Route::Home {
-            Route::Projects
+    pub fn canonical(self) -> Self {
+        if self == Self::Home {
+            Self::Projects
         } else {
             self
         }

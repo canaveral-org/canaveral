@@ -33,25 +33,23 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--check" => checking = true,
-            "--repo" => match args.next() {
-                Some(dir) => repo = Some(PathBuf::from(dir)),
-                None => {
+            "--repo" => {
+                if let Some(dir) = args.next() {
+                    repo = Some(PathBuf::from(dir));
+                } else {
                     eprintln!("canaveral-sdk-codegen: --repo needs a value\n{USAGE}");
                     return ExitCode::from(2);
                 }
-            },
+            }
             other => {
                 eprintln!("canaveral-sdk-codegen: unexpected argument {other}\n{USAGE}");
                 return ExitCode::from(2);
             }
         }
     }
-    let repo = match repo.or_else(|| env::current_dir().ok().as_deref().and_then(find_repo)) {
-        Some(repo) => repo,
-        None => {
-            eprintln!("canaveral-sdk-codegen: no directory above this one holds {CONTRACT}");
-            return ExitCode::from(2);
-        }
+    let Some(repo) = repo.or_else(|| env::current_dir().ok().as_deref().and_then(find_repo)) else {
+        eprintln!("canaveral-sdk-codegen: no directory above this one holds {CONTRACT}");
+        return ExitCode::from(2);
     };
     if checking {
         match check(&repo) {

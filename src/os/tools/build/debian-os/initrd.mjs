@@ -12,9 +12,13 @@ function align4(offset) {
 
 function cpioEntry(buffer, offset) {
   const nameStart = offset + newcHeaderBytes;
-  if (nameStart > buffer.length) throw new Error('Truncated initrd cpio header');
+  if (nameStart > buffer.length) {
+    throw new Error('Truncated initrd cpio header');
+  }
   const header = buffer.toString('latin1', offset + 6, nameStart);
-  if (!/^[\da-fA-F]{104}$/.test(header)) throw new Error('Invalid initrd cpio header');
+  if (!/^[\da-fA-F]{104}$/.test(header)) {
+    throw new Error('Invalid initrd cpio header');
+  }
   const size = Number.parseInt(header.slice(48, 56), 16);
   const nameSize = Number.parseInt(header.slice(88, 96), 16);
   const nameEnd = nameStart + nameSize;
@@ -29,7 +33,9 @@ function cpioEntry(buffer, offset) {
   }
   const path = utf8.decode(name.subarray(0, terminator));
   const mode = Number.parseInt(header.slice(8, 16), 16);
-  if (path === 'TRAILER!!!' && size !== 0) throw new Error('Invalid initrd cpio trailer');
+  if (path === 'TRAILER!!!' && size !== 0) {
+    throw new Error('Invalid initrd cpio trailer');
+  }
   return { path, mode, data: buffer.subarray(align4(nameEnd), fileEnd), next: fileEnd };
 }
 
@@ -37,21 +43,31 @@ function cpioEntry(buffer, offset) {
 // to the decompressor. The selected decoder validates the frame itself.
 function zstdFrameEnd(buffer, start) {
   const descriptor = buffer[start + 4];
-  if (descriptor === undefined) throw new Error('Truncated initrd zstd frame header');
+  if (descriptor === undefined) {
+    throw new Error('Truncated initrd zstd frame header');
+  }
   const singleSegment = (descriptor & 0x20) !== 0;
   const dictionaryBytes = [0, 1, 2, 4][descriptor & 3];
   const contentSizeBytes = [singleSegment ? 1 : 0, 2, 4, 8][descriptor >> 6];
   let offset = start + 5 + (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes;
   for (;;) {
-    if (offset + 3 > buffer.length) throw new Error('Truncated initrd zstd block header');
+    if (offset + 3 > buffer.length) {
+      throw new Error('Truncated initrd zstd block header');
+    }
     const block = buffer.readUIntLE(offset, 3);
     const type = (block >> 1) & 3;
-    if (type === 3) throw new Error('Invalid initrd zstd block type');
+    if (type === 3) {
+      throw new Error('Invalid initrd zstd block type');
+    }
     offset += 3 + (type === 1 ? 1 : block >> 3);
-    if (block & 1) break;
+    if (block & 1) {
+      break;
+    }
   }
   const end = offset + ((descriptor & 4) !== 0 ? 4 : 0);
-  if (end > buffer.length) throw new Error('Truncated initrd zstd frame');
+  if (end > buffer.length) {
+    throw new Error('Truncated initrd zstd frame');
+  }
   return end;
 }
 
@@ -86,13 +102,15 @@ export function listInitrdPaths(initrd, visit = () => {}) {
       if (path !== 'TRAILER!!!' && path !== '.' && path !== './') {
         const name = path.replace(/^\.\//, '');
         paths.add(name);
-        const type = { 0o040000: 'directory', 0o120000: 'symlink' }[mode & 0o170000] ?? 'file';
+        const type = { 0o04_0000: 'directory', 0o12_0000: 'symlink' }[mode & 0o17_0000] ?? 'file';
         visit({ path: name, type, executable: type === 'file' && (mode & 0o111) !== 0, data });
       }
       offset = next;
     }
   }
   readMembers(initrd, true);
-  if (!paths.size) throw new Error('Empty initrd listing');
-  return [...paths].sort();
+  if (paths.size === 0) {
+    throw new Error('Empty initrd listing');
+  }
+  return [...paths].toSorted();
 }

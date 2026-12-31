@@ -270,7 +270,7 @@ impl Limits {
     fn valid(self) -> bool {
         (1..=4096).contains(&self.max_volumes)
             && (1..=32768).contains(&self.max_receipts)
-            && self.max_logical_bytes <= i64::MAX as u64
+            && i64::try_from(self.max_logical_bytes).is_ok()
             && self.size(self.max_logical_bytes)
     }
 
@@ -588,7 +588,7 @@ impl Journal {
             .strip_prefix(JOURNAL_MAGIC)
             .and_then(|body| body.split_at_checked(CHECKSUM_LENGTH))
             .ok_or(Error::Journal)?;
-        if checksum != &Sha256::digest(payload)[..] {
+        if checksum != &*Sha256::digest(payload) {
             return Err(Error::Journal);
         }
         let journal: Self = serde_json::from_slice(payload).map_err(|_| Error::Journal)?;

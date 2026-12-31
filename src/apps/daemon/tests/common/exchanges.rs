@@ -7,7 +7,7 @@
 //! stable placeholders. [`check`] compares the result with the committed
 //! corpus, or rewrites the corpus when `CANAVERAL_UPDATE_FIXTURES` is set.
 //! `src/core/api/fixtures/README.md` documents the format.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test program and example uses a part of it")]
 
 use futures_util::StreamExt;
 use reqwest::{Client, Method};
@@ -26,29 +26,29 @@ use tokio_tungstenite::{
 use uuid::Uuid;
 
 /// The environment variable that rewrites the corpus instead of comparing.
-pub const UPDATE: &str = "CANAVERAL_UPDATE_FIXTURES";
+pub(crate) const UPDATE: &str = "CANAVERAL_UPDATE_FIXTURES";
 /// The watch subprotocol.
-pub const PROTOCOL: &str = "canaveral.watch.v1";
+pub(crate) const PROTOCOL: &str = "canaveral.watch.v1";
 /// The password of every account the scenario sets up.
-pub const PASSWORD: &str = "first release exchange password";
+pub(crate) const PASSWORD: &str = "first release exchange password";
 
 /// IDs the client chooses. Each is below 2^64, so the normaliser keeps it.
-pub const ORGANISATION: Uuid = Uuid::from_u128(0xa1_0001);
-pub const ORGANISATION_OWNER: Uuid = Uuid::from_u128(0xa1_0002);
-pub const FOREIGN_ORGANISATION: Uuid = Uuid::from_u128(0xa1_0003);
-pub const FOREIGN_OWNER: Uuid = Uuid::from_u128(0xa1_0004);
-pub const MISSING_ORGANISATION: Uuid = Uuid::from_u128(0xa1_0005);
-pub const ENGINEER: Uuid = Uuid::from_u128(0xa1_0006);
-pub const ENGINEER_SETUP: Uuid = Uuid::from_u128(0xa1_0007);
-pub const PROJECT: Uuid = Uuid::from_u128(0xa1_0010);
-pub const PROJECT_OWNER: Uuid = Uuid::from_u128(0xa1_0011);
-pub const PROJECT_ENGINEER: Uuid = Uuid::from_u128(0xa1_0012);
-pub const KEY: Uuid = Uuid::from_u128(0xa1_0013);
-pub const SERVICE: Uuid = Uuid::from_u128(0xa1_0020);
-pub const MISSING_REQUEST: Uuid = Uuid::from_u128(0xa1_0021);
-pub const OPERATOR_SESSION: Uuid = Uuid::from_u128(0xa1_0030);
-pub const ENGINEER_SESSION: Uuid = Uuid::from_u128(0xa1_0031);
-pub const WRONG_SESSION: Uuid = Uuid::from_u128(0xa1_0032);
+pub(crate) const ORGANISATION: Uuid = Uuid::from_u128(0xa1_0001);
+pub(crate) const ORGANISATION_OWNER: Uuid = Uuid::from_u128(0xa1_0002);
+pub(crate) const FOREIGN_ORGANISATION: Uuid = Uuid::from_u128(0xa1_0003);
+pub(crate) const FOREIGN_OWNER: Uuid = Uuid::from_u128(0xa1_0004);
+pub(crate) const MISSING_ORGANISATION: Uuid = Uuid::from_u128(0xa1_0005);
+pub(crate) const ENGINEER: Uuid = Uuid::from_u128(0xa1_0006);
+pub(crate) const ENGINEER_SETUP: Uuid = Uuid::from_u128(0xa1_0007);
+pub(crate) const PROJECT: Uuid = Uuid::from_u128(0xa1_0010);
+pub(crate) const PROJECT_OWNER: Uuid = Uuid::from_u128(0xa1_0011);
+pub(crate) const PROJECT_ENGINEER: Uuid = Uuid::from_u128(0xa1_0012);
+pub(crate) const KEY: Uuid = Uuid::from_u128(0xa1_0013);
+pub(crate) const SERVICE: Uuid = Uuid::from_u128(0xa1_0020);
+pub(crate) const MISSING_REQUEST: Uuid = Uuid::from_u128(0xa1_0021);
+pub(crate) const OPERATOR_SESSION: Uuid = Uuid::from_u128(0xa1_0030);
+pub(crate) const ENGINEER_SESSION: Uuid = Uuid::from_u128(0xa1_0031);
+pub(crate) const WRONG_SESSION: Uuid = Uuid::from_u128(0xa1_0032);
 /// Operation IDs count up from here, one per mutating exchange.
 const OPERATIONS: u128 = 0x0e00_0000;
 
@@ -75,12 +75,12 @@ const SECRET_KEYS: &[&str] = &["token"];
 /// JSON keys and query parameters whose value is an opaque cursor.
 const CURSOR_KEYS: &[&str] = &["cursor", "nextCursor", "watchCursor"];
 /// The placeholder of every clock reading, in seconds.
-pub const TIME: u64 = 1_000_000_000;
+pub(crate) const TIME: u64 = 1_000_000_000;
 
 /// One recorded exchange in corpus form.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Exchange {
+pub(crate) struct Exchange {
     pub name: String,
     pub operation_id: String,
     pub request: Request,
@@ -92,7 +92,7 @@ pub struct Exchange {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Request {
+pub(crate) struct Request {
     pub method: String,
     /// The path below `/api/v1`.
     pub path: String,
@@ -103,30 +103,30 @@ pub struct Request {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Response {
+pub(crate) struct Response {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
     pub body: Option<Value>,
 }
 
-pub fn corpus_path() -> PathBuf {
+pub(crate) fn corpus_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../core/api/fixtures/exchanges/first-release.json")
 }
 
-pub fn encode(exchanges: &[Exchange]) -> String {
+pub(crate) fn encode(exchanges: &[Exchange]) -> String {
     let mut text = serde_json::to_string_pretty(exchanges).unwrap();
     text.push('\n');
     text
 }
 
-pub fn load() -> Vec<Exchange> {
+pub(crate) fn load() -> Vec<Exchange> {
     serde_json::from_str(&std::fs::read_to_string(corpus_path()).unwrap()).unwrap()
 }
 
 /// Compare `actual` with the committed corpus, or rewrite the corpus when
 /// `CANAVERAL_UPDATE_FIXTURES` is set.
-pub fn check(actual: &[Exchange]) {
+pub(crate) fn check(actual: &[Exchange]) {
     let path = corpus_path();
     if std::env::var_os(UPDATE).is_some() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -151,7 +151,7 @@ pub fn check(actual: &[Exchange]) {
 
 /// One exchange as it happened, with real IDs, credentials and clock readings.
 #[derive(Clone, Debug)]
-pub struct Raw {
+pub(crate) struct Raw {
     pub name: String,
     pub operation: &'static str,
     pub method: Method,
@@ -168,19 +168,19 @@ pub struct Raw {
 }
 
 impl Raw {
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_slice(&self.response_body)
             .unwrap_or_else(|_| panic!("{} answered {} without JSON", self.name, self.status))
     }
 
-    pub fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.response_headers
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     }
 
-    pub fn operation_id(&self) -> Option<&str> {
+    pub(crate) fn operation_id(&self) -> Option<&str> {
         self.headers
             .iter()
             .find(|(key, _)| *key == "operation-id")
@@ -189,7 +189,7 @@ impl Raw {
 
     /// A change that the daemon keeps a receipt for: a committed mutation
     /// other than those that return or revoke a credential.
-    pub fn replayable(&self) -> bool {
+    pub(crate) fn replayable(&self) -> bool {
         self.method != Method::GET
             && (200..300).contains(&self.status)
             && !["redeemSetup", "signIn", "signOut"].contains(&self.operation)
@@ -204,7 +204,7 @@ impl Raw {
 }
 
 /// One request the scenario sends.
-pub struct Step {
+pub(crate) struct Step {
     name: String,
     operation: &'static str,
     method: Method,
@@ -216,7 +216,12 @@ pub struct Step {
     operation_id: Option<Uuid>,
 }
 
-pub fn step(name: &str, operation: &'static str, method: Method, path: impl Into<String>) -> Step {
+pub(crate) fn step(
+    name: &str,
+    operation: &'static str,
+    method: Method,
+    path: impl Into<String>,
+) -> Step {
     Step {
         name: name.into(),
         operation,
@@ -231,31 +236,31 @@ pub fn step(name: &str, operation: &'static str, method: Method, path: impl Into
 }
 
 impl Step {
-    pub fn auth(mut self, auth: &str) -> Self {
+    pub(crate) fn auth(mut self, auth: &str) -> Self {
         self.auth = Some(auth.into());
         self
     }
-    pub fn query(mut self, query: &str) -> Self {
+    pub(crate) fn query(mut self, query: &str) -> Self {
         self.query = Some(query.into());
         self
     }
-    pub fn if_match(mut self, version: u64) -> Self {
+    pub(crate) fn if_match(mut self, version: u64) -> Self {
         self.if_match = Some(version);
         self
     }
-    pub fn body(mut self, body: Value) -> Self {
+    pub(crate) fn body(mut self, body: Value) -> Self {
         self.body = Some(body);
         self
     }
     /// Repeat the Operation-Id of an earlier exchange.
-    pub fn operation_id(mut self, id: &str) -> Self {
+    pub(crate) fn operation_id(mut self, id: &str) -> Self {
         self.operation_id = Some(id.parse().unwrap());
         self
     }
 }
 
 /// Sends the scenario's requests to one daemon and records them.
-pub struct Driver {
+pub(crate) struct Driver {
     client: Client,
     base: String,
     next_operation: u128,
@@ -264,7 +269,7 @@ pub struct Driver {
 
 impl Driver {
     /// `origin` is the daemon's `http://address`.
-    pub fn new(origin: &str) -> Self {
+    pub(crate) fn new(origin: &str) -> Self {
         Self {
             client: Client::builder()
                 .no_proxy()
@@ -278,7 +283,7 @@ impl Driver {
     }
 
     /// Point the driver at a restarted daemon.
-    pub fn set_origin(&mut self, origin: &str) {
+    pub(crate) fn set_origin(&mut self, origin: &str) {
         self.base = origin.trim_end_matches('/').to_owned();
     }
 
@@ -287,7 +292,7 @@ impl Driver {
     }
 
     /// Send `step` and record it.
-    pub async fn send(&mut self, step: Step) -> &Raw {
+    pub(crate) async fn send(&mut self, step: Step) -> &Raw {
         let operation_id = match (step.operation_id, step.method == Method::GET) {
             (Some(id), _) => Some(id),
             (None, false) => {
@@ -326,7 +331,7 @@ impl Driver {
     }
 
     /// Send the request of `raw` again, unchanged, and return what came back.
-    pub async fn resend(&self, raw: &Raw) -> Raw {
+    pub(crate) async fn resend(&self, raw: &Raw) -> Raw {
         let mut again = raw.clone();
         again.status = 0;
         again.response_headers.clear();
@@ -356,7 +361,7 @@ impl Driver {
 
     /// Ask for a watch without completing a WebSocket handshake: the
     /// refusals of a missing or unknown subprotocol.
-    pub async fn watch_refusal(
+    pub(crate) async fn watch_refusal(
         &mut self,
         name: &str,
         query: &str,
@@ -398,7 +403,7 @@ impl Driver {
 
     /// Open a watch, record its handshake and return the stream with the
     /// index of its exchange. Record its frames with [`Driver::frames`].
-    pub async fn watch(&mut self, name: &str, query: &str, auth: &str) -> (Watch, usize) {
+    pub(crate) async fn watch(&mut self, name: &str, query: &str, auth: &str) -> (Watch, usize) {
         let (stream, status, headers) = open_watch(&self.base, query, auth).await;
         self.raw.push(Raw {
             name: name.into(),
@@ -418,7 +423,7 @@ impl Driver {
     }
 
     /// Record `frames` as the messages of the watch at `index`.
-    pub fn frames(&mut self, index: usize, frames: &[Value]) {
+    pub(crate) fn frames(&mut self, index: usize, frames: &[Value]) {
         self.raw[index]
             .frames
             .as_mut()
@@ -427,7 +432,7 @@ impl Driver {
     }
 }
 
-pub type Watch = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) type Watch = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 fn kept(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
     let mut kept: Vec<_> = headers
@@ -443,7 +448,7 @@ fn kept(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
 
 /// Open a watch with the watch subprotocol. Panics unless the daemon
 /// switches protocols.
-pub async fn open_watch(
+pub(crate) async fn open_watch(
     base: &str,
     query: &str,
     auth: &str,
@@ -465,7 +470,7 @@ pub async fn open_watch(
 }
 
 /// The next message of a watch: its JSON, or `{"close": code}`.
-pub async fn next_frame(watch: &mut Watch) -> Value {
+pub(crate) async fn next_frame(watch: &mut Watch) -> Value {
     loop {
         let message = tokio::time::timeout(Duration::from_secs(5), watch.next())
             .await
@@ -485,7 +490,7 @@ pub async fn next_frame(watch: &mut Watch) -> Value {
 
 /// Read watch messages until `last` accepts one, and return every message
 /// read. A close ends the read too.
-pub async fn frames_until(watch: &mut Watch, last: impl Fn(&Value) -> bool) -> Vec<Value> {
+pub(crate) async fn frames_until(watch: &mut Watch, last: impl Fn(&Value) -> bool) -> Vec<Value> {
     let mut frames = Vec::new();
     loop {
         let frame = next_frame(watch).await;
@@ -498,7 +503,7 @@ pub async fn frames_until(watch: &mut Watch, last: impl Fn(&Value) -> bool) -> V
 }
 
 /// A change to `id` at `version`.
-pub fn change(kind: &'static str, id: Uuid, version: u64) -> impl Fn(&Value) -> bool {
+pub(crate) fn change(kind: &'static str, id: Uuid, version: u64) -> impl Fn(&Value) -> bool {
     move |frame| {
         frame["type"] == kind
             && frame["subject"]["id"] == json!(id)
@@ -506,7 +511,7 @@ pub fn change(kind: &'static str, id: Uuid, version: u64) -> impl Fn(&Value) -> 
     }
 }
 
-pub fn bearer(token: &str) -> String {
+pub(crate) fn bearer(token: &str) -> String {
     format!("Bearer {token}")
 }
 
@@ -516,22 +521,22 @@ fn generate(kind: canaveral_domain::CredentialKind) -> String {
 
 /// The credentials and versions the scenario hands from one phase to the
 /// next.
-pub struct Actors {
+pub(crate) struct Actors {
     pub operator: String,
     pub engineer: String,
     pub key: String,
 }
 
-pub fn project_path() -> String {
+pub(crate) fn project_path() -> String {
     format!("/organisations/{ORGANISATION}/projects/{PROJECT}")
 }
 
-pub fn project_query() -> String {
+pub(crate) fn project_query() -> String {
     format!("scope=project&organisationId={ORGANISATION}&projectId={PROJECT}")
 }
 
 /// The service the scenario creates, as the API writes it.
-pub fn service_spec() -> Value {
+pub(crate) fn service_spec() -> Value {
     use canaveral_domain::*;
     let image = ImageRef {
         id: Uuid::from_u128(0xa1_0022),
@@ -574,7 +579,7 @@ pub fn service_spec() -> Value {
 
 /// Setup, sign-in, the installation, two organisations, a second person, a
 /// project with a member and a key, and the refusals on the way.
-pub async fn accounts_and_tenancy(driver: &mut Driver, setup: &str) -> Actors {
+pub(crate) async fn accounts_and_tenancy(driver: &mut Driver, setup: &str) -> Actors {
     let redeemed = driver
         .send(
             step(
@@ -913,7 +918,7 @@ pub async fn accounts_and_tenancy(driver: &mut Driver, setup: &str) -> Actors {
 
 /// A permanent service created and patched, a stale patch, a missing
 /// ephemeral request, the key deleted and the operator renamed.
-pub async fn permanent_and_housekeeping(driver: &mut Driver, actors: &Actors) {
+pub(crate) async fn permanent_and_housekeeping(driver: &mut Driver, actors: &Actors) {
     let expect = |raw: &Raw, status: u16| {
         assert_eq!(
             raw.status,
@@ -991,7 +996,7 @@ pub async fn permanent_and_housekeeping(driver: &mut Driver, actors: &Actors) {
 }
 
 /// Wrong passwords until sign-in is rate limited.
-pub async fn sign_in_rate_limit(driver: &mut Driver, account: &str) {
+pub(crate) async fn sign_in_rate_limit(driver: &mut Driver, account: &str) {
     let path = format!("/auth/sessions/{WRONG_SESSION}");
     for attempt in 1..=6 {
         let raw = driver
@@ -1008,18 +1013,18 @@ pub async fn sign_in_rate_limit(driver: &mut Driver, account: &str) {
 /// Turns recordings into corpus form. One normaliser serves one run, so a
 /// value maps to the same placeholder wherever it appears.
 #[derive(Default)]
-pub struct Normaliser {
+pub(crate) struct Normaliser {
     ids: HashMap<Uuid, Uuid>,
     secrets: HashMap<String, String>,
     cursors: HashMap<String, String>,
 }
 
 impl Normaliser {
-    pub fn exchanges(&mut self, raw: &[Raw]) -> Vec<Exchange> {
+    pub(crate) fn exchanges(&mut self, raw: &[Raw]) -> Vec<Exchange> {
         raw.iter().map(|raw| self.exchange(raw)).collect()
     }
 
-    pub fn exchange(&mut self, raw: &Raw) -> Exchange {
+    pub(crate) fn exchange(&mut self, raw: &Raw) -> Exchange {
         let request_headers = raw
             .headers
             .iter()
@@ -1071,7 +1076,7 @@ impl Normaliser {
 
     /// Client-chosen IDs in this scenario are below 2^64 and stay; any other
     /// ID becomes the next placeholder.
-    pub fn id(&mut self, id: Uuid) -> Uuid {
+    pub(crate) fn id(&mut self, id: Uuid) -> Uuid {
         if id.as_u128() >> 64 == 0 {
             return id;
         }

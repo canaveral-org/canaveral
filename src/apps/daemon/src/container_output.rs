@@ -251,8 +251,8 @@ impl Relay {
         {
             let mut queue = self.queue.lock().expect("output relay");
             queue.seen.retain(|_, seen| seen.elapsed() < SILENCE);
-            queue.seen.insert(node, Instant::now());
-        }
+            queue.seen.insert(node, Instant::now())
+        };
         tokio::time::timeout(wait, async {
             loop {
                 // Capture notification before checking the queue.

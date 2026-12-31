@@ -628,7 +628,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         assert!(TcpStream::connect(retained_address).await.is_err());
     };
     tokio::select! {
-        _ = driving => panic!("ingress driver exited"),
-        _ = verify => {}
+        () = driving => panic!("ingress driver exited"),
+        () = verify => {}
     }
 }

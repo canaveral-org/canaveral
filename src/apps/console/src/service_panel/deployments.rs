@@ -246,7 +246,7 @@ impl ServicePanel {
                         .is_some_and(|panel| panel.read(cx).may_change_now(cx))
                 });
                 this.service.update(cx, |service, cx| {
-                    service.roll_back(earlier.clone(), refresh, may_change, window, cx)
+                    service.roll_back(earlier.clone(), refresh, may_change, window, cx);
                 });
             }),
         );

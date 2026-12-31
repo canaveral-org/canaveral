@@ -29,7 +29,7 @@ pub(super) struct Cut {
 }
 
 impl Cut {
-    fn current(tx: &Connection, local: PeerIdentity) -> StorageResult<Option<Cut>> {
+    fn current(tx: &Connection, local: PeerIdentity) -> StorageResult<Option<Self>> {
         let Some(membership) = raft_state::<Membership>(tx, MEMBERSHIP)? else {
             return Ok(None);
         };

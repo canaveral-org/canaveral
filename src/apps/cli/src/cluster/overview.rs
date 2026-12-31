@@ -225,7 +225,7 @@ mod tests {
             "installation": {"name": "home"}, "diagnostics": {"daemonVersion": "1.2.3"},
             "nodes": [{"id": id(1), "name": "node-a", "cluster": {"state": "active",
                 "placement": {}, "roles": {"control": true, "host": ["container_host"]}},
-                "inventory": {"logicalCpus": 8, "memoryBytes": 17179869184_u64,
+                "inventory": {"logicalCpus": 8, "memoryBytes": 17_179_869_184_u64,
                     "platform": "linux", "architecture": "x86_64"}}],
             "projects": [
                 {"organisation": "Acme", "project": "Shop", "services": [

@@ -369,7 +369,7 @@ async fn network_window_stalls_only_the_uncredited_stream() {
         }
     );
     let mut slow = service.accept().await.unwrap().0;
-    let window = 32768u32;
+    let window = 32768_u32;
     client
         .send(Message::StreamCredit {
             id: 1,
@@ -511,7 +511,7 @@ async fn network_listener_and_channel_stream_bounds() {
         drop(client);
         task.await.unwrap();
         for mut peer in peers {
-            assert_eq!(peer.read(&mut [0u8; 1]).await.unwrap(), 0);
+            assert_eq!(peer.read(&mut [0_u8; 1]).await.unwrap(), 0);
         }
         for addr in listeners {
             assert!(TcpListener::bind(addr).await.is_ok());
@@ -566,7 +566,7 @@ async fn network_tickets_idle_and_absolute_lifetimes() {
     );
     client.send(Message::StreamAborted { id: 1 }).await;
     tokio::time::resume();
-    assert_eq!(peer.read(&mut [0u8; 1]).await.unwrap(), 0);
+    assert_eq!(peer.read(&mut [0_u8; 1]).await.unwrap(), 0);
 
     let (control, addr) = open_listener(&mut client, 2).await;
     client
@@ -584,7 +584,7 @@ async fn network_tickets_idle_and_absolute_lifetimes() {
     tokio::time::pause();
     tokio::time::advance(Duration::from_millis(151)).await;
     assert_eq!(
-        tokio::time::timeout(Duration::from_millis(100), first.read(&mut [0u8; 1]))
+        tokio::time::timeout(Duration::from_millis(100), first.read(&mut [0_u8; 1]))
             .await
             .unwrap()
             .unwrap(),
@@ -632,7 +632,7 @@ async fn network_tickets_idle_and_absolute_lifetimes() {
     );
     client.send(Message::StreamAborted { id: control }).await;
     tokio::time::resume();
-    assert_eq!(second.read(&mut [0u8; 1]).await.unwrap(), 0);
+    assert_eq!(second.read(&mut [0_u8; 1]).await.unwrap(), 0);
     drop(client);
     task.await.unwrap();
 }
@@ -734,7 +734,7 @@ async fn channel_eof_closes_tcp_with_blocked_protocol_output() {
             if expected == Fault::Disconnected {
                 client.writer.shutdown().await.unwrap();
             }
-            assert_eq!(peer.read(&mut [0u8; 1]).await.unwrap(), 0);
+            assert_eq!(peer.read(&mut [0_u8; 1]).await.unwrap(), 0);
             task.await.unwrap();
         })
         .await

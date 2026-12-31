@@ -93,18 +93,23 @@ const maxOf = (values) => values.reduce((a, b) => (a > b ? a : b));
 export const executionScope = (execution) =>
   `/canaveral.slice/canaveral-vm.slice/canaveral-vm-${execution}.scope`;
 export const sleepRequestPath = (execution) => `/run/canaveral-lab-sleep/${execution}.json`;
-const endpointOf = (guest) =>
-  guest === 'cvl-lab-h1'
-    ? '198.18.124.5'
-    : guest === 'cvl-lab-h2'
-      ? '198.18.124.6'
-      : `198.18.124.${guest.slice('cvl-lab-c'.length)}`;
+const endpointOf = (guest) => {
+  if (guest === 'cvl-lab-h1') {
+    return '198.18.124.5';
+  }
+  if (guest === 'cvl-lab-h2') {
+    return '198.18.124.6';
+  }
+  return `198.18.124.${guest.slice('cvl-lab-c'.length)}`;
+};
 
 function requirePause(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
-const options = ['receipt', 'workload', 'target', 'cut-s', 'clear-request'];
+const options = new Set(['receipt', 'workload', 'target', 'cut-s', 'clear-request']);
 
 export function parsePauseExpiryArgs(argv) {
   const flags = {};
@@ -116,21 +121,23 @@ export function parsePauseExpiryArgs(argv) {
       continue;
     }
     requirePause(
-      options.includes(match[1]) && !Object.hasOwn(flags, match[1]) && match[2] !== '',
+      options.has(match[1]) && !Object.hasOwn(flags, match[1]) && match[2] !== '',
       `Unknown, repeated or empty option --${match[1]}.`,
     );
     flags[match[1]] = match[2];
   }
-  for (const name of ['receipt', 'target']) requirePause(flags[name], `--${name} is required.`);
+  for (const name of ['receipt', 'target']) {
+    requirePause(flags[name], `--${name} is required.`);
+  }
   // Remove a request a killed run left behind: only the one with this nonce.
   if (Object.hasOwn(flags, 'clear-request')) {
     const [execution, nonce, ...rest] = flags['clear-request'].split(',');
     requirePause(
-      uuid.test(execution ?? '') && uuidV4.test(nonce ?? '') && !rest.length,
+      uuid.test(execution ?? '') && uuidV4.test(nonce ?? '') && rest.length === 0,
       '--clear-request takes EXECUTION,NONCE from pause-expiry.json.',
     );
     requirePause(
-      !positional.length && !flags.workload && !flags['cut-s'],
+      positional.length === 0 && !flags.workload && !flags['cut-s'],
       '--clear-request takes only --receipt and --target.',
     );
     return { receiptPath: flags.receipt, target: flags.target, clear: { execution, nonce } };
@@ -163,7 +170,7 @@ const meshRecord = (mesh) =>
   link(mesh.interface) &&
   Number.isSafeInteger(mesh.port) &&
   mesh.port > 0 &&
-  mesh.port <= 65535;
+  mesh.port <= 65_535;
 
 function receiptGuests(receipt) {
   const voterCount = receipt?.voters;
@@ -195,7 +202,7 @@ function receiptGuests(receipt) {
           slot.mesh?.endpoint === endpointOf(slots[i]) &&
           meshRecord(slot.mesh) &&
           (i < voterCount
-            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65535
+            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65_535
             : slot.raft_port === null),
       ) &&
       new Set(receipt.guests.map((slot) => slot.management_ipv4)).size === slots.length &&
@@ -213,7 +220,7 @@ function receiptGuests(receipt) {
   }));
 }
 
-export function pauseExpiryPlan(receipt, { target, workload, cutS, receiptPath }) {
+export function pauseExpiryPlan(receipt, { target, workload, cutS: requestedCutS, receiptPath }) {
   const guests = receiptGuests(receipt);
   const voters = guests.filter((slot) => slot.role === 'control');
   const set = receipt.roster?.membership?.voterSets;
@@ -239,7 +246,7 @@ export function pauseExpiryPlan(receipt, { target, workload, cutS, receiptPath }
     typeof workload === 'string' && uuid.test(workload),
     'Expected the replica reservation UUID from workloadId.',
   );
-  cutS ??= pauseExpiryLimits.cut_default_s;
+  const cutS = requestedCutS ?? pauseExpiryLimits.cut_default_s;
   requirePause(
     cutS >= pauseExpiryLimits.cut_min_s && cutS <= pauseExpiryLimits.cut_max_s,
     `--cut-s is ${pauseExpiryLimits.cut_min_s} to ${pauseExpiryLimits.cut_max_s} seconds.`,
@@ -373,8 +380,8 @@ export function defaultIo(receipt) {
         ['ping', 'supervisor', 'sleep-request'].includes(operation) ? 30_000 : 15_000,
       ),
     lab(args, base) {
-      const out = openSync(base + '.stdout', 'wx', 0o600);
-      const err = openSync(base + '.stderr', 'wx', 0o600);
+      const out = openSync(`${base}.stdout`, 'wx', 0o600);
+      const err = openSync(`${base}.stderr`, 'wx', 0o600);
       try {
         const child = spawn(labPath, args, { stdio: ['ignore', out, err] });
         return {
@@ -494,7 +501,9 @@ export async function runPauseExpiry(plan, io, output) {
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const calibrated = [target, peer, ...voters];
@@ -539,7 +548,9 @@ export async function runPauseExpiry(plan, io, output) {
     const end = io.hrtime() + BigInt(ms) * 1_000_000n;
     while (!abort.signal.aborted && io.hrtime() < end) {
       const result = await check();
-      if (result) return result;
+      if (result) {
+        return result;
+      }
       await io.sleep(500, abort.signal);
     }
     throw new Error(abort.signal.aborted ? 'Interrupted.' : message);
@@ -575,7 +586,9 @@ export async function runPauseExpiry(plan, io, output) {
     await ping(stage, target, peer, 'overlay', overlays.toPeer);
     await ping(stage, peer, target, 'overlay', overlays.toTarget);
     await ping(stage, target, peer, 'underlay', peer.management_ipv4);
-    for (const voter of voters) await ping(stage, target, voter, 'underlay', voter.management_ipv4);
+    for (const voter of voters) {
+      await ping(stage, target, voter, 'underlay', voter.management_ipv4);
+    }
   };
 
   io.mkdir(output);
@@ -585,7 +598,7 @@ export async function runPauseExpiry(plan, io, output) {
   let cut;
   try {
     const inspected = await Promise.all(guests.map((slot) => io.deploy(slot, 'inspect')));
-    inspected.forEach((entry, i) =>
+    for (const [i, entry] of inspected.entries()) {
       requirePause(
         entry?.build_sha256 === plan.receipt.build_sha256 &&
           entry.address === guests[i].management_ipv4 &&
@@ -596,11 +609,11 @@ export async function runPauseExpiry(plan, io, output) {
           entry.pending === false &&
           entry.replacing_build === false,
         `${guests[i].guest} is not the receipt's active, owned deployment.`,
-      ),
-    );
+      );
+    }
     const states = await Promise.all(guests.map((slot) => io.deploy(slot, 'status')));
     const units = await Promise.all(guests.map((slot) => io.deploy(slot, 'host-loss-units')));
-    guests.forEach((slot, i) => {
+    for (const [i, slot] of guests.entries()) {
       requirePause(
         states[i].boot_id === slot.boot_id &&
           states[i].service_state === 'active' &&
@@ -620,7 +633,7 @@ export async function runPauseExpiry(plan, io, output) {
         supervisor: units[i].supervisor,
       };
       since[slot.guest] = sinceOf(units[i].realtime_ns);
-    });
+    }
     const leaders = voters.map((slot) => states[guests.indexOf(slot)].raftLeader);
     const leader = leaders[0];
     requirePause(
@@ -710,7 +723,9 @@ export async function runPauseExpiry(plan, io, output) {
         seconds(plan.cutS - pauseExpiryLimits.cut_end_margin_s),
       'The cut would not outlast the current deadlines, the wake and the checks after it.',
     );
-    for (const slot of calibrated) evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    for (const slot of calibrated) {
+      evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    }
     await io.sleep(pauseExpiryLimits.settle_s * 1000, abort.signal);
     requirePause(!abort.signal.aborted, 'Interrupted before any fault.');
 
@@ -729,11 +744,13 @@ export async function runPauseExpiry(plan, io, output) {
     await waitFor(
       () => {
         const log = parseRunLog(io.readText(join(dir('cut'), 'run.log')));
-        if (cut.settled()) throw new Error('The cut ended before it was confirmed.');
+        if (cut.settled()) {
+          throw new Error('The cut ended before it was confirmed.');
+        }
         if (
           invocation.test(log.id ?? '') &&
           new RegExp(` id=${log.id} ready$`, 'm').test(
-            io.readText(join(dir('cut'), target.guest + '.log')),
+            io.readText(join(dir('cut'), `${target.guest}.log`)),
           )
         ) {
           cut.record.id = log.id;
@@ -868,7 +885,9 @@ export async function runPauseExpiry(plan, io, output) {
             last_armed: recordRead.armed?.at(-1) ?? null,
             sampled_boottime_ns: recordRead.sampled_boottime_ns,
           };
-      if (!recordRead.error_call) evidence.records.latest = recordRead;
+      if (!recordRead.error_call) {
+        evidence.records.latest = recordRead;
+      }
       round.units = unitRead.error ? { error: unitRead.error } : unitRead.value;
       round.status = state.error
         ? { error: state.error }
@@ -883,7 +902,7 @@ export async function runPauseExpiry(plan, io, output) {
         .filter((value) => value !== null);
       const targetNow = big(meshRead.sampled_boottime_ns) ?? big(vmRead.sampled_boottime_ns);
       const expired =
-        targetNow !== null && reads.length && targetNow > maxOf([...reads, deadline]) + quantum;
+        targetNow !== null && reads.length > 0 && targetNow > maxOf([...reads, deadline]) + quantum;
       const woke = (evidence.records.latest?.sleep ?? []).find(
         (entry) => entry.nonce === request.nonce && entry.event === 'woke',
       );
@@ -897,7 +916,9 @@ export async function runPauseExpiry(plan, io, output) {
       }
       round.mac_received_ns = String(io.hrtime());
       evidence.rounds.push(round);
-      if (pinged.has('woke') && ++afterWake >= pauseExpiryLimits.after_wake_rounds) break;
+      if (pinged.has('woke') && ++afterWake >= pauseExpiryLimits.after_wake_rounds) {
+        break;
+      }
       await io.sleep(pauseExpiryLimits.round_s * 1000, abort.signal);
     }
   } catch (error) {
@@ -930,7 +951,9 @@ export async function runPauseExpiry(plan, io, output) {
           io.guest(target, 'sleep-clear', evidence.execution, evidence.request.body.nonce),
         );
       }
-      if (evidence.binding?.bound) await readVm('healed');
+      if (evidence.binding?.bound) {
+        await readVm('healed');
+      }
       if (evidence.execution && evidence.records.before) {
         const after = await readRecords();
         evidence.records.after = after;
@@ -942,13 +965,16 @@ export async function runPauseExpiry(plan, io, output) {
             ? unit
             : { boot_id: unit.boot_id, core: unit.core, supervisor: unit.supervisor };
         }
-        for (const slot of voters)
+        for (const slot of voters) {
           evidence.receipts[slot.guest] = await collect(() =>
             io.deploy(slot, 'proof4-receipts', workload, since[slot.guest]),
           );
+        }
         // Second anchors after every read, so collected events lie inside them.
         for (const slot of calibrated) {
-          if (!evidence.clocks[slot.guest]?.before) continue;
+          if (!evidence.clocks[slot.guest]?.before) {
+            continue;
+          }
           try {
             evidence.clocks[slot.guest].after = await calibrate(slot);
           } catch (error) {
@@ -958,10 +984,13 @@ export async function runPauseExpiry(plan, io, output) {
       }
     }
   } finally {
-    if (children.length)
+    if (children.length > 0) {
       await bounded(Promise.all(children), pauseExpiryLimits.child_margin_s * 1000);
+    }
     for (const [key, record] of Object.entries(evidence.faults)) {
-      if (key !== 'heal') record.run_log = parseRunLog(io.readText(join(output, key, 'run.log')));
+      if (key !== 'heal') {
+        record.run_log = parseRunLog(io.readText(join(output, key, 'run.log')));
+      }
       record.id ??= record.run_log?.id;
     }
     io.signals.off('SIGINT', onInt);
@@ -972,9 +1001,11 @@ export async function runPauseExpiry(plan, io, output) {
     }
     evidence.cleanup = pauseExpiryCleanup(evidence);
     evidence.finished_utc = io.utc();
-    io.write(join(output, 'pause-expiry.json'), JSON.stringify(evidence, null, 2) + '\n');
+    io.write(join(output, 'pause-expiry.json'), `${JSON.stringify(evidence, null, 2)}\n`);
   }
-  if (evidence.status === 'refused') throw new Error(evidence.error);
+  if (evidence.status === 'refused') {
+    throw new Error(evidence.error);
+  }
   return evidence;
 }
 
@@ -1016,18 +1047,20 @@ const requestExisted = (evidence) =>
 export function pauseExpiryCleanup(evidence) {
   const result = { cut: 'none', request: 'none', sleep: 'none' };
   const { cut } = evidence.faults ?? {};
-  if (cut)
+  if (cut) {
     result.cut = cut.exit_code === 0 && cut.run_log?.status === '0' ? 'confirmed' : 'unconfirmed';
+  }
   if (evidence.request?.attempted) {
     const clear = evidence.request.clear;
-    result.request =
-      !clear || clear.error
-        ? 'unconfirmed'
-        : ['removed', 'absent'].includes(clear.outcome) && clear.present_after === false
-          ? clear.outcome
-          : clear.outcome === 'foreign'
-            ? 'foreign'
-            : 'unconfirmed';
+    if (!clear || clear.error) {
+      result.request = 'unconfirmed';
+    } else if (['removed', 'absent'].includes(clear.outcome) && clear.present_after === false) {
+      result.request = clear.outcome;
+    } else if (clear.outcome === 'foreign') {
+      result.request = 'foreign';
+    } else {
+      result.request = 'unconfirmed';
+    }
     if (requestExisted(evidence)) {
       const boot = evidence.guests?.find((slot) => slot.guest === evidence.target)?.boot_id;
       const { ours, anonymous } = sleepRecords(evidence, boot);
@@ -1036,13 +1069,21 @@ export function pauseExpiryCleanup(evidence) {
         rows.some(
           (entry) => entry.event === event && (reason === undefined || entry.reason === reason),
         );
-      if (!finalRecords(evidence)) result.sleep = 'unread';
-      else if (has('failed', 'resumed')) result.sleep = 'resumed';
-      else if (has('woke')) result.sleep = 'woke';
-      else if (has('paused')) result.sleep = 'paused_unwoken';
-      else if (has('failed')) result.sleep = 'failed';
-      else if (has('refused')) result.sleep = 'refused';
-      else result.sleep = 'unreported';
+      if (!finalRecords(evidence)) {
+        result.sleep = 'unread';
+      } else if (has('failed', 'resumed')) {
+        result.sleep = 'resumed';
+      } else if (has('woke')) {
+        result.sleep = 'woke';
+      } else if (has('paused')) {
+        result.sleep = 'paused_unwoken';
+      } else if (has('failed')) {
+        result.sleep = 'failed';
+      } else if (has('refused')) {
+        result.sleep = 'refused';
+      } else {
+        result.sleep = 'unreported';
+      }
     }
   }
   result.status =
@@ -1064,7 +1105,9 @@ export function assessPauseExpiry(plan, evidence) {
   const failures = [];
   const missing = [...(evidence.errors ?? [])];
   const notes = [];
-  if (evidence.interrupted) missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  if (evidence.interrupted) {
+    missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  }
   const clocks = {};
   for (const slot of [target, peer, ...voters]) {
     const pair = evidence.clocks?.[slot.guest];
@@ -1121,8 +1164,9 @@ export function assessPauseExpiry(plan, evidence) {
   const grant = big(request?.grant_deadline_ns ?? null);
   const pid = request?.qemu?.pid;
   const start = request?.qemu?.start_ticks;
-  if (evidence.binding?.bound !== true)
+  if (evidence.binding?.bound !== true) {
     missing.push("The protected execution's QEMU was not bound before the request.");
+  }
   if (
     !written ||
     deadline === null ||
@@ -1142,8 +1186,9 @@ export function assessPauseExpiry(plan, evidence) {
 
   // The supervisor's records: launch permit, deadline, stop and sleep.
   const records = finalRecords(evidence);
-  if (!records || records.boot !== target.boot_id)
+  if (!records || records.boot !== target.boot_id) {
     missing.push('No supervisor records read from the target after the rehearsal.');
+  }
   const launches = (records?.launches ?? []).filter((entry) => entry.boot === target.boot_id);
   if (body && !(launches.length === 1 && launches[0].permit === body.permit)) {
     missing.push("The request's permit is not the execution's only launch permit.");
@@ -1175,7 +1220,9 @@ export function assessPauseExpiry(plan, evidence) {
       `The supervisor reported the lab sleep ${entry.event}${entry.reason ? `: ${entry.reason}` : ''}.`,
     );
   }
-  if (foreign.length) missing.push('A lab sleep record names another nonce for this execution.');
+  if (foreign.length > 0) {
+    missing.push('A lab sleep record names another nonce for this execution.');
+  }
   const sequence = ours.map((entry) => entry.event);
   if (sequence.join() !== 'paused,empty,woke') {
     missing.push(
@@ -1203,10 +1250,12 @@ export function assessPauseExpiry(plan, evidence) {
     }
   }
   if (at.paused !== undefined && deadline !== null) {
-    if (requested === null || at.paused < requested)
+    if (requested === null || at.paused < requested) {
       missing.push('The pause is not shown after the request was written.');
-    if (at.paused + quantum >= deadline)
+    }
+    if (at.paused + quantum >= deadline) {
       missing.push('The pause is not shown before the supervisor deadline.');
+    }
   }
   // A paused supervisor gets no tick and refuses renewal, so no placement
   // deadline or armed record may fall between its pause and its wake.
@@ -1217,26 +1266,27 @@ export function assessPauseExpiry(plan, evidence) {
     const fresh = [...(records?.deadlines ?? []), ...(records?.armed ?? [])].some(
       (entry) => Number.isSafeInteger(entry.seq) && entry.seq > pausedRow.seq && entry.seq < end,
     );
-    if (fresh) failures.push('The supervisor armed a new deadline while paused.');
+    if (fresh) {
+      failures.push('The supervisor armed a new deadline while paused.');
+    }
   }
   if (at.empty !== undefined && deadline !== null) {
-    if (at.empty < deadline)
+    if (at.empty < deadline) {
       missing.push(
         'The scope emptied before the deadline, so it is not shown to be the deadline halt.',
       );
-    else if (at.empty - deadline > halt)
+    } else if (at.empty - deadline > halt) {
       missing.push('The empty scope was confirmed later than 2.2 s after the deadline.');
-  }
-  if (at.woke !== undefined && deadline !== null) {
-    if (
-      at.woke < deadline + wakeAfter ||
-      at.woke - deadline - wakeAfter > BigInt(pauseExpiryLimits.wake_bound_ns) ||
-      (at.empty !== undefined && at.woke <= at.empty)
-    ) {
-      missing.push(
-        'The wake is not shown ten seconds after the deadline and after the empty scope.',
-      );
     }
+  }
+  if (
+    at.woke !== undefined &&
+    deadline !== null &&
+    (at.woke < deadline + wakeAfter ||
+      at.woke - deadline - wakeAfter > BigInt(pauseExpiryLimits.wake_bound_ns) ||
+      (at.empty !== undefined && at.woke <= at.empty))
+  ) {
+    missing.push('The wake is not shown ten seconds after the deadline and after the empty scope.');
   }
 
   // The placement stop: one, unrequested, under the same arm (its
@@ -1247,9 +1297,9 @@ export function assessPauseExpiry(plan, evidence) {
   const stops = (records?.stops ?? []).filter((entry) => entry.boot === target.boot_id);
   const stop = stops.length === 1 && stops[0].permit === body?.permit ? stops[0] : null;
   const stopped = big(stop?.stopped_ns ?? null);
-  if (!stop)
+  if (!stop) {
     missing.push('The target supervisor recorded no single stop of the protected execution.');
-  else if (deadline !== null) {
+  } else if (deadline !== null) {
     if (stop.cause !== 'unrequested' || grant === null || big(stop.deadline_ns) !== grant) {
       missing.push(
         "The stop is not recorded as the supervisor's own halt under the requested arm.",
@@ -1287,49 +1337,67 @@ export function assessPauseExpiry(plan, evidence) {
   let helperOnly = false;
   for (const entry of usable) {
     const t = BigInt(entry.sampled_boottime_ns);
-    const when =
-      entry.stage === 'healed'
-        ? 'after the heal'
-        : wakeAt !== null && t >= wakeAt
-          ? 'after the wake'
-          : deadline !== null && t > deadline + halt
-            ? 'after the deadline'
-            : 'before the deadline';
+    let when;
+    if (entry.stage === 'healed') {
+      when = 'after the heal';
+    } else if (wakeAt !== null && t >= wakeAt) {
+      when = 'after the wake';
+    } else if (deadline !== null && t > deadline + halt) {
+      when = 'after the deadline';
+    } else {
+      when = 'before the deadline';
+    }
     const other = entry.qemu.find((q) => !observed(q));
-    if (other)
+    if (other) {
       failures.push(
         `A QEMU other than the observed one (PID ${other.pid}) was in the execution scope ${when}.`,
       );
-    const same = entry.qemu.some(observed);
-    if (same && deadline !== null && t > deadline + halt)
-      failures.push(`The observed QEMU was still in the execution scope ${when}.`);
-    if (at.paused !== undefined && deadline !== null && t > at.paused && t < deadline) {
-      if (same && entry.qemu.length === 1 && entry.scope?.populated === true) whilePaused++;
-      else
-        missing.push('A read while paused did not show the observed QEMU in the populated scope.');
     }
-    if (deadline !== null && t > deadline + halt && !entry.qemu.length) {
-      if (entry.scope?.populated === true) helperOnly = true;
-      else {
+    const same = entry.qemu.some(observed);
+    if (same && deadline !== null && t > deadline + halt) {
+      failures.push(`The observed QEMU was still in the execution scope ${when}.`);
+    }
+    if (at.paused !== undefined && deadline !== null && t > at.paused && t < deadline) {
+      if (same && entry.qemu.length === 1 && entry.scope?.populated === true) {
+        whilePaused++;
+      } else {
+        missing.push('A read while paused did not show the observed QEMU in the populated scope.');
+      }
+    }
+    if (deadline !== null && t > deadline + halt && entry.qemu.length === 0) {
+      if (entry.scope?.populated === true) {
+        helperOnly = true;
+      } else {
         emptyAfter++;
-        if (when !== 'after the deadline') afterWake++;
+        if (when !== 'after the deadline') {
+          afterWake++;
+        }
       }
     }
   }
-  if (helperOnly)
+  if (helperOnly) {
     missing.push(
       'A non-QEMU process stayed in the execution scope after the deadline, so the scope is not shown empty.',
     );
-  if (written && at.paused !== undefined && !whilePaused)
+  }
+  if (written && at.paused !== undefined && !whilePaused) {
     missing.push('The same QEMU was not shown in the scope while paused.');
-  if (written && deadline !== null && !emptyAfter)
+  }
+  if (written && deadline !== null && !emptyAfter) {
     missing.push('The execution scope was not observed empty after the deadline.');
-  if (written && wakeAt !== null && !afterWake)
+  }
+  if (written && wakeAt !== null && !afterWake) {
     missing.push('The execution scope was not observed empty after the wake.');
+  }
   const healed = (evidence.vm ?? []).findLast((entry) => entry.stage === 'healed');
-  if (!healed || healed.error_call || healed.boot !== target.boot_id || !Array.isArray(healed.qemu))
+  if (
+    !healed ||
+    healed.error_call ||
+    healed.boot !== target.boot_id ||
+    !Array.isArray(healed.qemu)
+  ) {
     missing.push('No VM read after the heal.');
-  else if (healed.qemu.length === 0 && healed.scope?.populated === true) {
+  } else if (healed.qemu.length === 0 && healed.scope?.populated === true) {
     missing.push('A non-QEMU process stayed in the execution scope after the heal.');
   }
 
@@ -1341,14 +1409,17 @@ export function assessPauseExpiry(plan, evidence) {
   const meshDeadlines = meshReads
     .map((entry) => meshDeadline(entry, target.boot_id))
     .filter((value) => value !== null);
-  const meshAt = meshDeadlines.length ? maxOf(meshDeadlines) : null;
-  if (meshAt === null) missing.push('No mesh kernel deadline read back from the target.');
+  const meshAt = meshDeadlines.length > 0 ? maxOf(meshDeadlines) : null;
+  if (meshAt === null) {
+    missing.push('No mesh kernel deadline read back from the target.');
+  }
   const atCut = meshReads
     .filter((entry) => entry.stage !== 'before')
     .map((entry) => meshDeadline(entry, target.boot_id))
     .filter((value) => value !== null);
-  if (atCut.length > 1 && maxOf(atCut) !== atCut[0])
+  if (atCut.length > 1 && maxOf(atCut) !== atCut[0]) {
     missing.push('The mesh deadline moved during the cut; mesh renewal got through.');
+  }
   if (
     !meshReads.some((entry) => entry.stage !== 'before' && entry.gate === 'expired') &&
     !rounds.some((round) => round.status?.mesh_gate === 'expired')
@@ -1361,7 +1432,9 @@ export function assessPauseExpiry(plan, evidence) {
   const placed = (slot, entry) => {
     const started = big(entry.started_boottime_ns);
     const finished = big(entry.finished_boottime_ns);
-    if (entry.boot !== slot.boot_id || started === null || finished === null) return null;
+    if (entry.boot !== slot.boot_id || started === null || finished === null) {
+      return null;
+    }
     const from = map(slot, String(started));
     const to = map(slot, String(finished + quantum));
     return from && to
@@ -1394,23 +1467,25 @@ export function assessPauseExpiry(plan, evidence) {
         continue;
       }
       let after;
-      if (from === target)
+      if (from === target) {
         after =
           meshAt !== null &&
           span.started >= meshAt &&
           (stage !== 'woke' || (wakeAt !== null && span.started >= wakeAt));
-      else
+      } else {
         after =
           meshMac &&
           span.from > BigInt(meshMac.latest_ns) &&
           (stage !== 'woke' || (wakeMac && span.from > BigInt(wakeMac.latest_ns)));
+      }
       if (entry.received > 0) {
-        if (after && inCut(span))
+        if (after && inCut(span)) {
           failures.push(`A mesh ping ${from.guest} to ${to.guest} succeeded ${when}.`);
-        else
+        } else {
           missing.push(
             `A mesh ping ${from.guest} to ${to.guest} succeeded at a time the clocks cannot place ${when}.`,
           );
+        }
       } else if (!after) {
         missing.push(`The failed mesh ping ${from.guest} to ${to.guest} is not shown ${when}.`);
       } else if (!inCut(span)) {
@@ -1421,8 +1496,9 @@ export function assessPauseExpiry(plan, evidence) {
     }
     const data = pick(target, 'underlay', peer);
     const dataAt = data && !data.error_call ? placed(target, data) : null;
-    if (!(data?.received > 0 && inCut(dataAt)))
+    if (!(data?.received > 0 && inCut(dataAt))) {
       missing.push(`The direct data path to ${peer.guest} is not shown available ${when}.`);
+    }
     for (const voter of voters) {
       const control = pick(target, 'underlay', voter);
       const controlAt = control && !control.error_call ? placed(target, control) : null;
@@ -1444,8 +1520,9 @@ export function assessPauseExpiry(plan, evidence) {
         entry.executionId !== execution ||
         entry.outcome !== 'granted' ||
         entry.received?.boot_id !== slot.boot_id
-      )
+      ) {
         continue;
+      }
       const when = map(slot, entry.received.boot_ns);
       if (
         cutWindow &&
@@ -1469,11 +1546,15 @@ export function assessPauseExpiry(plan, evidence) {
       missing.push(`${slot.guest}: no unit identity after the rehearsal.`);
       continue;
     }
-    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id)
+    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id) {
       missing.push(`${slot.guest}: guest boot changed.`);
-    if (!sameUnit(was.core, now.core)) missing.push(`${slot.guest}: daemon restarted.`);
-    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor))
+    }
+    if (!sameUnit(was.core, now.core)) {
+      missing.push(`${slot.guest}: daemon restarted.`);
+    }
+    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor)) {
       missing.push(`${slot.guest}: supervisor restarted.`);
+    }
   }
   for (const round of rounds) {
     if (!round.status?.error && round.status?.boot_id && round.status.boot_id !== target.boot_id) {
@@ -1481,11 +1562,21 @@ export function assessPauseExpiry(plan, evidence) {
     }
   }
   const cleanup = pauseExpiryCleanup(evidence);
-  if (cleanup.cut !== 'confirmed') missing.push("The cut's recovery was not confirmed.");
-  if (!['removed', 'absent'].includes(cleanup.request))
+  if (cleanup.cut !== 'confirmed') {
+    missing.push("The cut's recovery was not confirmed.");
+  }
+  if (!['removed', 'absent'].includes(cleanup.request)) {
     missing.push('The sleep request was not confirmed removed.');
+  }
 
-  const verdict = failures.length ? 'failed' : missing.length ? 'inconclusive' : 'passed';
+  let verdict;
+  if (failures.length > 0) {
+    verdict = 'failed';
+  } else if (missing.length > 0) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'passed';
+  }
   const raw = (value) => (value === null || value === undefined ? null : String(value));
   return {
     verdict,
@@ -1532,12 +1623,16 @@ async function main(argv) {
   const listing = spawnSync(labPath, ['list'], { encoding: 'utf8', timeout: 60_000 });
   requirePause(
     listing.status === 0,
-    'lab list refused the lab home: ' + String(listing.stderr).trim(),
+    `lab list refused the lab home: ${String(listing.stderr).trim()}`,
   );
   labSlotsReady(listing.stdout, []);
-  for (const key of Object.keys(process.env)) if (/^LIMA(CTL)?_/.test(key)) delete process.env[key];
+  for (const key of Object.keys(process.env)) {
+    if (/^LIMA(CTL)?_/.test(key)) {
+      delete process.env[key];
+    }
+  }
   process.env.LIMA_HOME = realpathSync(home);
-  const receipt = JSON.parse(read(options.receiptPath, 262144));
+  const receipt = JSON.parse(read(options.receiptPath, 262_144));
   if (options.clear) {
     labSlotsReady(listing.stdout, [options.target]);
     const result = await clearPauseExpiryRequest(receipt, options, defaultIo(receipt));

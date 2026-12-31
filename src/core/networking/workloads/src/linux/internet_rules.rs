@@ -92,7 +92,10 @@ pub enum InternetBlock {
     /// a VPN or tailnet interface.
     UnsupportedLink,
     /// Another firewall on the machine drops forwarded traffic.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only Linux makes it")
+    )]
     Firewall,
 }
 

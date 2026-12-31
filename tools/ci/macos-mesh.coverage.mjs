@@ -26,15 +26,17 @@ export function derive(add, rustMembers) {
   const file = 'src/core/cluster/mesh/src/macos/native.rs';
   const operations = new Set();
   for (const name of ['MacosAdapter', 'MacosClock']) {
-    for (const method of rustMembers(file, `impl ${name}\\b`, /^    pub fn (\w+)\b/gm))
+    for (const method of rustMembers(file, `impl ${name}\\b`, /^    pub fn (\w+)\b/gm)) {
       operations.add(`${name}.${method}`);
+    }
   }
   for (const [trait, type] of [
     ['Adapter', 'MacosAdapter'],
     ['ContinuousClock', 'MacosClock'],
   ]) {
-    for (const method of rustMembers(file, `impl ${trait} for ${type}\\b`, /^    fn (\w+)\b/gm))
+    for (const method of rustMembers(file, `impl ${trait} for ${type}\\b`, /^    fn (\w+)\b/gm)) {
       operations.add(`${type}.${method}`);
+    }
   }
   add('mesh-macos-operation', [...operations]);
   add(

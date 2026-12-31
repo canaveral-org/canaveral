@@ -21,7 +21,7 @@ import {
   runProof5,
 } from './proof5.mjs';
 
-const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const original = '40000000-0000-0000-0000-000000000001';
@@ -61,7 +61,7 @@ function receipt(options = {}, controls = {}) {
         host_link: 'cvl-mesh-host',
         interface: 'cnvwg0',
         endpoint: `198.18.124.${i + 1}`,
-        port: 51820,
+        port: 51_820,
       },
       ...(i >= 4 && { placement: { roster_loaded: true } }),
     })),
@@ -200,7 +200,9 @@ function world(planned, scenario = {}) {
     repAt: scenario.replaceAt === undefined ? null : t0 + BigInt(scenario.replaceAt) * second,
     stopAt: scenario.stopAt === undefined ? null : t0 + BigInt(scenario.stopAt) * second,
   };
-  if (scenario.leader) state.leader = voters.find((slot) => slot.guest === scenario.leader);
+  if (scenario.leader) {
+    state.leader = voters.find((slot) => slot.guest === scenario.leader);
+  }
   // Each voter's heartbeat receipts. Hosts renew every five seconds with the
   // leader of the moment, which records its role and term.
   const logs = Object.fromEntries(voters.map((slot) => [slot.guest, []]));
@@ -217,15 +219,19 @@ function world(planned, scenario = {}) {
     grantDeadlineHostBootNs: String(at + 90n * second),
     ...extra,
   });
-  for (let at = t0 - 60n * second; at <= t0; at += 5n * second)
+  for (let at = t0 - 60n * second; at <= t0; at += 5n * second) {
     logs[state.leader.guest].push(receiptRow(state.leader, at));
+  }
   state.nextRenewal = t0 + 5n * second;
   state.repLogged = false;
   const advance = (ns) => {
     clock += ns;
     for (const timer of timers.splice(0)) {
-      if (clock >= timer.at) timer.resolve();
-      else timers.push(timer);
+      if (clock >= timer.at) {
+        timer.resolve();
+      } else {
+        timers.push(timer);
+      }
     }
   };
   const log = (slot, message, fields) =>
@@ -251,10 +257,15 @@ function world(planned, scenario = {}) {
     let candidate = able.length === 1 && able[0] !== state.leader ? able[0] : null;
     // A leader can continue heartbeating one follower even without enough
     // replies for ReadIndex. That follower will never start a campaign.
-    if (candidate && !cutOf(state.leader, candidate)) candidate = null;
-    if (candidate && scenario.wrongLeader && candidate === planned.interim)
+    if (candidate && !cutOf(state.leader, candidate)) {
+      candidate = null;
+    }
+    if (candidate && scenario.wrongLeader && candidate === planned.interim) {
       candidate = planned.quiet;
-    if (scenario.noElection) candidate = null;
+    }
+    if (scenario.noElection) {
+      candidate = null;
+    }
     // Give the stop, replacement and restart cases enough simulated time
     // without advancing the clock for cancelled cleanup timeouts.
     if (candidate !== state.candidate) {
@@ -281,7 +292,9 @@ function world(planned, scenario = {}) {
     }
     for (; state.nextRenewal <= clock; state.nextRenewal += 5n * second) {
       const at = state.nextRenewal;
-      if (scenario.noRenewal === leader.guest) continue;
+      if (scenario.noRenewal === leader.guest) {
+        continue;
+      }
       const extra =
         scenario.staleTerm === leader.guest ? { raftTermSampledAfterDecision: state.term - 1 } : {};
       if (state.repAt !== null && at >= state.repAt) {
@@ -294,10 +307,14 @@ function world(planned, scenario = {}) {
           }),
         );
       }
-      if (originalAt(at)) logs[leader.guest].push(receiptRow(leader, at, extra));
+      if (originalAt(at)) {
+        logs[leader.guest].push(receiptRow(leader, at, extra));
+      }
     }
     for (const follower of voters) {
-      if (follower === leader) continue;
+      if (follower === leader) {
+        continue;
+      }
       const cut = cutOf(leader, follower);
       if (cut) {
         log(leader, proof5Messages.dropped, {
@@ -308,7 +325,9 @@ function world(planned, scenario = {}) {
         continue;
       }
       if (applied[follower.guest] < applied[leader.guest]) {
-        if (!scenario.noSuffix) log(leader, proof5Messages.suffix, { peer: follower.node_id });
+        if (!scenario.noSuffix) {
+          log(leader, proof5Messages.suffix, { peer: follower.node_id });
+        }
         applied[follower.guest] = applied[leader.guest];
       }
       const back = cutOf(follower, leader);
@@ -340,17 +359,28 @@ function world(planned, scenario = {}) {
   const status = (slot) => {
     // A stale report: still within the daemon's live window at first, but
     // never rewritten after the run starts.
-    const observed =
-      scenario.staleStatus === slot.guest
-        ? real0 + t0
-        : state.groupCount === 1 && scenario.staleSplit === slot.guest
-          ? real0 + t0 - 20n * second
-          : real0 + clock;
+    let observed;
+    if (scenario.staleStatus === slot.guest) {
+      observed = real0 + t0;
+    } else if (state.groupCount === 1 && scenario.staleSplit === slot.guest) {
+      observed = real0 + t0 - 20n * second;
+    } else {
+      observed = real0 + clock;
+    }
     // A follower's status barrier is a Raft request to the current leader.
     // It cannot report a known leader when that path is suppressed.
     const unavailable =
       cutOf(slot, state.leader) ||
       (scenario.noReconfirmation && state.leader === planned.target && slot === planned.actor);
+    const raftLeader = () => {
+      if (state.groupCount === 1 && scenario.splitGuest === slot.guest) {
+        return scenario.splitReport;
+      }
+      if (unavailable && !scenario.wrongLeader) {
+        return { status: 'unknown', reason: 'quorum_unavailable' };
+      }
+      return { status: 'known', nodeId: state.leader.node_id, term: state.term };
+    };
     return {
       boot_id: slot.boot_id,
       service_state: 'active',
@@ -359,12 +389,7 @@ function world(planned, scenario = {}) {
       observedAt: Number(observed / second),
       sampled_realtime_ns: String(real0 + clock),
       lastApplied: applied[slot.guest],
-      raftLeader:
-        state.groupCount === 1 && scenario.splitGuest === slot.guest
-          ? scenario.splitReport
-          : unavailable && !scenario.wrongLeader
-            ? { status: 'unknown', reason: 'quorum_unavailable' }
-            : { status: 'known', nodeId: state.leader.node_id, term: state.term },
+      raftLeader: raftLeader(),
       bootstrapOptions: { ordinaryRenewal: true, protectedHostFailover: true, labLossTiming: true },
       lossTiming:
         scenario.mismatch === slot.guest && clock > t0 + (scenario.mismatchAfter ?? 0n)
@@ -382,11 +407,18 @@ function world(planned, scenario = {}) {
     applied,
     groups,
     logs,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     async sleep(ms, signal) {
-      if (ms >= 30000) await new Promise((resolve) => setImmediate(resolve));
-      if (!signal?.aborted) advance(BigInt(Math.round(ms * 1e6)));
+      if (ms >= 30_000) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      if (!signal?.aborted) {
+        advance(BigInt(Math.round(ms * 1e6)));
+      }
       await new Promise((resolve) => setImmediate(resolve));
     },
     mkdir: (path) => calls.push(['mkdir', path]),
@@ -402,7 +434,7 @@ function world(planned, scenario = {}) {
       advance(20_000_000n);
       step();
       switch (operation) {
-        case 'inspect':
+        case 'inspect': {
           return {
             build_sha256: 'a'.repeat(64),
             address: slot.management_ipv4,
@@ -415,6 +447,7 @@ function world(planned, scenario = {}) {
               node_id: slot.node_id,
             },
           };
+        }
         case 'host-loss-units': {
           const unit = (id) => ({
             active: 'active',
@@ -435,7 +468,7 @@ function world(planned, scenario = {}) {
                 : null,
           };
         }
-        case 'proof4-clock':
+        case 'proof4-clock': {
           return {
             boot: slot.boot_id,
             boottime_ns: String(clock - (clock % 10_000_000n)),
@@ -448,9 +481,11 @@ function world(planned, scenario = {}) {
               time_daemons: ['systemd-timesyncd'],
             },
           };
-        case 'proof4-receipts':
+        }
+        case 'proof4-receipts': {
           return scenario.noGrant ? [] : logs[slot.guest].slice();
-        case 'proof4-supervisor':
+        }
+        case 'proof4-supervisor': {
           if (args[0] === original && slot.guest === 'cvl-lab-h1') {
             return [
               { execution: original, boot: slot.boot_id, deadline_ns: String(t0 + 90n * second) },
@@ -469,14 +504,17 @@ function world(planned, scenario = {}) {
             ];
           }
           return [];
-        case 'proof4-scope':
+        }
+        case 'proof4-scope': {
           return {
             populated:
               (args[0] === original && slot.guest === 'cvl-lab-h1' && originalRunning()) ||
               (args[0] === replacementId && slot.guest === 'cvl-lab-h2' && repRunning()),
           };
-        default:
-          throw new Error('unexpected deploy operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected deploy operation ${operation}`);
+        }
       }
     },
     async guest(slot, operation, ...args) {
@@ -493,21 +531,25 @@ function world(planned, scenario = {}) {
       advance(20_000_000n);
       step();
       if (operation === 'write') {
-        if (state.leader !== slot || scenario.writeRefused)
+        if (state.leader !== slot || scenario.writeRefused) {
           return { status: 'not_leader', id: args[0], leader: null };
+        }
         applied[slot.guest] += 1;
         return { status: 'created', id: args[0] };
       }
-      if (operation === 'raft-events')
+      if (operation === 'raft-events') {
         return { boot: slot.boot_id, truncated: false, events: events[slot.guest].slice() };
+      }
       if (operation === 'status') {
         if (slot === voters[0] && Object.keys(written).length === 0) {
           state.rounds++;
-          if (state.rounds === scenario.interruptAtRound) signals.emit('SIGTERM');
+          if (state.rounds === scenario.interruptAtRound) {
+            signals.emit('SIGTERM');
+          }
         }
         return status(slot);
       }
-      throw new Error('unexpected guest operation ' + operation);
+      throw new Error(`unexpected guest operation ${operation}`);
     },
     lab(args, base) {
       calls.push(['lab', ...args]);
@@ -520,17 +562,17 @@ function world(planned, scenario = {}) {
         const [, from, to, mode, , dir, length] = args;
         const key = dir.split('/').at(-1);
         const id = (++state.groupCount).toString(16).padStart(32, '0');
-        const head =
-          `id=${id}\nmode=${mode}\nfrom=${from}\nto=${to}\nseconds=${length}\nstarted=x\nsemantics=x\n` +
-          (scenario.frames === key ? frameLines.replace('Append,Vote', 'Vote') : frameLines);
+        const head = `id=${id}\nmode=${mode}\nfrom=${from}\nto=${to}\nseconds=${length}\nstarted=x\nsemantics=x\n${
+          scenario.frames === key ? frameLines.replace('Append,Vote', 'Vote') : frameLines
+        }`;
         if (scenario.refuse === key) {
-          files.set(join(dir, 'run.log'), head + 'finished=x\ncleanup_status=0\nstatus=1\n');
+          files.set(join(dir, 'run.log'), `${head}finished=x\ncleanup_status=0\nstatus=1\n`);
           resolve({ code: 1 });
           return handle;
         }
         files.set(join(dir, 'run.log'), head);
         files.set(
-          join(dir, from + '.log'),
+          join(dir, `${from}.log`),
           `2026-12-20T00:00:00Z uptime=1.00 id=${id} deployment_verified\n` +
             `2026-12-20T00:00:01Z uptime=2.00 id=${id} ready\n`,
         );
@@ -540,19 +582,22 @@ function world(planned, scenario = {}) {
       if (args[0] === 'fault-heal') {
         const group = groups.get(args[1]);
         group.active = false;
-        if (scenario.slowHeal === group.key) advance(BigInt(scenario.healSeconds ?? 61) * second);
+        if (scenario.slowHeal === group.key) {
+          advance(BigInt(scenario.healSeconds ?? 61) * second);
+        }
         if (!scenario.stuckHeal) {
           files.set(
             join(group.dir, 'run.log'),
-            files.get(join(group.dir, 'run.log')) +
-              'heal_requested=x\nfinished=x\ncleanup_status=0\nstatus=0\n',
+            `${files.get(
+              join(group.dir, 'run.log'),
+            )}heal_requested=x\nfinished=x\ncleanup_status=0\nstatus=0\n`,
           );
           group.resolve({ code: 0 });
           resolve({ code: 0 });
         }
         return handle;
       }
-      throw new Error('unexpected lab command ' + args.join(' '));
+      throw new Error(`unexpected lab command ${args.join(' ')}`);
     },
   };
   return io;
@@ -565,8 +610,8 @@ async function run(overrides = {}, scenario = {}) {
   let error;
   try {
     evidence = await runProof5(planned, io, '/evidence/run');
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
   return { planned, io, evidence: evidence ?? io.written['/evidence/run/proof5.json'], error };
 }
@@ -578,7 +623,7 @@ const group = (key, from, to, seconds = '300') => [
   to,
   'raft-requests-one-way',
   '/lab/receipt.json',
-  '/evidence/run/' + key,
+  `/evidence/run/${key}`,
   seconds,
 ];
 
@@ -870,8 +915,11 @@ test('phase1 proof 5 fails a reversed cut or a forbidden frame and never passes 
     ],
     [
       (copy) => {
-        for (const round of copy.rounds)
-          if (round.leader?.nodeId === node(3)) round.status['cvl-lab-c4'].raft_running = null;
+        for (const round of copy.rounds) {
+          if (round.leader?.nodeId === node(3)) {
+            round.status['cvl-lab-c4'].raft_running = null;
+          }
+        }
       },
       /leader sequence/,
     ],
@@ -929,8 +977,9 @@ test('phase1 proof 5 fails a reversed cut or a forbidden frame and never passes 
     /also dropped RenewalRound, which the run.log request list does not name/,
   );
   const backwards = reassess((copy) => {
-    for (const state of Object.values(copy.rounds[copy.phases.regain.round].status))
+    for (const state of Object.values(copy.rounds[copy.phases.regain.round].status)) {
       state.leader.term = 2;
+    }
   });
   assert.equal(backwards.verdict, 'failed');
   assert.match(backwards.failures.join(' '), /term went backwards/);
@@ -950,15 +999,19 @@ test("phase1 proof 5 rederives elections, confirmation and catch-up from the vot
   // Recorded leaders, witnesses and barriers are not read.
   const undecorated = reassess((copy) => {
     copy.leaders = [];
-    for (const round of copy.rounds) Object.assign(round, { leader: null, leader_witnesses: [] });
-    for (const record of Object.values(copy.groups)) delete record.successor_barrier;
+    for (const round of copy.rounds) {
+      Object.assign(round, { leader: null, leader_witnesses: [] });
+    }
+    for (const record of Object.values(copy.groups)) {
+      delete record.successor_barrier;
+    }
   });
   assert.equal(undecorated.verdict, 'passed', JSON.stringify(undecorated.missing));
   assert.deepEqual(undecorated.leaders, evidence.result.leaders);
 
   const all = (copy, why) => copy.rounds.filter((round) => round.why === why);
   const last = (copy, why) => all(copy, why).at(-1);
-  const read = (copy, why, slot) => last(copy, why).status['cvl-lab-c' + slot];
+  const read = (copy, why, slot) => last(copy, why).status[`cvl-lab-c${slot}`];
   const unavailable = { status: 'unknown', reason: 'quorum_unavailable' };
   const stale = (state) => {
     state.observed_at -= 20;
@@ -1026,8 +1079,9 @@ test("phase1 proof 5 rederives elections, confirmation and catch-up from the vot
     ],
     [
       (copy) => {
-        for (const round of all(copy, 'split: progress'))
+        for (const round of all(copy, 'split: progress')) {
           round.status['cvl-lab-c3'].leader = unavailable;
+        }
       },
       /do not show the fresh write's progress/,
     ],
@@ -1047,7 +1101,9 @@ test("phase1 proof 5 rederives elections, confirmation and catch-up from the vot
     [
       (copy) => {
         for (const state of Object.values(last(copy, 'reverse: election').status)) {
-          if (state.leader.status === 'known') state.leader.term += 1;
+          if (state.leader.status === 'known') {
+            state.leader.term += 1;
+          }
         }
       },
       reverse,
@@ -1094,7 +1150,7 @@ test("phase1 proof 5 rederives elections, confirmation and catch-up from the vot
       ['regain', 'depose-target', regain],
     ].map(([phase, key, pattern]) => [
       (copy) => {
-        last(copy, phase + ': election').mac_sent_ns = String(
+        last(copy, `${phase}: election`).mac_sent_ns = String(
           BigInt(copy.groups[key].mac_exited_ns) - 1n,
         );
       },
@@ -1144,22 +1200,25 @@ test("phase1 proof 5 rederives elections, confirmation and catch-up from the vot
     // Applied progress comes from the reads too, not from the phase summary.
     [
       (copy) => {
-        for (const round of all(copy, 'lose: catch-up'))
+        for (const round of all(copy, 'lose: catch-up')) {
           round.status['cvl-lab-c2'].last_applied = 0;
+        }
       },
       /do not show cvl-lab-c2 catching up/,
     ],
     [
       (copy) => {
-        for (const round of all(copy, 'reverse: accepted'))
+        for (const round of all(copy, 'reverse: accepted')) {
           round.status['cvl-lab-c1'].last_applied = 0;
+        }
       },
       /not shown applying the entries/,
     ],
     [
       (copy) => {
-        for (const round of all(copy, 'regain: replication'))
+        for (const round of all(copy, 'regain: replication')) {
           round.status['cvl-lab-c2'].last_applied = 0;
+        }
       },
       /do not show cvl-lab-c2 applying the write/,
     ],
@@ -1181,11 +1240,11 @@ test("phase1 proof 5 rederives elections, confirmation and catch-up from the vot
       /do not show cvl-lab-c2 applying the write/,
     ],
   ];
-  cases.forEach(([change, pattern], i) => {
+  for (const [i, [change, pattern]] of cases.entries()) {
     const result = reassess(change);
     assert.notEqual(result.verdict, 'passed', `case ${i}: ${pattern}`);
     assert.match(result.missing.join(' '), pattern, `case ${i}`);
-  });
+  }
 });
 
 test("phase1 proof 5 requires each election's agreement poll to finish within 60 s of its confirmed deposition, heal included", async () => {
@@ -1216,7 +1275,8 @@ test("phase1 proof 5 requires each election's agreement poll to finish within 60
     const boundary = reassess(
       phase === 'reverse'
         ? (group, agreed) => {
-            group.mac_spawned_ns = group.mac_confirmed_ns = shift(agreed.mac_received_ns, -budget);
+            group.mac_confirmed_ns = shift(agreed.mac_received_ns, -budget);
+            group.mac_spawned_ns = group.mac_confirmed_ns;
           }
         : (group, agreed) => {
             agreed.mac_received_ns = shift(group.mac_confirmed_ns, budget);
@@ -1231,7 +1291,8 @@ test("phase1 proof 5 requires each election's agreement poll to finish within 60
         agreed.mac_received_ns = shift(group.mac_confirmed_ns, budget + 1n);
       },
       'confirmed too early': (group, agreed) => {
-        group.mac_spawned_ns = group.mac_confirmed_ns = shift(agreed.mac_received_ns, -budget - 1n);
+        group.mac_confirmed_ns = shift(agreed.mac_received_ns, -budget - 1n);
+        group.mac_spawned_ns = group.mac_confirmed_ns;
       },
       'no spawn': (group) => {
         delete group.mac_spawned_ns;
@@ -1316,7 +1377,7 @@ test("phase1 proof 5 requires each election's agreement poll to finish within 60
       );
       assert.match(late.evidence.result.missing.join(' '), pattern);
       assert.equal(
-        late.evidence.rounds.filter((round) => round.why === phase + ': election').length,
+        late.evidence.rounds.filter((round) => round.why === `${phase}: election`).length,
         polls,
         JSON.stringify(scenario),
       );
@@ -1348,7 +1409,9 @@ test("phase1 proof 5 binds the split's term to all four voters' own preflight st
     'passed',
   );
   const each = (change) => (copy) => {
-    for (const guest of voters) change(copy.preflight.status[guest]);
+    for (const guest of voters) {
+      change(copy.preflight.status[guest]);
+    }
   };
   const one = (guest, change) => (copy) => change(copy.preflight.status[guest]);
   const unbound = /preflight status reads do not show all four voters/;
@@ -1644,17 +1707,23 @@ test('phase1 proof 5 orders the original empty-scope mark before the first repla
     ],
     [
       (copy) => {
-        for (const rows of Object.values(copy.receipts))
-          for (const row of rows) if (row.stage === 'initial_authority') row.outcome = 'refused';
+        for (const rows of Object.values(copy.receipts)) {
+          for (const row of rows) {
+            if (row.stage === 'initial_authority') {
+              row.outcome = 'refused';
+            }
+          }
+        }
       },
       /No initial authority grant/,
     ],
     [
       (copy) => {
-        for (const round of copy.rounds)
+        for (const round of copy.rounds) {
           round.scopes = round.scopes.filter(
             (sample) => sample.execution !== original || sample.host !== 'cvl-lab-h1',
           );
+        }
       },
       /not shown empty on cvl-lab-h1 in every round after the replacement/,
     ],
@@ -1769,32 +1838,41 @@ test("phase1 proof 5 requires a live renewal grant at each new leader's term for
   for (const [change, pattern] of [
     [
       (copy) => {
-        for (const row of grants(copy, 'cvl-lab-c1', 6))
+        for (const row of grants(copy, 'cvl-lab-c1', 6)) {
           row.raftRoleSampledAfterDecision = 'follower';
+        }
       },
       /cvl-lab-c1 .* at term 6/,
     ],
     [
       (copy) => {
-        for (const row of grants(copy, 'cvl-lab-c3', 4)) row.received.boot_id = boot(9);
+        for (const row of grants(copy, 'cvl-lab-c3', 4)) {
+          row.received.boot_id = boot(9);
+        }
       },
       /cvl-lab-c3 .* at term 4/,
     ],
     [
       (copy) => {
-        for (const row of grants(copy, 'cvl-lab-c2', 5)) row.hostBootId = boot(9);
+        for (const row of grants(copy, 'cvl-lab-c2', 5)) {
+          row.hostBootId = boot(9);
+        }
       },
       /cvl-lab-c2 .* at term 5/,
     ],
     [
       (copy) => {
-        for (const row of grants(copy, 'cvl-lab-c2', 5)) delete row.grantDeadlineHostBootNs;
+        for (const row of grants(copy, 'cvl-lab-c2', 5)) {
+          delete row.grantDeadlineHostBootNs;
+        }
       },
       /cvl-lab-c2 .* at term 5/,
     ],
     [
       (copy) => {
-        for (const row of grants(copy, 'cvl-lab-c3', 4)) row.executionId = replacementId;
+        for (const row of grants(copy, 'cvl-lab-c3', 4)) {
+          row.executionId = replacementId;
+        }
       },
       /cvl-lab-c3 .* at term 4/,
     ],
@@ -1963,9 +2041,10 @@ function guestFixture(t) {
     join(guest, 'etc'),
     join(guest, 'var/lib/canaveral-core/lab-operator'),
     join(guest, 'tmp'),
-  ])
+  ]) {
     mkdirSync(dir, { recursive: true });
-  writeFileSync(join(guest, 'proc/sys/kernel/random/boot_id'), boot(1) + '\n');
+  }
+  writeFileSync(join(guest, 'proc/sys/kernel/random/boot_id'), `${boot(1)}\n`);
   writeFileSync(join(guest, 'etc/canaveral-lab-guest'), '');
   writeFileSync(
     join(guest, 'var/lib/canaveral-core/lab-operator/session.json'),
@@ -2027,7 +2106,7 @@ function guestFixture(t) {
       frame_type: 'Append',
     }),
   ].join('\n');
-  writeFileSync(join(root, 'journal'), journal + '\n');
+  writeFileSync(join(root, 'journal'), `${journal}\n`);
   stub(
     'journalctl',
     `#!/bin/sh\necho "$@" > "${join(root, 'journal-args')}"\ncat "${join(root, 'journal')}"\n`,
@@ -2055,11 +2134,11 @@ esac
   );
   const script = readFileSync(fileURLToPath(new URL('./proof5-guest.sh', import.meta.url)), 'utf8')
     .replaceAll('$EUID != 0', '1 == 0')
-    .replaceAll(/\/(?:opt|var|run|usr|etc|proc|tmp)\//g, (match) => '$LAB_GUEST' + match);
+    .replaceAll(/\/(?:opt|var|run|usr|etc|proc|tmp)\//g, (match) => `$LAB_GUEST${match}`);
   const owner = (slot) =>
     writeFileSync(
       join(guest, 'opt/canaveral-lab-managed/owner'),
-      JSON.stringify({ build_sha256: pin, guest: 'cvl-lab-' + slot, address: '192.168.104.2' }),
+      JSON.stringify({ build_sha256: pin, guest: `cvl-lab-${slot}`, address: '192.168.104.2' }),
     );
   const call = (slot, operation, args = [], env = {}) => {
     owner(env.OWNER ?? slot);
@@ -2070,15 +2149,15 @@ esac
         script,
         'proof5-guest',
         pin,
-        'cvl-lab-' + slot,
-        `198.18.124.${slot.replace(/\D/g, '')}`,
+        `cvl-lab-${slot}`,
+        `198.18.124.${slot.replaceAll(/\D/g, '')}`,
         operation,
         ...args,
       ],
       {
         cwd: guest,
         encoding: 'utf8',
-        env: { ...process.env, PATH: bin + ':' + process.env.PATH, LAB_GUEST: guest, ...env },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LAB_GUEST: guest, ...env },
       },
     );
   };
@@ -2179,7 +2258,7 @@ test('phase1 proof 5 guest reads fresh local control status with the guest sampl
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), {
     lastApplied: 51,
-    observedAt: 1766000100,
+    observedAt: 1_766_000_100,
     daemonRunning: true,
     raftRunning: true,
     service_state: 'active',
@@ -2221,7 +2300,7 @@ test('phase1 proof 5 entry point refuses without the phase1 lab profile or owned
     '--timing-profile=p.json',
     join(root, 'run'),
   ];
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   delete env.CANAVERAL_LAB_PROFILE;
   const unprofiled = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env });
   assert.equal(unprofiled.status, 1);

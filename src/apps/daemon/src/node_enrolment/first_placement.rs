@@ -468,7 +468,7 @@ pub(super) async fn issue(
             roster: position(roster.id),
             voter_keys_digest: claim.heartbeat.policy.voter_keys_digest,
         };
-        let (_, receipt) = store
+        let ((), receipt) = store
             .propose_leader_command_with_guard(
                 authority,
                 Command::V2(CommandV2 {
@@ -491,7 +491,7 @@ pub(super) async fn issue(
                 ));
             }
             Outcome::V1(Applied::Rejected(code)) => return Err(Failure::Api(code)),
-            _ => {
+            Outcome::V1(_) => {
                 return Err(store_unavailable(
                     "apply_lease_admission",
                     "unexpected outcome",

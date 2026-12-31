@@ -476,7 +476,7 @@ impl ProfileStore {
             "" => "cluster",
             base => base,
         };
-        (1..)
+        (1..=i32::MAX)
             .map(|number| match number {
                 1 => base.to_owned(),
                 number => format!("{base}-{number}"),
@@ -559,7 +559,7 @@ impl ProfileStore {
         else {
             return Ok(false);
         };
-        self.write(&Profile::new(name.clone(), origin))?;
+        self.write(&Profile::new(name, origin))?;
         // The state directory and the profiles share a file system, so the
         // session moves in one step with its permissions.
         fs::rename(file, directory.join(SESSION)).map_err(|_| StoreError::UnwritableProfile)?;

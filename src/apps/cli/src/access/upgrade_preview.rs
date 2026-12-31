@@ -99,7 +99,7 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
         let name = || {
             known
                 .as_ref()
-                .map_or_else(|| organisation.to_string(), |(name, _)| name.to_string())
+                .map_or_else(|| organisation.to_string(), |(name, _)| name.clone())
         };
         let all = {
             let client = client.clone();

@@ -17,7 +17,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const root = '/srv/cvl-pilot';
-const state = root + '/private';
+const state = `${root}/private`;
 const server = 'http://127.0.0.1:8096';
 const client =
   'MediaBrowser Client="Canaveral", Device="Linux lab", DeviceId="canaveral-local-check", Version="1.0"';
@@ -25,7 +25,9 @@ const username = 'canaveral';
 let access;
 let stage = 'preflight';
 const need = (condition, label) => {
-  if (!condition) throw new Error(label);
+  if (!condition) {
+    throw new Error(label);
+  }
 };
 function owner(path, mode, dir = false) {
   const stat = lstatSync(path);
@@ -39,10 +41,10 @@ function owner(path, mode, dir = false) {
   );
 }
 function write(file, value) {
-  writeFileSync(state + '/' + file, value, { flag: 'wx', mode: 0o600 });
+  writeFileSync(`${state}/${file}`, value, { flag: 'wx', mode: 0o600 });
 }
 function read(file) {
-  const path = state + '/' + file;
+  const path = `${state}/${file}`;
   owner(path, 0o600);
   return readFileSync(path, 'utf8');
 }
@@ -56,8 +58,10 @@ async function request(
   { method = 'GET', body, query, headers, binary = false, timeout = 20_000 } = {},
 ) {
   const url = localEndpoint(path);
-  if (query) url.search = new URLSearchParams(query);
-  const auth = access ? client + ', Token="' + access + '"' : client;
+  if (query) {
+    url.search = new URLSearchParams(query);
+  }
+  const auth = access ? `${client}, Token="${access}"` : client;
   const response = await fetch(url, {
     method,
     headers: {
@@ -71,11 +75,15 @@ async function request(
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error('HTTP ' + response.status);
+    throw new Error(`HTTP ${response.status}`);
   }
-  if (binary) return response;
+  if (binary) {
+    return response;
+  }
   const value = await response.text();
-  if (path === '/health') return value;
+  if (path === '/health') {
+    return value;
+  }
   return value ? JSON.parse(value) : undefined;
 }
 const post = (path, body, query) => request(path, { method: 'POST', body, query });
@@ -162,7 +170,9 @@ async function library(kind) {
   let saved;
   for (let i = 0; i < 30; ++i) {
     saved = (await list()).find(matches);
-    if (saved?.LibraryOptions) break;
+    if (saved?.LibraryOptions) {
+      break;
+    }
     await wait(1000);
   }
   need(
@@ -172,8 +182,10 @@ async function library(kind) {
       saved.LibraryOptions?.SaveLocalMetadata === false,
     'wrong library',
   );
-  if (added) await post('/Library/Refresh');
-  console.log('library=' + kind + ' read_only=true local_scan=true');
+  if (added) {
+    await post('/Library/Refresh');
+  }
+  console.log(`library=${kind} read_only=true local_scan=true`);
 }
 export function checkRange(response, start, length, size) {
   need(
@@ -183,8 +195,7 @@ export function checkRange(response, start, length, size) {
   need(
     response.status === 206 &&
       Number(response.headers.get('Content-Length')) === length &&
-      response.headers.get('Content-Range') ===
-        'bytes ' + start + '-' + (start + length - 1) + '/' + size,
+      response.headers.get('Content-Range') === `bytes ${start}-${start + length - 1}/${size}`,
     'range response',
   );
 }
@@ -236,7 +247,7 @@ function decoded(bytes) {
     result.stdout
       .toString()
       .split('\n')
-      .filter((line) => /^0,/.test(line)).length === 3
+      .filter((line) => line.startsWith('0,')).length === 3
   );
 }
 function itemPath(movie) {
@@ -252,10 +263,10 @@ function itemPath(movie) {
 async function range(movie, source, start, length) {
   stage = start ? 'seeked bytes' : 'stream start';
   const end = start + length - 1;
-  const response = await request('/Videos/' + movie.Id + '/stream', {
+  const response = await request(`/Videos/${movie.Id}/stream`, {
     binary: true,
     query: { static: true, mediaSourceId: source.Id },
-    headers: { Range: 'bytes=' + start + '-' + end },
+    headers: { Range: `bytes=${start}-${end}` },
   });
   const path = itemPath(movie);
   checkRange(response, start, length, lstatSync(path).size);
@@ -278,21 +289,23 @@ async function range(movie, source, start, length) {
 }
 async function playback(mode, userId) {
   need(['play', 'resume', 'transcode'].includes(mode), 'unknown mode');
-  const generation = readFileSync(root + '/run/running', 'utf8').trim();
+  const generation = readFileSync(`${root}/run/running`, 'utf8').trim();
   const marker = 'view';
   if (mode === 'play') {
     try {
-      lstatSync(state + '/' + marker);
+      lstatSync(`${state}/${marker}`);
       throw new Error('test already recorded');
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
     }
   }
   const saved = mode === 'play' ? null : JSON.parse(read(marker));
   stage = 'select local source';
   let movie;
   if (saved) {
-    movie = await request('/Items/' + saved.id, { query: { userId } });
+    movie = await request(`/Items/${saved.id}`, { query: { userId } });
     need(movie.Id === saved.id, 'item changed');
   } else {
     const initial = await request('/Items', {
@@ -310,20 +323,19 @@ async function playback(mode, userId) {
         item.RunTimeTicks >= 1800 * 10_000_000 &&
         item.MediaSources?.[0]?.Size > 32 << 20 &&
         item.MediaSources[0].MediaStreams?.some((s) => s.Type === 'Video' && s.Codec === 'h264'),
-    );
+    ).toSorted((a, b) => a.MediaSources[0].Size - b.MediaSources[0].Size);
     // Prefer a streamable header and bounded decoder load.
-    movie =
-      usable
-        .sort((a, b) => a.MediaSources[0].Size - b.MediaSources[0].Size)
-        .find((item) => item.Path.toLowerCase().endsWith('.mkv')) ?? usable[0];
+    movie = usable.find((item) => item.Path.toLowerCase().endsWith('.mkv')) ?? usable[0];
     need(movie, 'no test item');
   }
   stage = 'playback information';
-  const info = await request('/Items/' + movie.Id + '/PlaybackInfo', { query: { userId } });
+  const info = await request(`/Items/${movie.Id}/PlaybackInfo`, { query: { userId } });
   const source = info.MediaSources[0];
   need(source?.Id && source.Path === movie.Path, 'wrong play source');
-  const data = () => request('/UserItems/' + movie.Id + '/UserData', { query: { userId } });
-  if (mode === 'transcode') return transcode(movie, source);
+  const data = () => request(`/UserItems/${movie.Id}/UserData`, { query: { userId } });
+  if (mode === 'transcode') {
+    return transcode(movie, source);
+  }
   const position = Math.floor(movie.RunTimeTicks * 0.3);
   const size = lstatSync(itemPath(movie)).size;
   if (mode === 'resume') {
@@ -364,7 +376,7 @@ async function playback(mode, userId) {
 async function transcode(movie, source) {
   stage = 'request software transcode';
   const position = Math.floor(movie.RunTimeTicks * 0.3);
-  const response = await request('/Videos/' + movie.Id + '/stream.ts', {
+  const response = await request(`/Videos/${movie.Id}/stream.ts`, {
     binary: true,
     timeout: 55_000,
     query: {
@@ -381,8 +393,8 @@ async function transcode(movie, source) {
       maxHeight: 270,
       maxFramerate: 25,
       cpuCoreLimit: 2,
-      videoBitRate: 550000,
-      audioBitRate: 64000,
+      videoBitRate: 550_000,
+      audioBitRate: 64_000,
       startTimeTicks: position,
     },
   });
@@ -393,7 +405,9 @@ async function transcode(movie, source) {
   try {
     while (length < 320 * 1024) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        break;
+      }
       chunks.push(value);
       length += value.length;
     }
@@ -454,8 +468,8 @@ async function main(mode, optIn) {
   owner('/etc/canaveral-lab-guest', 0o600);
   need(lstatSync('/etc/canaveral-lab-guest').size === 0, 'marker');
   owner(root, 0o700, true);
-  owner(root + '/run/running', 0o600);
-  const mount = spawnSync('findmnt', ['-rnM', root + '/media', '-o', 'VFS-OPTIONS'], {
+  owner(`${root}/run/running`, 0o600);
+  const mount = spawnSync('findmnt', ['-rnM', `${root}/media`, '-o', 'VFS-OPTIONS'], {
     encoding: 'utf8',
   });
   need(
@@ -467,7 +481,9 @@ async function main(mode, optIn) {
   need((await request('/health')) === 'Healthy', 'unhealthy');
   const info = await request('/System/Info/Public');
   need(typeof info.Id === 'string' && info.Id.length > 0, 'server identity');
-  if (mode === 'init') await startup(info);
+  if (mode === 'init') {
+    await startup(info);
+  }
   owner(state, 0o700, true);
   need(read('server') === info.Id, 'server changed');
   stage = 'sign in';
@@ -515,7 +531,7 @@ if (
     await main(process.argv[2], process.argv[3]);
   } catch (error) {
     const reason = /^HTTP [0-9]{3}$/.test(error.message) ? error.message : 'check failed';
-    console.error('Media check stopped at ' + stage + ' (' + reason + ').');
+    console.error(`Media check stopped at ${stage} (${reason}).`);
     process.exitCode = 1;
   }
 }

@@ -239,7 +239,7 @@ pub(super) async fn run(
         }
     };
     tracing::info!(lease_id = %caller.target.scope.lease_id, %channel, "capability session opened");
-    let mut id = 0u64;
+    let mut id = 0_u64;
     let mut mutation_high_water = 0;
     loop {
         let Some(next) = id.checked_add(1) else {

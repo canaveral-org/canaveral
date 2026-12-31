@@ -419,7 +419,7 @@ impl Custody {
                             .ok_or_else(|| denied("no requested replacement"))?;
                         self.files.named(rotation.request, key_id)?;
                     }
-                    self.files.promote_if_current(key_id, &state)?;
+                    self.files.promote_if_current(key_id, state.as_ref())?;
                     return Ok(Answer::Yes);
                 }
                 let (private, public) = fresh()?;
@@ -455,11 +455,11 @@ impl Custody {
                     self.files.keep_version(key_id, &key)?;
                     self.files.promote_if_current(
                         key_id,
-                        &self
-                            .store
+                        self.store
                             .applied_secrets_key()
                             .await
-                            .map_err(|_| denied("no committed key"))?,
+                            .map_err(|_| denied("no committed key"))?
+                            .as_ref(),
                     )
                 } else {
                     self.files.keep_offered(key_id, &key)
@@ -679,11 +679,7 @@ async fn confirms_absence(reply: impl std::future::Future<Output = io::Result<An
 }
 
 impl AnswerPeers for Custody {
-    fn answer<'a>(
-        &'a self,
-        peer: PeerIdentity,
-        question: Vec<u8>,
-    ) -> Task<'a, io::Result<Vec<u8>>> {
+    fn answer(&self, peer: PeerIdentity, question: Vec<u8>) -> Task<'_, io::Result<Vec<u8>>> {
         Box::pin(async move {
             let question = serde_json::from_slice(&question).map_err(io::Error::other)?;
             let answer = self.reply(peer, question).await.inspect_err(|error| {
@@ -839,7 +835,7 @@ mod tests {
         assert!(!files.has(one));
         assert!(files.committed_key(one).is_err());
         assert!(!path.exists());
-        assert!(files.committed_key(two).unwrap().id == two);
+        assert_eq!(files.committed_key(two).unwrap().id, two);
         assert!(path.exists() && !offered.exists());
         // Killed between the two halves of the move.
         std::fs::hard_link(&path, &offered).unwrap();

@@ -40,8 +40,9 @@ test('commit messages follow the PR message policy', () => {
     [`fix: ${'x'.repeat(73)}\n`]: /73 characters/,
     'fix: valid\nbody without separator\n': /blank line/,
   };
-  for (const [message, reason] of Object.entries(cases))
+  for (const [message, reason] of Object.entries(cases)) {
     assert.match(commitMessageProblem(message) ?? '', reason, message);
+  }
 });
 
 function repository() {
@@ -49,13 +50,17 @@ function repository() {
   for (const file of [
     'tools/ci/githooks.mjs',
     'tools/ci/check-no-python.mjs',
+    'tools/ci/style.mjs',
+    'tools/ci/style-tools.json',
     '.githooks/pre-commit',
     '.githooks/commit-msg',
   ]) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     copyFileSync(join(ROOT, file), join(dir, file));
   }
-  for (const hook of ['pre-commit', 'commit-msg']) chmodSync(join(dir, '.githooks', hook), 0o755);
+  for (const hook of ['pre-commit', 'commit-msg']) {
+    chmodSync(join(dir, '.githooks', hook), 0o755);
+  }
   const git = (...args) =>
     spawnSync(
       'git',
@@ -85,7 +90,9 @@ test('the installed hooks reject what the PR checks would reject', (t) => {
     writeFileSync(join(dir, file), content);
     git('add', file);
     const result = git('commit', '-q', '-m', message);
-    if (result.status !== 0) git('reset', '-q', 'HEAD', '--', file);
+    if (result.status !== 0) {
+      git('reset', '-q', 'HEAD', '--', file);
+    }
     return result;
   };
 
@@ -195,7 +202,7 @@ test('a Rust source is formatted with the toolchain and edition of its own works
     spawnSync(process.execPath, ['tools/ci/githooks.mjs', ...args], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, PATH: bin + ':' + process.env.PATH },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
     });
   const write = (path, content) => {
     mkdirSync(join(dir, path, '..'), { recursive: true });
@@ -367,7 +374,9 @@ test(
     // git, node and actionlint are on this PATH; ShellCheck is not.
     const bin = mkdtempSync(join(tmpdir(), 'canaveral-githooks-bin-'));
     t.after(() => rmSync(bin, { recursive: true, force: true }));
-    for (const name of ['git', 'actionlint']) symlinkSync(toolPath(name), join(bin, name));
+    for (const name of ['git', 'actionlint']) {
+      symlinkSync(toolPath(name), join(bin, name));
+    }
     symlinkSync(process.execPath, join(bin, 'node'));
     const options = { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: bin, HOME: bin } };
     const hook = (...args) =>
@@ -414,6 +423,67 @@ test(
     const accepted = git('commit', '-q', '-m', 'feat: add rust');
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.equal(git('show', 'HEAD:lib.rs').stdout, 'fn main() {}\n');
+  },
+);
+
+test(
+  'staged JavaScript is formatted and linted when the repository configures the tools',
+  { skip: !existsSync(join(yamlModules, '.bin/oxlint')) && 'install the tools/ci dependencies' },
+  (t) => {
+    const { dir, git, cleanup } = repository();
+    t.after(cleanup);
+    symlinkSync(yamlModules, join(dir, 'tools/ci/node_modules'), 'dir');
+    for (const config of ['.oxfmtrc.jsonc', '.oxlintrc.jsonc']) {
+      copyFileSync(join(ROOT, config), join(dir, config));
+    }
+    git('add', '.oxfmtrc.jsonc', '.oxlintrc.jsonc');
+    const path = join(dir, 'example.mjs');
+    writeFileSync(path, 'export const  example={a:"b"}\n');
+    git('add', 'example.mjs');
+    const formatted = git('commit', '-q', '-m', 'feat: add example');
+    assert.equal(formatted.status, 0, formatted.stderr);
+    assert.equal(git('show', 'HEAD:example.mjs').stdout, "export const example = { a: 'b' };\n");
+    assert.equal(readFileSync(path, 'utf8'), 'export const  example={a:"b"}\n');
+
+    // The staged bytes count, not a repaired working tree.
+    writeFileSync(path, 'export let example = 1;\nvar unused = 2;\n');
+    git('add', 'example.mjs');
+    writeFileSync(path, 'export const example = 1;\n');
+    assert.match(git('commit', '-q', '-m', 'feat: break example').stderr, /oxlint:[\s\S]*no-var/);
+  },
+);
+
+test(
+  'a plugin that only the staged lint settings name never runs',
+  { skip: !existsSync(join(yamlModules, '.bin/oxlint')) && 'install the tools/ci dependencies' },
+  (t) => {
+    const { dir, git, cleanup } = repository();
+    t.after(cleanup);
+    symlinkSync(yamlModules, join(dir, 'tools/ci/node_modules'), 'dir');
+    for (const config of ['.oxfmtrc.jsonc', '.oxlintrc.jsonc']) {
+      copyFileSync(join(ROOT, config), join(dir, config));
+    }
+    const marker = join(dir, 'ran');
+    const plugin = join(dir, 'plugin.mjs');
+    writeFileSync(
+      plugin,
+      `import { writeFileSync } from 'node:fs';\n\nwriteFileSync(${JSON.stringify(marker)}, '');\n\nexport default { meta: { name: 'staged' }, rules: {} };\n`,
+    );
+    const config = join(dir, '.oxlintrc.jsonc');
+    writeFileSync(config, `{ "jsPlugins": [${JSON.stringify(plugin)}] }\n`);
+    writeFileSync(join(dir, 'example.mjs'), 'export const example = 1;\n');
+    git('add', '.oxfmtrc.jsonc', '.oxlintrc.jsonc', 'example.mjs');
+
+    // The same settings in the checkout do load it, so the marker proves something.
+    git('commit', '-q', '-m', 'feat: add example');
+    assert.ok(existsSync(marker));
+    rmSync(marker);
+    git('reset', '-q', '--soft', 'HEAD^');
+
+    copyFileSync(join(ROOT, '.oxlintrc.jsonc'), config);
+    const committed = git('commit', '-q', '-m', 'feat: add example');
+    assert.equal(committed.status, 0, committed.stderr);
+    assert.ok(!existsSync(marker));
   },
 );
 

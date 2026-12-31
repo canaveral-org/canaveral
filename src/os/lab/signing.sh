@@ -72,7 +72,7 @@ sign dev "" 2026-01-01
 refused "a list from long ago" "the update list was valid until 2026-01-01"
 publish 2 nightly
 rm -r "$folder"
-cp -r "$(track_folder nightly)" "$folder"
+cp -R "$(track_folder nightly)" "$folder"
 refused "the list of the nightly track" "the update list has no release for the dev track"
 rm -r "$folder"
 publish 2 stable

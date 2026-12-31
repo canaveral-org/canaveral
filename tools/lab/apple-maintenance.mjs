@@ -47,23 +47,27 @@ const fail = (message) => {
   throw new Error(`Apple maintenance: ${message}`);
 };
 const must = (condition, message) => {
-  if (!condition) fail(message);
+  if (!condition) {
+    fail(message);
+  }
 };
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escape = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // `{name:t}` is a field: n a 64-bit counter, p a process id, g a lowercase UUID.
 function format(template) {
   const names = [];
   const types = [];
   let source = '^';
-  template.split(/\{(\w+):([npg])\}/).forEach((part, index) => {
-    if (index % 3 === 0) source += escape(part);
-    else if (index % 3 === 1) names.push(part);
-    else {
+  for (const [index, part] of template.split(/\{(\w+):([npg])\}/).entries()) {
+    if (index % 3 === 0) {
+      source += escape(part);
+    } else if (index % 3 === 1) {
+      names.push(part);
+    } else {
       types.push(part);
       source += TYPES[part];
     }
-  });
+  }
   return { names, types, pattern: new RegExp(`${source}$`) };
 }
 
@@ -97,12 +101,14 @@ const CANDIDATE = /APPLE_(?:RENEWAL|MAINTENANCE)|^run \S+ (?:prepared|installed)
 function evidence(rest) {
   for (const [kind, { names, types, pattern }] of Object.entries(formats)) {
     const match = pattern.exec(rest);
-    if (!match) continue;
+    if (!match) {
+      continue;
+    }
     const line = { kind };
-    names.forEach((name, index) => {
+    for (const [index, name] of names.entries()) {
       line[name] = types[index] === 'g' ? match[index + 1] : BigInt(match[index + 1]);
       must(types[index] === 'g' || line[name] <= LIMIT[types[index]], 'a counter is out of range');
-    });
+    }
     return line;
   }
   return fail('malformed evidence line');
@@ -122,7 +128,7 @@ function scan(test, output) {
     /^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out(?:;|$)/;
   const prefixed = new RegExp(`^(?:${escape(prefix)})+`);
   const found = { prefixes: 0, oks: [], summaries: [], lines: [] };
-  output.split('\n').forEach((raw, index) => {
+  for (const [index, raw] of output.split('\n').entries()) {
     const text = raw.replace(/\r$/, '');
     const at = text.indexOf('test result:');
     if (at >= 0) {
@@ -132,7 +138,7 @@ function scan(test, output) {
       );
       must(summary.test(text.slice(at)), 'a libtest process did not report exactly one pass');
       found.summaries.push(index);
-      return;
+      continue;
     }
     must(!/\bFAILED\b|\bpanicked\b|\.\.\. failed\b/.test(text), 'the output reports a failure');
     const other = text.replace(prefixed, '');
@@ -144,14 +150,16 @@ function scan(test, output) {
     }
     if (rest === bare) {
       found.prefixes += 1;
-      return;
+      continue;
     }
     if (rest === 'ok') {
       found.oks.push(index);
-      return;
+      continue;
     }
-    if (CANDIDATE.test(rest)) found.lines.push({ ...evidence(rest), index });
-  });
+    if (CANDIDATE.test(rest)) {
+      found.lines.push({ ...evidence(rest), index });
+    }
+  }
   return found;
 }
 

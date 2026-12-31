@@ -102,7 +102,7 @@ pub(super) async fn serve(
             for read in job.reads {
                 let Answer { slot, tail } = tokio::select! {
                     // A session outlives a reader that went away.
-                    _ = job.answer.closed(), if !session => return Ok(()),
+                    () = job.answer.closed(), if !session => return Ok(()),
                     answer = read_frame(stream, FRAME_BYTES) => answer?,
                 };
                 if slot != read.slot || !tail.valid_host_reply(&read) {
@@ -401,7 +401,7 @@ mod tests {
             match case {
                 0 => assert!(server.is_ok() && matches!(result, Err(RelayFailure::Unreachable))),
                 1 | 2 => {
-                    assert!(server.is_err() && matches!(result, Err(RelayFailure::Unreachable)))
+                    assert!(server.is_err() && matches!(result, Err(RelayFailure::Unreachable)));
                 }
                 _ => assert!(
                     server.is_ok() && matches!(result.unwrap().as_slice(), [Tail::TailGone])

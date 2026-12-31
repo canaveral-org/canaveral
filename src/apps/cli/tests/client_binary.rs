@@ -558,16 +558,16 @@ async fn store_retries_show_the_operation_only_in_person_output() {
             async move {
                 let mut requests = requests.lock().unwrap();
                 requests.push(headers["operation-id"].to_str().unwrap().to_owned());
-                if !requests.len().is_multiple_of(3) {
+                if requests.len().is_multiple_of(3) {
                     (
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        axum::Json(serde_json::json!({"code": "unavailable", "status": 503})),
+                        StatusCode::OK,
+                        axum::Json(serde_json::json!({"version": 2})),
                     )
                         .into_response()
                 } else {
                     (
-                        StatusCode::OK,
-                        axum::Json(serde_json::json!({"version": 2})),
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        axum::Json(serde_json::json!({"code": "unavailable", "status": 503})),
                     )
                         .into_response()
                 }

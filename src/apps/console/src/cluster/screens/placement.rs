@@ -228,7 +228,7 @@ impl PlacementScreen {
                     this.update(cx, |this, cx| {
                         pick(&mut this.chosen, index);
                         cx.notify();
-                    })
+                    });
                 },
                 cx,
             )
@@ -266,7 +266,7 @@ impl PlacementScreen {
                     this.update(cx, |this, cx| {
                         pick(&mut this.chosen, id);
                         cx.notify();
-                    })
+                    });
                 },
                 cx,
             )
@@ -349,8 +349,7 @@ impl Render for PlacementScreen {
         let names = self
             .lists
             .as_ref()
-            .map(|lists| super::nodes::names(&lists.nodes, cx))
-            .unwrap_or_default();
+            .map_or_default(|lists| super::nodes::names(&lists.nodes, cx));
         let answer = self.answer.as_ref().map(|(answer, _)| {
             let reload = answer.clone();
             kit::live(
@@ -408,7 +407,7 @@ impl Render for PlacementScreen {
                         this.update(cx, |this, cx| {
                             this.chosen.failover = checked;
                             cx.notify();
-                        })
+                        });
                     },
                 ))
             })

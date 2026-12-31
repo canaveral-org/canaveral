@@ -60,7 +60,9 @@ export const applyLimits = Object.freeze({
 export { classifyTiming };
 
 function need(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -73,7 +75,7 @@ export function applyDeployment(receipt, { candidate } = {}) {
   const controls = receipt.lab_controls;
   need(
     object(controls) &&
-      Object.keys(controls).sort().join(' ') === 'lossTimingProfile raftCuts' &&
+      Object.keys(controls).toSorted().join(' ') === 'lossTimingProfile raftCuts' &&
       typeof controls.raftCuts === 'boolean' &&
       controls.lossTimingProfile === true,
     'The deployment receipt must record lab_controls with lossTimingProfile true; redeploy with the lab ' +
@@ -82,8 +84,9 @@ export function applyDeployment(receipt, { candidate } = {}) {
   need(
     deployment.voters >= 3,
     `Applying a profile restarts each voter; ${deployment.voters} voters lose quorum ` +
-      'during a restart, so it needs at least three.' +
-      (deployment.voters === 2 ? ' The disposable lab pair has its own apply-pair-timing.' : ''),
+      `during a restart, so it needs at least three.${
+        deployment.voters === 2 ? ' The disposable lab pair has its own apply-pair-timing.' : ''
+      }`,
   );
   need(
     deployment.failover,
@@ -111,45 +114,58 @@ export function readiness(deployment, states, pins) {
   const problems = [];
   const changes = [];
   let agreed;
-  const voterIds = deployment.controls.map((slot) => slot.node_id);
-  states.forEach((state, i) => {
+  const voterIds = new Set(deployment.controls.map((slot) => slot.node_id));
+  for (const [i, state] of states.entries()) {
     const slot = deployment.guests[i];
     const missing = [];
-    if (state?.boot_id !== undefined && state.boot_id !== slot.boot_id)
+    if (state?.boot_id !== undefined && state.boot_id !== slot.boot_id) {
       changes.push(`${slot.guest} booted again`);
-    if (state?.service_state !== 'active' || state.boot_id !== slot.boot_id)
+    }
+    if (state?.service_state !== 'active' || state.boot_id !== slot.boot_id) {
       missing.push('active service');
-    else if (state.daemonRunning !== true) missing.push('running daemon');
+    } else if (state.daemonRunning !== true) {
+      missing.push('running daemon');
+    }
     if (slot.role === 'control') {
-      if (state?.storePresent !== true || state.raftRunning !== true)
+      if (state?.storePresent !== true || state.raftRunning !== true) {
         missing.push('running Raft store');
+      }
       if (state?.bootstrapOptions && state.bootstrapOptions.labLossTiming !== true) {
         changes.push(`${slot.guest} no longer reports lab loss timing`);
       }
       const leader = leaderOf(state);
-      if (!leader || !voterIds.includes(leader.nodeId)) missing.push('known voter leader');
-      else if (agreed === undefined) agreed = leader;
-      else if (!same(agreed, leader)) missing.push('the same leader and term as the other voters');
+      if (!leader || !voterIds.has(leader.nodeId)) {
+        missing.push('known voter leader');
+      } else if (agreed === undefined) {
+        agreed = leader;
+      } else if (!same(agreed, leader)) {
+        missing.push('the same leader and term as the other voters');
+      }
       const pin = state?.renewalRosterPin;
-      if (pin == null) missing.push('renewal pin');
-      else if (pins && !same(pin, pins[slot.guest]))
+      if (pin == null) {
+        missing.push('renewal pin');
+      } else if (pins && !same(pin, pins[slot.guest])) {
         changes.push(`${slot.guest} renewal pin changed`);
-      else if (!pins && pin.membershipChanged !== false)
+      } else if (!pins && pin.membershipChanged !== false) {
         changes.push(`${slot.guest} latched a membership change`);
+      }
     } else if (state?.memberRunning !== true) {
       missing.push('host membership');
     }
     const peers = Array.isArray(state?.mesh?.peers) ? state.mesh.peers : [];
-    if (state?.mesh?.gate !== 'open') missing.push('open mesh gate');
-    else if (
+    if (state?.mesh?.gate !== 'open') {
+      missing.push('open mesh gate');
+    } else if (
       peers.length !== deployment.guests.length - 1 ||
       !peers.every((peer) => peer?.directPathVerified === true)
     ) {
       missing.push('verified direct mesh paths');
     }
-    if (missing.length) problems.push(`${slot.guest}: ${missing.join(', ')}`);
-  });
-  return { problems, changes, leader: problems.length ? null : (agreed ?? null) };
+    if (missing.length > 0) {
+      problems.push(`${slot.guest}: ${missing.join(', ')}`);
+    }
+  }
+  return { problems, changes, leader: problems.length > 0 ? null : (agreed ?? null) };
 }
 
 // A guest whose daemon is restarting may not answer; that is a state to wait out.
@@ -166,7 +182,7 @@ async function steady(io, deployment, pins, accept, limits, what) {
   for (;;) {
     const states = await poll(io, deployment);
     const seen = readiness(deployment, states, pins);
-    need(!seen.changes.length, `${what}: ${seen.changes.join('; ')}.`);
+    need(seen.changes.length === 0, `${what}: ${seen.changes.join('; ')}.`);
     problems = seen.problems;
     if (seen.leader) {
       const verdict = accept(seen.leader);
@@ -177,7 +193,9 @@ async function steady(io, deployment, pins, accept, limits, what) {
       if (verdict === true) {
         stable = last && same(last, seen.leader) ? stable + 1 : 1;
         last = seen.leader;
-        if (stable >= limits.stable_polls) return { leader: seen.leader, states };
+        if (stable >= limits.stable_polls) {
+          return { leader: seen.leader, states };
+        }
       } else {
         stable = 0;
         problems = [
@@ -227,7 +245,9 @@ export async function applyLossTiming(
   const profile = parseLossTimingProfile(profileBytes, version);
   need(profile.meshDrain, 'Applying a profile requires meshDrain bounds.');
   need(measurementBytes.length > 0, 'Applying a profile requires its measurement receipts.');
-  if (deployment.candidate) await confirmCandidate(io, receipt, deployment);
+  if (deployment.candidate) {
+    await confirmCandidate(io, receipt, deployment);
+  }
 
   // The read-only plan, with its observations kept for the host check.
   const observed = new Map();
@@ -263,8 +283,9 @@ export async function applyLossTiming(
     measured_voters: plan.measured_voters,
     ...(deployment.candidate && { candidate: candidateSummary(deployment.candidate, 'learner') }),
   };
-  if (plan.status !== 'qualified')
+  if (plan.status !== 'qualified') {
     return { ...base, status: 'missing_evidence', missing: plan.missing };
+  }
   need(
     plan.profile.executions.some((execution) => execution.live),
     'No execution the profile covers is live: apply it while a protected execution runs.',
@@ -345,7 +366,11 @@ export async function applyLossTiming(
     };
   }
   const identity = (slot) => ({ slot, version, envelopeSha, profileSha: expected.sha256 });
-  if (!current) for (const slot of order) inspected(slot, await io.inspect(identity(slot)));
+  if (!current) {
+    for (const slot of order) {
+      inspected(slot, await io.inspect(identity(slot)));
+    }
+  }
 
   try {
     for (const slot of current ? [] : order) {
@@ -393,7 +418,9 @@ export async function applyLossTiming(
         `After ${slot.guest}`,
       );
       step.ready = true;
-      if (slot.node_id === leaderId) result.leader.after = after.leader;
+      if (slot.node_id === leaderId) {
+        result.leader.after = after.leader;
+      }
     }
     // Every voter reads the committed profile from its own store; the
     // candidate learner replicates it. A candidate that reboots, changes
@@ -403,7 +430,7 @@ export async function applyLossTiming(
     for (;;) {
       const states = await poll(io, deployment);
       const seen = readiness(deployment, states, pins);
-      need(!seen.changes.length, `While confirming: ${seen.changes.join('; ')}.`);
+      need(seen.changes.length === 0, `While confirming: ${seen.changes.join('; ')}.`);
       reported = Object.fromEntries(
         deployment.controls.map((slot, i) => [slot.guest, states[i]?.lossTiming ?? null]),
       );
@@ -429,7 +456,7 @@ export async function applyLossTiming(
         reported[slot.guest] = spare?.lossTiming ?? null;
       }
       if (
-        !seen.problems.length &&
+        seen.problems.length === 0 &&
         Object.values(reported).every((value) => classifyTiming(value, expected) === 'current')
       ) {
         return { ...result, status: 'applied', applied: true, confirmed: reported };
@@ -447,7 +474,9 @@ export async function applyLossTiming(
       await io.sleep(limits.poll_ms);
     }
   } catch (error) {
-    if (!result.changed) throw error;
+    if (!result.changed) {
+      throw error;
+    }
     return {
       ...result,
       status: 'aborted',
@@ -512,14 +541,17 @@ export async function main(argv, { env = process.env, io, log = console.log, lim
       measurementPaths.length > 0,
     usage,
   );
-  const receipt = JSON.parse(read(receiptPath, 262144));
+  const receipt = JSON.parse(read(receiptPath, 262_144));
   const profileBytes = read(profilePath, 1 << 20);
-  const measurementBytes = measurementPaths.map((path) => read(path, 65536));
+  const measurementBytes = measurementPaths.map((path) => read(path, 65_536));
   let runIo = io;
   if (!runIo) {
     env.LIMA_HOME = labHome(env);
-    for (const key of Object.keys(env))
-      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') delete env[key];
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') {
+        delete env[key];
+      }
+    }
     runIo = defaultIo(receipt);
   }
   const candidate = spare ? await inspectCandidate(receipt, runIo) : undefined;

@@ -564,7 +564,7 @@ pub enum Mutation {
     },
     RelativeTime {
         seconds: Option<u32>,
-        mutation: Box<Mutation>,
+        mutation: Box<Self>,
     },
     AdvanceClock {
         expected_at: Timestamp,
@@ -1092,7 +1092,7 @@ pub enum Applied {
         version: Version,
     },
     Timed {
-        outcome: Box<Applied>,
+        outcome: Box<Self>,
         expires_at: Timestamp,
     },
     /// The node is fenced. These reservations still need exact release evidence.

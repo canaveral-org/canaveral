@@ -101,7 +101,7 @@ enum Listener {
 }
 
 impl FixtureSsh {
-    pub async fn new(user: keys::PublicKey, unix: bool) -> Self {
+    pub(super) async fn new(user: keys::PublicKey, unix: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("workspace");
         std::fs::create_dir(&root).unwrap();

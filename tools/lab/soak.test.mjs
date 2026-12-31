@@ -11,7 +11,7 @@ import { timingSummary } from './loss-timing.mjs';
 import { assessSoak, runSoak, soakLimits, soakLinkFor, soakPlan, soakProfile } from './soak.mjs';
 
 const guestScript = fileURLToPath(new URL('./soak-guest.sh', import.meta.url));
-const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const execution = '40000000-0000-0000-0000-000000000001';
@@ -21,19 +21,19 @@ const profile = {
   evidence: 'synthetic fixture only',
   executions: {
     [execution]: {
-      slowHostPpm: 990000,
-      fastControllerPpm: 1010000,
-      stopHostNs: 500000000,
-      lostHostNs: 250000000,
-      initiationRealNs: 300000000,
-      controllerErrorNs: 5000000,
+      slowHostPpm: 990_000,
+      fastControllerPpm: 1_010_000,
+      stopHostNs: 500_000_000,
+      lostHostNs: 250_000_000,
+      initiationRealNs: 300_000_000,
+      controllerErrorNs: 5_000_000,
     },
   },
   meshDrain: {
-    slowSurvivorPpm: 990000,
-    fastObserverPpm: 1010000,
-    survivorClockLossNs: 15000000,
-    observerErrorNs: 2000000,
+    slowSurvivorPpm: 990_000,
+    fastObserverPpm: 1_010_000,
+    survivorClockLossNs: 15_000_000,
+    observerErrorNs: 2_000_000,
   },
 };
 const applied = timingSummary(profile);
@@ -204,11 +204,16 @@ function harness(scenario = {}) {
     calls,
     signals,
     written,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     now: () => now,
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     sleep: async (ms, signal) => {
-      if (signal?.aborted) return;
+      if (signal?.aborted) {
+        return;
+      }
       now += ms;
       clock += BigInt(Math.round(ms * 1e6));
     },
@@ -223,12 +228,15 @@ function harness(scenario = {}) {
       calls.push(['deploy', slot.guest, operation, ...args]);
       step();
       switch (operation) {
-        case 'status':
+        case 'status': {
           if (slot.guest === 'cvl-lab-c1' && started[slot.guest]) {
             rounds++;
-            if (rounds === scenario.interruptAtRound) signals.emit('SIGTERM');
-            if (rounds === scenario.failRound)
+            if (rounds === scenario.interruptAtRound) {
+              signals.emit('SIGTERM');
+            }
+            if (rounds === scenario.failRound) {
               throw new Error('Guest transfer or verification failed.');
+            }
           }
           return {
             boot_id: slot.boot_id,
@@ -238,7 +246,8 @@ function harness(scenario = {}) {
               lossTiming: scenario.timing ? scenario.timing(slot, rounds) : applied,
             }),
           };
-        case 'proof4-clock':
+        }
+        case 'proof4-clock': {
           return {
             boot: slot.boot_id,
             boottime_ns: rounded(),
@@ -251,8 +260,11 @@ function harness(scenario = {}) {
               time_daemons: ['systemd-timesyncd'],
             },
           };
+        }
         case 'proof4-receipts': {
-          if (scenario.noGrant) return [];
+          if (scenario.noGrant) {
+            return [];
+          }
           const row = (at, extra = {}) => ({
             workloadId: workload,
             executionId: execution,
@@ -264,25 +276,31 @@ function harness(scenario = {}) {
             grantDeadlineHostBootNs: String(at + 90_000_000_000n),
             ...extra,
           });
-          if (!started[slot.guest]) return [row(clock - 1_000_000_000n)];
-          if (slot.guest !== 'cvl-lab-c1') return [];
+          if (!started[slot.guest]) {
+            return [row(clock - 1_000_000_000n)];
+          }
+          if (slot.guest !== 'cvl-lab-c1') {
+            return [];
+          }
           const rows = [];
           for (
             let at = started[slot.guest] + 1_000_000_000n;
             at < healed[slot.guest];
             at += 5_000_000_000n
-          )
+          ) {
             rows.push(row(at));
-          if (scenario.replacement)
+          }
+          if (scenario.replacement) {
             rows.push(
               row(started[slot.guest] + 2n, {
                 sender: { nodeId: node(6) },
                 executionId: '40000000-0000-0000-0000-000000000002',
               }),
             );
+          }
           return rows;
         }
-        case 'proof4-supervisor':
+        case 'proof4-supervisor': {
           return [
             {
               execution,
@@ -293,17 +311,20 @@ function harness(scenario = {}) {
               ? [{ execution, boot: boot(5), stopped_ns: String(clock) }]
               : []),
           ];
-        case 'proof4-scope':
+        }
+        case 'proof4-scope': {
           return { populated: !(scenario.emptyScope && started['cvl-lab-h1']) };
-        default:
-          throw new Error('unexpected deploy operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected deploy operation ${operation}`);
+        }
       }
     },
     async soak(slot, operation, ...args) {
       calls.push(['soak', slot.guest, operation, ...args]);
       step();
       switch (operation) {
-        case 'check':
+        case 'check': {
           return {
             guest: slot.guest,
             iface,
@@ -312,9 +333,11 @@ function harness(scenario = {}) {
             qdiscs,
             at: stamp(slot),
           };
+        }
         case 'start': {
-          if (scenario.failStart === slot.guest)
+          if (scenario.failStart === slot.guest) {
             throw new Error('Guest transfer or verification failed.');
+          }
           const before = stamp(slot);
           started[slot.guest] = BigInt(before.boottime_ns);
           step();
@@ -331,7 +354,7 @@ function harness(scenario = {}) {
           scenario.startReceipt?.(slot, receipt);
           return receipt;
         }
-        case 'heal':
+        case 'heal': {
           healed[slot.guest] = clock;
           return {
             id: args[1],
@@ -344,7 +367,8 @@ function harness(scenario = {}) {
             qdiscs_after: qdiscs,
             at: stamp(slot),
           };
-        case 'conditions':
+        }
+        case 'conditions': {
           return {
             core:
               scenario.loss && slot.guest === 'cvl-lab-c1'
@@ -358,8 +382,10 @@ function harness(scenario = {}) {
                 : [],
             supervisor: slot.role === 'host' ? [] : null,
           };
-        default:
-          throw new Error('unexpected soak operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected soak operation ${operation}`);
+        }
       }
     },
   };
@@ -416,7 +442,7 @@ test('phase1 soak binds each round to a measured loss profile for the running ex
   assert.equal(unqualified.status, 'inconclusive');
   assert.equal(unqualified.loss_timing['cvl-lab-c1'].status, 'absent');
   assert.match(unqualified.result.missing.join(' '), /Failover eligibility/);
-  const unknown = harness({ timing: () => undefined });
+  const unknown = harness({ timing: () => {} });
   await assert.rejects(runSoak(options('/evidence'), unknown.io), /exact measured loss profile/);
   assert.ok(!unknown.calls.some((call) => call[2] === 'start'));
   const other = { ...profile, executions: { [node(1)]: profile.executions[execution] } };
@@ -532,8 +558,9 @@ test('phase1 soak runner accepts only a known link whose gateway no start can im
     [check('eth0', null), plan.guests],
     [{}, plan.guests],
     [undefined, plan.guests],
-  ])
+  ]) {
     assert.equal(soakLinkFor(value, guests), false, JSON.stringify(value));
+  }
 
   const refused = harness({
     checkLink: (slot) =>
@@ -563,7 +590,9 @@ test('phase1 soak runner accepts only a known link whose gateway no start can im
   ]) {
     const odd = harness({
       startReceipt: (slot, receipt) => {
-        if (slot.guest === 'cvl-lab-c2') change(receipt);
+        if (slot.guest === 'cvl-lab-c2') {
+          change(receipt);
+        }
       },
     });
     const partial = await runSoak(options('/evidence'), odd.io);
@@ -986,7 +1015,9 @@ function guest(
   let log = '';
   try {
     log = spawnSync('cat', [join(directory, 'log')], { encoding: 'utf8' }).stdout;
-  } catch {}
+  } catch {
+    // No log means that nothing was recorded.
+  }
   return { ...result, log, directory };
 }
 

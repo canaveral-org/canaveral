@@ -158,7 +158,7 @@ const transcript = (kind, lines = evidence[kind](), { relay = [], starts = 3 } =
     'running 1 test',
     start,
     ...(starts > 1
-      ? ['', 'running 1 test', start + 'private supervisor fixture at /tmp/cvl-vm-AbC123']
+      ? ['', 'running 1 test', `${start}private supervisor fixture at /tmp/cvl-vm-AbC123`]
       : []),
     ...(starts > 2 ? ['', 'running 1 test', start] : []),
     ...lines,
@@ -195,7 +195,9 @@ const results = {
 test('Apple maintenance runs the three cases in a fixed order with distinct exact names', () => {
   assert.deepEqual(maintenanceOrder, ['pre_ack', 'extension', 'restart']);
   assert.equal(new Set(Object.values(maintenanceCases)).size, 3);
-  for (const name of Object.values(maintenanceCases)) assert.match(name, /^real_apple_[a-z_]+$/);
+  for (const name of Object.values(maintenanceCases)) {
+    assert.match(name, /^real_apple_[a-z_]+$/);
+  }
   const listing = [
     'a::b::other: test',
     ...maintenanceOrder.map((kind) => `${path(kind)}: test`),
@@ -203,7 +205,9 @@ test('Apple maintenance runs the three cases in a fixed order with distinct exac
     '4 tests',
     '',
   ].join('\n');
-  for (const kind of maintenanceOrder) assert.equal(maintenanceEntry(kind, listing), path(kind));
+  for (const kind of maintenanceOrder) {
+    assert.equal(maintenanceEntry(kind, listing), path(kind));
+  }
   for (const kind of maintenanceOrder) {
     assert.throws(() => maintenanceEntry(kind, ''), /found 0/);
     assert.throws(
@@ -241,7 +245,7 @@ test('Apple maintenance lets the restart relay finish before it is killed but no
   assert.equal(grade(kind, transcript(kind, undefined, { relay: finished })), results[kind]);
   // The relay and Control finish together: their lines may interleave.
   const lines = evidence[kind]();
-  const mixed = [...transcript(kind, lines).split('\n')];
+  const mixed = transcript(kind, lines).split('\n');
   mixed.splice(mixed.lastIndexOf('ok'), 0, 'ok');
   mixed.splice(mixed.lastIndexOf(summary), 0, summary);
   assert.equal(grade(kind, mixed.join('\n')), results[kind]);
@@ -277,13 +281,13 @@ test('Apple maintenance requires Control, the supervisor and the killed relay, a
     refuse(kind, text.replace('\nok\n', '\n'));
     refuse(kind, text.replace('\nok\n', `\n${start}FAILED\n`));
     refuse(kind, text.replace('\nok\n', '\nfailed\n'));
-    refuse(kind, text.replace('\nok\n', '\n' + start + 'failed\n'));
+    refuse(kind, text.replace('\nok\n', `\n${start}failed\n`));
     refuse(kind, text.replace(summary, summary.replace('1 passed', '0 passed')));
     refuse(kind, text.replace(summary, summary.replace('0 failed', '1 failed')));
     refuse(kind, text.replace(summary, summary.replace('0 ignored', '1 ignored')));
     refuse(kind, text.replace(summary, 'test result: FAILED. 0 passed; 1 failed;'));
-    refuse(kind, text + summary + '\n');
-    refuse(kind, text + 'test other::test ... ok\n');
+    refuse(kind, `${text + summary}\n`);
+    refuse(kind, `${text}test other::test ... ok\n`);
     refuse(
       kind,
       text.replace('private supervisor', "thread 'main' panicked at x\nprivate supervisor"),
@@ -318,14 +322,15 @@ test("Apple maintenance needs the case's exact evidence lines in order", () => {
     refuse(kind, transcript(kind, list.slice(0, -1)));
     refuse(kind, transcript(kind, [...list, list.at(-1)]));
     refuse(kind, transcript(kind, [list[0], ...list]));
-    refuse(kind, transcript(kind, [...list].reverse()));
+    refuse(kind, transcript(kind, [...list].toReversed()));
     // The same lines, as another case's evidence.
-    for (const other of maintenanceOrder.filter((name) => name !== kind))
+    for (const other of maintenanceOrder.filter((name) => name !== kind)) {
       refuse(kind, transcript(kind, lines[other]));
-    list.forEach((line, index) => {
+    }
+    for (const [index, line] of list.entries()) {
       // A change that does not apply to this line leaves it valid, so it is skipped.
       const bad = (text) => {
-        if (text !== line)
+        if (text !== line) {
           refuse(
             kind,
             transcript(
@@ -333,9 +338,10 @@ test("Apple maintenance needs the case's exact evidence lines in order", () => {
               list.map((item, at) => (at === index ? text : item)),
             ),
           );
+        }
       };
-      bad(line + ' extra=1');
-      bad('prefix ' + line);
+      bad(`${line} extra=1`);
+      bad(`prefix ${line}`);
       bad(line.replace(/ [a-z_]+=\d+$/, ''));
       bad(line.replace(/(\d+) ns/, '0$1 ns').replace(/=(\d+)/, '=0$1'));
       bad(line.replace(/\d{10,}/, '18446744073709551616'));
@@ -352,7 +358,7 @@ test("Apple maintenance needs the case's exact evidence lines in order", () => {
           .replace('APPLE_MAINTENANCE', 'APPLE_MAINTENANCE_X')
           .replace('APPLE_RENEWAL', 'APPLE_RENEWAL_X'),
       );
-    });
+    }
   }
 });
 
@@ -447,8 +453,9 @@ test('Apple maintenance ties every line to one generation and one helper', () =>
     ],
     ['restart', restart, [{ g2: other }, { g3: other }, { pid2: 4243 }, { pid3: 4243 }]],
   ]) {
-    for (const change of changes)
+    for (const change of changes) {
       refuse(kind, transcript(kind, build(change)), /more than one (?:generation|helper)/);
+    }
   }
   // The installed line is another run's.
   refuse(
@@ -491,7 +498,7 @@ test('tools/lab/apple opts in to maintenance as a separate mode over the same th
   assert.ok(text.includes('all) modes=(exchange half-close late-close control) ;;'));
   assert.ok(
     text.includes(
-      'exchange|half-close|late-close|control|renewal|macos) modes=("${4:-exchange}") ;;',
+      'exchange | half-close | late-close | control | renewal | macos) modes=("${4:-exchange}") ;;',
     ),
   );
   assert.ok(text.includes('tools/lab/apple WORKTREE REF EVIDENCE_DIRECTORY maintenance'));

@@ -332,7 +332,7 @@ pub(super) struct Drawing<'a, V> {
 
 impl<V: 'static> Drawing<'_, V> {
     /// How many copies, drawn, and how much each of them gets.
-    pub fn parts(&self, sizing: &Sizing, cx: &Context<V>) -> Vec<AnyElement> {
+    pub(super) fn parts(&self, sizing: &Sizing, cx: &Context<V>) -> Vec<AnyElement> {
         let several = sizing.containers.len() > 1;
         // Who may not know the machines hears nothing of them.
         let largest = self.machines.largest();

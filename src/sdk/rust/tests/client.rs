@@ -284,12 +284,9 @@ async fn no_retry_after_value_overflows_the_clock() {
         FakeResponse::problem(503, "unavailable").header("retry-after", "18446744073709551615");
     api.reply("createOrganisation", busy.clone());
     let error = uncertain(call.send().await);
-    let latest = std::time::SystemTime::now() + Duration::from_secs(60 * 60);
+    let latest = std::time::SystemTime::now() + Duration::from_hours(1);
     assert!(error.retry_at.unwrap() <= latest);
-    assert_eq!(
-        error.cause.retry_after(),
-        Some(Duration::from_secs(60 * 60))
-    );
+    assert_eq!(error.cause.retry_after(), Some(Duration::from_hours(1)));
 
     // A watch waits no longer either.
     let client = client(&api);
@@ -539,7 +536,7 @@ async fn a_watch_message_over_the_limit_ends_the_watch() {
     // The same message would come again after a reconnect, so it is final.
     let error = watch.next().await.unwrap().unwrap_err();
     assert!(
-        matches!(error, Error::ResponseTooLarge { limit: 131072 }),
+        matches!(error, Error::ResponseTooLarge { limit: 131_072 }),
         "{error:?}"
     );
     assert!(!error.is_transient());
@@ -744,7 +741,7 @@ async fn a_command_is_followed_until_its_output_ends() {
 /// A valid PNG of grey RGB pixels: IHDR, one stored zlib block, IEND.
 fn png(width: u32, height: u32) -> Vec<u8> {
     fn crc(bytes: &[u8]) -> u32 {
-        let mut crc = !0u32;
+        let mut crc = !0_u32;
         for byte in bytes {
             crc ^= u32::from(*byte);
             for _ in 0..8 {
@@ -775,7 +772,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
         rows.push(0);
         rows.extend(std::iter::repeat_n(0x80, width as usize * 3));
     }
-    let (mut a, mut b) = (1u32, 0u32);
+    let (mut a, mut b) = (1_u32, 0_u32);
     for byte in &rows {
         a = (a + u32::from(*byte)) % 65521;
         b = (b + a) % 65521;

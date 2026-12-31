@@ -428,9 +428,9 @@ impl Front {
         };
         let grant = &host.grant;
         let refusal = if !self.live_listener(address, id)
-            || !self
+            || self
                 .current()
-                .is_some_and(|(now, _)| now < grant.flow_until)
+                .is_none_or(|(now, _)| now >= grant.flow_until)
             || !grant.projected.addresses.contains(&address)
         {
             Some(HttpsRefusal::AdmissionUnavailable)

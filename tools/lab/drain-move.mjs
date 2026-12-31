@@ -23,13 +23,15 @@ const label = 'linux-arm64-vm-rehearsal';
 const scope = 'Single-Mac VM rehearsal of a planned drain move. Not native hardware evidence.';
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const ns = /^(0|[1-9][0-9]{0,19})$/;
-const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const exitCodes = { passed: 0, failed: 1, inconclusive: 3, unsupported: 4 };
 const resourceKeys = ['cpuMillicores', 'memoryBytes', 'diskBytes', 'gpuMemoryBytes'];
 const adminKeys = ['name', 'state', 'incarnation', 'roles', 'budgets', 'tenancy'];
 
 function requireMove(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 const zero = (amounts) => resourceKeys.every((key) => amounts?.[key] === 0);
@@ -64,7 +66,7 @@ export function drainPlan(receipt, hostName, descriptor, vmId) {
           uuid.test(slot.boot_id) &&
           uuid.test(slot.node_id) &&
           /^192\.168\.104\.\d{1,3}$/.test(slot.management_ipv4) &&
-          slot.mesh?.endpoint === '198.18.124.' + (i + 1),
+          slot.mesh?.endpoint === `198.18.124.${i + 1}`,
       ) &&
       new Set(receipt.guests.map((slot) => slot.management_ipv4)).size === names.length &&
       new Set(receipt.guests.map((slot) => slot.node_id)).size === names.length,
@@ -127,17 +129,23 @@ export function drainPlan(receipt, hostName, descriptor, vmId) {
 // The undrain gate: only this run's drain, on the same host incarnation,
 // still in place and with no other administrative change since.
 export function undrainDecision(drain, current) {
-  if (drain?.applied !== true) return { undrain: false, reason: 'This run did not apply a drain.' };
-  if (!current) return { undrain: false, reason: 'The source node could not be read.' };
+  if (drain?.applied !== true) {
+    return { undrain: false, reason: 'This run did not apply a drain.' };
+  }
+  if (!current) {
+    return { undrain: false, reason: 'The source node could not be read.' };
+  }
   if (current.id !== drain.node || current.incarnation !== drain.incarnation) {
     return { undrain: false, reason: 'The source node incarnation changed since the drain.' };
   }
-  if (current.placement?.draining !== true)
+  if (current.placement?.draining !== true) {
     return { undrain: false, reason: 'The source is no longer draining.' };
-  if (current.placement?.fenced !== false)
+  }
+  if (current.placement?.fenced !== false) {
     return { undrain: false, reason: 'The source is fenced.' };
+  }
   const changed = adminKeys.filter((key) => !same(current[key], drain.snapshot?.[key]));
-  if (changed.length) {
+  if (changed.length > 0) {
     return {
       undrain: false,
       reason: `Another administrative change since the drain: ${changed.join(', ')}.`,
@@ -163,7 +171,9 @@ function mapper(clocks, missing) {
         missing.push(`${guest}: clock calibration ${error.message}`);
       }
     }
-    if (!built[guest]) return null;
+    if (!built[guest]) {
+      return null;
+    }
     try {
       const interval = built[guest].map(boot, value, clock);
       return widen ? { ...interval, latest_ns: String(big(interval.latest_ns) + widen) } : interval;
@@ -174,7 +184,7 @@ function mapper(clocks, missing) {
   };
 }
 
-const journalNs = (us) => (/^[1-9][0-9]*$/.test(String(us ?? '')) ? String(us) + '000' : null);
+const journalNs = (us) => (/^[1-9][0-9]*$/.test(String(us ?? '')) ? `${String(us)}000` : null);
 
 // Compare the source and destination scope reads of one poll round on the
 // Mac clock. Each read happened between its guest's own before and after
@@ -187,9 +197,13 @@ export function roundOverlap(round, oldExecution, { source, destination }, map) 
   const dst = round.destination?.scopes?.some(
     (row) => row.execution !== oldExecution && row.populated,
   );
-  if (!src || !dst) return null;
+  if (!src || !dst) {
+    return null;
+  }
   const bracket = (slot, sample) => {
-    if (sample.before?.boot !== slot.boot_id || sample.after?.boot !== slot.boot_id) return null;
+    if (sample.before?.boot !== slot.boot_id || sample.after?.boot !== slot.boot_id) {
+      return null;
+    }
     const from = map(slot.guest, slot.boot_id, sample.before.boottime_ns);
     const to = map(slot.guest, slot.boot_id, sample.after.boottime_ns);
     return from && to ? { earliest_ns: from.earliest_ns, latest_ns: to.latest_ns } : null;
@@ -199,7 +213,9 @@ export function roundOverlap(round, oldExecution, { source, destination }, map) 
     source: bracket(source, round.source),
     destination: bracket(destination, round.destination),
   };
-  if (!seen.source || !seen.destination) return { ...seen, status: 'inconclusive' };
+  if (!seen.source || !seen.destination) {
+    return { ...seen, status: 'inconclusive' };
+  }
   const definite = big(seen.destination.latest_ns) < big(seen.source.earliest_ns);
   return { ...seen, status: definite ? 'overlap' : 'inconclusive' };
 }
@@ -223,7 +239,9 @@ export function assessDrainMove(plan, evidence) {
   const pre = evidence.preflight ?? {};
   const oldExecution = pre.execution;
   const drain = evidence.drain ?? {};
-  if (evidence.interrupted) missing.push('The drain move was interrupted.');
+  if (evidence.interrupted) {
+    missing.push('The drain move was interrupted.');
+  }
   if (drain.applied !== true) {
     const refused =
       drain.attempts?.length &&
@@ -247,8 +265,9 @@ export function assessDrainMove(plan, evidence) {
     ),
   );
   for (const slot of controls) {
-    if (!Array.isArray(evidence.receipts?.[slot.guest]))
+    if (!Array.isArray(evidence.receipts?.[slot.guest])) {
       missing.push(`${slot.guest}: no heartbeat receipts.`);
+    }
   }
   // A receipt from before the calibration, such as an earlier move's, is not this run's.
   const stale = (row) => {
@@ -264,8 +283,9 @@ export function assessDrainMove(plan, evidence) {
   );
   const newExecutions = [...new Set(newRows.map((row) => row.executionId))];
   const newExecution = newExecutions.length === 1 ? newExecutions[0] : null;
-  if (newExecutions.length > 1)
+  if (newExecutions.length > 1) {
     failures.not_new_execution.push(`More than one new execution: ${newExecutions.join(', ')}.`);
+  }
   for (const row of newRows) {
     if (row.sender?.nodeId !== destination.node_id || row.hostBootId !== destination.boot_id) {
       failures.not_new_execution.push(
@@ -282,16 +302,18 @@ export function assessDrainMove(plan, evidence) {
   const generations = new Set(
     [...oldRows, ...newRows].map((row) => row.placementGeneration).filter((value) => value != null),
   );
-  if (generations.size > 1)
+  if (generations.size > 1) {
     failures.spec_changed.push(
       `Receipts carry placement generations ${[...generations].join(', ')}.`,
     );
+  }
   if (newExecution && !newRows.some((row) => row.placementGeneration != null)) {
     missing.push('No receipt of the new execution carries its placement generation.');
   }
   const vmAfter = evidence.after?.vm;
-  if (!vmAfter) missing.push('No final VM resource read.');
-  else if (
+  if (!vmAfter) {
+    missing.push('No final VM resource read.');
+  } else if (
     vmAfter.generation !== pre.vm?.generation ||
     vmAfter.spec_sha256 !== pre.vm?.spec_sha256
   ) {
@@ -309,8 +331,9 @@ export function assessDrainMove(plan, evidence) {
     .map((row) => row.grantDeadlineHostBootNs)
     .filter((value) => ns.test(value ?? ''))
     .reduce((a, b) => (a && big(a) > big(b) ? a : b), null);
-  if (newExecution && !newGrants.length)
+  if (newExecution && newGrants.length === 0) {
     missing.push('No renewal grant for the destination execution.');
+  }
   if (
     newExecution &&
     !newRows.some((row) => row.stage === 'initial_authority' && row.outcome === 'granted')
@@ -320,7 +343,7 @@ export function assessDrainMove(plan, evidence) {
   const firstNew = newRows
     .map((row) => ({ row, at: map(row.control, row.received?.boot_id, row.received?.boot_ns) }))
     .filter((entry) => entry.at)
-    .sort((a, b) => (big(a.at.earliest_ns) < big(b.at.earliest_ns) ? -1 : 1))[0];
+    .toSorted((a, b) => (big(a.at.earliest_ns) < big(b.at.earliest_ns) ? -1 : 1))[0];
 
   // Source shutdown from the supervisor's own scope proof.
   const sourceRows = Array.isArray(evidence.supervisor?.[source.guest])
@@ -329,8 +352,12 @@ export function assessDrainMove(plan, evidence) {
   const destinationRows = Array.isArray(evidence.supervisor?.[destination.guest])
     ? evidence.supervisor[destination.guest]
     : null;
-  if (!sourceRows) missing.push(`${source.guest}: no supervisor records.`);
-  if (!destinationRows) missing.push(`${destination.guest}: no supervisor records.`);
+  if (!sourceRows) {
+    missing.push(`${source.guest}: no supervisor records.`);
+  }
+  if (!destinationRows) {
+    missing.push(`${destination.guest}: no supervisor records.`);
+  }
   const stops =
     sourceRows?.filter(
       (row) =>
@@ -379,9 +406,9 @@ export function assessDrainMove(plan, evidence) {
       'Expected one confirmed-empty scope for the exact old execution and permit on the source boot.',
     );
   } else {
-    if (!ns.test(authorityUntil ?? ''))
+    if (!ns.test(authorityUntil ?? '')) {
       missing.push('The source supervisor stop has no applied deadline.');
-    else if (big(stop.stopped_ns) >= big(authorityUntil)) {
+    } else if (big(stop.stopped_ns) >= big(authorityUntil)) {
       failures.not_cooperative.push('The source stopped at or after its authority deadline.');
       cooperative = 'failed';
     }
@@ -412,18 +439,19 @@ export function assessDrainMove(plan, evidence) {
       ns.test(authorityUntil ?? '') &&
       big(stop.stopped_ns) < big(authorityUntil) &&
       drain.applied === true
-    )
+    ) {
       cooperative = 'pass';
+    }
   }
 
   // Destination events, each with its Mac interval.
-  const destFirst = destinationRows?.filter(
+  const destFirst = destinationRows?.find(
     (row) =>
       row.event === 'deadline' &&
       row.execution === newExecution &&
       row.boot === destination.boot_id &&
       ns.test(row.deadline_ns ?? ''),
-  )[0];
+  );
   const destDeadline =
     destFirst && journalNs(destFirst.monotonic_us)
       ? map(
@@ -434,14 +462,16 @@ export function assessDrainMove(plan, evidence) {
           1000n,
         )
       : null;
-  if (newExecution && destinationRows && !destFirst)
+  if (newExecution && destinationRows && !destFirst) {
     missing.push('The destination supervisor recorded no deadline for the new execution.');
+  }
   const ordering = sourceStop && firstNew ? phase1Ordering(sourceStop, firstNew.at) : null;
   if (!ordering) {
-    if (newExecution)
+    if (newExecution) {
       missing.push(
         'The source stop and the destination authority request could not both be placed on the Mac clock.',
       );
+    }
   } else if (ordering.status !== 'pass') {
     missing.push(
       'The source stop and the destination authority request overlap within clock uncertainty.',
@@ -479,7 +509,9 @@ export function assessDrainMove(plan, evidence) {
         row.permitId > pre.permit,
     ) ?? [];
   const permit = ready.length === 1 ? String(ready[0].permitId) : null;
-  if (!permit) missing.push('No unique ready report for a new permit at the original generation.');
+  if (!permit) {
+    missing.push('No unique ready report for a new permit at the original generation.');
+  }
   const launches =
     destinationRows?.filter(
       (row) =>
@@ -532,8 +564,9 @@ export function assessDrainMove(plan, evidence) {
   } else if (sourceStop && returned && big(returned.latest_ns) < big(sourceStop.earliest_ns)) {
     failures.not_cooperative.push('The destination permit was committed before the source stop.');
     permitOrder = 'failed';
-  } else
+  } else {
     missing.push('The source stop and the destination permit overlap within clock uncertainty.');
+  }
 
   // Loss, replacement, revocation and disruption.
   for (const slot of guests) {
@@ -545,36 +578,51 @@ export function assessDrainMove(plan, evidence) {
     const from = evidence.calibration_realtime_ns?.[slot.guest];
     for (const row of seen) {
       const at = journalNs(row.realtime_us);
-      if (from && at && !atLeast(at, from)) continue;
+      if (from && at && !atLeast(at, from)) {
+        continue;
+      }
       const entry = `${slot.guest}: ${row.condition} for node ${row.node}`;
-      if (/^protected_host_loss|^protected_vm_replacement|revo|^loss_recorded/.test(row.condition))
+      if (
+        /^protected_host_loss|^protected_vm_replacement|revo|^loss_recorded/.test(row.condition)
+      ) {
         failures.loss.push(entry);
-      else if (row.condition === 'protected_host_suspect') notes.push(entry);
+      } else if (row.condition === 'protected_host_suspect') {
+        notes.push(entry);
+      }
     }
   }
   const statuses = evidence.after?.status;
-  if (!Array.isArray(statuses)) missing.push('No final guest status.');
-  else
-    statuses.forEach((state, i) => {
-      if (state?.error) missing.push(`${guests[i].guest}: final status ${state.error}`);
-      else if (state.boot_id !== guests[i].boot_id || state.service_state !== 'active') {
+  if (!Array.isArray(statuses)) {
+    missing.push('No final guest status.');
+  } else {
+    for (const [i, state] of statuses.entries()) {
+      if (state?.error) {
+        missing.push(`${guests[i].guest}: final status ${state.error}`);
+      } else if (state.boot_id !== guests[i].boot_id || state.service_state !== 'active') {
         failures.disruption.push(`${guests[i].guest}: guest boot or daemon changed.`);
       }
-    });
+    }
+  }
   const nodesAfter = evidence.after?.nodes?.nodes;
-  if (!Array.isArray(nodesAfter)) missing.push('No final node read.');
-  else
+  if (!Array.isArray(nodesAfter)) {
+    missing.push('No final node read.');
+  } else {
     for (const slot of [source, destination]) {
       const row = nodesAfter.find((n) => n.id === slot.node_id);
-      if (row?.incarnation !== slot.incarnation)
+      if (row?.incarnation !== slot.incarnation) {
         failures.disruption.push(`${slot.guest}: node incarnation changed.`);
+      }
     }
+  }
 
-  const verdict = Object.values(failures).some((list) => list.length)
-    ? 'failed'
-    : missing.length
-      ? 'inconclusive'
-      : 'passed';
+  let verdict;
+  if (Object.values(failures).some((list) => list.length)) {
+    verdict = 'failed';
+  } else if (missing.length > 0) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'passed';
+  }
   return {
     verdict,
     ...failures,
@@ -740,7 +788,9 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const calibrated = [source, destination, ...controls];
@@ -779,8 +829,9 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
       });
       // Retry an unknown outcome once with the same operation ID.
       const code = outcome.error?.code;
-      if (outcome.ok || !['outcome_unknown', 'network_error', 'transfer_failed'].includes(code))
+      if (outcome.ok || !['outcome_unknown', 'network_error', 'transfer_failed'].includes(code)) {
         break;
+      }
     }
     const last = attempts.at(-1);
     return {
@@ -834,16 +885,16 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
     const ids = guests.map((slot) => slot.node_id);
     requireMove(
       Array.isArray(nodes?.nodes) &&
-        same(nodes.nodes.map((row) => row.id).sort(), [...ids].sort()) &&
+        same(nodes.nodes.map((row) => row.id).toSorted(), [...ids].toSorted()) &&
         nodes.nodes.every((row) => row.state === 'active'),
       "The cluster nodes differ from the receipt's six active members.",
     );
     const vmHosts = nodes.nodes
       .filter((row) => row.roles?.host?.includes('vm'))
       .map((row) => row.id)
-      .sort();
+      .toSorted();
     requireMove(
-      same(vmHosts, [source.node_id, destination.node_id].sort()),
+      same(vmHosts, [source.node_id, destination.node_id].toSorted()),
       'Expected exactly the two receipt hosts with the VM role.',
     );
     for (const slot of [source, destination]) {
@@ -892,9 +943,9 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
         vm.spec?.workload?.kind === 'vm' &&
         config?.boot?.platform === 'linux' &&
         Array.isArray(config.volumes) &&
-        !config.volumes.length &&
+        config.volumes.length === 0 &&
         Array.isArray(config.secrets) &&
-        !config.secrets.length &&
+        config.secrets.length === 0 &&
         config.resources?.gpuMemoryBytes === 0,
       'Expected a stateless Linux VM without volumes, secrets or GPU memory.',
     );
@@ -1003,8 +1054,9 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
       if (
         elapsed > moveLimits.move_timeout_s * 1000 ||
         (settledAt !== null && io.now() - settledAt >= moveLimits.settle_s * 1000)
-      )
+      ) {
         break;
+      }
       const [vmRead, src, dst] = await Promise.all([
         timed(() => io.guest(c1, 'vm', plan.organisationId, plan.projectId, vmId)),
         timed(() => io.guest(source, 'host')),
@@ -1044,7 +1096,9 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
             report.state === 'ready' &&
             report.permitId > evidence.preflight.permit,
         );
-      if (moved && settledAt === null) settledAt = io.now();
+      if (moved && settledAt === null) {
+        settledAt = io.now();
+      }
       await io.sleep(moveLimits.poll_ms, abort.signal);
     }
   } catch (error) {
@@ -1076,8 +1130,9 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
         // since the old one belongs to the refused version.
         if (versionConflict(evidence.undrain.attempts.at(-1))) {
           const retry = await decide();
-          if (retry.decision.undrain)
+          if (retry.decision.undrain) {
             Object.assign(retry, await hold('undrain', source.node_id, retry.decision.version));
+          }
           evidence.undrain.retry = retry;
         }
         const final = evidence.undrain.retry ?? evidence.undrain;
@@ -1107,9 +1162,9 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
           const rows = await Promise.all(
             slots.map((slot) => timed(() => io.guest(slot, operation, ...args, since(slot)))),
           );
-          rows.forEach((row, i) => {
+          for (const [i, row] of rows.entries()) {
             evidence[key][slots[i].guest] = row.error ? { error: row.error } : row.value;
-          });
+          }
         };
         await collect('supervisor', [source, destination], 'supervisor');
         await collect('withdrawals', [source], 'withdrawals');
@@ -1127,8 +1182,9 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
         // Renewals continue while the journals are read. Close each clock
         // bracket only once its last event has been collected.
         const anchors = await calibrateAll();
-        for (const slot of calibrated)
+        for (const slot of calibrated) {
           evidence.clocks[slot.guest] = { before: before[slot.guest], after: anchors[slot.guest] };
+        }
       }
       evidence.result = assessDrainMove(plan, evidence);
       evidence.status = evidence.result.verdict;
@@ -1136,15 +1192,17 @@ export async function runDrainMove({ receipt, hostName, descriptor, vmId, output
   } finally {
     io.signals.off('SIGINT', onInt);
     io.signals.off('SIGTERM', onTerm);
-    io.write(join(output, 'drain-move.json'), JSON.stringify(evidence, null, 2) + '\n');
+    io.write(join(output, 'drain-move.json'), `${JSON.stringify(evidence, null, 2)}\n`);
   }
-  if (evidence.status === 'refused') throw new Error(evidence.error);
+  if (evidence.status === 'refused') {
+    throw new Error(evidence.error);
+  }
   return evidence;
 }
 
 async function main([receiptPath, hostName, descriptorPath, vmId, output]) {
   requireMove(output, 'Usage: drain-move.mjs DEPLOY_RECEIPT HOST DESCRIPTOR VM_UUID EVIDENCE_DIR');
-  const receipt = JSON.parse(read(receiptPath, 262144));
+  const receipt = JSON.parse(read(receiptPath, 262_144));
   const descriptor = JSON.parse(readFileSync(descriptorPath, 'utf8'));
   const evidence = await runDrainMove(
     { receipt, hostName, descriptor, vmId, output },

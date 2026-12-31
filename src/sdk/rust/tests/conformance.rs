@@ -159,7 +159,11 @@ fn check_outcome(case: &str, expected: &Value, result: Result<canaveral_sdk::Api
     let outcome = expected["outcome"].as_str().unwrap();
     match (outcome, result) {
         ("ok", Ok(response)) => {
-            assert_eq!(response.status as u64, expected["status"], "{case}: status");
+            assert_eq!(
+                u64::from(response.status),
+                expected["status"],
+                "{case}: status"
+            );
             if let Some(data) = expected.get("data") {
                 assert_eq!(&response.data, data, "{case}: data");
             }
@@ -218,7 +222,11 @@ fn check_outcome(case: &str, expected: &Value, result: Result<canaveral_sdk::Api
             }
         }
         ("invalid_response", Err(Error::InvalidResponse(error))) => {
-            assert_eq!(error.status as u64, expected["status"], "{case}: status");
+            assert_eq!(
+                u64::from(error.status),
+                expected["status"],
+                "{case}: status"
+            );
         }
         (outcome, result) => panic!("{case}: expected {outcome}, got {result:?}"),
     }

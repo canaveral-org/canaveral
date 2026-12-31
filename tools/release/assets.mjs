@@ -50,16 +50,19 @@ export function signingIdentity(version) {
 
 export function archiveRoot(version, target) {
   parseVersion(version);
-  if (!Object.hasOwn(TARGETS, target)) throw new Error(`Unknown release target ${target}.`);
+  if (!Object.hasOwn(TARGETS, target)) {
+    throw new Error(`Unknown release target ${target}.`);
+  }
   return `canaveral-${version}-${target}`;
 }
-export const archiveName = (version, target) => archiveRoot(version, target) + '.tar.gz';
-export const sbomName = (version, target) => archiveName(version, target) + '.cdx.json';
+export const archiveName = (version, target) => `${archiveRoot(version, target)}.tar.gz`;
+export const sbomName = (version, target) => `${archiveName(version, target)}.cdx.json`;
 
 /** Every file SHA256SUMS must list, in the order it lists them. */
 export function coveredAssets(version, extras = EXTRA_ASSETS) {
   const names = [RECORD, ...Object.keys(extras)];
-  for (const target of Object.keys(TARGETS))
+  for (const target of Object.keys(TARGETS)) {
     names.push(archiveName(version, target), sbomName(version, target));
-  return names.sort();
+  }
+  return names.toSorted();
 }

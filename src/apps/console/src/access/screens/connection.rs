@@ -718,8 +718,7 @@ impl ConnectionScreen {
         let said = text::connection(session.state(), session.title(), session.profile());
         let difference = session
             .compatibility()
-            .map(text::compatibility::difference)
-            .unwrap_or_default();
+            .map_or_default(text::compatibility::difference);
         kit::page("signed-in-connection")
             .child(kit::paragraphs("connection", said, cx))
             .when(!difference.is_empty(), |this| {

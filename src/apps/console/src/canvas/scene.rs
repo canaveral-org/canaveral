@@ -79,7 +79,7 @@ pub(super) struct Node {
 }
 
 impl Node {
-    pub fn part_at(&self, at: Place, zoom: f32) -> Option<BlockId> {
+    pub(super) fn part_at(&self, at: Place, zoom: f32) -> Option<BlockId> {
         if zoom < super::paint::OVERVIEW || !self.area.contains(at) {
             return None;
         }
@@ -139,7 +139,7 @@ pub(super) struct Scene {
 
 impl Scene {
     /// `previous` lends the shaped text of the blocks that did not change.
-    pub fn new(canvas: &Canvas, mut previous: Self) -> Self {
+    pub(super) fn new(canvas: &Canvas, mut previous: Self) -> Self {
         let still = |_| Place::default();
         let laid: BTreeMap<_, _> = previous
             .lines
@@ -254,7 +254,7 @@ impl Scene {
                 id: line.id,
                 start,
                 end,
-                route: route.map(OnceCell::from).unwrap_or_default(),
+                route: route.map_or_default(OnceCell::from),
                 removal: removal.map(|(id, _)| id),
                 drawn: match removal {
                     Some((_, RemovalState::Draft)) => ConnectionState::Draft,
@@ -311,16 +311,16 @@ impl Scene {
         }
     }
 
-    pub fn node(&self, id: impl Into<Item>) -> Option<&Node> {
+    pub(super) fn node(&self, id: impl Into<Item>) -> Option<&Node> {
         self.index.get(&id.into()).map(|&index| &self.nodes[index])
     }
 
     /// The node that stands for a block: its own, or that of its group.
-    pub fn node_for(&self, block: BlockId) -> Option<&Node> {
+    pub(super) fn node_for(&self, block: BlockId) -> Option<&Node> {
         self.shown.get(&block).map(|&index| &self.nodes[index])
     }
 
-    pub fn tip(&self, endpoint: &Endpoint) -> Option<Tip> {
+    pub(super) fn tip(&self, endpoint: &Endpoint) -> Option<Tip> {
         let node = *self.shown.get(&endpoint.block)?;
         let dot = self.nodes[node]
             .dots
@@ -329,7 +329,7 @@ impl Scene {
         Some(Tip { node, dot })
     }
 
-    pub fn endpoint(&self, tip: Tip) -> Endpoint {
+    pub(super) fn endpoint(&self, tip: Tip) -> Endpoint {
         let dot = self.dot(tip);
         Endpoint {
             block: dot.block,
@@ -337,12 +337,12 @@ impl Scene {
         }
     }
 
-    pub fn dot(&self, tip: Tip) -> &Dot {
+    pub(super) fn dot(&self, tip: Tip) -> &Dot {
         &self.nodes[tip.node].dots[tip.dot]
     }
 
     /// The area of everything, or None on an empty canvas.
-    pub fn area(&self) -> Option<Rect> {
+    pub(super) fn area(&self) -> Option<Rect> {
         let frames = self
             .frames
             .iter()
@@ -355,7 +355,7 @@ impl Scene {
     }
 
     /// Around the blocks of a group, with room for its label above them.
-    pub fn frame_area(&self, frame: &Frame, moved: impl Fn(Item) -> Place) -> Rect {
+    pub(super) fn frame_area(&self, frame: &Frame, moved: impl Fn(Item) -> Place) -> Rect {
         let nodes = frame.nodes.iter().map(|&index| &self.nodes[index]);
         let area = nodes
             .map(|node| node.area.moved(moved(node.id)))
@@ -370,7 +370,7 @@ impl Scene {
     }
 
     /// The end of a line at this port, on a block that is `moved` for now.
-    pub fn end(&self, tip: Tip, moved: impl Fn(Item) -> Place) -> End {
+    pub(super) fn end(&self, tip: Tip, moved: impl Fn(Item) -> Place) -> End {
         let node = &self.nodes[tip.node];
         let dot = &node.dots[tip.dot];
         let by = moved(node.id);
@@ -381,7 +381,7 @@ impl Scene {
         }
     }
 
-    pub fn route<'a>(
+    pub(super) fn route<'a>(
         &self,
         line: &'a Line,
         moving: &[(usize, Rect)],

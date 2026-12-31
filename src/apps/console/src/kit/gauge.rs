@@ -156,7 +156,7 @@ fn layer(paint: impl FnOnce(Bounds<Pixels>, &mut Window) + 'static) -> Div {
     div().absolute().top_0().left_0().size_full().child(
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| paint(bounds, window),
+            move |bounds, (), window, _| paint(bounds, window),
         )
         .size_full(),
     )

@@ -84,8 +84,9 @@ export function harnessRevision(run = spawnSync, dir = dirname(fileURLToPath(imp
   try {
     const head = git(['rev-parse', 'HEAD']);
     const revision = String(head.stdout ?? '').trim();
-    if (head.status !== 0 || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(revision))
+    if (head.status !== 0 || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(revision)) {
       return { revision: null, error: 'git rev-parse HEAD failed' };
+    }
     const status = git(['status', '--porcelain', '--untracked-files=no']);
     return {
       revision,
@@ -101,10 +102,12 @@ const sinceOf = (realtime) => String(BigInt(realtime) / 1_000_000_000n - 120n);
 const sameIds = (left, right) =>
   Array.isArray(left) &&
   left.length === right.length &&
-  [...left].sort().every((id, i) => id === [...right].sort()[i]);
+  [...left].toSorted().every((id, i) => id === [...right].toSorted()[i]);
 
 function requireProof6(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 // The lab control settings lab deploy records in the receipt as
@@ -112,7 +115,9 @@ function requireProof6(condition, message) {
 // configuration (inspect lab_settings, lab-controls). A receipt from before
 // lab_controls existed installed neither.
 export function proof6LabControls(value) {
-  if (value === undefined) return { raftCuts: false, lossTimingProfile: false };
+  if (value === undefined) {
+    return { raftCuts: false, lossTimingProfile: false };
+  }
   requireProof6(
     value !== null &&
       typeof value === 'object' &&
@@ -150,15 +155,25 @@ export function stagedOptions(controls) {
 // plan's profile, or null. lossTiming is absent from status after a failed or
 // late read, and {status: 'absent'} after a read without a profile.
 export function eligibilityGap(state, expected) {
-  if (!state || typeof state !== 'object') return 'no local status';
+  if (!state || typeof state !== 'object') {
+    return 'no local status';
+  }
   const flags = state.bootstrapOptions;
-  if (!flags) return 'no bootstrapOptions in local status';
+  if (!flags) {
+    return 'no bootstrapOptions in local status';
+  }
   if (Object.entries(bootstrapNeeded).some(([key, value]) => flags[key] !== value)) {
     return 'bootstrap options without ordinary renewal, protected host failover and lab loss timing';
   }
-  if (state.lossTiming == null) return 'no lossTiming in local status';
-  if (state.lossTiming.status === 'absent') return 'no applied loss timing profile';
-  if (!matchesProfile(state.lossTiming, expected)) return 'a different applied loss timing profile';
+  if (state.lossTiming == null) {
+    return 'no lossTiming in local status';
+  }
+  if (state.lossTiming.status === 'absent') {
+    return 'no applied loss timing profile';
+  }
+  if (!matchesProfile(state.lossTiming, expected)) {
+    return 'a different applied loss timing profile';
+  }
   return null;
 }
 
@@ -198,9 +213,11 @@ export function parseProof6Args(argv) {
     positional.length === 1 && positional[0] && !positional[0].startsWith('-'),
     'Expected one new evidence directory after the options.',
   );
-  for (const name of options.slice(0, 4)) requireProof6(flags[name], `--${name} is required.`);
+  for (const name of options.slice(0, 4)) {
+    requireProof6(flags[name], `--${name} is required.`);
+  }
   requireProof6(
-    !stageOnly || !measurementPaths.length,
+    !stageOnly || measurementPaths.length === 0,
     '--measurement is unavailable with --stage-only.',
   );
   let pauseS;
@@ -213,7 +230,7 @@ export function parseProof6Args(argv) {
     receiptPath: flags.receipt,
     workload: flags.workload,
     profilePath: flags['timing-profile'],
-    ...(measurementPaths.length && { measurementPaths }),
+    ...(measurementPaths.length > 0 && { measurementPaths }),
     ...(stageOnly ? { stageOnly } : {}),
     witness: flags.witness,
     lossEvidencePath: flags['loss-evidence'],
@@ -225,7 +242,9 @@ export function parseProof6Args(argv) {
 // A passed proof 1 or 2 on this installation and build whose leader recorded
 // the loss: evidence that this deployment's loss path records losses at all.
 export function proof6LossReference(evidence, receipt, profile, sha256) {
-  if (evidence === undefined) return null;
+  if (evidence === undefined) {
+    return null;
+  }
   requireProof6(
     evidence?.label === label &&
       [1, 2].includes(evidence.proof) &&
@@ -258,7 +277,7 @@ export function proof6Plan(
   {
     workload,
     witness,
-    pauseS,
+    pauseS: requestedPauseS,
     profile,
     profileSha256,
     receiptPath,
@@ -329,7 +348,7 @@ export function proof6Plan(
     typeof workload === 'string' && uuid.test(workload),
     'Expected the replica reservation UUID from workloadId.',
   );
-  pauseS ??= proof6Limits.pause_default_s;
+  const pauseS = requestedPauseS ?? proof6Limits.pause_default_s;
   requireProof6(
     Number.isSafeInteger(pauseS) &&
       pauseS >= proof6Limits.pause_min_s &&
@@ -347,7 +366,7 @@ export function proof6Plan(
         Array.isArray(measurementBytes) &&
         measurementBytes.length > 0 &&
         measurementBytes.length <= 64 &&
-        measurementBytes.every((bytes) => Buffer.isBuffer(bytes) && bytes.length <= 65536),
+        measurementBytes.every((bytes) => Buffer.isBuffer(bytes) && bytes.length <= 65_536),
       'Expected one to 64 measurement receipts for a staged learner.',
     );
   }
@@ -392,8 +411,8 @@ export function endpointOperation(nodeId) {
 }
 
 export function defaultIo(receipt, labControls) {
-  const slow = ['stage', 'install', 'join'];
-  const medium = [
+  const slow = new Set(['stage', 'install', 'join']);
+  const medium = new Set([
     'proof4-receipts',
     'proof4-supervisor',
     'inspect',
@@ -401,11 +420,17 @@ export function defaultIo(receipt, labControls) {
     'membership-receipt',
     'roster',
     'lab-controls',
-  ];
+  ]);
+  const deployTimeout = (operation) => {
+    if (slow.has(operation)) {
+      return 120_000;
+    }
+    return medium.has(operation) ? 45_000 : 15_000;
+  };
   return {
     // Calls on c4 carry ordinary renewal and the receipt's lab control
     // settings, as lab deploy passes them, so its installer gets the same unit.
-    deploy: (slot, operation, args = [], input) =>
+    deploy: (slot, operation, args, input) =>
       transfer(
         slot.guest,
         'phase1-deploy-guest',
@@ -415,10 +440,10 @@ export function defaultIo(receipt, labControls) {
           slot.endpoint,
           operation,
           ...(slot.guest === staged.guest ? stagedOptions(labControls) : []),
-          ...args,
+          ...(args ?? []),
         ],
         input === undefined ? [] : [Buffer.from(JSON.stringify(input))],
-        slow.includes(operation) ? 120_000 : medium.includes(operation) ? 45_000 : 15_000,
+        deployTimeout(operation),
         4 << 20,
       ),
     conditions: (slot, since) =>
@@ -431,8 +456,8 @@ export function defaultIo(receipt, labControls) {
         4 << 20,
       ),
     lab(args, base) {
-      const out = openSync(base + '.stdout', 'wx', 0o600);
-      const err = openSync(base + '.stderr', 'wx', 0o600);
+      const out = openSync(`${base}.stdout`, 'wx', 0o600);
+      const err = openSync(`${base}.stderr`, 'wx', 0o600);
       try {
         const child = spawn(labPath, args, {
           stdio: ['ignore', out, err],
@@ -565,7 +590,7 @@ function measuredSpare(plan, evidence, before) {
   });
   requireProof6(
     covered.status === 'covered',
-    'Missing learner or deployment measurements: ' + covered.missing.join(', '),
+    `Missing learner or deployment measurements: ${covered.missing.join(', ')}`,
   );
   requireProof6(
     covered.sha256 === plan.profile.applied.sha256 &&
@@ -670,7 +695,9 @@ export async function runProof6(plan, io, output) {
     const end = io.hrtime() + BigInt(ms) * 1_000_000n;
     while (!abort.signal.aborted && io.hrtime() < end) {
       const result = await check();
-      if (result) return result;
+      if (result) {
+        return result;
+      }
       await io.sleep(500, abort.signal);
     }
     throw new Error(abort.signal.aborted ? 'Interrupted.' : message);
@@ -698,7 +725,9 @@ export async function runProof6(plan, io, output) {
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const startFault = (key, args, spawned = io.hrtime()) => {
@@ -734,13 +763,15 @@ export async function runProof6(plan, io, output) {
   // so a failed or killed run still says how to restore the topology.
   const mutating = (name) => {
     evidence.staging.attempts.push({ step: name, mac_ns: String(io.hrtime()) });
-    if (evidence.restore) return;
+    if (evidence.restore) {
+      return;
+    }
     evidence.restore = restoreHint;
     evidence.staging.first_change = name;
     try {
       io.write(
         join(output, 'restore.json'),
-        JSON.stringify({ restore: restoreHint, first_change: name, utc: io.utc() }) + '\n',
+        `${JSON.stringify({ restore: restoreHint, first_change: name, utc: io.utc() })}\n`,
       );
     } catch (error) {
       evidence.errors.push(`restore hint: ${error.message}`);
@@ -824,7 +855,7 @@ export async function runProof6(plan, io, output) {
   trial: try {
     // Owned, active deployment matching the receipt, as for proofs 1 and 2.
     const inspected = await Promise.all(guests.map((slot) => io.deploy(slot, 'inspect')));
-    inspected.forEach((row, i) =>
+    for (const [i, row] of inspected.entries()) {
       requireProof6(
         row?.build_sha256 === plan.receipt.build_sha256 &&
           row.address === guests[i].management_ipv4 &&
@@ -835,16 +866,16 @@ export async function runProof6(plan, io, output) {
           row.pending === false &&
           row.replacing_build === false,
         `${guests[i].guest} is not the receipt's active, owned deployment.`,
-      ),
-    );
-    inspected.forEach((row, i) =>
+      );
+    }
+    for (const [i, row] of inspected.entries()) {
       requireProof6(
         typeof row.lab_guest === 'boolean' &&
           sameLabSettings(row.lab_settings, guests[i].role === 'control' ? plannedLab : noLab) &&
           (guests[i].role !== 'control' || !anyLab(plan.labControls) || row.lab_guest === true),
         `${guests[i].guest}: the installed lab control settings differ from the receipt's lab_controls or are not reported.`,
-      ),
-    );
+      );
+    }
     // The spare holds the same staged build and no mesh; it may already be
     // this installation's learner from an interrupted run, never a voter.
     // Its descriptor must allow the receipt's lab settings before any change.
@@ -879,11 +910,15 @@ export async function runProof6(plan, io, output) {
       replicated: spare.replicated ?? null,
     };
     c4.boot_id = spare.boot_id;
-    for (const slot of voters) await runningLab(slot);
-    if (spare.active) await runningLab(c4);
+    for (const slot of voters) {
+      await runningLab(slot);
+    }
+    if (spare.active) {
+      await runningLab(c4);
+    }
     const states = await Promise.all(guests.map((slot) => io.deploy(slot, 'status')));
     const identities = await Promise.all(guests.map(units));
-    guests.forEach((slot, i) => {
+    for (const [i, slot] of guests.entries()) {
       requireProof6(
         states[i].boot_id === slot.boot_id &&
           states[i].service_state === 'active' &&
@@ -904,7 +939,7 @@ export async function runProof6(plan, io, output) {
         supervisor: identities[i].supervisor,
       };
       since[slot.guest] = sinceOf(identities[i].realtime_ns);
-    });
+    }
     // Only c1 holds the lab operator session, and a membership request must
     // reach the leader, so the addition is submitted while c1 leads.
     const leader = agreedLeader(states.slice(0, 3).map((state) => state.raftLeader));
@@ -915,7 +950,7 @@ export async function runProof6(plan, io, output) {
     evidence.leader_before = leader;
     // The loss path is eligible only if every voter has committed failover and
     // lab timing and applied exactly the planned measured-lab profile.
-    voters.forEach((slot, i) => {
+    for (const [i, slot] of voters.entries()) {
       evidence.applied_profiles.before[slot.guest] = {
         bootstrapOptions: states[i].bootstrapOptions ?? null,
         lossTiming: states[i].lossTiming ?? null,
@@ -925,7 +960,7 @@ export async function runProof6(plan, io, output) {
         !gap,
         `${slot.guest}: the loss path is not eligible for --timing-profile: ${gap}.`,
       );
-    });
+    }
     const { controlSet: set, nodes } = await io.deploy(seed, 'roster');
     const ids = guests.map((slot) => slot.node_id);
     // Only c4's own staging may be pending, from an interrupted run.
@@ -1008,7 +1043,9 @@ export async function runProof6(plan, io, output) {
     phase = 'stage';
     evidence.staging.resumed = spare.identity != null;
     // An enrolled c4 from an interrupted run already needs the reset.
-    if (spare.identity) mutating('resume');
+    if (spare.identity) {
+      mutating('resume');
+    }
     if (!spare.identity) {
       mutating('stage');
       await io.deploy(c4, 'stage');
@@ -1048,7 +1085,7 @@ export async function runProof6(plan, io, output) {
         'A different membership change is pending.',
       );
       await finishMembership(current.pending);
-      step('resume ' + current.pending.kind);
+      step(`resume ${current.pending.kind}`);
       current = await controlSet();
     }
     if (!spare.replicated && !current.progress?.some((peer) => peer.nodeId === c4.node_id)) {
@@ -1155,8 +1192,9 @@ export async function runProof6(plan, io, output) {
 
     phase = 'calibrate';
     evidence.calibrated = [...voters, c4, target].map((slot) => slot.guest);
-    for (const slot of [...voters, c4, target])
+    for (const slot of [...voters, c4, target]) {
       evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    }
     await io.sleep(proof6Limits.settle_s * 1000, abort.signal);
     requireProof6(!abort.signal.aborted, 'Interrupted before the membership change.');
 
@@ -1240,7 +1278,9 @@ export async function runProof6(plan, io, output) {
       requireProof6(!unreadable, unreadable?.error);
       requireProof6(!abort.signal.aborted, 'Interrupted before the leader pause.');
       requireProof6(received < deadline, unconfirmed);
-      if (still) break;
+      if (still) {
+        break;
+      }
       requireProof6(io.hrtime() + 500_000_000n < deadline, unconfirmed);
       await io.sleep(500, abort.signal);
     }
@@ -1264,7 +1304,9 @@ export async function runProof6(plan, io, output) {
     pause.record.seconds = plan.pauseS;
     await waitFor(
       async () => {
-        if (pause.settled()) throw new Error('The leader pause ended before it was observed.');
+        if (pause.settled()) {
+          throw new Error('The leader pause ended before it was observed.');
+        }
         return (await units(seed)).core?.freezer === 'frozen';
       },
       proof6Limits.ready_s * 1000,
@@ -1296,8 +1338,9 @@ export async function runProof6(plan, io, output) {
           seen &&
           seen.term > leader.term &&
           electorate.some((slot) => slot.node_id === seen.nodeId)
-        )
+        ) {
           return { read, seen };
+        }
         notBefore = read.mac_sent_ns;
       },
       proof6Limits.election_s * 1000,
@@ -1333,7 +1376,7 @@ export async function runProof6(plan, io, output) {
         ...asked.map((slot) => timed(() => io.deploy(slot, 'status'))),
         ...all.map((slot) => timed(() => units(slot))),
       ]);
-      asked.forEach((slot, i) => {
+      for (const [i, slot] of asked.entries()) {
         const state = samples[i];
         round.status[slot.guest] = state.error
           ? { error: state.error }
@@ -1345,8 +1388,8 @@ export async function runProof6(plan, io, output) {
                 ? statusRecord(state.value)
                 : { leader: state.value.raftLeader ?? null }),
             };
-      });
-      all.forEach((slot, i) => {
+      }
+      for (const [i, slot] of all.entries()) {
         const sample = samples[asked.length + i];
         round.units[slot.guest] = sample.error
           ? { error: sample.error }
@@ -1355,7 +1398,7 @@ export async function runProof6(plan, io, output) {
               mac_sent_ns: sample.mac_sent_ns,
               mac_received_ns: sample.mac_received_ns,
             };
-      });
+      }
       const agreed = agreedLeader(
         [...voters, c4]
           .filter((slot) => round.status[slot.guest] && !round.status[slot.guest].error)
@@ -1434,7 +1477,9 @@ export async function runProof6(plan, io, output) {
       // Second anchors after the journal reads cover every collected event.
       for (const name of evidence.calibrated ?? []) {
         const slot = all.find((other) => other.guest === name);
-        if (!evidence.clocks[name]?.before) continue;
+        if (!evidence.clocks[name]?.before) {
+          continue;
+        }
         try {
           evidence.clocks[name].after = await calibrate(slot);
         } catch (error) {
@@ -1444,7 +1489,9 @@ export async function runProof6(plan, io, output) {
     }
   } finally {
     const bound = proof6Limits.child_margin_s * 1000 + (pause ? plan.pauseS * 1000 : 0);
-    if (children.length) await within(Promise.all(children), bound);
+    if (children.length > 0) {
+      await within(Promise.all(children), bound);
+    }
     for (const [key, record] of Object.entries(evidence.faults)) {
       record.run_log = parseRunLog(io.readText(join(output, key, 'run.log')));
       record.id ??= record.run_log?.id;
@@ -1452,23 +1499,29 @@ export async function runProof6(plan, io, output) {
     io.signals.off('SIGINT', onInt);
     io.signals.off('SIGTERM', onTerm);
     if (plan.stageOnly && evidence.status !== 'refused') {
-      if (evidence.status !== 'staged' || evidence.interrupted) evidence.status = 'staging_failed';
+      if (evidence.status !== 'staged' || evidence.interrupted) {
+        evidence.status = 'staging_failed';
+      }
     } else if (evidence.status !== 'refused') {
       evidence.result = assessProof6(plan, evidence);
       evidence.status = evidence.result.verdict;
     }
     const daemon = evidence.faults.pause;
-    evidence.cleanup = !daemon
-      ? 'none'
-      : daemon.exit_code === 0 && daemon.run_log?.status === '0'
-        ? 'confirmed'
-        : 'unconfirmed';
+    if (!daemon) {
+      evidence.cleanup = 'none';
+    } else if (daemon.exit_code === 0 && daemon.run_log?.status === '0') {
+      evidence.cleanup = 'confirmed';
+    } else {
+      evidence.cleanup = 'unconfirmed';
+    }
     // c4 joins with no mesh; lab deploy cannot reshape the formed mesh. The
     // advice was set before the first change that may have reached c4.
     evidence.finished_utc = io.utc();
-    io.write(join(output, 'proof6.json'), JSON.stringify(evidence, null, 2) + '\n');
+    io.write(join(output, 'proof6.json'), `${JSON.stringify(evidence, null, 2)}\n`);
   }
-  if (evidence.status === 'refused') throw new Error(evidence.error);
+  if (evidence.status === 'refused') {
+    throw new Error(evidence.error);
+  }
   return evidence;
 }
 
@@ -1482,31 +1535,42 @@ function confirmationGap(plan, evidence, four) {
   const { seed } = plan;
   const guests = [...plan.voters.map((slot) => slot.guest), staged.guest];
   const original = evidence.leader_before;
-  if (!known(original) || original.nodeId !== seed.node_id)
+  if (!known(original) || original.nodeId !== seed.node_id) {
     return 'cvl-lab-c1 was not the recorded leader before it';
+  }
   const requested = big(act.requested_mac_ns);
   const settled = big(act.confirmed_mac_ns);
-  if (requested === null || settled === null || settled < requested)
+  if (requested === null || settled === null || settled < requested) {
     return 'no timed request and settled roster';
+  }
   const sets = act.membership?.voterSets;
   if (sets?.length !== 1 || !sameIds(sets[0], four) || !sameIds(act.voters_after, four)) {
     return 'the settled roster is not the four voters';
   }
   const polls = act.polls;
-  if (!Array.isArray(polls) || !polls.length) return 'no confirmation poll';
+  if (!Array.isArray(polls) || polls.length === 0) {
+    return 'no confirmation poll';
+  }
   const deadline = confirmBy(requested, settled);
   let floor = settled;
   for (const [i, poll] of polls.entries()) {
     const sent = big(poll?.mac_sent_ns);
     const received = big(poll?.mac_received_ns);
-    if (sent === null || received === null || sent < floor || received < sent)
+    if (sent === null || received === null || sent < floor || received < sent) {
       return `confirmation poll ${i} is out of order`;
-    if (received >= deadline) return `confirmation poll ${i} ended after the time allowed`;
+    }
+    if (received >= deadline) {
+      return `confirmation poll ${i} ended after the time allowed`;
+    }
     floor = received;
   }
   const paused = big(evidence.faults?.pause?.mac_spawned_ns);
-  if (paused === null || paused < floor) return 'no leader pause after the last poll';
-  if (paused >= deadline) return 'the leader pause began after the time allowed';
+  if (paused === null || paused < floor) {
+    return 'no leader pause after the last poll';
+  }
+  if (paused >= deadline) {
+    return 'the leader pause began after the time allowed';
+  }
   const { statuses } = polls.at(-1);
   if (
     !sameIds(Object.keys(statuses ?? {}), guests) ||
@@ -1519,8 +1583,9 @@ function confirmationGap(plan, evidence, four) {
         leader.term !== original.term
       );
     })
-  )
+  ) {
     return 'the last poll does not show all four voters confirming the original leader and term';
+  }
   if (
     !isDeepStrictEqual(act.statuses, statuses) ||
     !isDeepStrictEqual(act.leader_after, statuses[seed.guest].leader)
@@ -1538,7 +1603,9 @@ export function assessProof6(plan, evidence) {
   const failures = [];
   const missing = [...(evidence.errors ?? [])];
   const notes = [];
-  if (evidence.interrupted) missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  if (evidence.interrupted) {
+    missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  }
   const staged4 = evidence.staged;
   const target = guests.find((slot) => slot.guest === evidence.target);
   const controls = staged4 ? [...voters, { ...staged, ...staged4 }] : voters;
@@ -1578,7 +1645,9 @@ export function assessProof6(plan, evidence) {
       missing.push(`${name}: clock calibration ${error.message}`);
     }
   }
-  if (!evidence.calibrated) missing.push('No clock calibration was taken.');
+  if (!evidence.calibrated) {
+    missing.push('No clock calibration was taken.');
+  }
   const map = (name, boot, value) => {
     try {
       return clocks[name]?.map(boot, value) ?? null;
@@ -1601,11 +1670,14 @@ export function assessProof6(plan, evidence) {
       otherLeader(state?.leader, seed.node_id, evidence.leader_before?.term),
     ),
   );
-  const unsettled = !four
-    ? 'cvl-lab-c4 was never staged'
-    : changed
-      ? 'a poll names another leader or term'
-      : confirmationGap(plan, evidence, four);
+  let unsettled;
+  if (!four) {
+    unsettled = 'cvl-lab-c4 was never staged';
+  } else if (changed) {
+    unsettled = 'a poll names another leader or term';
+  } else {
+    unsettled = confirmationGap(plan, evidence, four);
+  }
   if (!unsettled) {
     activation = {
       earliest_ns: act.requested_mac_ns,
@@ -1671,7 +1743,7 @@ export function assessProof6(plan, evidence) {
       BigInt(election.latest_ns) > BigInt(activation.latest_ns)
         ? BigInt(election.latest_ns)
         : BigInt(activation.latest_ns);
-    const last = rounds.length ? big(rounds.at(-1).mac_received_ns) : null;
+    const last = rounds.length > 0 ? big(rounds.at(-1).mac_received_ns) : null;
     const span = end - first;
     window = {
       from_ns: String(first),
@@ -1682,8 +1754,9 @@ export function assessProof6(plan, evidence) {
       observed_until_ns: last === null ? null : String(last),
       required_until_ns: String(end + seconds(proof6Limits.lease_s + proof6Limits.lost_margin_s)),
     };
-    if (!window.within_one_lease)
+    if (!window.within_one_lease) {
       missing.push('The membership change and the election do not fit in one 90 s lease.');
+    }
     if (last === null || last < BigInt(window.required_until_ns)) {
       missing.push('Observation ended before one lease and the loss margin after the later event.');
     }
@@ -1700,17 +1773,22 @@ export function assessProof6(plan, evidence) {
       missing.push(`${slot.guest}: no unit identity after the run.`);
       continue;
     }
-    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id)
+    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id) {
       missing.push(`${slot.guest}: guest boot changed.`);
-    if (!sameUnit(was.core, now.core)) missing.push(`${slot.guest}: daemon restarted.`);
-    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor))
+    }
+    if (!sameUnit(was.core, now.core)) {
+      missing.push(`${slot.guest}: daemon restarted.`);
+    }
+    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor)) {
       missing.push(`${slot.guest}: supervisor restarted.`);
+    }
   }
   for (const round of rounds) {
     for (const [guest, state] of Object.entries(round.status ?? {})) {
       const slot = guest === staged.guest ? staged4 : guests.find((other) => other.guest === guest);
-      if (!state.error && state.boot_id !== slot?.boot_id)
+      if (!state.error && state.boot_id !== slot?.boot_id) {
         missing.push(`Round ${round.index}: ${guest} boot changed.`);
+      }
     }
   }
 
@@ -1724,7 +1802,9 @@ export function assessProof6(plan, evidence) {
       continue;
     }
     for (const row of rows) {
-      if (row.workloadId !== evidence.workload) continue;
+      if (row.workloadId !== evidence.workload) {
+        continue;
+      }
       if (
         uuid.test(row.executionId ?? '') &&
         row.executionId !== execution &&
@@ -1758,7 +1838,7 @@ export function assessProof6(plan, evidence) {
           ({ voter, at }) =>
             at && BigInt(at.earliest_ns) > later && voter === election?.successor_guest,
         );
-  if (window && !renewedAfter.length) {
+  if (window && renewedAfter.length === 0) {
     missing.push(
       'No renewal grant from the successor is shown after both the membership change and the election.',
     );
@@ -1766,16 +1846,20 @@ export function assessProof6(plan, evidence) {
   const mapped = grants
     .filter(({ at }) => at)
     .map(({ at }) => BigInt(at.latest_ns))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    .toSorted((a, b) => Number(a > b) - Number(a < b));
   let gap = null;
-  for (let i = 1; i < mapped.length; i++)
-    if (gap === null || mapped[i] - mapped[i - 1] > gap) gap = mapped[i] - mapped[i - 1];
+  for (let i = 1; i < mapped.length; i++) {
+    if (gap === null || mapped[i] - mapped[i - 1] > gap) {
+      gap = mapped[i] - mapped[i - 1];
+    }
+  }
 
   // The protected execution never stopped on its host.
   if (target && execution) {
     const rows = evidence.supervisor?.[target.guest];
-    if (!Array.isArray(rows)) missing.push('No supervisor records from the execution host.');
-    else if (rows.some((row) => row.execution === execution && row.stopped_ns)) {
+    if (!Array.isArray(rows)) {
+      missing.push('No supervisor records from the execution host.');
+    } else if (rows.some((row) => row.execution === execution && row.stopped_ns)) {
       failures.push(
         `${target.guest}: the supervisor stopped the protected execution although a majority stayed reachable.`,
       );
@@ -1790,19 +1874,21 @@ export function assessProof6(plan, evidence) {
       missing.push('The execution host supervisor reported no deadline.');
     }
     const stopped = rounds.find((round) => round.target_scope?.populated === false);
-    if (stopped)
+    if (stopped) {
       failures.push(
         `${target.guest}: the protected execution was observed stopped in round ${stopped.index}.`,
       );
-    if (!rounds.some((round) => round.target_scope?.populated === true))
+    }
+    if (!rounds.some((round) => round.target_scope?.populated === true)) {
       missing.push('The execution was never observed running.');
+    }
   }
 
   // Nothing was removed: every original voter stays in the control set.
   const finalSets = evidence.membership_after?.current?.voterSets;
-  if (!Array.isArray(finalSets) || !finalSets.length)
+  if (!Array.isArray(finalSets) || finalSets.length === 0) {
     missing.push('The control set after the run was not read.');
-  else if (
+  } else if (
     voters.some(
       (slot) => !finalSets.every((set) => Array.isArray(set) && set.includes(slot.node_id)),
     )
@@ -1829,25 +1915,32 @@ export function assessProof6(plan, evidence) {
   const confirm = (guest, where, state) => {
     const gap = state?.error ? 'an unreadable local status' : eligibilityGap(state, expected);
     eligibility[guest] ??= { confirmed: 0, gaps: [] };
-    if (gap) eligibility[guest].gaps.push(`${where}: ${gap}`);
-    else eligibility[guest].confirmed++;
+    if (gap) {
+      eligibility[guest].gaps.push(`${where}: ${gap}`);
+    } else {
+      eligibility[guest].confirmed++;
+    }
   };
-  for (const slot of voters)
+  for (const slot of voters) {
     confirm(slot.guest, 'before the window', evidence.applied_profiles?.before?.[slot.guest]);
-  if (staged4) confirm(staged.guest, 'as a learner', staged4.status);
+  }
+  if (staged4) {
+    confirm(staged.guest, 'as a learner', staged4.status);
+  }
   for (const slot of controls) {
     // The last poll is judged as 'after the promotion'.
-    polls
-      .slice(0, -1)
-      .forEach((poll, i) =>
-        confirm(slot.guest, `confirmation poll ${i}`, poll?.statuses?.[slot.guest]),
-      );
+    for (const [i, poll] of polls.slice(0, -1).entries()) {
+      confirm(slot.guest, `confirmation poll ${i}`, poll?.statuses?.[slot.guest]);
+    }
     confirm(slot.guest, 'after the promotion', confirmed?.[slot.guest]);
-    if (slot.guest !== seed.guest)
+    if (slot.guest !== seed.guest) {
       confirm(slot.guest, 'at the election', el.statuses?.[slot.guest]);
+    }
     for (const round of rounds) {
       const state = round.status?.[slot.guest];
-      if (state || slot.guest !== seed.guest) confirm(slot.guest, `round ${round.index}`, state);
+      if (state || slot.guest !== seed.guest) {
+        confirm(slot.guest, `round ${round.index}`, state);
+      }
     }
   }
   if (!rounds.some((round) => round.status?.[seed.guest] && !round.status[seed.guest].error)) {
@@ -1861,7 +1954,9 @@ export function assessProof6(plan, evidence) {
       ([guest, record]) =>
         `${guest} (${record.gaps.slice(0, 3).join('; ')}${record.gaps.length > 3 ? '; …' : ''})`,
     );
-  if (controls.length < 4) ineligible.push('cvl-lab-c4 (never staged)');
+  if (controls.length < 4) {
+    ineligible.push('cvl-lab-c4 (never staged)');
+  }
 
   // Leadership by a voter whose controller error the profile never measured.
   // Every direct observation counts, not only agreed ones: a voter or host
@@ -1878,8 +1973,8 @@ export function assessProof6(plan, evidence) {
       );
       measuredVoters = measuredControllers(plan, evidence);
     } catch (error) {
-      missing.push('Learner timing coverage: ' + error.message);
-      ineligible.push(staged.guest + ' (unverified timing measurements)');
+      missing.push(`Learner timing coverage: ${error.message}`);
+      ineligible.push(`${staged.guest} (unverified timing measurements)`);
     }
   }
   const unmeasured = controls.filter((slot) => !measuredVoters.includes(slot.guest));
@@ -1887,9 +1982,12 @@ export function assessProof6(plan, evidence) {
   const unmeasuredLeadership = [];
   const observedTerms = new Set();
   const sight = (where, reportedBy, leader) => {
-    if (known(leader) && controls.some((slot) => slot.node_id === leader.nodeId))
+    if (known(leader) && controls.some((slot) => slot.node_id === leader.nodeId)) {
       observedTerms.add(leader.term);
-    if (!unmeasuredIds.has(leader?.nodeId)) return;
+    }
+    if (!unmeasuredIds.has(leader?.nodeId)) {
+      return;
+    }
     unmeasuredLeadership.push({
       guest: unmeasuredIds.get(leader.nodeId),
       where,
@@ -1897,22 +1995,27 @@ export function assessProof6(plan, evidence) {
       term: leader.term ?? null,
     });
   };
-  polls.forEach((poll, i) => {
-    for (const [guest, state] of Object.entries(poll?.statuses ?? {}))
+  for (const [i, poll] of polls.entries()) {
+    for (const [guest, state] of Object.entries(poll?.statuses ?? {})) {
       sight(`confirmation poll ${i}`, guest, state?.leader);
-  });
-  for (const [guest, state] of Object.entries(act.statuses ?? {}))
+    }
+  }
+  for (const [guest, state] of Object.entries(act.statuses ?? {})) {
     sight('after the promotion', guest, state?.leader);
-  (el.polls ?? []).forEach((poll, i) => {
-    for (const [guest, leader] of Object.entries(poll?.leaders ?? {}))
+  }
+  for (const [i, poll] of (el.polls ?? []).entries()) {
+    for (const [guest, leader] of Object.entries(poll?.leaders ?? {})) {
       sight(`election poll ${i}`, guest, leader);
-  });
-  for (const [guest, state] of Object.entries(el.statuses ?? {}))
+    }
+  }
+  for (const [guest, state] of Object.entries(el.statuses ?? {})) {
     sight('at the election', guest, state?.leader);
+  }
   sight('elected', 'the electorate in agreement', el.successor);
   for (const round of rounds) {
-    for (const [guest, state] of Object.entries(round.status ?? {}))
+    for (const [guest, state] of Object.entries(round.status ?? {})) {
       sight(`round ${round.index}`, guest, state?.leader);
+    }
   }
   // A grant can expose a leader whose entire term fell between status
   // polls. Its sampled term is post-decision and cannot identify the
@@ -1921,11 +2024,17 @@ export function assessProof6(plan, evidence) {
   let highestTerm = baseline;
   for (const slot of controls) {
     const rows = evidence.receipts?.[slot.guest];
-    if (!Array.isArray(rows)) continue;
+    if (!Array.isArray(rows)) {
+      continue;
+    }
     for (const row of rows) {
       const term = row.raftTermSampledAfterDecision;
-      if (Number.isSafeInteger(term) && term > highestTerm) highestTerm = term;
-      if (!unmeasuredIds.has(slot.node_id)) continue;
+      if (Number.isSafeInteger(term) && term > highestTerm) {
+        highestTerm = term;
+      }
+      if (!unmeasuredIds.has(slot.node_id)) {
+        continue;
+      }
       if (row.outcome === 'granted') {
         unmeasuredLeadership.push({
           guest: slot.guest,
@@ -1944,9 +2053,13 @@ export function assessProof6(plan, evidence) {
     }
   }
   let coveredThrough = baseline;
-  for (const term of [...observedTerms].sort((a, b) => a - b)) {
-    if (term > highestTerm) highestTerm = term;
-    if (term === coveredThrough + 1) coveredThrough = term;
+  for (const term of [...observedTerms].toSorted((a, b) => a - b)) {
+    if (term > highestTerm) {
+      highestTerm = term;
+    }
+    if (term === coveredThrough + 1) {
+      coveredThrough = term;
+    }
   }
   const firstGap = coveredThrough < highestTerm ? coveredThrough + 1 : null;
   if (firstGap !== null) {
@@ -1955,7 +2068,7 @@ export function assessProof6(plan, evidence) {
     );
   }
   const unmeasuredElected = unmeasuredIds.has(el.successor?.nodeId);
-  if (unmeasuredLeadership.length) {
+  if (unmeasuredLeadership.length > 0) {
     const leaders = [...new Set(unmeasuredLeadership.map((seen) => seen.guest))].join(', ');
     const where = [...new Set(unmeasuredLeadership.map((seen) => seen.where))];
     missing.push(
@@ -1987,7 +2100,9 @@ export function assessProof6(plan, evidence) {
       const at = /^[1-9][0-9]*$/.test(String(row.realtime_us ?? ''))
         ? BigInt(row.realtime_us) * 1000n
         : null;
-      if (at !== null && at < from) continue;
+      if (at !== null && at < from) {
+        continue;
+      }
       const entry = `${slot.guest}: ${row.condition} for ${row.node}`;
       if (row.condition === 'protected_host_loss_recorded') {
         failures.push(
@@ -2002,23 +2117,38 @@ export function assessProof6(plan, evidence) {
       }
     }
   }
-  if (suspects.length) notes.push(`Suspicion without a record: ${suspects.join(', ')}.`);
-  if (blocked.length) {
+  if (suspects.length > 0) {
+    notes.push(`Suspicion without a record: ${suspects.join(', ')}.`);
+  }
+  if (blocked.length > 0) {
     notes.push(
       `Raft refused loss admission while the wait was still running, as it does during suspicion: ${blocked.join(', ')}.`,
     );
   }
   const reference = plan.lossReference;
-  if (reference)
+  if (reference) {
     notes.push(
       `Loss reference: proof ${reference.proof} run ${reference.run_id} recorded a loss on this installation.`,
     );
+  }
+  let status;
+  if (refusals.length > 0) {
+    status = 'disabled';
+  } else if (ineligible.length > 0 || unmeasuredLeadership.length > 0 || firstGap !== null) {
+    status = 'unshown';
+  } else {
+    status = 'enabled';
+  }
+  let coverage;
+  if (unmeasuredLeadership.length > 0) {
+    coverage = 'unmeasured_leader';
+  } else if (firstGap !== null) {
+    coverage = 'unobserved_term';
+  } else {
+    coverage = 'measured_leaders';
+  }
   const lossPath = {
-    status: refusals.length
-      ? 'disabled'
-      : ineligible.length || unmeasuredLeadership.length || firstGap !== null
-        ? 'unshown'
-        : 'enabled',
+    status,
     failover_committed: plan.receipt.bootstrap_options?.protectedHostFailover === true,
     profile: {
       version: plan.profile.version,
@@ -2027,14 +2157,10 @@ export function assessProof6(plan, evidence) {
       covers_execution: plan.profile.executions.includes(execution),
       applied: expected,
     },
-    commitment: ineligible.length ? 'unconfirmed' : 'applied',
+    commitment: ineligible.length > 0 ? 'unconfirmed' : 'applied',
     measured_voters: measuredVoters,
     unmeasured_voters: measuredVoters.includes(staged.guest) ? [] : [staged.guest],
-    coverage: unmeasuredLeadership.length
-      ? 'unmeasured_leader'
-      : firstGap !== null
-        ? 'unobserved_term'
-        : 'measured_leaders',
+    coverage,
     first_unobserved_term: firstGap,
     unmeasured_leadership: unmeasuredLeadership,
     eligibility,
@@ -2042,16 +2168,24 @@ export function assessProof6(plan, evidence) {
     refusals,
     blocked,
   };
-  if (lossPath.status === 'disabled')
+  if (lossPath.status === 'disabled') {
     missing.push(`Losses are disabled, so no loss could be recorded: ${refusals.join(', ')}.`);
-  if (ineligible.length) {
+  }
+  if (ineligible.length > 0) {
     missing.push(
       'The loss path is not shown eligible throughout: the applied measured-lab profile and loss settings ' +
         `are unconfirmed on ${ineligible.join(', ')}.`,
     );
   }
 
-  const verdict = failures.length ? 'failed' : missing.length ? 'inconclusive' : 'passed';
+  let verdict;
+  if (failures.length > 0) {
+    verdict = 'failed';
+  } else if (missing.length > 0) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'passed';
+  }
   return {
     verdict,
     failures: [...new Set(failures)],
@@ -2085,12 +2219,16 @@ async function main(argv) {
   const listing = spawnSync(labPath, ['list'], { encoding: 'utf8', timeout: 60_000 });
   requireProof6(
     listing.status === 0,
-    'lab list refused the lab home: ' + String(listing.stderr).trim(),
+    `lab list refused the lab home: ${String(listing.stderr).trim()}`,
   );
   labSlotsReady(listing.stdout, [...slots, staged.guest]);
-  for (const key of Object.keys(process.env)) if (/^LIMA(CTL)?_/.test(key)) delete process.env[key];
+  for (const key of Object.keys(process.env)) {
+    if (/^LIMA(CTL)?_/.test(key)) {
+      delete process.env[key];
+    }
+  }
   process.env.LIMA_HOME = realpathSync(home);
-  const receiptBytes = read(parsed.receiptPath, 262144);
+  const receiptBytes = read(parsed.receiptPath, 262_144);
   const profileBytes = read(parsed.profilePath, 1 << 20);
   const lossBytes = parsed.lossEvidencePath ? read(parsed.lossEvidencePath, 16 << 20) : null;
   const receipt = JSON.parse(receiptBytes);
@@ -2098,7 +2236,7 @@ async function main(argv) {
     ...parsed,
     profile: JSON.parse(profileBytes),
     profileSha256: digest(profileBytes),
-    measurementBytes: parsed.measurementPaths?.map((path) => read(path, 65536)),
+    measurementBytes: parsed.measurementPaths?.map((path) => read(path, 65_536)),
     receiptPath: realpathSync(parsed.receiptPath),
     lossEvidence: lossBytes ? JSON.parse(lossBytes) : undefined,
     lossEvidenceSha256: lossBytes ? digest(lossBytes) : undefined,

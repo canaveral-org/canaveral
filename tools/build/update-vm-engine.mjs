@@ -64,12 +64,16 @@ export function readIndex(text) {
         .map((line) => /^([\w-]+): (.*)$/.exec(line)?.slice(1))
         .filter(Boolean),
     );
-    if (!fields.Package) continue;
+    if (!fields.Package) {
+      continue;
+    }
     packages.set(fields.Package, fields);
     for (const name of (fields.Provides ?? '')
       .split(',')
       .map((item) => item.trim().split(' ')[0])) {
-      if (name && !packages.has(name)) packages.set(name, fields);
+      if (name && !packages.has(name)) {
+        packages.set(name, fields);
+      }
     }
   }
   return packages;
@@ -79,16 +83,20 @@ export function readIndex(text) {
 export function closure(packages, roots) {
   const found = new Set();
   const waiting = [...roots];
-  while (waiting.length) {
+  while (waiting.length > 0) {
     const fields = packages.get(waiting.pop());
-    if (!fields || found.has(fields)) continue;
+    if (!fields || found.has(fields)) {
+      continue;
+    }
     found.add(fields);
     for (const need of [fields.Depends, fields['Pre-Depends']]
       .filter(Boolean)
       .join(',')
       .split(',')) {
       const name = /^\s*([a-z0-9.+-]+)/.exec(need)?.[1];
-      if (name) waiting.push(name);
+      if (name) {
+        waiting.push(name);
+      }
     }
   }
   return [...found];
@@ -96,8 +104,9 @@ export function closure(packages, roots) {
 
 /** The libraries that a 64-bit little-endian ELF file asks for. */
 export function neededBy(elf) {
-  if (elf.readUInt32BE(0) !== 0x7f454c46 || elf[4] !== 2 || elf[5] !== 1)
+  if (elf.readUInt32BE(0) !== 0x7f454c46 || elf[4] !== 2 || elf[5] !== 1) {
     throw new Error('not a 64-bit ELF file');
+  }
   const at = (offset) => Number(elf.readBigUInt64LE(offset));
   const segments = Array.from({ length: elf.readUInt16LE(56) }, (_, index) => {
     const start = at(32) + index * elf.readUInt16LE(54);
@@ -109,10 +118,13 @@ export function neededBy(elf) {
     };
   });
   const dynamic = segments.find((segment) => segment.type === 2);
-  if (!dynamic) return [];
+  if (!dynamic) {
+    return [];
+  }
   const entries = [];
-  for (let start = dynamic.offset; start < dynamic.offset + dynamic.size; start += 16)
+  for (let start = dynamic.offset; start < dynamic.offset + dynamic.size; start += 16) {
     entries.push([at(start), at(start + 8)]);
+  }
   const address = entries.find(([tag]) => tag === 5)[1];
   const load = segments.find(
     ({ type, address: from, size }) => type === 1 && from <= address && address < from + size,
@@ -130,14 +142,17 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 async function get(url) {
   const response = await fetch(url, { signal: AbortSignal.timeout(300_000) });
-  if (!response.ok || !response.url.startsWith('https://'))
+  if (!response.ok || !response.url.startsWith('https://')) {
     throw new Error(`${url} answered ${response.status}`);
+  }
   return Buffer.from(await response.arrayBuffer());
 }
 
 /** The file tree that a package installs, from its `data.tar.xz`. */
 function unpack(deb, folder) {
-  if (deb.toString('latin1', 0, 8) !== '!<arch>\n') throw new Error('not a package');
+  if (deb.toString('latin1', 0, 8) !== '!<arch>\n') {
+    throw new Error('not a package');
+  }
   for (let start = 8; start < deb.length;) {
     const size = Number(deb.toString('latin1', start + 48, start + 58));
     const name = deb.toString('latin1', start, start + 16).trim();
@@ -154,17 +169,24 @@ function unpack(deb, folder) {
 }
 
 /** Where a path in the tree ends, through links, as a path in the tree. */
-function follow(root, path) {
+function follow(root, start) {
+  let path = start;
   for (let steps = 0; steps < 16; steps += 1) {
     const parts = path.split('/');
     let link;
     for (let length = 1; length <= parts.length && !link; length += 1) {
       const part = parts.slice(0, length).join('/');
       const stat = lstatSync(join(root, part), { throwIfNoEntry: false });
-      if (!stat) return undefined;
-      if (stat.isSymbolicLink()) link = [part, parts.slice(length).join('/')];
+      if (!stat) {
+        return;
+      }
+      if (stat.isSymbolicLink()) {
+        link = [part, parts.slice(length).join('/')];
+      }
     }
-    if (!link) return path;
+    if (!link) {
+      return path;
+    }
     const to = readlinkSync(join(root, link[0]));
     path = posix.join(
       to.startsWith('/') ? to.slice(1) : posix.join(posix.dirname(link[0]), to),
@@ -178,8 +200,9 @@ async function pins(target, archive) {
   const release = (await get(`${archive}dists/${SUITE}/InRelease`)).toString();
   const index = `main/binary-${target.debian}/Packages.xz`;
   const packed = await get(`${archive}dists/${SUITE}/${index}`);
-  if (!release.includes(` ${sha256(packed)} `) || !release.includes(` ${index}\n`))
+  if (!release.includes(` ${sha256(packed)} `) || !release.includes(` ${index}\n`)) {
     throw new Error(`${index} is not the one that was released`);
+  }
   const text = execFileSync('xz', ['-dc'], { input: packed, maxBuffer: 1 << 28 }).toString();
   const packages = readIndex(text);
   const root = mkdtempSync(join(tmpdir(), 'vm-engine-'));
@@ -199,20 +222,23 @@ async function pins(target, archive) {
         )),
       );
     }
-    chosen.forEach((fields, number) => {
+    for (const [number, fields] of chosen.entries()) {
       const deb = debs[number];
-      if (sha256(deb) !== fields.SHA256)
+      if (sha256(deb) !== fields.SHA256) {
         throw new Error(`${fields.Filename} is not the one in the index`);
+      }
       const folder = join(root, String(number));
       mkdirSync(folder);
       unpack(deb, folder);
       for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
         const path = join(entry.parentPath, entry.name).slice(folder.length + 1);
-        if (!entry.isDirectory()) owners.set(path, fields);
+        if (!entry.isDirectory()) {
+          owners.set(path, fields);
+        }
       }
       execFileSync('cp', ['-R', `${folder}/.`, join(root, 'all/')], { stdio: 'inherit' });
       rmSync(folder, { recursive: true });
-    });
+    }
     return choose(target, join(root, 'all'), owners);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -225,9 +251,13 @@ function choose(target, tree, owners) {
   const take = (path, to, mode) => {
     const from = follow(tree, path);
     const fields = from && owners.get(from);
-    if (!fields) throw new Error(`no package has ${path}`);
+    if (!fields) {
+      throw new Error(`no package has ${path}`);
+    }
     const bytes = readFileSync(join(tree, from));
-    if (!files.has(fields)) files.set(fields, []);
+    if (!files.has(fields)) {
+      files.set(fields, []);
+    }
     files.get(fields).push({ from, to, sha256: sha256(bytes), ...(mode && { program: true }) });
     return bytes;
   };
@@ -244,32 +274,41 @@ function choose(target, tree, owners) {
   const waiting = [];
   const program = take(`usr/bin/${target.program}`, 'qemu-system', true);
   waiting.push(...neededBy(program));
-  for (const name of target.modules)
+  for (const name of target.modules) {
     waiting.push(
       ...neededBy(take(`usr/lib/${target.triplet}/qemu/${name}.so`, `modules/${name}.so`)),
     );
+  }
   const seen = new Set();
-  while (waiting.length) {
+  while (waiting.length > 0) {
     const name = waiting.pop();
-    if (seen.has(name)) continue;
+    if (seen.has(name)) {
+      continue;
+    }
     seen.add(name);
     const path = where(name);
-    if (!path) throw new Error(`no package has the library ${name}`);
+    if (!path) {
+      throw new Error(`no package has the library ${name}`);
+    }
     waiting.push(...neededBy(take(path, `lib/${name}`)));
-    if (name.startsWith('ld-linux')) take(path, 'loader', true);
+    if (name.startsWith('ld-linux')) {
+      take(path, 'loader', true);
+    }
   }
   take('usr/share/qemu/efi-virtio.rom', 'share/efi-virtio.rom');
   take('usr/share/qemu/keymaps/en-us', 'share/keymaps/en-us');
-  for (const path of target.share) take(`usr/share/${path}`, `share/${basename(path)}`);
-  target.firmware.forEach((path, index) =>
-    take(`usr/share/${path}`, ['firmware/code.fd', 'firmware/variables.fd'][index]),
-  );
+  for (const path of target.share) {
+    take(`usr/share/${path}`, `share/${basename(path)}`);
+  }
+  for (const [index, path] of target.firmware.entries()) {
+    take(`usr/share/${path}`, ['firmware/code.fd', 'firmware/variables.fd'][index]);
+  }
   // QEMU looks for a module it lacks where Debian keeps it, and stops when
   // another version is there. An empty file ends the search.
   const absent = readdirSync(join(tree, `usr/lib/${target.triplet}/qemu`))
     .map((file) => file.replace(/\.so$/, ''))
     .filter((name) => !target.modules.includes(name))
-    .sort();
+    .toSorted();
   const packages = [...files]
     .map(([fields, taken]) => ({
       name: fields.Package,
@@ -277,9 +316,9 @@ function choose(target, tree, owners) {
       path: fields.Filename,
       bytes: Number(fields.Size),
       sha256: fields.SHA256,
-      files: taken.sort((a, b) => (a.to < b.to ? -1 : 1)),
+      files: taken.toSorted((a, b) => (a.to < b.to ? -1 : 1)),
     }))
-    .sort((a, b) => (a.name < b.name ? -1 : 1));
+    .toSorted((a, b) => (a.name < b.name ? -1 : 1));
   return {
     version: packages.find(({ name }) => name === target.roots[0]).version,
     absent,

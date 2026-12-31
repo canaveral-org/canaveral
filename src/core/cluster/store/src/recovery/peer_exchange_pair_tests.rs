@@ -63,8 +63,7 @@ const MOST_INPUT_BYTES: u64 = 64 * 1024;
 fn wall() -> u64 {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|time| time.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |time| time.as_secs());
     check(seconds > 0, "wall-clock");
     seconds
 }
@@ -549,7 +548,7 @@ async fn pair_prepare_refuses_mixed_or_malformed_input_and_writes_nothing() {
             |s| {
                 s.change(1, |a| {
                     a.lost_hosts.insert(Uuid::from_u128(0xfeed));
-                })
+                });
             },
             "pair-approval-mixed",
         ),
@@ -601,7 +600,7 @@ async fn pair_prepare_refuses_mixed_or_malformed_input_and_writes_nothing() {
         assert!(work.join("fixtures").symlink_metadata().is_err());
     };
     let permit = |path: &Path, mode: u32| {
-        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap()
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
     };
     for (extra, code) in [
         ("leaf.key", "pair-input-unexpected-file"),

@@ -150,7 +150,7 @@ fn paint(bounds: Bounds<Pixels>, line: &Line, color: Hsla, window: &mut Window) 
                 point(left + measure::DOUBLE_EDGE, alone.y),
             ];
         }
-        let [start, rest @ ..] = &places[..] else {
+        let [start, rest @ ..] = &*places else {
             continue;
         };
         stroke.move_to(*start);

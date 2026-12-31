@@ -79,7 +79,7 @@ fn focus(window: &Window) -> String {
         .expect("something always has the focus");
     match element.role().unwrap() {
         Role::ScrollView => "content".into(),
-        _ => element.label().unwrap().to_string(),
+        _ => element.label().unwrap().to_owned(),
     }
 }
 
@@ -503,7 +503,7 @@ async fn a_screen_reader_gets_every_control_of_the_connection_screen(cx: &mut Te
     .unwrap();
     let signing_in = common::spoken(cx, window);
     common::click(cx, window, "open-setup");
-    let tree = signing_in.clone() + &common::spoken(cx, window);
+    let tree = signing_in + &common::spoken(cx, window);
     for name in [
         text::ACCOUNT_ID,
         text::PASSWORD,
@@ -1242,7 +1242,7 @@ async fn a_late_project_list_cannot_reopen_a_closed_menu(cx: &mut TestAppContext
                 ),
                 window,
                 cx,
-            )
+            );
         });
         window.render_frame(cx);
     })
@@ -1570,7 +1570,7 @@ async fn a_late_find_answer_from_an_old_profile_is_ignored(cx: &mut TestAppConte
     let slow = std::time::Duration::from_millis(6_000);
     cx.executor().advance_clock(slow);
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx));
     });
     run_until(cx, &fixture, "getMe", 2);
     old.send(FakeResponse::new(200, common::projects()));
@@ -2511,7 +2511,7 @@ async fn an_expired_find_cache_does_not_read_in_the_background(cx: &mut TestAppC
         .filter(|op| *op == "listServices")
         .count();
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx));
     });
     settle(cx);
     let after = common::operations(&fixture)

@@ -124,7 +124,7 @@ const FRAME: Duration = Duration::from_secs(30);
 /// The longest the controller waits for the companion to connect.
 const CONNECT: Duration = Duration::from_secs(300);
 /// The longest the controller waits for the operator's trigger.
-pub(crate) const TRIGGER_WAIT: Duration = Duration::from_secs(1800);
+pub(crate) const TRIGGER_WAIT: Duration = Duration::from_mins(30);
 
 /// The explicit, opt-in negative control, selected on BOTH guests with the
 /// same value of [`CASE_ENV`] next to the usual [`LAB_ENV`]. Unset, every
@@ -387,7 +387,7 @@ impl Credential {
     /// The one lab address of the controller: its enrolment address, on the
     /// lab network, with the private relay port.
     fn relay(&self) -> SocketAddr {
-        let [endpoint] = &self.endpoints[..] else {
+        let [endpoint] = &*self.endpoints else {
             panic!("expected the one enrolled control endpoint");
         };
         match endpoint.ip() {
@@ -736,7 +736,7 @@ pub(crate) async fn controller(
     );
     let applied = store.applied_maintenance().await.unwrap();
     let live: Vec<_> = applied.protected_executions().copied().collect();
-    let [live] = &live[..] else {
+    let [live] = &*live else {
         panic!("expected the one deployed protected execution");
     };
     assert!(live.node == trial.host && live.installation_id == trial.installation);

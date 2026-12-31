@@ -1084,22 +1084,19 @@ impl IosDriver {
                 _ => None,
             };
             if !attested {
-                let gone = match record {
-                    Some(record) => {
-                        self.host.process_absent(record.child_pid)
-                            && self.host.group_absent(record.child_pid)
-                    }
-                    None => {
-                        let supervisor = format!("lease-supervise {}", storage.path.display());
-                        let companion = Self::companion(&storage.path)
-                            .to_string_lossy()
-                            .into_owned();
-                        !self
-                            .host
-                            .command_lines()?
-                            .iter()
-                            .any(|line| line.contains(&supervisor) || line.contains(&companion))
-                    }
+                let gone = if let Some(record) = record {
+                    self.host.process_absent(record.child_pid)
+                        && self.host.group_absent(record.child_pid)
+                } else {
+                    let supervisor = format!("lease-supervise {}", storage.path.display());
+                    let companion = Self::companion(&storage.path)
+                        .to_string_lossy()
+                        .into_owned();
+                    !self
+                        .host
+                        .command_lines()?
+                        .iter()
+                        .any(|line| line.contains(&supervisor) || line.contains(&companion))
                 };
                 if !gone {
                     return restart();

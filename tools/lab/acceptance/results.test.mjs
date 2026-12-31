@@ -54,12 +54,14 @@ esac
     '/dev/shm/cvl-disk-scan.XXXXXXXX',
     '"$TMPDIR"/cvl-disk-scan.XXXXXXXX',
   );
-  if (process.platform === 'darwin') script = script.replace(' -ignore_readdir_race', '');
+  if (process.platform === 'darwin') {
+    script = script.replace(' -ignore_readdir_race', '');
+  }
   const attempts = join(tmp, 'attempts');
   const run = () =>
     spawnSync('bash', ['-c', script, 'bash', data], {
       encoding: 'utf8',
-      input: fixture + '\n',
+      input: `${fixture}\n`,
       env: {
         ...process.env,
         TMPDIR: tmp,
@@ -302,7 +304,7 @@ test('release continuity requires successful samples from the second app, API an
     );
   };
   const clean = 'ok\nok\nok\n';
-  const failed = clean + 'fail\n';
+  const failed = `${clean}fail\n`;
   const control = 'ok 1000 17 0 6 - 200\nok 1100 33 0 6 - 200\nok 1300 21 0 6 - 200\n';
   const healthy = measure(clean, control, clean);
   assert.equal(healthy.status, 0, healthy.stderr || healthy.stdout);
@@ -313,7 +315,7 @@ test('release continuity requires successful samples from the second app, API an
   assert.match(healthy.stdout, /slowest_api_ms=33 slowest_api_at_ms=1100/);
   assert.match(healthy.stdout, /leader_start.*leader_change.*leader_end/);
   assert.equal(measure(failed, control, clean).status, 1);
-  const apiFailure = measure(clean, control + 'fail 1190 25 7 - unavailable 503\n', clean);
+  const apiFailure = measure(clean, `${control}fail 1190 25 7 - unavailable 503\n`, clean);
   assert.equal(apiFailure.status, 1);
   assert.match(
     apiFailure.stdout,
@@ -336,8 +338,9 @@ test('a release leader change counts only when another node leads in a later ter
     next,
     { stop = 0, result = 'installed', ends = 'off', last = next, off = 'inactive' } = {},
   ) => {
-    for (const name of ['stopped', 'restarted', 'ended', 'restart-probes-ended'])
+    for (const name of ['stopped', 'restarted', 'ended', 'restart-probes-ended']) {
       rmSync(join(tmp, name), { force: true });
+    }
     writeFileSync(join(tmp, 'events'), '');
     const run = spawnSync(
       'bash',
@@ -453,7 +456,7 @@ test('a release leader change counts only when another node leads in a later ter
   for (const [reason, [next, options]] of Object.entries(failures)) {
     const run = replace('known guest-1 4', next, options);
     assert.equal(run.status, 1, reason);
-    assert.equal(run.events.at(-1), 'first start', reason + ' still starts the old leader');
+    assert.equal(run.events.at(-1), 'first start', `${reason} still starts the old leader`);
   }
 });
 
@@ -474,7 +477,7 @@ test('hand changes count only when exactly the chosen copies run on the hosts', 
   writeFileSync(join(tmp, 'group-J.sh'), readFileSync(new URL('./group-J.sh', import.meta.url)));
   writeFileSync(join(tmp, 'nodes.tsv'), 'n1 a\nn2 b\nn3 c\nn4 d\nn5 e\nn6 f\n');
   const executable = (name, body) =>
-    writeFileSync(join(bin, name), '#!/usr/bin/env bash\n' + body, { mode: 0o700 });
+    writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}`, { mode: 0o700 });
   executable('sudo', 'shift; exec "$@"\n');
   executable('find', 'printf "%s\\n" "$FIXTURE/bin/ctr"\n');
   executable(
@@ -490,17 +493,17 @@ esac
   const id = '00000000-0000-4000-8000-000000000001';
   const task = (pid, replica, permit, args, labels) => {
     mkdirSync(join(tmp, 'proc', pid), { recursive: true });
-    writeFileSync(join(tmp, 'proc', pid, 'cmdline'), args.join('\0') + '\0');
+    writeFileSync(join(tmp, 'proc', pid, 'cmdline'), `${args.join('\0')}\0`);
     const execution = [
       id,
       id,
       3,
       replica,
       1,
-      '00000000-0000-0000-0000-' + permit.toString(16).padStart(12, '0'),
+      `00000000-0000-0000-0000-${permit.toString(16).padStart(12, '0')}`,
     ].join(':');
     writeFileSync(
-      join(tmp, 'labels', 'copy-' + pid),
+      join(tmp, 'labels', `copy-${pid}`),
       JSON.stringify({ Labels: labels ?? { 'canaveral.execution': execution } }),
     );
   };
@@ -526,15 +529,13 @@ esac
     hosts,
     { web = service(...ready), witness = service(report(0, 190)), state = 'RUNNING' } = {},
   ) => {
-    hosts.forEach((pids, index) => {
-      const file = join(tmp, 'n' + (index + 4));
+    for (const [index, pids] of hosts.entries()) {
+      const file = join(tmp, `n${index + 4}`);
       rmSync(file, { force: true });
-      if (pids)
-        writeFileSync(
-          file,
-          pids.map((pid) => 'copy-' + pid + ' ' + pid + ' ' + state + '\n').join(''),
-        );
-    });
+      if (pids) {
+        writeFileSync(file, pids.map((pid) => `copy-${pid} ${pid} ${state}\n`).join(''));
+      }
+    }
     return spawnSync(
       'bash',
       [
@@ -558,7 +559,7 @@ esac
           FIXTURE: tmp,
           CVL_TEST_TMP: tmp,
           CVL_SSH: join(bin, 'ssh'),
-          PATH: bin + ':' + process.env.PATH,
+          PATH: `${bin}:${process.env.PATH}`,
         },
       },
     );
@@ -935,8 +936,11 @@ test('CLI refusal diagnostics show the exit and problem, with bounded redacted t
     'cli_exit=2 problem=none message="error: unknown argument"',
   );
   const report = cliRefusal(
-    'warning\n' +
-      JSON.stringify({ code: 'outcome_unknown', apiCode: code, title: 'source '.repeat(60) }),
+    `warning\n${JSON.stringify({
+      code: 'outcome_unknown',
+      apiCode: code,
+      title: 'source '.repeat(60),
+    })}`,
     8,
   );
   assert.ok(report.startsWith('cli_exit=8 problem=hostname_address_source_unconfirmed message='));
@@ -997,17 +1001,17 @@ test('key retirement fails if any managed key file still holds the old key', (t)
   const script = fileURLToPath(new URL('./secrets-key-files.sh', import.meta.url));
   const run = (mode, input) => spawnSync('bash', [script, mode, key], { encoding: 'utf8', input });
   const previous = 'synthetic-previous-key';
-  writeFileSync(key + '.offered', previous);
+  writeFileSync(`${key}.offered`, previous);
   const current = run('current');
   assert.equal(current.status, 0, current.stderr);
   assert.match(current.stdout, /^[0-9a-f]{64}\n$/);
 
   writeFileSync(key, 'synthetic-successor-key');
   assert.equal(run('retired', current.stdout).status, 1);
-  rmSync(key + '.offered');
+  rmSync(`${key}.offered`);
   for (const left of [
-    key + '.key-synthetic-id',
-    key + '.candidate-synthetic-id',
+    `${key}.key-synthetic-id`,
+    `${key}.candidate-synthetic-id`,
     join(tmp, '.tmpSynthetic'),
   ]) {
     writeFileSync(left, previous);
@@ -1091,11 +1095,8 @@ cat "$CVL_REPORT_FIXTURE/$address"
   );
   const leader = '00000000-0000-0000-0000-000000000003';
   // Report and RaftLeader wire names from local_status.rs, with fixed times.
-  const sample = (
-    address,
-    status = { status: 'known', nodeId: leader, term: 4 },
-    reportedAt = 104,
-  ) => {
+  const knownLeader = { status: 'known', nodeId: leader, term: 4 };
+  const sample = (address, status = knownLeader, reportedAt = 104) => {
     const report = {
       stateDirectory: '/var/lib/canaveral-core/store',
       reportedAt,
@@ -1107,12 +1108,12 @@ cat "$CVL_REPORT_FIXTURE/$address"
       raftLeader: status,
       member: false,
     };
-    writeFileSync(join(tmp, address), '105 102\n' + JSON.stringify(report));
+    writeFileSync(join(tmp, address), `105 102\n${JSON.stringify(report)}`);
   };
   const settle = (script, nodes = 'one two three host') =>
     spawnSync(
       'bash',
-      ['-euc', 'set -o pipefail; source "$CVL_CONTROL_HELPERS"; sleep() { :; }; ' + script],
+      ['-euc', `set -o pipefail; source "$CVL_CONTROL_HELPERS"; sleep() { :; }; ${script}`],
       {
         encoding: 'utf8',
         env: {
@@ -1124,7 +1125,9 @@ cat "$CVL_REPORT_FIXTURE/$address"
         },
       },
     );
-  for (const address of ['one', 'two', 'three']) sample(address);
+  for (const address of ['one', 'two', 'three']) {
+    sample(address);
+  }
   const known = settle('settled_control_term');
   assert.equal(known.status, 0, known.stderr);
   assert.deepEqual(JSON.parse(known.stdout), [leader, 4]);
@@ -1196,7 +1199,7 @@ test('continuous requests fail on a long gap, many failures or no answer at the 
       { length: 240 },
       (_, index) => `${index * 250} ${answered(index * 250) ? 1 : 0}`,
     );
-    writeFileSync(file, lines.join('\n') + '\n');
+    writeFileSync(file, `${lines.join('\n')}\n`);
     return spawnSync(
       'bash',
       ['-euc', 'source "$1"; continuous_requests "$2" 0 60000', 'bash', control, file],
@@ -1276,12 +1279,13 @@ test('the first reservation of a service comes from any control node, after the 
   const ssh = join(tmp, 'ssh');
   writeFileSync(ssh, '#!/usr/bin/env bash\ncat "$CVL_JOURNALS/$1"\n', { mode: 0o700 });
   const line = (service, timestamp, condition = 'control_replacement_reserved') =>
-    JSON.stringify({ timestamp, level: 'INFO', fields: { condition, service, replica: 1 } }) + '\n';
+    `${JSON.stringify({ timestamp, level: 'INFO', fields: { condition, service, replica: 1 } })}\n`;
   writeFileSync(
     join(tmp, 'one'),
-    'plain text\n"a string"\n' +
-      line('high', '2026-12-30T01:00:00.900000Z') +
-      line('high', '2026-12-30T01:00:05.250999Z', 'control_replacement_offered'),
+    `plain text\n"a string"\n${line(
+      'high',
+      '2026-12-30T01:00:00.900000Z',
+    )}${line('high', '2026-12-30T01:00:05.250999Z', 'control_replacement_offered')}`,
   );
   writeFileSync(
     join(tmp, 'two'),
@@ -1430,7 +1434,9 @@ test('HTTPS host loss requires four visits per second to each survivor and autom
       response(first, at, first),
       response(second, at, second),
     );
-    if (at >= cut) cutting.push(response(lost, at, null));
+    if (at >= cut) {
+      cutting.push(response(lost, at, null));
+    }
   }
   assert.equal(lossEvidence(cutting, addresses, lost, from, cut, to + 1000).passed, true);
   // An app that still fails now and then at the end has not settled.
@@ -1464,10 +1470,9 @@ test('device probe sends the same proof to each voter and distinguishes a refusa
     } else {
       const problem = JSON.stringify({ code: 'client_device_revoked' });
       socket.end(
-        'HTTP/1.1 401 Unauthorized\r\nContent-Length: ' +
-          Buffer.byteLength(problem) +
-          '\r\nConnection: close\r\n\r\n' +
+        `HTTP/1.1 401 Unauthorized\r\nContent-Length: ${Buffer.byteLength(
           problem,
+        )}\r\nConnection: close\r\n\r\n${problem}`,
       );
     }
   });
@@ -1478,15 +1483,18 @@ test('device probe sends the same proof to each voter and distinguishes a refusa
   const proof = 'fixture-id fixture-proof';
   const voters = ['/voter/1', '/voter/2', '/voter/3'];
   const probe = (path) => probeDevice(port, authority, path, 'Bearer fixture-session', proof);
-  assert.deepEqual(await Promise.all(voters.map(probe)), Array(3).fill({ status: 101 }));
+  assert.deepEqual(
+    await Promise.all(voters.map(probe)),
+    Array.from({ length: 3 }, () => ({ status: 101 })),
+  );
   removed = true;
   assert.deepEqual(
     await Promise.all(voters.map(probe)),
-    Array(3).fill({ status: 401, code: 'client_device_revoked' }),
+    Array.from({ length: 3 }, () => ({ status: 401, code: 'client_device_revoked' })),
   );
   assert.deepEqual(
-    calls.map((call) => call.path).sort(),
-    [...voters, ...voters].sort().map((path) => '/api/v1' + path),
+    calls.map((call) => call.path).toSorted(),
+    [...voters, ...voters].toSorted().map((path) => `/api/v1${path}`),
   );
   assert.ok(
     calls.every(
@@ -1545,13 +1553,13 @@ test('device listener evidence rejects a client that died for a different reason
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const log = join(tmp, 'device-listener.log');
   const revoked = '{"code":"client_device_revoked"}\n';
-  writeFileSync(log, revoked + '{"code":"network_error","title":"client_device_revoked"}\n');
+  writeFileSync(log, `${revoked}{"code":"network_error","title":"client_device_revoked"}\n`);
   await assert.rejects(
     requireDeviceListenerRevocation(log, 0),
     /did not report client_device_revoked/,
   );
 
-  writeFileSync(log, '{"event":"waiting","problem":{"code":"unavailable"}}\n' + revoked);
+  writeFileSync(log, `{"event":"waiting","problem":{"code":"unavailable"}}\n${revoked}`);
   await requireDeviceListenerRevocation(log, 0);
 });
 
@@ -1747,7 +1755,7 @@ test('installed renewal projects the survivor journal without request data', (t)
   const timestamp = '2026-12-30T08:13:27.350Z';
   writeFileSync(
     join(tmp, 'journal'),
-    [
+    `${[
       {
         timestamp,
         fields: { message: 'api request', status: 503, authorization: 'private value' },
@@ -1761,7 +1769,7 @@ test('installed renewal projects the survivor journal without request data', (t)
       { timestamp, fields: { message: 'private response body' } },
     ]
       .map((row) => JSON.stringify(row))
-      .join('\n') + '\n',
+      .join('\n')}\n`,
   );
   const result = spawnSync(
     'bash',
@@ -1833,28 +1841,30 @@ if [[ $1 == off ]]; then printf '2000\\n' >"$CVL_TEST_TMP/time"; fi
   writeFileSync(join(tmp, 'nodes.tsv'), 'first a\nsecond b\nthird c\n');
   writeFileSync(
     join(tmp, 'terms'),
-    (
+    `${(
       terms ?? [
         ['a', 5],
         ['a', 5],
       ]
     )
       .map((term) => JSON.stringify(term))
-      .join('\n') + '\n',
+      .join('\n')}\n`,
   );
   writeFileSync(
     join(tmp, 'roster'),
     JSON.stringify({ current: { voterSets: [voters] }, pending: null }),
   );
-  const samples = [],
-    direct = [];
-  for (let at = 1000; at <= 169000; at += 250) {
-    const failed = at >= 152000 && (failedRecovery || (recoverySpikes && at % 500 === 0));
+  const samples = [];
+  const direct = [];
+  for (let at = 1000; at <= 169_000; at += 250) {
+    const failed = at >= 152_000 && (failedRecovery || (recoverySpikes && at % 500 === 0));
     samples.push(`${at} ${failed ? '0 3000 28 000' : '1 30 0 200'}`);
-    if (at % 1000 === 0) direct.push(`${at} ${failedDirect && at === 3000 ? 0 : 1}`);
+    if (at % 1000 === 0) {
+      direct.push(`${at} ${failedDirect && at === 3000 ? 0 : 1}`);
+    }
   }
-  writeFileSync(join(tmp, 'samples'), samples.join('\n') + '\n');
-  writeFileSync(join(tmp, 'direct'), direct.join('\n') + '\n');
+  writeFileSync(join(tmp, 'samples'), `${samples.join('\n')}\n`);
+  writeFileSync(join(tmp, 'direct'), `${direct.join('\n')}\n`);
   writeFileSync(join(tmp, 'renewal-trace.log'), '');
   const result = spawnSync(
     'bash',

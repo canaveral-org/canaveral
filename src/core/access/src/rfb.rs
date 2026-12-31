@@ -195,14 +195,10 @@ impl DisplayStream {
                         .unwrap_or(ErrorCode::CapabilityChannelLost)
                 } => return Err(reason),
                 received = &mut result => {
-                    match received {
-                        Ok(frame) => break frame?,
-                        Err(_) => {
-                            let terminal = self.frames.wait_for(Result::is_err).await;
-                            return Err(terminal.ok().and_then(|state| state.as_ref().err().copied())
-                                .unwrap_or(ErrorCode::CapabilityChannelLost));
-                        }
-                    }
+                    if let Ok(frame) = received { break frame? }
+                    let terminal = self.frames.wait_for(Result::is_err).await;
+                    return Err(terminal.ok().and_then(|state| state.as_ref().err().copied())
+                        .unwrap_or(ErrorCode::CapabilityChannelLost));
                 }
                 _ = activity.tick() => self.delivered(),
             }
@@ -520,8 +516,8 @@ impl RfbProvider {
     ) -> CapabilityResult<()> {
         {
             let mut slot = self.state.lock().map_err(|_| ErrorCode::Internal)?;
-            Self::state(&mut slot, channel)?;
-        }
+            Self::state(&mut slot, channel)?
+        };
         let mut writer = connection.writer.lock().await;
         connection
             .frames
@@ -562,7 +558,7 @@ async fn pump(
     mut requests: mpsc::Receiver<Demand>,
 ) -> CapabilityResult<()> {
     let mut next = Instant::now();
-    let mut sequence = 0u64;
+    let mut sequence = 0_u64;
     let mut incremental = false;
     while let Some(mut request) = requests.recv().await {
         loop {

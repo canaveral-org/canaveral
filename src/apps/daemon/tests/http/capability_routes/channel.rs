@@ -240,7 +240,7 @@ async fn public_websocket_transfers_large_files_and_reports_uncertain_publish() 
             };
             match expected {
                 Reply::Ok(value) => {
-                    assert_eq!(reply, serde_json::json!({"type": "result", "value": value}))
+                    assert_eq!(reply, serde_json::json!({"type": "result", "value": value}));
                 }
                 Reply::Error(contract::Error::Io) => {
                     assert_eq!(reply["type"], "problem");

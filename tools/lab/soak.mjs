@@ -28,7 +28,7 @@ const scope =
   'Single-Mac VM rehearsal of a jittery, lossy network. Not phase 1 proof 11, which needs real machines on a home network.';
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const ns = /^(0|[1-9][0-9]{0,19})$/;
-const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const exitCodes = { passed: 0, failed: 1, inconclusive: 3 };
 // A user-v2 guest address without leading zeros. Lima's gateway takes .1
 // when SSH has its own link and .2 when SSH shares the user-v2 link, so a
@@ -41,7 +41,9 @@ export const soakLinks = Object.freeze({
 });
 
 function requireSoak(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 // Validate the deployment receipt and derive each guest's impaired peers:
@@ -60,7 +62,7 @@ export function soakPlan(receipt, hostName, workload, seconds, measured = false)
           uuid.test(slot.boot_id) &&
           uuid.test(slot.node_id) &&
           managementIpv4.test(slot.management_ipv4) &&
-          slot.mesh?.endpoint === '198.18.124.' + (i + 1),
+          slot.mesh?.endpoint === `198.18.124.${i + 1}`,
       ) &&
       new Set(receipt.guests.map((slot) => slot.management_ipv4)).size === names.length &&
       new Set(receipt.guests.map((slot) => slot.node_id)).size === names.length &&
@@ -88,7 +90,7 @@ export function soakPlan(receipt, hostName, workload, seconds, measured = false)
     Number.isSafeInteger(seconds) && seconds >= soakLimits.min_s && seconds <= soakLimits.max_s,
     `The soak lasts ${soakLimits.min_s} to ${soakLimits.max_s} seconds.`,
   );
-  const guests = receipt.guests.map((slot, i) => ({
+  const guests = receipt.guests.map((slot) => ({
     guest: slot.guest,
     role: slot.expected_role,
     node_id: slot.node_id,
@@ -98,9 +100,9 @@ export function soakPlan(receipt, hostName, workload, seconds, measured = false)
     placement: slot.placement,
   }));
   for (const slot of guests) {
-    slot.targets = guests
-      .filter((other) => other !== slot)
-      .flatMap((other) => [other.management_ipv4, other.endpoint]);
+    slot.targets = guests.flatMap((other) =>
+      other !== slot ? [other.management_ipv4, other.endpoint] : [],
+    );
   }
   const host = guests.find((slot) => slot.guest === hostName && slot.role === 'host');
   requireSoak(
@@ -163,19 +165,22 @@ export function assessSoak({
   interrupted,
   errors = [],
 }) {
-  const falseLoss = [],
-    replacement = [],
-    stop = [],
-    disruption = [],
-    missing = [...errors],
-    suspects = [];
+  const falseLoss = [];
+  const replacement = [];
+  const stop = [];
+  const disruption = [];
+  const missing = [...errors];
+  const suspects = [];
   const otherHost = [];
   const blockedLoss = [];
-  if (!expectedTiming)
+  if (!expectedTiming) {
     missing.push(
       'No verified loss profile covered this execution. Failover eligibility was unproven.',
     );
-  if (interrupted) missing.push('The soak was interrupted before its full duration.');
+  }
+  if (interrupted) {
+    missing.push('The soak was interrupted before its full duration.');
+  }
   const window = (guest) =>
     starts[guest] && heals[guest] && { from: starts[guest].before, to: heals[guest].at };
 
@@ -186,8 +191,9 @@ export function assessSoak({
       missing.push(`${slot.guest}: no confirmed impairment start.`);
       continue;
     }
-    if (start.profile?.netem !== soakProfile.netem)
+    if (start.profile?.netem !== soakProfile.netem) {
       missing.push(`${slot.guest}: unexpected netem profile.`);
+    }
     if (!heal) {
       missing.push(`${slot.guest}: impairment removal was not confirmed.`);
       continue;
@@ -198,8 +204,9 @@ export function assessSoak({
     } else if (heal.recovery?.by !== 'heal' || heal.recovery?.restored !== true) {
       missing.push(`${slot.guest}: removal did not restore the original qdiscs.`);
     }
-    if (!(Number(heal.netem?.packets) > 0))
+    if (!(Number(heal.netem?.packets) > 0)) {
       missing.push(`${slot.guest}: netem recorded no impaired packets.`);
+    }
     if (!sameQdiscs(heal.qdiscs_after, checks[slot.guest]?.qdiscs)) {
       missing.push(`${slot.guest}: qdiscs after removal differ from the preflight.`);
     }
@@ -215,8 +222,10 @@ export function assessSoak({
   for (const round of rounds) {
     const gaps =
       round.guests.filter((sample) => sample.error).length + (round.scope?.error ? 1 : 0);
-    if (gaps) missing.push(`Round ${round.index}: ${gaps} observation(s) failed.`);
-    round.guests.forEach((sample, i) => {
+    if (gaps) {
+      missing.push(`Round ${round.index}: ${gaps} observation(s) failed.`);
+    }
+    for (const [i, sample] of round.guests.entries()) {
       if (
         !sample.error &&
         (sample.boot_id !== guests[i].boot_id || sample.service_state !== 'active')
@@ -232,14 +241,16 @@ export function assessSoak({
           `Round ${round.index}: ${guests[i].guest} no longer confirms the loss profile.`,
         );
       }
-    });
+    }
     if (round.scope && !round.scope.error && round.scope.populated !== true) {
       stop.push(`Round ${round.index}: the protected VM scope was empty on ${host.guest}.`);
     }
   }
-  if (!finalScope || finalScope.error) missing.push('No final VM scope observation.');
-  else if (finalScope.populated !== true)
+  if (!finalScope || finalScope.error) {
+    missing.push('No final VM scope observation.');
+  } else if (finalScope.populated !== true) {
     stop.push(`The protected VM scope was empty on ${host.guest} after the soak.`);
+  }
 
   if (!Array.isArray(supervisor)) {
     missing.push('No supervisor evidence from the protected host.');
@@ -272,7 +283,9 @@ export function assessSoak({
       missing.push(`${slot.guest}: no heartbeat receipts.`);
       continue;
     }
-    if (!span) continue;
+    if (!span) {
+      continue;
+    }
     const during = rows.filter(
       (row) =>
         row.workloadId === workload &&
@@ -301,16 +314,22 @@ export function assessSoak({
     const grants = ours
       .filter((row) => row.outcome === 'granted')
       .map((row) => BigInt(row.received.boot_ns))
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      .toSorted((a, b) => Number(a > b) - Number(a < b));
     renewals.granted += grants.length;
     renewals.refused += ours.filter((row) => row.outcome === 'refused').length;
     let gap = 0n;
-    for (let i = 1; i < grants.length; i++)
-      if (grants[i] - grants[i - 1] > gap) gap = grants[i] - grants[i - 1];
-    if (grants.length > 1) renewals.max_grant_gap_ns[slot.guest] = String(gap);
+    for (let i = 1; i < grants.length; i++) {
+      if (grants[i] - grants[i - 1] > gap) {
+        gap = grants[i] - grants[i - 1];
+      }
+    }
+    if (grants.length > 1) {
+      renewals.max_grant_gap_ns[slot.guest] = String(gap);
+    }
   }
-  if (renewals.granted === 0)
+  if (renewals.granted === 0) {
     missing.push('No renewal grant for the protected execution during the soak.');
+  }
 
   for (const slot of guests) {
     const seen = conditions[slot.guest];
@@ -322,25 +341,36 @@ export function assessSoak({
     // The guest query includes two minutes of history for finding the last
     // live deadline. Without a start, that history cannot prove a fault.
     for (const row of seen.core) {
-      if (!from) break;
+      if (!from) {
+        break;
+      }
       // Count an entry without a usable timestamp rather than drop it.
       const at = /^[1-9][0-9]*$/.test(String(row.realtime_us ?? ''))
-        ? String(row.realtime_us) + '000'
+        ? `${String(row.realtime_us)}000`
         : null;
-      if (from && at && !atLeast(at, from)) continue;
+      if (from && at && !atLeast(at, from)) {
+        continue;
+      }
       const entry = `${slot.guest}: ${row.condition} for node ${row.node}`;
-      if (row.condition === 'protected_host_loss_recorded') falseLoss.push(entry);
+      if (row.condition === 'protected_host_loss_recorded') {
+        falseLoss.push(entry);
+      }
       // The detector asks for admission from the first suspect interval.
       // Raft is expected to refuse until the full loss bound has elapsed.
-      else if (row.condition === 'loss_raft_admission_refused') blockedLoss.push(entry);
-      else if (profileGaps.has(row.condition)) {
+      else if (row.condition === 'loss_raft_admission_refused') {
+        blockedLoss.push(entry);
+      } else if (profileGaps.has(row.condition)) {
         blockedLoss.push(entry);
         missing.push(`${entry}: loss timing was not qualified.`);
-      } else if (row.condition === 'protected_vm_replacement') replacement.push(entry);
-      else if (row.condition === 'protected_host_suspect') suspects.push(entry);
+      } else if (row.condition === 'protected_vm_replacement') {
+        replacement.push(entry);
+      } else if (row.condition === 'protected_host_suspect') {
+        suspects.push(entry);
+      }
     }
-    if (slot.role === 'host' && !Array.isArray(seen.supervisor))
+    if (slot.role === 'host' && !Array.isArray(seen.supervisor)) {
       missing.push(`${slot.guest}: no supervisor records.`);
+    }
     if (
       slot === host &&
       Array.isArray(seen.supervisor) &&
@@ -355,18 +385,28 @@ export function assessSoak({
       // whether one of these executions replaced it.
       const from = starts[slot.guest]?.before?.boottime_ns;
       for (const row of seen.supervisor) {
-        if (row.boot === slot.boot_id && from && atLeast(row.deadline_ns, from))
+        if (row.boot === slot.boot_id && from && atLeast(row.deadline_ns, from)) {
           otherHost.push(row.execution);
+        }
       }
     }
   }
   for (const [guest, clock] of Object.entries(clocks)) {
-    if (clock?.error) missing.push(`${guest}: clock calibration ${clock.error}`);
+    if (clock?.error) {
+      missing.push(`${guest}: clock calibration ${clock.error}`);
+    }
   }
 
   const failures = { false_loss: falseLoss, replacement, stop, disruption };
   const failed = Object.values(failures).some((list) => list.length);
-  const verdict = failed ? 'failed' : missing.length ? 'inconclusive' : 'passed';
+  let verdict;
+  if (failed) {
+    verdict = 'failed';
+  } else if (missing.length > 0) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'passed';
+  }
   return {
     verdict,
     ...failures,
@@ -483,7 +523,9 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const calibrated = [host, ...controls];
@@ -545,7 +587,7 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
     const checks = await Promise.all(
       guests.map((slot) => io.soak(slot, 'check', slot.management_ipv4)),
     );
-    checks.forEach((check, i) => {
+    for (const [i, check] of checks.entries()) {
       requireSoak(
         check.guest === guests[i].guest &&
           check.address === guests[i].management_ipv4 &&
@@ -559,7 +601,7 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
         `${guests[i].guest}: the preflight reported an unexpected user-v2 link or gateway.`,
       );
       evidence.checks[guests[i].guest] = check;
-    });
+    }
     const leaderSlot = controls.find((slot) => slot.node_id === leader.nodeId);
     const initial = await io.deploy(leaderSlot, 'proof4-receipts', workload, since(leaderSlot));
     const grant = initial.findLast(
@@ -596,7 +638,7 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
         ),
       ),
     );
-    starts.forEach((start, i) => {
+    for (const [i, start] of starts.entries()) {
       const check = evidence.checks[guests[i].guest];
       if (
         start.error ||
@@ -616,14 +658,18 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
           mac_received_ns: start.mac_received_ns,
         };
       }
-    });
+    }
     // Observe only a fully applied impairment; a partial one is healed below.
     const began = io.now();
-    const end = evidence.errors.length ? began : began + seconds * 1000;
+    const end = evidence.errors.length > 0 ? began : began + seconds * 1000;
     for (let index = 0; !abort.signal.aborted && io.now() < end; index++) {
       const due = began + index * soakLimits.round_s * 1000;
-      if (io.now() < due) await io.sleep(Math.min(due, end) - io.now(), abort.signal);
-      if (abort.signal.aborted || io.now() >= end) break;
+      if (io.now() < due) {
+        await io.sleep(Math.min(due, end) - io.now(), abort.signal);
+      }
+      if (abort.signal.aborted || io.now() >= end) {
+        break;
+      }
       const samples = await Promise.all([
         ...guests.map((slot) => timed(() => io.deploy(slot, 'status'))),
         timed(() => io.deploy(host, 'proof4-scope', evidence.execution)),
@@ -664,7 +710,7 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
       attempted.map((slot) => timed(() => io.soak(slot, 'heal', slot.management_ipv4, id))),
     );
     evidence.cleanup = {};
-    heals.forEach((heal, i) => {
+    for (const [i, heal] of heals.entries()) {
       const guest = attempted[i].guest;
       if (heal.error || heal.value?.id !== id) {
         evidence.cleanup[guest] = heal.error ?? 'unexpected receipt';
@@ -676,7 +722,7 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
           mac_received_ns: heal.mac_received_ns,
         };
       }
-    });
+    }
     evidence.finished_utc = io.utc();
   }
 
@@ -698,9 +744,9 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
         const seen = await Promise.all(
           guests.map((slot) => timed(() => io.soak(slot, 'conditions', since(slot)))),
         );
-        seen.forEach((row, i) => {
+        for (const [i, row] of seen.entries()) {
           evidence.conditions[guests[i].guest] = row.error ? { error: row.error } : row.value;
-        });
+        }
         for (const slot of calibrated) {
           const pair = { before: before[slot.guest], after: anchors[slot.guest] };
           try {
@@ -757,14 +803,18 @@ export async function runSoak({ receipt, hostName, workload, output, seconds, ti
     io.signals.off('SIGINT', onInt);
     io.signals.off('SIGTERM', onTerm);
     const cleanup = Object.values(evidence.cleanup ?? {});
-    evidence.cleanup_status = !cleanup.length
-      ? 'not-started'
-      : cleanup.every((state) => state === 'removed')
-        ? 'removed'
-        : 'failed';
-    io.write(join(output, 'soak.json'), JSON.stringify(evidence, null, 2) + '\n');
+    if (cleanup.length === 0) {
+      evidence.cleanup_status = 'not-started';
+    } else if (cleanup.every((state) => state === 'removed')) {
+      evidence.cleanup_status = 'removed';
+    } else {
+      evidence.cleanup_status = 'failed';
+    }
+    io.write(join(output, 'soak.json'), `${JSON.stringify(evidence, null, 2)}\n`);
   }
-  if (evidence.status === 'refused') throw new Error(evidence.error);
+  if (evidence.status === 'refused') {
+    throw new Error(evidence.error);
+  }
   return evidence;
 }
 
@@ -776,7 +826,7 @@ async function main([
   seconds = String(soakLimits.default_s),
   timingPath,
 ]) {
-  const receipt = JSON.parse(read(receiptPath, 262144));
+  const receipt = JSON.parse(read(receiptPath, 262_144));
   requireSoak(/^[1-9][0-9]*$/.test(seconds), 'Expected the soak duration in whole seconds.');
   const timingProfile = timingPath === undefined ? undefined : read(timingPath, 1 << 20);
   const evidence = await runSoak(

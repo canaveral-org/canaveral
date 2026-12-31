@@ -191,12 +191,11 @@ async fn fetch(
         }
         let (folder, started) = (directory.to_owned(), out.take());
         let file = on_disk(move || {
-            let mut file = match started {
-                Some(file) => file,
-                None => {
-                    refuse_without_room(part.size, free(&folder)?).map_err(io::Error::other)?;
-                    partial(&folder, FETCHED)?
-                }
+            let mut file = if let Some(file) = started {
+                file
+            } else {
+                refuse_without_room(part.size, free(&folder)?).map_err(io::Error::other)?;
+                partial(&folder, FETCHED)?
             };
             file.write_all(&bytes)?;
             Ok(file)

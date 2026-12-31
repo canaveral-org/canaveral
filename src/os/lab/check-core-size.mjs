@@ -26,7 +26,9 @@ const limits = {
 };
 const [variant, target, slot, boot, ...packs] = process.argv.slice(2);
 try {
-  if (!['plain', 'daemon'].includes(variant)) throw new Error('Expected a plain or daemon build');
+  if (!['plain', 'daemon'].includes(variant)) {
+    throw new Error('Expected a plain or daemon build');
+  }
   const { architecture, coreBytes } = measureCore(slot, boot);
   if (architecture !== (target === 'x86-64' ? 'amd64' : target)) {
     throw new Error(`Boot image architecture does not match ${target}`);
@@ -38,17 +40,23 @@ try {
       return [`Driver pack ${name}`, name, statSync(path).size];
     }),
   ];
-  for (const [label, key, bytes] of sizes)
+  for (const [label, key, bytes] of sizes) {
     console.log(`${label}: ${bytes} of ${limits[target][key]} bytes`);
+  }
   const problems = sizes
     .filter(([, key, bytes]) => !(bytes <= limits[target][key]))
     .map(
       ([label, key, bytes]) =>
         `${target} ${variant}: ${label} is ${bytes} bytes, above its ${limits[target][key]}-byte limit`,
     );
-  for (const name of driverPacks)
-    if (!sizes.some(([, key]) => key === name)) problems.push(`Missing driver pack: ${name}`);
-  if (problems.length) throw new Error(problems.join('\n'));
+  for (const name of driverPacks) {
+    if (!sizes.some(([, key]) => key === name)) {
+      problems.push(`Missing driver pack: ${name}`);
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(problems.join('\n'));
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

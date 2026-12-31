@@ -111,7 +111,7 @@ fn valid_pixel_format(format: &[u8]) -> bool {
     if format[3] == 0 {
         return true;
     }
-    let mut used = 0u32;
+    let mut used = 0_u32;
     for (offset, shift) in [4, 6, 8].into_iter().zip(&format[10..13]) {
         let max = u32::from(be16(&format[offset..]));
         if max == 0
@@ -431,7 +431,7 @@ mod tests {
     #[tokio::test]
     async fn handshake_refuses_other_versions_security_and_failed_authentication() {
         for (version, offer, result) in [
-            (b"RFB 003.003\n", &[1, 1][..], 0u8),
+            (b"RFB 003.003\n", &[1, 1][..], 0_u8),
             (VERSION, &[0], 0),
             (VERSION, &[1, 2], 0),
             (VERSION, &[4, 2], 0),

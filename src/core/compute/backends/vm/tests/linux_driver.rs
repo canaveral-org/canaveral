@@ -411,7 +411,7 @@ mod linux {
         // The space is reserved, not promised.
         assert!(fs::metadata(&disk).unwrap().blocks() * 512 >= LASTING);
 
-        for run in 0..2u8 {
+        for run in 0..2_u8 {
             let (instance, directory) = {
                 let id = Uuid::new_v4();
                 let prepared = driver.prepare(id, &spec).unwrap();
@@ -522,13 +522,14 @@ mod linux {
             assert!(
                 matches!(
                     result,
-                    Err(DriverError::Failed(
-                        ErrorCode::ProcessExitedWithoutConfirmedVcpuHalt
-                    )) | Err(DriverError::OutcomeUnknown(
-                        ErrorCode::RunContainmentUnverified
-                            | ErrorCode::LaunchNotConfirmedWithinStartupWindow
-                            | ErrorCode::InstanceLockUnavailable
-                    ))
+                    Err(
+                        DriverError::Failed(ErrorCode::ProcessExitedWithoutConfirmedVcpuHalt)
+                            | DriverError::OutcomeUnknown(
+                                ErrorCode::RunContainmentUnverified
+                                    | ErrorCode::LaunchNotConfirmedWithinStartupWindow
+                                    | ErrorCode::InstanceLockUnavailable
+                            )
+                    )
                 ),
                 "startup without QMP returned {result:?}"
             );
@@ -897,7 +898,6 @@ mod linux {
         fs::write(&marker, b"").unwrap();
         let neighbour_start = {
             let driver = fixture.driver();
-            let neighbour = neighbour.clone();
             thread::spawn(move || driver.start(&neighbour))
         };
         eventual(|| neighbour_dir.join("fixture-base-handoff").exists());
@@ -2530,7 +2530,7 @@ mod linux {
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(2))
+                    thread::sleep(Duration::from_millis(2));
                 }
                 Err(error) => return Err(error),
             }
@@ -2677,7 +2677,7 @@ mod linux {
             protected_start_requires_scope_broker,
         ),
         ("driver conformance", || {
-            driver_conformance(&FixtureState::new())
+            driver_conformance(&FixtureState::new());
         }),
         (
             "start retries unconfirmed QMP transition",
@@ -2794,14 +2794,14 @@ mod linux {
             windows_media_swap_after_verification,
         ),
         ("Windows stage substitution is refused", || {
-            exercise_windows_directory_substitution(false)
+            exercise_windows_directory_substitution(false);
         }),
         ("Windows reap substitution is refused", || {
-            exercise_windows_directory_substitution(true)
+            exercise_windows_directory_substitution(true);
         }),
         ("Windows install phases and persistence", windows_lifecycle),
         ("Windows completion recovers after a crash", || {
-            windows_completion_recovery(true)
+            windows_completion_recovery(true);
         }),
         (
             "Windows completion recovers after an owner write failure",
@@ -2843,7 +2843,7 @@ mod linux {
         assert!(!strict.instance_directory(id).join("run.json").exists());
     }
 
-    pub fn main() {
+    pub(crate) fn main() {
         let arguments: Vec<_> = std::env::args_os().skip(1).collect();
         if let Some(result) = run_helper(&arguments) {
             std::process::exit(i32::from(result.is_err()));

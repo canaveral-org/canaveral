@@ -441,10 +441,10 @@ fn valid_alias(name: &str) -> bool {
     canaveral_domain_foundation::label(name)
         && name.as_bytes()[0].is_ascii_lowercase()
         && name != "canaveral-ingress"
-        && !name
+        && name
             .strip_prefix("svc-")
             .and_then(|rest| rest.get(..36))
-            .is_some_and(|id| Uuid::try_parse(id).is_ok())
+            .is_none_or(|id| Uuid::try_parse(id).is_err())
 }
 
 #[cfg(test)]

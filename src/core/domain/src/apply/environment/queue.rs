@@ -1001,7 +1001,10 @@ fn pick(
     Ok(chosen)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn fit_indexed_project(
     reader: &impl Reader,
     at: Timestamp,
@@ -1037,7 +1040,7 @@ fn fit_indexed_project(
                 node,
                 expected_revision,
             }),
-            _ => None,
+            PlacementDecision::Blocked { .. } => None,
         };
     let reserved = |value: &EphemeralRequest| {
         holds

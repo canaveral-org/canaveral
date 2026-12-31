@@ -73,7 +73,7 @@ fn show() -> io::Result<()> {
             PollFd::new(keyboard.as_fd(), PollFlags::POLLIN),
             PollFd::new(socket.as_fd(), PollFlags::POLLIN),
         ];
-        poll(&mut ready, PollTimeout::from(1000u16))?;
+        poll(&mut ready, PollTimeout::from(1000_u16))?;
         let [typed, said] = ready.map(|one| one.revents().is_some_and(|events| !events.is_empty()));
         if said {
             let mut line = String::new();

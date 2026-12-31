@@ -131,7 +131,7 @@ impl SimulatorControl {
             ended.map_err(|_| Error::Io)??;
             film.state = State::Stopped;
         }
-        if let State::Stopped = film.state {
+        if matches!(film.state, State::Stopped) {
             let path = film.path.clone();
             let manifest = tokio::task::spawn_blocking(move || measure(&path))
                 .await

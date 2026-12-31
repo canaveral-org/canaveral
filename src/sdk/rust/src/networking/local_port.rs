@@ -277,7 +277,10 @@ impl Target {
         };
         let Err(error) = end else {
             // Without a time to linger, closing does not block.
-            #[allow(deprecated)]
+            #[allow(
+                deprecated,
+                reason = "without a time to linger, closing does not block"
+            )]
             let _ = local.set_linger(None);
             return Ok(());
         };

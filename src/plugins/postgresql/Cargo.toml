@@ -15,3 +15,6 @@ words = ["postgres"]
 
 [dependencies]
 canaveral-plugin = { path = "../../core/plugins" }
+
+[lints]
+workspace = true

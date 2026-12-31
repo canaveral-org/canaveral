@@ -210,7 +210,7 @@ async fn first_release_records_are_stable() {
 fn crc64(bytes: &[u8]) -> u64 {
     let mut crc = 0_u64;
     for byte in bytes {
-        let mut value = ((crc >> 56) as u8 ^ byte) as u64;
+        let mut value = u64::from((crc >> 56) as u8 ^ byte);
         value <<= 56;
         for _ in 0..8 {
             value = if value >> 63 != 0 {

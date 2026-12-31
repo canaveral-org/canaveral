@@ -42,7 +42,9 @@ async function until(what, check) {
   let last;
   while (Date.now() < end) {
     last = await check();
-    if (last?.done) return last.done;
+    if (last?.done) {
+      return last.done;
+    }
     await delay(200);
   }
   throw new Error(`Timed out: ${what}: ${JSON.stringify(last)}`);
@@ -50,14 +52,16 @@ async function until(what, check) {
 
 // The same operation goes to each node in turn until the leader answers.
 function write(live, what) {
-  const id = randomUUID(),
-    operation = randomUUID();
+  const id = randomUUID();
+  const operation = randomUUID();
   const body = { name: what, firstOwnerId: randomUUID(), setup: null };
   return until(`writing ${what}`, async () => {
     let last;
     for (const node of live) {
       last = await call(node, 'PUT', `organisations/${id}`, body, operation);
-      if (last.status === 200 || last.status === 201) return { done: id };
+      if (last.status === 200 || last.status === 201) {
+        return { done: id };
+      }
       assert.ok([0, 503].includes(last.status), `${what}: ${last.status} ${last.text}`);
     }
     return last;
@@ -69,7 +73,9 @@ const read = (live, id) =>
     let last;
     for (const node of live) {
       last = await call(node, 'GET', `organisations/${id}`);
-      if (last.status === 200) return { done: last.value };
+      if (last.status === 200) {
+        return { done: last.value };
+      }
     }
     return last;
   });
@@ -137,7 +143,9 @@ while (live.length > majority) {
   );
   const { term } = await leader(live);
   assert.ok(term > lost.term, `Term ${term} does not follow ${lost.term}`);
-  for (const id of written) assert.equal((await read(live, id)).id, id);
+  for (const id of written) {
+    assert.equal((await read(live, id)).id, id);
+  }
 }
 ({ live } = await killLeader(live));
 assert.equal(live.length, majority - 1);

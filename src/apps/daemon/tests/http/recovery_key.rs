@@ -70,7 +70,7 @@ async fn recovery_key_routes_register_show_and_rotate_for_operators_only() {
     for body in [
         json!({"publicKey": "short"}),
         json!({"publicKey": public(&first), "privateKey": public(&first)}),
-        json!({"publicKey": URL_SAFE_NO_PAD.encode([0u8; 32])}),
+        json!({"publicKey": URL_SAFE_NO_PAD.encode([0_u8; 32])}),
     ] {
         let reply = server
             .send(Method::PUT, PATH, operator, Some(body), None)

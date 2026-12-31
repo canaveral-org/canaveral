@@ -17,7 +17,10 @@ const TIMEOUT: Duration = Duration::from_millis(500);
 /// What the resolver has for one query over TCP.
 pub(crate) enum Answer {
     Reply(Vec<u8>),
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only Linux makes it")
+    )]
     /// A public resolver was asked. The connection waits for its answer.
     Later(Pending),
 }

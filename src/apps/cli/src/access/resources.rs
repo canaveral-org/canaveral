@@ -151,7 +151,7 @@ impl Org {
         matches!(self, Self::List(_)).then_some(&ORGANISATIONS)
     }
 
-    pub async fn run(self, api: &Api) -> Result<Value, Failure> {
+    pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
         let client = &api.client;
         match self {
             Self::Create {
@@ -310,11 +310,11 @@ impl Member {
     }
 
     /// Whether this gives someone a role.
-    pub fn sets_role(&self) -> bool {
+    pub(super) fn sets_role(&self) -> bool {
         matches!(self, Self::Create { .. } | Self::Update { .. })
     }
 
-    pub async fn run(
+    pub(super) async fn run(
         self,
         api: &Api,
         organisation: Uuid,
@@ -473,7 +473,7 @@ impl Project {
         matches!(self, Self::List(_)).then_some(&PROJECTS)
     }
 
-    pub async fn run(self, api: &Api, org: Uuid) -> Result<Value, Failure> {
+    pub(super) async fn run(self, api: &Api, org: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
             Self::Create {
@@ -556,7 +556,7 @@ impl Key {
         matches!(self, Self::List(_)).then_some(&KEYS)
     }
 
-    pub async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
+    pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
             Self::Create {

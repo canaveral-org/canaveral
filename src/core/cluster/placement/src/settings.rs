@@ -89,7 +89,7 @@ macro_rules! registry {
         $(
             pub static $name: Setting = $definition;
             const _: () = {
-                #[allow(clippy::declare_interior_mutable_const)]
+                #[allow(clippy::declare_interior_mutable_const, reason = "the constant only checks the definition")]
                 const CHECKED: &Setting = &$definition;
                 assert!(
                     complete(CHECKED),

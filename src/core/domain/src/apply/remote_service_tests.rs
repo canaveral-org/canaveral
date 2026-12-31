@@ -4182,10 +4182,10 @@ fn every_placement_block_reason_is_reachable_and_shown() {
             }
         }),
         (TenancyNotDedicated, |node| {
-            node.cluster.tenancy = NodeTenancy::Shared
+            node.cluster.tenancy = NodeTenancy::Shared;
         }),
         (PlatformUnsupported, |node| {
-            node.inventory.platform = HostPlatform::Macos
+            node.inventory.platform = HostPlatform::Macos;
         }),
         (RoleMissing, |node| {
             node.cluster.roles.host.remove(&HostRole::Container);
@@ -4195,16 +4195,16 @@ fn every_placement_block_reason_is_reachable_and_shown() {
         (HostFenced, |node| node.cluster.placement.fenced = true),
         (HostDraining, |node| node.cluster.placement.draining = true),
         (HostNotEnrolled, |node| {
-            node.cluster.identity.enrolment_public_key = None
+            node.cluster.identity.enrolment_public_key = None;
         }),
         (MeshAdmissionMissing, |node| {
-            node.cluster.identity.revision += 1
+            node.cluster.identity.revision += 1;
         }),
         (ArchitectureMismatch, |node| {
-            node.inventory.architecture = "x86_64".into()
+            node.inventory.architecture = "x86_64".into();
         }),
         (InsufficientBudget, |node| {
-            node.cluster.budgets.permanent = Resources::default()
+            node.cluster.budgets.permanent = Resources::default();
         }),
     ];
     for (reason, variant) in variants {

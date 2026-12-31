@@ -58,7 +58,7 @@ fn run<T>(future: impl std::future::Future<Output = T>) -> T {
         .block_on(future)
 }
 
-pub fn external(root: &Path, project: RegistryProject, reference: &str) -> PulledImage {
+pub(crate) fn external(root: &Path, project: RegistryProject, reference: &str) -> PulledImage {
     pull(&client(project, &root.join("root")), reference)
         .unwrap()
         .1
@@ -76,7 +76,7 @@ fn pull(
     })
 }
 
-pub fn check(reference: &str) {
+pub(crate) fn check(reference: &str) {
     use std::os::unix::fs::PermissionsExt;
     let stage = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
@@ -100,12 +100,16 @@ pub fn check(reference: &str) {
     println!("Verified {}", verified.image_digest().as_str());
 }
 
-pub fn loopback(root: &Path, project: RegistryProject, defaults: Option<Value>) -> PulledImage {
+pub(crate) fn loopback(
+    root: &Path,
+    project: RegistryProject,
+    defaults: Option<Value>,
+) -> PulledImage {
     serve(root, project, defaults).1
 }
 
 /// The fixture image with its pin. The registry it came from has stopped.
-pub fn pinned(root: &Path, project: RegistryProject) -> (ResolvedImage, PulledImage) {
+pub(crate) fn pinned(root: &Path, project: RegistryProject) -> (ResolvedImage, PulledImage) {
     serve(root, project, None)
 }
 
@@ -125,7 +129,7 @@ fn serve(
     serve_layer(root, project, layer.stdout, defaults).unwrap()
 }
 
-pub fn refuses_ambiguous_tar(root: &Path, project: RegistryProject) {
+pub(crate) fn refuses_ambiguous_tar(root: &Path, project: RegistryProject) {
     for case in tar_framing::cases() {
         let mut go = Command::new(root.join("tar-header"))
             .arg(case.name)

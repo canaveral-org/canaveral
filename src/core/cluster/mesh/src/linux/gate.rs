@@ -1,4 +1,4 @@
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "talks to the system through its C interface")]
 
 use super::{context, program, wire};
 use crate::{AppliedRevision, Gate, MAX_REGISTRATIONS};
@@ -27,7 +27,7 @@ use program::STATE_LEN;
 const RELAY_LEN: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct State {
+pub(super) struct State {
     pub deadline: u64,
     pub required: u64,
     pub epoch: u64,
@@ -68,7 +68,7 @@ impl State {
     }
 }
 
-pub struct KernelGate {
+pub(super) struct KernelGate {
     directory: PathBuf,
     state_map: OwnedFd,
     renewal: OwnedFd,
@@ -91,10 +91,10 @@ struct Hook {
 }
 
 impl KernelGate {
-    pub fn private_directory(directory: &Path) -> io::Result<()> {
+    pub(super) fn private_directory(directory: &Path) -> io::Result<()> {
         let metadata = fs::symlink_metadata(directory)?;
-        // SAFETY: geteuid has no pointer arguments or side effects.
         if !metadata.is_dir()
+            // SAFETY: geteuid has no pointer arguments or side effects.
             || metadata.uid() != unsafe { libc::geteuid() }
             || metadata.mode() & 0o777 != 0o700
         {
@@ -106,22 +106,23 @@ impl KernelGate {
         Ok(())
     }
 
-    pub fn preflight(directory: &Path, index: u32) -> io::Result<()> {
+    pub(super) fn preflight(directory: &Path, index: u32) -> io::Result<()> {
         Self::private_directory(directory)?;
         let path = CString::new(directory.as_os_str().as_bytes())?;
-        // SAFETY: statfs writes this initialized result struct.
+        // SAFETY: statfs is plain integers, for which all zeros is a valid value.
         let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statfs(path.as_ptr(), &mut stat) } < 0 {
+        // SAFETY: `path` is NUL-terminated and statfs writes only the one live `stat`.
+        if unsafe { libc::statfs(path.as_ptr(), &raw mut stat) } < 0 {
             return Err(io::Error::last_os_error());
         }
-        if stat.f_type as u64 != 0xcafe4a11 {
+        if stat.f_type as u64 != 0xcafe_4a11 {
             return Err(io::Error::other("mesh pin directory is not on bpffs"));
         }
         Self::probe(index)
     }
 
     /// Whether the kernel loads, runs and attaches the gate on this link.
-    pub fn probe(index: u32) -> io::Result<()> {
+    pub(super) fn probe(index: u32) -> io::Result<()> {
         for attach_type in [program::INGRESS, program::EGRESS] {
             context(
                 load(&program::deny(), attach_type),
@@ -137,7 +138,7 @@ impl KernelGate {
         Ok(())
     }
 
-    pub fn open(directory: &Path) -> io::Result<Self> {
+    pub(super) fn open(directory: &Path) -> io::Result<Self> {
         match fs::DirBuilder::new().mode(0o700).create(directory) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -186,7 +187,7 @@ impl KernelGate {
         Ok(this)
     }
 
-    pub fn protect(
+    pub(super) fn protect(
         &mut self,
         label: &str,
         index: u32,
@@ -199,7 +200,7 @@ impl KernelGate {
         )
     }
 
-    pub fn deny_host_ingress(&mut self, index: u32) -> io::Result<()> {
+    pub(super) fn deny_host_ingress(&mut self, index: u32) -> io::Result<()> {
         context(
             self.add_hook("outside-host", index, program::INGRESS, None),
             format_args!("protect TCX outside bridge ingress on ifindex {index}"),
@@ -262,7 +263,7 @@ impl KernelGate {
         Ok(())
     }
 
-    pub fn state(&self) -> io::Result<State> {
+    pub(super) fn state(&self) -> io::Result<State> {
         let mut bytes = [0; STATE_LEN];
         map_bytes(MAP_LOOKUP, &self.state_map, 0, bytes.as_mut_ptr())?;
         State::decode(&bytes)
@@ -273,7 +274,7 @@ impl KernelGate {
         map_bytes(MAP_UPDATE, &self.state_map, 0, bytes.as_mut_ptr())
     }
 
-    pub fn close(&mut self) -> io::Result<()> {
+    pub(super) fn close(&mut self) -> io::Result<()> {
         self.detach_permits();
         let mut state = self.state()?;
         state.deadline = 0;
@@ -281,7 +282,7 @@ impl KernelGate {
         self.set_state(state)
     }
 
-    pub fn stamp(&mut self, stamp: Option<AppliedRevision>) -> io::Result<()> {
+    pub(super) fn stamp(&mut self, stamp: Option<AppliedRevision>) -> io::Result<()> {
         let mut state = self.state()?;
         if state.deadline != 0 {
             return Err(io::Error::other("mesh admission is open"));
@@ -290,7 +291,7 @@ impl KernelGate {
         self.set_state(state)
     }
 
-    pub fn open_grant(&mut self, gate: Gate) -> io::Result<()> {
+    pub(super) fn open_grant(&mut self, gate: Gate) -> io::Result<()> {
         let mut state = self.state()?;
         if state.stamp.is_none() || state.deadline != 0 {
             return Err(io::Error::other(
@@ -308,7 +309,12 @@ impl KernelGate {
         result
     }
 
-    pub fn renew(&self, stamp: AppliedRevision, previous: Gate, next: Gate) -> io::Result<bool> {
+    pub(super) fn renew(
+        &self,
+        stamp: AppliedRevision,
+        previous: Gate,
+        next: Gate,
+    ) -> io::Result<bool> {
         let mut state = self.state()?;
         if state.stamp != Some(stamp)
             || state.epoch != previous.epoch
@@ -370,7 +376,7 @@ impl KernelGate {
         }
     }
 
-    pub fn verify(&self) -> io::Result<()> {
+    pub(super) fn verify(&self) -> io::Result<()> {
         for (name, expected) in [("state", &self.state_map), ("relay", &self.relay_map)] {
             let current = object(&self.directory.join(name), None)?;
             if wire::u32_at(&info::<64>(&current)?, 4)? != wire::u32_at(&info::<64>(expected)?, 4)?
@@ -448,14 +454,14 @@ impl KernelGate {
         Ok(())
     }
 
-    pub fn relay_permit(&self, mark: u32, generation: u32, deadline: u64) -> io::Result<()> {
+    pub(super) fn relay_permit(&self, mark: u32, generation: u32, deadline: u64) -> io::Result<()> {
         let mut bytes = [0; RELAY_LEN];
         put64(&mut bytes, 0, deadline);
         put32(&mut bytes, 8, generation);
         map_bytes(MAP_UPDATE, &self.relay_map, mark, bytes.as_mut_ptr())
     }
 
-    pub fn revoke_relay(&self, mark: u32) -> io::Result<()> {
+    pub(super) fn revoke_relay(&self, mark: u32) -> io::Result<()> {
         match map_bytes(MAP_DELETE, &self.relay_map, mark, std::ptr::null_mut()) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             result => result,
@@ -474,7 +480,7 @@ impl KernelGate {
 
     fn clear_relay(&self) -> io::Result<()> {
         for _ in 0..=MAX_REGISTRATIONS {
-            let mut first = 0u32;
+            let mut first = 0_u32;
             let mut attributes = [0; 32];
             put32(&mut attributes, 0, self.relay_map.as_raw_fd() as u32);
             put64(&mut attributes, 16, &raw mut first as u64);
@@ -487,14 +493,14 @@ impl KernelGate {
         Err(io::Error::other("mesh relay map changed while opening"))
     }
 
-    pub fn remove(&mut self) -> io::Result<()> {
+    pub(super) fn remove(&mut self) -> io::Result<()> {
         self.detach_permits();
         Self::remove_pins(&self.directory)?;
         self.hooks.clear();
         Ok(())
     }
 
-    pub fn remove_overlay(&mut self) -> io::Result<()> {
+    pub(super) fn remove_overlay(&mut self) -> io::Result<()> {
         for label in ["overlay-in", "overlay-out"] {
             unlink(&self.directory.join(label))?;
             unlink(&self.directory.join(format!("{label}-prog")))?;
@@ -510,7 +516,7 @@ impl KernelGate {
 
     /// Drop overlay pins whose link is gone. The kernel detaches a TCX link when
     /// its device is removed, and reports it on ifindex 0 from then on.
-    pub fn forget_removed_overlay(&self) -> io::Result<()> {
+    pub(super) fn forget_removed_overlay(&self) -> io::Result<()> {
         for label in ["overlay-in", "overlay-out"] {
             let path = self.directory.join(label);
             match object(&path, None) {
@@ -523,7 +529,7 @@ impl KernelGate {
         Ok(())
     }
 
-    pub fn remove_pins(directory: &Path) -> io::Result<()> {
+    pub(super) fn remove_pins(directory: &Path) -> io::Result<()> {
         match Self::private_directory(directory) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             result => result?,
@@ -547,7 +553,7 @@ impl KernelGate {
         fs::remove_dir(directory)
     }
 
-    pub fn verify_boundary_detached(directory: &Path) -> io::Result<()> {
+    pub(super) fn verify_boundary_detached(directory: &Path) -> io::Result<()> {
         match Self::private_directory(directory) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             result => result?,
@@ -645,7 +651,7 @@ fn map_bytes(command: u32, fd: &OwnedFd, key: u32, value: *mut u8) -> io::Result
 }
 
 fn info<const N: usize>(fd: &OwnedFd) -> io::Result<[u8; N]> {
-    let mut output = [0u8; N];
+    let mut output = [0_u8; N];
     let mut attributes = [0; 16];
     put32(&mut attributes, 0, fd.as_raw_fd() as u32);
     put32(&mut attributes, 4, N as u32);
@@ -667,8 +673,8 @@ fn expected_deny(link: &[u8], path: &Path, tag: &[u8; 8]) -> io::Result<bool> {
 }
 
 fn query(index: u32, attach_type: u32) -> io::Result<Vec<u32>> {
-    let mut programs = [0u32; 4];
-    let mut ids = [0u32; 4];
+    let mut programs = [0_u32; 4];
+    let mut ids = [0_u32; 4];
     let mut attributes = [0; 64];
     put32(&mut attributes, 0, index);
     put32(&mut attributes, 4, attach_type);
@@ -684,7 +690,7 @@ fn query(index: u32, attach_type: u32) -> io::Result<Vec<u32>> {
 }
 
 fn load(instructions: &[program::Instruction], attach_type: u32) -> io::Result<OwnedFd> {
-    let mut log = vec![0u8; 16 * 1024];
+    let mut log = vec![0_u8; 16 * 1024];
     let mut attributes = [0; 72];
     put32(&mut attributes, 0, 3); // BPF_PROG_TYPE_SCHED_CLS
     put32(&mut attributes, 4, instructions.len() as u32);

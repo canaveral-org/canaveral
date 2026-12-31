@@ -17,10 +17,10 @@ const MAX_FRAME: usize = 64 * 1024;
 /// Time elapsed since this Linux boot, including time suspended.
 /// Only compare values from the same boot.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct BootInstant(Duration);
+pub(crate) struct BootInstant(Duration);
 
 impl BootInstant {
-    pub fn now() -> Self {
+    pub(crate) fn now() -> Self {
         let ts = clock_gettime_dynamic(DynamicClockId::Boottime)
             .expect("CLOCK_BOOTTIME is available on Linux with pidfds");
         Self(Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32))
@@ -34,7 +34,7 @@ impl BootInstant {
         self.0.saturating_sub(Self::now().0)
     }
 
-    pub fn checked_add(self, duration: Duration) -> Option<Self> {
+    pub(crate) fn checked_add(self, duration: Duration) -> Option<Self> {
         self.0.checked_add(duration).map(Self)
     }
 

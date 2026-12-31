@@ -26,7 +26,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const APPLICATION_ID: u32 = 0x434e5653; // CNVS
+const APPLICATION_ID: u32 = 0x434e_5653; // CNVS
 pub(crate) use crate::format::{RAFT_FORMAT, SCHEMA_VERSION};
 pub(crate) const MIN_RAFT_SCHEMA: u32 = 50;
 
@@ -363,8 +363,8 @@ impl Database {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            file_options.mode(0o600);
-        }
+            file_options.mode(0o600)
+        };
         // SQLite can use flock internally on macOS, so lock a separate file.
         let lock_path = sidecar(&path, "-lock");
         // Inspect the format before creating a lock sidecar. Recovery SQLite
@@ -762,7 +762,8 @@ impl Database {
                 |Handle {
                      connection,
                      mut lock,
-                     ..
+                     #[cfg(test)]
+                         fault: _,
                  }| {
                     let closed = connection.close().map_err(|(_, error)| sql_error(error));
                     closed.and(lock.release())
@@ -1234,8 +1235,8 @@ impl EmptyIndex {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
+            options.mode(0o600)
+        };
         match options.open(&path) {
             Ok(_) => Ok(Some(Self(path))),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),

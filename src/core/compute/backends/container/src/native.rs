@@ -596,21 +596,15 @@ impl Engine for Native {
         self.executor.block_on(async {
             self.check_version().await?;
             self.disk.check_journal()?;
-            match effect {
-                Effect::Create => {
-                    tokio::time::timeout(Duration::from_secs(180), self.create(target))
-                        .await
-                        .map_err(|_| Error::EngineUnavailable)?
-                }
-                _ => {
-                    let prior = prior.ok_or(Error::EngineUnavailable)?;
-                    tokio::time::timeout(
-                        Duration::from_secs(90),
-                        self.change(target, prior, effect),
-                    )
+            if effect == Effect::Create {
+                tokio::time::timeout(Duration::from_secs(180), self.create(target))
                     .await
                     .map_err(|_| Error::EngineUnavailable)?
-                }
+            } else {
+                let prior = prior.ok_or(Error::EngineUnavailable)?;
+                tokio::time::timeout(Duration::from_secs(90), self.change(target, prior, effect))
+                    .await
+                    .map_err(|_| Error::EngineUnavailable)?
             }
         })
     }
@@ -654,15 +648,15 @@ fn require_predecessor<T>(
 #[test]
 fn predecessor_lookup_preserves_transient_errors() {
     assert!(matches!(
-        require_predecessor::<()>(Err(Error::EngineUnavailable), |_| Ok(true)),
+        require_predecessor::<()>(Err(Error::EngineUnavailable), |()| Ok(true)),
         Err(Error::EngineUnavailable)
     ));
     assert!(matches!(
-        require_predecessor::<()>(Ok(None), |_| Ok(true)),
+        require_predecessor::<()>(Ok(None), |()| Ok(true)),
         Err(Error::EngineUnavailable)
     ));
     assert!(matches!(
-        require_predecessor(Ok(Some(())), |_| Ok(false)),
+        require_predecessor(Ok(Some(())), |()| Ok(false)),
         Err(Error::NoEffect)
     ));
 }
@@ -1198,10 +1192,10 @@ impl Native {
             if images::is_view(target.root, &snapshot) {
                 continue;
             }
-            if snapshot.kind != 3 {
-                other.push(snapshot.name);
-            } else {
+            if snapshot.kind == 3 {
                 committed.insert(snapshot.name);
+            } else {
+                other.push(snapshot.name);
             }
         }
         // A member whose digest also names an object under the other prefix

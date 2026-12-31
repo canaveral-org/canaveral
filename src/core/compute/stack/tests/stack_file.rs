@@ -7,7 +7,7 @@ const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012
 /// A web page, a worker and saved data.
 fn shop() -> String {
     format!(
-        r#"stack: shop
+        r"stack: shop
 services:
   web:
     architecture: aarch64
@@ -38,7 +38,7 @@ volumes:
   uploads: {{ size: 10GiB }}
 routes:
   site: {{ tcp: 8443, to: web/http, audience: public }}
-"#
+"
     )
 }
 

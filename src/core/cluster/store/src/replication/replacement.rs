@@ -321,7 +321,7 @@ impl SqliteStore {
             return match self.write_mesh_fence(command).await? {
                 Outcome::V1(Applied::Empty) => Ok(ReplacementStep::Revoked),
                 Outcome::V1(Applied::Rejected(code)) => Ok(ReplacementStep::Refused(code)),
-                _ => Err(StoreError::Corrupt),
+                Outcome::V1(_) => Err(StoreError::Corrupt),
             };
         };
         let mesh = if mesh_fencing::all_acknowledged(
@@ -375,21 +375,20 @@ impl SqliteStore {
             }
             _ => None,
         };
-        let source = match release {
-            Some(source) => source,
-            None => {
-                let next = self
-                    .database
-                    .snapshot(move |rows| next_lost_vm(rows, &lost, recent))
-                    .await?;
-                let Some((source, level)) = next else {
-                    return Ok(ReplacementStep::Complete);
-                };
-                if !moves {
-                    return Ok(ReplacementStep::Ready(level));
-                }
-                source
+        let source = if let Some(source) = release {
+            source
+        } else {
+            let next = self
+                .database
+                .snapshot(move |rows| next_lost_vm(rows, &lost, recent))
+                .await?;
+            let Some((source, level)) = next else {
+                return Ok(ReplacementStep::Complete);
+            };
+            if !moves {
+                return Ok(ReplacementStep::Ready(level));
             }
+            source
         };
         let command = Box::new(ReplacementCommand {
             authority,
@@ -412,7 +411,7 @@ impl SqliteStore {
             Outcome::V1(Applied::Empty) if release.is_some() => Ok(ReplacementStep::Released),
             Outcome::V1(Applied::StatelessReplacement(_)) => Ok(ReplacementStep::Placed),
             Outcome::V1(Applied::Rejected(code)) => Ok(ReplacementStep::Refused(code)),
-            _ => Err(StoreError::Corrupt),
+            Outcome::V1(_) => Err(StoreError::Corrupt),
         }
     }
 }

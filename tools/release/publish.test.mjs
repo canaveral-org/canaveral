@@ -16,10 +16,10 @@ import {
 } from './publish.mjs';
 import { writePlaceholderBuild } from './test-data.mjs';
 
-const VERSION = '0.10.0-rc.1',
-  TAG = 'v0.10.0-rc.1',
-  COMMIT = 'c'.repeat(40),
-  MAIN = 'd'.repeat(40);
+const VERSION = '0.10.0-rc.1';
+const TAG = 'v0.10.0-rc.1';
+const COMMIT = 'c'.repeat(40);
+const MAIN = 'd'.repeat(40);
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function temporary(t) {
@@ -30,9 +30,9 @@ function temporary(t) {
 
 /** A packaged test-data release directory, with a stand-in for the Sigstore bundle the sign job writes. */
 function release(t, { signed = true } = {}) {
-  const root = temporary(t),
-    builds = join(root, 'builds');
-  for (const target of Object.keys(TARGETS))
+  const root = temporary(t);
+  const builds = join(root, 'builds');
+  for (const target of Object.keys(TARGETS)) {
     writePlaceholderBuild({
       builds,
       target,
@@ -40,6 +40,7 @@ function release(t, { signed = true } = {}) {
       commit: COMMIT,
       stateFormat: { schema: 50, raft: 47, snapshot: 'CNVSNP42' },
     });
+  }
   packageRelease({
     builds,
     output: join(root, 'assets'),
@@ -51,15 +52,16 @@ function release(t, { signed = true } = {}) {
     closureOf: () => ({ roots: {}, packages: new Map() }),
     stdNotices: () => ({ version: '1.99.1', bytes: Buffer.from('notices\n') }),
   });
-  if (signed)
+  if (signed) {
     writeFileSync(
       join(root, 'assets', SIGNATURE),
       '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}\n',
     );
+  }
   return join(root, 'assets');
 }
 
-const files = (assets) => readdirSync(assets).sort();
+const files = (assets) => readdirSync(assets).toSorted();
 
 /**
  * GitHub's releases API in memory: drafts are missing from the tag lookup,
@@ -67,12 +69,12 @@ const files = (assets) => readdirSync(assets).sort();
  * makes the named upload stop part way, leaving an unfinished asset.
  */
 function github({ digests = true } = {}) {
-  const releases = [],
-    requests = [],
-    drafts = [];
+  const releases = [];
+  const requests = [];
+  const drafts = [];
   // Git tags by name: `{ type: 'commit' | 'tag', sha }`, and annotated tag objects by SHA.
-  const tags = new Map(),
-    annotated = new Map();
+  const tags = new Map();
+  const annotated = new Map();
   let next = 1;
   const state = { failUpload: null, uploads: 0 };
   const json = (status, value) =>
@@ -108,10 +110,11 @@ function github({ digests = true } = {}) {
       (match = /^\/repos\/o\/r\/releases\/(\d+)\/assets$/.exec(pathname)) &&
       method === 'POST'
     ) {
-      const release = byId(match[1]),
-        name = searchParams.get('name');
-      if (release.assets.some((asset) => asset.name === name))
+      const release = byId(match[1]);
+      const name = searchParams.get('name');
+      if (release.assets.some((asset) => asset.name === name)) {
         return json(422, { message: 'already_exists' });
+      }
       const asset = { id: next++, name, bytes: Buffer.from(body), state: 'uploaded' };
       release.assets.push(asset);
       state.uploads++;
@@ -149,7 +152,7 @@ function github({ digests = true } = {}) {
       releases.push(release);
       return json(201, view(release));
     }
-    if ((match = /^\/repos\/o\/r\/releases\/(\d+)\/assets$/.exec(pathname)))
+    if ((match = /^\/repos\/o\/r\/releases\/(\d+)\/assets$/.exec(pathname))) {
       return json(
         200,
         byId(match[1])
@@ -157,6 +160,7 @@ function github({ digests = true } = {}) {
           .slice(0, 100)
           .map(assetView),
       );
+    }
     if ((match = /^\/repos\/o\/r\/releases\/assets\/(\d+)$/.exec(pathname))) {
       const release = releases.find((item) =>
         item.assets.some((asset) => asset.id === Number(match[1])),
@@ -178,11 +182,12 @@ function github({ digests = true } = {}) {
       if (method === 'PATCH') {
         Object.assign(release, JSON.parse(body));
         // Publishing a release whose tag is absent creates the tag at its target; `main` stands for the default branch head.
-        if (!release.draft && !tags.has(release.tag))
+        if (!release.draft && !tags.has(release.tag)) {
           tags.set(release.tag, {
             type: 'commit',
             sha: release.target === 'main' ? MAIN : release.target,
           });
+        }
       }
       return json(200, view(release));
     }
@@ -192,15 +197,17 @@ function github({ digests = true } = {}) {
         ? json(200, { ref: `refs/tags/${decodeURIComponent(match[1])}`, object })
         : json(404, { message: 'Not Found' });
     }
-    if ((match = /^\/repos\/o\/r\/git\/refs\/tags\/(.+)$/.exec(pathname)) && method === 'DELETE')
+    if ((match = /^\/repos\/o\/r\/git\/refs\/tags\/(.+)$/.exec(pathname)) && method === 'DELETE') {
       return tags.delete(decodeURIComponent(match[1]))
         ? new Response(null, { status: 204 })
         : json(422, { message: 'Reference does not exist' });
+    }
     if (
       (match = /^\/repos\/o\/r\/git\/tags\/([0-9a-f]{40})$/.exec(pathname)) &&
       annotated.has(match[1])
-    )
+    ) {
       return json(200, { sha: match[1], object: annotated.get(match[1]) });
+    }
     return json(404, { message: 'Not Found' });
   };
   return {
@@ -216,9 +223,9 @@ function github({ digests = true } = {}) {
 }
 
 test('the directory destination publishes once and a repeat changes nothing', async (t) => {
-  const assets = release(t),
-    root = temporary(t),
-    destination = new DirectoryDestination(root);
+  const assets = release(t);
+  const root = temporary(t);
+  const destination = new DirectoryDestination(root);
   const first = await publishRelease({
     assets,
     destination,
@@ -227,17 +234,18 @@ test('the directory destination publishes once and a repeat changes nothing', as
   });
   assert.equal(first.tag, TAG);
   assert.equal(first.state, 'absent');
-  assert.deepEqual([...first.uploaded].sort(), files(assets));
+  assert.deepEqual([...first.uploaded].toSorted(), files(assets));
   // SHA256SUMS and then its signature go last.
   assert.deepEqual(first.uploaded.slice(-2), [SUMS, SIGNATURE]);
   const found = await destination.find(TAG);
   assert.equal(found.state, 'published');
   assert.equal(found.prerelease, true);
-  for (const name of files(assets))
+  for (const name of files(assets)) {
     assert.ok(
       readFileSync(join(root, TAG, 'assets', name)).equals(readFileSync(join(assets, name))),
       name,
     );
+  }
   assert.deepEqual(await publishRelease({ assets, destination, allowTestData: true }), {
     tag: TAG,
     state: 'published',
@@ -256,19 +264,20 @@ test('the directory destination publishes once and a repeat changes nothing', as
 });
 
 test('a stopped run converges and a different asset is refused', async (t) => {
-  const assets = release(t),
-    root = temporary(t),
-    destination = new DirectoryDestination(root);
+  const assets = release(t);
+  const root = temporary(t);
+  const destination = new DirectoryDestination(root);
   // A first run made the draft and uploaded two files before it stopped.
   const draft = await destination.createDraft(TAG, {
     name: `Canaveral ${VERSION}`,
     prerelease: true,
   });
-  for (const name of files(assets).slice(0, 2))
+  for (const name of files(assets).slice(0, 2)) {
     await destination.upload(draft, { name, bytes: readFileSync(join(assets, name)) });
+  }
   const result = await publishRelease({ assets, destination, allowTestData: true });
   assert.equal(result.state, 'draft');
-  assert.deepEqual([...result.uploaded].sort(), files(assets).slice(2));
+  assert.deepEqual([...result.uploaded].toSorted(), files(assets).slice(2));
   assert.equal((await destination.find(TAG)).state, 'published');
 
   const other = new DirectoryDestination(temporary(t));
@@ -291,8 +300,8 @@ test('a stopped run converges and a different asset is refused', async (t) => {
 });
 
 test('the publisher refuses test data and an unverified directory', async (t) => {
-  const assets = release(t),
-    destination = new DirectoryDestination(temporary(t));
+  const assets = release(t);
+  const destination = new DirectoryDestination(temporary(t));
   await assert.rejects(publishRelease({ assets, destination }), /test data/);
   writeFileSync(join(assets, 'install.sh'), '#!/bin/sh\n');
   await assert.rejects(
@@ -303,8 +312,8 @@ test('the publisher refuses test data and an unverified directory', async (t) =>
 });
 
 test('the GitHub destination drafts, uploads and publishes through the REST API', async (t) => {
-  const assets = release(t),
-    fake = github();
+  const assets = release(t);
+  const fake = github();
   const result = await publishRelease({
     assets,
     destination: fake.destination,
@@ -324,9 +333,10 @@ test('the GitHub destination drafts, uploads and publishes through the REST API'
     },
     { tag: TAG, draft: false, prerelease: true, name: `Canaveral ${VERSION}`, body: 'Notes\n' },
   );
-  assert.deepEqual(stored.assets.map((asset) => asset.name).sort(), files(assets));
-  for (const asset of stored.assets)
+  assert.deepEqual(stored.assets.map((asset) => asset.name).toSorted(), files(assets));
+  for (const asset of stored.assets) {
     assert.ok(asset.bytes.equals(readFileSync(join(assets, asset.name))), asset.name);
+  }
   assert.ok(fake.requests.includes(`POST https://api.github.com/repos/o/r/releases`));
   assert.ok(
     fake.requests.some((request) =>
@@ -353,13 +363,13 @@ test('the GitHub destination drafts, uploads and publishes through the REST API'
 });
 
 test('a release can stay out of the latest place, and be listed and removed', async () => {
-  const fake = github(),
-    quiet = new GitHubDestination({
-      repository: 'o/r',
-      token: 'secret',
-      fetch: fake.fetch,
-      latest: false,
-    });
+  const fake = github();
+  const quiet = new GitHubDestination({
+    repository: 'o/r',
+    token: 'secret',
+    fetch: fake.fetch,
+    latest: false,
+  });
   for (const [destination, tag] of [
     [quiet, 'console-dev-1'],
     [fake.destination, 'v1.0.0'],
@@ -397,13 +407,13 @@ test('a release can stay out of the latest place, and be listed and removed', as
 });
 
 test('a GitHub upload that stopped part way is replaced on the next run', async (t) => {
-  const assets = release(t),
-    fake = github({ digests: false });
+  const assets = release(t);
+  const fake = github({ digests: false });
   // The publisher uploads SHA256SUMS and then its signature last.
   const order = files(assets)
-      .filter((name) => name !== SUMS && name !== SIGNATURE)
-      .concat(SUMS, SIGNATURE),
-    failing = order[3];
+    .filter((name) => name !== SUMS && name !== SIGNATURE)
+    .concat(SUMS, SIGNATURE);
+  const failing = order[3];
   fake.state.failUpload = failing;
   await assert.rejects(
     publishRelease({ assets, destination: fake.destination, allowTestData: true }),
@@ -441,8 +451,8 @@ test('a GitHub upload that stopped part way is replaced on the next run', async 
 });
 
 test('the GitHub destination refuses a draft asset with other bytes', async (t) => {
-  const assets = release(t),
-    fake = github();
+  const assets = release(t);
+  const fake = github();
   const draft = await fake.destination.createDraft(TAG, {
     name: 'x',
     prerelease: true,
@@ -500,8 +510,8 @@ test('asset sets are compared by name and digest', () => {
 });
 
 test('the publish command writes to a directory and refuses test data for GitHub', (t) => {
-  const assets = release(t),
-    root = temporary(t);
+  const assets = release(t);
+  const root = temporary(t);
   const cli = (args) =>
     execFileSync(process.execPath, [join(ROOT, 'tools/release/cli.mjs'), 'publish', ...args], {
       encoding: 'utf8',
@@ -543,8 +553,8 @@ test('the publisher refuses a tag or a draft at another commit', async (t) => {
   );
   assert.equal(moved.releases.length, 0);
   // An annotated tag is followed to its commit.
-  const annotated = github(),
-    object = 'a'.repeat(40);
+  const annotated = github();
+  const object = 'a'.repeat(40);
   annotated.tags.set(TAG, { type: 'tag', sha: object });
   annotated.annotated.set(object, { type: 'commit', sha: MAIN });
   await assert.rejects(
@@ -562,8 +572,9 @@ test('the publisher refuses a tag or a draft at another commit', async (t) => {
   const late = github();
   const fetch = late.fetch;
   late.destination.fetch = async (url, options) => {
-    if (options?.method === 'POST' && url.startsWith('https://uploads.github.com/'))
+    if (options?.method === 'POST' && url.startsWith('https://uploads.github.com/')) {
       late.tags.set(TAG, { type: 'commit', sha: MAIN });
+    }
     return fetch(url, options);
   };
   await assert.rejects(
@@ -584,8 +595,8 @@ test('the publisher refuses a tag or a draft at another commit', async (t) => {
   );
   assert.equal(manual.releases[0].draft, true);
   // The directory destination records the commit and refuses a draft of another.
-  const root = temporary(t),
-    directory = new DirectoryDestination(root);
+  const root = temporary(t);
+  const directory = new DirectoryDestination(root);
   await directory.createDraft(TAG, { name: 'x', prerelease: true, commit: MAIN });
   await assert.rejects(
     publishRelease({ assets, destination: directory, allowTestData: true }),
@@ -597,9 +608,9 @@ test('the publisher refuses a tag or a draft at another commit', async (t) => {
 });
 
 test('the publisher refuses to start without the signature', async (t) => {
-  const assets = release(t, { signed: false }),
-    root = temporary(t),
-    destination = new DirectoryDestination(root);
+  const assets = release(t, { signed: false });
+  const root = temporary(t);
+  const destination = new DirectoryDestination(root);
   await assert.rejects(
     publishRelease({ assets, destination, allowTestData: true }),
     /has no SHA256SUMS\.sigstore\.json\. Sign SHA256SUMS before publishing/,
@@ -614,8 +625,8 @@ test('the publisher refuses to start without the signature', async (t) => {
 });
 
 test('a run that stopped between SHA256SUMS and its signature converges', async (t) => {
-  const assets = release(t),
-    fake = github();
+  const assets = release(t);
+  const fake = github();
   fake.state.failUpload = SIGNATURE;
   await assert.rejects(
     publishRelease({ assets, destination: fake.destination, allowTestData: true }),
@@ -634,5 +645,5 @@ test('a run that stopped between SHA256SUMS and its signature converges', async 
   assert.equal(result.state, 'draft');
   assert.deepEqual(result.uploaded, [SIGNATURE]);
   assert.equal(fake.releases[0].draft, false);
-  assert.deepEqual(fake.releases[0].assets.map((asset) => asset.name).sort(), files(assets));
+  assert.deepEqual(fake.releases[0].assets.map((asset) => asset.name).toSorted(), files(assets));
 });

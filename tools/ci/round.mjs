@@ -114,7 +114,7 @@ export function nativeGroups(selected, suites, skipped) {
     .filter(({ id }) => nativeSuites[id.replace('native-', 'core/')].arm)
     .map((group) => ({
       ...group,
-      id: group.id + '-arm',
+      id: `${group.id}-arm`,
       name: group.name.replace('Native', 'Native on ARM64'),
       cache: '',
       arm: true,
@@ -143,19 +143,20 @@ export function consoleDaemonTests(
   const files = readdirSync(directory, { recursive: true })
     .map((name) => name.replaceAll('\\', '/'))
     .filter((name) => name.endsWith('.rs') && !name.startsWith('common/'))
-    .sort();
+    .toSorted();
   return files.flatMap((name) => {
-    const source = readFileSync(new URL(name, directory), 'utf8'),
-      uses = source.split(daemonFeature).length - 1;
+    const source = readFileSync(new URL(name, directory), 'utf8');
+    const uses = source.split(daemonFeature).length - 1;
     const modules = name.includes('/')
       ? []
       : [...source.matchAll(daemonModule)].map((match) => match[1]);
-    if (modules.length !== uses)
+    if (modules.length !== uses) {
       throw new Error(
         `${consoleDir}/tests/${name} uses the feature daemon-integration outside a module at the top of a test program, so the round can't run it`,
       );
-    return modules.length
-      ? [{ target: name.slice(0, -'.rs'.length), filters: modules.map((module) => module + '::') }]
+    }
+    return modules.length > 0
+      ? [{ target: name.slice(0, -'.rs'.length), filters: modules.map((module) => `${module}::`) }]
       : [];
   });
 }
@@ -166,9 +167,11 @@ export function consoleDaemonTests(
  * tests leave out. The map's check allows no time to compile, so that comes first.
  */
 export function consoleCoverage(selected, suites) {
-  if (!selected.includes('core/console')) return [];
-  const { steps } = suites['core/console'],
-    tests = steps.find((step) => step.run.startsWith('cargo test '));
+  if (!selected.includes('core/console')) {
+    return [];
+  }
+  const { steps } = suites['core/console'];
+  const tests = steps.find((step) => step.run.startsWith('cargo test '));
   const daemon = steps.find((step) => step.run.startsWith('cargo build '));
   return [
     {
@@ -181,14 +184,14 @@ export function consoleCoverage(selected, suites) {
       prepare: [
         bash('tools/ci/retry.sh rustup toolchain install'),
         bash(daemon.run),
-        bash(tests.run + ' --no-run', { 'working-directory': tests['working-directory'] }),
+        bash(`${tests.run} --no-run`, { 'working-directory': tests['working-directory'] }),
       ],
       // One check for each program, because a check without any test fails.
       checks: [
         bash(steps.at(-1).run),
         ...consoleDaemonTests().map(({ target, filters }) => ({
           command: 'cargo',
-          args: [...tests.run.split(' ').slice(1), '--test=' + target, '--', ...filters],
+          args: [...tests.run.split(' ').slice(1), `--test=${target}`, '--', ...filters],
           directory: tests['working-directory'],
           env: tests.env,
         })),
@@ -205,13 +208,17 @@ const packageOf = (args) => args[args.indexOf('-p') + 1];
 export function groupChecks(checks) {
   const groups = new Map();
   const add = (id, name, check, extra = {}) => {
-    if (!groups.has(id)) groups.set(id, { id, name, cache: '', prepare: [], checks: [], ...extra });
+    if (!groups.has(id)) {
+      groups.set(id, { id, name, cache: '', prepare: [], checks: [], ...extra });
+    }
     groups.get(id).checks.push(check);
   };
   const builds = checks.filter((check) => check.command === 'cargo' && check.args[0] === 'build');
   for (const check of checks) {
     const { command, args, directory } = check;
-    if (builds.includes(check)) continue;
+    if (builds.includes(check)) {
+      continue;
+    }
     const kind = command === 'cargo' ? args[0] : 'tool';
     if (directory === consoleDir) {
       if (kind === 'test') {
@@ -221,21 +228,24 @@ export function groupChecks(checks) {
         );
         for (let shard = 0; shard < consoleShards; shard++) {
           const own = targets.filter((_, index) => index % consoleShards === shard);
-          if (shard === 0)
+          if (shard === 0) {
             own.unshift(...args.filter((arg) => arg === '--lib' || arg === '--bins'));
-          if (own.length)
+          }
+          if (own.length > 0) {
             add(
               `console-tests-${shard + 1}`,
               `Console tests ${shard + 1}/${consoleShards}`,
               { command, args: [...rest, ...own], directory },
               { console: true },
             );
+          }
         }
-      } else
+      } else {
         add('console-lint', 'Console format, Clippy and policy', check, {
           console: true,
           tools: true,
         });
+      }
     } else if (kind === 'clippy') {
       const daemon = [
         'canaverald',
@@ -268,11 +278,15 @@ export function groupChecks(checks) {
         const group =
           Object.keys(crateGroups).find((id) => crateGroups[id].includes(name)) ?? 'domain';
         add(`crates-${group}`, `Tests: ${group} crates`, check, { cache });
-        if (prepare.length) groups.get(`crates-${group}`).prepare = prepare;
+        if (prepare.length > 0) {
+          groups.get(`crates-${group}`).prepare = prepare;
+        }
       }
     } else if (args[0] === '--test') {
       add('tool-tests', 'Tests of the repository tools', check, { tools: true });
-    } else add('policy', 'Repository rules', check, { tools: true, cache: 'daemon-default' });
+    } else {
+      add('policy', 'Repository rules', check, { tools: true, cache: 'daemon-default' });
+    }
   }
   return [...groups.values()];
 }
@@ -287,7 +301,7 @@ const portable = (check) => ({
 
 const label = ({ command, args, directory, shard }) => {
   const files = args.filter((arg) => arg.endsWith('.test.mjs')).length;
-  if (command === 'bash')
+  if (command === 'bash') {
     return (
       args
         .at(-1)
@@ -295,12 +309,16 @@ const label = ({ command, args, directory, shard }) => {
         .find((line) => !/^\s*(?:[({#:]|\. |\[\[|set )/.test(line))
         .trim() + (args.at(-1).includes('\n') ? ' …' : '')
     );
-  const shown =
-    args[0] === '--test' && files > 3
-      ? ['--test', `(${files} files)`]
-      : args.includes('--bins') || args.filter((arg) => arg.startsWith('--test=')).length > 3
-        ? args.map((arg) => arg.replace('--test=', ''))
-        : args;
+  }
+  let shown = args;
+  if (args[0] === '--test' && files > 3) {
+    shown = ['--test', `(${files} files)`];
+  } else if (
+    args.includes('--bins') ||
+    args.filter((arg) => arg.startsWith('--test=')).length > 3
+  ) {
+    shown = args.map((arg) => arg.replace('--test=', ''));
+  }
   return (
     (directory === '.' ? '' : `[${directory}] `) +
     [command, ...shown.filter((arg) => arg !== '--locked')].join(' ') +
@@ -371,12 +389,14 @@ function execute(command, args, directory, quiet = false, env = {}) {
       child[name].setEncoding('utf8');
       child[name].on('data', (part) => {
         text[name] += part;
-        if (!quiet) process.stdout.write(part);
+        if (!quiet) {
+          process.stdout.write(part);
+        }
       });
     }
-    child.on('error', (error) => done({ ok: false, output: 'error: ' + error.message + '\n' }));
+    child.on('error', (error) => done({ ok: false, output: `error: ${error.message}\n` }));
     child.on('close', (status) =>
-      done({ ok: status === 0, output: text.stdout + '\n' + text.stderr }),
+      done({ ok: status === 0, output: `${text.stdout}\n${text.stderr}` }),
     );
   });
 }
@@ -388,19 +408,24 @@ const splitArgs = (args) => {
 
 // Every shard sorts the same compiled list, so together they run each test once.
 export const ownTests = (names, [shard, count]) =>
-  [...names].sort().filter((_, index) => index % count === shard - 1);
+  [...names].toSorted().filter((_, index) => index % count === shard - 1);
 
 export function splitTargets(args) {
   const common = [];
   for (let index = 0; index < args.length; index++) {
-    if (args[index] === '--test') index += 1;
-    else if (!/^--(?:lib|bins|test=.+)$/.test(args[index])) common.push(args[index]);
+    if (args[index] === '--test') {
+      index += 1;
+    } else if (!/^--(?:lib|bins|test=.+)$/.test(args[index])) {
+      common.push(args[index]);
+    }
   }
   return { common, selected: common.length < args.length };
 }
 
 export function targetFlag({ kind, name }) {
-  if (kind.includes('test')) return ['--test', name];
+  if (kind.includes('test')) {
+    return ['--test', name];
+  }
   return kind.includes('bin') ? ['--bin', name] : ['--lib'];
 }
 
@@ -420,8 +445,9 @@ function testRuns(messages, args, testArgs, directory, shard) {
   let library = false;
   for (const line of messages.split('\n').filter((text) => text.startsWith('{'))) {
     const artifact = JSON.parse(line);
-    if (artifact.reason !== 'compiler-artifact' || !artifact.executable || !artifact.profile.test)
+    if (artifact.reason !== 'compiler-artifact' || !artifact.executable || !artifact.profile.test) {
       continue;
+    }
     const target = targetFlag(artifact.target);
     library ||= target[0] === '--lib';
     const ignored = new Set(list(artifact.executable, ['--ignored']));
@@ -429,11 +455,14 @@ function testRuns(messages, args, testArgs, directory, shard) {
       list(artifact.executable).filter((name) => !ignored.has(name)),
       shard,
     );
-    if (names.length) runs.push({ args: [...common, ...target], names });
+    if (names.length > 0) {
+      runs.push({ args: [...common, ...target], names });
+    }
   }
   // Cargo also runs the examples in the documentation when nothing is selected.
-  if (library && !selected && shard[0] === 1)
+  if (library && !selected && shard[0] === 1) {
     runs.push({ args: [...common, '--doc'], names: null });
+  }
   return runs;
 }
 
@@ -452,16 +481,18 @@ export async function runCheck(check, run = execute, divide = testRuns) {
   if (command !== 'cargo' || args[0] !== 'test') {
     const { ok, output } = await run(command, args, directory, false, check.env);
     const tests = command === 'bash' ? parseScript(output) : parseTests(output);
-    if (args[0] === '--test' || (command === 'bash' && tests.passed + tests.failed.length))
+    if (args[0] === '--test' || (command === 'bash' && tests.passed + tests.failed.length)) {
       Object.assign(result, {
         tests: tests.passed + tests.failed.length,
         failed: tests.failed.map((name) => ({ name })),
       });
-    if (!ok)
+    }
+    if (!ok) {
       Object.assign(result, {
         status: 'failed',
-        note: tests.failed.length ? '' : firstErrors(output).join('; ') || 'see the log',
+        note: tests.failed.length > 0 ? '' : firstErrors(output).join('; ') || 'see the log',
       });
+    }
     return finish();
   }
   const [cargoArgs, testArgs] = splitArgs(args);
@@ -482,7 +513,7 @@ export async function runCheck(check, run = execute, divide = testRuns) {
     );
     Object.assign(result, {
       status: 'failed',
-      note: 'does not compile: ' + firstErrors(built.output).join('; '),
+      note: `does not compile: ${firstErrors(built.output).join('; ')}`,
     });
     return finish();
   }
@@ -490,7 +521,7 @@ export async function runCheck(check, run = execute, divide = testRuns) {
   result.tests = 0;
   const program = (own) =>
     own.slice(own.includes('--lib') || own.includes('--doc') ? -1 : -2).join(' ');
-  const broken = runs.length ? [] : ['Cargo listed no tests'];
+  const broken = runs.length > 0 ? [] : ['Cargo listed no tests'];
   for (const { args: own, names } of runs) {
     const { ok, output } = await run(
       command,
@@ -503,14 +534,17 @@ export async function runCheck(check, run = execute, divide = testRuns) {
     const count = tests.passed + tests.failed.length;
     result.tests += count;
     // A program that crashed reports no result, so repeating tests can't settle it.
-    if (ok === tests.failed.length > 0 || !tests.complete)
+    if (ok === tests.failed.length > 0 || !tests.complete) {
       broken.push(`${program(own)} stopped without a full result`);
-    else if (names && count !== names.length)
+    } else if (names && count !== names.length) {
       broken.push(`${program(own)} ran ${count} of ${names.length} tests`);
+    }
     result.failed.push(...tests.failed.map((name) => ({ name, args: own })));
   }
-  if (result.failed.length) result.status = 'failed';
-  if (result.failed.length && result.failed.length <= mostRepeated) {
+  if (result.failed.length > 0) {
+    result.status = 'failed';
+  }
+  if (result.failed.length > 0 && result.failed.length <= mostRepeated) {
     for (const failure of result.failed) {
       failure.passed = 0;
       failure.runs = repeats;
@@ -522,14 +556,21 @@ export async function runCheck(check, run = execute, divide = testRuns) {
           false,
           check.env,
         );
-        if (ok && parseTests(output).passed === 1) failure.passed += 1;
+        if (ok && parseTests(output).passed === 1) {
+          failure.passed += 1;
+        }
       }
     }
-    if (result.failed.every((failure) => failure.passed === repeats)) result.status = 'repeated';
+    if (result.failed.every((failure) => failure.passed === repeats)) {
+      result.status = 'repeated';
+    }
   }
-  if (broken.length)
+  if (broken.length > 0) {
     Object.assign(result, { status: 'failed', note: [...new Set(broken)].join('; ') });
-  for (const failure of result.failed) delete failure.args;
+  }
+  for (const failure of result.failed) {
+    delete failure.args;
+  }
   return finish();
 }
 
@@ -546,7 +587,9 @@ async function runGroup(group, file) {
     console.log('::endgroup::');
     console.log(`${result.status}: ${result.step} (${result.seconds} s)`);
     // Preparation is part of other steps, and only worth a row when it breaks.
-    if (index >= group.prepare.length || result.status !== 'passed') results.push(result);
+    if (index >= group.prepare.length || result.status !== 'passed') {
+      results.push(result);
+    }
     save();
   }
   return results.some((result) => result.status === 'failed') ? 1 : 0;
@@ -572,17 +615,15 @@ export function summarize(plan, files, seconds) {
       }));
     return [...results, ...missing].map((result) => ({ ...result, group: group.name }));
   });
-  const status =
-    rows.length && rows.every((row) => row.status !== 'failed')
-      ? rows.some((row) => row.status === 'repeated')
-        ? 'passed with repeats'
-        : 'passed'
-      : 'failed';
+  let status = 'failed';
+  if (rows.length > 0 && rows.every((row) => row.status !== 'failed')) {
+    status = rows.some((row) => row.status === 'repeated') ? 'passed with repeats' : 'passed';
+  }
   const failures = (row) =>
     [
       ...row.failed.map(
         ({ name, passed, runs }) =>
-          `\`${name}\`` + (runs ? ` (repeat: ${passed} of ${runs} passed)` : ''),
+          `\`${name}\`${runs ? ` (repeat: ${passed} of ${runs} passed)` : ''}`,
       ),
       row.note,
     ]
@@ -592,7 +633,7 @@ export function summarize(plan, files, seconds) {
   const tests = rows.reduce((total, row) => total + (row.tests ?? 0), 0);
   const order = ['failed', 'repeated', 'passed'];
   const table = [...rows]
-    .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.seconds - a.seconds)
+    .toSorted((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.seconds - a.seconds)
     .map(
       (row) =>
         `| ${row.group} | \`${cell(row.step)}\` | ${minutes(row.seconds)} | ${words[row.status]} | ${row.tests ?? ''} | ${failures(row)} |`,
@@ -649,8 +690,9 @@ async function plan() {
 async function main([mode, ...args]) {
   if (mode === 'plan') {
     const round = await plan();
-    for (const group of round.groups)
-      console.log([group.name, ...group.checks.map((check) => '  ' + label(check))].join('\n'));
+    for (const group of round.groups) {
+      console.log([group.name, ...group.checks.map((check) => `  ${label(check)}`)].join('\n'));
+    }
     const matrix = (arm) =>
       round.groups
         .filter((group) => (group.arm === true) === arm)
@@ -663,14 +705,17 @@ async function main([mode, ...args]) {
           packages: (group.packages ?? []).join(' '),
           group: JSON.stringify(group),
         }));
-    if (process.env.GITHUB_OUTPUT)
+    if (process.env.GITHUB_OUTPUT) {
       appendFileSync(
         process.env.GITHUB_OUTPUT,
         `round=${JSON.stringify(round)}\nmatrix=${JSON.stringify(matrix(false))}\narm=${JSON.stringify(matrix(true))}\n`,
       );
+    }
     return 0;
   }
-  if (mode === 'run') return runGroup(JSON.parse(process.env.ROUND_GROUP), args[0]);
+  if (mode === 'run') {
+    return runGroup(JSON.parse(process.env.ROUND_GROUP), args[0]);
+  }
   if (mode === 'summary') {
     const round = JSON.parse(process.env.ROUND_PLAN);
     const files = readdirSync(args[0])
@@ -678,11 +723,14 @@ async function main([mode, ...args]) {
       .map((name) => JSON.parse(readFileSync(join(args[0], name), 'utf8')));
     const { status, text } = summarize(round, files, Math.floor(Date.now() / 1000) - round.started);
     console.log(text);
-    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
-    if (status === 'passed with repeats')
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
+    }
+    if (status === 'passed with repeats') {
       console.log(
         '::warning title=Passed with repeats::Some tests failed first and passed when repeated. See the summary.',
       );
+    }
     return status === 'failed' ? 1 : 0;
   }
   throw new Error('Usage: node tools/ci/round.mjs plan | run <result file> | summary <directory>');

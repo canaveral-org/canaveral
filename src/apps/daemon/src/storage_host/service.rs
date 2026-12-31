@@ -74,7 +74,10 @@ pub struct ServiceVolumeSlot<H> {
 
 struct Writer<H> {
     /// The engine's name for the volume, which a move changes.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     volume: Uuid,
     copy: (Uuid, Version, Version),
     holder: H,

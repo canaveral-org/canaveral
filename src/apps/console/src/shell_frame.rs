@@ -108,7 +108,7 @@ impl Shell {
             &self.project_menu,
             window,
             cx.listener(move |shell, anchor, window, cx| {
-                shell.open_project(organisation, project, anchor, window, cx)
+                shell.open_project(organisation, project, anchor, window, cx);
             }),
             cx,
         )
@@ -274,7 +274,7 @@ impl Shell {
         }
         let choice = ProjectChoice::shared(cx);
         choice.update(cx, |choice, cx| {
-            choice.choose_organisation(organisation, cx)
+            choice.choose_organisation(organisation, cx);
         });
         self.menu_refresh = None;
         let at = *button;
@@ -387,7 +387,10 @@ impl Shell {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     fn open_frame_menu(
         &mut self,
         label: &'static str,
@@ -420,7 +423,7 @@ impl Shell {
         if self.menu_from(&restore) {
             if let Some(menu) = &self.frame_menu {
                 menu.update(cx, |menu, cx| {
-                    menu.replace_entries(label, sections, pinned, choose, cx)
+                    menu.replace_entries(label, sections, pinned, choose, cx);
                 });
             }
             return;

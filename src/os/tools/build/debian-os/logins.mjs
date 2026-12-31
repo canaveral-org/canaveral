@@ -77,8 +77,8 @@ const managerFile = /^\/(?:usr\/(?:local\/)?lib|etc|run)\/systemd\/system\.conf(
 // comments before that. There may be spaces around the first =.
 const settings = (text) =>
   text
-    .replace(/^\s*[#;].*\n?/gm, '')
-    .replace(/\\\n/g, ' ')
+    .replaceAll(/^\s*[#;].*\n?/gm, '')
+    .replaceAll('\\\n', ' ')
     .split('\n')
     .map((line) => /^\s*([^\s=#;]+)\s*=\s*(.*?)\s*$/.exec(line))
     .filter(Boolean)
@@ -114,11 +114,15 @@ export const filesIn = (root) => (path) => readFileSync(join(root, path.slice(1)
 export function logins(entries, read, commandLine) {
   const found = [];
   for (const { path, type, executable } of entries) {
-    if (type === 'directory' || path.startsWith('/usr/share/doc/')) continue;
-    if ((executable || type === 'symlink') && programs.test(posix.basename(path)))
+    if (type === 'directory' || path.startsWith('/usr/share/doc/')) {
+      continue;
+    }
+    if ((executable || type === 'symlink') && programs.test(posix.basename(path))) {
       found.push(`Gives a shell or a login: ${path}`);
-    if (posix.basename(path) === 'authorized_keys' || /^\/etc\/(?:ssh|pam\.d)\//.test(path))
+    }
+    if (posix.basename(path) === 'authorized_keys' || /^\/etc\/(?:ssh|pam\.d)\//.test(path)) {
       found.push(`Lets somebody log in: ${path}`);
+    }
     if (
       managerFile.test(path) &&
       type === 'file' &&
@@ -129,17 +133,25 @@ export function logins(entries, read, commandLine) {
       found.push(`Gives a shell after a crash: ${path}`);
     }
     const unit = unitFile.exec(path)?.[1];
-    if (!unit) continue;
-    if (units.test(unit)) found.push(`Starts a shell or a login: ${path}`);
-    else if (type !== 'file') continue;
-    else if (own.has(unit)) {
-      if (settings(read(path)).some((one) => starts(one) && !own.get(unit).test(one.value)))
+    if (!unit) {
+      continue;
+    }
+    if (units.test(unit)) {
+      found.push(`Starts a shell or a login: ${path}`);
+    } else if (type !== 'file') {
+      continue;
+    } else if (own.has(unit)) {
+      if (settings(read(path)).some((one) => starts(one) && !own.get(unit).test(one.value))) {
         found.push(`Starts another program than its own: ${path}`);
+      }
     } else {
       const lines = settings(read(path));
-      if (lines.some(keyboard)) found.push(`Reads from a keyboard: ${path}`);
-      if (shared.test(unit) && lines.some(starts))
+      if (lines.some(keyboard)) {
+        found.push(`Reads from a keyboard: ${path}`);
+      }
+      if (shared.test(unit) && lines.some(starts)) {
         found.push(`Starts a program in many services: ${path}`);
+      }
     }
   }
   const has = (path) => entries.some((entry) => entry.path === path && entry.type === 'file');
@@ -149,25 +161,32 @@ export function logins(entries, read, commandLine) {
     ['/etc/gshadow', /^[*!]/],
     ['/etc/passwd', /^[x*!]/],
   ]) {
-    if (!has(path)) continue;
+    if (!has(path)) {
+      continue;
+    }
     for (const line of read(path).split('\n').filter(Boolean)) {
       const [account, password] = line.split(':');
       // A group without a password lets nobody in who is not a member.
-      if (!locked.test(password) && !(path === '/etc/gshadow' && password === ''))
+      if (!locked.test(password) && !(path === '/etc/gshadow' && password === '')) {
         found.push(`Has a password, or needs none: ${account} in ${path}`);
+      }
     }
   }
-  if (commandLine === undefined) return found;
+  if (commandLine === undefined) {
+    return found;
+  }
   const given = commandLine.split(/\s+/).map((option) => {
     const [name, ...value] = option.replaceAll('"', '').split('=');
     return [name.replaceAll('-', '_'), ...value].join('=');
   });
-  for (const option of given.filter((option) => options.test(option)))
+  for (const option of given.filter((option) => options.test(option))) {
     found.push(`Starts something else than the system: kernel option ${option}`);
+  }
   // Otherwise files on the boot partition can bring accounts and services.
-  if (!given.some((option) => credentials.test(option)))
+  if (!given.some((option) => credentials.test(option))) {
     found.push(
       'Takes settings from the boot partition: no kernel option systemd.import_credentials=no',
     );
+  }
   return found;
 }

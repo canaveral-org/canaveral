@@ -31,20 +31,20 @@ use std::time::{Duration, Instant};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Recorded members beyond this bound make the proof incomplete instead of unbounded.
-pub const MEMBER_LIMIT: usize = 1024;
+pub(crate) const MEMBER_LIMIT: usize = 1024;
 /// The name of the process that starts everything in a simulator.
 #[cfg(target_os = "macos")]
 const LAUNCHD: &str = "launchd_sim";
 #[cfg(not(target_os = "macos"))]
 const INVENTORY_BYTES: u64 = 64 << 20;
 /// The time allowed for an inventory. `ps` may take up to 2 s more to drain its output.
-pub const INVENTORY_LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const INVENTORY_LIMIT: Duration = Duration::from_secs(10);
 /// Re-reading one process's start time before a signal returns within this bound.
 #[cfg(not(target_os = "macos"))]
 const IDENTITY_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Process {
+pub(crate) struct Process {
     pub pid: i32,
     pub ppid: i32,
     pub pgid: i32,
@@ -57,7 +57,7 @@ pub struct Process {
 
 /// Why a bounded command produced no result.
 #[derive(Debug, PartialEq)]
-pub enum Halt {
+pub(crate) enum Halt {
     /// The command could not be started, or its output could not be collected.
     Failed,
     /// It ran past its limit and its process group was killed.
@@ -71,7 +71,7 @@ pub enum Halt {
 /// open cannot hold the caller: the wait below still polls `check` and the limit, then
 /// kills the group. `capture` bounds the bytes kept from stdout (0 keeps none and
 /// leaves stdout as the caller configured it).
-pub fn bounded(
+pub(crate) fn bounded(
     mut command: Command,
     limit: Duration,
     capture: u64,
@@ -85,6 +85,7 @@ pub fn bounded(
     let group = -(child.id() as i32);
     // The leader stays our unreaped child until `wait`, so its group ID cannot be reused.
     let abandon = |child: &mut std::process::Child, halt: Halt| {
+        // SAFETY: kill takes no pointers, and `group` still names the group of our unreaped child.
         unsafe { libc::kill(group, libc::SIGKILL) };
         let _ = child.wait();
         halt
@@ -153,7 +154,7 @@ fn field<'a>(rest: &mut &'a str) -> Option<&'a str> {
 /// Parses `ps -o pid=,ppid=,pgid=,stat=,lstart=,command=`. A line that does not parse
 /// fails the whole inventory: a partial inventory can never prove absence.
 #[cfg(not(target_os = "macos"))]
-pub fn parse(output: &str) -> Result<Vec<Process>> {
+pub(crate) fn parse(output: &str) -> Result<Vec<Process>> {
     let mut processes = Vec::new();
     for line in output.lines() {
         if line.trim().is_empty() {
@@ -192,7 +193,7 @@ pub fn parse(output: &str) -> Result<Vec<Process>> {
 /// Every process this account can see, with full-width command lines. Bounded: a `ps`
 /// that stalls is killed at `INVENTORY_LIMIT` and the inventory fails.
 #[cfg(not(target_os = "macos"))]
-pub fn inventory() -> Result<Vec<Process>> {
+pub(crate) fn inventory() -> Result<Vec<Process>> {
     let command = ps(&["-axww", "-o", "pid=,ppid=,pgid=,stat=,lstart=,command="]);
     match bounded(command, INVENTORY_LIMIT, INVENTORY_BYTES, || None) {
         Ok((Some(0), data)) => parse(&String::from_utf8_lossy(&data)),
@@ -202,7 +203,7 @@ pub fn inventory() -> Result<Vec<Process>> {
 
 /// `inventory` with the full command line of this process, which `ps` gives for all.
 #[cfg(not(target_os = "macos"))]
-pub fn inventory_naming(_: i32) -> Result<Vec<Process>> {
+pub(crate) fn inventory_naming(_: i32) -> Result<Vec<Process>> {
     inventory()
 }
 
@@ -238,7 +239,7 @@ pub fn started(pid: i32) -> Result<Option<String>> {
 /// The start time `ps` reports for one PID right now, or `None` when no such process
 /// exists. An error means the answer is unknown.
 #[cfg(not(target_os = "macos"))]
-pub fn started(pid: i32) -> Result<Option<String>> {
+pub(crate) fn started(pid: i32) -> Result<Option<String>> {
     if pid <= 1 {
         return Err("Invalid process".into());
     }
@@ -260,11 +261,12 @@ pub fn started(pid: i32) -> Result<Option<String>> {
 /// Sends `signal` to `pid` only if, read immediately before, that PID still holds the
 /// process that started at `expected`. Without a pidfd the gap between that read and the
 /// signal cannot be closed, only kept this narrow. Returns whether the signal was sent.
-pub fn signal(pid: i32, expected: &str, signal: libc::c_int) -> bool {
+pub(crate) fn signal(pid: i32, expected: &str, signal: libc::c_int) -> bool {
     if pid <= 1 || pid == std::process::id() as i32 {
         return false;
     }
     match started(pid) {
+        // SAFETY: kill takes no pointers. `pid` is above 1, so it names one process, never a group.
         Ok(Some(current)) if current == expected => unsafe { libc::kill(pid, signal) == 0 },
         _ => false,
     }
@@ -272,7 +274,7 @@ pub fn signal(pid: i32, expected: &str, signal: libc::c_int) -> bool {
 
 /// Whether this command line is the device's own `launchd_sim`: the name `launchd_sim`
 /// as a whole path component, followed by a path inside the device directory.
-pub fn is_root(command: &str, device: &str) -> bool {
+pub(crate) fn is_root(command: &str, device: &str) -> bool {
     if device.is_empty() {
         return false;
     }
@@ -284,7 +286,7 @@ pub fn is_root(command: &str, device: &str) -> bool {
 
 /// Whether this command line begins with the device directory: an executable started
 /// from inside the lease's own device. A path that merely contains it does not count.
-pub fn is_device_executable(command: &str, device: &str) -> bool {
+pub(crate) fn is_device_executable(command: &str, device: &str) -> bool {
     !device.is_empty()
         && command
             .strip_prefix(device)
@@ -307,7 +309,7 @@ fn lineage(processes: &[Process]) -> BTreeSet<i32> {
 /// Live members in this inventory: kinds 1 and 2, the `recorded` ones that are still the
 /// same process, and every live descendant of those. `excluded` is a process group
 /// stopped and proven absent by its own owner (the supervisor's child).
-pub fn members<'a>(
+pub(crate) fn members<'a>(
     processes: &'a [Process],
     device: &str,
     recorded: &BTreeMap<i32, String>,
@@ -346,7 +348,7 @@ pub fn members<'a>(
 /// Members seen while their parents were alive, so a process that outlives the
 /// simulator's `launchd_sim` is still found after it has been reparented.
 #[derive(Clone, Default)]
-pub struct Tree {
+pub(crate) struct Tree {
     /// The lease's own device directory, `<device set>/<UDID>`.
     pub device: String,
     pub seen: BTreeMap<i32, String>,
@@ -358,16 +360,16 @@ pub struct Tree {
 }
 
 impl Tree {
-    pub fn new(device: &str) -> Self {
-        Tree {
+    pub(crate) fn new(device: &str) -> Self {
+        Self {
             device: device.to_owned(),
-            ..Tree::default()
+            ..Self::default()
         }
     }
     /// Records every member present in this inventory, including what a recorded member
     /// started since the last one, and forgets recorded ones that are positively gone.
     /// Returns whether any member is present, and whether the record changed.
-    pub fn observe(&mut self, processes: &[Process], excluded: Option<i32>) -> (bool, bool) {
+    pub(crate) fn observe(&mut self, processes: &[Process], excluded: Option<i32>) -> (bool, bool) {
         let (before, was_observed, was_truncated) =
             (self.seen.clone(), self.observed, self.truncated);
         let current = members(processes, &self.device, &self.seen, excluded);
@@ -392,7 +394,7 @@ impl Tree {
     /// Merge a possibly overlapping snapshot, keeping members already identified by
     /// the sampler until a fresh inventory can account for them.
     /// Returns whether the record changed and whether the identities agree.
-    pub fn remember(&mut self, processes: &[Process], earlier: &Tree) -> (bool, bool) {
+    pub(crate) fn remember(&mut self, processes: &[Process], earlier: &Self) -> (bool, bool) {
         let before = (self.seen.len(), self.observed, self.truncated);
         let mut current = members(processes, &self.device, &self.seen, None);
         current.extend(members(processes, &self.device, &earlier.seen, None));
@@ -417,7 +419,7 @@ impl Tree {
         complete
     }
     /// Every member present in this inventory, with the start time that identifies it.
-    pub fn alive(&self, processes: &[Process], excluded: Option<i32>) -> Vec<(i32, String)> {
+    pub(crate) fn alive(&self, processes: &[Process], excluded: Option<i32>) -> Vec<(i32, String)> {
         members(processes, &self.device, &self.seen, excluded)
             .iter()
             .map(|p| (p.pid, p.started.clone()))
@@ -734,6 +736,7 @@ mod tests {
         let device = root.join("AB");
         let wait = device.join("boot.plist");
         let name = std::ffi::CString::new(wait.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a NUL-terminated path that outlives the call.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         // `cat` waits for a writer, so both keep running.
         let programs = [root.join(LAUNCHD), device.join("Trial")];

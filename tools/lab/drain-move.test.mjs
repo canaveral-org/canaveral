@@ -19,7 +19,7 @@ import {
 import { vmWorkloadId } from './phase1-workload-id.mjs';
 
 const guestScript = fileURLToPath(new URL('./drain-move-guest.sh', import.meta.url));
-const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const installation = '30000000-0000-0000-0000-000000000001';
@@ -33,8 +33,8 @@ const descriptor = { project: { organisationId: org, projectId: project }, image
 const workload = vmWorkloadId(org, project, vmId);
 const resources = {
   cpuMillicores: 500,
-  memoryBytes: 268435456,
-  diskBytes: 268435456,
+  memoryBytes: 268_435_456,
+  diskBytes: 268_435_456,
   gpuMemoryBytes: 0,
 };
 const none = { cpuMillicores: 0, memoryBytes: 0, diskBytes: 0, gpuMemoryBytes: 0 };
@@ -186,6 +186,42 @@ function harness(scenario = {}) {
     placement: hold[node(i)] ?? { draining: false, fenced: false },
     ledgerRevision: 2,
   });
+  const observed = () => {
+    if (at('auth')) {
+      return [
+        {
+          replica: 0,
+          generation: 3,
+          permitId: 8,
+          sequence: 1,
+          state: 'ready',
+          stopEvidence: null,
+        },
+      ];
+    }
+    if (at('stop')) {
+      return [
+        {
+          replica: 0,
+          generation: 3,
+          permitId: 7,
+          sequence: 9,
+          state: 'stopped',
+          stopEvidence: 'exit_confirmed',
+        },
+      ];
+    }
+    return [
+      {
+        replica: 0,
+        generation: 3,
+        permitId: 7,
+        sequence: 8,
+        state: 'ready',
+        stopEvidence: null,
+      },
+    ];
+  };
   const vm = () => ({
     id: vmId,
     generation: 3,
@@ -203,38 +239,7 @@ function harness(scenario = {}) {
         },
       },
     },
-    observed: at('auth')
-      ? [
-          {
-            replica: 0,
-            generation: 3,
-            permitId: 8,
-            sequence: 1,
-            state: 'ready',
-            stopEvidence: null,
-          },
-        ]
-      : at('stop')
-        ? [
-            {
-              replica: 0,
-              generation: 3,
-              permitId: 7,
-              sequence: 9,
-              state: 'stopped',
-              stopEvidence: 'exit_confirmed',
-            },
-          ]
-        : [
-            {
-              replica: 0,
-              generation: 3,
-              permitId: 7,
-              sequence: 8,
-              state: 'ready',
-              stopEvidence: null,
-            },
-          ],
+    observed: observed(),
     before: { boot: boot(1), boottime_ns: rounded() },
     after: { boot: boot(1), boottime_ns: rounded() },
   });
@@ -256,14 +261,21 @@ function harness(scenario = {}) {
     calls,
     signals,
     written,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     now: () => now,
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     sleep: async (ms, signal) => {
-      if (signal?.aborted) return;
+      if (signal?.aborted) {
+        return;
+      }
       now += ms;
       clock += BigInt(Math.round(ms * 1e6));
-      if (move && scenario.interruptAfterDrain && clock > move.auth) signals.emit('SIGINT');
+      if (move && scenario.interruptAfterDrain && clock > move.auth) {
+        signals.emit('SIGINT');
+      }
     },
     mkdir: (path) => {
       calls.push(['mkdir', path]);
@@ -307,9 +319,10 @@ function harness(scenario = {}) {
       calls.push(['guest', slot.guest, operation, ...args]);
       step();
       switch (operation) {
-        case 'cli-check':
+        case 'cli-check': {
           return { cli_sha256: 'd'.repeat(64), drain: !scenario.noDrainCli, undrain: true };
-        case 'nodes':
+        }
+        case 'nodes': {
           return {
             nodes: [1, 2, 3, 4, 5, 6].map(nodeRow),
             usage: {
@@ -330,8 +343,10 @@ function harness(scenario = {}) {
               },
             },
           };
-        case 'vm':
+        }
+        case 'vm': {
           return vm();
+        }
         case 'host': {
           const sourceSide = slot.guest === 'cvl-lab-h1';
           // A slow source read lands after the destination read of the same round.
@@ -341,13 +356,14 @@ function harness(scenario = {}) {
           }
           const lingering =
             move && scenario.lingering ? clock < move.auth + BigInt(scenario.lingering) : false;
-          const scopes = sourceSide
-            ? [{ execution: oldExecution, populated: !at('stop') || lingering }]
-            : scenario.busyDestination
-              ? [{ execution: '40000000-0000-0000-0000-000000000009', populated: true }]
-              : at('auth')
-                ? [{ execution: newExecution, populated: true }]
-                : [];
+          let scopes = [];
+          if (sourceSide) {
+            scopes = [{ execution: oldExecution, populated: !at('stop') || lingering }];
+          } else if (scenario.busyDestination) {
+            scopes = [{ execution: '40000000-0000-0000-0000-000000000009', populated: true }];
+          } else if (at('auth')) {
+            scopes = [{ execution: newExecution, populated: true }];
+          }
           return {
             scopes,
             placement: { host: { nodeId: slot.node_id, incarnation: 1 }, roster_loaded: true },
@@ -394,7 +410,9 @@ function harness(scenario = {}) {
           if (operation === 'undrain' && conflicts < (scenario.undrainConflicts ?? 0)) {
             conflicts++;
             versions[id]++;
-            if (scenario.conflictRename) hold.renamed = true;
+            if (scenario.conflictRename) {
+              hold.renamed = true;
+            }
             return {
               ok: false,
               exit: 5,
@@ -426,12 +444,16 @@ function harness(scenario = {}) {
               auth: clock + 4_000_000_000n,
               deadline: clock + 4_100_000_000n,
             };
-            if (scenario.adminChange) hold.renamed = true;
+            if (scenario.adminChange) {
+              hold.renamed = true;
+            }
           }
           return { ok: true, exit: 0, result: nodeRow(5) };
         }
         case 'receipts': {
-          if (slot.guest !== 'cvl-lab-c1') return [];
+          if (slot.guest !== 'cvl-lab-c1') {
+            return [];
+          }
           // An earlier execution inside the journal slack, before this run's calibration.
           const rows = [
             receipt5(clock - 1_000_000_000n),
@@ -455,7 +477,7 @@ function harness(scenario = {}) {
           }
           return rows;
         }
-        case 'permits':
+        case 'permits': {
           return scenario.permit && slot.guest === 'cvl-lab-c1' && move
             ? [
                 {
@@ -472,7 +494,8 @@ function harness(scenario = {}) {
                 },
               ]
             : [];
-        case 'withdrawals':
+        }
+        case 'withdrawals': {
           return move
             ? [
                 {
@@ -489,6 +512,7 @@ function harness(scenario = {}) {
                 },
               ]
             : [];
+        }
         case 'supervisor': {
           if (slot.guest === 'cvl-lab-h2') {
             return move
@@ -520,7 +544,7 @@ function harness(scenario = {}) {
           );
           const rows = [{ event: 'deadline', execution: oldExecution, boot: boot(5), deadline_ns }];
           const cause = 'cause' in scenario ? scenario.cause : 'requested';
-          if (move)
+          if (move) {
             rows.push({
               event: 'stop',
               execution: oldExecution,
@@ -531,6 +555,7 @@ function harness(scenario = {}) {
               stopped_ns: rounded(move.stop),
               cause,
             });
+          }
           // A cooperative stop of another execution on the same host.
           if (move && scenario.foreignCause) {
             rows.push({
@@ -542,7 +567,7 @@ function harness(scenario = {}) {
           }
           return rows;
         }
-        case 'conditions':
+        case 'conditions': {
           return scenario.loss && move && slot.guest === 'cvl-lab-c2'
             ? [
                 {
@@ -552,8 +577,10 @@ function harness(scenario = {}) {
                 },
               ]
             : [];
-        default:
-          throw new Error('unexpected guest operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected guest operation ${operation}`);
+        }
       }
     },
   };
@@ -627,7 +654,7 @@ test('phase1 drain move drains once from c1, records both clocks and undoes its 
   // The received stamp follows the 20 ms guest call.
   assert.ok(BigInt(round.source.mac_received_ns) - BigInt(round.source.mac_sent_ns) >= 20_000_000n);
   assert.deepEqual(evidence.result.timeline.double_populated_rounds, []);
-  assert.deepEqual(Object.keys(evidence.clocks).sort(), [
+  assert.deepEqual(Object.keys(evidence.clocks).toSorted(), [
     'cvl-lab-c1',
     'cvl-lab-c2',
     'cvl-lab-c3',
@@ -655,9 +682,9 @@ test('phase1 drain move binds withdrawal, stop, permit bracket and launch to one
   const evidence = await run(harness({ permit: true }));
   assert.equal(evidence.status, 'passed');
   const plan = drainPlan(receipt(), 'cvl-lab-h1', descriptor, vmId);
-  const old = 'cvl-lab-h1',
-    next = 'cvl-lab-h2',
-    leader = 'cvl-lab-c1';
+  const old = 'cvl-lab-h1';
+  const next = 'cvl-lab-h2';
+  const leader = 'cvl-lab-c1';
   const reassess = (change) => {
     const sample = structuredClone(evidence);
     change(
@@ -722,8 +749,9 @@ test('phase1 drain move binds withdrawal, stop, permit bracket and launch to one
     (_, permit, stop, launch) => {
       launch.dispatched_ns = stop.stopped_ns;
     },
-  ])
+  ]) {
     assert.equal(reassess(change).verdict, 'inconclusive', String(change));
+  }
   const early = reassess((_, permit, stop) => {
     permit.boot_ns = String(BigInt(stop.stopped_ns) - 600_000_000n);
     permit.committed_by_ns = String(BigInt(stop.stopped_ns) - 300_000_000n);
@@ -852,7 +880,7 @@ test('phase1 drain move fails a definite scope overlap and is inconclusive on an
     ),
   );
   assert.ok(
-    uncertain.result.missing.length &&
+    uncertain.result.missing.length > 0 &&
       uncertain.result.missing.every((item) => /cannot exclude an overlap/.test(item)),
     JSON.stringify(uncertain.result.missing),
   );
@@ -860,7 +888,9 @@ test('phase1 drain move fails a definite scope overlap and is inconclusive on an
   // A round whose reads cannot be mapped onto the Mac clock stays inconclusive.
   const plan = drainPlan(receipt(), 'cvl-lab-h1', descriptor, vmId);
   const unmapped = JSON.parse(JSON.stringify(uncertain));
-  for (const round of unmapped.rounds) round.source.before.boot = boot(9);
+  for (const round of unmapped.rounds) {
+    round.source.before.boot = boot(9);
+  }
   const reassessed = assessDrainMove(plan, unmapped);
   assert.equal(reassessed.verdict, 'inconclusive');
   assert.ok(
@@ -1062,7 +1092,9 @@ function guest(t, body, { env = {}, owner = {}, identity = {} } = {}) {
   let log = '';
   try {
     log = spawnSync('cat', [join(directory, 'cli.log')], { encoding: 'utf8' }).stdout;
-  } catch {}
+  } catch {
+    // No log means that nothing was recorded.
+  }
   return { ...result, log, pin };
 }
 

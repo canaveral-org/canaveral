@@ -190,9 +190,11 @@ fn any_canvas_is_arranged_once_and_covers_nothing() {
         let mut fixed: Vec<_> = (0..count).map(|_| next(9) == 0).collect();
         for group in &groups {
             let stays = group.iter().any(|&block| fixed[block]);
-            group.iter().for_each(|&block| fixed[block] = stays);
+            for &block in group {
+                fixed[block] = stays;
+            }
         }
-        let groups: Vec<_> = groups.iter().map(|group| &group[..]).collect();
+        let groups: Vec<_> = groups.iter().map(|group| &**group).collect();
         let put = |areas: &[Rect]| -> Vec<Rect> {
             let places = arrange(areas, &fixed, &joins, &groups);
             let moved = areas.iter().zip(places);

@@ -23,7 +23,7 @@ function load() {
     Date,
     String,
     Number,
-    isFinite,
+    isFinite: globalThis.isFinite,
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -51,7 +51,7 @@ function env() {
     },
     advance(ms) {
       clock += ms;
-      for (const [id, t] of [...timers].sort((a, b) => a[1].at - b[1].at)) {
+      for (const [id, t] of [...timers].toSorted((a, b) => a[1].at - b[1].at)) {
         if (t.at <= clock && timers.has(id)) {
           timers.delete(id);
           t.fn();
@@ -69,18 +69,19 @@ function env() {
             resolve({
               status,
               ok: status >= 200 && status < 300,
-              text: () =>
-                Promise.resolve(
-                  body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body),
-                ),
+              text: () => {
+                const json = typeof body === 'string' ? body : JSON.stringify(body);
+                return Promise.resolve(body === undefined ? '' : json);
+              },
             });
           },
           fail() {
             reject(new TypeError('Failed to fetch'));
           },
         };
-        if (init.signal)
+        if (init.signal) {
           init.signal.addEventListener('abort', () => reject(new Error('AbortError')));
+        }
         calls.push(call);
       });
     },
@@ -89,11 +90,13 @@ function env() {
 }
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const tick = async () => {
-  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 10; i++) {
+    await new Promise((r) => setImmediate(r));
+  }
 };
 const item = (id, title, watched = false, createdAt = 1) => ({ id, title, watched, createdAt });
 const list = (items, pending = 0, online = true) => ({ items, pending, online });
-const last = (e) => e.calls[e.calls.length - 1];
+const last = (e) => e.calls.at(-1);
 
 async function started(
   initial = list([item('a', 'Arrival', false, 2), item('b', 'Brazil', true, 1)]),
@@ -318,7 +321,7 @@ test('watchlist UI a 404 on remove is treated as already removed', async () => {
   e.advance(core.UNDO_MS);
   const del = last(e);
   assert.equal(del.method, 'DELETE');
-  const earlierPoll = e.calls[e.calls.length - 2];
+  const earlierPoll = e.calls.at(-2);
   assert.equal(earlierPoll.method, 'GET');
   del.respond(404, { error: 'not found' });
   await tick();
@@ -529,6 +532,8 @@ test('watchlist UI copy has no exclamation marks and user titles stay as text', 
   const strings = Object.values(core.T).map((v) =>
     typeof v === 'function' ? v('<b>x</b>', 'all') : v,
   );
-  for (const s of strings) assert.ok(!String(s).includes('!'), s);
+  for (const s of strings) {
+    assert.ok(!String(s).includes('!'), s);
+  }
   assert.equal(core.T.nomatchQuery('<img src=x>', 'all'), 'No films match “<img src=x>”.');
 });

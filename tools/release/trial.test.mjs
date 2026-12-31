@@ -9,11 +9,11 @@ import { ROOT, packageRelease } from './package.mjs';
 import { writePlaceholderBuild } from './test-data.mjs';
 import { API, INSTALLED_PATHS, RESTART, STEPS, hostTarget, runTrial } from './trial.mjs';
 
-const COMMIT = 'b'.repeat(40),
-  TARGET = 'linux-x86_64';
+const COMMIT = 'b'.repeat(40);
+const TARGET = 'linux-x86_64';
 const FORMAT = { schema: 50, raft: 47, snapshot: 'CNVSNP42' };
-const TOKEN = 'cnv_setup_' + 'A'.repeat(43),
-  SESSION = 'cnv_session_' + 'B'.repeat(43);
+const TOKEN = `cnv_setup_${'A'.repeat(43)}`;
+const SESSION = `cnv_session_${'B'.repeat(43)}`;
 const ACCOUNT = '00000000-0000-4000-8000-000000000001';
 
 function temporary(t) {
@@ -24,10 +24,11 @@ function temporary(t) {
 
 /** A packaged test-data release of `version` in a new directory. */
 function release(t, version, format = FORMAT) {
-  const root = temporary(t),
-    builds = join(root, 'builds');
-  for (const target of Object.keys(TARGETS))
+  const root = temporary(t);
+  const builds = join(root, 'builds');
+  for (const target of Object.keys(TARGETS)) {
     writePlaceholderBuild({ builds, target, version, commit: COMMIT, stateFormat: format });
+  }
   packageRelease({
     builds,
     output: join(root, 'assets'),
@@ -47,8 +48,8 @@ function release(t, version, format = FORMAT) {
  * and `fetch` the API, sharing one installed state.
  */
 function machine({ format = FORMAT, fail = {}, os = 'linux' } = {}) {
-  const calls = [],
-    requests = [];
+  const calls = [];
+  const requests = [];
   const host = {
     installed: null,
     running: false,
@@ -88,39 +89,52 @@ function machine({ format = FORMAT, fail = {}, os = 'linux' } = {}) {
           : ['--system', '--output', 'json'],
       );
     }
-    if (fail[rest[0]]) return { status: 1, stdout: '', stderr: fail[rest[0]] };
+    if (fail[rest[0]]) {
+      return { status: 1, stdout: '', stderr: fail[rest[0]] };
+    }
     const name = program.split('/').pop();
     const own = /canaveral-(\d[^/]*)-(?:linux|macos)/.exec(program)?.[1];
-    if (rest[0] === '--version') return ok(`${name} ${fail.version ?? own}\n`);
-    if (rest[0] === '--state-format-version') return ok(formatLine);
+    if (rest[0] === '--version') {
+      return ok(`${name} ${fail.version ?? own}\n`);
+    }
+    if (rest[0] === '--state-format-version') {
+      return ok(formatLine);
+    }
     if (rest[0] === 'install') {
-      const change =
-        host.installed === null ? 'installed' : host.installed === own ? 'verified' : 'upgraded';
+      const replaced = host.installed === own ? 'verified' : 'upgraded';
+      const change = host.installed === null ? 'installed' : replaced;
       Object.assign(host, { installed: own, running: true });
       return ok(
-        JSON.stringify({
+        `${JSON.stringify({
           change,
           setupCredentialFile:
             change === 'installed' ? '/var/lib/canaveral-core/operator-setup.token' : null,
-        }) + '\n',
+        })}\n`,
       );
     }
-    if (rest[0] === 'status')
+    if (rest[0] === 'status') {
       return host.running ? ok('{}\n') : { status: 3, stdout: '', stderr: 'not running' };
-    if (rest[0] === 'setup-credential')
-      return ok(JSON.stringify({ setupCredential: host.setupUsed ? null : TOKEN }) + '\n');
+    }
+    if (rest[0] === 'setup-credential') {
+      return ok(`${JSON.stringify({ setupCredential: host.setupUsed ? null : TOKEN })}\n`);
+    }
     if (rest[0] === 'uninstall') {
-      if (!fail.leaveFiles) Object.assign(host, { installed: null, running: false });
+      if (!fail.leaveFiles) {
+        Object.assign(host, { installed: null, running: false });
+      }
       return ok('');
     }
-    if (program === 'test')
+    if (program === 'test') {
       return {
         status: host.installed !== null && INSTALLED_PATHS[os].includes(rest[1]) ? 0 : 1,
         stdout: '',
         stderr: '',
       };
+    }
     if (program === RESTART[os][0] && JSON.stringify(rest) === JSON.stringify(RESTART[os][1])) {
-      if (host.installed === null) return { status: 5, stdout: '', stderr: 'no such service' };
+      if (host.installed === null) {
+        return { status: 5, stdout: '', stderr: 'no such service' };
+      }
       host.running = true;
       return ok('');
     }
@@ -128,16 +142,21 @@ function machine({ format = FORMAT, fail = {}, os = 'linux' } = {}) {
   };
   const fetch = async (url, { method, headers, body }) => {
     requests.push({ method, url, headers, body: body && JSON.parse(body) });
-    if (!host.running) throw new TypeError('fetch failed');
+    if (!host.running) {
+      throw new TypeError('fetch failed');
+    }
     assert.ok(url.startsWith(API));
     const path = url.slice(API.length);
-    if (method !== 'GET') assert.match(headers['operation-id'], /^[0-9a-f-]{36}$/);
+    if (method !== 'GET') {
+      assert.match(headers['operation-id'], /^[0-9a-f-]{36}$/);
+    }
     const reply = (status, value) =>
       new Response(value === undefined ? '' : JSON.stringify(value), { status });
     const request = body && JSON.parse(body);
     if (method === 'PUT' && path === '/auth/setup') {
-      if (request.token !== TOKEN || host.setupUsed)
+      if (request.token !== TOKEN || host.setupUsed) {
         return reply(401, { code: 'invalid_credentials' });
+      }
       host.setupUsed = true;
       host.accounts.set(ACCOUNT, request.password);
       return reply(201, { id: ACCOUNT, displayName: request.displayName, operator: true });
@@ -146,14 +165,16 @@ function machine({ format = FORMAT, fail = {}, os = 'linux' } = {}) {
       if (
         host.accounts.get(request.accountId) !== request.password ||
         request.delivery !== 'bearer'
-      )
+      ) {
         return reply(401, { code: 'invalid_credentials' });
+      }
       host.sessions.add(SESSION);
       return reply(201, { delivery: 'bearer', token: SESSION, session: {} });
     }
     if (method === 'GET' && path === '/me') {
-      if (!host.sessions.has(headers.authorization?.replace('Bearer ', '')))
+      if (!host.sessions.has(headers.authorization?.replace('Bearer ', ''))) {
         return reply(401, { code: 'unauthenticated' });
+      }
       return reply(200, { account: { id: ACCOUNT }, memberships: [] });
     }
     return reply(404);
@@ -177,9 +198,9 @@ const options = (assets, fake, extra = {}) => ({
 });
 
 test('the trial installs, signs in and uninstalls a candidate', async (t) => {
-  const assets = release(t, '0.10.0-rc.1'),
-    fake = machine(),
-    evidence = join(temporary(t), 'trial.json');
+  const assets = release(t, '0.10.0-rc.1');
+  const fake = machine();
+  const evidence = join(temporary(t), 'trial.json');
   const record = await runTrial(options(assets, fake, { evidence }));
   assert.equal(record.result, 'passed', JSON.stringify(record.steps));
   assert.deepEqual(
@@ -196,16 +217,18 @@ test('the trial installs, signs in and uninstalls a candidate', async (t) => {
     upgrade: 'skipped',
     uninstall: 'passed',
   });
-  for (const step of record.steps)
+  for (const step of record.steps) {
     assert.ok(Number.isInteger(step.duration_ms) && step.duration_ms >= 0);
+  }
   assert.deepEqual(JSON.parse(readFileSync(evidence, 'utf8')), record);
   assert.equal(record.version, '0.10.0-rc.1');
   assert.equal(record.commit, COMMIT);
-  const rootCommands = fake.calls
-    .filter((call) => call[0] === 'sudo' && call[2] !== '-u')
-    .map((call) => call[3]);
-  for (const command of ['install', 'uninstall', 'restart'])
-    assert.ok(rootCommands.includes(command), command);
+  const rootCommands = new Set(
+    fake.calls.filter((call) => call[0] === 'sudo' && call[2] !== '-u').map((call) => call[3]),
+  );
+  for (const command of ['install', 'uninstall', 'restart']) {
+    assert.ok(rootCommands.has(command), command);
+  }
   assert.ok(
     fake.calls.some(
       (call) => call[0] === 'sudo' && call[2] === '/usr/bin/systemctl' && call[3] === 'restart',
@@ -237,8 +260,8 @@ test('the trial installs, signs in and uninstalls a candidate', async (t) => {
 });
 
 test('a root caller still runs private probes as the service account', async (t) => {
-  const assets = release(t, '0.10.0-rc.1'),
-    fake = machine();
+  const assets = release(t, '0.10.0-rc.1');
+  const fake = machine();
   const target = 'linux-arm64';
   const record = await runTrial(options(assets, fake, { target, host: target, sudo: false }));
   assert.equal(record.result, 'passed', JSON.stringify(record.steps));
@@ -249,9 +272,9 @@ test('a root caller still runs private probes as the service account', async (t)
 });
 
 test('the trial upgrades from a previous release and keeps its state', async (t) => {
-  const previous = release(t, '0.10.0-rc.1'),
-    assets = release(t, '0.10.0-rc.2'),
-    fake = machine();
+  const previous = release(t, '0.10.0-rc.1');
+  const assets = release(t, '0.10.0-rc.2');
+  const fake = machine();
   const record = await runTrial(options(assets, fake, { previousAssets: previous }));
   assert.equal(record.result, 'passed', JSON.stringify(record.steps));
   assert.equal(record.previous_version, '0.10.0-rc.1');
@@ -276,8 +299,8 @@ test('the trial upgrades from a previous release and keeps its state', async (t)
 });
 
 test('the trial refuses a later previous release and another target', async (t) => {
-  const assets = release(t, '0.10.0-rc.1'),
-    later = release(t, '0.10.0-rc.2');
+  const assets = release(t, '0.10.0-rc.1');
+  const later = release(t, '0.10.0-rc.2');
   const first = await runTrial(options(assets, machine(), { previousAssets: later }));
   assert.equal(first.result, 'failed');
   assert.match(first.steps[0].error, /does not precede/);
@@ -329,8 +352,8 @@ test('a failed step still uninstalls and fails the trial', async (t) => {
 });
 
 test('the trial fails when uninstalling leaves files behind', async (t) => {
-  const assets = release(t, '0.10.0-rc.1'),
-    fake = machine({ fail: { leaveFiles: true } });
+  const assets = release(t, '0.10.0-rc.1');
+  const fake = machine({ fail: { leaveFiles: true } });
   const record = await runTrial(options(assets, fake));
   assert.equal(record.result, 'failed');
   assert.match(
@@ -346,9 +369,9 @@ test('the trial reports a state format other than the recorded one', async (t) =
 });
 
 test('the upgrade allows a state format change only when the formats differ', async (t) => {
-  const previous = release(t, '0.10.0-rc.1', { ...FORMAT, schema: 49 }),
-    assets = release(t, '0.10.0-rc.2'),
-    fake = machine();
+  const previous = release(t, '0.10.0-rc.1', { ...FORMAT, schema: 49 });
+  const assets = release(t, '0.10.0-rc.2');
+  const fake = machine();
   const record = await runTrial(options(assets, fake, { previousAssets: previous }));
   assert.equal(record.result, 'passed', JSON.stringify(record.steps));
   assert.equal(
@@ -366,8 +389,8 @@ test('the upgrade allows a state format change only when the formats differ', as
 });
 
 test('on macOS the trial restarts through launchd and checks the macOS paths', async (t) => {
-  const assets = release(t, '0.10.0-rc.1'),
-    fake = machine({ os: 'macos' });
+  const assets = release(t, '0.10.0-rc.1');
+  const fake = machine({ os: 'macos' });
   const record = await runTrial(
     options(assets, fake, { target: 'macos-arm64', host: 'macos-arm64' }),
   );

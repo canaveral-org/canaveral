@@ -71,7 +71,7 @@ fn elf_header(name: &str, machine: u16, mut input: impl Read) -> Result<[u8; 64]
     Ok(header)
 }
 
-pub fn receipt(catalog: &str, args: &[OsString]) -> Result<String> {
+pub(crate) fn receipt(catalog: &str, args: &[OsString]) -> Result<String> {
     let [arch, engine_path, runc_path] = args else {
         return Err("usage: verify-runtime-inputs <aarch64|x86_64> CONTAINERD.tar.gz RUNC".into());
     };
@@ -86,12 +86,12 @@ pub fn receipt(catalog: &str, args: &[OsString]) -> Result<String> {
     }
     let archive = engine.read(Path::new(engine_path))?;
     let runtime = runc.read(Path::new(runc_path))?;
-    elf_header("bin/runc", machine, &runtime[..])?;
+    elf_header("bin/runc", machine, &*runtime)?;
 
     // The upstream archive includes other programs. Only the exact three
     // members used by the worker enter the receipt, in fixed order.
     let mut digests = [None, None, None];
-    let mut tar = tar::Archive::new(GzDecoder::new(&archive[..]));
+    let mut tar = tar::Archive::new(GzDecoder::new(&*archive));
     for entry in tar.entries()? {
         let mut entry = entry?;
         let path = entry.path_bytes();

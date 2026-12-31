@@ -467,7 +467,7 @@ impl SimulatorScreen {
             };
             // It goes on after the screen is closed, to let go of what is held down.
             cx.update(|cx| {
-                bridge::listen(cx, follow(lease.line.clone(), channel, view, acts)).detach()
+                bridge::listen(cx, follow(lease.line.clone(), channel, view, acts)).detach();
             });
             if this.update(cx, |this, _| this.buttons = buttons).is_err() {
                 return;

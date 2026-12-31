@@ -31,13 +31,14 @@ import { parseVersion } from './version.mjs';
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const BUILD_RECORD = 'build.json';
 
-const json = (value) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
+const json = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 
 /** Parse a record this tooling wrote. Any other formatting fails, and with it repeated fields that parsers read differently. */
 export function parseRecord(bytes) {
   const value = JSON.parse(bytes.toString('utf8'));
-  if (!json(value).equals(bytes))
+  if (!json(value).equals(bytes)) {
     throw new Error('A record was not written by the release tooling.');
+  }
   return value;
 }
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -48,7 +49,9 @@ const describeFile = (name, bytes) => ({
 });
 
 function readRegular(path) {
-  if (!lstatSync(path).isFile()) throw new Error(`${path} must be a regular file.`);
+  if (!lstatSync(path).isFile()) {
+    throw new Error(`${path} must be a regular file.`);
+  }
   return readFileSync(path);
 }
 
@@ -63,19 +66,23 @@ export function checkExecutable(bytes, target) {
         bytes[5] === 1 &&
         bytes.readUInt16LE(18) === { x86_64: 62, arm64: 183 }[arch]
       : bytes.readUInt32LE(0) === 0xfeedfacf && bytes.readUInt32LE(4) === 0x0100000c);
-  if (!matches) throw new Error(`A binary is not an executable for ${target}.`);
+  if (!matches) {
+    throw new Error(`A binary is not an executable for ${target}.`);
+  }
 }
 
-const SHT_NOBITS = 8,
-  SHT_GNU_VERNEED = 0x6ffffffe;
-const LC_VERSION_MIN_MACOSX = 0x24,
-  LC_BUILD_VERSION = 0x32,
-  PLATFORM_MACOS = 1;
+const SHT_NOBITS = 8;
+const SHT_GNU_VERNEED = 0x6ffffffe;
+const LC_VERSION_MIN_MACOSX = 0x24;
+const LC_BUILD_VERSION = 0x32;
+const PLATFORM_MACOS = 1;
 const parseDotted = (text) => text.split('.').map(Number);
 function compareDotted(left, right) {
   for (let index = 0; index < Math.max(left.length, right.length); index++) {
     const difference = (left[index] ?? 0) - (right[index] ?? 0);
-    if (difference) return Math.sign(difference);
+    if (difference) {
+      return Math.sign(difference);
+    }
   }
   return 0;
 }
@@ -108,51 +115,69 @@ function reader(bytes, what) {
 export function elfVersionNeeds(bytes) {
   const { fail, u16, u32, u64 } = reader(bytes, 'ELF section table');
   const tableOffset = u64(0x28);
-  if (tableOffset === 0) return null;
-  if (u16(0x3a) !== 64) fail();
+  if (tableOffset === 0) {
+    return null;
+  }
+  if (u16(0x3a) !== 64) {
+    fail();
+  }
   // With 0xff00 sections or more, the first section header holds the count.
   const count = u16(0x3c) || u64(tableOffset + 32);
-  if (tableOffset + count * 64 > bytes.length) fail();
+  if (tableOffset + count * 64 > bytes.length) {
+    fail();
+  }
   const type = (index) => u32(tableOffset + index * 64 + 4);
   // Only a section that is read must lie in the file: an SHT_NOBITS section
   // such as .bss holds no file bytes, and its size is a memory size.
   const contents = (index) => {
     const at = tableOffset + index * 64;
-    const offset = u64(at + 24),
-      size = u64(at + 32);
-    if (type(index) === SHT_NOBITS || offset + size > bytes.length) fail();
+    const offset = u64(at + 24);
+    const size = u64(at + 32);
+    if (type(index) === SHT_NOBITS || offset + size > bytes.length) {
+      fail();
+    }
     return { offset, size, link: u32(at + 40), info: u32(at + 44) };
   };
   const needs = new Set();
   for (let index = 0; index < count; index++) {
-    if (type(index) !== SHT_GNU_VERNEED) continue;
+    if (type(index) !== SHT_GNU_VERNEED) {
+      continue;
+    }
     const verneed = contents(index);
-    if (verneed.link >= count) fail();
+    if (verneed.link >= count) {
+      fail();
+    }
     const strings = contents(verneed.link);
     const string = (offset) => {
       const end = offset < strings.size ? bytes.indexOf(0, strings.offset + offset) : -1;
-      if (end < 0 || end >= strings.offset + strings.size) fail();
+      if (end < 0 || end >= strings.offset + strings.size) {
+        fail();
+      }
       return bytes.toString('latin1', strings.offset + offset, end);
     };
     const inside = (offset, length) =>
       offset + length <= verneed.size ? verneed.offset + offset : fail();
     // Each Verneed entry names a library and links to its Vernaux entries.
     for (let file = 0, entry = 0; file < verneed.info; file++) {
-      const at = inside(entry, 16),
-        versions = u16(at + 2),
-        next = u32(at + 12);
+      const at = inside(entry, 16);
+      const versions = u16(at + 2);
+      const next = u32(at + 12);
       for (let version = 0, aux = entry + u32(at + 8); version < versions; version++) {
-        const auxAt = inside(aux, 16),
-          auxNext = u32(auxAt + 12);
+        const auxAt = inside(aux, 16);
+        const auxNext = u32(auxAt + 12);
         needs.add(string(u32(auxAt + 8)));
-        if (!auxNext && version < versions - 1) fail();
+        if (!auxNext && version < versions - 1) {
+          fail();
+        }
         aux += auxNext;
       }
-      if (!next && file < verneed.info - 1) fail();
+      if (!next && file < verneed.info - 1) {
+        fail();
+      }
       entry += next;
     }
   }
-  return [...needs].sort();
+  return [...needs].toSorted();
 }
 
 /**
@@ -162,27 +187,39 @@ export function elfVersionNeeds(bytes) {
  */
 export function machoMinimums(bytes) {
   const { fail, u32 } = reader(bytes, 'Mach-O load command');
-  const count = u32(16),
-    end = 32 + u32(20);
-  if (end > bytes.length) fail();
+  const count = u32(16);
+  const end = 32 + u32(20);
+  if (end > bytes.length) {
+    fail();
+  }
   const minimums = [];
   for (let index = 0, at = 32; index < count; index++) {
-    if (at + 8 > end) fail();
-    const command = u32(at),
-      size = u32(at + 4);
-    if (size < 8 || at + size > end) fail();
+    if (at + 8 > end) {
+      fail();
+    }
+    const command = u32(at);
+    const size = u32(at + 4);
+    if (size < 8 || at + size > end) {
+      fail();
+    }
     let version;
     if (command === LC_BUILD_VERSION) {
-      if (size < 24) fail();
-      if (u32(at + 8) !== PLATFORM_MACOS)
+      if (size < 24) {
+        fail();
+      }
+      if (u32(at + 8) !== PLATFORM_MACOS) {
         throw new Error(`A binary is built for Apple platform ${u32(at + 8)}, not macOS.`);
+      }
       version = u32(at + 12);
     } else if (command === LC_VERSION_MIN_MACOSX) {
-      if (size < 16) fail();
+      if (size < 16) {
+        fail();
+      }
       version = u32(at + 8);
     }
-    if (version !== undefined)
+    if (version !== undefined) {
       minimums.push([version >>> 16, (version >>> 8) & 0xff, version & 0xff]);
+    }
     at += size;
   }
   return minimums;
@@ -199,7 +236,9 @@ export function checkPlatformFloor(name, bytes, target, { testData = false } = {
   if (item.os === 'linux') {
     const needs = elfVersionNeeds(bytes);
     if (needs === null) {
-      if (testData) return;
+      if (testData) {
+        return;
+      }
       throw new Error(
         `${name} for ${target} has no section headers, so its glibc requirement cannot be checked.`,
       );
@@ -209,9 +248,9 @@ export function checkPlatformFloor(name, bytes, target, { testData = false } = {
       .filter(
         (version) => version && compareDotted(parseDotted(version), parseDotted(item.glibc)) > 0,
       );
-    if (above.length) {
+    if (above.length > 0) {
       const newest = above
-        .sort((left, right) => compareDotted(parseDotted(left), parseDotted(right)))
+        .toSorted((left, right) => compareDotted(parseDotted(left), parseDotted(right)))
         .at(-1);
       throw new Error(
         `${name} for ${target} needs glibc ${newest}, newer than the oldest supported glibc ${item.glibc}. Build it against glibc ${item.glibc}.`,
@@ -219,13 +258,15 @@ export function checkPlatformFloor(name, bytes, target, { testData = false } = {
     }
   } else {
     const minimums = machoMinimums(bytes);
-    if (!minimums.length) {
-      if (testData) return;
+    if (minimums.length === 0) {
+      if (testData) {
+        return;
+      }
       throw new Error(
         `${name} for ${target} has no LC_BUILD_VERSION, so its oldest macOS cannot be checked.`,
       );
     }
-    const newest = minimums.sort(compareDotted).at(-1);
+    const newest = minimums.toSorted(compareDotted).at(-1);
     if (compareDotted(newest, parseDotted(item.macos)) > 0) {
       const shown = newest[2] ? newest.join('.') : newest.slice(0, 2).join('.');
       throw new Error(
@@ -240,15 +281,18 @@ export function parseStateFormat(output) {
   const match = /^schema=([1-9]\d{0,9}) raft=([1-9]\d{0,9}) snapshot=([A-Z0-9]{1,16})\n$/.exec(
     output,
   );
-  if (!match) throw new Error('canaverald --state-format-version printed an unexpected line.');
+  if (!match) {
+    throw new Error('canaverald --state-format-version printed an unexpected line.');
+  }
   return { schema: Number(match[1]), raft: Number(match[2]), snapshot: match[3] };
 }
 
 /** The commit of a checkout whose tracked files are unchanged. */
 export function cleanCommit(root = ROOT) {
   const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-  if (git(['status', '--porcelain', '--untracked-files=no']))
+  if (git(['status', '--porcelain', '--untracked-files=no'])) {
     throw new Error('The checkout has uncommitted changes, so no commit describes it.');
+  }
   return git(['rev-parse', 'HEAD']);
 }
 
@@ -262,15 +306,17 @@ export function macosSignature(files, exec = runCommand) {
   const kinds = new Set(
     files.map(({ name, path, bytes }) => {
       const kind = machoSignature(bytes);
-      if (kind === 'signed' && !developerIdAuthority(exec, path))
+      if (kind === 'signed' && !developerIdAuthority(exec, path)) {
         throw new Error(`${name} is signed, but not with a Developer ID Application certificate.`);
+      }
       return kind === 'signed' ? 'developer-id' : kind;
     }),
   );
-  if (kinds.size !== 1)
+  if (kinds.size !== 1) {
     throw new Error(
-      `The macOS binaries are signed differently: ${[...kinds].sort().join(' and ')}.`,
+      `The macOS binaries are signed differently: ${[...kinds].toSorted().join(' and ')}.`,
     );
+  }
   return [...kinds][0];
 }
 
@@ -287,24 +333,28 @@ export function describeBuild({
   privatePaths = [homedir(), ROOT],
   exec = runCommand,
 }) {
-  if (!Object.hasOwn(TARGETS, target)) throw new Error(`Unknown release target ${target}.`);
+  if (!Object.hasOwn(TARGETS, target)) {
+    throw new Error(`Unknown release target ${target}.`);
+  }
   const run = (name, argument) =>
     execFileSync(resolve(directory, name), [argument], {
       encoding: 'utf8',
       env: {},
       timeout: 30_000,
     });
-  const binaries = [],
-    versions = {},
-    files = [];
+  const binaries = [];
+  const versions = {};
+  const files = [];
   for (const name of BINARIES) {
     const bytes = readRegular(join(directory, name));
     checkExecutable(bytes, target);
-    for (const path of privatePaths)
-      if (bytes.includes(path))
+    for (const path of privatePaths) {
+      if (bytes.includes(path)) {
         throw new Error(
           `${name} contains a path of the build machine. Build with --remap-path-prefix.`,
         );
+      }
+    }
     checkPlatformFloor(name, bytes, target);
     files.push({ name, path: resolve(directory, name), bytes });
     binaries.push(describeFile(name, bytes));
@@ -314,7 +364,9 @@ export function describeBuild({
     TARGETS[target].os === 'macos' ? { signature: macosSignature(files, exec) } : {};
   for (const name of BINARIES) {
     versions[name] = new RegExp(`^${name} (\\S+)\\n$`).exec(run(name, '--version'))?.[1];
-    if (!versions[name]) throw new Error(`${name} --version printed an unexpected line.`);
+    if (!versions[name]) {
+      throw new Error(`${name} --version printed an unexpected line.`);
+    }
   }
   const record = {
     target,
@@ -330,26 +382,30 @@ export function describeBuild({
 
 function readBuild(directory, target, version, commit) {
   const record = parseRecord(readRegular(join(directory, BUILD_RECORD)));
-  if (record.target !== target)
+  if (record.target !== target) {
     throw new Error(`The build in the ${target} directory is for ${record.target}.`);
-  if (record.commit !== commit)
+  }
+  if (record.commit !== commit) {
     throw new Error(`The ${target} build is of commit ${record.commit}, not ${commit}.`);
+  }
   const files = BINARIES.map((name) => ({ name, bytes: readRegular(join(directory, name)) }));
   if (
     !same(
       files.map((file) => describeFile(file.name, file.bytes)),
       record.binaries,
     )
-  )
+  ) {
     throw new Error(`The ${target} binaries changed after they were described.`);
+  }
   for (const { name, bytes } of files) {
     checkExecutable(bytes, target);
     checkPlatformFloor(name, bytes, target, { testData: record.test_data === true });
     // The installer compares the version compiled into the daemon.
-    if (record.versions?.[name] !== version)
+    if (record.versions?.[name] !== version) {
       throw new Error(
         `The ${target} ${name} reports version ${record.versions?.[name]}, not ${version}.`,
       );
+    }
   }
   return { record, files };
 }
@@ -373,8 +429,8 @@ export function packageRelease({
   stdNotices = () => rustStdNotices(root),
 }) {
   parseVersion(version);
-  const license = readRegular(join(root, 'LICENSE')),
-    notices = readRegular(join(root, 'THIRD_PARTY_NOTICES.md'));
+  const license = readRegular(join(root, 'LICENSE'));
+  const notices = readRegular(join(root, 'THIRD_PARTY_NOTICES.md'));
   const std = stdNotices();
   const stdRecord = {
     version: std.version,
@@ -387,21 +443,23 @@ export function packageRelease({
   for (const [target, { os, arch }] of Object.entries(TARGETS)) {
     const { record, files } = readBuild(join(builds, target), target, version, commit);
     if (record.test_data) {
-      if (!allowTestData) throw new Error(`The ${target} build is test data.`);
+      if (!allowTestData) {
+        throw new Error(`The ${target} build is test data.`);
+      }
       release.test_data = true;
     }
-    const closure = closureOf(target),
-      prefix = archiveRoot(version, target) + '/';
+    const closure = closureOf(target);
+    const prefix = `${archiveRoot(version, target)}/`;
     const archive = pack([
       ...files.map(({ name, bytes }) => ({ name: prefix + name, mode: 0o755, bytes })),
-      { name: prefix + 'LICENSE', mode: 0o644, bytes: license },
+      { name: `${prefix}LICENSE`, mode: 0o644, bytes: license },
       { name: prefix + STD_NOTICES, mode: 0o644, bytes: std.bytes },
       {
-        name: prefix + 'THIRD_PARTY_LICENSES.txt',
+        name: `${prefix}THIRD_PARTY_LICENSES.txt`,
         mode: 0o644,
         bytes: createLicenses(closure, notices.toString('utf8')),
       },
-      { name: prefix + 'THIRD_PARTY_NOTICES.md', mode: 0o644, bytes: notices },
+      { name: `${prefix}THIRD_PARTY_NOTICES.md`, mode: 0o644, bytes: notices },
     ]);
     const sbom = createSbom({
       name: archiveRoot(version, target),
@@ -429,8 +487,9 @@ export function packageRelease({
     .join('');
   mkdirSync(output);
   try {
-    for (const [name, bytes] of [...assets, [SUMS, sums]])
+    for (const [name, bytes] of [...assets, [SUMS, sums]]) {
       writeFileSync(join(output, name), bytes, { flag: 'wx', mode: 0o644 });
+    }
     return verifyRelease({
       directory: output,
       version,
@@ -453,37 +512,43 @@ export function packageRelease({
 export function checkRelease(release) {
   check(release);
   const targets = release.targets.map((item) => `${item.os}-${item.arch}`);
-  if (!same(targets, Object.keys(TARGETS)))
+  if (!same(targets, Object.keys(TARGETS))) {
     throw new Error(`${RECORD} must list the targets ${Object.keys(TARGETS).join(', ')}.`);
+  }
   for (const [index, item] of release.targets.entries()) {
     if (
       item.archive.name !== archiveName(release.version, targets[index]) ||
       item.sbom.name !== sbomName(release.version, targets[index])
-    )
+    ) {
       throw new Error(`${RECORD} names the wrong files for ${targets[index]}.`);
+    }
     if (
       !same(
         item.binaries.map((file) => file.name),
         BINARIES,
       )
-    )
+    ) {
       throw new Error(`${RECORD} must list ${BINARIES.join(' and ')} for ${targets[index]}.`);
-    if (!same(item.state_format, release.targets[0].state_format))
+    }
+    if (!same(item.state_format, release.targets[0].state_format)) {
       throw new Error('The targets were built with different state formats.');
-    if (item.os === 'macos' && item.signature === undefined)
+    }
+    if (item.os === 'macos' && item.signature === undefined) {
       throw new Error(`${RECORD} must record the signature of the ${targets[index]} binaries.`);
-    if (item.os !== 'macos' && item.signature !== undefined)
+    }
+    if (item.os !== 'macos' && item.signature !== undefined) {
       throw new Error(
         `${RECORD} records a signature for ${targets[index]}; only macOS targets have one.`,
       );
+    }
   }
   checkFinalSigning(release);
   return release;
 }
 
 function checkArchive(bytes, target, version) {
-  const name = `${target.os}-${target.arch}`,
-    prefix = archiveRoot(version, name) + '/';
+  const name = `${target.os}-${target.arch}`;
+  const prefix = `${archiveRoot(version, name)}/`;
   const files = unpack(bytes);
   const expected = [
     ...BINARIES,
@@ -497,11 +562,16 @@ function checkArchive(bytes, target, version) {
       files.map((file) => file.name),
       expected,
     )
-  )
+  ) {
     throw new Error(`${target.archive.name} has missing or extra files.`);
+  }
   for (const [index, binary] of target.binaries.entries()) {
-    if (files[index].mode !== 0o755 || !same(describeFile(binary.name, files[index].bytes), binary))
+    if (
+      files[index].mode !== 0o755 ||
+      !same(describeFile(binary.name, files[index].bytes), binary)
+    ) {
       throw new Error(`${binary.name} in ${target.archive.name} differs from ${RECORD}.`);
+    }
   }
 }
 
@@ -518,40 +588,57 @@ export function verifyRelease({
   extras = EXTRA_ASSETS,
   detached = DETACHED_ASSETS,
 }) {
-  const found = readdirSync(directory).sort();
+  const found = readdirSync(directory).toSorted();
   const sums = new Map();
   for (const line of readRegular(join(directory, SUMS))
     .toString('latin1')
     .split(/(?<=\n)/)) {
     const match = /^([0-9a-f]{64}) {2}([A-Za-z0-9][A-Za-z0-9._-]*)\n$/.exec(line);
-    if (!match || sums.has(match[2])) throw new Error(`${SUMS} has an invalid or repeated line.`);
+    if (!match || sums.has(match[2])) {
+      throw new Error(`${SUMS} has an invalid or repeated line.`);
+    }
     sums.set(match[2], match[1]);
   }
-  for (const name of sums.keys()) if (!found.includes(name)) throw new Error(`${name} is missing.`);
-  for (const name of found)
-    if (name !== SUMS && !sums.has(name) && !detached.includes(name))
+  for (const name of sums.keys()) {
+    if (!found.includes(name)) {
+      throw new Error(`${name} is missing.`);
+    }
+  }
+  for (const name of found) {
+    if (name !== SUMS && !sums.has(name) && !detached.includes(name)) {
       throw new Error(`${name} is not listed in ${SUMS}.`);
+    }
+  }
   const contents = new Map();
   for (const [name, sha256] of sums) {
     const bytes = readRegular(join(directory, name));
-    if (describeFile(name, bytes).sha256 !== sha256)
+    if (describeFile(name, bytes).sha256 !== sha256) {
       throw new Error(`${name} does not match ${SUMS}.`);
+    }
     contents.set(name, bytes);
   }
-  if (!contents.has(RECORD)) throw new Error(`${SUMS} does not list ${RECORD}.`);
+  if (!contents.has(RECORD)) {
+    throw new Error(`${SUMS} does not list ${RECORD}.`);
+  }
   const release = checkRelease(parseRecord(contents.get(RECORD)));
-  if (version !== undefined && release.version !== version)
+  if (version !== undefined && release.version !== version) {
     throw new Error(`This is release ${release.version}, not ${version}.`);
-  if (commit !== undefined && release.commit !== commit)
+  }
+  if (commit !== undefined && release.commit !== commit) {
     throw new Error(`This release is of commit ${release.commit}, not ${commit}.`);
-  if (release.test_data && !allowTestData)
+  }
+  if (release.test_data && !allowTestData) {
     throw new Error('This directory holds test data, not a release.');
-  if (!same([...sums.keys()], coveredAssets(release.version, extras)))
+  }
+  if (!same([...sums.keys()], coveredAssets(release.version, extras))) {
     throw new Error(`${SUMS} does not list exactly the files of release ${release.version}.`);
+  }
   for (const target of release.targets) {
-    for (const file of [target.archive, target.sbom])
-      if (!same(describeFile(file.name, contents.get(file.name)), file))
+    for (const file of [target.archive, target.sbom]) {
+      if (!same(describeFile(file.name, contents.get(file.name)), file)) {
         throw new Error(`${file.name} differs from ${RECORD}.`);
+      }
+    }
     checkArchive(contents.get(target.archive.name), target, release.version);
   }
   return release;

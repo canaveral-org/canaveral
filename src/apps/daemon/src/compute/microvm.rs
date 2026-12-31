@@ -170,7 +170,7 @@ impl Provider for canaveral_vm::firecracker::FirecrackerDriver {
     }
 
     fn rest(&self, instance: &InstanceHandle, timeout: Duration) -> io::Result<()> {
-        canaveral_vm::firecracker::FirecrackerDriver::rest(self, instance, timeout)
+        Self::rest(self, instance, timeout)
     }
 
     fn keep(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> canaveral_vm::Result<()> {
@@ -186,7 +186,7 @@ impl Provider for canaveral_vm::firecracker::FirecrackerDriver {
         instance: &InstanceHandle,
         timeout: Duration,
     ) -> io::Result<UnixStream> {
-        canaveral_vm::firecracker::FirecrackerDriver::connect_agent(self, instance, timeout)
+        Self::connect_agent(self, instance, timeout)
     }
 }
 

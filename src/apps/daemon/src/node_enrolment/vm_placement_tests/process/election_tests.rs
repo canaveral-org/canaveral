@@ -129,7 +129,7 @@ impl<G: Guest> Guest for Elected<G> {
         let halt = self
             .0
             .after_disconnect(driver, run, first, renewed, observe);
-        report_halt(run, first, renewed, &halt);
+        report_halt(run, first, renewed, halt.as_ref());
         halt
     }
 
@@ -148,7 +148,7 @@ impl<G: Guest> Guest for Elected<G> {
         let halt = self
             .0
             .after_succession(driver, run, first, renewed, observe);
-        report_halt(run, first, renewed, &halt);
+        report_halt(run, first, renewed, halt.as_ref());
         halt
     }
 
@@ -187,7 +187,7 @@ impl<G: Guest> Guest for Elected<G> {
     }
 }
 
-fn report_halt(run: &RunRef, first: Deadline, renewed: Deadline, halt: &Option<NativeHalt>) {
+fn report_halt(run: &RunRef, first: Deadline, renewed: Deadline, halt: Option<&NativeHalt>) {
     if let Some(halt) = halt {
         eprintln!(
             "APPLE_ELECTION phase=halt generation={} first_due_ns={} renewed_due_ns={} complete_by_ns={} running_ns={} proof_seen_ns={} stopped_seen_ns={}",

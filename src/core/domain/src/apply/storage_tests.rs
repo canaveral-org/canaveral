@@ -550,7 +550,7 @@ fn volume_attachment_requires_exact_committed_dispatch_and_detach_proof() {
         },
     };
     assert_eq!(
-        f.send(Actor::Node(HOST), None, mark.clone()),
+        f.send(Actor::Node(HOST), None, mark),
         Applied::Rejected(ErrorCode::PermanentReportStale)
     );
     assert_eq!(
@@ -1899,7 +1899,7 @@ fn volume_reservations_enforce_copy_count_growth_and_compute_limits() {
     let mut host = fixture_node(&f.tx, HOST);
     host.cluster.budgets.volume_bytes = 4096;
     host.cluster.budgets.permanent.disk_bytes = 4096;
-    put_node(&mut f.tx, host.clone());
+    put_node(&mut f.tx, host);
     f.allocate(volume, id(400), HOST);
     let growth = || Mutation::GrowVolume {
         object: volume,

@@ -52,12 +52,16 @@ class Contradiction extends Error {}
 
 // A value the check needs. Without it the check is inconclusive.
 function need(value, what) {
-  if (value === undefined || value === null) throw new Missing(`${what} is not recorded`);
+  if (value === undefined || value === null) {
+    throw new Missing(`${what} is not recorded`);
+  }
   return value;
 }
 // A property the evidence must have. Without it the check fails.
 function expect(condition, detail) {
-  if (!condition) throw new Contradiction(detail);
+  if (!condition) {
+    throw new Contradiction(detail);
+  }
 }
 
 const sameProcess = (a, b) => a.pid === b.pid && a.start_ticks === b.start_ticks;
@@ -93,7 +97,7 @@ function task(snapshot, prefix, search) {
   expect(current.prefix === prefix, `the task ${current.id} is not a ${prefix}- object`);
   const cgroup = need(current.cgroup, 'the task cgroup');
   expect(
-    cgroup.startsWith(CGROUP_PARENT) && cgroup.endsWith('/' + current.id),
+    cgroup.startsWith(CGROUP_PARENT) && cgroup.endsWith(`/${current.id}`),
     `the task cgroup ${cgroup} is not the member cgroup of ${current.id} under ${CGROUP_PARENT}`,
   );
   need(current.address, 'the task address');
@@ -153,7 +157,9 @@ const observedFor = (observed, permit) =>
 // watch. They are not polls. Older receipts have none. Each observation must
 // bind to this organisation, project, service, generation and replica.
 function watchedFor(watch, rc1, permit) {
-  if (watch === undefined) return [];
+  if (watch === undefined) {
+    return [];
+  }
   expect(watch.source === 'watch', `the watch proof has source ${watch.source}`);
   const ids = need(rc1.ids, 'the service IDs');
   const [baseline] = observedFor(rc1.service.observed, permit);
@@ -193,16 +199,17 @@ export function grade(evidence) {
         checks.push({ id, status: 'pass', ...(detail ? { detail } : {}) });
       }
     } catch (error) {
-      if (error instanceof Missing)
+      if (error instanceof Missing) {
         checks.push({ id, status: 'inconclusive', detail: error.message });
-      else if (error instanceof Contradiction)
+      } else if (error instanceof Contradiction) {
         checks.push({ id, status: 'fail', detail: error.message });
-      else
+      } else {
         checks.push({
           id,
           status: 'inconclusive',
           detail: `unreadable evidence: ${error.message}`,
         });
+      }
     }
   };
   const {
@@ -227,7 +234,7 @@ export function grade(evidence) {
       const found = credentialFindings(text);
       expect(found.length === 0, `${FILES[name]} contains credential-like text`);
     }
-    need(Object.keys(evidence.texts ?? {}).length ? true : null, 'the evidence text');
+    need(Object.keys(evidence.texts ?? {}).length > 0 ? true : null, 'the evidence text');
   });
   check('evidence.same_guest_and_boot', () => {
     const records = Object.entries(FILES).map(([name, file]) =>
@@ -338,7 +345,10 @@ export function grade(evidence) {
         `the task changed or vanished at ${sample.at}`,
       );
     }
-    need(unread.length ? null : true, `a readable containerd task list at ${unread.join(', ')}`);
+    need(
+      unread.length > 0 ? null : true,
+      `a readable containerd task list at ${unread.join(', ')}`,
+    );
     return `${samples.length} samples kept task PID ${baseline.pid}`;
   });
   check('daemon.isolation', () => {
@@ -490,7 +500,9 @@ export function grade(evidence) {
     }
     const fenced = (entry) =>
       entry.state === 'stopped' && entry.stopEvidence === 'absence_confirmed';
-    if (polled.some(fenced)) return `permit ${old} stopped with absence_confirmed, seen by a poll`;
+    if (polled.some(fenced)) {
+      return `permit ${old} stopped with absence_confirmed, seen by a poll`;
+    }
     need(watched.some(fenced) || null, `a stopped absence_confirmed observation of permit ${old}`);
     return `permit ${old} stopped with absence_confirmed, in a committed change read from the watch`;
   });
@@ -530,7 +542,7 @@ export function grade(evidence) {
     );
     expect(
       !need(snapshot.inventory.member_cgroups, 'the member cgroups').some((path) =>
-        path.endsWith('/' + before.id),
+        path.endsWith(`/${before.id}`),
       ),
       'the old member cgroup remains',
     );
@@ -559,7 +571,9 @@ export function grade(evidence) {
   // HTTP is diagnostic: it is graded only once phase 1 showed the image serves.
   check('http', () => {
     const baseline = need(need(rc1, FILES.rc1).task, 'the running task').http;
-    if (baseline !== 'ok') return 'not_shown';
+    if (baseline !== 'ok') {
+      return 'not_shown';
+    }
     for (const [name, record] of [
       ['daemon-upgraded', daemon],
       ['executor-restarted', executor],
@@ -572,11 +586,14 @@ export function grade(evidence) {
   });
 
   const statuses = new Set(checks.map((item) => item.status));
-  const verdict = statuses.has('fail')
-    ? 'fail'
-    : statuses.has('inconclusive')
-      ? 'inconclusive'
-      : 'pass';
+  let verdict;
+  if (statuses.has('fail')) {
+    verdict = 'fail';
+  } else if (statuses.has('inconclusive')) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'pass';
+  }
   return {
     schema: SCHEMA,
     verdict,
@@ -597,7 +614,9 @@ export function loadEvidence(directory) {
   const problems = [];
   for (const [name, file] of Object.entries(FILES)) {
     const path = join(directory, file);
-    if (!existsSync(path)) continue;
+    if (!existsSync(path)) {
+      continue;
+    }
     const text = readFileSync(path, 'utf8');
     texts[name] = text;
     try {
@@ -612,7 +631,7 @@ export function loadEvidence(directory) {
 export function gradeDirectory(directory) {
   const evidence = loadEvidence(directory);
   const result = grade(evidence);
-  if (evidence.problems.length) {
+  if (evidence.problems.length > 0) {
     result.checks.unshift(
       ...evidence.problems.map((detail) => ({
         id: 'evidence.parse',
@@ -620,7 +639,9 @@ export function gradeDirectory(directory) {
         detail,
       })),
     );
-    if (result.verdict === 'pass') result.verdict = 'inconclusive';
+    if (result.verdict === 'pass') {
+      result.verdict = 'inconclusive';
+    }
   }
   return result;
 }
@@ -629,11 +650,11 @@ export const EXIT = Object.freeze({ pass: 0, fail: 1, usage: 2, inconclusive: 3 
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [command, directory, ...rest] = process.argv.slice(2);
-  if (command !== 'grade' || !directory || rest.length || !existsSync(directory)) {
+  if (command !== 'grade' || !directory || rest.length > 0 || !existsSync(directory)) {
     process.stderr.write('Usage: node tools/lab/service-upgrade.mjs grade EVIDENCE_DIRECTORY\n');
     process.exit(EXIT.usage);
   }
   const result = gradeDirectory(directory);
-  process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   process.exit(EXIT[result.verdict]);
 }

@@ -30,7 +30,13 @@ mod view;
 enum Image {
     Unknown,
     /// The answer is on its way. Dropping it gives it up.
-    Looking(#[allow(dead_code)] Task<()>),
+    Looking(
+        #[allow(
+            dead_code,
+            reason = "held, never read: dropping the task ends the search"
+        )]
+        Task<()>,
+    ),
     Found {
         /// What the field held when it was looked up.
         asked: String,

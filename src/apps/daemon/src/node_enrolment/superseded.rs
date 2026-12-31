@@ -175,7 +175,7 @@ impl Fence {
         })
         .await;
         if *self.stopped.borrow() {
-            std::future::pending().await
+            std::future::pending::<()>().await;
         }
     }
 

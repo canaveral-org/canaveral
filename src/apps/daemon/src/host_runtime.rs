@@ -26,7 +26,10 @@ enum Action {
 
 /// Canaveral's own container runtime on this host. Run it as root.
 #[derive(Args)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(crate) struct HostRuntime {
     action: Action,
     /// Programs, images, volumes and the executor's records.

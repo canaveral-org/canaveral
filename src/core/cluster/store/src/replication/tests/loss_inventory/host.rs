@@ -61,23 +61,22 @@ async fn place(
         applied
     };
 
-    let ca = match local.cluster.control_ca {
-        Some(ca) => ca,
-        None => {
-            let ca = control_ca(0);
-            applied(command(
-                Actor::Node(controller),
-                99_401,
-                None,
-                Mutation::PublishControlCa {
-                    node: controller,
-                    ca: ca.clone(),
-                    enrolment_public_key: None,
-                },
-            ))
-            .await;
-            ca
-        }
+    let ca = if let Some(ca) = local.cluster.control_ca {
+        ca
+    } else {
+        let ca = control_ca(0);
+        applied(command(
+            Actor::Node(controller),
+            99_401,
+            None,
+            Mutation::PublishControlCa {
+                node: controller,
+                ca: ca.clone(),
+                enrolment_public_key: None,
+            },
+        ))
+        .await;
+        ca
     };
     let kind = CredentialKind::Join;
     let verifier = kind.verifier(&kind.generate().unwrap()).unwrap();

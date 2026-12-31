@@ -25,7 +25,7 @@ use install::{Installed, Quitting};
 use manifest::{Keys, Offer};
 use source::Source;
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const DAY: Duration = Duration::from_hours(24);
 /// How long a new build may take to open its window.
 const PATIENCE: Duration = Duration::from_secs(60);
 

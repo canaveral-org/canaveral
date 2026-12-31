@@ -53,22 +53,32 @@ function checkBusybox(busybox) {
   for (let index = 0; index < count; index++) {
     const at = Number(table) + index * 56;
     const segment = busybox.readUInt32LE(at);
-    if (segment === 3) throw invalid(); // PT_INTERP
-    if (segment !== 1 && segment !== 2) continue; // PT_LOAD and PT_DYNAMIC
+    if (segment === 3) {
+      throw invalid();
+    } // PT_INTERP
+    if (segment !== 1 && segment !== 2) {
+      continue;
+    } // PT_LOAD and PT_DYNAMIC
     const offset = busybox.readBigUInt64LE(at + 8);
     const address = busybox.readBigUInt64LE(at + 16);
     const size = busybox.readBigUInt64LE(at + 32);
     const memorySize = busybox.readBigUInt64LE(at + 40);
-    if (offset + size > limit || size > memorySize) throw invalid();
+    if (offset + size > limit || size > memorySize) {
+      throw invalid();
+    }
 
     if (segment === 1) {
       const executable = (busybox.readUInt32LE(at + 4) & 1) !== 0;
-      if (executable && entry >= address && entry < address + size) executableEntry = true;
+      if (executable && entry >= address && entry < address + size) {
+        executableEntry = true;
+      }
       continue;
     }
 
     // Static PIE can have a dynamic table for self-relocation.
-    if (size % 16n !== 0n) throw invalid();
+    if (size % 16n !== 0n) {
+      throw invalid();
+    }
     let terminated = false;
     for (let position = Number(offset); position < Number(offset + size); position += 16) {
       const tag = busybox.readBigInt64LE(position);
@@ -77,11 +87,17 @@ function checkBusybox(busybox) {
         terminated = true;
         break;
       }
-      if (tag === 1n || tag === 0x7ffffffdn || tag === 0x7fffffffn) throw invalid(); // Library dependencies
+      if (tag === 1n || tag === 0x7ffffffdn || tag === 0x7fffffffn) {
+        throw invalid();
+      } // Library dependencies
     }
-    if (!terminated) throw invalid();
+    if (!terminated) {
+      throw invalid();
+    }
   }
-  if (!executableEntry) throw invalid();
+  if (!executableEntry) {
+    throw invalid();
+  }
 }
 
 function padding(length, alignment) {
@@ -93,7 +109,7 @@ function newcEntry(inode, name, mode, data, major, minor) {
   // newc: inode, mode, uid, gid, nlink, mtime, filesize, dev(2), rdev(2), namesize, check.
   const fields = [inode, mode, 0, 0, 1, 0, data.length, 0, 0, major, minor, filename.length, 0];
   const header = Buffer.from(
-    '070701' + fields.map((value) => value.toString(16).padStart(8, '0')).join(''),
+    `070701${fields.map((value) => value.toString(16).padStart(8, '0')).join('')}`,
     'ascii',
   );
   return [
@@ -110,13 +126,11 @@ export function bootMedia(kernel, busybox) {
   checkKernel(kernel);
   checkBusybox(busybox);
 
-  const marker =
-    'CANAVERAL_PHASE1_BOOT_' +
-    createHash('sha256')
-      .update('canaveral-phase1-boot-media-v1\0')
-      .update(sha256(kernel))
-      .update(sha256(busybox))
-      .digest('hex');
+  const marker = `CANAVERAL_PHASE1_BOOT_${createHash('sha256')
+    .update('canaveral-phase1-boot-media-v1\0')
+    .update(sha256(kernel))
+    .update(sha256(busybox))
+    .digest('hex')}`;
   const init = Buffer.from(
     `#!/bin/busybox sh
 exec </dev/null >/dev/console 2>&1
@@ -129,12 +143,12 @@ done
   );
 
   const entries = [
-    ['bin', 0o40755],
-    ['bin/busybox', 0o100755, busybox],
-    ['dev', 0o40755],
-    ['dev/console', 0o20600, empty, 5, 1],
-    ['dev/null', 0o20666, empty, 1, 3],
-    ['init', 0o100755, init],
+    ['bin', 0o4_0755],
+    ['bin/busybox', 0o10_0755, busybox],
+    ['dev', 0o4_0755],
+    ['dev/console', 0o2_0600, empty, 5, 1],
+    ['dev/null', 0o2_0666, empty, 1, 3],
+    ['init', 0o10_0755, init],
     ['TRAILER!!!', 0],
   ];
   const chunks = entries.flatMap(([name, mode, data = empty, major = 0, minor = 0], index) =>

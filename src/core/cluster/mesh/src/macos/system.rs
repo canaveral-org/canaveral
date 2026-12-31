@@ -1,4 +1,4 @@
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "talks to the system through its C interface")]
 
 use super::{OverlayPrefix, invalid, wire::MTU};
 use crate::Tick;
@@ -59,20 +59,20 @@ unsafe extern "C" {
 pub(super) fn clock_parameters() -> io::Result<(Uuid, u32, u32)> {
     let mut timebase = Timebase { numer: 0, denom: 0 };
     // SAFETY: Mach writes to the initialized timebase struct.
-    if unsafe { mach_timebase_info(&mut timebase) } != 0
+    if unsafe { mach_timebase_info(&raw mut timebase) } != 0
         || timebase.numer == 0
         || timebase.denom == 0
     {
         return Err(io::Error::other("read mach continuous clock timebase"));
     }
-    let mut bytes = [0u8; 64];
+    let mut bytes = [0_u8; 64];
     let mut len = bytes.len();
     // SAFETY: This reads the boot UUID into the bounded writable buffer.
     result(unsafe {
         libc::sysctlbyname(
             c"kern.bootsessionuuid".as_ptr(),
             bytes.as_mut_ptr().cast(),
-            &mut len,
+            &raw mut len,
             ptr::null_mut(),
             0,
         )
@@ -103,6 +103,7 @@ fn result(value: libc::c_int) -> io::Result<libc::c_int> {
 fn socket(domain: libc::c_int, kind: libc::c_int, protocol: libc::c_int) -> io::Result<OwnedFd> {
     // SAFETY: The newly allocated descriptor is owned here, even on a later error.
     let fd = unsafe { OwnedFd::from_raw_fd(result(libc::socket(domain, kind, protocol))?) };
+    // SAFETY: F_SETFD takes an integer, and `fd` is the socket opened above.
     result(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) })?;
     Ok(fd)
 }
@@ -200,9 +201,10 @@ impl RuntimeDirectory {
         })?;
         // SAFETY: fd is new and owned only here.
         let directory = unsafe { OwnedFd::from_raw_fd(fd) };
-        // SAFETY: fstat writes one stat struct for an open descriptor.
+        // SAFETY: stat is plain integers, for which all zeros is a valid value.
         let mut status = unsafe { std::mem::zeroed::<libc::stat>() };
-        result(unsafe { libc::fstat(directory.as_raw_fd(), &mut status) })?;
+        // SAFETY: fstat writes one stat struct, and `status` is live; `directory` is open.
+        result(unsafe { libc::fstat(directory.as_raw_fd(), &raw mut status) })?;
         if status.st_mode & libc::S_IFMT != libc::S_IFDIR
             || status.st_uid != owner
             || status.st_mode & 0o777 != 0o700
@@ -276,8 +278,8 @@ impl RuntimeDirectory {
             .map_err(|_| invalid("runtime file name contains a NUL byte"))?;
         let mut file = self.open_at(&temporary, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC)?;
         let written = file.write_all(contents).and_then(|()| file.sync_all());
-        // SAFETY: renameat reads two NUL-terminated names relative to one open directory.
         let renamed = written.and_then(|()| {
+            // SAFETY: renameat reads two NUL-terminated names relative to one open directory.
             result(unsafe {
                 libc::renameat(
                     self.directory.as_raw_fd(),
@@ -340,7 +342,7 @@ pub(super) fn readable(descriptor: i32) -> io::Result<bool> {
         revents: 0,
     };
     // SAFETY: poll reads and writes only this one pollfd.
-    result(unsafe { libc::poll(&mut polled, 1, 0) })?;
+    result(unsafe { libc::poll(&raw mut polled, 1, 0) })?;
     Ok(polled.revents & libc::POLLIN != 0)
 }
 
@@ -354,6 +356,7 @@ pub(super) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     for end in [&ends.0, &ends.1] {
         // SAFETY: fcntl changes only the flags of an owned descriptor.
         result(unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) })?;
+        // SAFETY: F_SETFD takes an integer, and `end` is an open pipe end owned here.
         result(unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) })?;
     }
     Ok(ends)
@@ -478,16 +481,16 @@ fn spawn_with(
     // every pointer handed to posix_spawn outlives the call, and argv and
     // envp are null-terminated arrays of NUL-terminated strings.
     let spawned = unsafe {
-        spawn_check(libc::posix_spawn_file_actions_init(&mut actions))?;
-        if let Err(error) = spawn_check(libc::posix_spawnattr_init(&mut attributes)) {
-            libc::posix_spawn_file_actions_destroy(&mut actions);
+        spawn_check(libc::posix_spawn_file_actions_init(&raw mut actions))?;
+        if let Err(error) = spawn_check(libc::posix_spawnattr_init(&raw mut attributes)) {
+            libc::posix_spawn_file_actions_destroy(&raw mut actions);
             return Err(error);
         }
         let mut empty = std::mem::zeroed::<libc::sigset_t>();
-        libc::sigemptyset(&mut empty);
+        libc::sigemptyset(&raw mut empty);
         let mut defaults = std::mem::zeroed::<libc::sigset_t>();
-        libc::sigemptyset(&mut defaults);
-        libc::sigaddset(&mut defaults, libc::SIGPIPE);
+        libc::sigemptyset(&raw mut defaults);
+        libc::sigaddset(&raw mut defaults, libc::SIGPIPE);
         let mut flags = libc::POSIX_SPAWN_CLOEXEC_DEFAULT
             | libc::POSIX_SPAWN_SETSIGMASK
             | libc::POSIX_SPAWN_SETSIGDEF;
@@ -511,10 +514,10 @@ fn spawn_with(
         let steps = [
             match &stdin {
                 Some((read, _)) => {
-                    libc::posix_spawn_file_actions_adddup2(&mut actions, read.as_raw_fd(), 0)
+                    libc::posix_spawn_file_actions_adddup2(&raw mut actions, read.as_raw_fd(), 0)
                 }
                 None => libc::posix_spawn_file_actions_addopen(
-                    &mut actions,
+                    &raw mut actions,
                     0,
                     c"/dev/null".as_ptr(),
                     libc::O_RDONLY,
@@ -523,35 +526,34 @@ fn spawn_with(
             },
             output(1, &stdout_child, &mut actions),
             output(2, &stderr_child, &mut actions),
-            libc::posix_spawn_file_actions_addchdir_np(&mut actions, c"/".as_ptr()),
-            libc::posix_spawnattr_setsigmask(&mut attributes, &empty),
-            libc::posix_spawnattr_setsigdefault(&mut attributes, &defaults),
-            libc::posix_spawnattr_setpgroup(&mut attributes, 0),
-            libc::posix_spawnattr_setflags(&mut attributes, flags as libc::c_short),
+            libc::posix_spawn_file_actions_addchdir_np(&raw mut actions, c"/".as_ptr()),
+            libc::posix_spawnattr_setsigmask(&raw mut attributes, &raw const empty),
+            libc::posix_spawnattr_setsigdefault(&raw mut attributes, &raw const defaults),
+            libc::posix_spawnattr_setpgroup(&raw mut attributes, 0),
+            libc::posix_spawnattr_setflags(&raw mut attributes, flags as libc::c_short),
         ];
         // After the standard streams, so a pipe end numbered 3 or 4 has
         // already been copied. Every source is at least `HELD_FLOOR`, so no
         // copy overwrites a source still to be copied.
-        let held_steps = held
-            .iter()
-            .zip(3..)
-            .map(|(&fd, target)| libc::posix_spawn_file_actions_adddup2(&mut actions, fd, target));
+        let held_steps = held.iter().zip(3..).map(|(&fd, target)| {
+            libc::posix_spawn_file_actions_adddup2(&raw mut actions, fd, target)
+        });
         let spawned = steps
             .into_iter()
             .try_for_each(spawn_check)
             .and_then(|()| held_steps.into_iter().try_for_each(spawn_check))
             .and_then(|()| {
                 spawn_check(libc::posix_spawn(
-                    &mut pid,
+                    &raw mut pid,
                     program.as_ptr(),
-                    &actions,
-                    &attributes,
+                    &raw const actions,
+                    &raw const attributes,
                     argv.as_ptr(),
                     envp.as_ptr(),
                 ))
             });
-        libc::posix_spawn_file_actions_destroy(&mut actions);
-        libc::posix_spawnattr_destroy(&mut attributes);
+        libc::posix_spawn_file_actions_destroy(&raw mut actions);
+        libc::posix_spawnattr_destroy(&raw mut attributes);
         spawned
     };
     spawned?;
@@ -576,7 +578,7 @@ impl Spawned {
         }
         let mut status = 0;
         // SAFETY: waitpid writes the status of our own unreaped child.
-        let waited = result(unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) })
+        let waited = result(unsafe { libc::waitpid(self.pid, &raw mut status, libc::WNOHANG) })
             .inspect_err(|error| {
                 // Someone else reaped it: the pid may already be another
                 // process's, so it is never signalled again.
@@ -608,7 +610,7 @@ impl Spawned {
         unsafe { libc::kill(self.pid, libc::SIGKILL) };
         let mut status = 0;
         // SAFETY: As above; this blocks only until the killed child exits.
-        while unsafe { libc::waitpid(self.pid, &mut status, 0) } < 0
+        while unsafe { libc::waitpid(self.pid, &raw mut status, 0) } < 0
             && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
         {}
         self.reaped = true;
@@ -630,7 +632,7 @@ impl Spawned {
         let reap = move || {
             let mut status = 0;
             // SAFETY: The pid is our own unreaped child's; nothing else waits on it.
-            while unsafe { libc::waitpid(pid, &mut status, 0) } < 0
+            while unsafe { libc::waitpid(pid, &raw mut status, 0) } < 0
                 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
             {}
         };
@@ -698,12 +700,14 @@ impl Tunnel {
         let mut ctl = unsafe { std::mem::zeroed::<libc::ctl_info>() };
         ctl.ctl_name = name_field(c"com.apple.net.utun_control")?;
         ioctl(&fd, libc::CTLIOCGINFO, &mut ctl)?;
+        // SAFETY: sockaddr_ctl is plain integers, for which all zeros is a valid value.
         let mut address = unsafe { std::mem::zeroed::<libc::sockaddr_ctl>() };
         address.sc_len = size_of::<libc::sockaddr_ctl>() as u8;
         address.sc_family = libc::AF_SYSTEM as u8;
         address.ss_sysaddr = libc::AF_SYS_CONTROL as u16;
         address.sc_id = ctl.ctl_id;
         address.sc_unit = unit;
+        // SAFETY: connect only reads `address`, a live sockaddr_ctl whose sc_len is its size.
         result(unsafe {
             libc::connect(
                 fd.as_raw_fd(),
@@ -711,15 +715,17 @@ impl Tunnel {
                 u32::from(address.sc_len),
             )
         })?;
-        let mut name = [0u8; libc::IFNAMSIZ];
+        let mut name = [0_u8; libc::IFNAMSIZ];
         let mut len = name.len() as libc::socklen_t;
+        // SAFETY: getsockopt writes at most `len` bytes into `name`, which has that length, and the
+        // new length into `len`; both are live.
         result(unsafe {
             libc::getsockopt(
                 fd.as_raw_fd(),
                 libc::SYSPROTO_CONTROL,
                 libc::UTUN_OPT_IFNAME,
                 name.as_mut_ptr().cast(),
-                &mut len,
+                &raw mut len,
             )
         })?;
         let name = CStr::from_bytes_until_nul(&name[..(len as usize).min(name.len())])
@@ -732,6 +738,7 @@ impl Tunnel {
             .ok_or_else(|| invalid("kernel returned an invalid utun name"))?
             .to_owned();
         let index = interface_index(&name)?;
+        // SAFETY: F_SETFL takes an integer, and `fd` is the utun control socket owned here.
         result(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) })?;
         let tunnel = Self {
             file: fd.into(),
@@ -751,6 +758,7 @@ impl Tunnel {
         if interface_index(&self.name)? != self.index {
             return Err(invalid("owned utun interface changed"));
         }
+        // SAFETY: ifreq is a char array and a union of plain C data, so all zeros is a valid value.
         let mut request = unsafe { std::mem::zeroed::<libc::ifreq>() };
         request.ifr_name = name_field(&self.name)?;
         Ok(request)
@@ -769,6 +777,8 @@ impl Tunnel {
         match address {
             IpAddr::V4(address) => {
                 let control = socket(libc::AF_INET, libc::SOCK_DGRAM, 0)?;
+                // SAFETY: ifaliasreq is a char array and three sockaddr values, so all zeros is
+                // valid.
                 let mut request = unsafe { std::mem::zeroed::<libc::ifaliasreq>() };
                 request.ifra_name = name_field(&self.name)?;
                 for (field, ip) in [
@@ -784,6 +794,8 @@ impl Tunnel {
             }
             IpAddr::V6(address) => {
                 let control = socket(libc::AF_INET6, libc::SOCK_DGRAM, 0)?;
+                // SAFETY: In6AliasReq holds only integers and sockaddr_in6 values, so all zeros is
+                // valid.
                 let mut request = unsafe { std::mem::zeroed::<In6AliasReq>() };
                 request.name = name_field(&self.name)?;
                 request.address = v6(address);
@@ -867,7 +879,7 @@ impl Tunnel {
             Some(6) => libc::AF_INET6,
             _ => return Err(invalid("invalid IP packet passed to utun")),
         };
-        let mut frame = [0u8; MTU + 4];
+        let mut frame = [0_u8; MTU + 4];
         frame[..4].copy_from_slice(&family.to_be_bytes());
         frame[4..4 + packet.len()].copy_from_slice(packet);
         self.file.write(&frame[..4 + packet.len()])
@@ -1052,7 +1064,7 @@ fn sockaddr_ip(field: &[u8]) -> Option<IpAddr> {
 
 fn netmask(field: &[u8], ipv4: bool) -> io::Result<u8> {
     let (offset, width) = if ipv4 { (4, 4) } else { (8, 16) };
-    let mut value = [0u8; 16];
+    let mut value = [0_u8; 16];
     for (input, output) in field.iter().skip(offset).zip(&mut value[..width]) {
         *output = *input;
     }
@@ -1214,21 +1226,21 @@ fn route_table(family: libc::c_int) -> io::Result<Vec<u8>> {
                 mib.as_mut_ptr(),
                 mib.len() as u32,
                 ptr::null_mut(),
-                &mut size,
+                &raw mut size,
                 ptr::null_mut(),
                 0,
             )
         })?;
         // The table can grow between the two calls.
         size += size / 4 + 1024;
-        let mut buffer = vec![0u8; size];
+        let mut buffer = vec![0_u8; size];
         // SAFETY: The kernel writes at most `size` bytes into the buffer.
         let status = unsafe {
             libc::sysctl(
                 mib.as_mut_ptr(),
                 mib.len() as u32,
                 buffer.as_mut_ptr().cast(),
-                &mut size,
+                &raw mut size,
                 ptr::null_mut(),
                 0,
             )
@@ -1282,7 +1294,7 @@ impl RouteMonitor {
     pub fn open() -> io::Result<Self> {
         let fd = socket(libc::PF_ROUTE, libc::SOCK_RAW, 0)?;
         // A larger queue makes overflow, which is treated as a change, rarer.
-        sockopt(&fd, libc::SOL_SOCKET, libc::SO_RCVBUF, &(256 * 1024i32))?;
+        sockopt(&fd, libc::SOL_SOCKET, libc::SO_RCVBUF, &(256 * 1024_i32))?;
         // SAFETY: fcntl changes only the flags of an owned descriptor.
         result(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) })?;
         Ok(Self { file: fd.into() })
@@ -1297,7 +1309,7 @@ impl RouteMonitor {
     /// stops forwarding, when a message cannot be parsed, or when messages
     /// may have been lost (a read error or a queue that does not empty).
     pub fn touched(&self, prefixes: &[OverlayPrefix], owned: Option<u16>) -> bool {
-        let mut buffer = [0u8; 4096];
+        let mut buffer = [0_u8; 4096];
         let mut touched = false;
         for _ in 0..4096 {
             match (&self.file).read(&mut buffer) {
@@ -1458,7 +1470,11 @@ impl RoutingSocket {
     /// Tolerate the other fixture node: every route on its utun, and a
     /// loopback host route to its local address.
     #[cfg(all(test, feature = "macos-wire-tests"))]
-    pub fn tolerate_fixture_peer(&mut self, address: Option<IpAddr>, interface: Option<u16>) {
+    pub(super) fn tolerate_fixture_peer(
+        &mut self,
+        address: Option<IpAddr>,
+        interface: Option<u16>,
+    ) {
         self.fixture.addresses.extend(address);
         self.fixture.interfaces.extend(interface);
     }
@@ -1503,7 +1519,11 @@ impl RoutingSocket {
         )
     }
 
-    pub fn verify_guard(&mut self, address: IpAddr, prefix: OverlayPrefix) -> io::Result<()> {
+    pub(super) fn verify_guard(
+        &mut self,
+        address: IpAddr,
+        prefix: OverlayPrefix,
+    ) -> io::Result<()> {
         // On the shared runner another fixture instance can hold the address
         // locally. Its interface scope keeps the host routes separate.
         let target = if self.scoped { prefix.network } else { address };
@@ -1570,9 +1590,10 @@ impl RoutingSocket {
             (RTM_DELETE, false) => "PF_ROUTE RTM_DELETE",
             _ => "PF_ROUTE RTM_GET",
         };
-        let interface = tunnel
-            .map(|tunnel| tunnel.name.to_string_lossy())
-            .unwrap_or_else(|| "(unscoped lookup)".into());
+        let interface = tunnel.map_or_else(
+            || "(unscoped lookup)".into(),
+            |tunnel| tunnel.name.to_string_lossy(),
+        );
         network_step(operation, &interface, address, || {
             self.exchange(kind, address, tunnel)
         })
@@ -1629,7 +1650,7 @@ impl RoutingSocket {
         bytes[ADDRS..ADDRS + 4].copy_from_slice(&address_bits.to_ne_bytes());
         let length = bytes.len() as u16;
         bytes[..2].copy_from_slice(&length.to_ne_bytes());
-        let mut response = [0u8; 2048];
+        let mut response = [0_u8; 2048];
         // An idle observer can accumulate unrelated broadcasts. Empty its
         // receive queue before asking the kernel to enqueue our reply.
         for attempt in 0..=256 {
@@ -1752,7 +1773,7 @@ mod tests {
             let bits = append_host_route_addresses(&mut fields, &link, Some(local));
             let address = sockaddr(local);
             assert_eq!(bits, RTA_GATEWAY | RTA_IFP | RTA_IFA);
-            assert_eq!(fields, [&address[..], &link, &address].concat());
+            assert_eq!(fields, [(&*address), &link, &address].concat());
         }
         let mut fields = Vec::new();
         let bits = append_host_route_addresses(&mut fields, &link, None);
@@ -1925,7 +1946,7 @@ mod tests {
 
     /// A route message with a netmask and flags.
     fn masked_message(kind: u8, destination: IpAddr, mask: u8, flags: i32) -> Vec<u8> {
-        let mut bytes = vec![0u8; HEADER];
+        let mut bytes = vec![0_u8; HEADER];
         bytes[VERSION] = libc::RTM_VERSION as u8;
         bytes[TYPE] = kind;
         bytes[FLAGS..FLAGS + 4].copy_from_slice(&flags.to_ne_bytes());
@@ -1951,7 +1972,7 @@ mod tests {
 
     /// An interface address message carrying one address.
     fn address_message(kind: u8, address: IpAddr) -> Vec<u8> {
-        let mut bytes = vec![0u8; IFA_HEADER];
+        let mut bytes = vec![0_u8; IFA_HEADER];
         bytes[VERSION] = libc::RTM_VERSION as u8;
         bytes[TYPE] = kind;
         bytes[IFA_ADDRS..IFA_ADDRS + 4].copy_from_slice(&RTA_IFA.to_ne_bytes());
@@ -2124,7 +2145,7 @@ mod tests {
     }
 
     fn route_message(kind: u8, destination: IpAddr, extra: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![0u8; HEADER];
+        let mut bytes = vec![0_u8; HEADER];
         bytes[VERSION] = libc::RTM_VERSION as u8;
         bytes[TYPE] = kind;
         bytes[ADDRS..ADDRS + 4].copy_from_slice(&RTA_DST.to_ne_bytes());
@@ -2142,7 +2163,7 @@ mod tests {
         let inside = IpAddr::from([198, 18, 221, 9]);
         let message = route_message(RTM_ADD, inside, &[]);
         assert_eq!(parse_route(&message).unwrap().destination, inside);
-        let mut unknown = message.clone();
+        let mut unknown = message;
         unknown[ADDRS..ADDRS + 4].copy_from_slice(&(RTA_DST | 1 << 8).to_ne_bytes());
         assert!(parse_route(&unknown).is_err());
         assert!(parse_route(&route_message(RTM_ADD, inside, &[0; 4])).is_err());

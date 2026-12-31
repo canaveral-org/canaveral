@@ -245,7 +245,9 @@ mod linux {
                 }
                 // A machine has no checks. It answers while it runs.
                 PermanentConfig::Vm(_) => (&[][..], None),
-                _ => return Err(local("host_executor_workload_unsupported")),
+                PermanentConfig::Route(_) => {
+                    return Err(local("host_executor_workload_unsupported"));
+                }
             };
             let mut checks = Vec::new();
             for (index, member) in members.iter().enumerate() {
@@ -387,7 +389,7 @@ mod linux {
                             })
                         };
                         let passed = match connect() {
-                            Ok(_) => true,
+                            Ok(()) => true,
                             Err((stage, errno)) => {
                                 tracing::debug!(container, stage, errno, "service health check failed");
                                 false

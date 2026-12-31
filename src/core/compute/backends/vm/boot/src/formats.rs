@@ -20,7 +20,7 @@ fn u32le(b: &[u8]) -> u32 {
 fn u64le(b: &[u8]) -> u64 {
     u64::from_le_bytes(b[..8].try_into().unwrap())
 }
-pub fn kernel(f: &mut File) -> Result<()> {
+pub(crate) fn kernel(f: &mut File) -> Result<()> {
     let b = read(f, 0, 64)?;
     if &b[56..60] != b"ARM\x64"
         || b.starts_with(b"MZ")
@@ -31,14 +31,14 @@ pub fn kernel(f: &mut File) -> Result<()> {
     }
     Ok(())
 }
-pub fn erofs(f: &mut File) -> Result<uuid::Uuid> {
+pub(crate) fn erofs(f: &mut File) -> Result<uuid::Uuid> {
     let b = read(f, 1024, 128)?;
-    if u32le(&b) != 0xe0f5e1e2 || !(9..=16).contains(&b[12]) || u32le(&b[36..]) == 0 {
+    if u32le(&b) != 0xe0f5_e1e2 || !(9..=16).contains(&b[12]) || u32le(&b[36..]) == 0 {
         return Err("invalid EROFS header".into());
     }
     Ok(uuid::Uuid::from_bytes(b[48..64].try_into()?))
 }
-pub fn elf(f: &mut File) -> Result<()> {
+pub(crate) fn elf(f: &mut File) -> Result<()> {
     let b = read(f, 0, 64)?;
     if &b[..7] != b"\x7fELF\x02\x01\x01"
         || u16le(&b[16..]) != 2
@@ -56,14 +56,14 @@ pub fn elf(f: &mut File) -> Result<()> {
         || n > 1024
         || start < 64
         || start
-            .checked_add(n as u64 * 56)
+            .checked_add(u64::from(n) * 56)
             .is_none_or(|end| end > size)
     {
         return Err("invalid ELF program table".into());
     }
     let mut entry = false;
     for i in 0..n {
-        let p = read(f, start + i as u64 * 56, 56)?;
+        let p = read(f, start + u64::from(i) * 56, 56)?;
         let kind = u32le(&p);
         if kind == 3 || kind == 2 {
             return Err("dynamic/interpreted bootstrap forbidden".into());
@@ -78,7 +78,7 @@ pub fn elf(f: &mut File) -> Result<()> {
             }
             let e = u64le(&b[24..]);
             if u32le(&p[4..]) & 1 != 0 && e >= va && e - va < fs {
-                entry = true
+                entry = true;
             }
         }
     }
@@ -87,7 +87,7 @@ pub fn elf(f: &mut File) -> Result<()> {
     }
     Ok(())
 }
-pub fn cpio(out: &mut File, init: &mut File, size: u32, epoch: u32) -> Result<()> {
+pub(crate) fn cpio(out: &mut File, init: &mut File, size: u32, epoch: u32) -> Result<()> {
     fn header(
         out: &mut File,
         name: &str,
@@ -101,7 +101,7 @@ pub fn cpio(out: &mut File, init: &mut File, size: u32, epoch: u32) -> Result<()
             "070701{ino:08x}{mode:08x}{:08x}{:08x}{:08x}{epoch:08x}{size:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}",
             0,
             0,
-            if mode & 0o170000 == 0o040000 { 2 } else { 1 },
+            if mode & 0o170_000 == 0o040_000 { 2 } else { 1 },
             0,
             0,
             0,
@@ -136,13 +136,13 @@ pub fn cpio(out: &mut File, init: &mut File, size: u32, epoch: u32) -> Result<()
             out,
             name,
             i as u32 + 1,
-            if is_init { 0o100500 } else { 0o040700 },
+            if is_init { 0o100_500 } else { 0o040_700 },
             if is_init { size } else { 0 },
             epoch,
         )?;
         if is_init {
             init.seek(SeekFrom::Start(0))?;
-            if std::io::copy(&mut init.take(size as u64), out)? != size as u64 {
+            if std::io::copy(&mut init.take(u64::from(size)), out)? != u64::from(size) {
                 return Err("short bootstrap".into());
             }
             pad(out, 4)?;

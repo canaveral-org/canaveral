@@ -242,7 +242,7 @@ fn a_machine_kept_for_older_work_does_not_avert_a_priority_pause() {
         ..priority_spec(level, amounts(SANDBOX))
     };
     // Keep the large one off the host just long enough to start the blocker.
-    let mut small_offer = second.clone();
+    let mut small_offer = second;
     small_offer.largest = amounts(SANDBOX);
     submit_spec(&mut tx, owner, 2, small(LevelKind::App));
     ready(&mut tx, 2, small_offer);

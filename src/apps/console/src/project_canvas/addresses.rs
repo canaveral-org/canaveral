@@ -75,7 +75,7 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    pub fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         matches!(self.state, State::Sent(..))
             || matches!(self.state, State::Reading(read) if !read.expired)
     }
@@ -127,7 +127,7 @@ impl ProjectCanvas {
         let ports: Vec<_> = self.address_ports(service).into_iter().collect();
         let previous = route.map(|route| route.spec.workload.config.backend.clone());
         self.on_blocks(cx, |blocks, canvas| {
-            blocks.withdraw_binding(line, false, canvas)
+            blocks.withdraw_binding(line, false, canvas);
         });
         let Some(before) = previous.filter(|_| self.can_change(cx)) else {
             return true;
@@ -210,7 +210,7 @@ impl ProjectCanvas {
             }
             let line = earlier.link.line();
             self.on_blocks(cx, |blocks, canvas| {
-                blocks.withdraw_binding(line, false, canvas)
+                blocks.withdraw_binding(line, false, canvas);
             });
         }
         let address = link.address;
@@ -239,7 +239,7 @@ impl ProjectCanvas {
         self.waiting.addresses.remove(&address);
         self.release_taken_back(Thing::Route(address), cx);
         self.on_blocks(cx, |blocks, canvas| {
-            blocks.withdraw_binding(line, false, canvas)
+            blocks.withdraw_binding(line, false, canvas);
         });
         self.draw(cx);
     }

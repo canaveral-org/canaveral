@@ -459,7 +459,7 @@ async fn sending_more_than_the_credit_ends_the_connection() {
     let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
     // The service reads nothing, so nothing is given back.
     let (mut client, _service) = fixture.connected(copy(0)).await;
-    for _ in 0..WINDOW / CHUNK + 1 {
+    for _ in 0..=(WINDOW / CHUNK) {
         let frame = tungstenite::Message::Binary(vec![1; CHUNK].into());
         client.send(frame).await.unwrap();
     }
@@ -533,7 +533,7 @@ async fn a_caller_that_vanished_goes_soon_and_one_that_paused_stays() {
             break next.into_data();
         }
     };
-    assert_eq!(&data[..], b"later");
+    assert_eq!(&*data, b"later");
 }
 
 #[tokio::test(start_paused = true)]
@@ -650,7 +650,7 @@ async fn a_virtual_machine_has_a_screen_and_an_ssh_server() {
             assert_eq!(event(&mut client).await["type"], "credit");
         }
         server.write_all(b"RFB or SSH").await.unwrap();
-        assert_eq!(&message(&mut client).await.into_data()[..], b"RFB or SSH");
+        assert_eq!(&*message(&mut client).await.into_data(), b"RFB or SSH");
 
         // Whoever may no longer operate the machine is out at once.
         fixture.store.set(Err(ErrorCode::NotFound));

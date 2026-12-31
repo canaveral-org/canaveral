@@ -6,7 +6,7 @@
 //! only macOS needs a check.
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "talks to the system through its C interface")]
 mod darwin {
     use std::{
         ffi::{c_int, c_void},

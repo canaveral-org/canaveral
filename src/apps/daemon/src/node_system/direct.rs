@@ -43,7 +43,7 @@ const CONNECTION: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_secs(30);
 /// The process takes nobody new after this long, also when it is never idle.
 /// The next one reads the keys again, so a removed key stops working.
-const LIFE: Duration = Duration::from_secs(5 * 60);
+const LIFE: Duration = Duration::from_mins(5);
 /// Connections that have not shown a key. When there are more, the network with
 /// the most of them loses its oldest one. Refusing new ones, or dropping the
 /// oldest of all, would let one stranger lock an operator out.
@@ -244,7 +244,7 @@ fn network(address: IpAddr) -> IpAddr {
         IpAddr::V6(address) => {
             Ipv6Addr::from_bits(address.to_bits() & !u128::from(u64::MAX)).into()
         }
-        address => address,
+        address @ IpAddr::V4(_) => address,
     }
 }
 

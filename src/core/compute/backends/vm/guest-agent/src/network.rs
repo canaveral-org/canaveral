@@ -603,7 +603,7 @@ mod tcp_tests {
                     .unwrap();
             }
             peer.shutdown().await.unwrap();
-            let Endpoint::Socket(socket) = &network.streams.get(&1).unwrap().endpoint else {
+            let Endpoint::Socket(socket) = &network.streams[&1].endpoint else {
                 panic!("expected TCP socket");
             };
             socket.tcp.readable().await.unwrap();
@@ -634,7 +634,7 @@ mod tcp_tests {
             };
             socket.tcp.shutdown().await.unwrap();
             while frames.is_empty() {
-                let Endpoint::Socket(socket) = &network.streams.get(&1).unwrap().endpoint else {
+                let Endpoint::Socket(socket) = &network.streams[&1].endpoint else {
                     panic!("expected TCP socket awaiting a write");
                 };
                 socket.tcp.writable().await.unwrap();

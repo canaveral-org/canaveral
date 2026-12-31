@@ -854,7 +854,7 @@ fi
     /// round answers, and each round tears down completely.
     fn repeat_after_cleanup(lab: &mut Lab, wan: &Guest, project: Network) {
         assert_no_hosts_override();
-        for (round, generation) in [(0u128, 2), (1, 3)] {
+        for (round, generation) in [(0_u128, 2), (1, 3)] {
             let network = Network {
                 generation: n(generation),
                 ..project
@@ -1567,7 +1567,7 @@ fi
         println!("native packet proof: owned bridge, veth and nftables teardown");
     }
 
-    pub fn main() {
+    pub(crate) fn main() {
         let args: Vec<_> = std::env::args().skip(1).collect();
         if args.iter().any(|arg| arg == "--list") {
             println!("{CASE}: test");
@@ -1583,43 +1583,43 @@ fi
         match args.as_slice() {
             [mode, gateway, name] if mode == "--dns" => dns_client(gateway, name, A, None, false),
             [mode, gateway, name] if mode == "--dns-ipv6" => {
-                dns_client(gateway, name, AAAA, None, false)
+                dns_client(gateway, name, AAAA, None, false);
             }
             [mode, gateway, name] if mode == "--dns-queued" => {
-                dns_client(gateway, name, A, None, true)
+                dns_client(gateway, name, A, None, true);
             }
             [mode, gateway, name, count] if mode == "--dns-flood" => {
-                dns_flood(gateway, name, count)
+                dns_flood(gateway, name, count);
             }
             [mode, gateway, name, lookups] if mode == "--dns-burst" => {
-                dns_burst(gateway, name, lookups)
+                dns_burst(gateway, name, lookups);
             }
             [mode, gateway, name] if mode == "--dns-tcp-pair" => dns_tcp_pair(gateway, name),
             [mode, gateway, name, source] if mode == "--dns-from" => {
-                dns_client(gateway, name, A, Some(source), false)
+                dns_client(gateway, name, A, Some(source), false);
             }
             [mode, address] if mode == "--listen" => listen_client(address),
             [mode, address] if mode == "--listen-routed-tcp" => routed::listen_tcp(address),
             [mode] if mode == "--serve" => internet::serve(),
             [mode] if mode == "--resolvers" => internet::resolve(),
             [mode, address, count] if mode == "--flows" => {
-                internet::flows(address.parse().unwrap(), count.parse().unwrap())
+                internet::flows(address.parse().unwrap(), count.parse().unwrap());
             }
             [mode, address, port] if mode == "--flood" => {
                 let port = port.parse().unwrap();
-                internet::flood(address.parse().unwrap(), port..port + 1)
+                internet::flood(address.parse().unwrap(), port..port + 1);
             }
             [mode, address] if mode == "--flood" => {
-                internet::flood(address.parse().unwrap(), 20_000..20_016)
+                internet::flood(address.parse().unwrap(), 20_000..20_016);
             }
             [mode, address] if mode == "--try-routed-tcp" => routed::try_tcp(address),
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),
             [mode, gateway, name] if mode == "--routed-tcp-answer" => {
-                routed::tcp_dns_answer(gateway, name, A)
+                routed::tcp_dns_answer(gateway, name, A);
             }
             [mode, gateway, name] if mode == "--routed-tcp-answer-ipv6" => {
-                routed::tcp_dns_answer(gateway, name, AAAA)
+                routed::tcp_dns_answer(gateway, name, AAAA);
             }
             [mode, address] if mode == "--upstream" => upstream_client(address),
             [mode, source, destination] if mode == "--send" => send_client(source, destination),

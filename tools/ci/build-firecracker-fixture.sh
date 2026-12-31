@@ -2,7 +2,7 @@
 # Run in the disposable hosted job or a nested Linux lab guest.
 set -euo pipefail
 
-if [[ ${CNV_FIXTURE_SOURCE_HEAD+x} && ${CNV_FIXTURE_SOURCE_DIRTY+x} ]]; then
+if [[ -n ${CNV_FIXTURE_SOURCE_HEAD+x} && -n ${CNV_FIXTURE_SOURCE_DIRTY+x} ]]; then
   # A lab snapshot has no Git metadata. Supply these from the source checkout.
   source_head=$CNV_FIXTURE_SOURCE_HEAD
   source_dirty=$CNV_FIXTURE_SOURCE_DIRTY

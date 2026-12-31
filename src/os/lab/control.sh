@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2086 # $direct is a command of several words.
 # Shows, restarts and updates a machine through the API of its own daemon, the
 # way an operator does. Run inside the lab VM after: build.sh 1; build.sh 2,
 # both with CANAVERAL_OS_DAEMON set. CANAVERAL_OS_CLI is the canaveral program

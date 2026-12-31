@@ -24,7 +24,9 @@ function page(host, hostname, ca) {
         response.setEncoding('utf8');
         response.on('data', (chunk) => {
           body += chunk;
-          if (body.length > 512) response.destroy();
+          if (body.length > 512) {
+            response.destroy();
+          }
         });
         response.on('error', () => resolve('the answer broke off'));
         response.on('close', () => resolve('the answer broke off'));
@@ -47,7 +49,7 @@ async function watch(path, ca, hostname, addresses) {
     addresses.length !== new Set(addresses).size ||
     !addresses.every(isIPv4)
   ) {
-    throw Error('expected one or three distinct lab IPv4 addresses');
+    throw new Error('expected one or three distinct lab IPv4 addresses');
   }
   async function visit(visitor, hosts) {
     const at = Date.now();
@@ -62,11 +64,15 @@ async function watch(path, ca, hostname, addresses) {
       errors.push(problem);
     }
     const row = { visitor, at, ms: Date.now() - at, ok: answeredBy !== null, answeredBy, errors };
-    appendFileSync(path, JSON.stringify(row) + '\n', { mode: 0o600 });
+    appendFileSync(path, `${JSON.stringify(row)}\n`, { mode: 0o600 });
   }
   const tick = () => {
-    if (addresses.length > 1) void visit('any', addresses);
-    for (const host of addresses) void visit(host, [host]);
+    if (addresses.length > 1) {
+      void visit('any', addresses);
+    }
+    for (const host of addresses) {
+      void visit(host, [host]);
+    }
   };
   tick();
   setInterval(tick, 200);
@@ -121,8 +127,9 @@ function failures(visits, visitors, from, to) {
     visitors.map((visitor) => {
       const counts = Array(Math.ceil((to - from) / 10_000)).fill(0);
       for (const visit of visits) {
-        if (visit.visitor === visitor && !visit.ok && visit.at >= from && visit.at < to)
+        if (visit.visitor === visitor && !visit.ok && visit.at >= from && visit.at < to) {
           counts[Math.floor((visit.at - from) / 10_000)] += 1;
+        }
       }
       return [visitor, counts];
     }),
@@ -153,9 +160,8 @@ export function lossEvidence(visits, addresses, lost, from, cut, to) {
   const answers = visits.filter(
     (visit) => visit.visitor === 'any' && visit.ok && visit.at >= cut && visit.at + visit.ms < to,
   );
-  const alternateMs = answers.length
-    ? Math.min(...answers.map((visit) => visit.at + visit.ms)) - from
-    : null;
+  const alternateMs =
+    answers.length > 0 ? Math.min(...answers.map((visit) => visit.at + visit.ms)) - from : null;
   const dark = windowed(visits, [lost], cut, to)[lost];
   return {
     passed:
@@ -196,7 +202,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       sourceGrantWait === '1',
     );
     console.log(JSON.stringify(result));
-    if (!result.passed) process.exitCode = 1;
+    if (!result.passed) {
+      process.exitCode = 1;
+    }
   } else if (mode === 'loss' || mode === 'return') {
     const times = args.splice(1, mode === 'loss' ? 3 : 2).map(Number);
     const [lost, ...addresses] = args;
@@ -207,7 +215,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const evidence = mode === 'loss' ? lossEvidence : returnEvidence;
     const result = evidence(visits, addresses, lost, ...times);
     console.log(JSON.stringify(result));
-    if (!result.passed) process.exitCode = 1;
+    if (!result.passed) {
+      process.exitCode = 1;
+    }
   } else {
     process.exitCode = 2;
   }

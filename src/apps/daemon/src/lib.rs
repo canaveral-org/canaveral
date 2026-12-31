@@ -20,7 +20,11 @@ pub mod client_stream;
 #[path = "config/compose.rs"]
 pub mod compose;
 #[cfg(not(any(test, feature = "testing")))]
-#[allow(dead_code, unreachable_pub)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    reason = "public only for the integration tests"
+)]
 #[path = "config/compose.rs"]
 mod compose;
 pub mod compute;
@@ -59,7 +63,12 @@ pub mod openapi;
 #[cfg(feature = "testing")]
 pub mod reconcile;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub, unused_imports)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "public only for the integration tests"
+)]
 mod reconcile;
 // The Linux control host runs detached volume work through NodeIdentity.
 // Only tests can drive individual storage steps directly.
@@ -67,13 +76,23 @@ mod reconcile;
 #[path = "config/storage.rs"]
 pub mod storage_compose;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub, unused_imports)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "public only for the integration tests"
+)]
 #[path = "config/storage.rs"]
 mod storage_compose;
 #[cfg(feature = "testing")]
 pub mod storage_host;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub, unused_imports)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "public only for the integration tests"
+)]
 mod storage_host;
 #[doc(hidden)]
 pub use storage_host::member as member_volumes;
@@ -88,7 +107,12 @@ mod watch;
 #[cfg(feature = "testing")]
 pub mod workload_host;
 #[cfg(not(feature = "testing"))]
-#[allow(dead_code, unreachable_pub, unused_imports)]
+#[allow(
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "public only for the integration tests"
+)]
 mod workload_host;
 
 pub use access::{

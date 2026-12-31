@@ -33,9 +33,9 @@ import { workspaceVersion } from './version.mjs';
 
 const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/release-candidate.yaml'), 'utf8');
 const RELEASE_WORKFLOW = readFileSync(join(ROOT, '.github/workflows/release.yaml'), 'utf8');
-const COMMIT = 'c'.repeat(40),
-  REPOSITORY = 'example/canaveral',
-  RUN = '4242';
+const COMMIT = 'c'.repeat(40);
+const REPOSITORY = 'example/canaveral';
+const RUN = '4242';
 const FORMAT = { schema: 50, raft: 47, snapshot: 'CNVSNP42' };
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -57,7 +57,9 @@ test('a candidate plan needs an rc version that the workspace carries', (t) => {
     plan.build.include.map((item) => item.target),
     Object.keys(TARGETS),
   );
-  for (const item of plan.build.include) assert.equal(item.triple, TARGETS[item.target].triple);
+  for (const item of plan.build.include) {
+    assert.equal(item.triple, TARGETS[item.target].triple);
+  }
   // Every target is trialled on a disposable hosted runner.
   assert.deepEqual(plan.trial.include, [
     { target: 'linux-x86_64', runner: 'ubuntu-24.04' },
@@ -78,8 +80,8 @@ test('a candidate plan needs an rc version that the workspace carries', (t) => {
 });
 
 test('the candidate command checks this checkout before it reads GitHub', (t) => {
-  const version = workspaceVersion(ROOT),
-    output = join(workspace(t, version), 'output');
+  const version = workspaceVersion(ROOT);
+  const output = join(workspace(t, version), 'output');
   const run = (...args) =>
     execFileSync(process.execPath, [join(ROOT, 'tools/release/candidate.mjs'), ...args], {
       encoding: 'utf8',
@@ -265,11 +267,12 @@ test('a final version is planned only once Developer ID signing is enabled', asy
   await assert.rejects(plan('enabled', { listTags: async () => ['v0.10.0'] }), /exists already/);
   // Candidates keep their ad-hoc signature whatever the variable says.
   const candidate = workspace(t, '0.10.1-rc.1');
-  for (const value of [undefined, 'enabled'])
+  for (const value of [undefined, 'enabled']) {
     assert.equal(
       (await plan(value, { version: '0.10.1-rc.1', root: candidate })).tag,
       'v0.10.1-rc.1',
     );
+  }
   // The workflow passes the repository variable through the environment, never inline.
   assert.ok(WORKFLOW.includes('MACOS_SIGNING: ${{ vars.CANAVERAL_MACOS_SIGNING }}'));
   assert.ok(WORKFLOW.includes('--macos-signing "$MACOS_SIGNING"'));
@@ -284,10 +287,11 @@ function temporary(t) {
 
 /** A packaged test-data release made by candidate run `RUN`. */
 function release(t, version = '0.10.0-rc.1') {
-  const root = temporary(t),
-    builds = join(root, 'builds');
-  for (const target of Object.keys(TARGETS))
+  const root = temporary(t);
+  const builds = join(root, 'builds');
+  for (const target of Object.keys(TARGETS)) {
     writePlaceholderBuild({ builds, target, version, commit: COMMIT, stateFormat: FORMAT });
+  }
   packageRelease({
     builds,
     output: join(root, 'assets'),
@@ -318,7 +322,7 @@ function evidence(packaged, target, extra = {}) {
     result: 'passed',
     ...extra,
   };
-  return { target, bytes: Buffer.from(JSON.stringify(record, null, 2) + '\n') };
+  return { target, bytes: Buffer.from(`${JSON.stringify(record, null, 2)}\n`) };
 }
 
 test('the candidate record needs a passed trial of every required archive', (t) => {
@@ -403,8 +407,8 @@ test('the candidate record needs a passed trial of every required archive', (t) 
 });
 
 test('a candidate record is written once and checked against SHA256SUMS', (t) => {
-  const packaged = release(t),
-    output = join(packaged.root, 'candidate.json');
+  const packaged = release(t);
+  const output = join(packaged.root, 'candidate.json');
   const trials = REQUIRED_TRIALS.map((target) => evidence(packaged, target));
   const written = writeCandidateRecord({
     assets: packaged.assets,
@@ -690,8 +694,9 @@ test('pre-tag resolve pins a successful main candidate and its digest without re
     [{ head_sha: 'abc' }, /did not report a full commit SHA/],
     [{ status: 'in_progress' }, /not a success/],
     [{ conclusion: 'failure' }, /not a success/],
-  ])
+  ]) {
     await assert.rejects(preTag({ run: invalidRun }).result, error);
+  }
 
   const record = { name: 'candidate-record', expired: false };
   const assets = { name: 'canaveral-0.10.0-rc.1-candidate', expired: false };
@@ -712,9 +717,9 @@ test('pre-tag resolve pins a successful main candidate and its digest without re
 });
 
 test('final pre-tag and annotated-tag resolution require the same main build and evidence', async (t) => {
-  const version = '0.10.0',
-    tag = 'v0.10.0',
-    root = workspace(t, version);
+  const version = '0.10.0';
+  const tag = 'v0.10.0';
+  const root = workspace(t, version);
   const assets = { name: 'canaveral-0.10.0-candidate', expired: false };
   const rc = { name: 'canaveral-0.10.0-rc.1-candidate', expired: false };
   const record = { name: 'candidate-record', expired: false };
@@ -769,18 +774,18 @@ test('final pre-tag and annotated-tag resolution require the same main build and
       /multiple unexpired candidate-record/,
     );
   }
-  const other = 'sha256:' + 'b'.repeat(64);
+  const other = `sha256:${'b'.repeat(64)}`;
   await assert.rejects(
     rehearsal({}, { candidateDigest: other }),
     /SHA256SUMS with digest b{64} has no attestation/,
   );
   await assert.rejects(
-    approved({ message: 'Candidate-Run: ' + RUN + '\nCandidate-Digest: ' + other }),
+    approved({ message: `Candidate-Run: ${RUN}\nCandidate-Digest: ${other}` }),
     /SHA256SUMS with digest b{64} has no attestation/,
   );
   await assert.rejects(approved({ refType: 'commit' }), /not an annotated tag/);
   await assert.rejects(
-    approved({ message: 'Candidate-Run: ' + RUN }),
+    approved({ message: `Candidate-Run: ${RUN}` }),
     /exactly one Candidate-Digest/,
   );
   await assert.rejects(approved({ run: { head_sha: 'f'.repeat(40) } }), /not the tagged commit/);
@@ -817,8 +822,9 @@ test('the candidate workflow is dispatched, pinned and publishes nothing', () =>
   );
   const uses = [...WORKFLOW.matchAll(/^\s*(?:- )?uses: (.*)$/gm)].map((match) => match[1]);
   assert.ok(uses.length > 0);
-  for (const value of uses)
+  for (const value of uses) {
     assert.match(value, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, value);
+  }
   // No step may write to the repository, its releases or a registry. Only
   // sign-macos reads secrets, through its environment.
   const signMacos = /^ {2}sign-macos:\n([\s\S]*?)(?=^ {2}\S)/m.exec(WORKFLOW)[1];
@@ -826,7 +832,7 @@ test('the candidate workflow is dispatched, pinned and publishes nothing', () =>
   assert.doesNotMatch(WORKFLOW.replace(signMacos, ''), /secrets\./);
   assert.match(WORKFLOW, /cargo build --release --locked -p canaverald -p canaveral-cli/);
   for (const command of [
-    'cli.mjs version "\$VERSION" --matches-workspace',
+    'cli.mjs version "$VERSION" --matches-workspace',
     'candidate.mjs plan',
     '--ref "$GITHUB_REF"',
     'cli.mjs describe',
@@ -865,9 +871,9 @@ test('the candidate workflow is dispatched, pinned and publishes nothing', () =>
 test('Developer ID signing runs only once the repository variable enables it', () => {
   const job = (name) =>
     new RegExp(`^ {2}${name}:\\n([\\s\\S]*?)(?=^ {2}\\S|(?![\\s\\S]))`, 'm').exec(WORKFLOW)[1];
-  const sign = job('sign-macos'),
-    build = job('build'),
-    pack = job('package');
+  const sign = job('sign-macos');
+  const build = job('build');
+  const pack = job('package');
   assert.match(
     sign,
     /^ {4}needs: build\n {4}if: vars\.CANAVERAL_MACOS_SIGNING == 'enabled'\n {4}runs-on: macos-15\n {4}environment: release-signing\n/,
@@ -888,7 +894,9 @@ test('Developer ID signing runs only once the repository variable enables it', (
       'NOTARY_ISSUER',
     ],
   );
-  for (const [variable, secret] of secrets) assert.equal(variable, secret);
+  for (const [variable, secret] of secrets) {
+    assert.equal(variable, secret);
+  }
   assert.equal(sign.match(/secrets\./g).length, secrets.length);
   assert.ok(
     sign.indexOf('name: unsigned-macos-arm64') < sign.indexOf('tools/release/sign-macos.sh'),
@@ -900,10 +908,10 @@ test('Developer ID signing runs only once the repository variable enables it', (
   assert.ok(sign.includes('name: build-macos-arm64'));
   // With signing enabled the macOS build hands over undescribed binaries; otherwise it describes them itself, as before.
   const enabled = "vars.CANAVERAL_MACOS_SIGNING == 'enabled' && matrix.target == 'macos-arm64'";
-  assert.equal(build.split('if: ${{ !(' + enabled + ') }}').length - 1, 2);
+  assert.equal(build.split(`if: \${{ !(${enabled}) }}`).length - 1, 2);
   assert.ok(
     build.includes(
-      'if: ${{ ' + enabled + ' }}\n        with:\n          name: unsigned-${{ matrix.target }}',
+      `if: \${{ ${enabled} }}\n        with:\n          name: unsigned-\${{ matrix.target }}`,
     ),
   );
   assert.match(
@@ -914,11 +922,11 @@ test('Developer ID signing runs only once the repository variable enables it', (
 
 // Run the checked-in shell with only the inputs the step receives.
 function releaseStep(name) {
-  const step = RELEASE_WORKFLOW.split('      - name: ' + name + '\n')[1].split('\n      - ')[0];
+  const step = RELEASE_WORKFLOW.split(`      - name: ${name}\n`)[1].split('\n      - ')[0];
   return step
     .split('        run: |\n')[1]
     .match(/^(?:          .*\n?)*/)[0]
-    .replace(/^          /gm, '');
+    .replaceAll(/^          /gm, '');
 }
 
 test('manual rehearsals run only on main and cannot sign as a tag', () => {
@@ -940,7 +948,7 @@ test('manual rehearsals run only on main and cannot sign as a tag', () => {
     PRE_TAG: 'true',
     TAG: '',
     CANDIDATE_RUN: RUN,
-    CANDIDATE_DIGEST: 'sha256:' + 'a'.repeat(64),
+    CANDIDATE_DIGEST: `sha256:${'a'.repeat(64)}`,
   };
   run('refs/heads/main', preTag);
   assert.throws(
@@ -1037,16 +1045,18 @@ test('the release workflow publishes a resolved candidate on its tag and dispatc
   );
   const uses = [...workflow.matchAll(/^\s*(?:- )?uses: (.*)$/gm)].map((match) => match[1]);
   assert.ok(uses.length > 0);
-  for (const value of uses)
+  for (const value of uses) {
     assert.match(value, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, value);
+  }
   // A dispatch stays a dry run: it signs as a branch, which install.sh rejects.
   assert.match(
     workflow,
     /- name: Refuse anything but a dry run\n {8}if: github\.event_name == 'workflow_dispatch'\n[\s\S]*?if \[ "\$DRY_RUN" != "true" \]; then[\s\S]*?exit 1/,
   );
   assert.doesNotMatch(workflow, /packages: write|secrets\./);
-  for (const job of ['resolve', 'verify', 'sign', 'publish-dry-run', 'publish', 'postcheck'])
+  for (const job of ['resolve', 'verify', 'sign', 'publish-dry-run', 'publish', 'postcheck']) {
     assert.match(workflow, new RegExp(`^ {2}${job}:\n`, 'm'));
+  }
   const job = (name) =>
     new RegExp(`^ {2}${name}:\\n([\\s\\S]*?)(?=^ {2}\\S|(?![\\s\\S]))`, 'm').exec(workflow)[1];
   // Only the publish job writes, only on the tag push, and only to GitHub releases.
@@ -1067,8 +1077,9 @@ test('the release workflow publishes a resolved candidate on its tag and dispatc
     'candidate.mjs check-record --assets inputs/candidate',
     '--digest "$DIGEST"',
     'cli.mjs publish --assets inputs/candidate --destination github',
-  ])
+  ]) {
     assert.ok(publish.includes(command), command);
+  }
   const postcheck = job('postcheck');
   for (const command of [
     '/usr/local/bin/canaveral --version',
@@ -1076,25 +1087,29 @@ test('the release workflow publishes a resolved candidate on its tag and dispatc
     '/usr/local/bin/cvl --help',
     'cmp "$name/canaveral" /usr/local/bin/cvl',
     'sh install.sh --uninstall-cli',
-  ])
+  ]) {
     assert.ok(postcheck.includes(command), command);
+  }
   assert.match(postcheck, /^ {4}needs: \[resolve, publish\]$/m);
   assert.match(postcheck, /^ {4}permissions: \{\}$/m);
-  for (const runner of ['ubuntu-24.04', 'ubuntu-24.04-arm', 'macos-15'])
+  for (const runner of ['ubuntu-24.04', 'ubuntu-24.04-arm', 'macos-15']) {
     assert.match(postcheck, new RegExp(`runner: ${runner}\n`));
+  }
   for (const command of [
     'sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3',
     'sh install.sh --version "$VERSION"',
     'uninstall --purge-all-state-without-confirmation',
-  ])
+  ]) {
     assert.ok(postcheck.includes(command), command);
+  }
   // Both runs write the notes; the gate runs when the previous release has a release.json.
   for (const command of [
     'cli.mjs notes --from "$previous" --to "$COMMIT"',
     '--version "$VERSION" --candidate record/candidate.json --output notes.md',
     'cli.mjs gate --previous previous/release.json --next candidate/release.json --notes notes.md --previous-tag "$previous"',
-  ])
+  ]) {
     assert.ok(job('verify').includes(command), command);
+  }
   assert.match(workflow, /^ {2}verify:\n {4}needs: resolve$/m);
   // Only the sign job mints a token, for the keyless signature over SHA256SUMS of the verified candidate.
   assert.equal(workflow.match(/id-token: write/g).length, 1);
@@ -1109,8 +1124,9 @@ test('the release workflow publishes a resolved candidate on its tag and dispatc
     'cosign verify-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS',
     '--certificate-identity "$IDENTITY"',
     '--certificate-oidc-issuer https://token.actions.githubusercontent.com',
-  ])
+  ]) {
     assert.ok(sign.includes(command), command);
+  }
   assert.ok(
     sign.includes(
       'IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yaml@${{ github.ref }}',
@@ -1170,14 +1186,14 @@ test('from 0.10.0-rc.1 a candidate needs the state goldens frozen and unchanged'
     writeFileSync(join(root, 'state.json'), '{"schema":50}\n');
     writeFileSync(
       join(root, 'tools/release/goldens.json'),
-      JSON.stringify(
+      `${JSON.stringify(
         {
           frozen_at: frozen,
           goldens: [{ name: 'state', path: 'state.json', sha256: sha256('{"schema":50}\n') }],
         },
         null,
         2,
-      ) + '\n',
+      )}\n`,
     );
   };
   manifest(null);
@@ -1241,14 +1257,14 @@ test('a candidate compares the frozen goldens with their bytes at the frozen tag
     writeFileSync(join(root, 'state.json'), state);
     writeFileSync(
       join(root, 'tools/release/goldens.json'),
-      JSON.stringify(
+      `${JSON.stringify(
         {
           frozen_at: 'v0.10.0-rc.1',
           goldens: [{ name: 'state', path: 'state.json', sha256: sha256(state) }],
         },
         null,
         2,
-      ) + '\n',
+      )}\n`,
     );
   };
   manifest('{"schema":50}\n');

@@ -217,7 +217,7 @@ fn choose(disks: Vec<Disk>, id: &str, erase: bool, bytes: u64) -> Result<Disk, F
         )));
     }
     if !erase {
-        let holds = match &disk.volumes[..] {
+        let holds = match &*disk.volumes {
             [] => String::new(),
             names => format!(", which holds {}", names.join(", ")),
         };
@@ -250,8 +250,8 @@ fn open(disk: &Disk) -> io::Result<File> {
         let alone = 0x20 | 0x4;
         #[cfg(not(target_os = "macos"))]
         let alone = rustix::fs::OFlags::EXCL.bits() as i32;
-        options.custom_flags(alone);
-    }
+        options.custom_flags(alone)
+    };
     // The system itself looks at a disk for a moment when it appears.
     for _ in 0..10 {
         match options.open(&disk.device) {
@@ -286,7 +286,7 @@ fn create_on(
         ))
     })?;
 
-    let id: String = hex(&random::<16>()?);
+    let id = hex(&random::<16>()?);
     let key = SigningKey::from_bytes(&random()?);
     let operator = SigningKey::from_bytes(&random()?);
     let settings = serde_json::to_vec(&Settings {
@@ -443,9 +443,9 @@ mod tests {
         let mut image = vec![7; 300 * SECTOR as usize];
         let header = &mut image[SECTOR as usize..2 * SECTOR as usize];
         header[..8].copy_from_slice(b"EFI PART");
-        header[72..80].copy_from_slice(&2u64.to_le_bytes());
-        header[80..84].copy_from_slice(&128u32.to_le_bytes());
-        header[84..88].copy_from_slice(&128u32.to_le_bytes());
+        header[72..80].copy_from_slice(&2_u64.to_le_bytes());
+        header[80..84].copy_from_slice(&128_u32.to_le_bytes());
+        header[84..88].copy_from_slice(&128_u32.to_le_bytes());
         image[2 * SECTOR as usize..34 * SECTOR as usize].fill(0);
         for (index, name) in names.iter().enumerate() {
             let entry = &mut image[2 * SECTOR as usize + index * 128..][..128];
@@ -598,8 +598,8 @@ mod tests {
             assert!(Path::new(said["keyFile"].as_str().unwrap()).exists());
             let holds = fs::read(&disk).unwrap();
             let place = (PLACE * SECTOR) as usize..((PLACE + ROOM) * SECTOR) as usize;
-            assert!(holds[..place.start] == original[..place.start]);
-            assert!(holds[place.end..original.len()] == original[place.end..]);
+            assert_eq!(holds[..place.start], original[..place.start]);
+            assert_eq!(holds[place.end..original.len()], original[place.end..]);
             assert!(holds[place].starts_with(b"{\"version\":1,"));
             // The rest stays, except for the spare partition table at the end.
             let end = holds.len() - SECTOR as usize;

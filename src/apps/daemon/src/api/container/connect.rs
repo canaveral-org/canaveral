@@ -432,7 +432,10 @@ fn close_code(error: ErrorCode) -> u16 {
 
 /// Carries the connection until one side ends it or the caller may no longer
 /// have it.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 async fn carry<S: Store>(
     state: &State<S>,
     socket: WebSocket,

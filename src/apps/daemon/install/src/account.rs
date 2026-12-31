@@ -65,7 +65,7 @@ pub(crate) struct Account {
 }
 
 impl Account {
-    pub fn owner(&self) -> (u32, u32) {
+    pub(crate) fn owner(&self) -> (u32, u32) {
         (self.uid, self.gid)
     }
 

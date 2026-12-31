@@ -44,20 +44,24 @@ export function checkAssets(assets, expected) {
     .filter(([name, digest]) => found.has(name) && found.get(name) !== digest)
     .map(([name]) => name);
   const problems = [
-    missing.length && `missing ${missing.join(', ')}`,
-    extra.length && `not in the release: ${extra.join(', ')}`,
-    changed.length && `different bytes: ${changed.join(', ')}`,
+    missing.length > 0 && `missing ${missing.join(', ')}`,
+    extra.length > 0 && `not in the release: ${extra.join(', ')}`,
+    changed.length > 0 && `different bytes: ${changed.join(', ')}`,
   ].filter(Boolean);
-  if (problems.length)
+  if (problems.length > 0) {
     throw new Error(`The release assets do not match ${SUMS}: ${problems.join('; ')}.`);
+  }
 }
 
 function sameOrRefuse(existing, name, bytes) {
-  if (!existing) return false;
-  if (existing.sha256 !== sha256(bytes) || existing.size !== bytes.length)
+  if (!existing) {
+    return false;
+  }
+  if (existing.sha256 !== sha256(bytes) || existing.size !== bytes.length) {
     throw new Error(
       `The release already has a different ${name}. Delete the draft asset by hand if it is damaged.`,
     );
+  }
   return true;
 }
 
@@ -72,13 +76,17 @@ export class DirectoryDestination {
   }
 
   async find(tag) {
-    if (!TAG.test(tag)) throw new Error(`Invalid tag ${tag}.`);
-    if (!existsSync(this.#meta(tag))) return { state: 'absent' };
+    if (!TAG.test(tag)) {
+      throw new Error(`Invalid tag ${tag}.`);
+    }
+    if (!existsSync(this.#meta(tag))) {
+      return { state: 'absent' };
+    }
     const meta = JSON.parse(readFileSync(this.#meta(tag), 'utf8'));
     const directory = join(this.root, tag, 'assets');
     const assets = readdirSync(directory)
       .filter((name) => NAME.test(name))
-      .sort()
+      .toSorted()
       .map((name) => {
         const bytes = readFileSync(join(directory, name));
         return { name, size: bytes.length, sha256: sha256(bytes) };
@@ -96,13 +104,16 @@ export class DirectoryDestination {
 
   /** A directory has no tags of its own; the release records its commit instead. */
   async tagCommit(tag) {
-    if (!TAG.test(tag)) throw new Error(`Invalid tag ${tag}.`);
+    if (!TAG.test(tag)) {
+      throw new Error(`Invalid tag ${tag}.`);
+    }
     return null;
   }
 
   async createDraft(tag, { name, body = '', prerelease, commit }) {
-    if ((await this.find(tag)).state !== 'absent')
+    if ((await this.find(tag)).state !== 'absent') {
       throw new Error(`Release ${tag} exists already.`);
+    }
     mkdirSync(join(this.root, tag, 'assets'), { recursive: true });
     writeFileSync(join(this.root, tag, 'notes.md'), body);
     this.#write(tag, { state: 'draft', name, prerelease, ...(commit ? { commit } : {}) });
@@ -111,14 +122,17 @@ export class DirectoryDestination {
 
   #write(tag, meta) {
     const temporary = `${this.#meta(tag)}.${randomUUID()}`;
-    writeFileSync(temporary, JSON.stringify(meta, null, 2) + '\n');
+    writeFileSync(temporary, `${JSON.stringify(meta, null, 2)}\n`);
     renameSync(temporary, this.#meta(tag));
   }
 
   async upload(release, { name, bytes }) {
-    if (release.state !== 'draft')
+    if (release.state !== 'draft') {
       throw new Error(`Release ${release.tag} is ${release.state}; only a draft takes assets.`);
-    if (!NAME.test(name)) throw new Error(`Invalid asset name ${name}.`);
+    }
+    if (!NAME.test(name)) {
+      throw new Error(`Invalid asset name ${name}.`);
+    }
     const current = await this.find(release.tag);
     if (
       sameOrRefuse(
@@ -126,11 +140,12 @@ export class DirectoryDestination {
         name,
         bytes,
       )
-    )
+    ) {
       return { uploaded: false };
+    }
     // Write then rename, so a stopped upload leaves no partial asset.
-    const path = join(this.root, release.tag, 'assets', name),
-      temporary = join(this.root, release.tag, `.${name}.${randomUUID()}`);
+    const path = join(this.root, release.tag, 'assets', name);
+    const temporary = join(this.root, release.tag, `.${name}.${randomUUID()}`);
     writeFileSync(temporary, bytes, { flag: 'wx' });
     renameSync(temporary, path);
     return { uploaded: true };
@@ -138,7 +153,9 @@ export class DirectoryDestination {
 
   async publish(release, expected) {
     const current = await this.find(release.tag);
-    if (current.state === 'published') return checkAssets(current.assets, expected);
+    if (current.state === 'published') {
+      return checkAssets(current.assets, expected);
+    }
     checkAssets(current.assets, expected);
     const meta = JSON.parse(readFileSync(this.#meta(release.tag), 'utf8'));
     this.#write(release.tag, { ...meta, state: 'published' });
@@ -159,9 +176,12 @@ export class GitHubDestination {
     api = 'https://api.github.com',
     uploads = 'https://uploads.github.com',
   }) {
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? ''))
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? '')) {
       throw new Error(`Repository ${repository} is not owner/name.`);
-    if (!token) throw new Error('A GitHub token is required.');
+    }
+    if (!token) {
+      throw new Error('A GitHub token is required.');
+    }
     Object.assign(this, { repository, token, latest, fetch, api, uploads });
   }
 
@@ -177,10 +197,11 @@ export class GitHubDestination {
       },
       body,
     });
-    if (!expect.includes(response.status))
+    if (!expect.includes(response.status)) {
       throw new Error(
         `GitHub answered ${method} ${url.split('?')[0]} with ${response.status}: ${(await response.text()).slice(0, 500)}`,
       );
+    }
     return response;
   }
 
@@ -202,7 +223,9 @@ export class GitHubDestination {
         `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`,
       );
       items.push(...batch);
-      if (batch.length < 100) return items;
+      if (batch.length < 100) {
+        return items;
+      }
     }
   }
 
@@ -223,8 +246,9 @@ export class GitHubDestination {
     // An upload that stopped part way leaves an asset that is not `uploaded`.
     const broken = all.filter((asset) => asset.state !== 'uploaded');
     const assets = [];
-    for (const asset of all.filter((asset) => asset.state === 'uploaded'))
+    for (const asset of all.filter((asset) => asset.state === 'uploaded')) {
       assets.push(await this.#asset(asset));
+    }
     return {
       state: release.draft ? 'draft' : 'published',
       id: release.id,
@@ -232,13 +256,15 @@ export class GitHubDestination {
       name: release.name,
       prerelease: release.prerelease,
       commit: release.target_commitish,
-      assets: assets.sort((a, b) => (a.name < b.name ? -1 : 1)),
+      assets: assets.toSorted((a, b) => (a.name < b.name ? -1 : 1)),
       broken: broken.map((asset) => ({ id: asset.id, name: asset.name })),
     };
   }
 
   async find(tag) {
-    if (!TAG.test(tag)) throw new Error(`Invalid tag ${tag}.`);
+    if (!TAG.test(tag)) {
+      throw new Error(`Invalid tag ${tag}.`);
+    }
     // The tag lookup sees published releases only; drafts are found in the list.
     const published = await this.#json('GET', `/releases/tags/${encodeURIComponent(tag)}`, {
       expect: [200, 404],
@@ -250,15 +276,21 @@ export class GitHubDestination {
 
   /** The commit `tag` points at, following an annotated tag to its commit; null when there is no such tag. */
   async tagCommit(tag) {
-    if (!TAG.test(tag)) throw new Error(`Invalid tag ${tag}.`);
+    if (!TAG.test(tag)) {
+      throw new Error(`Invalid tag ${tag}.`);
+    }
     let object = (
       await this.#json('GET', `/git/ref/tags/${encodeURIComponent(tag)}`, { expect: [200, 404] })
     )?.object;
-    for (let depth = 0; object?.type === 'tag' && depth < 8; depth++)
+    for (let depth = 0; object?.type === 'tag' && depth < 8; depth++) {
       object = (await this.#json('GET', `/git/tags/${object.sha}`)).object;
-    if (!object) return null;
-    if (object.type !== 'commit')
+    }
+    if (!object) {
+      return null;
+    }
+    if (object.type !== 'commit') {
       throw new Error(`Tag ${tag} points at a ${object.type}, not a commit.`);
+    }
     return object.sha;
   }
 
@@ -279,19 +311,22 @@ export class GitHubDestination {
   }
 
   async upload(release, { name, bytes }) {
-    if (release.state !== 'draft')
+    if (release.state !== 'draft') {
       throw new Error(`Release ${release.tag} is ${release.state}; only a draft takes assets.`);
+    }
     const current = await this.#describe(await this.#json('GET', `/releases/${release.id}`));
-    for (const asset of current.broken.filter((asset) => asset.name === name))
+    for (const asset of current.broken.filter((asset) => asset.name === name)) {
       await this.#json('DELETE', `/releases/assets/${asset.id}`, { expect: [204] });
+    }
     if (
       sameOrRefuse(
         current.assets.find((asset) => asset.name === name),
         name,
         bytes,
       )
-    )
+    ) {
       return { uploaded: false };
+    }
     const url = `${this.uploads}/repos/${this.repository}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`;
     const response = await this.#request('POST', url, {
       body: bytes,
@@ -302,8 +337,9 @@ export class GitHubDestination {
       expect: [201],
     });
     const asset = await this.#asset(await response.json());
-    if (asset.sha256 !== sha256(bytes))
+    if (asset.sha256 !== sha256(bytes)) {
       throw new Error(`GitHub stored ${name} with a different digest.`);
+    }
     return { uploaded: true };
   }
 
@@ -328,11 +364,14 @@ export class GitHubDestination {
   async publish(release, expected) {
     const current = await this.#describe(await this.#json('GET', `/releases/${release.id}`));
     checkAssets(current.assets, expected);
-    if (current.broken.length)
+    if (current.broken.length > 0) {
       throw new Error(
         `The release has unfinished uploads: ${current.broken.map((asset) => asset.name).join(', ')}.`,
       );
-    if (current.state === 'published') return;
+    }
+    if (current.state === 'published') {
+      return;
+    }
     await this.#json('PATCH', `/releases/${release.id}`, {
       json: { draft: false, ...(this.latest ? {} : { make_latest: 'false' }) },
     });
@@ -348,10 +387,11 @@ export async function publishRelease({ assets, destination, notes = '', allowTes
   const release = verifyRelease({ directory: assets, allowTestData });
   // Every release is signed: nothing starts without the signature beside SHA256SUMS.
   const unsigned = DETACHED_ASSETS.filter((name) => !existsSync(join(assets, name)));
-  if (unsigned.length)
+  if (unsigned.length > 0) {
     throw new Error(
       `The release directory has no ${unsigned.join(', ')}. Sign ${SUMS} before publishing.`,
     );
+  }
   const tag = `v${release.version}`;
   const sums = readFileSync(join(assets, SUMS));
   const expected = new Map(
@@ -363,15 +403,18 @@ export async function publishRelease({ assets, destination, notes = '', allowTes
       .map(([digest, name]) => [name, digest]),
   );
   expected.set(SUMS, sha256(sums));
-  for (const name of DETACHED_ASSETS) expected.set(name, sha256(readFileSync(join(assets, name))));
+  for (const name of DETACHED_ASSETS) {
+    expected.set(name, sha256(readFileSync(join(assets, name))));
+  }
 
   // The tag must name the commit the verified assets were built from.
   const checkTag = async () => {
     const tagged = await destination.tagCommit(tag);
-    if (tagged !== null && tagged !== release.commit)
+    if (tagged !== null && tagged !== release.commit) {
       throw new Error(
         `Tag ${tag} points at commit ${tagged}, but this release is of commit ${release.commit}.`,
       );
+    }
   };
   await checkTag();
   let found = await destination.find(tag);
@@ -381,28 +424,31 @@ export async function publishRelease({ assets, destination, notes = '', allowTes
     checkAssets(found.assets, expected);
     return { tag, state, uploaded: [] };
   }
-  if (state === 'absent')
+  if (state === 'absent') {
     found = await destination.createDraft(tag, {
       name: `Canaveral ${release.version}`,
       body: notes,
       prerelease: release.version.includes('-rc.'),
       commit: release.commit,
     });
+  }
   // A draft that targets another commit would publish its tag there.
-  else if (found.commit !== undefined && found.commit !== release.commit)
+  else if (found.commit !== undefined && found.commit !== release.commit) {
     throw new Error(
       `The draft for ${tag} targets ${found.commit}, but this release is of commit ${release.commit}.`,
     );
+  }
   const uploaded = [];
   // SHA256SUMS and then its signature go last, so a draft that lists either has every file they cover.
   const covered = [...expected.keys()]
     .filter((name) => name !== SUMS && !DETACHED_ASSETS.includes(name))
-    .sort();
+    .toSorted();
   for (const name of [...covered, SUMS, ...DETACHED_ASSETS]) {
     if (
       (await destination.upload(found, { name, bytes: readFileSync(join(assets, name)) })).uploaded
-    )
+    ) {
       uploaded.push(name);
+    }
   }
   // The tag may have been pushed while the files were uploading.
   await checkTag();

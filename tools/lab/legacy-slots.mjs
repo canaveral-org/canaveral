@@ -24,7 +24,7 @@ export function legacyLabEntries(home) {
         .map((name) => `${journal}/${name}`),
     );
   }
-  return found.sort();
+  return found.toSorted();
 }
 
 export function legacyHomeMessage(home, entries) {

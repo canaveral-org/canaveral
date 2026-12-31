@@ -242,9 +242,7 @@ pub(super) fn restore(
                 )
             } else {
                 let row = permanent::row(reader, object)?;
-                if Some(service_state(&row)?) != progress.parked.get(&donor.service).copied() {
-                    Err(ErrorCode::PermanentManagementConflict.into())
-                } else {
+                if Some(service_state(&row)?) == progress.parked.get(&donor.service).copied() {
                     target
                         .install_settings(
                             reader,
@@ -264,6 +262,8 @@ pub(super) fn restore(
                             });
                             Ok(false)
                         })
+                } else {
+                    Err(ErrorCode::PermanentManagementConflict.into())
                 }
             };
             let attempt = check_recovery_progress(

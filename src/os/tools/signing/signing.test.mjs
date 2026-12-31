@@ -67,7 +67,7 @@ test('a set of keys keeps what must stay offline apart, and a replaced key gets 
     nightly: ['nightly-1', 'key 2, key 1'],
     stable: ['stable-1', 'key 3, key 1'],
   });
-  assert.deepEqual(readdirSync(join(dir, 'keys/offline')).sort(), [
+  assert.deepEqual(readdirSync(join(dir, 'keys/offline')).toSorted(), [
     'boot-root.crt',
     'boot-root.key',
     'list-spare.gpg',
@@ -139,7 +139,9 @@ test('a builder without keys gets new ones from the root key, and machines still
       .split('\n')
       .filter((line) => line.startsWith('fpr:'))
       .map((line) => line.split(':')[9]);
-  for (const set of ['old', 'other']) assert.equal(run('', 'make', set).status, 0);
+  for (const set of ['old', 'other']) {
+    assert.equal(run('', 'make', set).status, 0);
+  }
   const tracks = 'image/usr/lib/canaveral-os/tracks';
   const root = readFileSync(at('old/offline/boot-root.key'), 'utf8');
   for (const wrong of [
@@ -160,7 +162,7 @@ test('a builder without keys gets new ones from the root key, and machines still
     `#!/bin/sh\ncase "$*" in *--quick-gen-key*stable*) exit 1 ;; esac\nPATH=\${PATH#*:} exec gpg "$@"\n`,
     { mode: 0o755 },
   );
-  const names = readdirSync(dir).sort();
+  const names = readdirSync(dir).toSorted();
   const half = spawnSync(
     'sh',
     [fileURLToPath(new URL('make-keys.sh', import.meta.url)), 'renew', 'old', 'new'],
@@ -172,7 +174,7 @@ test('a builder without keys gets new ones from the root key, and machines still
     },
   );
   assert.notEqual(half.status, 0);
-  assert.deepEqual(readdirSync(dir).sort(), names);
+  assert.deepEqual(readdirSync(dir).toSorted(), names);
   // A folder that appears while the command runs is not touched. gpg exports the spare key just before.
   writeFileSync(
     at('bin/gpg'),
@@ -192,11 +194,11 @@ test('a builder without keys gets new ones from the root key, and machines still
   assert.notEqual(late.status, 0);
   assert.deepEqual(readdirSync(at('new')), ['file']);
   rmSync(at('new'), { recursive: true });
-  assert.deepEqual(readdirSync(dir).sort(), names);
+  assert.deepEqual(readdirSync(dir).toSorted(), names);
   // As a password manager can give it.
   const { status, stderr } = run(root.trimEnd().replaceAll('\n', '\r\n'), 'renew', 'old', 'new');
   assert.equal(status, 0, stderr);
-  assert.deepEqual(readdirSync(at('new')).sort(), [
+  assert.deepEqual(readdirSync(at('new')).toSorted(), [
     'boot.crt',
     'boot.key',
     'image',
@@ -322,7 +324,7 @@ test('an update list names each file and its last day', (t) => {
       ['  a.efi', '  b.raw', `  expires-${date}`],
     );
     assert.equal(read('dev-1/SHA256SUMS.gpg'), 'signed with the dev key\n');
-    assert.deepEqual(readdirSync(join(dir, 'dev-1')).sort(), [
+    assert.deepEqual(readdirSync(join(dir, 'dev-1')).toSorted(), [
       'SHA256SUMS',
       'SHA256SUMS.gpg',
       'a.efi',

@@ -488,9 +488,8 @@ impl Downloader {
                 Some(refusal) => Interrupted::Stop(refusal.into()),
                 None => Interrupted::Retry(DownloadError::Unreachable),
             })?;
-        let total = match self.accept(&response, partial).await? {
-            Some(total) => total,
-            None => return Err(Interrupted::Retry(DownloadError::BadAnswer)),
+        let Some(total) = self.accept(&response, partial).await? else {
+            return Err(Interrupted::Retry(DownloadError::BadAnswer));
         };
         let total = match (total, request.size) {
             (Some(found), Some(expected)) if found != expected => {

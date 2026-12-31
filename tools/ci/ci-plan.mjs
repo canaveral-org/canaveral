@@ -39,29 +39,24 @@ export const draftFeedback =
 // the full run for the head, and on a draft the planner selects every job.
 export const activeEvent =
   "github.event_name != 'pull_request' || (github.event.action != 'labeled' || github.event.label.name == 'ci:full') && (github.event.action != 'edited' || github.event.changes.base)";
-export const concurrencyGroup =
-  "validate-${{ github.event_name == 'pull_request' && format('{0}-{1}', github.event.pull_request.number, (" +
-  activeEvent +
-  ") && 'run' || 'unchanged') || github.run_id }}";
-export const gateName =
-  '${{ ' +
-  draftFeedback +
-  ' && ((' +
-  activeEvent +
-  ") && 'ci-draft' || 'ci-unchanged') || 'ci-required' }}";
-export const unchangedInput = '${{ !(' + activeEvent + ') }}';
+export const concurrencyGroup = `validate-\${{ github.event_name == 'pull_request' && format('{0}-{1}', github.event.pull_request.number, (${
+  activeEvent
+}) && 'run' || 'unchanged') || github.run_id }}`;
+export const gateName = `\${{ ${draftFeedback} && ((${
+  activeEvent
+}) && 'ci-draft' || 'ci-unchanged') || 'ci-required' }}`;
+export const unchangedInput = `\${{ !(${activeEvent}) }}`;
 // Carried runs carry this title so people can tell them apart. Every other
 // run keeps GitHub's default title, which a blank run-name selects.
-export const runName = '${{ !(' + activeEvent + ") && '" + carryTitle + "' || '' }}";
+export const runName = `\${{ !(${activeEvent}) && '${carryTitle}' || '' }}`;
 export const carryTimeout = 120;
 // A full run of a ready pull request uploads its gate's proof (see proofName
 // in ci-gate.mjs), whether the gate passed or failed.
-export const readyFullRun =
-  "github.event_name == 'pull_request' && github.event.pull_request.draft != true && (" +
-  activeEvent +
-  ')';
+export const readyFullRun = `github.event_name == 'pull_request' && github.event.pull_request.draft != true && (${
+  activeEvent
+})`;
 export const proofUpload = Object.freeze({
-  if: 'always() && !cancelled() && ' + readyFullRun,
+  if: `always() && !cancelled() && ${readyFullRun}`,
   with: Object.freeze({
     name: 'ci-required-proof-${{ github.run_attempt }}',
     path: 'ci-required-proof.json',
@@ -69,14 +64,14 @@ export const proofUpload = Object.freeze({
     'if-no-files-found': 'error',
   }),
 });
-export const gateTimeout = '${{ !(' + activeEvent + ') && ' + carryTimeout + ' || 5 }}';
+export const gateTimeout = `\${{ !(${activeEvent}) && ${carryTimeout} || 5 }}`;
 // Only a ready pull request's run can go stale against a moving base branch.
 export const baseCheck =
   "${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true }}";
 export const gateEnv = Object.freeze({
   CI_STAGE: "${{ needs.detect.outputs.stage || 'full' }}",
   RESULTS: '${{ toJSON(needs) }}',
-  DRAFT_FEEDBACK: '${{ ' + draftFeedback + ' }}',
+  DRAFT_FEEDBACK: `\${{ ${draftFeedback} }}`,
   UNCHANGED_INPUT: unchangedInput,
   BASE_CHECK: baseCheck,
   PR_NUMBER: '${{ github.event.pull_request.number }}',
@@ -84,7 +79,7 @@ export const gateEnv = Object.freeze({
 });
 // Change detection plans every active pull request event: a draft gets its
 // scoped selection and a ready pull request its ready-scoped omissions.
-export const planEvent = "github.event_name == 'pull_request' && (" + activeEvent + ')';
+export const planEvent = `github.event_name == 'pull_request' && (${activeEvent})`;
 // Drafts and ready pull requests pass the planned core flags. Every other
 // event passes the empty input, which selects every core job.
 export const coreJobsInput =
@@ -95,20 +90,32 @@ export const coreResultsOutput = '${{ toJSON(jobs) }}';
 export const matrixJobs = ['builds'];
 export const buildCondition =
   "(!cancelled() && !failure() && needs.detect.outputs.builds != '' && (github.event_name != 'pull_request' || (needs.validate.result == 'success' && needs.workflow-lint.result == 'success')))";
-export const condition = (id) =>
-  id === 'builds'
-    ? buildCondition
-    : id.startsWith('core/')
-      ? `inputs.jobs == '' || fromJSON(inputs.jobs)['${id.slice(5)}'] == true`
-      : ['validate', 'workflow-lint'].includes(id)
-        ? activeEvent
-        : `(${activeEvent}) && (github.event_name != 'pull_request' || fromJSON(needs.detect.outputs.plan).validate['${id}'] == true)`;
+export const condition = (id) => {
+  if (id === 'builds') {
+    return buildCondition;
+  }
+  if (id.startsWith('core/')) {
+    return `inputs.jobs == '' || fromJSON(inputs.jobs)['${id.slice(5)}'] == true`;
+  }
+  if (['validate', 'workflow-lint'].includes(id)) {
+    return activeEvent;
+  }
+  return `(${activeEvent}) && (github.event_name != 'pull_request' || fromJSON(needs.detect.outputs.plan).validate['${id}'] == true)`;
+};
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const run = (cwd, cmd, args) =>
   execFileSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120_000 });
+/** The index after the next single quote past `open`, or the end of the text. */
+function afterQuote(text, open) {
+  const close = text.indexOf("'", open + 1);
+  return close === -1 ? text.length : close + 1;
+}
+
 export function matches(path, entry) {
-  if (entry.endsWith('/*')) return dirname(path) === entry.slice(0, -2);
+  if (entry.endsWith('/*')) {
+    return dirname(path) === entry.slice(0, -2);
+  }
   return entry.endsWith('/') ? path.startsWith(entry) : path === entry;
 }
 
@@ -124,17 +131,24 @@ function rustDependencies(metadata, selectors, allowMissing = false) {
           selector.prefixes?.some((prefix) => pkg.name.startsWith(prefix))),
     );
     for (const name of allowMissing ? [] : selector.packages) {
-      if (!roots.some((pkg) => pkg.name === name))
-        throw Error(`Missing Cargo root ${name} for ${area}`);
+      if (!roots.some((pkg) => pkg.name === name)) {
+        throw new Error(`Missing Cargo root ${name} for ${area}`);
+      }
     }
     const pending = roots.map((pkg) => pkg.id);
     const visited = new Set();
-    while (pending.length) {
+    while (pending.length > 0) {
       const id = pending.pop();
-      if (visited.has(id)) continue;
+      if (visited.has(id)) {
+        continue;
+      }
       visited.add(id);
-      if (areas.has(id)) areas.get(id).add(area);
-      if (!nodes.has(id)) throw Error(`Missing dependency node for ${id}`);
+      if (areas.has(id)) {
+        areas.get(id).add(area);
+      }
+      if (!nodes.has(id)) {
+        throw new Error(`Missing dependency node for ${id}`);
+      }
       pending.push(...nodes.get(id));
     }
   }
@@ -147,7 +161,7 @@ export function rustAreas(metadata, cwd, selectors = config.cargo, allowMissing 
     metadata.packages
       .filter((pkg) => pkg.source === null)
       .map((pkg) => [
-        relative(cwd, dirname(pkg.manifest_path)).replaceAll('\\', '/') + '/',
+        `${relative(cwd, dirname(pkg.manifest_path)).replaceAll('\\', '/')}/`,
         dependencies.get(pkg.id),
       ]),
   );
@@ -158,8 +172,11 @@ export function lockAreas(packages, ...graphs) {
   for (const metadata of graphs) {
     const dependencies = rustDependencies(metadata, config.cargo, true);
     for (const pkg of metadata.packages) {
-      if (packages.has(packageKey(pkg.name, pkg.version, pkg.source)))
-        for (const area of dependencies.get(pkg.id)) areas.add(area);
+      if (packages.has(packageKey(pkg.name, pkg.version, pkg.source))) {
+        for (const area of dependencies.get(pkg.id)) {
+          areas.add(area);
+        }
+      }
     }
   }
   return areas;
@@ -191,7 +208,7 @@ export const globalPath = (path) =>
     !Object.values(config.paths)
       .flat()
       .some((entry) => matches(path, entry))) ||
-  /^(?:package(?:-lock)?\.json|rust-toolchain(?:\.toml)?|\.cargo\/.*|\.nvmrc|\.node-version)$/.test(
+  /^(?:package(?:-lock)?\.json|(?:clippy|rustfmt)\.toml|rust-toolchain(?:\.toml)?|\.cargo\/.*|\.nvmrc|\.node-version)$/.test(
     path,
   );
 
@@ -199,18 +216,12 @@ export const globalPath = (path) =>
 // to a path it does not place, or to an input such a path reads, selects the
 // full set, so neither needs a declaration in sharedInputs. A workflow counts
 // as placed: its readers are selected job by job.
-export const scopedPath = (
-  path,
-  hasManifest = (manifest) => existsSync(resolve(root, manifest)),
-) => {
-  return (
-    workflowFile(path) ||
-    Boolean(packageRoot(path, hasManifest)) ||
-    Object.values(config.paths)
-      .flat()
-      .some((entry) => matches(path, entry))
-  );
-};
+export const scopedPath = (path, hasManifest = (manifest) => existsSync(resolve(root, manifest))) =>
+  workflowFile(path) ||
+  Boolean(packageRoot(path, hasManifest)) ||
+  Object.values(config.paths)
+    .flat()
+    .some((entry) => matches(path, entry));
 
 export function classify(paths, cargo, docInputs = new Map()) {
   const areas = Object.fromEntries(Object.keys(config.paths).map((area) => [area, false]));
@@ -219,28 +230,43 @@ export function classify(paths, cargo, docInputs = new Map()) {
     full: true,
     reason,
   });
-  if (!paths) return full('full event or unavailable diff');
+  if (!paths) {
+    return full('full event or unavailable diff');
+  }
   function areasFor(path) {
     const found = Object.entries(config.paths)
       .filter(([, entries]) => entries.some((entry) => matches(path, entry)))
       .map(([area]) => area);
     // The generator discovers new owner fragments before the area map knows their names.
-    if (/^src\/core\/.+\/api\/[^/]+\.yaml$/.test(path))
+    if (/^src\/core\/.+\/api\/[^/]+\.yaml$/.test(path)) {
       found.push('foundation', 'generated', 'sdk');
-    if (coverageCheckerInput(path)) found.push('coverage-checker');
-    const owner = packageRoot(path, (manifest) => cargo.has(dirname(manifest) + '/'));
-    if (owner) found.push(...cargo.get(owner));
+    }
+    if (coverageCheckerInput(path)) {
+      found.push('coverage-checker');
+    }
+    const owner = packageRoot(path, (manifest) => cargo.has(`${dirname(manifest)}/`));
+    if (owner) {
+      found.push(...cargo.get(owner));
+    }
     // cargo-deny checks licenses and advisories for the workspace graph.
-    if (owner && path === owner + 'Cargo.toml') found.push(...config.workspaceGraph);
+    if (owner && path === `${owner}Cargo.toml`) {
+      found.push(...config.workspaceGraph);
+    }
     return found;
   }
   for (const path of paths) {
-    if (globalPath(path)) return full(`global input ${path}`);
+    if (globalPath(path)) {
+      return full(`global input ${path}`);
+    }
     const inputs = markdown(path) ? (docInputs.get(path) ?? []) : [path];
     for (const input of inputs) {
       const found = areasFor(input);
-      if (!found.length) return full(`unknown input ${input}`);
-      for (const area of found) areas[area] = true;
+      if (found.length === 0) {
+        return full(`unknown input ${input}`);
+      }
+      for (const area of found) {
+        areas[area] = true;
+      }
     }
   }
   return { areas, full: false, reason: 'classified diff' };
@@ -249,7 +275,9 @@ export function classify(paths, cargo, docInputs = new Map()) {
 export function planJobs(scope, validate, core) {
   const jobs = new Set(scope.jobs);
   if (scope.areas['coverage-checker'] && !scope.full) {
-    for (const id of inventoryJobs(validate, core)) jobs.add(id);
+    for (const id of inventoryJobs(validate, core)) {
+      jobs.add(id);
+    }
   }
   const selected = (id) => {
     const areas = config.jobs[id];
@@ -268,8 +296,9 @@ export function planJobs(scope, validate, core) {
 }
 
 export function diffPaths(cwd, base, head, incremental = false) {
-  if (!/^[\da-f]{40}$/i.test(base ?? '') || !/^[\da-f]{40}$/i.test(head ?? ''))
-    throw Error('Expected base and head commit IDs');
+  if (!/^[\da-f]{40}$/i.test(base ?? '') || !/^[\da-f]{40}$/i.test(head ?? '')) {
+    throw new Error('Expected base and head commit IDs');
+  }
   const mergeBase = incremental ? base : run(cwd, 'git', ['merge-base', base, head]).trim();
   return run(cwd, 'git', ['diff', '--no-renames', '--name-only', '-z', mergeBase, head, '--'])
     .split('\0')
@@ -283,35 +312,41 @@ const readMetadata = (dir) =>
 
 function readersOf(path, discovery) {
   const paths = new Set([path]);
-  for (const input of paths) for (const reader of discovery.get(input) ?? []) paths.add(reader);
+  for (const input of paths) {
+    for (const reader of discovery.get(input) ?? []) {
+      paths.add(reader);
+    }
+  }
   return [...paths];
 }
 
 function changedInputs(path, discovery, documentReaders) {
   const inputs = readersOf(path, discovery);
-  for (const reader of documentReaders.get(path) ?? [])
+  for (const reader of documentReaders.get(path) ?? []) {
     inputs.push(...readersOf(reader, discovery));
+  }
   return [...new Set(inputs)];
 }
 
 function readerJobs(paths, validate, core) {
   const jobs = new Set();
   for (const reader of paths.filter(workflowFile)) {
-    const target =
-      reader === '.github/workflows/validate.yaml'
-        ? validate
-        : reader === '.github/workflows/core.yaml'
-          ? core
-          : undefined;
+    const target = {
+      '.github/workflows/validate.yaml': validate,
+      '.github/workflows/core.yaml': core,
+    }[reader];
     if (!target) {
-      for (const id of workflowJobs(reader, validate, core)) jobs.add(id);
+      for (const id of workflowJobs(reader, validate, core)) {
+        jobs.add(id);
+      }
       continue;
     }
     const prefix = target === core ? 'core/' : '';
     for (const [id, job] of Object.entries(target.jobs)) {
       const source = JSON.stringify(job);
-      if (paths.some((input) => !workflowFile(input) && source.includes(input)))
+      if (paths.some((input) => !workflowFile(input) && source.includes(input))) {
         jobs.add(prefix + id);
+      }
     }
   }
   return jobs;
@@ -323,14 +358,18 @@ export function declaredInputJobs(validate, core, cargo, discovery, documentRead
     ...Object.keys(plan.validate).filter((id) => id !== 'core' && plan.validate[id]),
     ...Object.keys(plan.core)
       .filter((id) => plan.core[id])
-      .map((id) => 'core/' + id),
+      .map((id) => `core/${id}`),
   ];
   const every = selected(all);
   return (path) => {
-    if (workflowFile(path)) return []; // The entire workflow subtree is hashed separately.
+    if (workflowFile(path)) {
+      return [];
+    } // The entire workflow subtree is hashed separately.
     if (['Cargo.lock', 'Cargo.toml'].includes(path)) {
       const scope = classify([], cargo);
-      for (const area of Object.keys(config.cargo)) scope.areas[area] = true;
+      for (const area of Object.keys(config.cargo)) {
+        scope.areas[area] = true;
+      }
       return selected(planJobs(scope, validate, core));
     }
     const paths = changedInputs(path, discovery, documentReaders);
@@ -353,19 +392,23 @@ export function classifyCheckout(
   try {
     const graphDirectory = newGraph?.directory ?? realpathSync(graphRoot);
     const paths = diffPaths(cwd, base, head, incremental);
-    discovery ??= repositoryInputs(cwd);
+    const inputReaders = discovery ?? repositoryInputs(cwd);
     const global = paths.find(globalPath);
-    if (global) return classify([global], new Map());
+    if (global) {
+      return classify([global], new Map());
+    }
     const start = incremental ? base : run(cwd, 'git', ['merge-base', base, head]).trim();
     const readAt = (revision, path) => run(cwd, 'git', ['show', `${revision}:${path}`]);
     const inTree = (revision) =>
       new Set(run(cwd, 'git', ['ls-tree', '-r', '--name-only', revision]).split('\n'));
-    const beforeFiles = inTree(start),
-      afterFiles = inTree(head);
-    const missing = undeclaredInputs(discovery, config.sharedInputs, (path) =>
+    const beforeFiles = inTree(start);
+    const afterFiles = inTree(head);
+    const missing = undeclaredInputs(inputReaders, config.sharedInputs, (path) =>
       scopedPath(path, (manifest) => beforeFiles.has(manifest) || afterFiles.has(manifest)),
     );
-    if (missing.length) throw Error(missing.join('\n'));
+    if (missing.length > 0) {
+      throw new Error(missing.join('\n'));
+    }
     const workspacePath = (path, files) => packageRoot(path, (manifest) => files.has(manifest));
     const docs = paths.filter(markdown);
     const inputDocs = new Map(
@@ -376,7 +419,9 @@ export function classifyCheckout(
           [start, beforeFiles],
           [head, afterFiles],
         ].flatMap(([revision, files]) => {
-          if (!files.has(path)) return [];
+          if (!files.has(path)) {
+            return [];
+          }
           const needle = isReadme || workspacePath(path, files) ? posix.basename(path) : path;
           // These fixtures mention sample paths. Keep real readers such as
           // check-boundaries.test.mjs, which reads the ownership guide.
@@ -405,12 +450,14 @@ export function classifyCheckout(
               .split('\n')
               .flatMap((line) => {
                 const match = /^[a-f0-9]{40}:([^:]+):[0-9]+:(.*)$/.exec(line);
-                if (!match || markdown(match[1]) || /^\s*(?:\/\/|#\s|\*)/.test(match[2])) return [];
+                if (!match || markdown(match[1]) || /^\s*(?:\/\/|#\s|\*)/.test(match[2])) {
+                  return [];
+                }
                 // A URL or a Rust include of a different crate's README can
                 // contain the same basename without reading this document.
-                let source = match[2].replace(/https?:\/\/[^\s"']+/g, '');
+                let source = match[2].replaceAll(/https?:\/\/[^\s"']+/g, '');
                 if (match[1].endsWith('.rs')) {
-                  source = source.replace(
+                  source = source.replaceAll(
                     /include_(?:str|bytes)!\s*\(\s*"([^"]+)"\s*\)/g,
                     (literal, file) =>
                       posix.join(posix.dirname(match[1]), file) === path ? literal : '',
@@ -419,76 +466,106 @@ export function classifyCheckout(
                 return source.includes(needle) ? [match[1]] : [];
               });
           } catch (error) {
-            if (error.status === 1) return [];
+            if (error.status === 1) {
+              return [];
+            }
             throw error;
           }
         });
         return [path, [...new Set(readers)]];
       }),
     );
-    const expanded = paths.map((path) => changedInputs(path, discovery, inputDocs));
+    const expanded = paths.map((path) => changedInputs(path, inputReaders, inputDocs));
     const inputs = [...new Set(expanded.flat())].filter((path) => !markdown(path));
     const cargoSource = inputs.some(
       (path) => workspacePath(path, afterFiles) || workspacePath(path, beforeFiles),
     );
     let metadata = newGraph?.metadata;
-    const graph = () => (metadata ??= readMetadata(graphDirectory));
+    const graph = () => {
+      metadata ??= readMetadata(graphDirectory);
+      return metadata;
+    };
     const cargo = cargoSource ? rustAreas(graph(), graphDirectory) : new Map();
     const scope = classify(
       inputs.filter((path) => !refined(path)),
       cargo,
     );
-    if (scope.full) return scope;
+    if (scope.full) {
+      return scope;
+    }
     const jobs = new Set();
-    if (validate && core)
+    if (validate && core) {
       for (const readers of expanded) {
-        for (const id of readerJobs(readers, validate, core)) jobs.add(id);
+        for (const id of readerJobs(readers, validate, core)) {
+          jobs.add(id);
+        }
       }
+    }
     const coveragePath = (files) =>
       files.has('tools/ci/coverage.yaml') ? 'tools/ci/coverage.yaml' : 'script/ci/coverage.yaml';
-    const oldCoverage = coveragePath(beforeFiles),
-      newCoverage = coveragePath(afterFiles);
+    const oldCoverage = coveragePath(beforeFiles);
+    const newCoverage = coveragePath(afterFiles);
     if (paths.includes(oldCoverage) || paths.includes(newCoverage)) {
-      for (const job of changedCoverageJobs(readAt(start, oldCoverage), readAt(head, newCoverage)))
+      for (const job of changedCoverageJobs(
+        readAt(start, oldCoverage),
+        readAt(head, newCoverage),
+      )) {
         jobs.add(job);
+      }
     }
     if (paths.includes('Cargo.lock') || paths.includes('Cargo.toml')) {
       // Jobs that read the whole graph (cargo deny) are due on any change to it.
-      for (const area of config.workspaceGraph) scope.areas[area] = true;
+      for (const area of config.workspaceGraph) {
+        scope.areas[area] = true;
+      }
       try {
-        const previous = () => (oldGraph ??= archivedMetadata(cwd, start, readMetadata));
+        let graphBefore = oldGraph;
+        const previous = () => {
+          graphBefore ??= archivedMetadata(cwd, start, readMetadata);
+          return graphBefore;
+        };
         if (paths.includes('Cargo.lock')) {
-          const before = readAt(start, 'Cargo.lock'),
-            after = readAt(head, 'Cargo.lock');
+          const before = readAt(start, 'Cargo.lock');
+          const after = readAt(head, 'Cargo.lock');
           const format = (text) => /^version = (\d+)$/m.exec(text)?.[1];
           const affected =
             format(before) === format(after)
               ? lockAreas(changedLockPackages(before, after), graph(), previous().metadata)
               : new Set(Object.keys(config.cargo));
-          for (const area of affected) scope.areas[area] = true;
+          for (const area of affected) {
+            scope.areas[area] = true;
+          }
         }
         if (paths.includes('Cargo.toml')) {
           const members = changedMembers(readAt(start, 'Cargo.toml'), readAt(head, 'Cargo.toml'));
-          if (!members || [...members].some((member) => /[*?\[]/.test(member))) {
-            for (const area of Object.keys(config.cargo)) scope.areas[area] = true;
-          } else if (members.size) {
+          if (!members || [...members].some((member) => /[*?[]/.test(member))) {
+            for (const area of Object.keys(config.cargo)) {
+              scope.areas[area] = true;
+            }
+          } else if (members.size > 0) {
             const old = previous();
             const mappings = [
               rustAreas(graph(), graphDirectory),
               rustAreas(old.metadata, old.directory, config.cargo, true),
             ];
             for (const member of members) {
-              const key = member.replace(/^\.\//, '').replace(/\/$/, '') + '/';
-              if (!mappings.some((mapping) => mapping.has(key)))
-                throw Error(`unresolved workspace member ${member}`);
-              for (const mapping of mappings)
-                for (const area of mapping.get(key) ?? []) scope.areas[area] = true;
+              const key = `${member.replace(/^\.\//, '').replace(/\/$/, '')}/`;
+              if (!mappings.some((mapping) => mapping.has(key))) {
+                throw new Error(`unresolved workspace member ${member}`);
+              }
+              for (const mapping of mappings) {
+                for (const area of mapping.get(key) ?? []) {
+                  scope.areas[area] = true;
+                }
+              }
             }
           }
         }
       } catch (error) {
         console.error(`Cargo scope unavailable, selecting all Rust jobs: ${error.message}`);
-        for (const area of Object.keys(config.cargo)) scope.areas[area] = true;
+        for (const area of Object.keys(config.cargo)) {
+          scope.areas[area] = true;
+        }
         scope.reason = 'Cargo graph unavailable, all Rust jobs selected';
       }
     }
@@ -513,10 +590,18 @@ export function planReady(
   const sameRepository =
     typeof pr?.head?.repo?.full_name === 'string' &&
     pr.head.repo.full_name === pr?.base?.repo?.full_name;
-  if (!sameRepository) return full('fork or unknown head repository');
-  if (pr.labels?.some((label) => label?.name === 'ci:full')) return full('ci:full label');
-  if (attempt > 1) return full('rerun');
-  if (event.action === 'edited' && event.changes?.base) return full('base retargeted');
+  if (!sameRepository) {
+    return full('fork or unknown head repository');
+  }
+  if (pr.labels?.some((label) => label?.name === 'ci:full')) {
+    return full('ci:full label');
+  }
+  if (attempt > 1) {
+    return full('rerun');
+  }
+  if (event.action === 'edited' && event.changes?.base) {
+    return full('base retargeted');
+  }
   let tested;
   try {
     const [tree, base, head, ...extra] = run(cwd, 'git', [
@@ -532,7 +617,7 @@ export function planReady(
     // base.sha can be older when GitHub has already remade the merge commit on
     // a newer base tip; the gate checks this parent against the live base.
     if (
-      !extra.length &&
+      extra.length === 0 &&
       [tree, base, head].every((id) => /^[\da-f]{40}$/i.test(id ?? '')) &&
       tree === sha &&
       head === pr.head?.sha
@@ -542,17 +627,21 @@ export function planReady(
   } catch {
     // Reported below as an unverified checkout.
   }
-  if (!tested) return full('merge checkout unverified');
+  if (!tested) {
+    return full('merge checkout unverified');
+  }
   try {
     const entries = run(cwd, 'git', ['ls-tree', '-r', '-z', tested.tree]).split('\0');
-    if (entries.some((entry) => /^(?:120000|160000) /.test(entry)))
+    if (entries.some((entry) => /^(?:120000|160000) /.test(entry))) {
       return full('merge tree contains links without an input proof');
-    discovery ??= mergeInputReaders(treeInputs(cwd, tested.base), treeInputs(cwd, tested.tree));
+    }
+    const inputReaders =
+      discovery ?? mergeInputReaders(treeInputs(cwd, tested.base), treeInputs(cwd, tested.tree));
     const scope = classifyCheckout(cwd, tested.base, tested.tree, cwd, {
       incremental: true,
       validate,
       core,
-      discovery,
+      discovery: inputReaders,
       newGraph,
     });
     return readyPlan(
@@ -574,7 +663,7 @@ function readyPlan(selected, reason, tested) {
     Object.keys(selected.validate).map((id) => [id, !omitted.includes(id)]),
   );
   const core = Object.fromEntries(
-    Object.keys(selected.core).map((id) => [id, !omitted.includes('core/' + id)]),
+    Object.keys(selected.core).map((id) => [id, !omitted.includes(`core/${id}`)]),
   );
   validate.core = Object.values(core).some(Boolean);
   return {
@@ -690,7 +779,9 @@ export function lexJs(text) {
     );
   };
   let i = text.startsWith('#!') ? text.indexOf('\n') : 0;
-  if (i < 0) return tokens;
+  if (i < 0) {
+    return tokens;
+  }
   while (i < text.length) {
     const c = text[i];
     if (/\s/.test(c)) {
@@ -708,22 +799,24 @@ export function lexJs(text) {
       continue;
     }
     if (c === '"' || c === "'") {
-      let j = i + 1,
-        value = '';
+      let j = i + 1;
+      let value = '';
       while (j < text.length && text[j] !== c && text[j] !== '\n') {
         if (text[j] === '\\') {
           value += text[j + 1] ?? '';
           j += 2;
-        } else value += text[j++];
+        } else {
+          value += text[j++];
+        }
       }
       tokens.push({ type: 'str', value });
       i = j + 1;
       continue;
     }
     if (c === '`') {
-      let j = i + 1,
-        value = '',
-        dynamic = false;
+      let j = i + 1;
+      let value = '';
+      let dynamic = false;
       const begin = j;
       while (j < text.length && text[j] !== '`') {
         if (text[j] === '\\') {
@@ -736,8 +829,11 @@ export function lexJs(text) {
           let depth = 1;
           j += 2;
           while (j < text.length && depth) {
-            if (text[j] === '{') depth++;
-            else if (text[j] === '}') depth--;
+            if (text[j] === '{') {
+              depth++;
+            } else if (text[j] === '}') {
+              depth--;
+            }
             j++;
           }
           value += '${}';
@@ -750,27 +846,35 @@ export function lexJs(text) {
       continue;
     }
     if (c === '/' && regexAllowed()) {
-      let j = i + 1,
-        inClass = false;
+      let j = i + 1;
+      let inClass = false;
       while (j < text.length && text[j] !== '\n') {
         if (text[j] === '\\') {
           j += 2;
           continue;
         }
-        if (text[j] === '[') inClass = true;
-        else if (text[j] === ']') inClass = false;
-        else if (text[j] === '/' && !inClass) break;
+        if (text[j] === '[') {
+          inClass = true;
+        } else if (text[j] === ']') {
+          inClass = false;
+        } else if (text[j] === '/' && !inClass) {
+          break;
+        }
         j++;
       }
       j++;
-      while (/[a-z]/i.test(text[j] ?? '')) j++;
+      while (/[a-z]/i.test(text[j] ?? '')) {
+        j++;
+      }
       tokens.push({ type: 'regex' });
       i = j;
       continue;
     }
     if (/[\w$]/.test(c)) {
       let j = i;
-      while (j < text.length && /[\w$]/.test(text[j])) j++;
+      while (j < text.length && /[\w$]/.test(text[j])) {
+        j++;
+      }
       tokens.push({ type: 'ident', value: text.slice(i, j) });
       i = j;
       continue;
@@ -785,8 +889,8 @@ export function lexJs(text) {
 const isPunct = (token, value) => token?.type === 'punct' && token.value === value;
 const isIdent = (token, value) =>
   token?.type === 'ident' && (value === undefined || token.value === value);
-const paren = { type: 'punct', value: '(' },
-  close = { type: 'punct', value: ')' };
+const paren = { type: 'punct', value: '(' };
+const close = { type: 'punct', value: ')' };
 
 // The arguments of the call whose `(` is at `open`, as token lists.
 function callArguments(tokens, open) {
@@ -794,9 +898,12 @@ function callArguments(tokens, open) {
   let depth = 0;
   for (let k = open + 1; k < tokens.length; k++) {
     const token = tokens[k];
-    if (token.type === 'punct' && '([{'.includes(token.value)) depth++;
-    else if (token.type === 'punct' && ')]}'.includes(token.value)) {
-      if (depth === 0) return args.at(-1).length ? args : args.slice(0, -1);
+    if (token.type === 'punct' && '([{'.includes(token.value)) {
+      depth++;
+    } else if (token.type === 'punct' && ')]}'.includes(token.value)) {
+      if (depth === 0) {
+        return args.at(-1).length > 0 ? args : args.slice(0, -1);
+      }
       depth--;
     } else if (depth === 0 && isPunct(token, ',')) {
       args.push([]);
@@ -804,12 +911,11 @@ function callArguments(tokens, open) {
     }
     args.at(-1).push(token);
   }
-  return undefined;
 }
 const listItems = (tokens) => callArguments([paren, ...tokens, close], 0) ?? [];
 
 // A path relative to the repository root, whatever the working directory.
-export const rooted = (path) => '\0' + posix.normalize(path);
+export const rooted = (path) => `\0${posix.normalize(path)}`;
 const sequence = (arg, start, ...parts) =>
   parts.every((part, index) => {
     const token = arg[start + index];
@@ -822,20 +928,28 @@ const sequence = (arg, start, ...parts) =>
 // `String.raw` of one, `process.execPath` (Node), or a file beside `file` as
 // `new URL('<path>', import.meta.url)`, its `pathname` or `fileURLToPath` of it.
 function literalValue(arg, file) {
-  if (arg?.length === 1 && arg[0].type === 'str' && !arg[0].dynamic) return arg[0].value;
-  if (arg?.length === 4 && sequence(arg, 0, 'String', '.', 'raw', '') && arg[3].raw !== undefined)
+  if (arg?.length === 1 && arg[0].type === 'str' && !arg[0].dynamic) {
+    return arg[0].value;
+  }
+  if (arg?.length === 4 && sequence(arg, 0, 'String', '.', 'raw', '') && arg[3].raw !== undefined) {
     return arg[3].raw;
-  if (arg?.length === 3 && sequence(arg, 0, 'process', '.', 'execPath')) return 'node';
-  if (!file || !arg) return undefined;
+  }
+  if (arg?.length === 3 && sequence(arg, 0, 'process', '.', 'execPath')) {
+    return 'node';
+  }
+  if (!file || !arg) {
+    return;
+  }
   let inner = arg;
-  if (sequence(inner, 0, 'fileURLToPath', '(') && isPunct(inner.at(-1), ')'))
+  if (sequence(inner, 0, 'fileURLToPath', '(') && isPunct(inner.at(-1), ')')) {
     inner = inner.slice(2, -1);
-  else if (
+  } else if (
     inner.length > 2 &&
     isPunct(inner.at(-2), '.') &&
     ['pathname', 'href'].includes(inner.at(-1).value)
-  )
+  ) {
     inner = inner.slice(0, -2);
+  }
   if (
     (inner.length === 10 &&
       sequence(inner, 0, 'new', 'URL', '(', '', ',', 'import', '.', 'meta', '.', 'url')) ||
@@ -844,78 +958,104 @@ function literalValue(arg, file) {
   ) {
     return rooted(posix.join(posix.dirname(file), inner[3].value));
   }
-  return undefined;
 }
 
 function literalArray(arg, file) {
-  if (!isPunct(arg?.[0], '[') || !isPunct(arg.at(-1), ']')) return undefined;
+  if (!isPunct(arg?.[0], '[') || !isPunct(arg.at(-1), ']')) {
+    return;
+  }
   const values = listItems(arg.slice(1, -1)).map((item) => literalValue(item, file));
-  return values.some((value) => value === undefined) ? undefined : values;
+  return values.includes(undefined) ? undefined : values;
 }
 
 // An option in an options object: undefined when absent, its literal value,
 // or null when it is not a literal.
 function optionValue(arg, key, file) {
-  if (!isPunct(arg?.[0], '{')) return undefined;
+  if (!isPunct(arg?.[0], '{')) {
+    return;
+  }
   for (const item of listItems(arg.slice(1, -1))) {
-    if (isPunct(item[0], '...')) return null;
-    if (!isIdent(item[0], key) && !(item[0]?.type === 'str' && item[0].value === key)) continue;
-    if (item.length === 1) return null;
+    if (isPunct(item[0], '...')) {
+      return null;
+    }
+    if (!isIdent(item[0], key) && !(item[0]?.type === 'str' && item[0].value === key)) {
+      continue;
+    }
+    if (item.length === 1) {
+      return null;
+    }
     const value = item.slice(2);
     return (
       literalValue(value, file) ?? (value.length === 1 && isIdent(value[0], 'true') ? true : null)
     );
   }
-  return undefined;
 }
 
 // The calls a JavaScript text makes to child_process functions, the uses of
 // them that cannot be read, and the strings that start with `cargo `.
 export function processCalls(text) {
   const tokens = lexJs(text);
-  const calls = [],
-    unreadable = [];
-  const bare = new Map(),
-    namespaces = new Set(),
-    excluded = new Set();
+  const calls = [];
+  const unreadable = [];
+  const bare = new Map();
+  const namespaces = new Set();
+  const excluded = new Set();
   const bindPattern = (start, end) => {
     // `{ a, b: c }` or `{ a, b as c }` between start and end (exclusive).
     for (const part of listItems(tokens.slice(start + 1, end))) {
       // A TypeScript `type X` specifier imports no value.
-      if (part.length >= 2 && isIdent(part[0], 'type')) continue;
+      if (part.length >= 2 && isIdent(part[0], 'type')) {
+        continue;
+      }
       const name = part[0]?.value;
-      const alias =
-        part.length === 1
-          ? name
-          : part.length === 3 && (isPunct(part[1], ':') || isIdent(part[1], 'as'))
-            ? part[2].value
-            : undefined;
-      if (!isIdent(part[0]) || !alias) unreadable.push('a child_process binding');
-      else if (processFunctions.has(name)) bare.set(alias, name);
+      let alias;
+      if (part.length === 1) {
+        alias = name;
+      } else if (part.length === 3 && (isPunct(part[1], ':') || isIdent(part[1], 'as'))) {
+        alias = part[2].value;
+      }
+      if (!isIdent(part[0]) || !alias) {
+        unreadable.push('a child_process binding');
+      } else if (processFunctions.has(name)) {
+        bare.set(alias, name);
+      }
     }
   };
-  tokens.forEach((token, k) => {
-    if (token.type !== 'str' || !/^(?:node:)?child_process$/.test(token.value)) return;
+  for (const [k, token] of tokens.entries()) {
+    if (token.type !== 'str' || !/^(?:node:)?child_process$/.test(token.value)) {
+      continue;
+    }
     if (isIdent(tokens[k - 1], 'from')) {
       let start = k - 2;
-      while (start >= 0 && !isIdent(tokens[start], 'import') && !isIdent(tokens[start], 'export'))
+      while (start >= 0 && !isIdent(tokens[start], 'import') && !isIdent(tokens[start], 'export')) {
         start--;
-      for (let index = Math.max(start, 0); index <= k; index++) excluded.add(index);
-      if (!isIdent(tokens[start], 'import')) return unreadable.push('a re-export of child_process');
+      }
+      for (let index = Math.max(start, 0); index <= k; index++) {
+        excluded.add(index);
+      }
+      if (!isIdent(tokens[start], 'import')) {
+        unreadable.push('a re-export of child_process');
+        continue;
+      }
       let index = start + 1;
-      if (isPunct(tokens[index], '*') && isIdent(tokens[index + 1], 'as'))
-        return namespaces.add(tokens[index + 2].value);
+      if (isPunct(tokens[index], '*') && isIdent(tokens[index + 1], 'as')) {
+        namespaces.add(tokens[index + 2].value);
+        continue;
+      }
       if (isIdent(tokens[index])) {
         namespaces.add(tokens[index].value);
         index++;
-        if (isPunct(tokens[index], ',')) index++;
+        if (isPunct(tokens[index], ',')) {
+          index++;
+        }
       }
-      if (isPunct(tokens[index], '{'))
+      if (isPunct(tokens[index], '{')) {
         bindPattern(
           index,
           tokens.findIndex((part, at) => at > index && isPunct(part, '}')),
         );
-      return;
+      }
+      continue;
     }
     // require('child_process') or import('child_process'), possibly awaited.
     if (
@@ -924,25 +1064,35 @@ export function processCalls(text) {
       (isIdent(tokens[k - 2], 'require') || isIdent(tokens[k - 2], 'import'))
     ) {
       let index = k - 3;
-      if (isIdent(tokens[index], 'await')) index--;
-      for (let at = index; at <= k + 1; at++) excluded.add(at);
+      if (isIdent(tokens[index], 'await')) {
+        index--;
+      }
+      for (let at = index; at <= k + 1; at++) {
+        excluded.add(at);
+      }
       if (
         isPunct(tokens[index], '=') &&
         isIdent(tokens[index - 1]) &&
         /^(?:const|let|var)$/.test(tokens[index - 2]?.value ?? '')
       ) {
         excluded.add(index - 1);
-        return namespaces.add(tokens[index - 1].value);
+        namespaces.add(tokens[index - 1].value);
+        continue;
       }
       if (isPunct(tokens[index], '=') && isPunct(tokens[index - 1], '}')) {
         let open = index - 1;
-        while (open >= 0 && !isPunct(tokens[open], '{')) open--;
-        for (let at = open; at < index; at++) excluded.add(at);
-        return bindPattern(open, index - 1);
+        while (open >= 0 && !isPunct(tokens[open], '{')) {
+          open--;
+        }
+        for (let at = open; at < index; at++) {
+          excluded.add(at);
+        }
+        bindPattern(open, index - 1);
+        continue;
       }
     }
     unreadable.push('a form of loading child_process');
-  });
+  }
   // `const run = promisify(execFile)` makes `run` an alias of execFile.
   const promisified = (k, name, end) => {
     const call = k - 2;
@@ -950,11 +1100,16 @@ export function processCalls(text) {
       !isIdent(tokens[call], 'promisify') ||
       !isPunct(tokens[k - 1], '(') ||
       !isPunct(tokens[end], ')')
-    )
+    ) {
       return false;
+    }
     let before = call - 1;
-    if (isPunct(tokens[before], '.') && isIdent(tokens[before - 1])) before -= 2;
-    if (!isPunct(tokens[before], '=') || !isIdent(tokens[before - 1])) return false;
+    if (isPunct(tokens[before], '.') && isIdent(tokens[before - 1])) {
+      before -= 2;
+    }
+    if (!isPunct(tokens[before], '=') || !isIdent(tokens[before - 1])) {
+      return false;
+    }
     bare.set(tokens[before - 1].value, name);
     excluded.add(before - 1);
     return true;
@@ -964,35 +1119,51 @@ export function processCalls(text) {
   for (let pass = 0; pass < 2; pass++) {
     calls.length = 0;
     issues = [];
-    tokens.forEach((token, k) => {
-      if (!isIdent(token) || excluded.has(k) || isPunct(tokens[k - 1], '.')) return;
+    for (const [k, token] of tokens.entries()) {
+      if (!isIdent(token) || excluded.has(k) || isPunct(tokens[k - 1], '.')) {
+        continue;
+      }
       // An object key (`{ exec: ... }`) is not a use.
       if (
         isPunct(tokens[k + 1], ':') &&
         (isPunct(tokens[k - 1], '{') || isPunct(tokens[k - 1], ','))
-      )
-        return;
-      let name, open;
+      ) {
+        continue;
+      }
+      let name;
+      let open;
       if (bare.has(token.value)) {
         name = bare.get(token.value);
         open = k + 1;
       } else if (namespaces.has(token.value)) {
-        if (!isPunct(tokens[k + 1], '.')) return issues.push(`child_process as ${token.value}`);
-        if (!processFunctions.has(tokens[k + 2]?.value)) return;
+        if (!isPunct(tokens[k + 1], '.')) {
+          issues.push(`child_process as ${token.value}`);
+          continue;
+        }
+        if (!processFunctions.has(tokens[k + 2]?.value)) {
+          continue;
+        }
         name = tokens[k + 2].value;
         open = k + 3;
-      } else return;
+      } else {
+        continue;
+      }
       if (isPunct(tokens[open], '(')) {
         const args = callArguments(tokens, open);
-        if (args) calls.push({ name, args, at: open - 1 });
-        else issues.push(`a ${name} call`);
-      } else if (!promisified(k, name, open)) issues.push(`${name} other than in a direct call`);
-    });
+        if (args) {
+          calls.push({ name, args, at: open - 1 });
+        } else {
+          issues.push(`a ${name} call`);
+        }
+      } else if (!promisified(k, name, open)) {
+        issues.push(`${name} other than in a direct call`);
+      }
+    }
   }
   unreadable.push(...issues);
   // Any call with Cargo as its first argument, whatever the function.
   const seen = new Set(calls.map((call) => call.at));
-  tokens.forEach((token, k) => {
+  for (const [k, token] of tokens.entries()) {
     if (
       token.type !== 'str' ||
       token.dynamic ||
@@ -1000,12 +1171,17 @@ export function processCalls(text) {
       !isPunct(tokens[k - 1], '(') ||
       !isIdent(tokens[k - 2]) ||
       seen.has(k - 2)
-    )
-      return;
-    if (!isPunct(tokens[k + 1], ',') && !isPunct(tokens[k + 1], ')')) return;
+    ) {
+      continue;
+    }
+    if (!isPunct(tokens[k + 1], ',') && !isPunct(tokens[k + 1], ')')) {
+      continue;
+    }
     const args = callArguments(tokens, k - 1);
-    if (args) calls.push({ name: 'cargo', args, at: k - 2 });
-  });
+    if (args) {
+      calls.push({ name: 'cargo', args, at: k - 2 });
+    }
+  }
   const inCall = new Set(calls.flatMap((call) => call.args.flat()));
   const strings = tokens.filter(
     (token) => token.type === 'str' && /^cargo\s/.test(token.value) && !inCall.has(token),
@@ -1021,7 +1197,7 @@ export function processCalls(text) {
 // command that reads it.
 export function lexShell(source) {
   // A Windows checkout can convert line endings, including after a `\` continuation.
-  const text = source.replace(/\r\n/g, '\n');
+  const text = source.replaceAll('\r\n', '\n');
   let i = 0;
   const variable = /[A-Za-z_][A-Za-z0-9_]*/y;
   const expands = (next) => next !== undefined && /[\w({@*#?$!-]/.test(next);
@@ -1035,7 +1211,7 @@ export function lexShell(source) {
         continue;
       }
       if (c === "'") {
-        i = text.indexOf("'", i + 1) + 1 || text.length;
+        i = afterQuote(text, i);
         continue;
       }
       if (c === '"') {
@@ -1046,8 +1222,11 @@ export function lexShell(source) {
         i += end.length;
         return;
       }
-      if (c === open) depth++;
-      else if (c === end[0]) depth--;
+      if (c === open) {
+        depth++;
+      } else if (c === end[0]) {
+        depth--;
+      }
       i++;
     }
   }
@@ -1067,16 +1246,21 @@ export function lexShell(source) {
     }
     i++;
     variable.lastIndex = i;
-    if (variable.test(text)) i = variable.lastIndex;
-    else i++;
+    if (variable.test(text)) {
+      i = variable.lastIndex;
+    } else {
+      i++;
+    }
   }
   // A word, or with `quote` the double-quoted string starting at `i`.
   function word(quote) {
     const begin = i;
-    let value = '',
-      dynamic = false;
+    let value = '';
+    let dynamic = false;
     const subs = [];
-    if (quote) i++;
+    if (quote) {
+      i++;
+    }
     while (i < text.length) {
       const c = text[i];
       if (quote) {
@@ -1108,12 +1292,16 @@ export function lexShell(source) {
           break;
         }
         if (c === '\\') {
-          if (text[i + 1] !== '\n') value += text[i + 1] ?? '';
+          if (text[i + 1] !== '\n') {
+            value += text[i + 1] ?? '';
+          }
           i += 2;
           continue;
         }
         if (c === "'" || (c === '$' && text[i + 1] === "'")) {
-          if (c === '$') i++;
+          if (c === '$') {
+            i++;
+          }
           const end = text.indexOf("'", i + 1);
           value += text.slice(i + 1, end < 0 ? text.length : end);
           i = end < 0 ? text.length : end + 1;
@@ -1145,8 +1333,8 @@ export function lexShell(source) {
   }
   // Tokens up to the unmatched `end` (`)` or a backtick), or the end of text.
   function tokens(end) {
-    const list = [],
-      pending = [];
+    const list = [];
+    const pending = [];
     let depth = 0;
     const commandStart = () => {
       const last = list.at(-1);
@@ -1175,7 +1363,9 @@ export function lexShell(source) {
         return list;
       }
       if (c === '#') {
-        while (i < text.length && text[i] !== '\n') i++;
+        while (i < text.length && text[i] !== '\n') {
+          i++;
+        }
         continue;
       }
       if (c === '\n') {
@@ -1188,8 +1378,12 @@ export function lexShell(source) {
             const stop = text.indexOf('\n', i);
             let line = text.slice(i, stop < 0 ? text.length : stop);
             i = stop < 0 ? text.length : stop + 1;
-            if (doc.strip) line = line.replace(/^\t+/, '');
-            if (line === doc.delimiter) break;
+            if (doc.strip) {
+              line = line.replace(/^\t+/, '');
+            }
+            if (line === doc.delimiter) {
+              break;
+            }
             lines.push(line);
           }
           doc.body = lines.join('\n');
@@ -1208,14 +1402,20 @@ export function lexShell(source) {
         i += 2;
         const subs = [];
         while (i < text.length && !/^\]\](?=[\s;&|)]|$)/.test(text.slice(i, i + 3))) {
-          if (text[i] === '"') subs.push(...word('"').subs);
-          else if (text[i] === "'") i = text.indexOf("'", i + 1) + 1 || text.length;
-          else if (text[i] === '$' && expands(text[i + 1])) expansion(subs);
-          else if (text[i] === '`') {
+          if (text[i] === '"') {
+            subs.push(...word('"').subs);
+          } else if (text[i] === "'") {
+            i = afterQuote(text, i);
+          } else if (text[i] === '$' && expands(text[i + 1])) {
+            expansion(subs);
+          } else if (text[i] === '`') {
             i++;
             subs.push(tokens('`'));
-          } else if (text[i] === '\\') i += 2;
-          else i++;
+          } else if (text[i] === '\\') {
+            i += 2;
+          } else {
+            i++;
+          }
         }
         i += 2;
         list.push({ type: 'word', value: '[[', dynamic: false, subs, raw: '[[' });
@@ -1232,7 +1432,9 @@ export function lexShell(source) {
       );
       if (redirect) {
         i += redirect[0].length;
-        while (text[i] === ' ' || text[i] === '\t') i++;
+        while (text[i] === ' ' || text[i] === '\t') {
+          i++;
+        }
         const target = word();
         if (/<<-?$/.test(redirect[0])) {
           const doc = {
@@ -1242,21 +1444,30 @@ export function lexShell(source) {
           };
           pending.push(doc);
           list.push({ type: 'heredoc', doc });
-        } else list.push({ type: 'redirect', subs: target.subs });
+        } else {
+          list.push({ type: 'redirect', subs: target.subs });
+        }
         continue;
       }
       const op = /^(?:&&|\|\||;;&|;;|;&|\|&|[;&|()])/.exec(text.slice(i));
       if (op) {
-        if (op[0] === '(') depth++;
-        if (op[0] === ')') depth--;
+        if (op[0] === '(') {
+          depth++;
+        }
+        if (op[0] === ')') {
+          depth--;
+        }
         list.push({ type: 'op', value: op[0] });
         i += op[0].length;
         continue;
       }
       const next = word();
       // Other whitespace separates words too.
-      if (next.raw) list.push(next);
-      else i++;
+      if (next.raw) {
+        list.push(next);
+      } else {
+        i++;
+      }
     }
     return list;
   }
@@ -1296,42 +1507,53 @@ const cargoValueFlags = new Set([
 // dependency is renamed.
 export function pathDependencies(text) {
   const found = [];
-  let section = '',
-    table;
+  let section = '';
+  let table;
   const dependencyTable = (header) =>
-    /(?:^|\.)(?:dev-|build-)?dependencies$/.test(header) || /^patch\./.test(header);
+    /(?:^|\.)(?:dev-|build-)?dependencies$/.test(header) || header.startsWith('patch.');
   const flush = () => {
-    if (table?.path !== undefined)
+    if (table?.path !== undefined) {
       found.push({ name: table.package ?? table.name, path: table.path });
+    }
     table = undefined;
   };
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\s+#.*$/, '').trim();
-    if (!line || line.startsWith('#')) continue;
-    const header = /^\[([^\[\]]+)\]$/.exec(line)?.[1]?.replace(/\s+/g, '');
+    if (!line || line.startsWith('#')) {
+      continue;
+    }
+    const header = /^\[([^[\]]+)\]$/.exec(line)?.[1]?.replaceAll(/\s+/g, '');
     if (header !== undefined) {
       flush();
       section = header;
       const nested = /^(.*)\.([\w-]+|"[^"]+")$/.exec(header);
-      if (nested && dependencyTable(nested[1])) table = { name: nested[2].replace(/"/g, '') };
+      if (nested && dependencyTable(nested[1])) {
+        table = { name: nested[2].replaceAll('"', '') };
+      }
       continue;
     }
-    if (/^\[\[/.test(line)) {
+    if (line.startsWith('[[')) {
       flush();
       section = '';
       continue;
     }
     if (table) {
       const pair = /^([\w-]+)\s*=\s*"([^"]*)"/.exec(line);
-      if (pair?.[1] === 'path' || pair?.[1] === 'package') table[pair[1]] = pair[2];
+      if (pair?.[1] === 'path' || pair?.[1] === 'package') {
+        table[pair[1]] = pair[2];
+      }
       continue;
     }
-    if (!dependencyTable(section)) continue;
+    if (!dependencyTable(section)) {
+      continue;
+    }
     const entry = /^([\w-]+|"[^"]+")\s*=\s*\{(.*)\}$/.exec(line);
     const path = entry && /(?:^|[,{\s])path\s*=\s*"([^"]*)"/.exec(entry[2])?.[1];
-    if (path === undefined || path === null) continue;
+    if (path === undefined || path === null) {
+      continue;
+    }
     const renamed = /(?:^|[,{\s])package\s*=\s*"([^"]*)"/.exec(entry[2])?.[1];
-    found.push({ name: renamed ?? entry[1].replace(/"/g, ''), path });
+    found.push({ name: renamed ?? entry[1].replaceAll('"', ''), path });
   }
   flush();
   return found;
@@ -1346,13 +1568,15 @@ export function commandScopeIssues(
   const declared = scopes.opaqueScripts ?? {};
   const covering = new Set();
   for (const [path, entry] of Object.entries(declared)) {
-    if (read && !files.has(path))
+    if (read && !files.has(path)) {
       issues.push(`Declared opaque script ${path} is not a tracked file`);
-    if (typeof entry?.reason !== 'string' || !entry.reason.trim())
+    }
+    if (typeof entry?.reason !== 'string' || !entry.reason.trim()) {
       issues.push(`Declared opaque script ${path} needs a reason`);
+    }
     if (
       !Array.isArray(entry?.areas) ||
-      !entry.areas.length ||
+      entry.areas.length === 0 ||
       entry.areas.some((area) => !Object.hasOwn(scopes.paths ?? {}, area))
     ) {
       issues.push(`Declared opaque script ${path} must reach a nonempty list of known areas`);
@@ -1364,24 +1588,28 @@ export function commandScopeIssues(
     selector?.prefixes?.some((prefix) => name.startsWith(prefix));
   const globPattern = (pattern) =>
     new RegExp(
-      '^' +
-        pattern
-          .split('*')
-          .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-          .join('[^/]*') +
-        '$',
+      `^${pattern
+        .split('*')
+        .map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/g, '\\$&'))
+        .join('[^/]*')}$`,
     );
-  const join = (cwd, path) =>
-    path.startsWith('\0')
-      ? path.slice(1)
-      : cwd === undefined
-        ? undefined
-        : posix.normalize(posix.join(cwd, path.replace(/^\.\//, '')));
+  const stringDirectory = (cwd, directory) =>
+    typeof directory === 'string' ? join(cwd, directory) : undefined;
+  const join = (cwd, path) => {
+    if (path.startsWith('\0')) {
+      return path.slice(1);
+    }
+    return cwd === undefined
+      ? undefined
+      : posix.normalize(posix.join(cwd, path.replace(/^\.\//, '')));
+  };
   // `$0` and `${BASH_SOURCE[0]}` in a followed shell script name the script.
   const self = (word, file) =>
     file && shellFile.test(file) && /^"?\$(?:0|\{0\}|\{BASH_SOURCE(?:\[0\])?\})"?$/.test(word.raw);
   for (const [id, runs] of Object.entries(commands)) {
-    if (always.includes(id)) continue;
+    if (always.includes(id)) {
+      continue;
+    }
     const areas = selectors(id);
     const jobAreas = new Set(areas.map(([area]) => area));
     const followed = new Set();
@@ -1389,8 +1617,11 @@ export function commandScopeIssues(
     const report = (message, via) => issues.push(via ? `${message} (through ${via})` : message);
     // A form the check cannot read is accepted only inside a declared file.
     const opaque = (message, via) => {
-      if (via && Object.hasOwn(declared, via)) covering.add(via);
-      else report(`Job ${id} ${message}`, via);
+      if (via && Object.hasOwn(declared, via)) {
+        covering.add(via);
+      } else {
+        report(`Job ${id} ${message}`, via);
+      }
     };
     const globArea = (file, pattern, via) => {
       const scope = classify([file], new Map());
@@ -1406,7 +1637,9 @@ export function commandScopeIssues(
         directory && directory !== '.' && !directory.startsWith('..');
         directory = posix.dirname(directory)
       ) {
-        if (files.has(directory + '/Cargo.lock')) return directory;
+        if (files.has(`${directory}/Cargo.lock`)) {
+          return directory;
+        }
       }
     };
     function cargo(words, via, cwd) {
@@ -1427,13 +1660,12 @@ export function commandScopeIssues(
       const args = own.map((word) => word.value).filter((token) => !token.startsWith('+'));
       const command = args.find((token) => !token.startsWith('-'));
       const values = (flag) =>
-        args.flatMap((token, index) =>
-          token === flag
-            ? [args[index + 1]]
-            : token.startsWith(flag + '=')
-              ? [token.slice(flag.length + 1)]
-              : [],
-        );
+        args.flatMap((token, index) => {
+          if (token === flag) {
+            return [args[index + 1]];
+          }
+          return token.startsWith(`${flag}=`) ? [token.slice(flag.length + 1)] : [];
+        });
       const packages = [...values('-p'), ...values('--package')];
       const manifest = values('--manifest-path')[0];
       const workspace = separateWorkspace(
@@ -1441,7 +1673,7 @@ export function commandScopeIssues(
       );
       if (workspace) {
         // Cargo reads that whole workspace there, whatever packages it names.
-        if (!areas.some(([area]) => scopes.paths?.[area]?.includes(workspace + '/'))) {
+        if (!areas.some(([area]) => scopes.paths?.[area]?.includes(`${workspace}/`))) {
           report(
             `Job ${id} runs \`cargo ${command}\` in the separate workspace ${workspace}/ but no area of the job lists it`,
             via,
@@ -1449,16 +1681,18 @@ export function commandScopeIssues(
         }
         // It also reads every path dependency its manifest names, so a change
         // there must select the job too.
-        const manifestPath = workspace + '/Cargo.toml';
+        const manifestPath = `${workspace}/Cargo.toml`;
         if (read && files.has(manifestPath)) {
           for (const { name, path } of pathDependencies(read(manifestPath))) {
             const directory = posix.normalize(posix.join(workspace, path));
-            if (directory === workspace || directory.startsWith(workspace + '/')) continue;
+            if (directory === workspace || directory.startsWith(`${workspace}/`)) {
+              continue;
+            }
             const placed = areas.some(
               ([area, selector]) =>
                 covers(selector, name) ||
                 scopes.paths?.[area]?.some(
-                  (entry) => entry.endsWith('/') && (directory + '/').startsWith(entry),
+                  (entry) => entry.endsWith('/') && `${directory}/`.startsWith(entry),
                 ),
             );
             if (!placed) {
@@ -1478,7 +1712,7 @@ export function commandScopeIssues(
             via,
           );
         }
-      } else if (args.includes('--workspace') || args.includes('--all') || !packages.length) {
+      } else if (args.includes('--workspace') || args.includes('--all') || packages.length === 0) {
         // Without a package list, Cargo reads every workspace member.
         report(
           `Job ${id} runs workspace-wide \`cargo ${command}\` but no area covers every workspace member it reads`,
@@ -1494,43 +1728,54 @@ export function commandScopeIssues(
     }
     // A script is visited once per job for each working directory it runs in.
     function follow(path, kind, cwd, via) {
-      if (unfollowed.has(path)) return;
+      if (unfollowed.has(path)) {
+        return;
+      }
       const key = `${path}@${cwd}`;
-      if (followed.has(key)) return;
+      if (followed.has(key)) {
+        return;
+      }
       followed.add(key);
       for (const area of declared[path]?.areas ?? []) {
-        if (!jobAreas.has(area))
+        if (!jobAreas.has(area)) {
           report(`Job ${id} runs ${path}, declared to reach ${area}, outside its areas`, via);
+        }
       }
       const text = read(path);
-      if (kind === 'shell') shell(text, path, cwd);
-      else javascript(text, path, cwd);
+      if (kind === 'shell') {
+        shell(text, path, cwd);
+      } else {
+        javascript(text, path, cwd);
+      }
     }
     function javascript(text, via, cwd) {
       const { calls, unreadable, strings } = processCalls(text);
-      for (const form of unreadable) opaque(`uses ${form}, which the scope check cannot read`, via);
+      for (const form of unreadable) {
+        opaque(`uses ${form}, which the scope check cannot read`, via);
+      }
       for (const { name, args } of calls) {
         if (name === 'cargo') {
           const list =
             literalArray(args[1], via) ?? args.slice(1).map((arg) => literalValue(arg, via));
-          if (list.every((value) => value !== undefined)) cargo(list.map(literalWord), via, cwd);
-          else opaque('starts Cargo with arguments the scope check cannot read', via);
+          if (list.every((value) => value !== undefined)) {
+            cargo(list.map(literalWord), via, cwd);
+          } else {
+            opaque('starts Cargo with arguments the scope check cannot read', via);
+          }
           continue;
         }
         const options = args.slice(1).find((arg) => isPunct(arg[0], '{'));
         const directory = optionValue(options, 'cwd', via);
         const state = {
-          cwd:
-            directory === undefined
-              ? cwd
-              : typeof directory === 'string'
-                ? join(cwd, directory)
-                : undefined,
+          cwd: directory === undefined ? cwd : stringDirectory(cwd, directory),
         };
         if (name === 'exec' || name === 'execSync') {
           const line = literalValue(args[0], via);
-          if (line === undefined) opaque('starts a shell command the scope check cannot read', via);
-          else shell(line, via, state.cwd);
+          if (line === undefined) {
+            opaque('starts a shell command the scope check cannot read', via);
+          } else {
+            shell(line, via, state.cwd);
+          }
           continue;
         }
         const head = literalValue(args[0], via);
@@ -1540,15 +1785,14 @@ export function commandScopeIssues(
         }
         // An argument array is read element by element: a computed element
         // or a spread is a word whose value is unknown.
-        const rest =
-          args[1] === undefined || args[1] === options
-            ? []
-            : isPunct(args[1][0], '[') && isPunct(args[1].at(-1), ']')
-              ? listItems(args[1].slice(1, -1)).map((item) => {
-                  const value = isPunct(item[0], '...') ? undefined : literalValue(item, via);
-                  return value === undefined ? computedWord : literalWord(value);
-                })
-              : undefined;
+        const arrayWords = (list) =>
+          isPunct(list[0], '[') && isPunct(list.at(-1), ']')
+            ? listItems(list.slice(1, -1)).map((item) => {
+                const value = isPunct(item[0], '...') ? undefined : literalValue(item, via);
+                return value === undefined ? computedWord : literalWord(value);
+              })
+            : undefined;
+        const rest = args[1] === undefined || args[1] === options ? [] : arrayWords(args[1]);
         const words = [
           ...(name === 'fork' ? [literalWord('node')] : []),
           literalWord(head),
@@ -1558,37 +1802,45 @@ export function commandScopeIssues(
           optionValue(options, 'shell', via) !== undefined &&
           optionValue(options, 'shell', via) !== false
         ) {
-          if (rest?.every((word) => !word.dynamic) && optionValue(options, 'shell', via) === true)
+          if (rest?.every((word) => !word.dynamic) && optionValue(options, 'shell', via) === true) {
             shell(words.map((word) => word.value).join(' '), via, state.cwd);
-          else opaque('starts a shell command the scope check cannot read', via);
-        } else command(words, via, state, rest !== undefined);
+          } else {
+            opaque('starts a shell command the scope check cannot read', via);
+          }
+        } else {
+          command(words, via, state, rest !== undefined);
+        }
       }
       for (const token of strings) {
-        if (token.dynamic) opaque('starts Cargo with arguments the scope check cannot read', via);
-        else shell(token.value, via, cwd);
+        if (token.dynamic) {
+          opaque('starts Cargo with arguments the scope check cannot read', via);
+        } else {
+          shell(token.value, via, cwd);
+        }
       }
     }
     // The scripts of the npm package in a directory: the root's from `scripts`,
     // another package's from its tracked package.json.
-    const packageScripts = (directory) =>
-      directory === '.'
-        ? scripts
-        : files.has(directory + '/package.json')
-          ? (JSON.parse(read(directory + '/package.json')).scripts ?? {})
-          : undefined;
+    const packageScripts = (directory) => {
+      if (directory === '.') {
+        return scripts;
+      }
+      return files.has(`${directory}/package.json`)
+        ? (JSON.parse(read(`${directory}/package.json`)).scripts ?? {})
+        : undefined;
+    };
     function npm(words, via, state) {
       const separator = words.findIndex((word) => word.value === '--' && !word.dynamic);
       const own = separator < 0 ? words : words.slice(0, separator);
       const tokens = own.map((word) => word.value);
       const valueFlags = new Set(['--prefix', '-C', '--workspace', '-w']);
       const flag = (name) =>
-        tokens.flatMap((token, index) =>
-          token === name
-            ? [tokens[index + 1]]
-            : token.startsWith(name + '=')
-              ? [token.slice(name.length + 1)]
-              : [],
-        )[0];
+        tokens.flatMap((token, index) => {
+          if (token === name) {
+            return [tokens[index + 1]];
+          }
+          return token.startsWith(`${name}=`) ? [token.slice(name.length + 1)] : [];
+        })[0];
       const operands = tokens.filter(
         (token, index) => !token.startsWith('-') && !valueFlags.has(tokens[index - 1]),
       );
@@ -1607,9 +1859,12 @@ export function commandScopeIssues(
             pack: ['prepack', 'prepare', 'postpack'],
             publish: ['prepublishOnly', 'prepack', 'prepare', 'postpack', 'publish', 'postpublish'],
           }[subcommand];
-      if (own.some((word) => word.dynamic))
+      if (own.some((word) => word.dynamic)) {
         return opaque('runs npm with arguments the scope check cannot read', via);
-      if (!lifecycle || (lifecycle === install && tokens.includes('--ignore-scripts'))) return;
+      }
+      if (!lifecycle || (lifecycle === install && tokens.includes('--ignore-scripts'))) {
+        return;
+      }
       if (
         flag('--workspace') !== undefined ||
         flag('-w') !== undefined ||
@@ -1619,24 +1874,29 @@ export function commandScopeIssues(
       }
       const prefix = flag('--prefix') ?? flag('-C');
       const directory = prefix === undefined ? state.cwd : join(state.cwd, prefix);
-      if (directory === undefined)
+      if (directory === undefined) {
         return opaque('runs npm from a working directory the scope check cannot resolve', via);
-      if (!read && directory !== '.') return;
+      }
+      if (!read && directory !== '.') {
+        return;
+      }
       const bodies = packageScripts(directory);
-      if (!bodies)
+      if (!bodies) {
         return opaque(`runs npm in ${directory}, which has no tracked package.json`, via);
+      }
       const rest =
         separator < 0
           ? ''
-          : ' ' +
-            words
+          : ` ${words
               .slice(separator + 1)
               .map((word) => word.raw)
-              .join(' ');
-      const manifest = directory === '.' ? 'package.json' : directory + '/package.json';
+              .join(' ')}`;
+      const manifest = directory === '.' ? 'package.json' : `${directory}/package.json`;
       for (const script of lifecycle) {
-        const key = directory + ':' + script;
-        if (typeof bodies[script] !== 'string' || expanded.has(key)) continue;
+        const key = `${directory}:${script}`;
+        if (typeof bodies[script] !== 'string' || expanded.has(key)) {
+          continue;
+        }
         expanded.add(key);
         // npm runs a package's scripts in its directory.
         shell(
@@ -1650,26 +1910,34 @@ export function commandScopeIssues(
     function script(word, kind, via, state, glob = false) {
       if (!read) {
         const path = glob ? join(state.cwd, word.value) : undefined;
-        for (const file of path ? [...files].filter((file) => globPattern(path).test(file)) : [])
+        for (const file of path ? [...files].filter((file) => globPattern(path).test(file)) : []) {
           globArea(file, word.value, via);
+        }
         return;
       }
-      if (self(word, via)) return follow(via, 'shell', state.cwd, via);
-      if (word.dynamic)
+      if (self(word, via)) {
+        return follow(via, 'shell', state.cwd, via);
+      }
+      if (word.dynamic) {
         return opaque(
           `runs ${word.raw}, which the scope check cannot resolve to a tracked file`,
           via,
         );
+      }
       const target = word.value;
-      if (target.startsWith('/')) return opaque(`runs ${target}, outside the repository`, via);
+      if (target.startsWith('/')) {
+        return opaque(`runs ${target}, outside the repository`, via);
+      }
       const path = join(state.cwd, target);
-      if (path === undefined)
+      if (path === undefined) {
         return opaque(
           `runs ${target} from a working directory the scope check cannot resolve`,
           via,
         );
-      if (path.startsWith('../') || path === '..')
+      }
+      if (path.startsWith('../') || path === '..') {
         return opaque(`runs ${target}, outside the repository`, via);
+      }
       if (glob) {
         for (const file of [...files].filter((file) => globPattern(path).test(file))) {
           globArea(file, target, via);
@@ -1679,63 +1947,81 @@ export function commandScopeIssues(
       }
       if (!files.has(path)) {
         // A program built by Cargo in an earlier step starts no Cargo command.
-        if (kind === 'program' && path.startsWith('target/')) return;
+        if (kind === 'program' && path.startsWith('target/')) {
+          return;
+        }
         return opaque(`runs ${path}, which is not a tracked file`, via);
       }
       let type = kind;
       if (kind === 'program') {
         const shebang = /^#!.*\b(node|bash|sh|zsh|tsx)\b/.exec(read(path))?.[1];
-        type =
-          shellFile.test(path) || /sh$/.test(shebang ?? '')
-            ? 'shell'
-            : jsFile.test(path) || shebang
-              ? 'js'
-              : undefined;
-        if (!type) return opaque(`runs ${path}, which the scope check cannot read`, via);
+        if (shellFile.test(path) || shebang?.endsWith('sh')) {
+          type = 'shell';
+        } else {
+          type = jsFile.test(path) || shebang ? 'js' : undefined;
+        }
+        if (!type) {
+          return opaque(`runs ${path}, which the scope check cannot read`, via);
+        }
       }
       follow(path, type, state.cwd, via);
     }
     // Code given inline or on standard input.
     function inline(word, kind, via, state) {
-      if (word?.dynamic)
+      if (word?.dynamic) {
         return opaque(
           `runs ${kind === 'shell' ? 'shell' : 'Node'} code the scope check cannot read`,
           via,
         );
-      if (!word)
+      }
+      if (!word) {
         return opaque(
           `runs ${kind === 'shell' ? 'a shell' : 'Node'} on standard input, which the scope check cannot read`,
           via,
         );
-      if (kind === 'shell') shell(word.value, via, state.cwd);
-      else javascript(word.value, via, state.cwd);
+      }
+      if (kind === 'shell') {
+        shell(word.value, via, state.cwd);
+      } else {
+        javascript(word.value, via, state.cwd);
+      }
     }
     function node(words, via, state, heredoc) {
       const values = words.map((word) => word.value);
       const evaluate = values.findIndex((token) =>
         ['-e', '--eval', '-p', '--print'].includes(token),
       );
-      if (evaluate >= 0) return inline(words[evaluate + 1], 'js', via, state);
-      if (values.includes('--check') || values.includes('-c')) return;
+      if (evaluate >= 0) {
+        return inline(words[evaluate + 1], 'js', via, state);
+      }
+      if (values.includes('--check') || values.includes('-c')) {
+        return;
+      }
       const operands = words.filter(
         (word, index) => !word.value.startsWith('-') && !nodeValueFlags.has(values[index - 1]),
       );
       if (values.includes('--test')) {
-        if (!operands.length)
+        if (operands.length === 0) {
           return opaque(
             'runs `node --test` without files, which the scope check cannot resolve',
             via,
           );
-        for (const word of operands)
+        }
+        for (const word of operands) {
           script(word, 'js', via, state, !word.dynamic && word.value.includes('*'));
+        }
         return;
       }
-      if (operands.length) return script(operands[0], 'js', via, state);
-      if (values.some((token) => /^--?(?:v|version|h|help)$/.test(token))) return;
+      if (operands.length > 0) {
+        return script(operands[0], 'js', via, state);
+      }
+      if (values.some((token) => /^--?(?:v|version|h|help)$/.test(token))) {
+        return;
+      }
       inline(heredoc && { value: heredoc.body, dynamic: heredoc.dynamic }, 'js', via, state);
     }
     // One simple command: shell words, or a call's program and arguments.
-    function command(words, via, state, readable = true, heredoc) {
+    function command(words, via, state, readable, heredoc) {
       let start = 0;
       while (start < words.length) {
         const word = words[start];
@@ -1744,39 +2030,63 @@ export function commandScopeIssues(
           continue;
         }
         const wrapper = word.value.includes('/') ? join(state.cwd, word.value) : word.value;
-        if (word.dynamic || (!Object.hasOwn(wrappers, wrapper) && word.value !== 'npx')) break;
+        if (word.dynamic || (!Object.hasOwn(wrappers, wrapper) && word.value !== 'npx')) {
+          break;
+        }
         // `command -v` and `command -V` only look a program up.
-        if (word.value === 'command' && /^-[vV]$/.test(words[start + 1]?.value ?? '')) return;
+        if (word.value === 'command' && /^-[vV]$/.test(words[start + 1]?.value ?? '')) {
+          return;
+        }
         start++;
-        while (words[start]?.value.startsWith('-') && !words[start].dynamic) start++;
+        while (words[start]?.value.startsWith('-') && !words[start].dynamic) {
+          start++;
+        }
         start += wrappers[wrapper] ?? 0;
       }
-      if (start >= words.length) return;
+      if (start >= words.length) {
+        return;
+      }
       const head = words[start];
       // An absolute path names an installed program; only an interpreter's
       // operands are read.
       const absolute = !head.dynamic && head.value.startsWith('/');
       const program = absolute ? posix.basename(head.value) : head.value;
-      if (absolute && !['node', 'tsx', 'bash', 'sh', 'zsh'].includes(program)) return;
+      if (absolute && !['node', 'tsx', 'bash', 'sh', 'zsh'].includes(program)) {
+        return;
+      }
       const args = words.slice(start + 1);
-      if (self(head, via)) return follow(via, 'shell', state.cwd, via);
-      if (head.dynamic || program === 'eval')
+      if (self(head, via)) {
+        return follow(via, 'shell', state.cwd, via);
+      }
+      if (head.dynamic || program === 'eval') {
         return opaque(`runs ${head.raw}, a program the scope check cannot read`, via);
+      }
       const runner =
         ['cargo', 'node', 'tsx', 'bash', 'sh', 'zsh', 'source', '.', 'npm'].includes(program) ||
         program.includes('/');
-      if (!readable)
+      if (!readable) {
         return runner
           ? opaque(`starts ${program} with arguments the scope check cannot read`, via)
           : undefined;
-      if (program === 'cargo') return cargo(args, via, state.cwd);
-      if (program === 'npm') return npm(args, via, state);
-      if (program === 'node' || program === 'tsx') return node(args, via, state, heredoc);
+      }
+      if (program === 'cargo') {
+        return cargo(args, via, state.cwd);
+      }
+      if (program === 'npm') {
+        return npm(args, via, state);
+      }
+      if (program === 'node' || program === 'tsx') {
+        return node(args, via, state, heredoc);
+      }
       if (['bash', 'sh', 'zsh'].includes(program)) {
         const flag = args.findIndex((word) => /^-\w*c$/.test(word.value));
-        if (flag >= 0) return inline(args[flag + 1], 'shell', via, state);
+        if (flag >= 0) {
+          return inline(args[flag + 1], 'shell', via, state);
+        }
         const operand = args.find((word) => !word.value.startsWith('-') || word.dynamic);
-        if (operand) return script(operand, 'shell', via, state);
+        if (operand) {
+          return script(operand, 'shell', via, state);
+        }
         return inline(
           heredoc && { value: heredoc.body, dynamic: heredoc.dynamic },
           'shell',
@@ -1784,9 +2094,12 @@ export function commandScopeIssues(
           state,
         );
       }
-      if (program === 'source' || program === '.')
-        return args.length ? script(args[0], 'shell', via, state) : undefined;
-      if (program.includes('/')) return script(head, 'program', via, state);
+      if (program === 'source' || program === '.') {
+        return args.length > 0 ? script(args[0], 'shell', via, state) : undefined;
+      }
+      if (program.includes('/')) {
+        return script(head, 'program', via, state);
+      }
     }
     // `cwd` is undefined after a `cd` the check cannot resolve; nested code keeps it.
     function shell(text, via, cwd) {
@@ -1795,26 +2108,33 @@ export function commandScopeIssues(
     // Walk a token list, keeping the working directory and skipping syntax
     // that runs no command: keywords, case patterns and function headers.
     function run(tokens, via, state) {
-      let words = [],
-        heredoc,
-        pattern = false,
-        cases = 0;
+      let words = [];
+      let heredoc;
+      let pattern = false;
+      let cases = 0;
       const subshells = [];
       const flush = (trigger) => {
-        const current = words,
-          doc = heredoc;
+        const current = words;
+        const doc = heredoc;
         words = [];
         heredoc = undefined;
-        for (const word of current) for (const sub of word.subs) run(sub, via, { cwd: state.cwd });
+        for (const word of current) {
+          for (const sub of word.subs) {
+            run(sub, via, { cwd: state.cwd });
+          }
+        }
         let first = 0;
         while (
           first < current.length &&
           !current[first].dynamic &&
           /^(?:if|then|else|elif|do|while|until|!|\{|\}|time|fi|done)$/.test(current[first].raw)
-        )
+        ) {
           first++;
+        }
         const simple = current.slice(first);
-        if (!simple.length) return;
+        if (simple.length === 0) {
+          return;
+        }
         const keyword = simple[0].dynamic ? '' : simple[0].raw;
         if (keyword === 'case') {
           // On one line, the first pattern may already have ended at `)`.
@@ -1827,7 +2147,9 @@ export function commandScopeIssues(
           cases--;
           return;
         }
-        if (/^(?:for|select|function|\[\[)$/.test(keyword)) return;
+        if (/^(?:for|select|function|\[\[)$/.test(keyword)) {
+          return;
+        }
         if (keyword === 'cd') {
           const target = simple[1];
           state.cwd =
@@ -1845,8 +2167,9 @@ export function commandScopeIssues(
         const token = tokens[k];
         if (pattern) {
           // Skip a case item's pattern, up to its `)`.
-          if (token.type === 'op' && token.value === ')') pattern = false;
-          else if (token.type === 'word' && token.raw === 'esac') {
+          if (token.type === 'op' && token.value === ')') {
+            pattern = false;
+          } else if (token.type === 'word' && token.raw === 'esac') {
             pattern = false;
             cases--;
           }
@@ -1861,7 +2184,9 @@ export function commandScopeIssues(
           continue;
         }
         if (token.type === 'redirect') {
-          for (const sub of token.subs) run(sub, via, { cwd: state.cwd });
+          for (const sub of token.subs) {
+            run(sub, via, { cwd: state.cwd });
+          }
           continue;
         }
         // `name() {` defines a function.
@@ -1871,17 +2196,24 @@ export function commandScopeIssues(
           continue;
         }
         flush(token);
-        if (token.value === '(') subshells.push(state.cwd);
-        else if (token.value === ')' && subshells.length) state.cwd = subshells.pop();
-        else if (/^;;&?$|^;&$/.test(token.value) && cases > 0) pattern = true;
+        if (token.value === '(') {
+          subshells.push(state.cwd);
+        } else if (token.value === ')' && subshells.length > 0) {
+          state.cwd = subshells.pop();
+        } else if (/^;;&?$|^;&$/.test(token.value) && cases > 0) {
+          pattern = true;
+        }
       }
       flush();
     }
-    for (const text of runs) shell(text, undefined, '.');
+    for (const text of runs) {
+      shell(text, undefined, '.');
+    }
   }
   for (const path of Object.keys(declared)) {
-    if (read && !covering.has(path))
+    if (read && !covering.has(path)) {
       issues.push(`Declared opaque script ${path} covers nothing the scope check cannot read`);
+    }
   }
   return [...new Set(issues)];
 }
@@ -1912,8 +2244,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const event = process.env.GITHUB_EVENT_PATH
     ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
     : {};
-  const validate = readWorkflow('validate.yaml'),
-    core = readWorkflow('core.yaml');
+  const validate = readWorkflow('validate.yaml');
+  const core = readWorkflow('core.yaml');
   const pr = event.pull_request;
   const sha = process.env.GITHUB_SHA;
   let plan;
@@ -1924,8 +2256,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     pr &&
     !pr.labels?.some((label) => label.name === 'ci:full')
   ) {
-    if (run(root, 'git', ['rev-parse', 'HEAD']).trim() !== sha)
-      throw Error('Checkout differs from the event revision');
+    if (run(root, 'git', ['rev-parse', 'HEAD']).trim() !== sha) {
+      throw new Error('Checkout differs from the event revision');
+    }
     const impact = planReady(root, event, validate, core, {
       sha,
       attempt: Number(process.env.GITHUB_RUN_ATTEMPT ?? 1),
@@ -1937,23 +2270,24 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   delete plan.documentReaders;
   const result = JSON.stringify(plan);
   if (process.env.GITHUB_OUTPUT) {
-    const output = (key, value) =>
-      appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n');
+    const output = (key, value) => appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
     output('plan', result);
     output('stage', plan.stage);
-    if (plan.builds?.length) output('builds', JSON.stringify(plan.builds));
+    if (plan.builds?.length) {
+      output('builds', JSON.stringify(plan.builds));
+    }
   }
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
       [
-        '## Validation stage: ' + plan.stage,
-        '- CLI build: ' +
-          (plan.stage === 'full'
+        `## Validation stage: ${plan.stage}`,
+        `- CLI build: ${
+          plan.stage === 'full'
             ? 'included in Foundation'
-            : plan.builds?.join(', ') || (pr?.draft ? 'deferred until ready' : 'unaffected')),
-        '- Full validation: ' +
-          (plan.stage === 'full' ? 'required' : 'deferred to the merge queue'),
+            : plan.builds?.join(', ') || (pr?.draft ? 'deferred until ready' : 'unaffected')
+        }`,
+        `- Full validation: ${plan.stage === 'full' ? 'required' : 'deferred to the merge queue'}`,
         '',
       ].join('\n'),
     );

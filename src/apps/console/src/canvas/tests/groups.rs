@@ -302,7 +302,7 @@ fn a_collapsed_group_shows_trouble_but_nothing_that_is_hidden(cx: &mut TestAppCo
 
         stage.readout.warning.set(true);
         stage.refresh(cx);
-        let words = "Readout: Almost full".to_string();
+        let words = "Readout: Almost full".to_owned();
         assert_eq!(state(stage, cx), Some((Tone::Warning, words)));
         keys(&["secondary-a"], window, cx);
         assert_eq!(stage.spoken(cx), "3 blocks selected.");
@@ -402,19 +402,16 @@ fn stays_in_its_group(
         let start = stage.on(COUNTER, 120., 20., cx);
         drag(start, start + point(px(-40.), px(20.)), window, cx);
         let after = [block, COUNTER, OTHER_COUNTER].map(|id| stage.position(id, cx));
-        match refusal {
-            Some(refusal) => {
-                assert_eq!(after, before);
-                assert_eq!(stage.spoken(cx), refusal);
-            }
-            None => {
-                let by = |index: usize| {
-                    let (from, to) = (before[index], after[index]);
-                    (to.0 - from.0, to.1 - from.1)
-                };
-                assert_ne!(by(0), (0., 0.));
-                assert_eq!([by(1), by(2)], [by(0); 2]);
-            }
+        if let Some(refusal) = refusal {
+            assert_eq!(after, before);
+            assert_eq!(stage.spoken(cx), refusal);
+        } else {
+            let by = |index: usize| {
+                let (from, to) = (before[index], after[index]);
+                (to.0 - from.0, to.1 - from.1)
+            };
+            assert_ne!(by(0), (0., 0.));
+            assert_eq!([by(1), by(2)], [by(0); 2]);
         }
         keys(&["g"], window, cx);
         let mut all = [block, COUNTER, OTHER_COUNTER];

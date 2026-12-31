@@ -201,14 +201,11 @@ fn a_snapshot_restores_the_same_bytes_into_a_new_volume() {
     // The volume goes its own way. A repeated request changes nothing.
     disk(&engine, id(1)).write_all_at(b"later", 0).unwrap();
     assert_eq!(create(&engine, &snapshots, 1).unwrap(), snapshot);
-    assert_eq!(
-        snapshots.list().unwrap(),
-        [(number(1), Some(snapshot.clone()))]
-    );
+    assert_eq!(snapshots.list().unwrap(), [(number(1), Some(snapshot))]);
 
     made(&engine, 2, other(2), SIZE);
     restore(&engine, &snapshots, 1).unwrap();
-    assert!(content(&engine, other(2)) == before);
+    assert_eq!(content(&engine, other(2)), before);
     assert!(content(&engine, id(1)).starts_with(b"later"));
     let restored = disk(&engine, other(2));
     assert_eq!(origin(&restored).unwrap(), Some(id(1).copy));
@@ -256,7 +253,7 @@ fn writes_during_the_copy_are_in_the_snapshot_up_to_the_pause() {
 
     made(&engine, 3, other(2), SIZE);
     restore(&engine, &snapshots, 1).unwrap();
-    assert!(content(&engine, other(2)) == at_the_pause);
+    assert_eq!(content(&engine, other(2)), at_the_pause);
 }
 
 #[test]
@@ -303,7 +300,7 @@ fn the_pause_does_not_read_what_nothing_wrote() {
     create_attached(&engine, &snapshots, &writer, PAUSE).unwrap();
     made(&engine, 3, other(2), SIZE);
     restore(&engine, &snapshots, 1).unwrap();
-    assert!(content(&engine, other(2)) == before);
+    assert_eq!(content(&engine, other(2)), before);
 }
 
 #[test]
@@ -397,7 +394,7 @@ fn an_interruption_at_any_step_leaves_no_partial_snapshot() {
         create_attached(&engine, &snapshots, &Writer::new(|| {}), PAUSE).unwrap();
         made(&engine, 3, other(2), SIZE);
         restore(&engine, &snapshots, 1).unwrap();
-        assert!(content(&engine, other(2)) == before);
+        assert_eq!(content(&engine, other(2)), before);
         drop(holder);
         if finished {
             assert!(cut > 4, "the steps were not cut");
@@ -438,7 +435,7 @@ fn an_interrupted_restore_gets_no_writer_until_it_is_repeated() {
         }
         let snapshots = Snapshots::open(&engine.root.path, LIMITS).unwrap();
         restore(&engine, &snapshots, 1).unwrap();
-        assert!(content(&engine, other(2)) == content(&engine, id(1)));
+        assert_eq!(content(&engine, other(2)), content(&engine, id(1)));
         assert!(writer(4).attachment.is_some());
         if finished {
             break;
@@ -493,7 +490,7 @@ fn a_transfer_and_a_restore_never_mix_on_one_volume() {
     let served = read(Pass::Final).unwrap();
     served.serve(io::repeat(1), io::sink(), None, &RUN).unwrap();
     assert_eq!(fill(), Some(Refusal::Existing));
-    assert!(content(&engine, other(2)) == content(&engine, id(1)));
+    assert_eq!(content(&engine, other(2)), content(&engine, id(1)));
 }
 
 #[test]
@@ -602,7 +599,7 @@ fn damage_is_found_before_a_volume_can_use_it() {
     byte(DIGESTS, 0);
     // Repaired, the same restore goes on.
     restore(&engine, &snapshots, 1).unwrap();
-    assert!(content(&engine, other(2)) == content(&engine, id(1)));
+    assert_eq!(content(&engine, other(2)), content(&engine, id(1)));
 
     byte(MANIFEST, MAGIC.len() as u64 + 40);
     assert_eq!(snapshots.list().unwrap(), [(number(1), None)]);
@@ -616,7 +613,7 @@ fn a_restore_fills_a_new_volume_that_something_has_read() {
     made(&engine, 2, other(2), SIZE);
     assert!(content(&engine, other(2)).iter().all(|byte| *byte == 0));
     restore(&engine, &snapshots, 1).unwrap();
-    assert!(content(&engine, other(2)) == content(&engine, id(2)));
+    assert_eq!(content(&engine, other(2)), content(&engine, id(2)));
 }
 
 #[test]
@@ -709,7 +706,7 @@ fn space_that_a_volume_only_holds_is_not_copied() {
     made(&engine, 2, other(2), SIZE);
     reserve(other(2));
     restore(&engine, &snapshots, 1).unwrap();
-    assert!(content(&engine, other(2)) == before);
+    assert_eq!(content(&engine, other(2)), before);
 }
 
 /// Room is asked for what is written, so the last snapshot that fits is made.

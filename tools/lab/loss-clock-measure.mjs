@@ -111,7 +111,9 @@ export const assumptions = Object.freeze([
 ]);
 
 function need(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 const cleanText = (value, limit) =>
@@ -207,7 +209,7 @@ function checkHello(hello, slot, deployment) {
 
 // Sample every guest in rounds. One request per guest is outstanding at a
 // time, stamped on the Mac immediately before sending and on arrival.
-export async function measureLossClocks({ deployment, seconds, intervalMs, condition }, io) {
+export async function measureLossClocks({ deployment, seconds, intervalMs }, io) {
   let interrupted = false;
   const stop = () => {
     interrupted = true;
@@ -240,9 +242,12 @@ export async function measureLossClocks({ deployment, seconds, intervalMs, condi
     const start = io.hrtime();
     const duration = BigInt(seconds) * 1_000_000_000n;
     const period = BigInt(intervalMs) * 1_000_000n;
+    // oxlint-disable-next-line no-unmodified-loop-condition -- the SIGINT and SIGTERM handler sets it
     for (let seq = 1; !interrupted; seq++) {
       const active = guests.filter((entry) => !entry.error);
-      if (!active.length) break;
+      if (active.length === 0) {
+        break;
+      }
       await Promise.all(
         active.map(async (entry) => {
           try {
@@ -269,7 +274,9 @@ export async function measureLossClocks({ deployment, seconds, intervalMs, condi
         }),
       );
       const next = start + BigInt(seq) * period;
-      if (next - start > duration || interrupted) break;
+      if (next - start > duration || interrupted) {
+        break;
+      }
       await io.sleepUntil(next);
     }
     if (!interrupted) {
@@ -288,7 +295,9 @@ export async function measureLossClocks({ deployment, seconds, intervalMs, condi
       );
     }
   } finally {
-    for (const entry of guests) entry.session?.close();
+    for (const entry of guests) {
+      entry.session?.close();
+    }
     io.signals.off('SIGINT', stop);
     io.signals.off('SIGTERM', stop);
   }
@@ -314,17 +323,20 @@ export function lossClockOutputs(deployment, run, parameters) {
   const guests = run.guests.map(({ slot, hello, samples, error, end_discipline }) => {
     let analysis = null;
     let refusal = error;
-    if (!refusal && run.interrupted) refusal = 'the run was interrupted';
+    if (!refusal && run.interrupted) {
+      refusal = 'the run was interrupted';
+    }
     if (!refusal) {
       try {
         analysis = guestClockBounds(samples, { boot: slot.boot_id, minimumNs });
-      } catch (failure) {
-        refusal = failure.message;
+      } catch (error_) {
+        refusal = error_.message;
       }
     }
     for (const [bound, source] of Object.entries(sourcesOf(slot))) {
-      if (!analysis) missing.push(`${bound} for ${slot.guest}: ${refusal}.`);
-      else if (analysis.bounds[source] === null) {
+      if (!analysis) {
+        missing.push(`${bound} for ${slot.guest}: ${refusal}.`);
+      } else if (analysis.bounds[source] === null) {
         missing.push(`${bound} for ${slot.guest}: ${analysis.derivation.timer.refused}.`);
       }
     }
@@ -377,10 +389,14 @@ export function lossClockOutputs(deployment, run, parameters) {
   const evidenceSha = digest(evidenceBytes);
   const receipts = [];
   for (const entry of guests) {
-    if (!entry.bounds) continue;
+    if (!entry.bounds) {
+      continue;
+    }
     for (const [bound, source] of Object.entries(sourcesOf(entry))) {
       const value = entry.bounds[source];
-      if (value === null) continue;
+      if (value === null) {
+        continue;
+      }
       const receipt = {
         kind: measurementKind,
         schema: 1,
@@ -410,7 +426,14 @@ export function lossClockOutputs(deployment, run, parameters) {
       });
     }
   }
-  const status = run.interrupted ? 'interrupted' : missing.length ? 'partial' : 'measured';
+  let status;
+  if (run.interrupted) {
+    status = 'interrupted';
+  } else if (missing.length > 0) {
+    status = 'partial';
+  } else {
+    status = 'measured';
+  }
   const index = {
     label,
     status,
@@ -498,13 +521,17 @@ export function openSession(guest, args, clock, { command = 'limactl' } = {}) {
   };
   let killed = false;
   const close = () => {
-    if (killed || !child.pid || child.exitCode !== null || child.signalCode !== null) return;
+    if (killed || !child.pid || child.exitCode !== null || child.signalCode !== null) {
+      return;
+    }
     killed = true;
     // macOS reports EPERM for a group whose members have all exited.
     try {
       process.kill(-child.pid, 'SIGKILL');
     } catch (error) {
-      if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error;
+      if (error.code !== 'ESRCH' && error.code !== 'EPERM') {
+        throw error;
+      }
     }
   };
   child.on('error', (error) => fail(error));
@@ -515,7 +542,7 @@ export function openSession(guest, args, clock, { command = 'limactl' } = {}) {
     const received_ns = clock.hrtime();
     const wall_ms = clock.wallMs();
     buffer += chunk;
-    if (buffer.length > 65536) {
+    if (buffer.length > 65_536) {
       fail(new Error('oversized guest reply'));
       close();
       return;
@@ -565,7 +592,9 @@ export function openSession(guest, args, clock, { command = 'limactl' } = {}) {
     next,
     request(text, timeoutMs) {
       const reply = next(timeoutMs);
-      if (!failure) child.stdin.write(`${text}\n`);
+      if (!failure) {
+        child.stdin.write(`${text}\n`);
+      }
       return reply;
     },
     close,
@@ -579,7 +608,9 @@ export function defaultIo(deployment) {
     utc: () => new Date().toISOString(),
     async sleepUntil(target) {
       const remaining = target - clock.hrtime();
-      if (remaining > 0n) await sleep(Number(remaining / 1_000_000n));
+      if (remaining > 0n) {
+        await sleep(Number(remaining / 1_000_000n));
+      }
     },
     open: (slot, seconds) =>
       openSession(
@@ -607,7 +638,7 @@ export async function main(argv, { env = process.env, io, log = console.log } = 
     condition = 'unstated',
     ...rest
   ] = args;
-  need(verb === 'measure' && receiptPath && outputPath && !rest.length, usage);
+  need(verb === 'measure' && receiptPath && outputPath && rest.length === 0, usage);
   const seconds = secondsText === undefined ? lossClockLimits.default_s : Number(secondsText);
   const intervalMs =
     intervalText === undefined ? lossClockLimits.default_interval_ms : Number(intervalText);
@@ -632,7 +663,7 @@ export async function main(argv, { env = process.env, io, log = console.log } = 
     /^[a-z][a-z0-9-]{0,31}$/.test(condition),
     `CONDITION must be a short lowercase label. ${usage}`,
   );
-  const receipt = JSON.parse(read(receiptPath, 262144));
+  const receipt = JSON.parse(read(receiptPath, 262_144));
   let deployment = lossClockDeployment(receipt);
   const output = resolve(outputPath);
   need(
@@ -643,24 +674,31 @@ export async function main(argv, { env = process.env, io, log = console.log } = 
   let runIo = io;
   if (!runIo) {
     env.LIMA_HOME = labHome(env);
-    for (const key of Object.keys(env))
-      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') delete env[key];
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') {
+        delete env[key];
+      }
+    }
     runIo = defaultIo(deployment);
   }
   // The candidate is read live from the spare before any sample. Its
   // sampler then refuses another slot, address, boot or identity.
-  if (spare)
+  if (spare) {
     deployment = lossClockDeployment(receipt, {
       candidate: await inspectCandidate(receipt, runIo),
     });
+  }
   mkdirSync(output, { mode: 0o700 });
   const parameters = { seconds, intervalMs, condition };
   const run = await measureLossClocks({ deployment, ...parameters }, runIo);
   const { status, evidenceBytes, receipts, index } = lossClockOutputs(deployment, run, parameters);
   writeFileSync(join(output, 'evidence.json'), evidenceBytes, { flag: 'wx', mode: 0o600 });
-  if (receipts.length) mkdirSync(join(output, 'receipts'), { mode: 0o700 });
-  for (const { path, bytes } of receipts)
+  if (receipts.length > 0) {
+    mkdirSync(join(output, 'receipts'), { mode: 0o700 });
+  }
+  for (const { path, bytes } of receipts) {
     writeFileSync(join(output, path), bytes, { flag: 'wx', mode: 0o600 });
+  }
   const indexBytes = `${JSON.stringify(index, null, 2)}\n`;
   writeFileSync(join(output, 'index.json'), indexBytes, { flag: 'wx', mode: 0o600 });
   log(indexBytes.trimEnd());

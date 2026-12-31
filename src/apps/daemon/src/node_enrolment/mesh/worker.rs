@@ -4,7 +4,10 @@ use clap::Args;
 use tokio::net::UnixStream;
 
 #[derive(Args)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(crate) struct Worker {
     #[arg(long)]
     socket: PathBuf,

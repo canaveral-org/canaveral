@@ -94,13 +94,13 @@ const PARTS: &[Part] = &[
     part("rates", 1, None, None),
 ];
 
-pub fn id(kind: u8, number: usize) -> String {
+pub(crate) fn id(kind: u8, number: usize) -> String {
     format!("{kind:02x}000000-0000-4000-8000-{number:012}")
 }
 
 /// The things of a shop, as each of them is read alone.
 #[derive(Clone, Default)]
-pub struct Shop {
+pub(crate) struct Shop {
     pub services: Vec<Value>,
     pub vms: Vec<Value>,
     pub volumes: Vec<Value>,
@@ -115,7 +115,7 @@ pub struct Shop {
 
 impl Shop {
     /// A shop of this many blocks.
-    pub fn new(blocks: usize) -> Self {
+    pub(crate) fn new(blocks: usize) -> Self {
         let mut shop = Self::default();
         for (index, part) in PARTS.iter().enumerate() {
             let room = blocks - shop.len();
@@ -134,7 +134,7 @@ impl Shop {
 
     /// With a password that the first two services read, and a key that none
     /// does.
-    pub fn with_secrets(mut self) -> Self {
+    pub(crate) fn with_secrets(mut self) -> Self {
         for service in self.services.iter_mut().take(2) {
             *service = with_secrets(service.take(), &[DATABASE_PASSWORD]);
         }
@@ -145,7 +145,7 @@ impl Shop {
         self
     }
 
-    pub fn with_databases(mut self) -> Self {
+    pub(crate) fn with_databases(mut self) -> Self {
         let web = self.services[0]["id"].as_str().unwrap();
         let mut orders = super::fixture::served_orders("running", "running", Some(web));
         orders["status"]["address"] = json!("orders-primary.storage.example:5432");
@@ -158,7 +158,7 @@ impl Shop {
     }
 
     /// Adds a service without a volume or an address. Answers its ID.
-    pub fn service(&mut self, name: &'static str, copies: u64) -> String {
+    pub(crate) fn service(&mut self, name: &'static str, copies: u64) -> String {
         let number = self.services.len() + 1;
         self.add(number, &part(name, copies, None, None), 1);
         id(0x2c, number)
@@ -166,7 +166,7 @@ impl Shop {
 
     /// Adds a volume that nothing uses, on the machine of the first service.
     /// Answers its ID.
-    pub fn free_volume(&mut self) -> String {
+    pub(crate) fn free_volume(&mut self) -> String {
         let mut volume = Self::new(3).volumes.remove(0);
         let id = id(0x3c, 100 + self.volumes.len());
         volume["id"] = json!(id);
@@ -176,18 +176,18 @@ impl Shop {
     }
 
     /// Puts the first copy of a service on this machine.
-    pub fn runs_on(&mut self, service: usize, node: &str) {
+    pub(crate) fn runs_on(&mut self, service: usize, node: &str) {
         let copy = &mut self.services[service]["replicaSteps"][0];
         copy["remotePlacement"]["nodeId"] = json!(node);
     }
 
     /// Puts a volume on this machine.
-    pub fn keeps_on(&mut self, volume: usize, node: &str) {
+    pub(crate) fn keeps_on(&mut self, volume: usize, node: &str) {
         self.volumes[volume]["spec"]["placement"]["nodeId"] = json!(node);
     }
 
     /// Gives a service these volumes, as an edit of it does.
-    pub fn attach(&mut self, service: usize, volumes: Value) {
+    pub(crate) fn attach(&mut self, service: usize, volumes: Value) {
         let service = &mut self.services[service];
         let version = service["version"].as_u64().unwrap();
         service["version"] = json!(version + 1);
@@ -196,7 +196,7 @@ impl Shop {
 
     /// Adds a virtual machine in this state, with the volume of this number if
     /// it has one.
-    pub fn vm(&mut self, name: &str, state: &str, volume: Option<usize>) {
+    pub(crate) fn vm(&mut self, name: &str, state: &str, volume: Option<usize>) {
         let number = self.vms.len() + 1;
         let volumes: Vec<_> = volume
             .iter()
@@ -304,7 +304,7 @@ impl Shop {
     }
 
     /// Answers one read of everything in the shop.
-    pub fn answer(&self, fixture: &Fixture) {
+    pub(crate) fn answer(&self, fixture: &Fixture) {
         self.answer_without_places(fixture);
         let places = json!({ "places": self.places });
         fixture
@@ -313,7 +313,7 @@ impl Shop {
     }
 
     /// Answers the shop's data when a test keeps the saved layout separately.
-    pub fn answer_without_places(&self, fixture: &Fixture) {
+    pub(crate) fn answer_without_places(&self, fixture: &Fixture) {
         // Each hostname works, which only its claim says.
         let routes = self.routes.clone();
         fixture.api.reply_by("getHostname", move |request| {
@@ -358,22 +358,19 @@ impl Shop {
     }
 
     fn answer_apps(&self, fixture: &Fixture) {
-        match &self.apps {
-            Some(apps) => {
-                let apps = FakeResponse::new(200, apps.clone());
-                fixture.api.reply("listShownApps", apps);
-            }
-            None => {
-                fixture.answer_empty_history();
-                fixture
-                    .api
-                    .reply_by("listShownApps", |_| FakeResponse::problem(403, "forbidden"));
-            }
+        if let Some(apps) = &self.apps {
+            let apps = FakeResponse::new(200, apps.clone());
+            fixture.api.reply("listShownApps", apps);
+        } else {
+            fixture.answer_empty_history();
+            fixture
+                .api
+                .reply_by("listShownApps", |_| FakeResponse::problem(403, "forbidden"));
         }
     }
 
     /// Shows a service to the members, of whom one says that it does not work.
-    pub fn report(&mut self, service: usize) {
+    pub(crate) fn report(&mut self, service: usize) {
         let id = self.services[service]["id"].as_str().expect("an ID");
         let mut app = app(id, "Lunch list", "works");
         app["reportedAt"] = json!(1_880);
@@ -385,7 +382,7 @@ impl Shop {
 
     /// Takes in the service that the Console asked for, healthy at once.
     /// Everything that is read after `answer` has the service.
-    pub fn create(&mut self, fixture: &Fixture, answer: FakeReply) {
+    pub(crate) fn create(&mut self, fixture: &Fixture, answer: FakeReply) {
         let request = || {
             let mut requests = fixture.api.requests();
             requests.retain(|request| request.operation == "createService");
@@ -404,7 +401,7 @@ impl Shop {
     }
 
     /// Takes in the service of this request, healthy at once.
-    pub fn take_in(&mut self, request: &FakeRequest) -> Value {
+    pub(crate) fn take_in(&mut self, request: &FakeRequest) -> Value {
         let id = request.path.rsplit('/').next().unwrap().to_owned();
         let asked = &request.body["spec"];
         let mut service = Self::new(1).services.remove(0);
@@ -425,7 +422,7 @@ impl Shop {
     }
 
     /// Answers the reads of the panel of one service, which are its own.
-    pub fn answer_panel(&self, fixture: &Fixture) {
+    pub(crate) fn answer_panel(&self, fixture: &Fixture) {
         fixture.answer_empty_history();
         // While the panel stays open its use is read again and again.
         for _ in 0..3 {
@@ -437,7 +434,7 @@ impl Shop {
 
     /// Answers the lists that the panel shares with other screens. The Console
     /// keeps them, so they are read again after the panel is gone.
-    pub fn answer_lists(&self, fixture: &Fixture) {
+    pub(crate) fn answer_lists(&self, fixture: &Fixture) {
         // The list leaves out where the copies are and what is published.
         let services: Vec<_> = self.services.iter().cloned().map(without_details).collect();
         for (operation, items) in [

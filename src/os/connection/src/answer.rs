@@ -363,15 +363,12 @@ fn use_now(settings: Option<&Settings>) -> io::Result<Vec<(String, io::Error)>> 
 fn write(settings: Option<&Settings>) -> io::Result<()> {
     folders()?;
     let used = Path::new(RUN).join("connection.json");
-    match settings {
-        Some(settings) => {
-            settings::replace(Path::new(NETWORK), &settings.network_file(), 0o644)?;
-            settings::replace(&used, &serde_json::to_string(settings)?, 0o600)?;
-        }
-        None => {
-            settings::remove(Path::new(NETWORK))?;
-            settings::remove(&used)?;
-        }
+    if let Some(settings) = settings {
+        settings::replace(Path::new(NETWORK), &settings.network_file(), 0o644)?;
+        settings::replace(&used, &serde_json::to_string(settings)?, 0o600)?;
+    } else {
+        settings::remove(Path::new(NETWORK))?;
+        settings::remove(&used)?;
     }
     for adapter in status::adapters(Path::new("/"))
         .iter()

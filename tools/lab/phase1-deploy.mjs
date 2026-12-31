@@ -28,9 +28,10 @@ const names = ['canaverald', 'canaveral', 'qemu-helper', 'qemu-native'];
 const hex = /^[0-9a-f]{64}$/;
 
 function buildRecord(pin, manifestPath) {
-  const manifest = read(manifestPath, 65536);
-  if (digest(manifest) !== pin)
+  const manifest = read(manifestPath, 65_536);
+  if (digest(manifest) !== pin) {
     throw new Error('The phase1.json digest differs from the builder pin.');
+  }
   const record = parseRecord(manifest);
   const { commit, target, versions, binaries, openapi_sha256 } = record;
   const expected = binaries?.length === 5 ? [...names, 'vm-supervisor'] : names;
@@ -72,14 +73,17 @@ const slotEndpoints = {
   'cvl-lab-h2': 6,
 };
 function slotEndpoint(guest) {
-  if (!Object.hasOwn(slotEndpoints, guest)) throw new Error(`Unknown phase 1 slot: ${guest}`);
+  if (!Object.hasOwn(slotEndpoints, guest)) {
+    throw new Error(`Unknown phase 1 slot: ${guest}`);
+  }
   return `198.18.124.${slotEndpoints[guest]}`;
 }
 // Checks that lab passed exactly c1..cN and both hosts, in order, plus only
 // spare control slots above N. Returns the active slots and the spares.
 function topology(voters, guests) {
-  if (!Number.isSafeInteger(voters) || voters < 1 || voters > 4)
+  if (!Number.isSafeInteger(voters) || voters < 1 || voters > 4) {
     throw new Error('Voters must be 1 to 4.');
+  }
   const active = guests.filter(([, role]) => role !== 'spare');
   const spares = guests.filter(([, role]) => role === 'spare').map(([guest]) => guest);
   const expected = [
@@ -87,12 +91,14 @@ function topology(voters, guests) {
     ['cvl-lab-h1', 'host'],
     ['cvl-lab-h2', 'host'],
   ];
-  const allowedSpares = Array.from({ length: 4 - voters }, (_, i) => `cvl-lab-c${voters + i + 1}`);
+  const allowedSpares = new Set(
+    Array.from({ length: 4 - voters }, (_, i) => `cvl-lab-c${voters + i + 1}`),
+  );
   if (
     active.length !== expected.length ||
     !active.every(([guest, role], i) => guest === expected[i][0] && role === expected[i][1]) ||
     new Set(spares).size !== spares.length ||
-    !spares.every((guest) => allowedSpares.includes(guest))
+    !spares.every((guest) => allowedSpares.has(guest))
   ) {
     throw new Error(`The checked slots do not match a ${voters}-voter topology.`);
   }
@@ -100,16 +106,16 @@ function topology(voters, guests) {
 }
 function parseVoters(flags) {
   const given = flags.filter((flag) => flag.startsWith('--voters='));
-  if (given.length > 1 || (given.length && !/^--voters=[1-4]$/.test(given[0]))) {
+  if (given.length > 1 || (given.length > 0 && !/^--voters=[1-4]$/.test(given[0]))) {
     throw new Error('Voters must be given once, from 1 to 4.');
   }
-  return given.length ? Number(given[0].slice('--voters='.length)) : 4;
+  return given.length > 0 ? Number(given[0].slice('--voters='.length)) : 4;
 }
 const raftPort = 7101;
-const meshPort = 51820;
+const meshPort = 51_820;
 function placementMedia(path) {
   const { project, image, kernel, kernel_sha256, busybox, busybox_sha256 } = JSON.parse(
-    read(path, 16384),
+    read(path, 16_384),
   );
   if (
     ![project?.organisationId, project?.projectId, image].every(
@@ -132,9 +138,11 @@ function placementMedia(path) {
   };
 }
 function sameIds(left, right) {
-  if (!Array.isArray(left) || left.length !== right.length) return false;
-  const sorted = [...right].sort();
-  return [...left].sort().every((id, i) => id === sorted[i]);
+  if (!Array.isArray(left) || left.length !== right.length) {
+    return false;
+  }
+  const sorted = [...right].toSorted();
+  return [...left].toSorted().every((id, i) => id === sorted[i]);
 }
 function endpointOperation(nodeId) {
   // The host and the desired endpoints are fixed by the guest's owner stamp.
@@ -151,7 +159,9 @@ const recoveryKeyHeader =
 const pkcs8Ed25519 = Buffer.from('302e020100300506032b657004220420', 'hex');
 export function recoveryKeyPath() {
   const home = process.env.LIMA_HOME;
-  if (!home?.startsWith('/')) throw new Error('The lab home is not set.');
+  if (!home?.startsWith('/')) {
+    throw new Error('The lab home is not set.');
+  }
   return join(home, 'phase1-recovery-key.txt');
 }
 function recoveryKeyFrom(seed) {
@@ -172,8 +182,10 @@ function readRecoveryKey(path) {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw new Error(`Unexpected lab recovery key file: ${path}`);
+    if (error.code === 'ENOENT') {
+      return null;
+    }
+    throw new Error(`Unexpected lab recovery key file: ${path}`, { cause: error });
   }
   try {
     const stat = fstatSync(fd, { bigint: true });
@@ -208,7 +220,9 @@ function readRecoveryKey(path) {
 function labRecoveryKey() {
   const path = recoveryKeyPath();
   const existing = readRecoveryKey(path);
-  if (existing) return existing;
+  if (existing) {
+    return existing;
+  }
   const seed = randomBytes(32);
   const { fingerprint } = recoveryKeyFrom(seed);
   const scratch = `${path}.${randomUUID()}.partial`;
@@ -228,7 +242,9 @@ function labRecoveryKey() {
   } finally {
     seed.fill(0);
     // Only a scratch file this call created is removed.
-    if (fd !== undefined) unlinkSync(scratch);
+    if (fd !== undefined) {
+      unlinkSync(scratch);
+    }
   }
   const directory = openSync(dirname(path), 'r');
   try {
@@ -243,10 +259,13 @@ function labRecoveryKey() {
 function removeRecoveryKey() {
   const path = recoveryKeyPath();
   const key = readRecoveryKey(path);
-  if (!key) return 'absent';
+  if (!key) {
+    return 'absent';
+  }
   const now = lstatSync(path, { bigint: true });
-  if (now.dev !== key.dev || now.ino !== key.ino)
+  if (now.dev !== key.dev || now.ino !== key.ino) {
     throw new Error(`Unexpected lab recovery key file: ${path}`);
+  }
   unlinkSync(path);
   return 'removed';
 }
@@ -261,7 +280,9 @@ async function until(description, check, details, timeoutMs = 120_000) {
   const deadline = performance.now() + timeoutMs;
   do {
     const result = await check();
-    if (result) return result;
+    if (result) {
+      return result;
+    }
     await delay(1000);
   } while (performance.now() < deadline);
   throw new Error(details ? `${description} ${details()}` : description);
@@ -286,11 +307,13 @@ async function checkSpares(spares, voters) {
     } catch (error) {
       throw new Error(`${guest}: vacant: ${error.message}`, { cause: error });
     }
-    if (typeof vacant !== 'boolean') throw new Error(`${guest}: invalid vacancy receipt`);
+    if (typeof vacant !== 'boolean') {
+      throw new TypeError(`${guest}: invalid vacancy receipt`);
+    }
     results.push({ guest, vacant });
   }
   const held = results.filter((spare) => !spare.vacant).map((spare) => spare.guest);
-  if (held.length) {
+  if (held.length > 0) {
     throw new Error(
       `${held.join(', ')} ${held.length === 1 ? 'holds' : 'hold'} a lab deployment outside the ` +
         `${voters}-voter topology; deploy or reset with the voter count it was deployed with.`,
@@ -346,7 +369,7 @@ async function deploy(
   if (media && !binaries.some((file) => file.name === 'vm-supervisor')) {
     throw new Error('VM placement requires a supervised phase 1 build.');
   }
-  const baseline = after ? JSON.parse(read(after, 262144)) : null;
+  const baseline = after ? JSON.parse(read(after, 262_144)) : null;
   const previousLeader = baseline?.raft_leader;
   if (
     after &&
@@ -373,7 +396,7 @@ async function deploy(
     slots
       .filter((other) => other !== slot)
       .map((other) => other.endpoint)
-      .sort();
+      .toSorted();
   const rpc = async (slot, operation, input, ...args) => {
     try {
       return await transfer(
@@ -394,7 +417,7 @@ async function deploy(
         ],
         input === undefined ? [] : [Buffer.from(JSON.stringify(input))],
         45_000,
-        65536,
+        65_536,
       );
     } catch (error) {
       throw new Error(`${slot.guest}: ${operation}: ${error.message}`, { cause: error });
@@ -438,7 +461,9 @@ async function deploy(
       throw new Error(`${slot.guest}: installation identity changed during repair.`);
     }
   };
-  for (const slot of slots) slot.local = await inspect(slot);
+  for (const slot of slots) {
+    slot.local = await inspect(slot);
+  }
   if (new Set(slots.map((slot) => slot.local.address)).size !== slots.length) {
     throw new Error('Each guest needs a distinct management address.');
   }
@@ -447,9 +472,10 @@ async function deploy(
   const reshaped = slots.filter(
     (slot) =>
       slot.local.mesh_endpoints != null &&
-      JSON.stringify([...slot.local.mesh_endpoints].sort()) !== JSON.stringify(peerEndpoints(slot)),
+      JSON.stringify([...slot.local.mesh_endpoints].toSorted()) !==
+        JSON.stringify(peerEndpoints(slot)),
   );
-  if (reshaped.length) {
+  if (reshaped.length > 0) {
     throw new Error(
       `${reshaped.map((slot) => slot.guest).join(', ')}: deployed with a different topology than ` +
         `${voters} voters; reset with the voter count it was deployed with first.`,
@@ -463,7 +489,7 @@ async function deploy(
       local.lab_settings !== null &&
       !sameLabSettings(local.lab_settings, expected_role === 'control' ? plannedLab : noLab),
   );
-  if (labMismatch.length) {
+  if (labMismatch.length > 0) {
     throw new Error(
       `${labMismatch.map((slot) => slot.guest).join(', ')}: installed with different lab control ` +
         'settings than this deployment requests; deploy with the settings it was installed with, or reset first.',
@@ -471,7 +497,7 @@ async function deploy(
   }
   const unmarked =
     labRaftCuts || labLossProfile ? controls.filter(({ local }) => !local.lab_guest) : [];
-  if (unmarked.length) {
+  if (unmarked.length > 0) {
     throw new Error(
       `${unmarked.map((slot) => slot.guest).join(', ')}: lab control settings require the lab ` +
         'guest marker that the phase1 provisioner installs.',
@@ -506,8 +532,9 @@ async function deploy(
     throw new Error('A guest belongs to a different cluster.');
   }
   const knownIds = slots.flatMap(({ local }) => (local.identity ? [local.identity.node_id] : []));
-  if (new Set(knownIds).size !== knownIds.length)
+  if (new Set(knownIds).size !== knownIds.length) {
     throw new Error('Guest identities must be distinct.');
+  }
   if (slots.some(({ local }) => local.pending)) {
     throw new Error(
       'An interrupted enrolment needs its original offer before deployment can resume.',
@@ -517,7 +544,9 @@ async function deploy(
   const status = (slot) => rpc(slot, 'status');
   const verifyOptions = (observation) => {
     const committed = observation.bootstrapOptions;
-    if (committed == null) return false;
+    if (committed == null) {
+      return false;
+    }
     if (Object.entries(options).some(([key, value]) => committed[key] !== value)) {
       throw new Error('Live control bootstrap options differ from the deployment plan.');
     }
@@ -531,7 +560,9 @@ async function deploy(
   // Names only the slot, the term and the leader's slot, never raw status.
   const describeLeader = (slot, seen) => {
     const observed = leader(seen);
-    if (!observed) return `${slot.guest}: no known leader`;
+    if (!observed) {
+      return `${slot.guest}: no known leader`;
+    }
     const owner = controls.find(({ local }) => local.identity?.node_id === observed.nodeId);
     return `${slot.guest}: term ${observed.term} led by ${owner?.guest ?? 'a node outside the voter slots'}`;
   };
@@ -556,7 +587,7 @@ async function deploy(
           })
         );
       },
-      () => 'Last observation: ' + terms.join('; '),
+      () => `Last observation: ${terms.join('; ')}`,
       afterTermWaitMs,
     );
   }
@@ -568,31 +599,40 @@ async function deploy(
   async function finishMembership({ kind, operationId: id, expectedRevision }) {
     await until(`Could not commit ${kind} with a quorum.`, async () => {
       const { pending: intent } = await controlSet();
-      if (intent && intent.operationId !== id)
+      if (intent && intent.operationId !== id) {
         throw new Error('Membership intent changed during deployment.');
+      }
       if (intent?.checkpointRequired) {
         const archived = await submit(id, {
           action: 'archive',
           position: intent.checkpointRequired,
         });
-        if (!archived.position && !archived.retry) throw new Error(`Could not archive ${kind}.`);
+        if (!archived.position && !archived.retry) {
+          throw new Error(`Could not archive ${kind}.`);
+        }
         return false;
       }
       const applied = await submit(id, {
         action: 'apply',
         expectedRevision: intent?.jointRevision ?? expectedRevision,
       });
-      if (!applied.position && !applied.retry) throw new Error(`Could not apply ${kind}.`);
+      if (!applied.position && !applied.retry) {
+        throw new Error(`Could not apply ${kind}.`);
+      }
       return applied.position;
     });
   }
   async function membership(kind, change, id = randomUUID()) {
     const { current, pending } = await controlSet();
-    if (pending) throw new Error('A different membership change is pending.');
+    if (pending) {
+      throw new Error('A different membership change is pending.');
+    }
     const expectedRevision = revision(current);
     await until(`Could not prepare ${kind}.`, async () => {
       const prepared = await submit(id, { action: 'prepare', expectedRevision, change });
-      if (!prepared.position && !prepared.retry) throw new Error(`Could not prepare ${kind}.`);
+      if (!prepared.position && !prepared.retry) {
+        throw new Error(`Could not prepare ${kind}.`);
+      }
       return prepared.position;
     });
     await finishMembership({ kind, operationId: id, expectedRevision });
@@ -603,7 +643,9 @@ async function deploy(
     await install(seed);
   }
   const installation = seed.local.identity?.installation_id;
-  if (!installation) throw new Error('The seed has no replicated installation identity.');
+  if (!installation) {
+    throw new Error('The seed has no replicated installation identity.');
+  }
   await until('Could not confirm a control quorum via local status.', async () => {
     const seen = await status(seed);
     return leader(seen) && verifyOptions(seen);
@@ -639,7 +681,7 @@ async function deploy(
       .map((node) => node.id)
       .filter((id) => !activeIds.has(id)),
   ];
-  if (outside.length) {
+  if (outside.length > 0) {
     throw new Error(
       `The installation has ${new Set(outside).size} control or enrolled node(s) outside the ` +
         `${voters}-voter topology; deploy or reset with the voter count it was deployed with.`,
@@ -657,9 +699,13 @@ async function deploy(
           pending.nodes.length === 1 &&
           node &&
           controlIds().slice(1).includes(node);
-    if (!allowed) throw new Error('A different membership change is pending.');
+    if (!allowed) {
+      throw new Error('A different membership change is pending.');
+    }
     await finishMembership(pending);
-    if (pending.kind === 'update_endpoints') resumedEndpoints.add(node);
+    if (pending.kind === 'update_endpoints') {
+      resumedEndpoints.add(node);
+    }
     initial = await controlSet();
   }
   // With one voter the seed already equals the target set, but both hosts
@@ -690,7 +736,9 @@ async function deploy(
         await membership('add_learner', await rpc(member, 'request-control'));
       }
     }
-    if (!member.local.active || member.local.replacing_build) await install(member);
+    if (!member.local.active || member.local.replacing_build) {
+      await install(member);
+    }
     if (!settled && member.expected_role === 'control' && !resumedEndpoints.has(id)) {
       const op = endpointOperation(id);
       const expectedRevision = revision((await controlSet()).current);
@@ -703,7 +751,9 @@ async function deploy(
         );
         return (result.position || result.missing) && result;
       });
-      if (receipt.missing) await membership('update_endpoints', await rpc(member, 'endpoints'), op);
+      if (receipt.missing) {
+        await membership('update_endpoints', await rpc(member, 'endpoints'), op);
+      }
     }
   }
   if (!settled) {
@@ -734,8 +784,9 @@ async function deploy(
           nodes?.map((node) => node.id),
           slots.map((slot) => slot.local.identity?.node_id),
         )
-      )
+      ) {
         return false;
+      }
       return (
         slots.every((slot) => {
           const node = nodes.find((node) => node.id === slot.local.identity.node_id);
@@ -779,21 +830,31 @@ async function deploy(
         for (const [i, seen] of observations.entries()) {
           const slot = slots[i];
           const missing = [];
-          if (seen.service_state !== 'active') missing.push('active service');
-          if (seen.daemonRunning !== true) missing.push('running daemon');
-          if (!uuid.test(seen.boot_id)) missing.push('boot ID');
+          if (seen.service_state !== 'active') {
+            missing.push('active service');
+          }
+          if (seen.daemonRunning !== true) {
+            missing.push('running daemon');
+          }
+          if (!uuid.test(seen.boot_id)) {
+            missing.push('boot ID');
+          }
           if (slot.expected_role === 'control') {
-            if (!seen.storePresent || !seen.raftRunning) missing.push('running Raft store');
+            if (!seen.storePresent || !seen.raftRunning) {
+              missing.push('running Raft store');
+            }
             const observed = leader(seen);
-            if (!observed || !controlIds().includes(observed.nodeId))
+            if (!observed || !controlIds().includes(observed.nodeId)) {
               missing.push('known voter leader');
-            else if (
+            } else if (
               elected &&
               (observed.nodeId !== elected.nodeId || observed.term !== elected.term)
             ) {
               missing.push('leader and term matching the seed');
             }
-            if (!verifyOptions(seen)) missing.push('committed bootstrap options');
+            if (!verifyOptions(seen)) {
+              missing.push('committed bootstrap options');
+            }
           } else if (
             seen.storePresent !== false ||
             seen.raftRunning ||
@@ -801,7 +862,9 @@ async function deploy(
           ) {
             missing.push('host-only membership');
           }
-          if (seen.mesh?.gate !== 'open') missing.push('open mesh gate');
+          if (seen.mesh?.gate !== 'open') {
+            missing.push('open mesh gate');
+          }
           const peers = Array.isArray(seen.mesh?.peers) ? seen.mesh.peers : [];
           const verified = peers
             .filter((peer) => peer?.directPathVerified === true)
@@ -818,19 +881,25 @@ async function deploy(
               (other) => !verified.includes(other.local.identity.node_id),
             );
             missing.push(
-              absent.length
-                ? 'direct paths to ' + absent.map((other) => other.guest).join(', ')
+              absent.length > 0
+                ? `direct paths to ${absent.map((other) => other.guest).join(', ')}`
                 : 'exact peer set',
             );
           }
           const further = extra(slot, seen);
-          if (further) missing.push(further);
-          if (missing.length) pending.push(`${slot.guest}: ${missing.join(', ')}`);
+          if (further) {
+            missing.push(further);
+          }
+          if (missing.length > 0) {
+            pending.push(`${slot.guest}: ${missing.join(', ')}`);
+          }
         }
-        if (pending.length) return false;
+        if (pending.length > 0) {
+          return false;
+        }
         return { elected, observations };
       },
-      () => 'Last observation: ' + pending.join('; '),
+      () => `Last observation: ${pending.join('; ')}`,
     );
   let live = await verifyLive();
   if (baseline && live.elected.term <= previousLeader.term) {
@@ -853,7 +922,9 @@ async function deploy(
     const classify = (seen) => {
       const pin = seen?.renewalRosterPin;
       // Without a live report the pin reads null too; leader() needs one.
-      if (pin == null) return leader(seen) ? 'missing' : 'starting';
+      if (pin == null) {
+        return leader(seen) ? 'missing' : 'starting';
+      }
       const pinned = pin.revision;
       if (
         typeof pin.membershipChanged !== 'boolean' ||
@@ -864,8 +935,12 @@ async function deploy(
       ) {
         return 'invalid';
       }
-      if (pin.membershipChanged) return 'latched';
-      if (sameRevision(pinned)) return 'matching';
+      if (pin.membershipChanged) {
+        return 'latched';
+      }
+      if (sameRevision(pinned)) {
+        return 'matching';
+      }
       return pinned.index < expected.index ? 'stale' : 'divergent';
     };
     const states = {
@@ -904,27 +979,30 @@ async function deploy(
           seen: observations[i],
           state: classify(observations[i]),
         }));
-        if (done(pins) || performance.now() >= deadline) return pins;
+        if (done(pins) || performance.now() >= deadline) {
+          return pins;
+        }
         await delay(1000);
       }
     };
     const refuse = (pins, note) => {
       const blocked = pins.filter(({ state }) => state !== 'matching');
       throw new Error(
-        `Renewal pins do not match the settled roster revision (${at}): ` +
-          blocked.map(({ slot, state }) => `${slot.guest}: ${states[state]}`).join('; ') +
-          `. ${note}`,
+        `Renewal pins do not match the settled roster revision (${at}): ${blocked
+          .map(({ slot, state }) => `${slot.guest}: ${states[state]}`)
+          .join('; ')}. ${note}`,
       );
     };
     const persistent =
       'A pin and a latched refusal survive a restart, so deploy restarted nothing. ' +
       'Read canaverald status --local on each named voter, and reset the deployment if its pin cannot match.';
     let pins = await observePins((seen) => !seen.some(transient));
-    if (pins.some(({ state }) => state !== 'matching' && state !== 'missing'))
+    if (pins.some(({ state }) => state !== 'matching' && state !== 'missing')) {
       refuse(pins, persistent);
+    }
     const missing = pins.filter(({ state }) => state === 'missing').map(({ slot }) => slot);
     const prepared = [];
-    if (missing.length) {
+    if (missing.length > 0) {
       const names = missing.map((slot) => slot.guest).join(', ');
       const leading = missing.find(({ local }) => local.identity.node_id === live.elected.nodeId);
       if (!prepareRenewalPins) {
@@ -932,22 +1010,19 @@ async function deploy(
           voters - 1 <= voters / 2
             ? 'Restarting a voter would interrupt quorum. Automatic preparation is only available when forming ' +
               'a new voter set. Once no protected work depends on renewal, restart each unpinned service in turn: '
-            : 'Rerun the same deploy with --prepare-renewal-pins to restart them one at a ' +
-              'time while the other voters keep quorum' +
-              (leading ? `, except ${leading.guest}, which leads the control set` : '') +
-              ', or restart each yourself once it holds no protected work: ';
+            : `Rerun the same deploy with --prepare-renewal-pins to restart them one at a ` +
+              `time while the other voters keep quorum${
+                leading ? `, except ${leading.guest}, which leads the control set` : ''
+              }, or restart each yourself once it holds no protected work: `;
         throw new Error(
           `Renewal pins are missing on ${names} for the settled roster revision (${at}). ` +
-            'A voter pins the roster only when its service starts as a voter, and these started as learners. ' +
-            'Deploy restarted nothing. ' +
-            advice +
-            missing
+            `A voter pins the roster only when its service starts as a voter, and these started as learners. ` +
+            `Deploy restarted nothing. ${advice}${missing
               .map(
                 (slot) =>
                   `tools/lab/lab run ${slot.guest} --root -- systemctl restart canaveral-core.service`,
               )
-              .join('; ') +
-            '.',
+              .join('; ')}.`,
         );
       }
       if (leading) {
@@ -978,9 +1053,12 @@ async function deploy(
             { cause: error },
           );
         });
-        if (typeof result.restarted !== 'boolean')
-          throw new Error(`${slot.guest}: invalid renewal restart receipt`);
-        if (result.restarted) prepared.push(slot.guest);
+        if (typeof result.restarted !== 'boolean') {
+          throw new TypeError(`${slot.guest}: invalid renewal restart receipt`);
+        }
+        if (result.restarted) {
+          prepared.push(slot.guest);
+        }
         // Wait for quorum, every service and mesh path, and this voter's pin.
         await unchangedRoster();
         live = await verifyLive((other, seen) =>
@@ -1014,7 +1092,9 @@ async function deploy(
   // claims the lab controls: the plan on every voter, nothing on a host.
   for (const slot of slots) {
     const reported = await rpc(slot, 'lab-controls');
-    if (!validLabSettings(reported)) throw new Error(`${slot.guest}: invalid lab control receipt`);
+    if (!validLabSettings(reported)) {
+      throw new Error(`${slot.guest}: invalid lab control receipt`);
+    }
     if (!sameLabSettings(reported, slot.expected_role === 'control' ? plannedLab : noLab)) {
       throw new Error(
         `${slot.guest}: the running service carries different lab control settings than this ` +
@@ -1027,8 +1107,9 @@ async function deploy(
     const seen = live.observations[i];
     const addresses = seen.mesh.peers.map((peer) => peer.overlayAddress);
     const result = await rpc(slot, 'ping', addresses);
-    if (!sameIds(result.reachable, addresses))
+    if (!sameIds(result.reachable, addresses)) {
       throw new Error(`${slot.guest}: incomplete ping receipt`);
+    }
     pings.push({
       passed: result.reachable.length,
       expected: addresses.length,
@@ -1118,7 +1199,9 @@ async function reset(voters, checked) {
   process.once('SIGINT', cancel);
   try {
     for (const [guest] of active) {
-      if (interrupted) break;
+      if (interrupted) {
+        break;
+      }
       try {
         const result = await transfer(
           guest,
@@ -1157,14 +1240,17 @@ async function reset(voters, checked) {
       recovery_key,
     }),
   );
-  if (failed) process.exitCode = 1;
+  if (failed) {
+    process.exitCode = 1;
+  }
 }
 
 const [pin, manifest, ...args] = process.argv.slice(2);
 try {
   if (pin === 'reset') {
-    if (!/^--voters=[1-4]$/.test(manifest))
+    if (!/^--voters=[1-4]$/.test(manifest)) {
       throw new Error('Voters must be given once, from 1 to 4.');
+    }
     await reset(
       parseVoters([manifest]),
       args.map((guest) => guest.split(':')),

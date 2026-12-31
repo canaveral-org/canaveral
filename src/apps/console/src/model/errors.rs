@@ -679,7 +679,7 @@ pub const NO_CHECKPOINT_REQUIRED: Wording = w(
 /// that could not be read. `of` names which amount, where a form has several.
 pub fn invalid_amount(index: usize, of: Option<&str>) -> Wording {
     let field = ["CPU count", "memory", "disk", "GPU memory"][index];
-    let of = of.map(|of| format!(" for {of}")).unwrap_or_default();
+    let of = of.map_or_default(|of| format!(" for {of}"));
     let example = match index {
         0 => "as a number, such as 2 or 0.5",
         _ => "as a size, such as 8 GB",

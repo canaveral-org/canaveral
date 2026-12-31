@@ -59,16 +59,19 @@ function machine(t) {
     ['dev', 'dev-3'],
     ['nightly', 'nightly-3'],
     ['stable', 'stable-1'],
-  ])
+  ]) {
     write(`os/tracks/${track}/folder`, `${folder}\n`);
+  }
   // Puts these releases on the disk, each with the tries in the name of its boot file.
   const disk = (...names) => {
-    for (const folder of ['efi/EFI/Linux', 'dev'])
+    for (const folder of ['efi/EFI/Linux', 'dev']) {
       rmSync(join(dir, folder), { recursive: true, force: true });
+    }
     for (const name of names) {
       write(`efi/EFI/Linux/canaveral_${name}.efi`);
-      for (const part of ['canaveral', 'canaveral-verity'])
+      for (const part of ['canaveral', 'canaveral-verity']) {
         write(`dev/${part}_${name.split('+')[0]}`);
+      }
     }
   };
   disk('20261227.4');
@@ -80,7 +83,9 @@ function machine(t) {
     0o755,
   );
   write('hour', '12\n');
-  for (const name of ['flock', 'sync', 'udevadm']) write(name, '#!/bin/sh\n', 0o755);
+  for (const name of ['flock', 'sync', 'udevadm']) {
+    write(name, '#!/bin/sh\n', 0o755);
+  }
   // The control interface is not part of this image, so its restart is not there.
   write('systemctl', '#!/bin/sh\n[ "$1" = -q ] && exit 1\necho "$*" > restarts\n', 0o755);
   write(
@@ -93,15 +98,17 @@ function machine(t) {
     '#!/bin/sh\necho "$*" > installed\ncp run/canaveral-os/update.json during\n[ ! -e other ] || mv other var/canaveral-os/update.conf\n[ ! -e fails ] || exit 1\n[ ! -e boots ] || touch "efi/EFI/Linux/$(cat boots)"\n',
     0o755,
   );
-  const settings = (lines) => write('var/canaveral-os/update.conf', lines.join('\n') + '\n');
+  const settings = (lines) => write('var/canaveral-os/update.conf', `${lines.join('\n')}\n`);
   const list = (...names) =>
     write('list', names.map((name) => `${'0'.repeat(64)}  ${name}\n`).join(''));
   const update = (...args) => {
-    for (const name of ['installed', 'restarts']) rmSync(join(dir, name), { force: true });
+    for (const name of ['installed', 'restarts']) {
+      rmSync(join(dir, name), { force: true });
+    }
     const { status, stderr } = spawnSync('sh', ['update', ...args], {
       cwd: dir,
       encoding: 'utf8',
-      env: { PATH: dir + ':' + process.env.PATH },
+      env: { PATH: `${dir}:${process.env.PATH}` },
     });
     const installed = join(dir, 'installed');
     const report = JSON.parse(readFileSync(join(dir, 'run/canaveral-os/update.json'), 'utf8'));
@@ -129,7 +136,7 @@ function machine(t) {
   };
   const boots = () =>
     readdirSync(join(dir, 'efi/EFI/Linux'))
-      .sort()
+      .toSorted()
       .map((name) => name.slice('canaveral_'.length, -'.efi'.length));
   return {
     dir,
@@ -174,13 +181,13 @@ test('a machine installs the newest release of its own track and architecture', 
     track: 'dev',
     install: 'at-once',
     pendingVersion: '20261227.10',
-    checkedAt: 1798455600,
+    checkedAt: 1_798_455_600,
   });
   assert.equal(read('asked'), 'http://10.0.2.2:8080/dev-3/SHA256SUMS\n');
   assert.equal(read('keys'), './os/tracks/dev/keys.gpg\n');
   // Only the driver packs that the machine has. The boot file comes last.
   const definitions = join(dir, 'run/canaveral-os/update/definitions');
-  const names = readdirSync(definitions).sort();
+  const names = readdirSync(definitions).toSorted();
   assert.deepEqual(names, [
     '10-root.transfer',
     '11-root-verity.transfer',
@@ -202,7 +209,7 @@ test('a machine installs the newest release of its own track and architecture', 
 });
 
 test('a system that runs from memory only gets its boot file', (t) => {
-  const { dir, write, disk, settings, list, update, refuses, boots, read } = machine(t);
+  const { dir, write, disk, settings, list, update, boots, read } = machine(t);
   settings(['track=dev']);
   list(
     'canaveral-dev_20261228.1.memory-x86-64.efi',
@@ -237,10 +244,12 @@ test('a machine that keeps nothing installs nothing', (t) => {
   settings(['track=dev']);
   list('canaveral-dev_20261228.1.memory-x86-64.efi', future);
   write('cmdline', 'ro canaveral.memory=1 canaveral.state=none\n');
-  for (const action of [[], ['--status']])
+  for (const action of [[], ['--status']]) {
     assert.equal(refuses(/This machine keeps nothing/, 'idle', ...action).onTrial, false);
-  for (const action of ['--now', '--go-back'])
+  }
+  for (const action of ['--now', '--go-back']) {
     refuses(/This machine keeps nothing/, 'failed', action);
+  }
 });
 
 test('a machine asks the releases of this project unless it knows another server', (t) => {
@@ -334,10 +343,13 @@ test('each track has its own moment for an update, and the user can choose anoth
     ['09', '08-10', true],
     ['03', 'late', true],
   ]) {
-    write('hour', hour + '\n');
+    write('hour', `${hour}\n`);
     settings(['track=nightly', night && `night=${night}`]);
-    if (open) assert.equal(update().installs, '20261228.1', hour);
-    else refuses(/is available and is installed between \d\d:00 and \d\d:00 UTC/, 'waiting');
+    if (open) {
+      assert.equal(update().installs, '20261228.1', hour);
+    } else {
+      refuses(/is available and is installed between \d\d:00 and \d\d:00 UTC/, 'waiting');
+    }
   }
   // An installed release that waits for its restart is not offered again.
   write('efi/EFI/Linux/canaveral_20261228.1+3-0.efi');
@@ -458,7 +470,7 @@ test('settings that change during an update count before the restart', (t) => {
   const change = (...lines) => {
     disk('20261227.4');
     settings(['track=dev']);
-    write('other', lines.join('\n') + '\n');
+    write('other', `${lines.join('\n')}\n`);
     write('boots', 'canaveral_20261228.1+3-0.efi');
     const { installs, restarts, report } = update();
     assert.equal(installs, '20261228.1');
@@ -605,7 +617,7 @@ test('an update carries only the used part of a slot, all of it with checksums',
     return raw;
   };
   const checksums = (blocks, { version = 1, algorithm = 'sha256', block = 4096 } = {}) => {
-    const raw = Buffer.alloc(65536);
+    const raw = Buffer.alloc(65_536);
     raw.write('verity');
     raw.writeUInt32LE(version, 8);
     raw.write(algorithm, 32);
@@ -633,7 +645,7 @@ test('an update carries only the used part of a slot, all of it with checksums',
   assert.match(trim(used, checksums(129))[1], /has data after 528384 bytes/);
   assert.match(trim(slot(129, 1 << 20), checksums(129).subarray(0, 8192))[1], /shorter/);
   for (const broken of [
-    Buffer.alloc(65536),
+    Buffer.alloc(65_536),
     checksums(9, { version: 0 }),
     checksums(9, { algorithm: 'sha1' }),
   ]) {

@@ -190,10 +190,10 @@ fn plan(
             if *role != OrganisationRole::Owner {
                 other_org_owner(reader, object, &member)?;
             }
-            let account = if member.role != *role {
-                member.account_id
-            } else {
+            let account = if member.role == *role {
                 None
+            } else {
+                member.account_id
             };
             member.role = *role;
             let mut plan = Plan::returning(

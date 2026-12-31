@@ -118,13 +118,12 @@ fn query_type(
         .and_then(|r| r.strip_prefix("#/components/schemas/"));
     let resolved = resolve(contract, schema)?;
     if let Some(values) = string_values(resolved) {
-        let ty = match reference {
-            Some(component) => format!("crate::types::{component}"),
-            None => {
-                let ty = format!("{}{}", pascal(&operation.id), pascal(name));
-                enums.inline.push((ty.clone(), values));
-                ty
-            }
+        let ty = if let Some(component) = reference {
+            format!("crate::types::{component}")
+        } else {
+            let ty = format!("{}{}", pascal(&operation.id), pascal(name));
+            enums.inline.push((ty.clone(), values));
+            ty
         };
         enums.all.insert(ty.clone());
         return Ok(QueryType { ty, default: false });
@@ -136,7 +135,7 @@ fn query_type(
             let small = resolved
                 .get("maximum")
                 .and_then(Value::as_u64)
-                .is_some_and(|maximum| maximum <= u64::from(u16::MAX));
+                .is_some_and(|maximum| u16::try_from(maximum).is_ok());
             if small { "u16" } else { "u64" }.to_owned()
         }
         Some("array") => {

@@ -494,7 +494,7 @@ impl DatabasesScreen {
         };
         let reload = reload_databases(organisation, project);
         let version = database.version;
-        let name = database.spec.name.clone();
+        let name = database.spec.name;
         let mut form = Form::default();
         let mut change = Change::new(
             words::DELETE_TITLE,
@@ -697,8 +697,8 @@ impl DatabasesScreen {
                 };
                 let services = names
                     .as_ref()
-                    .filter(|names| !ServiceName::offered(names).is_empty())
-                    .is_none()
+                    .as_ref()
+                    .is_none_or(|names| ServiceName::offered(names).is_empty())
                     .then(|| self.services_state(chosen, cx));
                 kit::page("database-page")
                     .children(problem)
@@ -771,7 +771,7 @@ impl DatabasesScreen {
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |volumes| {
-                let nodes = nodes.map(Vec::as_slice).unwrap_or_default();
+                let nodes = nodes.map_or_default(Vec::as_slice);
                 let cards = volume_rows(volumes, services.as_deref(), nodes)
                     .iter()
                     .map(volume_card)

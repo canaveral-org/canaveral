@@ -147,9 +147,12 @@ const measurement = (bound, n) =>
 function measurements({ skip = [] } = {}) {
   const list = [];
   for (const [bound, rule] of Object.entries(boundRules)) {
-    const subjects =
-      rule.subjects === 'host' ? [5, 6] : rule.subjects === 'voters' ? [1, 2] : [1, 2, 5, 6];
-    for (const n of subjects) if (!skip.includes(`${bound} ${n}`)) list.push(measurement(bound, n));
+    const subjects = { host: [5, 6], voters: [1, 2] }[rule.subjects] ?? [1, 2, 5, 6];
+    for (const n of subjects) {
+      if (!skip.includes(`${bound} ${n}`)) {
+        list.push(measurement(bound, n));
+      }
+    }
   }
   return list;
 }
@@ -237,7 +240,9 @@ function pair(scenario = {}) {
       assert.equal(operation, 'status');
       calls.push(['status', slot.guest]);
       settle();
-      if (slot.role === 'control' && down(slot.guest)) return { service_state: 'activating' };
+      if (slot.role === 'control' && down(slot.guest)) {
+        return { service_state: 'activating' };
+      }
       const state = {
         service_state: 'active',
         boot_id: slot.boot_id,
@@ -398,13 +403,16 @@ function pair(scenario = {}) {
       const voter = sim.voters[slot.guest];
       assert.equal(invocation, voter.invocation);
       assert.equal(voter.file, 'current');
-      if (scenario.restartFails === slot.guest)
+      if (scenario.restartFails === slot.guest) {
         throw new Error('Guest transfer or verification failed.');
+      }
       voter.invocation = voter.invocation.replace(/^./, 'f');
       voter.loaded = { state: 'loaded', version: String(version), digest: `sha256:${profileSha}` };
       sim.clock += 2000;
       voter.downUntil = sim.clock + (scenario.downMs?.[slot.guest] ?? 3000);
-      if (voter.node === sim.leader) sim.leader = null;
+      if (voter.node === sim.leader) {
+        sim.leader = null;
+      }
       scenario.afterRestart?.(sim, slot.guest);
       return { restarted: true, invocation: voter.invocation, loaded: voter.loaded };
     },
@@ -472,13 +480,15 @@ test('phase1 pair apply restarts the follower then the leader inside the live le
     assert.ok(step.recovered_ms <= limits.recovery_ms, String(step.recovered_ms));
     assert.ok(step.grants_resumed[e1] > 0 && step.grants_resumed[e2] > 0);
   }
-  for (const summary of Object.values(result.confirmed)) assert.deepEqual(summary, expected);
+  for (const summary of Object.values(result.confirmed)) {
+    assert.deepEqual(summary, expected);
+  }
   assert.deepEqual(result.loss_pins, {
     'cvl-lab-c1': { status: 'none' },
     'cvl-lab-c2': { status: 'none' },
   });
   // Only the lab file and the managed daemon change: no fault, no database write, no leadership request.
-  assert.deepEqual([...new Set(io.calls.map(([verb]) => verb))].sort(), [
+  assert.deepEqual([...new Set(io.calls.map(([verb]) => verb))].toSorted(), [
     'build',
     'host',
     'inspect',
@@ -558,7 +568,9 @@ test('phase1 pair apply refuses before any change', async () => {
       {},
       {
         onBuild: (sim, slot, row) => {
-          if (slot.guest === 'cvl-lab-h2') row.replacing_build = true;
+          if (slot.guest === 'cvl-lab-h2') {
+            row.replacing_build = true;
+          }
         },
       },
       /cvl-lab-h2 does not run the receipt's build/,
@@ -567,7 +579,9 @@ test('phase1 pair apply refuses before any change', async () => {
       {},
       {
         onBuild: (sim, slot, row) => {
-          if (slot.guest === 'cvl-lab-c1') row.build_sha256 = 'c'.repeat(64);
+          if (slot.guest === 'cvl-lab-c1') {
+            row.build_sha256 = 'c'.repeat(64);
+          }
         },
       },
       /cvl-lab-c1 does not run the receipt's build/,
@@ -576,7 +590,9 @@ test('phase1 pair apply refuses before any change', async () => {
       {},
       {
         onBuild: (sim, slot, row) => {
-          if (slot.guest === 'cvl-lab-c2') row.lab_settings.lab_raft_cuts = true;
+          if (slot.guest === 'cvl-lab-c2') {
+            row.lab_settings.lab_raft_cuts = true;
+          }
         },
       },
       /lab control settings differ/,
@@ -586,7 +602,9 @@ test('phase1 pair apply refuses before any change', async () => {
       {},
       {
         onStatus: (sim, slot, state) => {
-          if (slot.guest === 'cvl-lab-c2') state.lossPins = pinned;
+          if (slot.guest === 'cvl-lab-c2') {
+            state.lossPins = pinned;
+          }
         },
       },
       /cvl-lab-c2 holds 1 unresolved loss pin/,
@@ -595,7 +613,9 @@ test('phase1 pair apply refuses before any change', async () => {
       {},
       {
         onStatus: (sim, slot, state) => {
-          if (slot.guest === 'cvl-lab-c1') state.lossPins = { status: 'none', count: 0 };
+          if (slot.guest === 'cvl-lab-c1') {
+            state.lossPins = { status: 'none', count: 0 };
+          }
         },
       },
       /invalid lossPins/,
@@ -604,7 +624,9 @@ test('phase1 pair apply refuses before any change', async () => {
       {},
       {
         onStatus: (sim, slot, state) => {
-          if (slot.role === 'control') state.renewalRosterPin.revision.index = 10;
+          if (slot.role === 'control') {
+            state.renewalRosterPin.revision.index = 10;
+          }
         },
       },
       /not the receipt's settled revision/,
@@ -613,7 +635,9 @@ test('phase1 pair apply refuses before any change', async () => {
       {},
       {
         onStatus: (sim, slot, state) => {
-          if (slot.role === 'control' && sim.clock > 0) state.raftLeader.term = 5;
+          if (slot.role === 'control' && sim.clock > 0) {
+            state.raftLeader.term = 5;
+          }
         },
       },
       /leader changed/,
@@ -646,7 +670,9 @@ test('phase1 pair apply refuses before any change', async () => {
       {},
       {
         onSleep: (sim) => {
-          if (sim.clock >= 4000) sim.supervisorPid['cvl-lab-h2'] = '801';
+          if (sim.clock >= 4000) {
+            sim.supervisorPid['cvl-lab-h2'] = '801';
+          }
         },
       },
       /VM supervisor restarted/,
@@ -710,8 +736,12 @@ function shortPair({ step = 'cvl-lab-c2', forMs = Infinity, leftMs = 40_000, ...
       (step === 'cvl-lab-c2' ||
         (io.sim.voters['cvl-lab-c2'].loaded.state === 'loaded' &&
           io.calls.filter(([verb]) => verb === 'inspect').length >= 4));
-    if (due) io.sim.shortAt ??= io.sim.clock;
-    if (io.sim.shortAt === undefined || io.sim.clock >= io.sim.shortAt + forMs) return value;
+    if (due) {
+      io.sim.shortAt ??= io.sim.clock;
+    }
+    if (io.sim.shortAt === undefined || io.sim.clock >= io.sim.shortAt + forMs) {
+      return value;
+    }
     return value.map((row) =>
       row.event === 'deadline'
         ? { ...row, deadline_ns: String(boottime + BigInt(leftMs) * 1_000_000n) }
@@ -753,8 +783,10 @@ test('phase1 pair apply waits for a short lease to refresh and rechecks every ga
       .map(([verb]) => verb)
       .lastIndexOf('inspect');
     const before = io.calls.slice(0, sample).map(([verb]) => verb);
-    const last = before.slice(before.lastIndexOf('supervisor') + 1);
-    for (const verb of ['status', 'build', 'observe']) assert.ok(last.includes(verb), verb);
+    const last = new Set(before.slice(before.lastIndexOf('supervisor') + 1));
+    for (const verb of ['status', 'build', 'observe']) {
+      assert.ok(last.has(verb), verb);
+    }
     assert.deepEqual(
       io.calls.slice(sample + 1, place).map(([verb]) => verb),
       ['host', 'supervisor', 'host', 'supervisor'],
@@ -801,17 +833,23 @@ test('phase1 pair apply stops a lease wait when a gate fails or the state change
   const during = (sim) => sim.shortAt !== undefined && sim.clock > sim.shortAt;
   const onStatus = (change) => ({
     onStatus: (sim, slot, state) => {
-      if (during(sim) && slot.role === 'control') change(state, slot);
+      if (during(sim) && slot.role === 'control') {
+        change(state, slot);
+      }
     },
   });
   const onBuild = (change) => ({
     onBuild: (sim, slot, row) => {
-      if (during(sim) && slot.role === 'control') change(row);
+      if (during(sim) && slot.role === 'control') {
+        change(row);
+      }
     },
   });
   const onSleep = (change) => ({
     onSleep: (sim) => {
-      if (during(sim)) change(sim);
+      if (during(sim)) {
+        change(sim);
+      }
     },
   });
   const cases = [
@@ -918,8 +956,9 @@ test('phase1 pair apply aborts when recovery outlasts its bound, a pin appears, 
     [
       {
         afterRestart: (sim, guest) => {
-          if (guest === 'cvl-lab-c2')
+          if (guest === 'cvl-lab-c2') {
             sim.pins['cvl-lab-c1'] = { status: 'pinned', count: 2, oldest: [] };
+          }
         },
       },
       /After restarting cvl-lab-c2: cvl-lab-c1 holds 2 unresolved loss pin/,
@@ -933,7 +972,7 @@ test('phase1 pair apply aborts when recovery outlasts its bound, a pin appears, 
     [
       {
         afterRestart: (sim, guest) => {
-          if (guest === 'cvl-lab-c2')
+          if (guest === 'cvl-lab-c2') {
             sim.extraRenewal = {
               execution: e3,
               node: node(6),
@@ -941,6 +980,7 @@ test('phase1 pair apply aborts when recovery outlasts its bound, a pin appears, 
               workload: workload2,
               grants: 1,
             };
+          }
         },
       },
       /granted renewal to an execution that did not hold one before: .*000003/,
@@ -949,7 +989,9 @@ test('phase1 pair apply aborts when recovery outlasts its bound, a pin appears, 
     [
       {
         afterRestart: (sim, guest) => {
-          if (guest === 'cvl-lab-c2') sim.scopes['cvl-lab-h2'] = [e2, e3];
+          if (guest === 'cvl-lab-c2') {
+            sim.scopes['cvl-lab-h2'] = [e2, e3];
+          }
         },
       },
       /cvl-lab-h2 runs .* not exactly its live execution/,
@@ -958,7 +1000,9 @@ test('phase1 pair apply aborts when recovery outlasts its bound, a pin appears, 
     [
       {
         afterRestart: (sim, guest) => {
-          if (guest === 'cvl-lab-c2') sim.term = 3;
+          if (guest === 'cvl-lab-c2') {
+            sim.term = 3;
+          }
         },
       },
       /After restarting cvl-lab-c2: the leader changed to .* in term 3/,
@@ -967,7 +1011,9 @@ test('phase1 pair apply aborts when recovery outlasts its bound, a pin appears, 
     [
       {
         afterRestart: (sim, guest) => {
-          if (guest === 'cvl-lab-c2') sim.leader = node(2);
+          if (guest === 'cvl-lab-c2') {
+            sim.leader = node(2);
+          }
         },
       },
       /the leader changed to .*2 in term 4/,
@@ -988,8 +1034,9 @@ test('phase1 pair apply aborts when recovery outlasts its bound, a pin appears, 
   let resumed = 0;
   const late = pair({
     onSleep: (sim) => {
-      if (sim.voters['cvl-lab-c2'].loaded.state === 'loaded' && sim.term === 4 && ++resumed === 8)
+      if (sim.voters['cvl-lab-c2'].loaded.state === 'loaded' && sim.term === 4 && ++resumed === 8) {
         sim.term = 6;
+      }
     },
   });
   const moved = await applyPairTiming(input(), late, limits);

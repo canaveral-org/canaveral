@@ -126,7 +126,10 @@ fn detach_request(
     ))
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 fn grow_request(
     node: NodeActor,
     work: PermanentWork,

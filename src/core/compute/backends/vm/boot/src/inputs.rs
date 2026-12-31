@@ -76,7 +76,7 @@ pub fn verify_inputs(
             return Err("duplicate local input path".into());
         }
         // A byte bound is mandatory even for archives. No extraction or execution occurs.
-        if local.size == 0 || local.size > 8u64 << 30 {
+        if local.size == 0 || local.size > 8_u64 << 30 {
             return Err(format!("input size outside 1..8 GiB: {}", local.role).into());
         }
         held.push(
@@ -94,7 +94,7 @@ pub fn verify_inputs(
     }
     for (pin, kind, limit) in [
         (&recipe.kernel, "kernel", 256 << 20),
-        (&recipe.rootfs, "rootfs", 8u64 << 30),
+        (&recipe.rootfs, "rootfs", 8_u64 << 30),
         (&recipe.bootstrap, "bootstrap", 64 << 20),
     ] {
         if !paths.insert(pin.path.clone()) {

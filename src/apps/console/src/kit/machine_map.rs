@@ -22,7 +22,7 @@ const FADE: Duration = Duration::from_millis(140);
 pub(crate) fn width_probe(
     report: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    canvas(report, |_, _, _, _| {})
+    canvas(report, |_, (), _, _| {})
         .absolute()
         .top_0()
         .left_0()

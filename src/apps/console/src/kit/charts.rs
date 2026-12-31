@@ -318,7 +318,7 @@ pub(crate) fn counted(
 
 /// What a line leads to: its name, which goes on below when there is no room, and
 /// what stays whole beside it, such as a port.
-pub struct End {
+pub(crate) struct End {
     name: String,
     detail: Option<String>,
 }

@@ -7,8 +7,12 @@
   "scripts": {
     "setup": "npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund && npm run hooks",
     "hooks": "git config core.hooksPath .githooks",
+    "format": "node tools/ci/style.mjs format",
+    "format:check": "node tools/ci/style.mjs format --check",
+    "lint": "node tools/ci/style.mjs lint",
+    "lint:fix": "node tools/ci/style.mjs lint --fix && node tools/ci/style.mjs format",
     "check:stack": "node tools/ci/check-stack.mjs",
-    "test:tools": "node --test tools/ci/check-boundaries.test.mjs tools/ci/check-no-python.test.mjs tools/ci/githooks.test.mjs tools/build/*.test.mjs tools/release/*.test.mjs",
+    "test:tools": "node --test tools/ci/check-boundaries.test.mjs tools/ci/check-no-python.test.mjs tools/ci/githooks.test.mjs tools/ci/style.test.mjs tools/build/*.test.mjs tools/release/*.test.mjs",
     "check:no-python": "node tools/ci/check-no-python.mjs",
     "check:boundaries": "node tools/ci/check-boundaries.mjs",
     "generate": "node tools/build/generate.mjs",

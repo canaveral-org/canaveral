@@ -840,7 +840,7 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
     assert_eq!(
         listed(&tx),
         [
-            (second.id, high.clone(), since_second),
+            (second.id, high, since_second),
             (first.id, "Low".into(), since_first),
         ]
     );

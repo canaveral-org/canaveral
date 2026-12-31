@@ -23,7 +23,7 @@ function testClient(mutate) {
     const data = { run, slot, verb, owner: args[0], boot, uptime: '5.10', result: 'played' };
     const output = { code: 0 };
     mutate?.(data, output);
-    return { stdout: JSON.stringify(data) + '\n', ...output };
+    return { stdout: `${JSON.stringify(data)}\n`, ...output };
   };
   const ask = client({
     run,
@@ -66,7 +66,7 @@ test('storage service binds results to the run, guest, storage owner, operation 
     { uptime: '4.99' },
     { uptime: '5' },
     { uptime: 5.11 },
-    { uptime: '9'.repeat(500) + '.11' },
+    { uptime: `${'9'.repeat(500)}.11` },
   ]) {
     const bad = testClient((facts) => Object.assign(facts, fields));
     await assert.rejects(probe(bad));
@@ -99,12 +99,14 @@ test('storage service stops on incomplete, interrupted, duplicated or failed gue
 async function drive(calls, fail, secondDigest = digest) {
   const log = (step) => {
     calls.push(step);
-    if (fail === step) throw new Error('injected');
+    if (fail === step) {
+      throw new Error('injected');
+    }
   };
   await exercise({
-    expect: async (slot, verb, expected) => log(slot + ':' + verb + '=' + expected),
+    expect: async (slot, verb, expected) => log(`${slot}:${verb}=${expected}`),
     call: async (slot, verb) => {
-      log(slot + ':' + verb);
+      log(`${slot}:${verb}`);
       return slot === 'a' ? digest : secondDigest;
     },
     observe: (step) => log(step),
@@ -120,7 +122,7 @@ async function drive(calls, fail, secondDigest = digest) {
       log(name);
     },
     run: async (_kind, slot, verb, owner, expected) => {
-      log(slot + ':' + verb + '/' + owner + (expected ? '=' + expected : ''));
+      log(`${slot}:${verb}/${owner}${expected ? `=${expected}` : ''}`);
     },
   });
 }
@@ -133,30 +135,30 @@ test('storage service isolates each secondary during playback and unmounts befor
     ...['a', 'b'].flatMap((s) => {
       const t = s === 'a' ? 'b' : 'a';
       return [
-        s + ':primary=primary',
-        s + '-promoted',
-        s + ':export/' + s,
-        s + ':check-export/' + s,
-        'c:attach/' + s,
-        'c:check-attach/' + s,
-        'c:mount/' + s + '=mounted',
-        'c:check-attach/' + s + '=mounted',
-        'c:start/' + s + '=healthy',
-        s + '-serving',
-        t + ':cut-secondary=isolated',
-        s + '-degraded',
-        'c:probe/' + s + '=played',
-        s + '-played',
-        t + ':heal=healed',
-        s + '-rejoined',
-        'c:verify/' + s + '=healthy',
-        'c:stop/' + s + '=unmounted',
-        'c:check-attach/' + s + '=unmounted',
-        'c:detach/' + s,
-        s + ':withdraw/' + s,
-        s + '-withdrawn',
-        s + ':secondary=secondary',
-        s + '-offline',
+        `${s}:primary=primary`,
+        `${s}-promoted`,
+        `${s}:export/${s}`,
+        `${s}:check-export/${s}`,
+        `c:attach/${s}`,
+        `c:check-attach/${s}`,
+        `c:mount/${s}=mounted`,
+        `c:check-attach/${s}=mounted`,
+        `c:start/${s}=healthy`,
+        `${s}-serving`,
+        `${t}:cut-secondary=isolated`,
+        `${s}-degraded`,
+        `c:probe/${s}=played`,
+        `${s}-played`,
+        `${t}:heal=healed`,
+        `${s}-rejoined`,
+        `c:verify/${s}=healthy`,
+        `c:stop/${s}=unmounted`,
+        `c:check-attach/${s}=unmounted`,
+        `c:detach/${s}`,
+        `${s}:withdraw/${s}`,
+        `${s}-withdrawn`,
+        `${s}:secondary=secondary`,
+        `${s}-offline`,
       ];
     }),
     'c:down=down',
@@ -193,45 +195,61 @@ test('storage service requires idle consumers and both exports gone before clean
       (trial) =>
       async ({ role, verb, args }) => {
         const slot = { target: 'a', first: 'b', second: 'c' }[role];
-        calls.push(slot + ':' + verb);
+        calls.push(`${slot}:${verb}`);
         assert.deepEqual(args, ['service']);
         assert.equal(trial, run);
-        if (verb === 'cleanup' && blocked === 'cleanup-' + slot) return { code: 1 };
-        if (verb === 'pre-clean' && blocked === 'interrupt') return { code: null, aborted: true };
-        const value = verb === 'cleanup' ? 'clean' : slot === blocked ? 'busy' : 'idle';
+        if (verb === 'cleanup' && blocked === `cleanup-${slot}`) {
+          return { code: 1 };
+        }
+        if (verb === 'pre-clean' && blocked === 'interrupt') {
+          return { code: null, aborted: true };
+        }
+        let value;
+        if (verb === 'cleanup') {
+          value = 'clean';
+        } else if (slot === blocked) {
+          value = 'busy';
+        } else {
+          value = 'idle';
+        }
         const clock = boot.slice(0, -1) + slot;
-        return { code: 0, stdout: [run, slot, verb, clock, '5.00', value].join(' ') + '\n' };
+        return { code: 0, stdout: `${[run, slot, verb, clock, '5.00', value].join(' ')}\n` };
       };
     try {
       const result = await replicate(
-        ['--confirm=disposable-lab-volume-guests', '--cleanup=' + run, dir],
+        ['--confirm=disposable-lab-volume-guests', `--cleanup=${run}`, dir],
         { CANAVERAL_LAB_PROFILE: 'cluster', CANAVERAL_LAB_HOME: '/private/lab' },
         {
           runnerFor,
-          serviceFor: () => {
-            return () => assert.fail('unexpected service start');
-          },
+          serviceFor: () => () => assert.fail('unexpected service start'),
           serviceClaim: 'test',
         },
       );
       const evidence = JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8'));
-      assert.equal(result, blocked === 'interrupt' ? 4 : blocked ? 1 : 0);
-      assert.equal(
-        evidence.status,
-        blocked === 'interrupt' ? 'interrupted' : blocked ? 'failed' : 'cleaned',
-      );
+      let expected = { result: 0, status: 'cleaned' };
+      if (blocked === 'interrupt') {
+        expected = { result: 4, status: 'interrupted' };
+      } else if (blocked) {
+        expected = { result: 1, status: 'failed' };
+      }
+      assert.equal(result, expected.result);
+      assert.equal(evidence.status, expected.status);
       assert.equal(evidence.claim, null);
       assert.equal(JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')).claim, null);
       assert.equal(evidence.cleanup.clean, !blocked);
+      const allResidues = blocked ? ['a', 'b', 'c'] : [];
       assert.deepEqual(
         evidence.cleanup.residues,
-        blocked === 'cleanup-b' ? ['b', 'c'] : blocked ? ['a', 'b', 'c'] : [],
+        blocked === 'cleanup-b' ? ['b', 'c'] : allResidues,
       );
       const cleanup = calls.filter((step) => step.endsWith(':cleanup'));
-      if (blocked === 'cleanup-a') assert.deepEqual(cleanup, ['a:cleanup']);
-      else if (blocked === 'cleanup-b') assert.deepEqual(cleanup, ['a:cleanup', 'b:cleanup']);
-      else if (blocked) assert.deepEqual(cleanup, []);
-      else
+      if (blocked === 'cleanup-a') {
+        assert.deepEqual(cleanup, ['a:cleanup']);
+      } else if (blocked === 'cleanup-b') {
+        assert.deepEqual(cleanup, ['a:cleanup', 'b:cleanup']);
+      } else if (blocked) {
+        assert.deepEqual(cleanup, []);
+      } else {
         assert.deepEqual(calls, [
           'a:pre-clean',
           'b:pre-clean',
@@ -240,6 +258,7 @@ test('storage service requires idle consumers and both exports gone before clean
           'b:cleanup',
           'c:cleanup',
         ]);
+      }
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -254,7 +273,7 @@ test('storage service embeds the exact guest guards, limits formatting to the fi
   );
   assert.equal(spawnSync('bash', ['-n'], { input: compute }).status, 0);
   const mount = compute.slice(compute.indexOf('mount_volume()'), compute.indexOf('idle()'));
-  assert.ok(mount.indexOf('identify') >= 0);
+  assert.ok(mount.includes('identify'));
   assert.ok(mount.indexOf('if [[ $owner == a ]]') < mount.indexOf('mkfs.ext4'));
   assert.match(
     mount,

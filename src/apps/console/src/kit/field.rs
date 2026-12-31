@@ -202,7 +202,7 @@ impl Field {
                 input.update(cx, |state, cx| state.set_value(text, window, cx));
             }
             FieldState::Multiline(input) => {
-                input.update(cx, |state, cx| state.set_value(text, window, cx))
+                input.update(cx, |state, cx| state.set_value(text, window, cx));
             }
         }
     }

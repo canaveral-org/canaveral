@@ -56,7 +56,7 @@ pub fn install(archive: impl Read, store: &Path) -> io::Result<()> {
     let pin = engine_pin(architecture()?);
     let mut bytes = Vec::new();
     archive.take(ARCHIVE_MAX + 1).read_to_end(&mut bytes)?;
-    engine_store::verify_digest(&bytes[..], pin.archive_sha256)
+    engine_store::verify_digest(&*bytes, pin.archive_sha256)
         .map_err(|_| refused("the archive is not the pinned Firecracker release"))?;
     let target = engine_directory(store)?;
     let version = target.parent().ok_or(io::ErrorKind::InvalidInput)?;

@@ -273,16 +273,13 @@ async fn observation_commits_return_receipts_that_the_next_proposal_matches() {
         if let Some(version) = expected {
             assert_eq!(if_match, version, "{command:?}");
         }
-        match receipt_version(applied) {
-            Some(version) => {
-                assert!(version >= if_match);
-                receipts += 1;
-                expected = Some(version);
-            }
-            None => {
-                assert_eq!(*applied, Applied::Empty, "{command:?}");
-                expected = Some(if_match);
-            }
+        if let Some(version) = receipt_version(applied) {
+            assert!(version >= if_match);
+            receipts += 1;
+            expected = Some(version);
+        } else {
+            assert_eq!(*applied, Applied::Empty, "{command:?}");
+            expected = Some(if_match);
         }
     }
     assert!(

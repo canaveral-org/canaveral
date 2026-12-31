@@ -378,23 +378,22 @@ impl<'r, R: Reader> Sight<'r, R> {
     }
 
     fn sees(&mut self, project: ProjectScope, borrowed: bool) -> Decision<bool> {
-        let (permanent, ephemeral) = match self.projects.get(&project) {
-            Some(known) => *known,
-            None => {
-                let may = |action| match check(
-                    self.reader,
-                    self.identity,
-                    action,
-                    Target::Project(project),
-                ) {
-                    Ok(()) => Ok(true),
-                    Err(Failure::Rejected(_)) => Ok(false),
-                    Err(error) => Err(error),
-                };
-                let sight = (may(Action::ReadPermanent)?, may(Action::ReadEphemeral)?);
-                self.projects.insert(project, sight);
-                sight
-            }
+        let (permanent, ephemeral) = if let Some(known) = self.projects.get(&project) {
+            *known
+        } else {
+            let may = |action| match check(
+                self.reader,
+                self.identity,
+                action,
+                Target::Project(project),
+            ) {
+                Ok(()) => Ok(true),
+                Err(Failure::Rejected(_)) => Ok(false),
+                Err(error) => Err(error),
+            };
+            let sight = (may(Action::ReadPermanent)?, may(Action::ReadEphemeral)?);
+            self.projects.insert(project, sight);
+            sight
         };
         Ok(if borrowed { ephemeral } else { permanent })
     }

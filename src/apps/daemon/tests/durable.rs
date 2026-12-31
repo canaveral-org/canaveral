@@ -3716,7 +3716,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         break;
                     }
                     "control_quorum_unavailable" => {
-                        tokio::time::sleep(Duration::from_millis(100)).await
+                        tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                     _ => panic!("unexpected follower response {problem}"),
                 }

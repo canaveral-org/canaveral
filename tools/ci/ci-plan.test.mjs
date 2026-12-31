@@ -145,13 +145,14 @@ for (const [label, paths, enabled, full, inputs] of [
     false,
   ],
   ['full event or failed comparison', null, [], true],
-])
+]) {
   test(label, () => {
     const result = classify(paths, cargo, inputs);
     assert.equal(result.full, full);
     const selected = Object.keys(result.areas).filter((area) => result.areas[area]);
-    assert.deepEqual(selected.sort(), (full ? Object.keys(result.areas) : enabled).sort());
+    assert.deepEqual(selected.toSorted(), (full ? Object.keys(result.areas) : enabled).toSorted());
   });
+}
 
 test('checker helpers select source validation and local inventories without scheduling product builds', () => {
   const validate = {
@@ -167,7 +168,7 @@ test('checker helpers select source validation and local inventories without sch
     },
   };
   for (const file of ['check-coverage.test.mjs', 'vm.coverage.mjs', 'linux-mesh.coverage.mjs']) {
-    const scope = classify(['tools/ci/' + file], cargo);
+    const scope = classify([`tools/ci/${file}`], cargo);
     assert.equal(scope.full, false, file);
     const plan = planJobs(scope, validate, core);
     assert.deepEqual(plan.jobs, ['validate'], file);
@@ -202,8 +203,8 @@ test('lease models and lab harness select local suites only', () => {
   ]) {
     const scope = classify([path], cargo);
     assert.equal(scope.full, false, path);
-    assert.deepEqual(additionalSuites(scope), enabled.map((id) => 'core/' + id).sort(), path);
-    assert.ok(enabled.every((id) => !Object.hasOwn(config.jobs, 'core/' + id)));
+    assert.deepEqual(additionalSuites(scope), enabled.map((id) => `core/${id}`).toSorted(), path);
+    assert.ok(enabled.every((id) => !Object.hasOwn(config.jobs, `core/${id}`)));
   }
 });
 
@@ -229,7 +230,7 @@ test('platform-specific harnesses select their consuming jobs and enter their in
     Object.entries(planJobs(classify(paths, new Map()), validate, core).core)
       .filter(([, run]) => run)
       .map(([id]) => id)
-      .sort();
+      .toSorted();
   for (const [path, jobs] of [
     ['tools/lab/mesh/test-linux.sh', ['linux-mesh-wire']],
     ['tools/lab/mesh/linux-links.sh', ['linux-mesh-wire']],
@@ -247,10 +248,10 @@ test('platform-specific harnesses select their consuming jobs and enter their in
     ['tools/build/macos-image/build-guest-app.sh', ['apple-helper', 'swift-package', 'tools']],
     ['tools/build/linux-guest-builder/install.mjs', ['tools']],
   ]) {
-    const hosted = jobs.filter((id) => Object.hasOwn(config.jobs, 'core/' + id));
+    const hosted = jobs.filter((id) => Object.hasOwn(config.jobs, `core/${id}`));
     assert.deepEqual(
       additionalSuites(classify([path], new Map())),
-      jobs.map((id) => 'core/' + id),
+      jobs.map((id) => `core/${id}`),
       path,
     );
     assert.deepEqual(selected([path]), hosted, path);
@@ -258,8 +259,8 @@ test('platform-specific harnesses select their consuming jobs and enter their in
     assert.deepEqual(
       inputs(path)
         .filter((id) => id.startsWith('core/'))
-        .sort(),
-      hosted.map((id) => 'core/' + id),
+        .toSorted(),
+      hosted.map((id) => `core/${id}`),
       path,
     );
   }
@@ -330,7 +331,7 @@ test('draft and ready plans use the complete tested diff', (t) => {
   const validate = { jobs: { validate: {}, 'workflow-lint': {}, core: {} } };
   const core = {
     jobs: Object.fromEntries(
-      ['foundation', 'tools'].map((id) => [id, { if: condition('core/' + id) }]),
+      ['foundation', 'tools'].map((id) => [id, { if: condition(`core/${id}`) }]),
     ),
   };
   const packages = [
@@ -357,12 +358,12 @@ test('draft and ready plans use the complete tested diff', (t) => {
     };
     return planReady(repo, event, validate, core, { sha: tree, newGraph });
   };
-  const merge = (head, tree = git('rev-parse', head + '^{tree}')) =>
+  const merge = (head, tree = git('rev-parse', `${head}^{tree}`)) =>
     git('commit-tree', tree, '-p', base, '-p', head, '-m', 'test merge');
   const running = (plan) =>
     Object.keys(plan.core)
       .filter((id) => plan.core[id])
-      .sort();
+      .toSorted();
   {
     const plan = ready(merge(docsHead), docsHead);
     assert.equal(plan.full, false, plan.reason);
@@ -461,7 +462,7 @@ test('Cargo.lock updates reach Rust roots and leave other job families alone', (
     entry('old', '1') + entry('dep', '1'),
     entry('dep', '2') + entry('added', '1'),
   );
-  assert.deepEqual([...changed].sort(), [
+  assert.deepEqual([...changed].toSorted(), [
     packageKey('added', '1'),
     packageKey('dep', '1'),
     packageKey('dep', '2'),
@@ -479,7 +480,7 @@ test('Cargo.lock updates reach Rust roots and leave other job families alone', (
     },
   });
   assert.deepEqual(
-    [...lockAreas(new Set([packageKey('old', '1')]), graph('added'), graph('old'))].sort(),
+    [...lockAreas(new Set([packageKey('old', '1')]), graph('added'), graph('old'))].toSorted(),
     ['foundation', 'mobile-native'],
   );
 });
@@ -496,8 +497,8 @@ test('coverage data selects jobs from changed capability rows', () => {
     capabilities: [capability],
     checks: [{ job, tests: [name] }],
   });
-  const a = row('feature:a', 'core/foundation', 'first'),
-    b = row('feature:b', 'validate', 'same');
+  const a = row('feature:a', 'core/foundation', 'first');
+  const b = row('feature:b', 'validate', 'same');
   const data = (rows) => JSON.stringify({ coverage: rows });
   const shared = { job: 'core/probe', tests: ['shared'] };
   a.checks.push(shared);
@@ -744,7 +745,7 @@ test('the scope check follows the scripts a job runs into the Cargo commands the
     outside('fixtures/shell-string.mjs'),
   ]);
   for (const file of ['fixtures/dynamic.mjs', 'fixtures/template.mjs']) {
-    assert.deepEqual(check({ legacy: ['node ' + file] }), [
+    assert.deepEqual(check({ legacy: [`node ${file}`] }), [
       `Job legacy starts Cargo with arguments the scope check cannot read (through ${file})`,
     ]);
   }
@@ -907,7 +908,7 @@ test('the scope check reports what it cannot read unless a checked declaration c
     check(
       { mesh: ['node fixtures/both.mjs', 'node fixtures/guard.mjs'] },
       { scopes: invalid },
-    ).sort(),
+    ).toSorted(),
     [
       'Declared opaque script fixtures/guard.mjs covers nothing the scope check cannot read',
       'Declared opaque script fixtures/missing.mjs covers nothing the scope check cannot read',
@@ -988,12 +989,21 @@ test('the shell lexer separates commands from quoting, patterns and here-documen
       for (const token of [...tokens, { type: 'op', value: ';' }]) {
         if (token.type === 'word') {
           words.push(token.value);
-          token.subs.forEach(walk);
+          for (const sub of token.subs) {
+            walk(sub);
+          }
         } else if (token.type === 'op') {
-          if (words.length) found.push(words.join(' '));
+          if (words.length > 0) {
+            found.push(words.join(' '));
+          }
           words = [];
-        } else if (token.type === 'heredoc') words.push('<<' + token.doc.delimiter);
-        else token.subs?.forEach(walk);
+        } else if (token.type === 'heredoc') {
+          words.push(`<<${token.doc.delimiter}`);
+        } else {
+          for (const sub of token.subs ?? []) {
+            walk(sub);
+          }
+        }
       }
     };
     walk(lexShell(text));
@@ -1020,7 +1030,8 @@ test('the shell lexer separates commands from quoting, patterns and here-documen
     'node <<JS',
     'next',
   ]);
-  const shell = (text, scopes = { paths: { t: [] }, cargo: {}, jobs: { j: ['t'] } }) =>
+  const noAreas = { paths: { t: [] }, cargo: {}, jobs: { j: ['t'] } };
+  const shell = (text, scopes = noAreas) =>
     commandScopeIssues({ j: [text] }, { scopes, tracked: [], read: () => '' });
   // Case patterns, function headers, arithmetic and lookups run nothing.
   assert.deepEqual(

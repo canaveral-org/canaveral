@@ -56,8 +56,8 @@ impl<const N: usize> Pending<N> {
         .map_err(|_| ErrorCode::CapabilityUnavailable)?;
         let mut file = File::from(fd);
         file.write_all(record)
-            .and_then(|_| file.sync_all())
-            .and_then(|_| self.directory.sync_all())
+            .and_then(|()| file.sync_all())
+            .and_then(|()| self.directory.sync_all())
             .map_err(|_| ErrorCode::CapabilityUnavailable)?;
         live[slot] = true;
         Ok(Attempt {

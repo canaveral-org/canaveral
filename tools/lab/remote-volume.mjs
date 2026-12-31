@@ -84,7 +84,9 @@ export class VolumeError extends Error {
   }
 }
 const need = (condition, kind, message) => {
-  if (!condition) throw new VolumeError(kind, message);
+  if (!condition) {
+    throw new VolumeError(kind, message);
+  }
 };
 
 // ------------------------------------------------------------ patterns
@@ -92,8 +94,9 @@ const need = (condition, kind, message) => {
 // block per tag. The Mac compares digests the guest reports with these.
 export function pattern(run, tag) {
   let text = '';
-  for (let i = 0; text.length < 4096; i++)
+  for (let i = 0; text.length < 4096; i++) {
     text += `cvlvol:${run}:${tag}:${String(i).padStart(5, '0')}\n`;
+  }
   return Buffer.from(text.slice(0, 4096), 'latin1');
 }
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -142,7 +145,8 @@ const ipv4 =
   /^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$/;
 const uuidRe = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const list = (value) => (value === '' ? [] : value.split(','));
-const sameSet = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+const sameSet = (a, b) =>
+  a.length === b.length && [...a].toSorted().join() === [...b].toSorted().join();
 const fsAllowed = new Set(['ext2_ext3', 'xfs']);
 
 export function assessPreflight(role, f) {
@@ -365,19 +369,33 @@ export function labCaller({ run, runner, evidence, touched }) {
       });
       throw new VolumeError(kind, `${verb} on ${role}: ${message}`);
     };
-    if (result.aborted) fail('interrupted', 'interrupted');
-    if (result.timedOut) fail('inconclusive', 'timed out');
+    if (result.aborted) {
+      fail('interrupted', 'interrupted');
+    }
+    if (result.timedOut) {
+      fail('inconclusive', 'timed out');
+    }
     let facts;
     try {
       facts = parseRecords(result.stdout, { verb, run, role });
     } catch (error) {
-      if (result.code === 2) fail('refused', 'refused (guard output unreadable)');
+      if (result.code === 2) {
+        fail('refused', 'refused (guard output unreadable)');
+      }
       fail('inconclusive', error.message);
     }
-    if (result.code === 2) fail('refused', `refused: ${facts.refused ?? 'unknown'}`);
-    if (result.code === 3) fail('inconclusive', 'the guest could not decide');
-    if (result.code !== 0) fail('failed', `exit ${result.code}`);
-    if (facts.status !== 'ok') fail('inconclusive', 'no status=ok');
+    if (result.code === 2) {
+      fail('refused', `refused: ${facts.refused ?? 'unknown'}`);
+    }
+    if (result.code === 3) {
+      fail('inconclusive', 'the guest could not decide');
+    }
+    if (result.code !== 0) {
+      fail('failed', `exit ${result.code}`);
+    }
+    if (facts.status !== 'ok') {
+      fail('inconclusive', 'no status=ok');
+    }
     // Every successful step carries a boot sample from the guest. Keep
     // these clocks separate. The Mac timestamps the receipt of each reply.
     const { boot, uptime } = facts;
@@ -395,7 +413,9 @@ export function labCaller({ run, runner, evidence, touched }) {
     }
     clocks.set(role, { boot, time });
     evidence.event('facts', { role, verb, facts });
-    if (verb === 'preflight') touched.add(role);
+    if (verb === 'preflight') {
+      touched.add(role);
+    }
     return facts;
   };
 }
@@ -445,7 +465,9 @@ export function labRunner({ lab, script, run, env = process.env }) {
         aborted = true;
         stop();
       };
-      if (signal?.aborted) abort();
+      if (signal?.aborted) {
+        abort();
+      }
       signal?.addEventListener('abort', abort, { once: true });
       child.stdout.setEncoding('utf8').on('data', (chunk) => {
         stdout += chunk;
@@ -466,7 +488,7 @@ export function labRunner({ lab, script, run, env = process.env }) {
         resolve({
           code,
           stdout,
-          stderr: stderr.replace(/[^\x20-\x7e\n]/g, '?'),
+          stderr: stderr.replaceAll(/[^\x20-\x7E\n]/g, '?'),
           timedOut,
           aborted,
         });
@@ -503,7 +525,9 @@ export async function runRehearsal({ run, hostnqns, call, evidence, signal }) {
     const f = await c(role, 'preflight');
     assess(`preflight-${role}`, () => {
       const r = assessPreflight(role, f);
-      if (role === 'target') others = r.otherAddresses;
+      if (role === 'target') {
+        others = r.otherAddresses;
+      }
     });
   }
   verify(
@@ -526,7 +550,7 @@ export async function runRehearsal({ run, hostnqns, call, evidence, signal }) {
     assessExport(exportFirst, { run, tag: 'first', hostnqn: hostnqns.first }),
   );
   const exposure = await c('target', 'target-exposure');
-  const otherArg = others.length ? others.join(',') : 'none';
+  const otherArg = others.length > 0 ? others.join(',') : 'none';
   const probes = {
     first: await c('first', 'initiator-probe', [otherArg]),
     second: await c('second', 'initiator-probe', [otherArg]),
@@ -703,7 +727,9 @@ export function trialSource(
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim(),
 ) {
-  if (options.cleanupRun || runnerFor) return null;
+  if (options.cleanupRun || runnerFor) {
+    return null;
+  }
   const revision = read(['rev-parse', '--verify', 'HEAD^{commit}']);
   const edits = read(['status', '--porcelain', '--untracked-files=normal']);
   need(
@@ -751,8 +777,9 @@ export function parseArgs(argv, env) {
     'refused',
     'CANAVERAL_LAB_HOME must name the dedicated absolute lab home.',
   );
-  if (flags.cleanup !== undefined)
+  if (flags.cleanup !== undefined) {
     need(/^[0-9a-f]{16}$/.test(flags.cleanup), 'refused', '--cleanup takes the 16-hex run id.');
+  }
   return { evidenceDir: positional[0], cleanupRun: flags.cleanup };
 }
 
@@ -809,16 +836,27 @@ export async function main(argv, env = process.env, { runnerFor } = {}) {
     controller.abort();
   };
   const handlers = ['SIGINT', 'SIGTERM'].map((name) => [name, () => onSignal(name)]);
-  for (const [name, handler] of handlers) process.on(name, handler);
+  for (const [name, handler] of handlers) {
+    process.on(name, handler);
+  }
 
   let status = 'passed';
   let failure = null;
   let outcome = {};
   try {
-    if (options.cleanupRun) evidence.event('phase', { name: 'cleanup-only' });
-    else outcome = await runRehearsal({ run, hostnqns, call, evidence, signal: controller.signal });
+    if (options.cleanupRun) {
+      evidence.event('phase', { name: 'cleanup-only' });
+    } else {
+      outcome = await runRehearsal({ run, hostnqns, call, evidence, signal: controller.signal });
+    }
   } catch (error) {
-    status = interrupted ? 'interrupted' : error instanceof VolumeError ? error.kind : 'failed';
+    if (interrupted) {
+      status = 'interrupted';
+    } else if (error instanceof VolumeError) {
+      status = error.kind;
+    } else {
+      status = 'failed';
+    }
     failure = { kind: status, message: error.message };
     evidence.event('failure', { outcome: status, message: error.message });
   }
@@ -828,15 +866,21 @@ export async function main(argv, env = process.env, { runnerFor } = {}) {
     evidence,
     roles: touched,
   });
-  for (const [name, handler] of handlers) process.off(name, handler);
+  for (const [name, handler] of handlers) {
+    process.off(name, handler);
+  }
   if (!cleanup.clean) {
-    if (status === 'passed') status = 'failed';
+    if (status === 'passed') {
+      status = 'failed';
+    }
     failure ??= {
       kind: 'failed',
       message: 'cleanup left residue; rerun with --cleanup after fixing the guest',
     };
   }
-  if (status === 'passed' && options.cleanupRun) status = 'cleaned';
+  if (status === 'passed' && options.cleanupRun) {
+    status = 'cleaned';
+  }
   evidence.write('result.json', {
     ...metadata,
     status,

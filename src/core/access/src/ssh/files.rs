@@ -451,8 +451,8 @@ impl Sftp {
         keep: usize,
         maximum: u32,
     ) -> CapabilityResult<(Vec<FileInfo>, bool, u32)> {
-        let mut scanned = 0u32;
-        let mut skipped = 0u32;
+        let mut scanned = 0_u32;
+        let mut skipped = 0_u32;
         let mut kept = BTreeMap::new();
         let mut more = false;
         // An empty NAME packet is invalid, so each successful round consumes
@@ -539,7 +539,7 @@ impl Sftp {
         let data = if remaining == 0 {
             Vec::new()
         } else {
-            self.read_data(handle, offset, (limit as u64).min(remaining) as u32)
+            self.read_data(handle, offset, u64::from(limit).min(remaining) as u32)
                 .await?
         };
         let eof = data.is_empty() || data.len() as u64 == remaining;

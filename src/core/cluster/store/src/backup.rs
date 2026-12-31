@@ -197,8 +197,8 @@ fn write_image(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+        options.mode(0o600)
+    };
     options.open(destination).map_err(unavailable)?;
     let result = (|| {
         reader

@@ -73,8 +73,9 @@ test('only changes that cannot reach an image skip the image build', (t) => {
     ].map((name) => `src/os/${name}`),
     '.github/workflows/os.yaml',
     '.github/workflows/os-dev-build.yaml',
-  ])
+  ]) {
     assert.equal(scope(path), 'image=true', path);
+  }
   assert.equal(scope('src/os/mkosi.extra/a\tb'), 'image=true');
   // An unknown base must stop the check instead of skipping the image.
   assert.notEqual(spawnSync('sh', [script, 'missing'], { cwd: repository }).status, 0);
@@ -94,14 +95,16 @@ test('the required check fails unless the image and its programs passed or were 
     'utf8',
   );
   const lines = /\n {8}run: \|\n((?: {10}.*\n?)+)$/.exec(workflow)[1];
-  const matrix = [...workflow.matchAll(/\{ arch: ([\w-]+), trial: (\w+),/g)].map(
+  const matrix = [...workflow.matchAll(/\{\s*arch: ([\w-]+),\s*trial: (\w+),/g)].map(
     ([, arch, trial]) => `${trial}-${arch}`,
   );
   assert.equal(matrix.length, 9);
   const cwd = mkdtempSync(join(tmpdir(), 'os-ci-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, 'passed'));
-  for (const name of matrix) writeFileSync(join(cwd, 'passed', name), '');
+  for (const name of matrix) {
+    writeFileSync(join(cwd, 'passed', name), '');
+  }
   const passes = (SOURCE, NEEDED, RUST, IMAGE) =>
     spawnSync('bash', ['-e', '-c', lines], {
       cwd,

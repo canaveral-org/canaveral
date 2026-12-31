@@ -113,9 +113,9 @@ pub(crate) fn pending(connection: &Connection) -> StorageResult<Option<PendingLe
 
 pub(crate) fn save_pending(
     connection: &Connection,
-    pending: &Option<PendingLeaderCommand>,
+    pending: Option<&PendingLeaderCommand>,
 ) -> StorageResult<()> {
-    save_raft_state(connection, PENDING, pending)
+    save_raft_state(connection, PENDING, &pending)
 }
 
 pub(crate) fn pending_survives(pending: &PendingLeaderCommand, id: LogId) -> bool {
@@ -181,7 +181,7 @@ impl SqliteStore {
     ) -> StorageResult<LeaderCommandReceipt> {
         self.propose_leader_command_with_guard(authority, command, ())
             .await
-            .map(|(_, receipt)| receipt)
+            .map(|((), receipt)| receipt)
             .map_err(|_| StoreError::Unavailable)
     }
 

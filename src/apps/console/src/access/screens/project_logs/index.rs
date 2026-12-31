@@ -11,11 +11,11 @@ use crate::service_panel::model::logs::{Entry, History, Key, PageChanges, Row};
 pub(super) struct LineKey(u64, pub Id, u64, u64);
 
 impl LineKey {
-    pub fn new(service: Id, (time, copy, sequence): Key) -> Self {
+    pub(super) fn new(service: Id, (time, copy, sequence): Key) -> Self {
         Self(time, service, copy, sequence)
     }
 
-    pub fn source(self) -> Key {
+    pub(super) fn source(self) -> Key {
         (self.0, self.2, self.3)
     }
 }
@@ -27,15 +27,15 @@ pub(super) struct Index {
 }
 
 impl Index {
-    pub fn new_lines(&self) -> usize {
+    pub(super) fn new_lines(&self) -> usize {
         self.unread.len()
     }
 
-    pub fn mark_seen(&mut self) {
+    pub(super) fn mark_seen(&mut self) {
         self.unread.clear();
     }
 
-    pub fn replace(&mut self, mut keys: Vec<LineKey>, list: &ListState, prefix: usize) {
+    pub(super) fn replace(&mut self, mut keys: Vec<LineKey>, list: &ListState, prefix: usize) {
         keys.sort_unstable();
         let offset = list.logical_scroll_top();
         let next = self
@@ -58,7 +58,7 @@ impl Index {
         self.mark_seen();
     }
 
-    pub fn add_page(
+    pub(super) fn add_page(
         &mut self,
         service: Id,
         history: &History,

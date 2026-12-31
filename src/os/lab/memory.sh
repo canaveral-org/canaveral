@@ -19,6 +19,7 @@ esac
 shift
 [ $# -gt 0 ] || set -- network
 src=$(cd "$(dirname "$0")/.." && pwd -P)
+# shellcheck source=lib.sh
 . "$src/lab/lib.sh"
 release=$releases/$version
 image=$release/canaveral_$version.raw

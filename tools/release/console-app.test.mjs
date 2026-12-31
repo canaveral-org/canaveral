@@ -48,11 +48,15 @@ test('the build number counts the commits of main', (t) => {
       { cwd: root, encoding: 'utf8', stdio: 'pipe' },
     ).trim();
   git('init', '--quiet', '--initial-branch=main');
-  for (const message of ['one', 'two']) git('commit', '--quiet', '--allow-empty', '-m', message);
+  for (const message of ['one', 'two']) {
+    git('commit', '--quiet', '--allow-empty', '-m', message);
+  }
   assert.equal(buildNumber('HEAD', root), 2);
   // What a branch held before it was merged does not count.
   git('switch', '--quiet', '-c', 'branch');
-  for (const message of ['a', 'b', 'c']) git('commit', '--quiet', '--allow-empty', '-m', message);
+  for (const message of ['a', 'b', 'c']) {
+    git('commit', '--quiet', '--allow-empty', '-m', message);
+  }
   git('switch', '--quiet', 'main');
   git('merge', '--quiet', '--no-ff', '-m', 'three', 'branch');
   assert.equal(buildNumber('HEAD', root), 3);

@@ -101,9 +101,10 @@ export function dependencies(binary) {
     const linked = /^shlibs:Depends=(.+)$/m.exec(
       run('dpkg-shlibdeps', ['-O', `-e${resolve(binary)}`], { cwd: directory }),
     )?.[1];
-    if (!linked)
+    if (!linked) {
       throw new Error('dpkg-shlibdeps names no library that the Console is linked with.');
-    return [...new Set([...linked.split(', '), ...OPENED])].sort();
+    }
+    return [...new Set([...linked.split(', '), ...OPENED])].toSorted();
   });
 }
 
@@ -138,7 +139,9 @@ export function assemble({ directory, binary, build, resources, time, arch = arc
     write(ENTRY, readFileSync(join(ASSETS, `${BUNDLE_ID}.desktop`)));
     write(ICON, readFileSync(join(ASSETS, 'icon.svg')));
     write(`${DOCS}/copyright`, LICENSE);
-    for (const [name, bytes] of Object.entries(documents)) write(`${DOCS}/${name}`, bytes);
+    for (const [name, bytes] of Object.entries(documents)) {
+      write(`${DOCS}/${name}`, bytes);
+    }
     const kilobytes = FILES.reduce(
       (sum, path) => sum + Math.ceil(lstatSync(join(root, path)).size / 1024),
       0,
@@ -162,10 +165,11 @@ export function assemble({ directory, binary, build, resources, time, arch = arc
 /** Runs the program and refuses one that is not this build. */
 export function checkProgram(executable, build) {
   const printed = run(executable, ['--version'], { env: {}, timeout: 30_000 });
-  if (printed !== versionLine(build))
+  if (printed !== versionLine(build)) {
     throw new Error(
       `The package reports ${JSON.stringify(printed)}, not ${JSON.stringify(versionLine(build))}.`,
     );
+  }
 }
 
 /** Refuses a package that is not a complete Console that runs here. Returns its version, build and commit. */
@@ -173,16 +177,22 @@ export function checkDeb(path, { privatePaths = [homedir(), ROOT] } = {}) {
   const field = (name) => run('dpkg-deb', ['--field', path, name]).trimEnd();
   const [, version, number] = /^(.+)-(\d+)$/.exec(field('Version')) ?? [];
   const build = { version, build: Number(number), commit: field('Canaveral-Commit') };
-  if (!version || build.build < 1)
+  if (!version || build.build < 1) {
     throw new Error(`Package version ${field('Version')} is not X.Y.Z-BUILD.`);
+  }
   parseVersion(version);
-  if (!/^[0-9a-f]{40}$/.test(build.commit)) throw new Error('The package names no commit.');
-  if (field('Package') !== PACKAGE)
+  if (!/^[0-9a-f]{40}$/.test(build.commit)) {
+    throw new Error('The package names no commit.');
+  }
+  if (field('Package') !== PACKAGE) {
     throw new Error(
       `The package is called ${field('Package')}, not ${PACKAGE}, so it would not replace an earlier one.`,
     );
+  }
   const arch = field('Architecture');
-  if (!Object.hasOwn(ARCHITECTURES, arch)) throw new Error(`The package is for ${arch}.`);
+  if (!Object.hasOwn(ARCHITECTURES, arch)) {
+    throw new Error(`The package is for ${arch}.`);
+  }
 
   // `drwxr-xr-x root/root 0 2026-12-28 10:00 ./usr/`
   const entries = run('dpkg-deb', ['--contents', path])
@@ -191,29 +201,39 @@ export function checkDeb(path, { privatePaths = [homedir(), ROOT] } = {}) {
     .map((line) => /^(\S+) (\S+) +\S+ \S+ \S+ \.\/(.*)$/.exec(line)?.slice(1) ?? [line]);
   for (const [mode, owner, name] of entries) {
     const wanted = mode[0] === 'd' || name === `usr/bin/${EXECUTABLE}` ? 'rwxr-xr-x' : 'rw-r--r--';
-    if (!'d-'.includes(mode[0]) || mode.slice(1) !== wanted || owner !== 'root/root')
+    if (!'d-'.includes(mode[0]) || mode.slice(1) !== wanted || owner !== 'root/root') {
       throw new Error(`The package has ${name ?? 'an entry'} as ${mode} of ${owner}.`);
+    }
   }
   const found = entries.filter(([mode]) => mode[0] === '-').map(([, , name]) => name);
-  const missing = FILES.filter((file) => !found.includes(file)),
-    extra = found.filter((file) => !FILES.includes(file));
-  if (missing.length) throw new Error(`The package misses ${missing.join(', ')}.`);
-  if (extra.length) throw new Error(`The package contains unexpected files: ${extra.join(', ')}.`);
+  const missing = FILES.filter((file) => !found.includes(file));
+  const extra = found.filter((file) => !FILES.includes(file));
+  if (missing.length > 0) {
+    throw new Error(`The package misses ${missing.join(', ')}.`);
+  }
+  if (extra.length > 0) {
+    throw new Error(`The package contains unexpected files: ${extra.join(', ')}.`);
+  }
 
   return temporary((directory) => {
     run('dpkg-deb', ['--raw-extract', path, directory]);
     // A script would run as root on every machine that installs the package.
     const scripts = readdirSync(join(directory, 'DEBIAN')).filter((name) => name !== 'control');
-    if (scripts.length) throw new Error(`The package carries ${scripts.join(', ')}.`);
-    const executable = join(directory, `usr/bin/${EXECUTABLE}`),
-      bytes = readFileSync(executable);
+    if (scripts.length > 0) {
+      throw new Error(`The package carries ${scripts.join(', ')}.`);
+    }
+    const executable = join(directory, `usr/bin/${EXECUTABLE}`);
+    const bytes = readFileSync(executable);
     checkExecutable(bytes, ARCHITECTURES[arch]);
-    for (const text of privatePaths)
-      if (bytes.includes(text))
+    for (const text of privatePaths) {
+      if (bytes.includes(text)) {
         throw new Error(`${EXECUTABLE} contains a path of the build machine.`);
+      }
+    }
     const wanted = dependencies(executable).join(', ');
-    if (field('Depends') !== wanted)
+    if (field('Depends') !== wanted) {
       throw new Error(`The package depends on ${field('Depends')}, not ${wanted}.`);
+    }
     checkProgram(executable, build);
     return build;
   });
@@ -221,10 +241,10 @@ export function checkDeb(path, { privatePaths = [homedir(), ROOT] } = {}) {
 
 const commands = {
   build(output) {
-    const commit = cleanCommit(),
-      build = { version: consoleVersion(), build: buildNumber(commit), commit };
-    const directory = resolve(output),
-      arch = architecture();
+    const commit = cleanCommit();
+    const build = { version: consoleVersion(), build: buildNumber(commit), commit };
+    const directory = resolve(output);
+    const arch = architecture();
     mkdirSync(directory);
     try {
       const time = run('git', ['show', '--no-patch', '--format=%ct', commit], { cwd: ROOT }).trim();
@@ -251,12 +271,14 @@ const commands = {
 };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [command, ...args] = process.argv.slice(2),
-    option = { build: 'output', check: 'package' }[command];
+  const [command, ...args] = process.argv.slice(2);
+  const option = { build: 'output', check: 'package' }[command];
   try {
     const value =
       option && parseArgs({ args, options: { [option]: { type: 'string' } } }).values[option];
-    if (!value) throw new Error(USAGE);
+    if (!value) {
+      throw new Error(USAGE);
+    }
     console.log(commands[command](value));
   } catch (error) {
     console.error(error.message);

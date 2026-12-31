@@ -721,9 +721,8 @@ impl HostHeartbeats {
         handoff: &RosterHandoff,
         epoch: AuthorityEpoch,
     ) -> Option<Result<(), Outcome>> {
-        let handoff = match handoff.verify(epoch) {
-            Ok(handoff) => handoff,
-            Err(_) => return Some(Err(Outcome::WrongRenewalPolicy)),
+        let Ok(handoff) = handoff.verify(epoch) else {
+            return Some(Err(Outcome::WrongRenewalPolicy));
         };
         let (reply, result) = oneshot::channel();
         self.0

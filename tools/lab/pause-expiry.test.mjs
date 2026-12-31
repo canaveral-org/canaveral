@@ -32,7 +32,7 @@ import {
   vmBinding,
 } from './pause-expiry.mjs';
 
-const names = ['c1', 'c2', 'c3', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'c3', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const execution = '40000000-0000-0000-0000-000000000001';
@@ -77,7 +77,7 @@ function receipt(options = {}, voters = 3) {
         host_link: 'cvl-mesh-host',
         interface: 'cnvwg0',
         endpoint: `198.18.124.${i < voters ? i + 1 : i - voters + 5}`,
-        port: 51820,
+        port: 51_820,
       },
       ...(i >= voters && { placement: { roster_loaded: true } }),
     })),
@@ -307,12 +307,15 @@ function world(planned, scenario = {}) {
   let clock = 400n * second;
   const t0 = clock;
   const state = { cutAt: null, healedAt: null, request: null, file: null, rounds: 0, clears: 0 };
-  const { target, peer, voters } = planned;
+  const { target, peer } = planned;
   const advance = (ns) => {
     clock += ns;
     for (const timer of timers.splice(0)) {
-      if (clock >= timer.at) timer.resolve();
-      else timers.push(timer);
+      if (clock >= timer.at) {
+        timer.resolve();
+      } else {
+        timers.push(timer);
+      }
     }
   };
   const after = (ns) => new Promise((resolve) => timers.push({ at: clock + ns, resolve }));
@@ -328,8 +331,9 @@ function world(planned, scenario = {}) {
   const lastRenewal = () =>
     renewalsUntil(state.cutAt === null || scenario.renewalLeak ? clock : state.cutAt);
   const meshDeadline = () => {
-    if (scenario.meshRenewalLeak && state.cutAt !== null && clock > state.cutAt + 30n * second)
+    if (scenario.meshRenewalLeak && state.cutAt !== null && clock > state.cutAt + 30n * second) {
       return state.cutAt + 120n * second;
+    }
     return lastRenewal() + 60n * second;
   };
   const request = (state) => state.request;
@@ -349,8 +353,12 @@ function world(planned, scenario = {}) {
   const halted = () => haltAt() !== null && clock >= haltAt();
   const wokeAt = () => {
     const r = request(state);
-    if (!r?.accepted || scenario.noWake) return null;
-    if (scenario.failEvent) return readAt();
+    if (!r?.accepted || scenario.noWake) {
+      return null;
+    }
+    if (scenario.failEvent) {
+      return readAt();
+    }
     return scenario.wakeEarly ? r.deadline + 2n * second : r.deadline + 10n * second + 100n * ms;
   };
   // The supervisor's journal for the execution, in order, as the helper
@@ -368,7 +376,7 @@ function world(planned, scenario = {}) {
         state: 'running',
       },
     ];
-    if (scenario.priorSleep)
+    if (scenario.priorSleep) {
       rows.push({
         kind: 'sleep',
         at: t0 - 90n * second,
@@ -381,6 +389,7 @@ function world(planned, scenario = {}) {
         deadline_ns: null,
         reason: 'not_running',
       });
+    }
     for (let renewal = t0 - 55n * second; renewal <= applied(); renewal += 5n * second) {
       rows.push({
         kind: 'deadline',
@@ -420,10 +429,15 @@ function world(planned, scenario = {}) {
           nonce: r.nonce,
         });
       } else {
-        if (scenario.failEvent) event('failed', readAt(), { reason: 'pause_unconfirmed' });
-        else event('paused', readAt());
+        if (scenario.failEvent) {
+          event('failed', readAt(), { reason: 'pause_unconfirmed' });
+        } else {
+          event('paused', readAt());
+        }
         const empty = halted() && !scenario.helperOnly ? supDeadline() + 200n * ms : null;
-        if (empty !== null && !scenario.failEvent) event('empty', empty);
+        if (empty !== null && !scenario.failEvent) {
+          event('empty', empty);
+        }
         const woke = wokeAt();
         if (woke !== null) {
           if (!scenario.failEvent && (empty === null || empty > woke)) {
@@ -431,13 +445,14 @@ function world(planned, scenario = {}) {
           }
           event('woke', woke);
         }
-        if (scenario.armWhilePaused)
+        if (scenario.armWhilePaused) {
           rows.push({
             kind: 'deadline',
             at: readAt() + 2n * second,
             boot: target.boot_id,
             deadline_ns: String(grantOf(readAt() + 2n * second)),
           });
+        }
         // A sleeping run loop reads an unchanged report: the stop follows the wake.
         if (halted() && woke !== null) {
           const stopped = scenario.stopAt
@@ -458,12 +473,12 @@ function world(planned, scenario = {}) {
     }
     return rows
       .filter((row) => row.at <= clock)
-      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
-      .map(({ at, ...row }, seq) => ({ seq, ...row }));
+      .toSorted((a, b) => Number(a.at > b.at) - Number(a.at < b.at))
+      .map(({ at: _at, ...row }, seq) => ({ seq, ...row }));
   };
   const qemus = () => {
     const r = request(state);
-    if (scenario.relaunch && r && clock >= wokeAt())
+    if (scenario.relaunch && r && clock >= wokeAt()) {
       return [
         {
           pid: 400,
@@ -473,7 +488,10 @@ function world(planned, scenario = {}) {
           cgroup: executionScope(execution),
         },
       ];
-    if (halted()) return [];
+    }
+    if (halted()) {
+      return [];
+    }
     const pid = scenario.pidChanged && r && clock > r.at + 3n * second ? 322 : 321;
     const rows = [
       {
@@ -484,7 +502,9 @@ function world(planned, scenario = {}) {
         cgroup: executionScope(execution),
       },
     ];
-    if (scenario.twoQemu) rows.push({ ...rows[0], pid: 323 });
+    if (scenario.twoQemu) {
+      rows.push({ ...rows[0], pid: 323 });
+    }
     return scenario.noQemu ? [] : rows;
   };
   const invocation = (slot) => String(names.indexOf(slot.guest) + 1).repeat(32);
@@ -494,12 +514,17 @@ function world(planned, scenario = {}) {
     written,
     files,
     state,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     // Time passes a tick later, unless the sleep was cancelled by then.
     async sleep(msDelay, signal) {
       await new Promise((resolve) => setImmediate(resolve));
-      if (!signal?.aborted) advance(BigInt(Math.round(msDelay * 1e6)));
+      if (!signal?.aborted) {
+        advance(BigInt(Math.round(msDelay * 1e6)));
+      }
       await new Promise((resolve) => setImmediate(resolve));
     },
     mkdir: (path) => calls.push(['mkdir', path]),
@@ -513,7 +538,7 @@ function world(planned, scenario = {}) {
       calls.push(['deploy', slot.guest, operation, ...args]);
       advance(20_000_000n);
       switch (operation) {
-        case 'inspect':
+        case 'inspect': {
           return {
             build_sha256: build,
             address: slot.management_ipv4,
@@ -523,10 +548,20 @@ function world(planned, scenario = {}) {
             boot_id: slot.boot_id,
             identity: { installation_id: installation, node_id: slot.node_id },
           };
+        }
         case 'status': {
-          if (slot === target && state.request && ++state.rounds === scenario.interruptAtRound)
+          if (slot === target && state.request && ++state.rounds === scenario.interruptAtRound) {
             signals.emit('SIGTERM');
+          }
           const others = planned.guests.filter((other) => other !== slot);
+          let gate;
+          if (slot === target && clock >= meshDeadline()) {
+            gate = 'expired';
+          } else if (scenario.gateClosed) {
+            gate = 'closed';
+          } else {
+            gate = 'open';
+          }
           return {
             boot_id: slot.boot_id,
             service_state: 'active',
@@ -534,12 +569,7 @@ function world(planned, scenario = {}) {
               raftLeader: { status: 'known', nodeId: node(1), term: 3 },
             }),
             mesh: {
-              gate:
-                slot === target && clock >= meshDeadline()
-                  ? 'expired'
-                  : scenario.gateClosed
-                    ? 'closed'
-                    : 'open',
+              gate,
               peers: others.map((other) => ({
                 nodeId: other.node_id,
                 overlayAddress: `fd00::${names.indexOf(other.guest) + 1}`,
@@ -569,7 +599,7 @@ function world(planned, scenario = {}) {
               slot.role === 'host' ? unit(slot === target ? 'a'.repeat(32) : 'b'.repeat(32)) : null,
           };
         }
-        case 'proof4-clock':
+        case 'proof4-clock': {
           return {
             boot: slot.boot_id,
             boottime_ns: String(round10(clock)),
@@ -582,8 +612,11 @@ function world(planned, scenario = {}) {
               time_daemons: ['systemd-timesyncd'],
             },
           };
+        }
         case 'proof4-receipts': {
-          if (slot.guest !== 'cvl-lab-c1' || scenario.noGrant) return [];
+          if (slot.guest !== 'cvl-lab-c1' || scenario.noGrant) {
+            return [];
+          }
           const rows = [];
           for (let at = t0 - 60n * second; at <= lastRenewal(); at += 5n * second) {
             rows.push({
@@ -598,15 +631,17 @@ function world(planned, scenario = {}) {
           }
           return rows;
         }
-        case 'proof4-scope':
+        case 'proof4-scope': {
           return {
             populated:
               slot === target &&
               args[0] === execution &&
               (qemus().length > 0 || (scenario.helperOnly && halted())),
           };
-        default:
-          throw new Error('unexpected deploy operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected deploy operation ${operation}`);
+        }
       }
     },
     async guest(slot, operation, ...args) {
@@ -634,7 +669,7 @@ function world(planned, scenario = {}) {
         }
         case 'supervisor': {
           assert.equal(slot, target);
-          if (scenario.noSupervisor)
+          if (scenario.noSupervisor) {
             return {
               boot: slot.boot_id,
               sampled_boottime_ns: sampled,
@@ -647,6 +682,7 @@ function world(planned, scenario = {}) {
               sleep: [],
               invalid: 0,
             };
+          }
           const rows = journal();
           const of = (kind) =>
             rows.filter((row) => row.kind === kind).map(({ kind: _, ...row }) => row);
@@ -667,7 +703,9 @@ function world(planned, scenario = {}) {
         }
         case 'sleep-request': {
           assert.equal(slot, target);
-          if (scenario.requestFails) throw new Error('Guest transfer or verification failed.');
+          if (scenario.requestFails) {
+            throw new Error('Guest transfer or verification failed.');
+          }
           const [
             exec,
             granted,
@@ -704,7 +742,9 @@ function world(planned, scenario = {}) {
             accepted: !scenario.daemonRefuses && BigInt(notAfter) === supDeadline(),
           };
           state.file = requestNonce;
-          if (scenario.requestLost) throw new Error('Guest transfer or verification failed.');
+          if (scenario.requestLost) {
+            throw new Error('Guest transfer or verification failed.');
+          }
           const body = {
             execution: exec,
             permit: granted,
@@ -731,7 +771,7 @@ function world(planned, scenario = {}) {
         }
         case 'sleep-clear': {
           state.clears++;
-          if (scenario.clearForeign)
+          if (scenario.clearForeign) {
             return {
               boot: slot.boot_id,
               sampled_boottime_ns: sampled,
@@ -739,8 +779,11 @@ function world(planned, scenario = {}) {
               temp_removed: false,
               present_after: true,
             };
+          }
           const removed = state.file === args[1];
-          if (removed) state.file = null;
+          if (removed) {
+            state.file = null;
+          }
           return {
             boot: slot.boot_id,
             sampled_boottime_ns: sampled,
@@ -750,7 +793,9 @@ function world(planned, scenario = {}) {
           };
         }
         case 'mesh': {
-          if (scenario.noMesh) throw new Error('Guest transfer or verification failed.');
+          if (scenario.noMesh) {
+            throw new Error('Guest transfer or verification failed.');
+          }
           const deadline = meshDeadline();
           return {
             boot: slot.boot_id,
@@ -777,10 +822,16 @@ function world(planned, scenario = {}) {
               `fd00::${names.indexOf(other.guest) + 1}` === address,
           );
           let ok;
-          if (kind === 'overlay') ok = round10(clock) < meshDeadline() || scenario.meshLeak;
-          else if (to === peer) ok = !(scenario.dataDown && cutActive());
-          else ok = !cutActive() || scenario.cutLeak;
-          if (scenario.prePingFails && state.cutAt === null && kind === 'overlay') ok = false;
+          if (kind === 'overlay') {
+            ok = round10(clock) < meshDeadline() || scenario.meshLeak;
+          } else if (to === peer) {
+            ok = !(scenario.dataDown && cutActive());
+          } else {
+            ok = !cutActive() || scenario.cutLeak;
+          }
+          if (scenario.prePingFails && state.cutAt === null && kind === 'overlay') {
+            ok = false;
+          }
           return {
             boot: slot.boot_id,
             kind,
@@ -793,8 +844,9 @@ function world(planned, scenario = {}) {
             finished_boottime_ns: finished,
           };
         }
-        default:
-          throw new Error('unexpected guest operation ' + operation);
+        default: {
+          throw new Error(`unexpected guest operation ${operation}`);
+        }
       }
     },
     lab(args) {
@@ -812,14 +864,14 @@ function world(planned, scenario = {}) {
           `id=${cutId}\nmode=paths\nfrom=${args[1]}\nto=${scenario.cutTo ?? args[2]}\nseconds=${args[6]}\nstarted=x\n`,
         );
         files.set(
-          join(dir, args[1] + '.log'),
+          join(dir, `${args[1]}.log`),
           `2026-12-20T00:00:00Z uptime=1.00 id=${cutId} ready\n`,
         );
         state.cut = { dir, resolve };
         after(BigInt(args[6]) * second).then(() => {
           files.set(
             join(dir, 'run.log'),
-            files.get(join(dir, 'run.log')) + 'finished=x\ncleanup_status=0\nstatus=0\n',
+            `${files.get(join(dir, 'run.log'))}finished=x\ncleanup_status=0\nstatus=0\n`,
           );
           resolve({ code: 0 });
         });
@@ -828,14 +880,13 @@ function world(planned, scenario = {}) {
         const { dir, resolve: ended } = state.cut;
         files.set(
           join(dir, 'run.log'),
-          files.get(join(dir, 'run.log')) +
-            'heal_requested=x\nfinished=x\n' +
+          `${files.get(join(dir, 'run.log'))}heal_requested=x\nfinished=x\n` +
             `cleanup_status=${scenario.healFails ? 1 : 0}\nstatus=${scenario.healFails ? 1 : 0}\n`,
         );
         ended({ code: scenario.healFails ? 1 : 0 });
         resolve({ code: scenario.healFails ? 1 : 0 });
       } else {
-        throw new Error('unexpected lab command ' + args.join(' '));
+        throw new Error(`unexpected lab command ${args.join(' ')}`);
       }
       return { done };
     },
@@ -850,8 +901,8 @@ async function run(overrides = {}, scenario = {}) {
   let error;
   try {
     evidence = await runPauseExpiry(planned, io, '/evidence/run');
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
   return {
     planned,
@@ -956,7 +1007,7 @@ test("phase1 pause expiry passes on the supervisor's paused, empty and woke reco
   const verbs = new Set(
     io.calls.filter((call) => call[0] === 'deploy' || call[0] === 'guest').map((call) => call[2]),
   );
-  assert.deepEqual([...verbs].sort(), [
+  assert.deepEqual([...verbs].toSorted(), [
     'host-loss-units',
     'inspect',
     'mesh',
@@ -982,7 +1033,7 @@ test("phase1 pause expiry passes on the supervisor's paused, empty and woke reco
   );
   assert.equal(timeline.grant_deadline - timeline.supervisor_deadline, 250n * ms);
   assert.ok(
-    timeline.supervisor_deadline <= timeline.empty && timeline.empty_after_deadline <= 2_200n * ms,
+    timeline.supervisor_deadline <= timeline.empty && timeline.empty_after_deadline <= 2200n * ms,
   );
   assert.ok(timeline.woke - timeline.supervisor_deadline >= 10n * second);
   // The stop record follows the wake; the empty scope bounds the halt.
@@ -1315,9 +1366,11 @@ test('phase1 pause expiry grades missing evidence as inconclusive and never pass
   }
   // A successful mesh ping the clocks cannot place is never counted as a pass.
   const unplaced = strip((copy) => {
-    for (const row of copy.pings)
-      if (row.stage === 'woke' && row.from === 'cvl-lab-h2' && row.kind === 'overlay')
+    for (const row of copy.pings) {
+      if (row.stage === 'woke' && row.from === 'cvl-lab-h2' && row.kind === 'overlay') {
         row.received = 5;
+      }
+    }
     delete copy.clocks['cvl-lab-h2'].after;
   });
   assert.equal(unplaced.verdict, 'inconclusive');
@@ -1341,8 +1394,11 @@ test('phase1 pause expiry grades missing evidence as inconclusive and never pass
   assert.deepEqual([graded.verdict, graded.failures], ['inconclusive', []]);
   // The empty scope may come as late as 2.2 s after the due, not later.
   const edge = structuredClone(evidence);
-  for (const row of edge.records.after.sleep)
-    if (row.event === 'empty') row.boot_ns = String(BigInt(row.deadline_ns) + 2_200_000_000n);
+  for (const row of edge.records.after.sleep) {
+    if (row.event === 'empty') {
+      row.boot_ns = String(BigInt(row.deadline_ns) + 2_200_000_000n);
+    }
+  }
   delete edge.records.latest;
   assert.equal(assessPauseExpiry(planned, edge).verdict, 'passed');
   // A wake that left the VM running is not a settled sleep.
@@ -1461,10 +1517,11 @@ function helperFixture(t) {
     join(guest, 'var/lib/canaveral-core'),
     scope,
     join(guest, 'run'),
-  ])
+  ]) {
     mkdirSync(dir, { recursive: true });
+  }
   const files = {
-    'proc/sys/kernel/random/boot_id': boot(4) + '\n',
+    'proc/sys/kernel/random/boot_id': `${boot(4)}\n`,
     'proc/uptime': '100.00 10.00\n',
     'etc/canaveral-lab-guest': '',
     'var/lib/canaveral-core/node-enrolment.json': JSON.stringify({
@@ -1480,15 +1537,17 @@ function helperFixture(t) {
     'usr/lib/canaveral-core/canaverald': '',
     'run/canaveral-core/mesh-status.json': JSON.stringify({
       stateDirectory: '/var/lib/canaveral-core/mesh',
-      observedAt: 1766000000,
+      observedAt: 1_766_000_000,
       gate: 'open',
       condition: 'mesh_enforced',
       peers: [],
-      kernelDeadline: [boot(4), { secs: 1300, nanos: 250000000 }],
+      kernelDeadline: [boot(4), { secs: 1300, nanos: 250_000_000 }],
       grantRevision: 7,
     }),
   };
-  for (const [path, text] of Object.entries(files)) writeFileSync(join(guest, path), text);
+  for (const [path, text] of Object.entries(files)) {
+    writeFileSync(join(guest, path), text);
+  }
   writeFileSync(join(root, 'swtpm'), '');
   symlinkSync(join(guest, 'usr/bin/qemu-system-aarch64'), join(guest, 'proc/321/exe'));
   symlinkSync(join(root, 'swtpm'), join(guest, 'proc/500/exe'));
@@ -1496,8 +1555,9 @@ function helperFixture(t) {
   const journal = (...lines) =>
     writeFileSync(
       join(root, 'journal'),
-      lines.map((line) => (typeof line === 'string' ? line : JSON.stringify(line))).join('\n') +
-        '\n',
+      `${lines
+        .map((line) => (typeof line === 'string' ? line : JSON.stringify(line)))
+        .join('\n')}\n`,
     );
   const placement = (fields) => ({
     target: 'canaveral::vm_placement_evidence',
@@ -1625,14 +1685,21 @@ esac
     'utf8',
   )
     .replaceAll('$EUID != 0', '1 == 0')
-    .replaceAll(/\/(?:opt|var|run|usr|etc|proc|sys)\//g, (match) => '$LAB_GUEST' + match);
+    .replaceAll(/\/(?:opt|var|run|usr|etc|proc|sys)\//g, (match) => `$LAB_GUEST${match}`);
   const owner = (slot) =>
     writeFileSync(
       join(guest, 'opt/canaveral-lab-managed/owner'),
-      JSON.stringify({ build_sha256: build, guest: 'cvl-lab-' + slot, address: '192.168.104.6' }),
+      JSON.stringify({ build_sha256: build, guest: `cvl-lab-${slot}`, address: '192.168.104.6' }),
     );
-  const endpoint = (slot) =>
-    slot === 'h1' ? '198.18.124.5' : slot === 'h2' ? '198.18.124.6' : `198.18.124.${slot.slice(1)}`;
+  const endpoint = (slot) => {
+    if (slot === 'h1') {
+      return '198.18.124.5';
+    }
+    if (slot === 'h2') {
+      return '198.18.124.6';
+    }
+    return `198.18.124.${slot.slice(1)}`;
+  };
   const call = (slot, operation, args = [], env = {}) => {
     owner(env.OWNER ?? slot);
     return spawnSync(
@@ -1642,7 +1709,7 @@ esac
         script,
         'pause-expiry-guest',
         build,
-        'cvl-lab-' + slot,
+        `cvl-lab-${slot}`,
         endpoint(slot),
         operation,
         ...args,
@@ -1650,7 +1717,7 @@ esac
       {
         cwd: guest,
         encoding: 'utf8',
-        env: { ...process.env, PATH: bin + ':' + process.env.PATH, LAB_GUEST: guest, ...env },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LAB_GUEST: guest, ...env },
       },
     );
   };
@@ -2071,13 +2138,15 @@ test('phase1 pause expiry guest writes one exact private sleep request only for 
     assert.notEqual(result.status, 0, label);
     assert.match(result.stderr, pattern, `${label}: ${result.stderr}`);
     // A racing request stays as it was and the temporary name is gone.
-    if (label === 'racing request') assert.equal(readFileSync(each.request, 'utf8'), '{}');
-    else
+    if (label === 'racing request') {
+      assert.equal(readFileSync(each.request, 'utf8'), '{}');
+    } else {
       assert.ok(
         !existsSync(each.request) ||
           ['linked directory', 'changed bytes', 'foreign published group'].includes(label),
         label,
       );
+    }
     assert.ok(!existsSync(each.temp) || label === 'leftover temporary', label);
   }
   assert.match(
@@ -2156,7 +2225,7 @@ test('phase1 pause expiry guest reads the mesh kernel deadline and classifies pi
     sampled_boottime_ns: '100000000000',
     gate: 'open',
     condition: 'mesh_enforced',
-    observed_at: 1766000000,
+    observed_at: 1_766_000_000,
     grant_revision: 7,
     kernel_deadline: { boot: boot(4), secs: '1300', nanos: '250000000' },
   });
@@ -2212,7 +2281,7 @@ test('phase1 pause expiry entry point refuses without the phase1 lab profile or 
     mode: 0o755,
   });
   const script = fileURLToPath(new URL('./pause-expiry.mjs', import.meta.url));
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   delete env.CANAVERAL_LAB_PROFILE;
   for (const args of [
     ['--receipt=r.json', `--workload=${workload}`, '--target=cvl-lab-h1', join(root, 'run')],

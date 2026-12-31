@@ -4,12 +4,14 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname, isAbsolute, resolve } from 'node:path';
+
 const [sourceArg, targetArg = join(homedir(), '.canaveral-native/artifacts/bundle')] =
   process.argv.slice(2);
-if (process.platform !== 'darwin' || !sourceArg)
-  throw Error('usage: node install.mjs BUNDLE [NEW_DESTINATION] (macOS)');
-const source = resolve(sourceArg),
-  target = targetArg;
+if (process.platform !== 'darwin' || !sourceArg) {
+  throw new Error('usage: node install.mjs BUNDLE [NEW_DESTINATION] (macOS)');
+}
+const source = resolve(sourceArg);
+const target = targetArg;
 function ancestry(path) {
   if (
     !isAbsolute(path) ||
@@ -18,8 +20,9 @@ function ancestry(path) {
       .split('/')
       .slice(1)
       .some((c) => !c || c === '.' || c === '..')
-  )
-    throw Error('canonical absolute path without spaces required');
+  ) {
+    throw new Error('canonical absolute path without spaces required');
+  }
   let part = '/';
   for (const component of path.split('/').slice(1)) {
     part = join(part, component);
@@ -28,8 +31,9 @@ function ancestry(path) {
       !s.isDirectory() ||
       ![0, process.getuid()].includes(s.uid) ||
       (s.mode & 0o022 && !(s.uid === 0 && s.mode & 0o1000))
-    )
-      throw Error(`unsafe ancestor: ${part}`);
+    ) {
+      throw new Error(`unsafe ancestor: ${part}`);
+    }
   }
 }
 ancestry(source);
@@ -43,11 +47,12 @@ for (const name of [
   'image.digest',
   'recipe.json',
 ]) {
-  const from = join(source, name),
-    to = join(target, name),
-    s = fs.lstatSync(from);
-  if (!s.isFile() || s.nlink !== 1 || ![0, process.getuid()].includes(s.uid))
-    throw Error('unsafe input');
+  const from = join(source, name);
+  const to = join(target, name);
+  const s = fs.lstatSync(from);
+  if (!s.isFile() || s.nlink !== 1 || ![0, process.getuid()].includes(s.uid)) {
+    throw new Error('unsafe input');
+  }
   fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
   fs.chmodSync(to, 0o400);
   const fd = fs.openSync(to, 'r');
@@ -63,14 +68,17 @@ for (const name of [
     installed.nlink !== 1 ||
     (installed.mode & 0o7777) !== 0o400 ||
     !(flags & 2)
-  )
-    throw Error('installation metadata mismatch');
+  ) {
+    throw new Error('installation metadata mismatch');
+  }
 }
 const outputs = [];
-for (const name of fs.readdirSync(target).sort()) {
-  const path = join(target, name),
-    hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(path)) hash.update(chunk);
+for (const name of fs.readdirSync(target).toSorted()) {
+  const path = join(target, name);
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(path)) {
+    hash.update(chunk);
+  }
   outputs.push({ path, size: fs.statSync(path).size, sha256: hash.digest('hex') });
 }
 console.log(

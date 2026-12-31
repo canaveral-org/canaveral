@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 // Generate assembler recipe and exhaustive evidence from locally verified bytes.
 import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+
 const dir = resolve(process.argv[2]);
 const files = [];
 const hash = (path) =>
@@ -18,7 +19,7 @@ function artifact(path) {
 const packages = readFileSync(join(dir, 'packages.tsv'), 'utf8')
   .trim()
   .split('\n')
-  .sort()
+  .toSorted()
   .map((line, i) => {
     const [identity, path] = line.split('\t');
     return pin(`debian.packages[${i}]`, identity, path);
@@ -32,9 +33,12 @@ if (
   probe('shell') !== 'canaveral-shell-v1' ||
   probe('node') !== 'v24.11.0' ||
   !probe('git').startsWith('git version ')
-)
-  throw Error('tool probes differ');
-if (!probe('mkfsExt4').startsWith('mke2fs ')) throw Error('mkfs.ext4 probe differs');
+) {
+  throw new Error('tool probes differ');
+}
+if (!probe('mkfsExt4').startsWith('mke2fs ')) {
+  throw new Error('mkfs.ext4 probe differs');
+}
 const recipe = {
   version: 2,
   id: 'linux-native-experimental',
@@ -46,7 +50,7 @@ const recipe = {
     node: probe('node'),
     mkfsExt4: probe('mkfsExt4'),
   },
-  epoch: 1793491200,
+  epoch: 1_793_491_200,
   kernel: artifact('Image'),
   rootfs: artifact('rootfs.erofs'),
   bootstrap: artifact('bootstrap'),

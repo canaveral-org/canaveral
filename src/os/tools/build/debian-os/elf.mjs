@@ -19,7 +19,7 @@ export function isElf(path) {
     return (
       fstatSync(fd).size >= 64 &&
       readSync(fd, magic, 0, 4, 0) === 4 &&
-      magic.toString('latin1') === '\x7fELF'
+      magic.toString('latin1') === '\x7FELF'
     );
   } finally {
     closeSync(fd);
@@ -31,7 +31,7 @@ export function isElf(path) {
 //           priority its developers recorded
 export function readElf(path) {
   const file = readFileSync(path);
-  if (file.toString('latin1', 0, 4) !== '\x7fELF' || file[4] !== 2 || file[5] !== 1) {
+  if (file.toString('latin1', 0, 4) !== '\x7FELF' || file[4] !== 2 || file[5] !== 1) {
     throw new Error(`Expected a 64-bit little-endian ELF file: ${path}`);
   }
   const start = Number(file.readBigUInt64LE(32));
@@ -51,30 +51,46 @@ export function readElf(path) {
       ({ type, address: from, bytes }) =>
         type === loadSegment && address >= from && address < from + BigInt(bytes),
     );
-    if (!segment) throw new Error(`Address outside the ELF file: ${path}`);
+    if (!segment) {
+      throw new Error(`Address outside the ELF file: ${path}`);
+    }
     return segment.offset + Number(address - segment.address);
   };
 
   const names = [];
   let strings;
   const dynamic = segments.find(({ type }) => type === dynamicSegment);
-  for (let at = dynamic?.offset; dynamic && at < dynamic.offset + dynamic.bytes; at += 16) {
+  const dynamicEnd = dynamic ? dynamic.offset + dynamic.bytes : 0;
+  for (let at = dynamic?.offset ?? 0; at < dynamicEnd; at += 16) {
     const tag = file.readBigInt64LE(at);
     const value = file.readBigUInt64LE(at + 8);
-    if (tag === 0n) break;
-    if (tag === neededTag) names.push(Number(value));
-    if (tag === stringTableTag) strings = fileOffset(value);
+    if (tag === 0n) {
+      break;
+    }
+    if (tag === neededTag) {
+      names.push(Number(value));
+    }
+    if (tag === stringTableTag) {
+      strings = fileOffset(value);
+    }
   }
-  if (names.length && strings === undefined) throw new Error(`No dynamic string table: ${path}`);
+  if (names.length > 0 && strings === undefined) {
+    throw new Error(`No dynamic string table: ${path}`);
+  }
 
   const optional = [];
   for (const { type, offset, bytes } of segments) {
-    for (let at = offset; type === noteSegment && at + 12 <= offset + bytes;) {
+    if (type !== noteSegment) {
+      continue;
+    }
+    const end = offset + bytes;
+    for (let at = offset; at + 12 <= end;) {
       const [nameBytes, dataBytes, kind] = [0, 4, 8].map((field) => file.readUInt32LE(at + field));
       const data = at + 12 + Math.ceil(nameBytes / 4) * 4;
       if (kind === dlopenNote) {
-        for (const { soname, priority = 'recommended' } of JSON.parse(text(data)))
+        for (const { soname, priority = 'recommended' } of JSON.parse(text(data))) {
           optional.push({ soname, priority });
+        }
       }
       at = data + Math.ceil(dataBytes / 4) * 4;
     }

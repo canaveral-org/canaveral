@@ -54,9 +54,9 @@ fn number(value: u32) -> Result<i32> {
 }
 
 fn pids() -> Result<Vec<i32>> {
-    let mut found = vec![0i32; 4096];
+    let mut found = vec![0_i32; 4096];
     loop {
-        let bytes = i32::try_from(std::mem::size_of_val(&found[..])).map_err(Error::other)?;
+        let bytes = i32::try_from(std::mem::size_of_val(&*found)).map_err(Error::other)?;
         // SAFETY: the kernel writes at most `bytes` bytes into the buffer of that size.
         let count = unsafe { libc::proc_listallpids(found.as_mut_ptr().cast(), bytes) };
         let count = usize::try_from(count)
@@ -102,7 +102,7 @@ fn info(pid: i32) -> Result<Option<libc::proc_bsdinfo>> {
 }
 
 fn path(pid: i32) -> Option<String> {
-    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let mut path = [0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the kernel writes at most as many bytes as the buffer has.
     let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
     let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
@@ -112,7 +112,7 @@ fn path(pid: i32) -> Option<String> {
 /// The command line as `ps` prints it. The kernel reads it from the process's own memory.
 fn arguments(pid: i32) -> Option<String> {
     // The most that the arguments and the environment of a process can take.
-    let mut data = vec![0u8; 1 << 20];
+    let mut data = vec![0_u8; 1 << 20];
     let mut size = data.len();
     let mut query = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     // SAFETY: the kernel writes at most `size` bytes into the buffer and the count into `size`.
@@ -121,7 +121,7 @@ fn arguments(pid: i32) -> Option<String> {
             query.as_mut_ptr(),
             query.len() as u32,
             data.as_mut_ptr().cast(),
-            &mut size,
+            &raw mut size,
             std::ptr::null_mut(),
             0,
         )

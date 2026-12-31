@@ -37,7 +37,7 @@ fn reasons(queue: &WorkQueue) -> Vec<WaitReason> {
 }
 
 /// The IDs of the work that would make room for the first waiting work.
-fn held_by(room: &Option<MissingRoom>) -> Vec<Option<Uuid>> {
+fn held_by(room: Option<&MissingRoom>) -> Vec<Option<Uuid>> {
     let room = room.as_ref().expect("waits for room");
     room.held_by.iter().map(|work| work.id).collect()
 }
@@ -165,10 +165,10 @@ fn work_queue_says_why_each_request_waits() {
     );
     // The second ends no sooner, but it alone is enough.
     assert_eq!(queue.waiting[0].since, Some(10));
-    assert_eq!(held_by(&queue.waiting[0].room).len(), 1);
+    assert_eq!(held_by(queue.waiting[0].room.as_ref()).len(), 1);
     assert!(queue.waiting[1].room.is_none());
     assert_eq!(
-        held_by(&queue.waiting[2].room).len(),
+        held_by(queue.waiting[2].room.as_ref()).len(),
         2,
         "the largest needs all of it"
     );

@@ -703,7 +703,7 @@ async fn mcp_copies_whole_files_to_and_from_the_target() {
     let (here, copy) = (folder.path().join("data"), folder.path().join("copy"));
     // Three parts. What looks like a key arrives as it is.
     let mut data = b"cnv_key_example\0\xff".to_vec();
-    data.extend((0..70_000u32).map(|byte| (byte % 31) as u8));
+    data.extend((0..70_000_u32).map(|byte| (byte % 31) as u8));
     std::fs::write(&here, &data).unwrap();
     let to = |file: &std::path::Path| json!({"file":file,"path":"data","replace":true,"mode":420});
     let sent = agent

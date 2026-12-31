@@ -720,7 +720,7 @@ fn every_open_question_keeps_a_lost_simulator() {
         |lab, mine| lab.world.set_simulator_state(mine.machine_id, "Booted"),
         |lab, mine| {
             lab.world
-                .set_simulator_state(mine.machine_id, "Shutting Down")
+                .set_simulator_state(mine.machine_id, "Shutting Down");
         },
         |lab, mine| lab.world.kill_supervisor(mine.machine_id, true),
         |lab, mine| lab.world.set_simulator_state(mine.machine_id, "Booting"),
@@ -993,7 +993,7 @@ fn a_removal_is_on_record_before_anything_is_deleted() {
     let (mine, lab) = lab_stopped();
     let journal = lab.world.journal(mine.machine_id, "deletion.json");
     assert_eq!(lab.phase(&mine), Phase::Stopped);
-    let on_record = journal.clone();
+    let on_record = journal;
     lab.world.during(" delete ", move || {
         assert_eq!(read(&on_record)["request"], json!(Uuid::nil()));
     });

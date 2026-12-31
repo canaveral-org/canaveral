@@ -15,14 +15,14 @@ const git = (cwd, ...args) =>
   });
 const pathsFrom = (output) => output.split('\0').filter(Boolean);
 const commitAt = (cwd, ref) =>
-  git(cwd, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').trim();
+  git(cwd, 'rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
 const treePaths = (cwd, commit) =>
   new Set(pathsFrom(git(cwd, 'ls-tree', '-r', '--name-only', '-z', commit)));
 const consoleDir = 'src/apps/console';
 const osDir = 'src/os';
 // These build outside the workspace, each with a lockfile of its own.
 const ownWorkspace = (path) =>
-  [consoleDir, osDir].some((directory) => path.startsWith(directory + '/'));
+  [consoleDir, osDir].some((directory) => path.startsWith(`${directory}/`));
 const deferred = [
   'Developer-side compiled inventories, hosted builds and merge-queue checks',
   'Native and cross-platform fixtures, Swift suites, Console rendering and daemon integration',
@@ -31,7 +31,9 @@ const deferred = [
 ];
 
 function assertCheckout(cwd, head) {
-  if (commitAt(cwd, 'HEAD') !== head) throw new Error('HEAD changed during stack validation');
+  if (commitAt(cwd, 'HEAD') !== head) {
+    throw new Error('HEAD changed during stack validation');
+  }
   if (
     git(cwd, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none')
   ) {
@@ -47,11 +49,17 @@ const crateManifest = (path) => path.endsWith('/Cargo.toml') && !ownWorkspace(pa
 // for another dependency changes the lockfile too, and is checked itself. A
 // lockfile that changes alone brings other versions to crates nobody edited.
 function changesEveryCrate(cwd, start, head, paths, before, files) {
-  if (paths.some((path) => /^(?:rust-toolchain(?:\.toml)?|\.cargo\/.*)$/.test(path))) return true;
+  if (paths.some((path) => /^(?:rust-toolchain(?:\.toml)?|\.cargo\/.*)$/.test(path))) {
+    return true;
+  }
   if (paths.includes('Cargo.toml')) {
-    if (!before.has('Cargo.toml') || !files.has('Cargo.toml')) return true;
-    const [old, current] = [start, head].map((commit) => git(cwd, 'show', commit + ':Cargo.toml'));
-    if (old !== current && !changedMembers(old, current)) return true;
+    if (!before.has('Cargo.toml') || !files.has('Cargo.toml')) {
+      return true;
+    }
+    const [old, current] = [start, head].map((commit) => git(cwd, 'show', `${commit}:Cargo.toml`));
+    if (old !== current && !changedMembers(old, current)) {
+      return true;
+    }
   }
   return paths.includes('Cargo.lock') && !paths.some(crateManifest);
 }
@@ -66,18 +74,26 @@ function editedPackages(cwd, start, head, paths, files) {
     ),
   );
   if (changesEveryCrate(cwd, start, head, paths, before, files)) {
-    for (const path of files) if (crateManifest(path)) roots.add(posix.dirname(path) + '/');
+    for (const path of files) {
+      if (crateManifest(path)) {
+        roots.add(`${posix.dirname(path)}/`);
+      }
+    }
   }
-  return [...roots].sort().flatMap((root) => {
-    const manifest = root + 'Cargo.toml';
-    if (ownWorkspace(root) || !files.has(manifest)) return [];
-    const source = git(cwd, 'show', head + ':' + manifest);
+  return [...roots].toSorted().flatMap((root) => {
+    const manifest = `${root}Cargo.toml`;
+    if (ownWorkspace(root) || !files.has(manifest)) {
+      return [];
+    }
+    const source = git(cwd, 'show', `${head}:${manifest}`);
     // The workspace manifests declare the Cargo package name in [package].
     const section = source
       .split(/^[\t ]*\[/m)
       .find((text) => /^package\][\t ]*(?:#.*)?\r?\n/.test(text));
     const name = /^\s*name\s*=\s*(?:"([\w-]+)"|'([\w-]+)')\s*(?:#.*)?$/m.exec(section ?? '');
-    if (!name) throw new Error('Cannot read the package name in ' + manifest);
+    if (!name) {
+      throw new Error(`Cannot read the package name in ${manifest}`);
+    }
     return [name[1] ?? name[2]];
   });
 }
@@ -116,11 +132,13 @@ export function additionalSuites(scope) {
       (id) =>
         scope.full || scope.areas['coverage-checker'] || jobs[id].some((area) => scope.areas[area]),
     )
-    .sort();
+    .toSorted();
 }
 
 function suiteScope(cwd, paths, rust) {
-  if (!rust || paths.some(globalPath)) return classify(paths, new Map());
+  if (!rust || paths.some(globalPath)) {
+    return classify(paths, new Map());
+  }
   try {
     const metadata = execFileSync(
       'cargo',
@@ -135,7 +153,9 @@ function suiteScope(cwd, paths, rust) {
 
 export function planChecks(cwd, start, head) {
   const diff = diffPaths(cwd, start, head, true);
-  if (!diff.length) throw new Error('The stack has no changes relative to its base');
+  if (diff.length === 0) {
+    throw new Error('The stack has no changes relative to its base');
+  }
   // The net diff includes conflict resolutions. Include earlier edits even
   // when reverted, but don't count unrelated files brought in by merging main.
   const paths = [
@@ -150,12 +170,12 @@ export function planChecks(cwd, start, head) {
           '--no-renames',
           '--no-merges',
           '-z',
-          start + '..' + head,
+          `${start}..${head}`,
           '--',
         ),
       ),
     ]),
-  ].sort();
+  ].toSorted();
   const files = treePaths(cwd, head);
   const crates = [...new Set(editedPackages(cwd, start, head, paths, files))];
   const has = (predicate) => paths.some(predicate);
@@ -206,27 +226,42 @@ export function planChecks(cwd, start, head) {
       testFiles.add(file);
     }
   }
-  if (lab) testFiles.add('tools/lab/lab.test.mjs');
-  if (under('tools/lab/acceptance/')) testFiles.add('tools/lab/acceptance/results.test.mjs');
+  if (lab) {
+    testFiles.add('tools/lab/lab.test.mjs');
+  }
+  if (under('tools/lab/acceptance/')) {
+    testFiles.add('tools/lab/acceptance/results.test.mjs');
+  }
   node('tools/ci/githooks.mjs', 'check-diff', start, head);
+  node('tools/ci/style.mjs', 'format', '--check');
+  node('tools/ci/style.mjs', 'lint');
   if (ci) {
     node('tools/ci/check-no-python.mjs');
     add('shellcheck', ['--version']);
     add('actionlint', ['-shellcheck=shellcheck']);
   }
-  if (ci || has((path) => /\.md$/i.test(path))) node('tools/ci/check-links.mjs');
-  if (testFiles.size) node('--test', '--test-concurrency=4', ...[...testFiles].sort());
-  if (ci) node('tools/ci/check-evidence.mjs');
+  if (ci || has((path) => /\.md$/i.test(path))) {
+    node('tools/ci/check-links.mjs');
+  }
+  if (testFiles.size > 0) {
+    node('--test', '--test-concurrency=4', ...[...testFiles].toSorted());
+  }
+  if (ci) {
+    node('tools/ci/check-evidence.mjs');
+  }
   if (ci || rust || generated || manifest) {
     node('tools/ci/check-coverage.mjs', '--sources');
     node('tools/ci/dependency-graph.mjs', '--check');
   }
-  if (ci || rust) node('tools/ci/check-boundaries.mjs');
-  if (rootPolicy)
+  if (ci || rust) {
+    node('tools/ci/check-boundaries.mjs');
+  }
+  if (rootPolicy) {
     cargo('deny', '--locked', '--offline', 'check', 'advisories', 'licenses', 'sources', 'bans');
-  if (generated) node('tools/build/generate.mjs', '--check');
-  if (changedWorkspace) cargo('fmt', '--all', '--check');
-  else if (crates.length) cargo('fmt', ...crates.flatMap((name) => ['-p', name]), '--check');
+  }
+  if (generated) {
+    node('tools/build/generate.mjs', '--check');
+  }
   if (crates.includes('canaverald')) {
     // The HTTP fixtures launch both binaries from the daemon target directory.
     cargo(
@@ -249,11 +284,10 @@ export function planChecks(cwd, start, head) {
   if (rust && !crates.includes('canaveral-cli')) {
     cargo('test', '--locked', '-p', 'canaveral-cli', '--test', 'client_binary');
   }
-  if (under(osDir + '/') || has((path) => /^\.github\/workflows\/os[.-]/.test(path))) {
+  if (under(`${osDir}/`) || has((path) => /^\.github\/workflows\/os[.-]/.test(path))) {
     // Syntax and fixtures only. Booting an image is the hosted os-ci check.
     add('sh', ['dev', 'check'], osDir);
-    for (const crate of ['connection', 'setup'].map((name) => osDir + '/' + name).filter(under)) {
-      add('cargo', ['fmt', '--check'], crate);
+    for (const crate of ['connection', 'setup'].map((name) => `${osDir}/${name}`).filter(under)) {
       add('cargo', ['clippy', '--locked', '--all-targets', '--', '-D', 'warnings'], crate);
       add('cargo', ['test', '--locked'], crate);
     }
@@ -264,9 +298,8 @@ export function planChecks(cwd, start, head) {
       .filter((path) => /^src\/apps\/console\/tests\/[^/]+\.rs$/.test(path))
       .map((path) => posix.basename(path, '.rs'))
       .filter((name) => name !== 'snapshot');
-    consoleCargo('fmt', '--check');
     consoleCargo('clippy', '--all-targets', '--locked', '--', '-D', 'warnings');
-    consoleCargo('test', '--locked', '--lib', '--bins', ...tests.map((name) => '--test=' + name));
+    consoleCargo('test', '--locked', '--lib', '--bins', ...tests.map((name) => `--test=${name}`));
     consoleCargo('deny', '--locked', '--offline', 'check');
   }
   return { paths, checks, suites: additionalSuites(suiteScope(cwd, paths, rust)) };
@@ -280,51 +313,62 @@ function execute({ command, args, directory }, cwd) {
   });
 }
 
-export function main(args, { cwd = process.cwd(), log = console.log, run = execute } = {}) {
+export function main(args, { cwd: from = process.cwd(), log = console.log, run = execute } = {}) {
   try {
     const planOnly = args[0] === '--plan';
     const [ref = 'origin/main', ...extra] = planOnly ? args.slice(1) : args;
-    if (ref.startsWith('-') || extra.length)
+    if (ref.startsWith('-') || extra.length > 0) {
       throw new Error('Usage: node tools/ci/check-stack.mjs [--plan] [base]');
-    cwd = git(cwd, 'rev-parse', '--show-toplevel').trimEnd();
-    const base = commitAt(cwd, ref),
-      head = commitAt(cwd, 'HEAD');
-    log('Base ' + base + ' (' + ref + ')');
-    log('HEAD ' + head);
+    }
+    const cwd = git(from, 'rev-parse', '--show-toplevel').trimEnd();
+    const base = commitAt(cwd, ref);
+    const head = commitAt(cwd, 'HEAD');
+    log(`Base ${base} (${ref})`);
+    log(`HEAD ${head}`);
     assertCheckout(cwd, head);
     const start = git(cwd, 'merge-base', base, head).trim();
     if (start !== base) {
-      if (!planOnly)
+      if (!planOnly) {
         throw new Error(
           'Base is not an ancestor of HEAD. Integrate the base before verifying the stack.',
         );
-      log('Previewing from merge base ' + start + '. Integrate the base to verify.');
+      }
+      log(`Previewing from merge base ${start}. Integrate the base to verify.`);
     }
     const { paths, checks, suites } = planChecks(cwd, start, head);
-    log('Stack paths ' + paths.length);
-    if (suites.length)
-      log('Additional suites to review in tools/ci/local-suites.yaml\n  ' + suites.join(', '));
-    log('Deferred coverage\n' + deferred.map((item) => '  ' + item).join('\n'));
+    log(`Stack paths ${paths.length}`);
+    if (suites.length > 0) {
+      log(`Additional suites to review in tools/ci/local-suites.yaml\n  ${suites.join(', ')}`);
+    }
+    log(`Deferred coverage\n${deferred.map((item) => `  ${item}`).join('\n')}`);
     for (const check of checks) {
       assertCheckout(cwd, head);
       const { command, args, directory } = check;
-      log('[' + directory + '] ' + [command, ...args].map((arg) => JSON.stringify(arg)).join(' '));
-      if (planOnly) continue;
+      log(`[${directory}] ${[command, ...args].map((arg) => JSON.stringify(arg)).join(' ')}`);
+      if (planOnly) {
+        continue;
+      }
       const { status, signal, error } = run(check, cwd);
-      if (error) throw error;
-      if (status !== 0) throw new Error(command + ' failed (' + (signal ?? 'exit ' + status) + ')');
+      if (error) {
+        throw error;
+      }
+      if (status !== 0) {
+        throw new Error(`${command} failed (${signal ?? `exit ${status}`})`);
+      }
       log('Passed');
     }
     assertCheckout(cwd, head);
-    if (commitAt(cwd, ref) !== base) throw new Error('Base changed during stack validation');
+    if (commitAt(cwd, ref) !== base) {
+      throw new Error('Base changed during stack validation');
+    }
     log(
       planOnly
         ? 'Result: plan only, no checks ran'
-        : 'Result: all ' + checks.length + ' local checks passed',
+        : `Result: all ${checks.length} local checks passed`,
     );
     return 0;
   } catch (error) {
-    log('Result: failed: ' + (error.stderr?.trim() || error.message));
+    log(`Result: failed: ${error.stderr?.trim() || error.message}`);
     return 1;
   }
 }

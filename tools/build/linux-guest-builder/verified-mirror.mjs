@@ -4,19 +4,22 @@ import { readFileSync, writeFileSync } from 'node:fs';
 // Serve only the authenticated metadata and hash-checked archives to apt.
 // No upstream metadata request is forwarded. Unknown paths fail closed.
 import { createServer } from 'node:http';
+
 const [inputs, portFile] = process.argv.slice(2);
 const prefix = '/dists/bookworm/';
 const metadata = new Map([
-  [prefix + 'Release', readFileSync(inputs + '/Release')],
-  [prefix + 'Release.gpg', readFileSync(inputs + '/Release.gpg')],
-  [prefix + 'main/binary-arm64/Packages.xz', readFileSync(inputs + '/debian-Packages.xz')],
-  [prefix + 'main/binary-arm64/Packages', readFileSync(inputs + '/debian-Packages')],
+  [`${prefix}Release`, readFileSync(`${inputs}/Release`)],
+  [`${prefix}Release.gpg`, readFileSync(`${inputs}/Release.gpg`)],
+  [`${prefix}main/binary-arm64/Packages.xz`, readFileSync(`${inputs}/debian-Packages.xz`)],
+  [`${prefix}main/binary-arm64/Packages`, readFileSync(`${inputs}/debian-Packages`)],
 ]);
 const packages = new Map();
-for (const stanza of readFileSync(inputs + '/debian-Packages', 'utf8').split('\n\n')) {
+for (const stanza of readFileSync(`${inputs}/debian-Packages`, 'utf8').split('\n\n')) {
   const path = stanza.match(/^Filename: (pool\/[A-Za-z0-9/_.+%~-]+)$/m)?.[1];
   const hash = stanza.match(/^SHA256: ([a-f0-9]{64})$/m)?.[1];
-  if (path && hash) packages.set('/' + path, hash);
+  if (path && hash) {
+    packages.set(`/${path}`, hash);
+  }
 }
 const server = createServer((req, res) => {
   let path;
@@ -44,7 +47,7 @@ const server = createServer((req, res) => {
       '2',
       '--max-time',
       '600',
-      'https://snapshot.debian.org/archive/debian/20261101T000000Z' + path,
+      `https://snapshot.debian.org/archive/debian/20261101T000000Z${path}`,
     ],
     { maxBuffer: 128 * 1024 * 1024 },
   );

@@ -1117,7 +1117,7 @@ async fn a_trusted_roster_starts_a_trust_chain_of_its_own_epoch() {
     let ca = canaveral_domain::PublicControlCa::from_der(params.self_signed(&key).unwrap().der())
         .unwrap();
     let mut member = raft::Member::new(marker.node_id);
-    member.ca = Some(ca.clone());
+    member.ca = Some(ca);
     let id = position(3, 1, 9);
     let membership = Membership::new(
         Some(id),
@@ -1772,7 +1772,7 @@ async fn a_witness_binds_one_candidate_file_publication_and_epoch() {
     let receipt = publish_to(&candidate).await.unwrap();
     let directory = candidate.path.parent().unwrap().to_owned();
     let witness_path = witness::path(&directory);
-    assert!(witness_path.parent() == Some(directory.as_path()));
+    assert_eq!(witness_path.parent(), Some(directory.as_path()));
     assert!(!witness_path.starts_with(path.parent().unwrap()));
     let sealed = std::fs::read(&witness_path).unwrap();
     let published = read_witness(&candidate);

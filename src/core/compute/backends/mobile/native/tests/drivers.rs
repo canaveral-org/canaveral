@@ -71,10 +71,12 @@ impl Drop for Root {
 }
 
 fn kill(pid: i32, signal: i32) {
+    // SAFETY: kill takes no pointers; callers pass the PIDs of stand-ins these tests started.
     unsafe { libc::kill(pid, signal) };
 }
 
 fn gone(pid: i32) -> bool {
+    // SAFETY: kill takes no pointers, and signal 0 only asks whether the process exists.
     unsafe { libc::kill(pid, 0) == -1 }
 }
 

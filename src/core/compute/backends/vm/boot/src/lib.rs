@@ -23,7 +23,7 @@ pub fn assemble(recipe: &[u8], inputs: &Path, output: &Path) -> Result<Manifest>
     let mut held = Vec::new();
     for (pin, name, limit) in [
         (&recipe.kernel, "Image", 256 << 20),
-        (&recipe.rootfs, "rootfs.erofs", 8u64 << 30),
+        (&recipe.rootfs, "rootfs.erofs", 8_u64 << 30),
         (&recipe.bootstrap, "bootstrap", 64 << 20),
     ] {
         if pin.size > limit {

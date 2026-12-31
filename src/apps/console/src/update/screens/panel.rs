@@ -45,7 +45,7 @@ impl Render for UpdatePanel {
                 Track::ALL.iter().position(|&one| one == track),
                 move |index, _, cx| {
                     chosen.update(cx, |updater, cx| {
-                        updater.choose_track(Track::ALL[index], cx)
+                        updater.choose_track(Track::ALL[index], cx);
                     });
                 },
                 cx,

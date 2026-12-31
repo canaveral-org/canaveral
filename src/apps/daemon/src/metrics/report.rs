@@ -154,7 +154,7 @@ fn points(samples: &[Sample], options: Options, disk: bool) -> Option<Points> {
     let start = samples.first()?.at / step;
     let length = usize::try_from(samples.last()?.at / step - start + 1).ok()?;
     let series = |value: fn(&Sample) -> Option<u64>| {
-        let mut sums = vec![(0u128, 0u128); length];
+        let mut sums = vec![(0_u128, 0_u128); length];
         for sample in &samples {
             if let (Ok(index), Some(value)) =
                 (usize::try_from(sample.at / step - start), value(sample))

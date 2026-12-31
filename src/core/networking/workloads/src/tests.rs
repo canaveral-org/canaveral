@@ -2789,7 +2789,7 @@ fn another_executions_fence_holds_renewal_only_until_its_local_fence() {
     running_spec.deadline = Some(now(8_000));
     let (fenced_handle, _) = attach(&mut driver, 2, fenced_spec.clone());
     let (running, _) = attach(&mut driver, 3, running_spec);
-    let mut fenced = floors.clone();
+    let mut fenced = floors;
     fenced.fenced_assignments.insert(fenced_spec.assignment);
     // Control committed a fence for the first execution only. Until that
     // execution's cleanup applies it, the shared controller holds the other.
@@ -3462,7 +3462,7 @@ fn project_dns_answers_by_querier_zone_and_name() {
             ..RANGE
         },
         &AuthorityFloors::empty(),
-        engine.clone(),
+        engine,
     )
     .unwrap();
     const A: u16 = 1;

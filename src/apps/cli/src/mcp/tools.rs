@@ -1013,7 +1013,7 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
                 &data,
                 read_limit.expect("validated read limit") as usize,
                 false,
-            )?
+            )?;
         }
         "commands_run" => {
             if let Some(ms) = wait {
@@ -1337,7 +1337,7 @@ fn byte_range(data: &Value, limit: usize, page: bool) -> ToolValue {
         Err(error) if page && error.error_len().is_none() && error.valid_up_to() > 0 => {
             &bytes[..error.valid_up_to()]
         }
-        _ => &bytes[..],
+        _ => &*bytes,
     };
     let (encoding, content, size) = match std::str::from_utf8(whole) {
         Ok(text) if !text.contains('\0') => {

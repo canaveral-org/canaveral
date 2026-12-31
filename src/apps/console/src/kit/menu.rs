@@ -194,7 +194,10 @@ pub struct FrameMenu {
 }
 
 impl FrameMenu {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     pub fn open(
         name: &'static str,
         sections: Vec<Vec<FrameEntry>>,

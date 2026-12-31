@@ -77,13 +77,13 @@ pub enum Node {
     Bool(bool),
     Number(Number),
     String(String),
-    Seq(Vec<Node>),
-    Map(BTreeMap<String, Node>),
+    Seq(Vec<Self>),
+    Map(BTreeMap<String, Self>),
 }
 
 impl Node {
     /// Resolves a JSON pointer (`/a/b~1c`) against this node.
-    pub fn pointer(&self, pointer: &str) -> Option<&Node> {
+    pub fn pointer(&self, pointer: &str) -> Option<&Self> {
         if pointer.is_empty() {
             return Some(self);
         }
@@ -91,16 +91,16 @@ impl Node {
         rest.split('/').try_fold(self, |node, token| {
             let token = unescape(token);
             match node {
-                Node::Map(map) => map.get(&token),
-                Node::Seq(items) => token.parse::<usize>().ok().and_then(|i| items.get(i)),
+                Self::Map(map) => map.get(&token),
+                Self::Seq(items) => token.parse::<usize>().ok().and_then(|i| items.get(i)),
                 _ => None,
             }
         })
     }
 
-    fn as_map(&self) -> Option<&BTreeMap<String, Node>> {
+    fn as_map(&self) -> Option<&BTreeMap<String, Self>> {
         match self {
-            Node::Map(map) => Some(map),
+            Self::Map(map) => Some(map),
             _ => None,
         }
     }
@@ -109,20 +109,20 @@ impl Node {
 impl Serialize for Node {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Node::Null => serializer.serialize_unit(),
-            Node::Bool(value) => serializer.serialize_bool(*value),
-            Node::Number(Number::Signed(value)) => serializer.serialize_i64(*value),
-            Node::Number(Number::Unsigned(value)) => serializer.serialize_u64(*value),
-            Node::Number(Number::Float(value)) => serializer.serialize_f64(*value),
-            Node::String(value) => serializer.serialize_str(value),
-            Node::Seq(items) => {
+            Self::Null => serializer.serialize_unit(),
+            Self::Bool(value) => serializer.serialize_bool(*value),
+            Self::Number(Number::Signed(value)) => serializer.serialize_i64(*value),
+            Self::Number(Number::Unsigned(value)) => serializer.serialize_u64(*value),
+            Self::Number(Number::Float(value)) => serializer.serialize_f64(*value),
+            Self::String(value) => serializer.serialize_str(value),
+            Self::Seq(items) => {
                 let mut seq = serializer.serialize_seq(Some(items.len()))?;
                 for item in items {
                     seq.serialize_element(item)?;
                 }
                 seq.end()
             }
-            Node::Map(entries) => {
+            Self::Map(entries) => {
                 let mut map = serializer.serialize_map(Some(entries.len()))?;
                 for (key, value) in entries {
                     map.serialize_entry(key, value)?;
@@ -252,24 +252,21 @@ impl Owners {
     /// Records `path` for `source`, or reports the path it duplicates.
     fn claim_path(&mut self, path: &str, source: &str, errors: &mut Vec<Error>) -> bool {
         let pointer = format!("/paths/{}", escape(path));
-        match self.paths.get(&path_template(path)) {
-            Some((existing, owner)) => {
-                let detail = if existing == path {
-                    format!("the path {path} is already defined in {owner}")
-                } else {
-                    format!(
-                        "the path {path} is already defined as {existing} in {owner}; \
-                         paths that differ only in parameter names are the same path"
-                    )
-                };
-                errors.push(error(ErrorKind::DuplicatePath, source, &pointer, detail));
-                false
-            }
-            None => {
-                self.paths
-                    .insert(path_template(path), (path.to_owned(), source.to_owned()));
-                true
-            }
+        if let Some((existing, owner)) = self.paths.get(&path_template(path)) {
+            let detail = if existing == path {
+                format!("the path {path} is already defined in {owner}")
+            } else {
+                format!(
+                    "the path {path} is already defined as {existing} in {owner}; \
+                     paths that differ only in parameter names are the same path"
+                )
+            };
+            errors.push(error(ErrorKind::DuplicatePath, source, &pointer, detail));
+            false
+        } else {
+            self.paths
+                .insert(path_template(path), (path.to_owned(), source.to_owned()));
+            true
         }
     }
 }
@@ -372,19 +369,16 @@ fn convert(
                 Node::Number(Number::Signed(value))
             } else if let Some(value) = number.as_u64() {
                 Node::Number(Number::Unsigned(value))
+            } else if let Some(value) = number.as_f64().filter(|value| value.is_finite()) {
+                Node::Number(Number::Float(value))
             } else {
-                match number.as_f64().filter(|value| value.is_finite()) {
-                    Some(value) => Node::Number(Number::Float(value)),
-                    None => {
-                        errors.push(error(
-                            ErrorKind::Parse,
-                            source,
-                            pointer,
-                            format!("{number} is not a number JSON can represent"),
-                        ));
-                        Node::Null
-                    }
-                }
+                errors.push(error(
+                    ErrorKind::Parse,
+                    source,
+                    pointer,
+                    format!("{number} is not a number JSON can represent"),
+                ));
+                Node::Null
             }
         }
         Value::String(value) => Node::String(value.clone()),
@@ -857,9 +851,9 @@ pub enum Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Failure::Io { path, error } => write!(f, "{path}: {error}"),
-            Failure::Rust(message) => write!(f, "{message}"),
-            Failure::Contract(errors) => {
+            Self::Io { path, error } => write!(f, "{path}: {error}"),
+            Self::Rust(message) => write!(f, "{message}"),
+            Self::Contract(errors) => {
                 for (index, error) in errors.iter().enumerate() {
                     if index > 0 {
                         writeln!(f)?;

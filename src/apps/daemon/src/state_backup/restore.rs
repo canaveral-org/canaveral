@@ -632,8 +632,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(opened.len(), 2);
-        assert!(opened[0].value.expose() == b"before");
-        assert!(opened[1].value.expose() == b"during");
+        assert_eq!(opened[0].value.expose(), b"before");
+        assert_eq!(opened[1].value.expose(), b"during");
         for _ in 0..4 {
             custody.rotate_once().await.unwrap();
         }

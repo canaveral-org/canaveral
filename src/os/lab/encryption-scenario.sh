@@ -67,6 +67,7 @@ echo "ok: after the start the chip gives nobody the key"
 turn_off
 # Without the medium, which the firmware of this machine always starts first.
 mv "$dir/stick.raw" "$dir/stick.away"
+# shellcheck disable=SC2119 # It takes no arguments here.
 decoy
 off=$(log_size "$node")
 machine_start -drive "if=none,id=decoy,format=raw,file=$dir/decoy.raw" -device usb-storage,drive=decoy,serial=DECOY

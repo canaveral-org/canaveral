@@ -25,16 +25,13 @@ pub use visit::{
 };
 
 pub fn container_launch_digest(spec: &PermanentSpec, images: &ServiceImages) -> Fingerprint {
-    match &spec.workload {
-        PermanentConfig::Service(service) => {
-            service_launch_digest(spec.schema_version, &spec.name, service, images)
-        }
+    if let PermanentConfig::Service(service) = &spec.workload {
+        service_launch_digest(spec.schema_version, &spec.name, service, images)
+    } else {
         // Preserve the digest for callers of the combined spec API.
-        _ => {
-            let bytes = serde_json::to_vec(&("container-launch-v1", spec, images))
-                .expect("launch identity");
-            Fingerprint::of(&bytes)
-        }
+        let bytes =
+            serde_json::to_vec(&("container-launch-v1", spec, images)).expect("launch identity");
+        Fingerprint::of(&bytes)
     }
 }
 

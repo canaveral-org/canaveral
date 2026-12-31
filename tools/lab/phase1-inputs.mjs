@@ -3,9 +3,10 @@ import { bootMedia } from './phase1-media.mjs';
 import { digest, read } from './phase1-transfer.mjs';
 
 export function supervisedBuild(path, pin) {
-  const bytes = read(path, 65536);
-  if (digest(bytes) !== pin)
+  const bytes = read(path, 65_536);
+  if (digest(bytes) !== pin) {
     throw new Error('The phase1.json digest differs from the builder pin.');
+  }
   const { target, commit, binaries } = parseRecord(bytes);
   const names = ['canaverald', 'canaveral', 'qemu-helper', 'qemu-native', 'vm-supervisor'];
   if (

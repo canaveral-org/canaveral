@@ -1010,7 +1010,7 @@ impl ChangeDialog {
                 Stage::Sending => Busy,
                 Stage::Editing(_) => allow_change,
                 Stage::Stale => Off("Reopen this form to get the latest details."),
-                _ => Off("This change has already been sent."),
+                Stage::Uncertain(_) => Off("This change has already been sent."),
             };
             let submit = dialog.clone();
             self.main_action("submit", label, state, move |_, window, cx| {

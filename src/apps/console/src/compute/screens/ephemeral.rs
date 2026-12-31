@@ -203,7 +203,7 @@ impl EphemeralScreen {
                     (connection.read(cx).state().clone(), &this.screen)
                 {
                     screen.view.update(cx, |view, cx| {
-                        view.show(picture.width, picture.height, picture.pixels.clone(), cx)
+                        view.show(picture.width, picture.height, picture.pixels.clone(), cx);
                     });
                 }
                 cx.notify();

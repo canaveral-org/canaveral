@@ -197,12 +197,12 @@ impl<H: Host> Installer<'_, H> {
                     &manifest.account,
                     name == "group.import",
                 );
-                self.check_file(&path, 0o600, [&hash(bytes.as_bytes())[..]])?;
+                self.check_file(&path, 0o600, [(&*hash(bytes.as_bytes()))])?;
             } else {
                 if !manifest.blobs.contains(&name) {
                     return Err(Error::Foreign(path));
                 }
-                self.check_file(&path, 0o600, [&name[..]])?;
+                self.check_file(&path, 0o600, [(&*name)])?;
             }
         }
         Ok(())

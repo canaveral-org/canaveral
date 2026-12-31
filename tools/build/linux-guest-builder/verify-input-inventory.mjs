@@ -5,9 +5,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 
 import { archiveEntries } from './archive-entries.mjs';
+
 const [inputs, recipe] = process.argv.slice(2);
 const digest = (b) => createHash('sha256').update(b).digest('hex');
-const revision = readFileSync(inputs + '/source-revision.txt', 'utf8').trim();
+const revision = readFileSync(`${inputs}/source-revision.txt`, 'utf8').trim();
 assert.match(revision, /^[0-9a-f]{40}$/);
 const repository = execFileSync('git', ['-C', recipe, 'rev-parse', '--show-toplevel'], {
   encoding: 'utf8',
@@ -17,11 +18,11 @@ const source = execFileSync('git', ['-C', repository, 'archive', revision], {
 });
 assert.deepEqual(
   archiveEntries(source),
-  archiveEntries(readFileSync(inputs + '/source.tar')),
+  archiveEntries(readFileSync(`${inputs}/source.tar`)),
   'source archive differs from recorded Git revision',
 );
-const packageEvidence = JSON.parse(readFileSync(inputs + '/debian-packages-verified.json', 'utf8'));
-assert(
+const packageEvidence = JSON.parse(readFileSync(`${inputs}/debian-packages-verified.json`, 'utf8'));
+assert.ok(
   packageEvidence.formatterClosure?.some((p) => p.identity.startsWith('e2fsprogs=')),
   'missing authenticated formatter closure',
 );
@@ -38,36 +39,36 @@ const records = [
     'erofs-utils-1.8.6.tar.gz',
     'pinned Debian primary Release signature -> Sources -> dsc -> SHA256',
   ],
-  ['source.tar', 'exact git archive of operator-selected revision ' + revision],
+  ['source.tar', `exact git archive of operator-selected revision ${revision}`],
   [
     'debian-packages-verified.json',
     'pinned Debian snapshot Release -> Packages -> every retained package',
   ],
 ];
-const lock = execFileSync('git', ['-C', recipe, 'show', revision + ':Cargo.lock']);
-assert(lock.includes('checksum = '), 'Cargo registry authentication missing');
+const lock = execFileSync('git', ['-C', recipe, 'show', `${revision}:Cargo.lock`]);
+assert.ok(lock.includes('checksum = '), 'Cargo registry authentication missing');
 records.push([
   'source-revision.txt',
   'Cargo.lock registry checksums enforced by cargo --locked; local crates from authenticated source archive',
 ]);
 writeFileSync(
-  inputs + '/authenticated-inputs.json',
+  `${inputs}/authenticated-inputs.json`,
   JSON.stringify(
     {
       inputs: records.map(([file, authentication]) => ({
         file,
         authentication,
-        sha256: digest(readFileSync(inputs + '/' + file)),
+        sha256: digest(readFileSync(`${inputs}/${file}`)),
       })),
       operatorPrerequisites:
         'Checksum-pinned Lima image and its apt chain supply compiler, libc, shell, make, mmdebstrap, erofs-utils, Git, Node and signature tools. Host Xcode/autotools and this reviewed recipe checkout are operator prerequisites, not downloaded build inputs.',
       recipeInputs: readdirSync(recipe)
         .filter((n) => /\.(sh|mjs|config|yaml)$/.test(n) && !n.endsWith('.test.mjs'))
-        .sort()
+        .toSorted()
         .map((file) => ({
           file,
           authentication: 'operator-reviewed recipe checkout',
-          sha256: digest(readFileSync(recipe + '/' + file)),
+          sha256: digest(readFileSync(`${recipe}/${file}`)),
         })),
       recipeDiffSha256: digest(execFileSync('git', ['-C', recipe, 'diff', 'HEAD', '--', '.'])),
       recipeRevision: execFileSync('git', ['-C', recipe, 'rev-parse', 'HEAD'], {

@@ -180,7 +180,7 @@ fn names(engine: &LocalVolumes) -> Vec<String> {
 fn attribute(path: &Path, name: &str) -> Vec<u8> {
     let file = File::open(path).unwrap();
     let mut value = vec![0; 4096];
-    let length = rustix::fs::fgetxattr(&file, name, &mut value[..]).unwrap();
+    let length = rustix::fs::fgetxattr(&file, name, &mut *value).unwrap();
     value.truncate(length);
     value
 }
@@ -632,8 +632,8 @@ fn only_the_writer_grows_a_volume_in_use() {
 impl Action {
     fn proof(self) -> Option<StopAttestation> {
         match self {
-            Action::Detach(proof) => proof,
-            Action::Resolve(proof) => Some(proof),
+            Self::Detach(proof) => proof,
+            Self::Resolve(proof) => Some(proof),
             _ => None,
         }
     }
@@ -1447,7 +1447,7 @@ fn a_rebuilt_live_floor_equals_the_floor_the_engine_issued() {
 #[test]
 fn rebuilt_live_floors_keep_the_generation_and_deletion_ranking() {
     let key = live(1, 1).key();
-    let only = |floors: Floors| *floors.copies.get(&key).unwrap();
+    let only = |floors: Floors| floors.copies[&key];
     // A higher generation wins whatever epochs the lower one carries, in
     // either order of arrival.
     assert_eq!(
@@ -1701,7 +1701,7 @@ fn ownership_substitutions_are_refused() {
                 symlink(&displaced, &path).unwrap();
             }
             "mode" => {
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap()
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
             }
             "hardlink" => std::fs::hard_link(&path, &displaced).unwrap(),
             "marker" => rustix::fs::fremovexattr(File::open(&path).unwrap(), MARKER).unwrap(),
@@ -2240,7 +2240,7 @@ fn delete_detects_a_name_swapped_before_unlink() {
     provision(&engine);
     let disk = path(&engine);
     let displaced = disk.with_file_name("displaced");
-    let (from, to) = (disk.clone(), displaced.clone());
+    let (from, to) = (disk, displaced.clone());
     engine.root.hooks.borrow_mut().push((
         Hook::BeforeUnlink,
         Box::new(move || {

@@ -1499,7 +1499,7 @@ fn install_twice_is_noop() {
             InstallChange::Verified
         );
         assert_eq!(host.state.borrow().mutations, mutations);
-        assert!(host.snapshot() == snapshot);
+        assert_eq!(host.snapshot(), snapshot);
     }
 }
 
@@ -2640,7 +2640,7 @@ fn state_format_gate_refuses_before_stopping_and_allows_explicit_override() {
                 matches!(installer.install("1.1.0"), Err(Error::StateFormatChange)),
                 "{candidate:?}"
             );
-            assert!(host.snapshot() == snapshot);
+            assert_eq!(host.snapshot(), snapshot);
             assert_eq!(host.state.borrow().mutations, mutations);
             assert!(host.state.borrow().running);
             assert_eq!(
@@ -2681,7 +2681,7 @@ fn rejects_invalid_release_downgrade_and_version_conflict_without_mutation() {
             installer.install("1.0.0"),
             Err(Error::VersionConflict)
         ));
-        assert!(host.snapshot() == snapshot);
+        assert_eq!(host.snapshot(), snapshot);
         assert_eq!(host.state.borrow().mutations, mutations);
         assert!(host.state.borrow().running);
     }
@@ -2756,7 +2756,7 @@ fn interrupted_migrating_upgrade_converges_and_rolls_back_with_its_state() {
                 assert_eq!(baseline.stored_schema(), Some(2));
             } else {
                 assert!(matches!(result, Err(Error::RolledBack(_))));
-                assert!(baseline.snapshot() == old);
+                assert_eq!(baseline.snapshot(), old);
                 assert_eq!(baseline.stored_schema(), Some(1));
             }
             let expected = baseline.snapshot();
@@ -2800,7 +2800,7 @@ fn rollback_restores_state_saved_before_a_migrating_upgrade() {
         // The new release migrated the store before failing its health
         // check. The previous release starts only on the restored copy.
         assert_eq!(host.stored_schema(), Some(1));
-        assert!(host.snapshot() == before);
+        assert_eq!(host.snapshot(), before);
         assert!(host.state.borrow().running && !host.state.borrow().unopenable);
 
         // Interrupted after the new release may have migrated the state,
@@ -2894,7 +2894,7 @@ fn keep_state_uninstall_refuses_after_upgrade_definition_is_published() {
                 installer.uninstall(Removal::KeepState),
                 Err(Error::Invalid(_))
             ));
-            assert!(host.snapshot() == migrated);
+            assert_eq!(host.snapshot(), migrated);
 
             host.state.borrow_mut().fail_health = NEW.into();
             assert!(matches!(
@@ -2902,7 +2902,7 @@ fn keep_state_uninstall_refuses_after_upgrade_definition_is_published() {
                 Err(Error::RolledBack(_))
             ));
             assert_eq!(host.stored_schema(), Some(1));
-            assert!(host.snapshot() == before);
+            assert_eq!(host.snapshot(), before);
             break;
         }
     }
@@ -2991,8 +2991,8 @@ fn interrupted_directory_import_is_recognised_only_with_its_journal() {
             let installer = host.installer();
             host.state.borrow_mut().interrupt_import = Some(group);
             assert!(matches!(installer.install("1.0.0"), Err(Error::Io(_))));
-            assert!(host.state.borrow().partial_group == group);
-            assert!(host.state.borrow().partial_user == !group);
+            assert_eq!(host.state.borrow().partial_group, group);
+            assert_ne!(host.state.borrow().partial_user, group);
             if !journaled {
                 let file = if group {
                     "group.import"
@@ -3122,7 +3122,7 @@ fn upgrade_keeps_the_legacy_group_and_ownership_of_an_rc1_install() {
         let after = installer.load().unwrap().unwrap();
         assert_eq!(after.account, before.account, "{platform:?}");
         assert_eq!(after.account_sha256, before.account_sha256);
-        assert!(after.release.as_ref().unwrap().version == "1.1.0");
+        assert_eq!(after.release.as_ref().unwrap().version, "1.1.0");
         let text =
             String::from_utf8(host.read(host.layout.manifest, DOCUMENT_LIMIT).unwrap()).unwrap();
         assert!(!text.contains("group_prefix"), "{text}");

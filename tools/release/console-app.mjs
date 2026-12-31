@@ -49,7 +49,10 @@ export const FILES = [
   'Contents/Resources/THIRD_PARTY_LICENSES.txt',
   'Contents/Resources/THIRD_PARTY_NOTICES.md',
 ];
-const SIGNATURE_FILES = ['Contents/_CodeSignature/CodeResources', 'Contents/CodeResources'];
+const SIGNATURE_FILES = new Set([
+  'Contents/_CodeSignature/CodeResources',
+  'Contents/CodeResources',
+]);
 
 const USAGE = `Usage: node tools/release/console-app.mjs <command>
   build --output <new directory> [--branch <ref that must hold the commit>]
@@ -59,11 +62,14 @@ const USAGE = `Usage: node tools/release/console-app.mjs <command>
 /** The version in the Console's own manifest, which is apart from the release version of the workspace. */
 export function consoleVersion(manifest = readFileSync(join(CONSOLE, 'Cargo.toml'), 'utf8')) {
   const version = /^\[package\]\n(?:(?!\[).*\n)*?version = "([^"]*)"$/m.exec(manifest)?.[1];
-  if (!version) throw new Error("The Console's Cargo.toml declares no version.");
-  if (parseVersion(version).rc !== undefined)
+  if (!version) {
+    throw new Error("The Console's Cargo.toml declares no version.");
+  }
+  if (parseVersion(version).rc !== undefined) {
     throw new Error(
       `Console version ${version} is not X.Y.Z. Its track says whether a build is a preview.`,
     );
+  }
   return version;
 }
 
@@ -74,10 +80,11 @@ export function consoleVersion(manifest = readFileSync(join(CONSOLE, 'Cargo.toml
  */
 export function buildNumber(commit, root = ROOT) {
   const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-  if (git(['rev-parse', '--is-shallow-repository']) !== 'false')
+  if (git(['rev-parse', '--is-shallow-repository']) !== 'false') {
     throw new Error(
       'The checkout is shallow, so its commits cannot be counted. Fetch the whole history.',
     );
+  }
   return Number(git(['rev-list', '--count', '--first-parent', commit]));
 }
 
@@ -88,8 +95,9 @@ export function checkOnBranch(commit, branch, root = ROOT) {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
   });
-  if (!commits.split('\n').includes(commit))
+  if (!commits.split('\n').includes(commit)) {
     throw new Error(`${commit} is not a commit of ${branch}, so its build number is not its own.`);
+  }
 }
 
 const escape = (text) =>
@@ -119,12 +127,12 @@ export function properties({ version, build, commit }) {
 }
 
 export function infoPlist(build) {
-  const value = (item) =>
-    Array.isArray(item)
-      ? `<array>${item.map(value).join('')}</array>`
-      : item === true
-        ? '<true/>'
-        : `<string>${escape(item)}</string>`;
+  const value = (item) => {
+    if (Array.isArray(item)) {
+      return `<array>${item.map(value).join('')}</array>`;
+    }
+    return item === true ? '<true/>' : `<string>${escape(item)}</string>`;
+  };
   const lines = Object.entries(properties(build)).map(
     ([key, item]) => `\t<key>${key}</key>\n\t${value(item)}\n`,
   );
@@ -181,14 +189,17 @@ export function notices(target = TARGET) {
 
 /** Assembles `<directory>/Canaveral Console.app` around `binary` and signs it ad-hoc. */
 export function assemble({ directory, binary, build, resources, exec = runCommand }) {
-  const app = join(directory, APP),
-    contents = join(app, 'Contents');
-  for (const name of ['MacOS', 'Resources']) mkdirSync(join(contents, name), { recursive: true });
+  const app = join(directory, APP);
+  const contents = join(app, 'Contents');
+  for (const name of ['MacOS', 'Resources']) {
+    mkdirSync(join(contents, name), { recursive: true });
+  }
   writeFileSync(join(contents, 'Info.plist'), infoPlist(build));
   copyFileSync(binary, join(contents, 'MacOS', EXECUTABLE));
   chmodSync(join(contents, 'MacOS', EXECUTABLE), 0o755);
-  for (const [name, bytes] of Object.entries(resources))
+  for (const [name, bytes] of Object.entries(resources)) {
     writeFileSync(join(contents, 'Resources', name), bytes);
+  }
   writeIcon(join(contents, 'Resources', 'AppIcon.icns'), exec);
   exec('codesign', [
     '--force',
@@ -207,12 +218,15 @@ function filesOf(directory, prefix = '') {
   return readdirSync(join(directory, prefix), { withFileTypes: true })
     .flatMap((entry) => {
       const path = prefix + entry.name;
-      if (entry.isDirectory()) return filesOf(directory, path + '/');
-      if (!entry.isFile())
+      if (entry.isDirectory()) {
+        return filesOf(directory, `${path}/`);
+      }
+      if (!entry.isFile()) {
         throw new Error(`The app contains ${path}, which is not a regular file.`);
+      }
       return [path];
     })
-    .sort();
+    .toSorted();
 }
 
 /**
@@ -227,12 +241,18 @@ export function checkApp(
   app,
   { signature = 'adhoc', run = true, privatePaths = [homedir(), ROOT], exec = runCommand } = {},
 ) {
-  if (!lstatSync(app).isDirectory()) throw new Error(`${app} is not an app bundle.`);
-  const found = filesOf(app).filter((path) => !SIGNATURE_FILES.includes(path));
-  const missing = FILES.filter((path) => !found.includes(path)),
-    extra = found.filter((path) => !FILES.includes(path));
-  if (missing.length) throw new Error(`The app misses ${missing.join(', ')}.`);
-  if (extra.length) throw new Error(`The app contains unexpected files: ${extra.join(', ')}.`);
+  if (!lstatSync(app).isDirectory()) {
+    throw new Error(`${app} is not an app bundle.`);
+  }
+  const found = filesOf(app).filter((path) => !SIGNATURE_FILES.has(path));
+  const missing = FILES.filter((path) => !found.includes(path));
+  const extra = found.filter((path) => !FILES.includes(path));
+  if (missing.length > 0) {
+    throw new Error(`The app misses ${missing.join(', ')}.`);
+  }
+  if (extra.length > 0) {
+    throw new Error(`The app contains unexpected files: ${extra.join(', ')}.`);
+  }
 
   const plist = JSON.parse(
     exec('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]),
@@ -243,71 +263,85 @@ export function checkApp(
     commit: plist.CanaveralCommit,
   };
   parseVersion(build.version);
-  if (!Number.isSafeInteger(build.build) || build.build < 1)
+  if (!Number.isSafeInteger(build.build) || build.build < 1) {
     throw new Error(`Build number ${plist.CFBundleVersion} is not a positive whole number.`);
-  if (!/^[0-9a-f]{40}$/.test(build.commit)) throw new Error(`Info.plist names no commit.`);
+  }
+  if (!/^[0-9a-f]{40}$/.test(build.commit)) {
+    throw new Error(`Info.plist names no commit.`);
+  }
   const wanted = properties(build);
   for (const key of new Set([...Object.keys(wanted), ...Object.keys(plist)])) {
-    if (JSON.stringify(plist[key]) !== JSON.stringify(wanted[key]))
+    if (JSON.stringify(plist[key]) !== JSON.stringify(wanted[key])) {
       throw new Error(
         `Info.plist has ${JSON.stringify(plist[key])} for ${key}, not ${JSON.stringify(wanted[key])}.`,
       );
+    }
   }
   if (
     readFileSync(join(app, 'Contents/Resources/AppIcon.icns')).toString('latin1', 0, 4) !== 'icns'
-  )
+  ) {
     throw new Error('AppIcon.icns is not an icon.');
+  }
 
-  const executable = join(app, 'Contents/MacOS', EXECUTABLE),
-    bytes = readFileSync(executable);
+  const executable = join(app, 'Contents/MacOS', EXECUTABLE);
+  const bytes = readFileSync(executable);
   checkExecutable(bytes, TARGET);
   checkPlatformFloor(EXECUTABLE, bytes, TARGET);
-  for (const path of privatePaths)
-    if (bytes.includes(path))
+  for (const path of privatePaths) {
+    if (bytes.includes(path)) {
       throw new Error(`${EXECUTABLE} contains a path of the build machine.`);
+    }
+  }
 
   // The version check below would find a library that only the build machine has.
   const libraries = [
     ...exec('otool', ['-L', executable]).matchAll(/^\t(.+) \(compatibility/gm),
   ].map((match) => match[1]);
   const foreign = libraries.filter((path) => !/^\/(?:System\/Library|usr\/lib)\//.test(path));
-  if (!libraries.length || foreign.length)
+  if (libraries.length === 0 || foreign.length > 0) {
     throw new Error(
       `The app needs libraries that macOS does not have: ${foreign.join(', ') || 'none are listed'}.`,
     );
+  }
 
   // The signature is read and verified before anything of the app runs.
-  const kind =
-    machoSignature(bytes) === 'adhoc'
-      ? 'adhoc'
-      : developerIdAuthority(exec, app)
-        ? 'developer-id'
-        : 'of someone else';
-  if (kind !== signature) throw new Error(`The app's signature is ${kind}, not ${signature}.`);
+  let kind = 'adhoc';
+  if (machoSignature(bytes) !== 'adhoc') {
+    kind = developerIdAuthority(exec, app) ? 'developer-id' : 'of someone else';
+  }
+  if (kind !== signature) {
+    throw new Error(`The app's signature is ${kind}, not ${signature}.`);
+  }
   exec('codesign', ['--verify', '--deep', '--strict', app]);
   const details = exec('codesign', ['-dv', '--verbose=2', app]);
-  if (!/^CodeDirectory .* flags=0x[0-9a-f]+\([^)]*\bruntime\b[^)]*\)/m.test(details))
+  if (!/^CodeDirectory .* flags=0x[0-9a-f]+\([^)]*\bruntime\b[^)]*\)/m.test(details)) {
     throw new Error('The app is signed without the hardened runtime.');
-  if (!new RegExp(`^Identifier=${BUNDLE_ID.replaceAll('.', '\\.')}$`, 'm').test(details))
+  }
+  if (!new RegExp(`^Identifier=${BUNDLE_ID.replaceAll('.', '\\.')}$`, 'm').test(details)) {
     throw new Error(`The app is not signed as ${BUNDLE_ID}.`);
+  }
   // The Console needs no exception to the hardened runtime, so any key is a mistake.
   const entitlements = /<key>([^<]*)<\/key>/g;
   const granted = [
     ...exec('codesign', ['-d', '--entitlements', '-', '--xml', app]).matchAll(entitlements),
   ].map((match) => match[1]);
-  if (granted.length)
+  if (granted.length > 0) {
     throw new Error(`The app has entitlements it does not need: ${granted.join(', ')}.`);
+  }
 
-  if (!run) return build;
+  if (!run) {
+    return build;
+  }
   const printed = execFileSync(executable, ['--version'], {
     encoding: 'utf8',
     env: {},
     timeout: 30_000,
   });
-  if (printed !== versionLine(build))
+  if (printed !== versionLine(build)) {
     throw new Error(
       `The app reports ${JSON.stringify(printed)}, not ${JSON.stringify(versionLine(build))}.`,
     );
+  }
   return build;
 }
 
@@ -337,7 +371,7 @@ export function compile({ build, commit }) {
         `--remap-path-prefix=${cargoHome}=/cargo`,
         `--remap-path-prefix=${ROOT}=/canaveral`,
         `--remap-path-prefix=${output}=/target`,
-      ].join('\x1f'),
+      ].join('\x1F'),
       // Either path can hold a space. The cc crate reads quotes only when it is told to.
       CC_SHELL_ESCAPED_FLAGS: '1',
       CFLAGS: `'-ffile-prefix-map=${cargoHome}=/cargo' '-ffile-prefix-map=${ROOT}=/canaveral'`,
@@ -357,9 +391,13 @@ function options(args, names) {
 const commands = {
   build(args) {
     const { output, branch } = options(args, ['output', 'branch']);
-    if (!output) throw new Error(USAGE);
+    if (!output) {
+      throw new Error(USAGE);
+    }
     const commit = cleanCommit();
-    if (branch) checkOnBranch(commit, branch);
+    if (branch) {
+      checkOnBranch(commit, branch);
+    }
     const build = { version: consoleVersion(), build: buildNumber(commit), commit };
     const directory = resolve(output);
     mkdirSync(directory);
@@ -376,18 +414,22 @@ const commands = {
     return `Built ${app}, version ${build.version}, build ${build.build}.\n${zipApp(app, directory, build)}`;
   },
   check(args) {
-    const run = !args.includes('--without-running'),
-      { app, signature } = options(
-        args.filter((arg) => arg !== '--without-running'),
-        ['app', 'signature'],
-      );
-    if (!app) throw new Error(USAGE);
+    const run = !args.includes('--without-running');
+    const { app, signature } = options(
+      args.filter((arg) => arg !== '--without-running'),
+      ['app', 'signature'],
+    );
+    if (!app) {
+      throw new Error(USAGE);
+    }
     const { version, build } = checkApp(resolve(app), { signature, run });
     return `${app} is complete${run ? ' and runs' : ''}: version ${version}, build ${build}.`;
   },
   zip(args) {
     const { app, output } = options(args, ['app', 'output']);
-    if (!app || !output) throw new Error(USAGE);
+    if (!app || !output) {
+      throw new Error(USAGE);
+    }
     const plist = JSON.parse(
       runCommand('plutil', ['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]),
     );
@@ -401,7 +443,9 @@ const commands = {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   try {
-    if (!Object.hasOwn(commands, command ?? '')) throw new Error(USAGE);
+    if (!Object.hasOwn(commands, command ?? '')) {
+      throw new Error(USAGE);
+    }
     console.log(commands[command](args));
   } catch (error) {
     console.error(error.message);

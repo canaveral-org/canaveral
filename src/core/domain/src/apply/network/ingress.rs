@@ -249,7 +249,7 @@ pub(in crate::apply::network) fn validate_address(
                 return Err(ErrorCode::IngressMeshAddress.into());
             }
         }
-        _ => {}
+        IpAddr::V4(_) => {}
     }
     Ok(())
 }
@@ -385,17 +385,15 @@ fn status(
             IngressReason::BindAddressRevoked
         } else if !backend_exists(grants, value.project, &spec.backend)? {
             IngressReason::BackendUnresolved
+        } else if let Some(observed) = projection::observed_reason(reader, &claim)? {
+            observed
+        } else if match budget_transition {
+            Some(pending) => pending,
+            None => budget::transitioning(reader, value.project)?,
+        } {
+            IngressReason::ConnectionSharePending
         } else {
-            if let Some(observed) = projection::observed_reason(reader, &claim)? {
-                observed
-            } else if match budget_transition {
-                Some(pending) => pending,
-                None => budget::transitioning(reader, value.project)?,
-            } {
-                IngressReason::ConnectionSharePending
-            } else {
-                IngressReason::ListenerPending
-            }
+            IngressReason::ListenerPending
         }
     };
     Ok(status_with(&claim, reason))

@@ -117,14 +117,15 @@ function measurement(bound, n, extra = {}) {
 function measurements({ withMesh = false, skip = [] } = {}) {
   const list = [];
   for (const [bound, rule] of Object.entries(boundRules)) {
-    if (rule.mesh && !withMesh) continue;
-    const subjects =
-      rule.subjects === 'host'
-        ? [5, 6]
-        : rule.subjects === 'voters'
-          ? [1, 2, 3, 4]
-          : [1, 2, 3, 4, 5, 6];
-    for (const n of subjects) if (!skip.includes(`${bound} ${n}`)) list.push(measurement(bound, n));
+    if (rule.mesh && !withMesh) {
+      continue;
+    }
+    const subjects = { host: [5, 6], voters: [1, 2, 3, 4] }[rule.subjects] ?? [1, 2, 3, 4, 5, 6];
+    for (const n of subjects) {
+      if (!skip.includes(`${bound} ${n}`)) {
+        list.push(measurement(bound, n));
+      }
+    }
   }
   return list;
 }
@@ -179,6 +180,33 @@ function io(scenario = {}) {
     async observe(slot) {
       calls.push(['observe', slot.guest]);
       const host = slot.role === 'host';
+      const hostExecutions = () =>
+        slot.guest === 'cvl-lab-h1'
+          ? [
+              { execution: e1, deadline: true, stopped: false },
+              {
+                execution: '40000000-0000-0000-0000-000000000009',
+                deadline: true,
+                stopped: !scenario.orphan,
+              },
+            ]
+          : [
+              { execution: e2, deadline: true, stopped: scenario.e2Stopped ?? false },
+              ...(scenario.extra
+                ? [{ execution: scenario.extra, deadline: true, stopped: false }]
+                : []),
+            ];
+      const loggedConditions = () =>
+        scenario.logged && slot.guest === 'cvl-lab-c1'
+          ? [
+              {
+                condition: scenario.loggedCondition ?? 'loss_timing_profile_conflict',
+                version: scenario.logged,
+                digest: scenario.loggedDigest ?? null,
+                count: 1,
+              },
+            ]
+          : [];
       return {
         guest: slot.guest,
         role: host ? 'host' : 'voter',
@@ -220,35 +248,8 @@ function io(scenario = {}) {
                   ]
                 : []),
             ],
-        conditions: host
-          ? null
-          : scenario.logged && slot.guest === 'cvl-lab-c1'
-            ? [
-                {
-                  condition: scenario.loggedCondition ?? 'loss_timing_profile_conflict',
-                  version: scenario.logged,
-                  digest: scenario.loggedDigest ?? null,
-                  count: 1,
-                },
-              ]
-            : [],
-        executions: !host
-          ? null
-          : slot.guest === 'cvl-lab-h1'
-            ? [
-                { execution: e1, deadline: true, stopped: false },
-                {
-                  execution: '40000000-0000-0000-0000-000000000009',
-                  deadline: true,
-                  stopped: !scenario.orphan,
-                },
-              ]
-            : [
-                { execution: e2, deadline: true, stopped: scenario.e2Stopped ?? false },
-                ...(scenario.extra
-                  ? [{ execution: scenario.extra, deadline: true, stopped: false }]
-                  : []),
-              ],
+        conditions: host ? null : loggedConditions(),
+        executions: host ? hostExecutions() : null,
       };
     },
   };
@@ -345,8 +346,9 @@ test('phase1 loss timing profile refuses missing bounds, native or unqualified p
     [profile({ unknown: true }), 2, /nothing else/],
     [Buffer.from('{'), 2, /not JSON/],
   ];
-  for (const [bytes, version, message] of cases)
+  for (const [bytes, version, message] of cases) {
     assert.throws(() => parseLossTimingProfile(bytes, version), message);
+  }
 });
 
 test('phase1 loss timing measurements refuse fixtures, other builds and ineligible subjects', () => {
@@ -377,8 +379,9 @@ test('phase1 loss timing measurements refuse fixtures, other builds and ineligib
     [measurement('stopHostNs', 5, { extra: 1 }), /unexpected fields/],
     [measurement('stopHostNs', 5, { kind: 'proof4' }), /schema 1 receipt/],
   ];
-  for (const [bytes, message] of cases)
+  for (const [bytes, message] of cases) {
     assert.throws(() => parseMeasurement(bytes, deployment), message);
+  }
   assert.ok(parseMeasurement(measurement('survivorClockLossNs', 6), deployment));
 });
 
@@ -593,8 +596,9 @@ test('phase1 loss timing plan takes committed versions from every voter and neve
       /cvl-lab-c2: status --local reports an invalid lossTiming/,
     ],
   ];
-  for (const [committed, message] of refusals)
+  for (const [committed, message] of refusals) {
     await assert.rejects(plan({}, { committed }), message);
+  }
 
   const retry = (committed) =>
     planLossTiming(
@@ -753,7 +757,9 @@ function guest(t, body, { DAEMON_ENV, CONFIG, SLOT_BOOT, ...env } = {}) {
   let log = '';
   try {
     log = spawnSync('cat', [join(directory, 'log')], { encoding: 'utf8' }).stdout;
-  } catch {}
+  } catch {
+    // No log means that nothing was recorded.
+  }
   return { ...result, log };
 }
 
@@ -829,7 +835,7 @@ test('phase1 loss timing guest reports identity, unit, renewals and conditions w
           .split('\n')
           .map((entry) => entry.split(' ').slice(0, 2).join(' ')),
       ),
-    ].sort(),
+    ].toSorted(),
     ['journalctl -b', 'journalctl -q', 'systemctl show', 'systemctl show-environment'],
   );
 
@@ -1010,10 +1016,12 @@ test('phase1 loss timing profile command writes each bound exactly from the rece
   // The slowest rate and the largest error win across subjects.
   const varied = measurements().map((item) => {
     const parsed = JSON.parse(item);
-    if (parsed.subject.node_id === node(3) && parsed.bound === 'fastControllerPpm')
+    if (parsed.subject.node_id === node(3) && parsed.bound === 'fastControllerPpm') {
       return measurement('fastControllerPpm', 3, { conservative_value: '1000900' });
-    if (parsed.subject.node_id === node(2) && parsed.bound === 'controllerErrorNs')
+    }
+    if (parsed.subject.node_id === node(2) && parsed.bound === 'controllerErrorNs') {
       return measurement('controllerErrorNs', 2, { conservative_value: '90000000' });
+    }
     return item;
   });
   const wide = parseLossTimingProfile(
@@ -1270,14 +1278,11 @@ test('phase1 loss timing candidate is the spare learner from a matching live ins
 function spareMeasurements({ skip = [], values = {}, hosts = [5, 6] } = {}) {
   const list = [];
   for (const [bound, rule] of Object.entries(boundRules)) {
-    const subjects =
-      rule.subjects === 'host'
-        ? hosts
-        : rule.subjects === 'voters'
-          ? [1, 2, 3, 4]
-          : [1, 2, 3, 5, 6];
+    const subjects = { host: hosts, voters: [1, 2, 3, 4] }[rule.subjects] ?? [1, 2, 3, 5, 6];
     for (const n of subjects) {
-      if (skip.includes(`${bound} ${n}`)) continue;
+      if (skip.includes(`${bound} ${n}`)) {
+        continue;
+      }
       const value = values[`${bound} ${n}`];
       list.push(measurement(bound, n, value === undefined ? {} : { conservative_value: value }));
     }
@@ -1423,7 +1428,9 @@ function spareIo(scenario = {}, spare = {}) {
   base.deploy = async (slot, operation) => {
     const state = await deploy(slot, operation);
     state.lastApplied = 815;
-    if (slot.guest !== 'cvl-lab-c4') return state;
+    if (slot.guest !== 'cvl-lab-c4') {
+      return state;
+    }
     return {
       ...state,
       identity: { installation_id: installation, node_id: node(4) },

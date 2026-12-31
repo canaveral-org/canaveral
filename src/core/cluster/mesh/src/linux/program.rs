@@ -1,24 +1,27 @@
 //! Small TCX programs assembled from the Linux BPF UAPI, with no build-time
 //! clang, object loader or GPL-only helper.
-pub const INGRESS: u32 = 46;
-pub const EGRESS: u32 = 47;
-pub const RELAY_MARK: u32 = 1 << 31;
+pub(super) const INGRESS: u32 = 46;
+pub(super) const EGRESS: u32 = 47;
+pub(super) const RELAY_MARK: u32 = 1 << 31;
 const MARK: i16 = 8;
-pub const STATE_LEN: usize = 48;
+pub(super) const STATE_LEN: usize = 48;
 /// BPF_PROG_RUN builds an skb from the frame and treats the first 14 bytes as
 /// its Ethernet header. The two state values follow it.
 const RENEW_HEADER_LEN: usize = 14;
-pub const RENEW_FRAME_LEN: usize = RENEW_HEADER_LEN + STATE_LEN * 2;
+pub(super) const RENEW_FRAME_LEN: usize = RENEW_HEADER_LEN + STATE_LEN * 2;
 /// The renewal replaced the state value while the current grant was unexpired.
-pub const RENEW_COMMITTED: u32 = 0;
+pub(super) const RENEW_COMMITTED: u32 = 0;
 /// The kernel boot clock had reached the current or the proposed deadline.
-pub const RENEW_EXPIRED: u32 = 1;
+pub(super) const RENEW_EXPIRED: u32 = 1;
 /// The state value differs from the one the renewal was built from.
-pub const RENEW_CHANGED: u32 = 2;
+pub(super) const RENEW_CHANGED: u32 = 2;
 
 /// The synthetic packet for [`renew`]: the expected current value, then the
 /// proposed value.
-pub fn renewal_frame(current: &[u8; STATE_LEN], next: &[u8; STATE_LEN]) -> [u8; RENEW_FRAME_LEN] {
+pub(super) fn renewal_frame(
+    current: &[u8; STATE_LEN],
+    next: &[u8; STATE_LEN],
+) -> [u8; RENEW_FRAME_LEN] {
     let mut frame = [0; RENEW_FRAME_LEN];
     frame[RENEW_HEADER_LEN..][..STATE_LEN].copy_from_slice(current);
     frame[RENEW_HEADER_LEN + STATE_LEN..].copy_from_slice(next);
@@ -26,7 +29,7 @@ pub fn renewal_frame(current: &[u8; STATE_LEN], next: &[u8; STATE_LEN]) -> [u8; 
 }
 
 #[derive(Clone, Copy)]
-pub enum Mode {
+pub(super) enum Mode {
     Overlay,
     Tag { accepts_relay: bool },
     Release,
@@ -34,7 +37,7 @@ pub enum Mode {
 
 #[derive(Clone, Copy)]
 #[repr(C)]
-pub struct Instruction {
+pub(super) struct Instruction {
     code: u8,
     registers: u8,
     offset: i16,
@@ -57,7 +60,7 @@ impl Instruction {
     }
 }
 
-pub fn deny() -> Vec<Instruction> {
+pub(super) fn deny() -> Vec<Instruction> {
     // TCX_DROP (2).
     vec![
         Instruction::new(0xb7, 0, 0, 0, 2),
@@ -72,7 +75,7 @@ pub fn deny() -> Vec<Instruction> {
 /// deadline. A renewal therefore never publishes a later deadline under a
 /// generation whose grant has already run out, however long the caller
 /// stalled after sampling its own clock.
-pub fn renew(state: i32) -> Vec<Instruction> {
+pub(super) fn renew(state: i32) -> Vec<Instruction> {
     const CURRENT: i16 = -104;
     const NEXT: i16 = CURRENT + STATE_LEN as i16;
     let mut code = vec![
@@ -122,7 +125,7 @@ pub fn renew(state: i32) -> Vec<Instruction> {
     code
 }
 
-pub fn admit(mode: Mode, state: i32, relay: i32) -> Vec<Instruction> {
+pub(super) fn admit(mode: Mode, state: i32, relay: i32) -> Vec<Instruction> {
     admission_program(mode, state, relay, true)
 }
 
@@ -450,7 +453,7 @@ mod tests {
             assert!(!trace.contains(&2));
         }
         let mut unstamped = state_bytes(current);
-        unstamped[44..48].copy_from_slice(&0u32.to_ne_bytes());
+        unstamped[44..48].copy_from_slice(&0_u32.to_ne_bytes());
         let mut map = Some(unstamped);
         assert_eq!(
             run_renewal(99, &mut map, &frame).0,
@@ -466,7 +469,7 @@ mod tests {
             bytes[index * 8..][..8].copy_from_slice(&word.to_ne_bytes());
         }
         bytes[40..44].copy_from_slice(&(words[5] as u32).to_ne_bytes());
-        bytes[44..48].copy_from_slice(&1u32.to_ne_bytes());
+        bytes[44..48].copy_from_slice(&1_u32.to_ne_bytes());
         bytes
     }
 
@@ -480,7 +483,7 @@ mod tests {
         const TOP: u64 = 1 << 24;
         const ENOENT: u64 = 2;
         let code = renew(MAP as i32);
-        let mut stack = [0u8; 512];
+        let mut stack = [0_u8; 512];
         let slot = |address: u64, len: usize| {
             let offset = (address as usize)
                 .checked_sub(TOP as usize - 512)
@@ -488,7 +491,7 @@ mod tests {
             assert!(address + len as u64 <= TOP, "stack access above frame");
             offset..offset + len
         };
-        let mut registers = [0u64; 11];
+        let mut registers = [0_u64; 11];
         registers[1] = CONTEXT;
         registers[10] = TOP;
         let mut trace = Vec::new();
@@ -501,8 +504,8 @@ mod tests {
                 (insn.registers >> 4, insn.registers & 15)
             };
             let (dst, src) = (usize::from(dst), usize::from(src));
-            let immediate = insn.immediate as i64 as u64;
-            let offset = insn.offset as i64 as u64;
+            let immediate = i64::from(insn.immediate) as u64;
+            let offset = i64::from(insn.offset) as u64;
             pc += 1;
             let jump = match insn.code {
                 0x95 => return (registers[0], trace),
@@ -645,7 +648,7 @@ mod tests {
             };
             let dst = usize::from(dst);
             let src = usize::from(src);
-            let immediate = insn.immediate as i64 as u64;
+            let immediate = i64::from(insn.immediate) as u64;
             pc += 1;
             let jump = match insn.code {
                 0x95 => return (registers[0], mark),

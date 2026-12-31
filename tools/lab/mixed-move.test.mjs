@@ -13,7 +13,7 @@ const kvm = 2_200_000_000n;
 const apple = 3_200_000_000n;
 // u64 values are written as bare tokens, as the Rust receipts write them.
 const json = (value) =>
-  JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? `@${v}@` : v)).replace(
+  JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? `@${v}@` : v)).replaceAll(
     /"@(\d+)@"/g,
     '$1',
   );
@@ -82,7 +82,7 @@ const grade = (appleSide, parts = {}, extra = {}) =>
   mixedMoveEvidence({ run, media, receipts: receipts(parts), apple: appleSide, ...extra });
 const refuse = (call, pattern) => assert.throws(call, pattern);
 
-function clocks(side, offset, { start = 9800n, middle, end = 10600n } = {}) {
+function clocks(side, offset, { start = 9800n, middle, end = 10_600n } = {}) {
   const macBoot = side === 'source' ? uuid(5) : uuid(6);
   const boot = side === 'source' ? uuid(6) : uuid(5);
   const anchor = (seconds) => {
@@ -103,7 +103,7 @@ function clocks(side, offset, { start = 9800n, middle, end = 10600n } = {}) {
       before: { boot: macBoot, ns: before.mac_sent_ns },
       after: { boot: macBoot, ns: after.mac_received_ns },
     },
-    linux: { before, permit: anchor(middle ?? (side === 'source' ? 10400n : 10104n)), after },
+    linux: { before, permit: anchor(middle ?? (side === 'source' ? 10_400n : 10_104n)), after },
   };
 }
 
@@ -125,7 +125,7 @@ test('mixed move ordering projects only the KVM owner onto the continuous Mac cl
     const native =
       side === 'source' ? result.source_last_execution_by : result.destination_start_not_before;
     assert.equal(native.earliest_ns, native.latest_ns);
-    assert.equal(native.earliest_ns, String((side === 'source' ? 10104n : 10400n) * second));
+    assert.equal(native.earliest_ns, String((side === 'source' ? 10_104n : 10_400n) * second));
     // The local timestamps look far apart. The measured intervals now overlap.
     const overlap = clocks(side, (side === 'source' ? -296n : 296n) * second);
     assert.equal(mixedMoveOrdering(trial(side), overlap).status, 'inconclusive');
@@ -143,7 +143,7 @@ test('mixed move ordering rejects changes of either boot and unbracketed stops',
     changed.linux.permit.boot = uuid(98);
     refuse(() => mixedMoveOrdering(trial(side), changed), /guest boot ID changed/);
     const shortened = clocks(side, 0n);
-    shortened.mac.after.ns = String(10100n * second);
+    shortened.mac.after.ns = String(10_100n * second);
     refuse(() => mixedMoveOrdering(trial(side), shortened), /Apple clock window/);
   }
 });
@@ -180,10 +180,10 @@ test('mixed move ordering checks the complete Apple run and takes the later sour
     const result = mixedMoveOrdering(input, times);
     assert.equal(result.source_last_execution_by.latest_ns, String(later));
     // The Mac sample falls between confirmation and the stopped observation.
-    const clipped = clocks('source', 0n, { middle: 10103n, end: 10104n });
+    const clipped = clocks('source', 0n, { middle: 10_103n, end: 10_104n });
     refuse(() => mixedMoveOrdering(input, clipped), /Apple clock window/);
   }
-  const clipped = clocks('source', 0n, { start: 10001n });
+  const clipped = clocks('source', 0n, { start: 10_001n });
   refuse(() => mixedMoveOrdering(trial('source'), clipped), /Apple clock window/);
 });
 
@@ -198,10 +198,12 @@ test('mixed move ordering requires canonical samples and the actual calibrated K
   delete missing.mac.after;
   refuse(() => mixedMoveOrdering(input, missing), /Apple clock sample/);
   const wrongBoot = clocks('source', 0n);
-  for (const point of Object.values(wrongBoot.linux)) point.boot = uuid(99);
+  for (const point of Object.values(wrongBoot.linux)) {
+    point.boot = uuid(99);
+  }
   refuse(() => mixedMoveOrdering(input, wrongBoot), /event boot ID changed/);
   // The KVM first request is one second beyond the end of the calibration.
-  const outside = clocks('source', 0n, { middle: 10104n, end: 10399n });
+  const outside = clocks('source', 0n, { middle: 10_104n, end: 10_399n });
   refuse(() => mixedMoveOrdering(input, outside), /event outside calibration/);
   const invalid = clocks('source', 0n);
   delete invalid.linux.permit;
@@ -344,7 +346,9 @@ test('mixed move grade shares the identity, position, timing and media checks', 
       /control permits/,
     ],
   ];
-  for (const [parts, pattern] of cases) refuse(() => grade('source', parts), pattern);
+  for (const [parts, pattern] of cases) {
+    refuse(() => grade('source', parts), pattern);
+  }
   refuse(
     () =>
       mixedMoveEvidence({

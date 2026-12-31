@@ -21,3 +21,6 @@ cc = "1"
 [dev-dependencies]
 canaveral-mobile = { path = ".." }
 uuid.workspace = true
+
+[lints]
+workspace = true

@@ -709,16 +709,7 @@ pub(super) fn sync_tunnel(
     if claim.state == HostnameState::Released {
         return Ok(());
     }
-    if !active {
-        claim.state = HostnameState::Withdrawing;
-        for binding in &mut claim.nodes {
-            if binding.grant_deadline.is_none() {
-                retire_node(reader, binding, plan)?;
-                http::index(reader, plan, binding.node, route, false)?;
-            }
-        }
-        maybe_release(reader, &mut claim, plan)?;
-    } else {
+    if active {
         claim.nodes.retain(|binding| !binding.withdrawn);
         for &node in nodes {
             if claim.nodes.iter().any(|binding| binding.node == node) {
@@ -738,6 +729,15 @@ pub(super) fn sync_tunnel(
                 attachment_issue: None,
             });
         }
+    } else {
+        claim.state = HostnameState::Withdrawing;
+        for binding in &mut claim.nodes {
+            if binding.grant_deadline.is_none() {
+                retire_node(reader, binding, plan)?;
+                http::index(reader, plan, binding.node, route, false)?;
+            }
+        }
+        maybe_release(reader, &mut claim, plan)?;
     }
     save(plan, *claim);
     Ok(())
@@ -762,7 +762,7 @@ fn verify(
     let mut proof = verification.ok_or(ErrorCode::HostnameProofStale)?;
     let verifier = ports::ingress_host_at(reader, proof.verifier).map_err(|error| match error {
         Failure::Rejected(_) => ErrorCode::HostnameProofStale.into(),
-        other => other,
+        other @ Failure::Store(_) => other,
     })?;
     if !verifier.control
         || proof.generation != claim.generation
@@ -1302,7 +1302,7 @@ pub(in crate::apply::network) fn prepare(
             }
         }
         Mutation::AuthorizeHostnameServing { node, deadline, .. } => {
-            authorize_serving(reader, &mut claim, node, deadline, &mut plan)?
+            authorize_serving(reader, &mut claim, node, deadline, &mut plan)?;
         }
         Mutation::ObserveHostnameNode {
             node, withdrawn, ..
@@ -1313,7 +1313,7 @@ pub(in crate::apply::network) fn prepare(
             }
         }
         Mutation::BeginHostnameOrder { attempt_id, .. } => {
-            begin_order(reader, &mut claim, command.at, attempt_id, &mut plan)?
+            begin_order(reader, &mut claim, command.at, attempt_id, &mut plan)?;
         }
         Mutation::UpdateHostnameOrder {
             attempt_id,

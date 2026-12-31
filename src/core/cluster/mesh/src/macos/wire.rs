@@ -116,7 +116,11 @@ impl Wire {
         self.received_by.clear();
     }
 
-    pub fn set_endpoint(&mut self, key: PublicKey, endpoint: Option<SocketAddr>) -> io::Result<()> {
+    pub(super) fn set_endpoint(
+        &mut self,
+        key: PublicKey,
+        endpoint: Option<SocketAddr>,
+    ) -> io::Result<()> {
         let peer = self
             .peers
             .get_mut(&key)
@@ -460,7 +464,7 @@ mod tests {
             .get_mut(&key)
             .unwrap()
             .tunnel
-            .encapsulate_with_session(Packet::copy_from(&sized(1, 2, MTU + 1)[..]))
+            .encapsulate_with_session(Packet::copy_from(&*sized(1, 2, MTU + 1)))
             .unwrap();
         assert!(
             b.incoming(endpoint(1), oversized.into_bytes().as_ref())
@@ -510,7 +514,7 @@ mod tests {
     const RESPONDER_EPHEMERAL: &str = "QC4/FZKhFf0b/eXEcCecmZNt6V6PXmRa4EWG1PIYTU4=";
 
     fn key32(text: &str) -> [u8; 32] {
-        let mut bits = 0u32;
+        let mut bits = 0_u32;
         let mut count = 0;
         let mut out = Vec::new();
         for byte in text.bytes().take_while(|&byte| byte != b'=') {

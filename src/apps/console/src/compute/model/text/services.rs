@@ -682,10 +682,10 @@ pub fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<St
         .conditions
         .iter()
         .filter(|condition| {
-            !matches!(
+            !(matches!(
                 condition.r#type,
                 PlacementBlocked | ReadinessPending | NotReady | DeletionPending
-            ) && !(condition.r#type == HostUncertain && said(condition))
+            ) || condition.r#type == HostUncertain && said(condition))
         })
         .map(|condition| match condition.r#type {
             HostUncertain => uncertain(condition),

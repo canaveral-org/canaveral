@@ -144,15 +144,15 @@ trait ConnectorProcess {
 
 impl ConnectorProcess for Connector {
     fn supervision_status(&self) -> Status {
-        Connector::supervision_status(self)
+        Self::supervision_status(self)
     }
 
     async fn start(&mut self, token: ConnectorToken, deadline: Instant) -> std::io::Result<()> {
-        Connector::start(self, token, deadline).await
+        Self::start(self, token, deadline).await
     }
 
     async fn stop(&mut self, deadline: Instant) -> std::io::Result<()> {
-        Connector::stop(self, deadline).await
+        Self::stop(self, deadline).await
     }
 }
 

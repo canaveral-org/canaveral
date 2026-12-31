@@ -37,6 +37,8 @@ export function verityLayout(path) {
     tree += level;
   }
   // A single block of data still gets a block with its checksum.
-  if (blocks === 1) tree += 1;
+  if (blocks === 1) {
+    tree += 1;
+  }
   return { dataBytes: blocks * dataBlock, treeBytes: tree * hashBlock };
 }

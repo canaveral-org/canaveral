@@ -11,7 +11,9 @@ const decimalNs = (n) => typeof n === 'string' && /^(?:0|[1-9]\d{0,19})$/.test(n
 const roundedUp = (n, d) => (n + d - 1n) / d;
 
 function requireClock(ok, why) {
-  if (!ok) throw new Error('Invalid phase 1 clock evidence: ' + why);
+  if (!ok) {
+    throw new Error(`Invalid phase 1 clock evidence: ${why}`);
+  }
 }
 
 // Stamp immediately before each request and when its reply is dispatched.

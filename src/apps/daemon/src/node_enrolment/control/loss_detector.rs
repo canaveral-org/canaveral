@@ -409,7 +409,7 @@ impl Detector {
             .filter(|(_, host)| host.is_due(now) || host.waits_for_mesh())
             .map(|(node, host)| (*node, host))
             .collect();
-        if let [(node, replacement)] = &mut hosts[..] {
+        if let [(node, replacement)] = &mut *hosts {
             drive(store, *node, replacement).await;
         } else {
             drive_by_level(store, hosts).await;
@@ -477,7 +477,7 @@ async fn drive_by_level(store: &impl Control, mut hosts: Vec<(NodeActor, &mut Re
             return;
         }
         moves -= 1;
-        let replacement = &mut asked[index].2;
+        let replacement = &mut *asked[index].2;
         let step = store.advance(node, &mut replacement.observation).await;
         if !replacement.took(node, step) {
             asked.remove(index);

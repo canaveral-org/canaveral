@@ -27,7 +27,7 @@ fn check<T>(
 }
 
 #[gpui_kit::test]
-async fn the_daemon_checks_canvas_operations_for_a_member_and_an_admin(_: &mut TestAppContext) {
+fn the_daemon_checks_canvas_operations_for_a_member_and_an_admin(_: &mut TestAppContext) {
     let lab = Installation::new();
     let admin = &lab.client;
     let organisation = lab.organisation();

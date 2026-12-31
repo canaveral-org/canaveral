@@ -54,7 +54,7 @@ pub(super) struct Problem {
 }
 
 impl Problem {
-    pub fn local(code: &str) -> Self {
+    pub(super) fn local(code: &str) -> Self {
         Self {
             code: code.into(),
             status: None,
@@ -189,7 +189,10 @@ pub(super) struct Client {
 }
 
 impl Client {
-    pub fn new(api: CanaveralClient, options: Options) -> std::result::Result<Self, Failure> {
+    pub(super) fn new(
+        api: CanaveralClient,
+        options: Options,
+    ) -> std::result::Result<Self, Failure> {
         let key = std::env::var("CANAVERAL_MCP_PROJECT_KEY")
             .ok()
             .and_then(|key| Credentials::project_key(key).ok())
@@ -220,7 +223,11 @@ impl Client {
     }
 
     /// Read or change an environment. `id` names a change.
-    pub async fn environment<R: 'static>(&self, call: Call<R>, id: Option<Uuid>) -> Result<Value> {
+    pub(super) async fn environment<R: 'static>(
+        &self,
+        call: Call<R>,
+        id: Option<Uuid>,
+    ) -> Result<Value> {
         let call = call.untyped();
         let call = match id {
             Some(id) => call.operation_id(id),
@@ -256,7 +263,7 @@ impl Client {
 
     /// Drop the lease key of a request when `state` says that it ended. The API
     /// issues a key once, so an answer from before a claim must not drop it.
-    pub async fn forget_ended(&self, request: Uuid, state: &Value) {
+    pub(super) async fn forget_ended(&self, request: Uuid, state: &Value) {
         if !key_ended(state) {
             return;
         }
@@ -269,7 +276,7 @@ impl Client {
     }
 
     /// Says whether it was open.
-    pub async fn close_port(&self, request: Uuid, lease: Uuid, port: u16) -> bool {
+    pub(super) async fn close_port(&self, request: Uuid, lease: Uuid, port: u16) -> bool {
         let open = {
             let mut leases = self.leases.lock().await;
             let claim = leases.get_mut(&(request, lease));
@@ -284,7 +291,7 @@ impl Client {
         }
     }
 
-    pub async fn status(&self, request: Uuid) -> Result<Value> {
+    pub(super) async fn status(&self, request: Uuid) -> Result<Value> {
         let state = self.read(request).await?;
         self.forget_ended(request, &state).await;
         Ok(state)
@@ -316,7 +323,7 @@ impl Client {
         }
     }
 
-    pub async fn target(&self, request: Uuid, lease: Uuid) -> Result<Target<'_>> {
+    pub(super) async fn target(&self, request: Uuid, lease: Uuid) -> Result<Target<'_>> {
         let mut leases = self.leases.lock().await;
         if leases.len() >= MAX_LEASE_KEYS && !leases.contains_key(&(request, lease)) {
             let claims = leases
@@ -349,45 +356,43 @@ impl Client {
                 })
             }
         };
-        let session = match &claim.session {
-            Some(session) => session.clone(),
-            None => {
-                let id = claim.operation_id;
-                let issued = self
-                    .api
-                    .issue_lease_key(
+        let session = if let Some(session) = &claim.session {
+            session.clone()
+        } else {
+            let id = claim.operation_id;
+            let issued = self
+                .api
+                .issue_lease_key(
+                    self.organisation,
+                    self.project,
+                    request,
+                    lease,
+                    Body::raw(json!({"generation": claim.generation})),
+                )
+                .operation_id(id)
+                .await
+                .map_err(|error| Problem::from_error(error, Some(id)));
+            match issued {
+                Ok(issued) => {
+                    let key = issued.data["leaseKey"]
+                        .as_str()
+                        .and_then(|key| Credentials::lease_key(key.to_owned()).ok())
+                        .ok_or_else(|| Problem::unknown(Some(id)))?;
+                    let session = self.api.capability_session(
                         self.organisation,
                         self.project,
                         request,
                         lease,
-                        Body::raw(json!({"generation": claim.generation})),
-                    )
-                    .operation_id(id)
-                    .await
-                    .map_err(|error| Problem::from_error(error, Some(id)));
-                match issued {
-                    Ok(issued) => {
-                        let key = issued.data["leaseKey"]
-                            .as_str()
-                            .and_then(|key| Credentials::lease_key(key.to_owned()).ok())
-                            .ok_or_else(|| Problem::unknown(Some(id)))?;
-                        let session = self.api.capability_session(
-                            self.organisation,
-                            self.project,
-                            request,
-                            lease,
-                            key,
-                        );
-                        claim.session.insert(session).clone()
+                        key,
+                    );
+                    claim.session.insert(session).clone()
+                }
+                Err(problem) => {
+                    if problem.code != "outcome_unknown" && problem.code != "lease_key_claim_raced"
+                    {
+                        leases.remove(&(request, lease));
                     }
-                    Err(problem) => {
-                        if problem.code != "outcome_unknown"
-                            && problem.code != "lease_key_claim_raced"
-                        {
-                            leases.remove(&(request, lease));
-                        }
-                        return Err(problem);
-                    }
+                    return Err(problem);
                 }
             }
         };
@@ -528,7 +533,12 @@ impl Target<'_> {
 
     /// Open a port of the target on this computer. One that is open already
     /// stays as it is.
-    pub async fn open_port(&self, channel: Uuid, port: u16, wanted: Option<u16>) -> Result<Value> {
+    pub(super) async fn open_port(
+        &self,
+        channel: Uuid,
+        port: u16,
+        wanted: Option<u16>,
+    ) -> Result<Value> {
         let known = self.ports(|ports| {
             ports.open.retain(|_, open| !open.local.ended());
             let same = ports.open.get_mut(&port).filter(|open| {
@@ -576,7 +586,7 @@ impl Target<'_> {
         Ok(shown)
     }
 
-    pub async fn advertisement(&self) -> Result<Value> {
+    pub(super) async fn advertisement(&self) -> Result<Value> {
         let result = self.session.get_capabilities().await;
         let result = result
             .map(body)
@@ -586,7 +596,7 @@ impl Target<'_> {
 
     /// `id` names a mutation. The API takes it for a lifecycle operation, and
     /// `mutation` for any other.
-    pub async fn invoke(
+    pub(super) async fn invoke(
         &self,
         channel: Uuid,
         operation: &str,
@@ -625,7 +635,7 @@ impl Target<'_> {
     }
 
     /// Like [`Self::invoke`], for what takes a device longer.
-    pub async fn invoke_slowly(
+    pub(super) async fn invoke_slowly(
         &self,
         channel: Uuid,
         operation: &str,
@@ -641,13 +651,19 @@ impl Target<'_> {
     }
 
     /// Bring an app to a simulator and install it.
-    pub async fn install(&self, channel: Uuid, first: u64, app: App, id: Uuid) -> Result<Value> {
+    pub(super) async fn install(
+        &self,
+        channel: Uuid,
+        first: u64,
+        app: App,
+        id: Uuid,
+    ) -> Result<Value> {
         let to = json!({"path": app.name, "replace": true, "mode": 0o600});
         self.send(channel, first, app.source, to, true, id).await
     }
 
     /// Bring a file to the target.
-    pub async fn upload(
+    pub(super) async fn upload(
         &self,
         channel: Uuid,
         first: u64,
@@ -710,7 +726,7 @@ impl Target<'_> {
 
     /// Bring a file from the target to this computer. This takes the numbers
     /// `first` and the one after it.
-    pub async fn download(
+    pub(super) async fn download(
         &self,
         channel: Uuid,
         first: u64,
@@ -734,7 +750,7 @@ impl Target<'_> {
     }
 
     /// Stop a recording and bring it here.
-    pub async fn recording(
+    pub(super) async fn recording(
         &self,
         channel: Uuid,
         mutation: u64,
@@ -765,7 +781,7 @@ impl Target<'_> {
         self.evict_if_ended(result.await, false).await
     }
 
-    pub async fn inspect(&self, channel: Uuid, arguments: Value) -> Result<Value> {
+    pub(super) async fn inspect(&self, channel: Uuid, arguments: Value) -> Result<Value> {
         let call = CapabilityCall {
             channel,
             operation: "commands.inspect".into(),
@@ -780,7 +796,7 @@ impl Target<'_> {
     /// Output of a terminal from `cursor`, or an empty part when none comes in
     /// time. When the target no longer has that output, this is the oldest that
     /// it does have.
-    pub async fn terminal(
+    pub(super) async fn terminal(
         &self,
         channel: Uuid,
         session: u64,
@@ -810,7 +826,7 @@ impl Target<'_> {
             .await
     }
 
-    pub async fn screenshot(&self, channel: Uuid, view: u64) -> Result<Vec<u8>> {
+    pub(super) async fn screenshot(&self, channel: Uuid, view: u64) -> Result<Vec<u8>> {
         let result = self.session.capture_display(channel, view).await;
         let result = result.map(|image| image.png).map_err(Problem::from_stream);
         self.evict_if_ended(result, false).await

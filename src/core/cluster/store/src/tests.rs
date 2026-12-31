@@ -501,7 +501,7 @@ async fn foreign_or_newer_store_refused() {
             supported: database::SCHEMA_VERSION,
         })
     );
-    assert!(bytes == fs::read(&path).unwrap());
+    assert_eq!(bytes, fs::read(&path).unwrap());
 
     // Each prototype format must be refused before replay.
     for (schema, found) in [
@@ -623,7 +623,7 @@ async fn foreign_or_newer_store_refused() {
                 })
             );
         }
-        assert!(before == fs::read(&path).unwrap());
+        assert_eq!(before, fs::read(&path).unwrap());
     }
 
     let unrelated = directory.path().join("other.db");
@@ -829,7 +829,7 @@ async fn store_that_its_log_cannot_repair_is_refused_unchanged() {
         store.interrupt(store.page, log);
         let files = store.files();
         assert_eq!(store.open().await, Err(OpenError::CorruptDatabase));
-        assert!(files == store.files());
+        assert_eq!(files, store.files());
     }
 }
 
@@ -844,12 +844,12 @@ async fn empty_store_keeps_its_log() {
         fs::write(&lock, b"").unwrap();
         let files = store.files();
         assert_eq!(store.open().await, Err(OpenError::EmptyDatabase));
-        assert!(files == store.files());
+        assert_eq!(files, store.files());
 
         fs::remove_file(&lock).unwrap();
         let files = store.files();
         assert_eq!(store.open().await, Err(OpenError::OrphanedRecoveryFiles));
-        assert!(files == store.files());
+        assert_eq!(files, store.files());
     }
 }
 
@@ -4310,7 +4310,7 @@ async fn plan_placement_loads_full_sqlite_snapshot() {
                 .unchecked_transaction()
                 .map_err(database::sql_error)?;
             let mut rows = Rows::new(&tx, None);
-            for index in 1..=1_000u128 {
+            for index in 1..=1_000_u128 {
                 let node_id = Uuid::from_u128(index);
                 let budget = Resources {
                     cpu_millicores: 1_000,
@@ -4348,7 +4348,7 @@ async fn plan_placement_loads_full_sqlite_snapshot() {
                     revision: 101,
                     ..CapacityLedger::default()
                 };
-                for job in 0..100u128 {
+                for job in 0..100_u128 {
                     let workload_id = Uuid::from_u128(100 * index + job);
                     ledger.reservations.insert(
                         workload_id,
@@ -4535,7 +4535,7 @@ async fn current_format_refuses_earlier_stores_before_replay() {
 
     // Include the ephemeral queue, lease-key draft and permanent model.
     for (schema, format) in [
-        (8u32, 5u32),
+        (8_u32, 5_u32),
         (9, 6),
         (10, 7),
         (21, 18),
@@ -4577,7 +4577,7 @@ async fn current_format_refuses_earlier_stores_before_replay() {
             "ALTER TABLE identity ADD COLUMN bootstrap_pending INTEGER NOT NULL DEFAULT 0;",
         )
         .unwrap();
-        db.pragma_update(None, "application_id", 0x434e5653)
+        db.pragma_update(None, "application_id", 0x434e_5653)
             .unwrap();
         db.pragma_update(None, "user_version", schema).unwrap();
         db.execute("INSERT INTO raft_log VALUES (0, x'00')", [])
@@ -4593,7 +4593,7 @@ async fn current_format_refuses_earlier_stores_before_replay() {
                 expected_format: database::RAFT_FORMAT,
             })
         );
-        assert!(fs::read(&path).unwrap() == before);
+        assert_eq!(fs::read(&path).unwrap(), before);
     }
 }
 

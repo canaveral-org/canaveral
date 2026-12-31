@@ -1045,25 +1045,22 @@ impl Pen<'_> {
             colors.kind(node),
         );
 
-        match &texts.detail {
-            Some((detail, tail)) => {
-                let place = at(BESIDE_ICON, ICON_CENTRE);
-                self.text(&texts.label, place.x, place.y, colors.ink);
-                let place = at(BESIDE_ICON, ICON_CENTRE + measure::CANVAS_DETAIL_STEP);
-                self.text(detail, place.x, place.y, colors.quiet);
-                if let Some(tail) = tail {
-                    self.text(
-                        tail,
-                        place.x + f32::from(detail.width) * zoom,
-                        place.y,
-                        colors.quiet,
-                    );
-                }
+        if let Some((detail, tail)) = &texts.detail {
+            let place = at(BESIDE_ICON, ICON_CENTRE);
+            self.text(&texts.label, place.x, place.y, colors.ink);
+            let place = at(BESIDE_ICON, ICON_CENTRE + measure::CANVAS_DETAIL_STEP);
+            self.text(detail, place.x, place.y, colors.quiet);
+            if let Some(tail) = tail {
+                self.text(
+                    tail,
+                    place.x + f32::from(detail.width) * zoom,
+                    place.y,
+                    colors.quiet,
+                );
             }
-            None => {
-                let place = at(BESIDE_ICON, ICON_CENTRE);
-                self.text(&texts.label, place.x, place.y, colors.ink);
-            }
+        } else {
+            let place = at(BESIDE_ICON, ICON_CENTRE);
+            self.text(&texts.label, place.x, place.y, colors.ink);
         }
 
         let mut top = HEAD;

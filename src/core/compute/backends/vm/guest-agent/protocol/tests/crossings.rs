@@ -782,7 +782,7 @@ fn skipped_ranges_are_bounded() {
             manifest: None,
         },
     };
-    assert_eq!(wire.send(NODE, skip.clone()), Err(Fault::Limit));
+    assert_eq!(wire.send(NODE, skip), Err(Fault::Limit));
     assert!(wire.node.active());
     // A contiguous open still works; a peer that skips again is cut off.
     transfer(&mut wire, next - 1, AGENT);

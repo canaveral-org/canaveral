@@ -389,10 +389,10 @@ pub(super) mod system {
                         part.uuid, part.volume, part.size, part.content
                     ),
                     name: part.volume_name.clone(),
-                    used: if !part.mount_point.is_empty() {
-                        Some(part.mount_point.clone())
-                    } else {
+                    used: if part.mount_point.is_empty() {
                         set.then(|| "a set of several disks".to_owned())
+                    } else {
+                        Some(part.mount_point.clone())
                     },
                 }
             })

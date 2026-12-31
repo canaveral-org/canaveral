@@ -60,14 +60,14 @@ struct Admission {
     /// native adapter admits only while it is still current.
     #[cfg_attr(
         not(all(target_os = "macos", target_arch = "aarch64")),
-        allow(dead_code)
+        allow(dead_code, reason = "only the macOS adapter uses it")
     )]
     routes: u64,
     /// The packet filter epoch the grant was verified at. The native
     /// adapter admits only while it is still current.
     #[cfg_attr(
         not(all(target_os = "macos", target_arch = "aarch64")),
-        allow(dead_code)
+        allow(dead_code, reason = "only the macOS adapter uses it")
     )]
     filter: u64,
 }

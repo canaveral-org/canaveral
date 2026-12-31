@@ -365,7 +365,7 @@ struct Rejected;
 
 impl Driver for Rejected {
     fn for_supervisor(&self, _: &SupervisorToken) -> Box<dyn Driver + '_> {
-        Box::new(Rejected)
+        Box::new(Self)
     }
     fn probe(&self) -> canaveral_vm::Result<Probe> {
         Err(UNSUPPORTED)
@@ -529,7 +529,8 @@ impl Driver for Binding<'_> {
                 return Err(UNSUPPORTED);
             }
             *phase = Phase::Released;
-        }
+        };
+        // The match keeps the runtime locked until the fence is done.
         match runtime
             .lock()
             .map_err(|_| UNKNOWN)?

@@ -29,7 +29,7 @@ const LIMIT: Duration = Duration::from_secs(240);
 struct DomainRemovalFixture;
 
 impl MembershipDomainEffect for DomainRemovalFixture {
-    fn version(&self) -> &str {
+    fn version(&self) -> &'static str {
         "test-removal/1"
     }
 
@@ -643,8 +643,7 @@ async fn tls_child() {
                 let base = request["base"].as_u64().unwrap();
                 let target = request["node"]
                     .as_str()
-                    .map(|id| id.parse().unwrap())
-                    .unwrap_or(store.identity().node_id);
+                    .map_or(store.identity().node_id, |id| id.parse().unwrap());
                 write_inventory(&store, target, count, size, base, SEED).await;
                 json!({"index":store.health().await.unwrap().last_applied})
             }

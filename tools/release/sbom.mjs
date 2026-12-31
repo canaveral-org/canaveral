@@ -12,12 +12,16 @@ export function createSbom({ name, version, binaries, closure, std }) {
   const roots = new Map(Object.entries(closure.roots).map(([binary, key]) => [key, binary]));
   const standard = `rust-std@${std.version}`;
   const reference = (key) => {
-    if (key === standard) return key;
-    if (roots.has(key)) return roots.get(key);
+    if (key === standard) {
+      return key;
+    }
+    if (roots.has(key)) {
+      return roots.get(key);
+    }
     return closure.packages.get(key).registry ? `pkg:cargo/${key}` : key;
   };
-  const components = [],
-    dependencies = [{ ref: name, dependsOn: [...roots.values()].sort() }];
+  const components = [];
+  const dependencies = [{ ref: name, dependsOn: [...roots.values()].toSorted() }];
   for (const [key, item] of closure.packages) {
     const binary = roots.get(key);
     components.push({
@@ -39,7 +43,7 @@ export function createSbom({ name, version, binaries, closure, std }) {
     });
     dependencies.push({
       ref: reference(key),
-      dependsOn: [...item.dependencies, ...(binary ? [standard] : [])].map(reference).sort(),
+      dependsOn: [...item.dependencies, ...(binary ? [standard] : [])].map(reference).toSorted(),
     });
   }
   // Every binary links the standard library. Its licences are those of the
@@ -69,14 +73,14 @@ export function createSbom({ name, version, binaries, closure, std }) {
   const digest = createHash('sha256').update(JSON.stringify(content)).digest();
   digest[6] = (digest[6] & 0x0f) | 0x80;
   digest[8] = (digest[8] & 0x3f) | 0x80;
-  const serialNumber =
-    'urn:uuid:' +
-    digest.toString('hex', 0, 16).replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+  const serialNumber = `urn:uuid:${digest
+    .toString('hex', 0, 16)
+    .replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')}`;
   return Buffer.from(
-    JSON.stringify(
+    `${JSON.stringify(
       { bomFormat: 'CycloneDX', specVersion: '1.6', serialNumber, version: 1, ...content },
       null,
       2,
-    ) + '\n',
+    )}\n`,
   );
 }

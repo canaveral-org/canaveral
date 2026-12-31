@@ -141,7 +141,7 @@ impl Run {
             Some((program, args)) if program.starts_with('/') => (program.as_str(), args.to_vec()),
             _ => {
                 let find = ["-c", "exec \"$@\"", "sh"].map(String::from);
-                ("/bin/sh", [&find[..], &self.command[..]].concat())
+                ("/bin/sh", [&find[..], (&*self.command)].concat())
             }
         };
         json!({
@@ -510,7 +510,7 @@ mod tests {
                 tokio::time::sleep(*stop).await;
                 send.send(130).await.unwrap();
             }
-            std::future::pending::<()>().await
+            std::future::pending::<()>().await;
         };
         tokio::select! {
             ran = run.run_until(&api, Uuid::nil(), Uuid::nil(), receive) => ran,

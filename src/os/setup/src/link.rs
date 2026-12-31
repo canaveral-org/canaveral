@@ -161,7 +161,10 @@ fn keys(own: &str, other: &str) -> Result<Keys, String> {
     // Deprecated because a recording could be read by a later quantum computer.
     // A join code works once and expires, so it is worthless by then. A recovery
     // key is not, for somebody who then also has the disk.
-    #[allow(deprecated)]
+    #[allow(
+        deprecated,
+        reason = "a join code expires long before a recording could be read"
+    )]
     let provider = Arc::new(provider::default_provider());
     let bad = "a key of the install medium is damaged";
     let seed = from_hex(own).ok_or(bad)?;

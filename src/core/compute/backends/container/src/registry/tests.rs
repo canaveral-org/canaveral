@@ -304,7 +304,10 @@ fn pull_exposes_process_defaults_from_pinned_config() {
         );
         assert_eq!(
             process.environment,
-            BTreeMap::from([("FLAG".into(), "".into()), ("LINE".into(), "a=b".into())])
+            BTreeMap::from([
+                ("FLAG".into(), String::new()),
+                ("LINE".into(), "a=b".into())
+            ])
         );
     });
 }

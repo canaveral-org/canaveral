@@ -22,8 +22,8 @@ for version in $old $new; do
     echo "stand-in $version" >"$(echo "$file" | sed "s/\\(.*\\)$lab_arch/\\1$other/")"
   done
   LIST_KEY=$keys/list-dev.key release offer "$version" "$work/files-$version" "$work/candidate-$version"
-  if [ "$version" = $old ]; then
-    LIST_KEY=$keys/list-dev.key release publish dev $old "$work/candidate-$old"
+  if [ "$version" = "$old" ]; then
+    LIST_KEY=$keys/list-dev.key release publish dev "$old" "$work/candidate-$old"
   fi
 done
 # The jobs that start machines have no secret key, so this must do without one.

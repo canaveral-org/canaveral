@@ -124,10 +124,10 @@ enum Kind {
 impl Kind {
     fn render(self) -> &'static str {
         match self {
-            Kind::String => "ParamKind::String",
-            Kind::Integer => "ParamKind::Integer",
-            Kind::Number => "ParamKind::Number",
-            Kind::Boolean => "ParamKind::Boolean",
+            Self::String => "ParamKind::String",
+            Self::Integer => "ParamKind::Integer",
+            Self::Number => "ParamKind::Number",
+            Self::Boolean => "ParamKind::Boolean",
         }
     }
 }
@@ -606,7 +606,9 @@ fn option(value: Option<&String>) -> String {
 
 /// The prelude of a generated source.
 fn prelude(extra: &str) -> String {
-    format!("{RUST_HEADER}\n#![cfg_attr(rustfmt, rustfmt::skip)]\n#![allow(clippy::all)]\n{extra}")
+    format!(
+        "{RUST_HEADER}\n#![cfg_attr(rustfmt, rustfmt::skip)]\n#![allow(clippy::all, clippy::nursery, clippy::pedantic, clippy::restriction, reason = \"A generator owns this file\")]\n{extra}"
+    )
 }
 
 /// The operation table, typed calls and handlers for `document`. `owners`

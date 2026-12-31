@@ -228,6 +228,7 @@ node_wait "$node" "Reboot Into Firmware" "$off" 120 || {
 touch "$dir/release"
 sleep 3
 for keys in e 'canaveral.disk=usb ' '\r'; do
+  # shellcheck disable=SC2059 # The keys hold escapes.
   printf "$keys" | socat -t 3 - "UNIX-CONNECT:$dir/serial.sock" >/dev/null
 done
 node_wait "$node" "Kernel command line: *canaveral.disk=usb " "$off" 120 || die "the boot menu did not take the choice"

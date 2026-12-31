@@ -15,9 +15,10 @@ const baseNames = ['canaverald', 'canaveral', 'qemu-helper', 'qemu-native'];
 const target = 'linux-arm64';
 
 async function stage(guest, directory, commit, pin) {
-  const manifest = read(join(directory, 'phase1.json'), 65536);
-  if (digest(manifest) !== pin)
+  const manifest = read(join(directory, 'phase1.json'), 65_536);
+  if (digest(manifest) !== pin) {
     throw new Error('The phase1.json digest differs from the builder pin.');
+  }
   const record = parseRecord(manifest);
   const names = record.binaries?.length === 5 ? [...baseNames, 'vm-supervisor'] : baseNames;
   if (
@@ -27,11 +28,13 @@ async function stage(guest, directory, commit, pin) {
     !Array.isArray(record.binaries) ||
     record.binaries.length !== names.length ||
     !/^[0-9a-f]{64}$/.test(record.openapi_sha256)
-  )
+  ) {
     throw new Error('Wrong phase 1 build record.');
+  }
   const version = record.versions.canaverald;
-  if (typeof version !== 'string' || record.versions.canaveral !== version)
+  if (typeof version !== 'string' || record.versions.canaveral !== version) {
     throw new Error('Mixed build versions.');
+  }
   parseVersion(version);
   const { schema, raft, snapshot } = record.state_format;
   parseStateFormat(`schema=${schema} raft=${raft} snapshot=${snapshot}\n`);
@@ -39,11 +42,14 @@ async function stage(guest, directory, commit, pin) {
   let remaining = 256 * 1024 * 1024;
   const binaries = names.map((name, i) => {
     const file = record.binaries[i];
-    if (file.name !== name) throw new Error(`Expected ${name} in the phase 1 inventory.`);
+    if (file.name !== name) {
+      throw new Error(`Expected ${name} in the phase 1 inventory.`);
+    }
     const bytes = read(join(directory, name), remaining);
     remaining -= bytes.length;
-    if (file.size !== bytes.length || file.sha256 !== digest(bytes))
+    if (file.size !== bytes.length || file.sha256 !== digest(bytes)) {
       throw new Error(`${name} differs from the build record.`);
+    }
     checkExecutable(bytes, target);
     checkPlatformFloor(name, bytes, target);
     return bytes;

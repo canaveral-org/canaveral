@@ -73,11 +73,13 @@ pub(super) async fn scan(
                         changes.notify();
                     }
                 }
-                Ok(StorageScan::Visited {
-                    step: StorageStep::Held(VolumeHold::Fault(_)),
-                    ..
-                })
-                | Ok(StorageScan::Rejected(_))
+                Ok(
+                    StorageScan::Visited {
+                        step: StorageStep::Held(VolumeHold::Fault(_)),
+                        ..
+                    }
+                    | StorageScan::Rejected(_),
+                )
                 | Err(_) => return false,
                 _ => {}
             }
@@ -125,17 +127,16 @@ impl NodeIdentity {
             let mut stopping = stop.clone();
             let runtime = tokio::runtime::Handle::current();
             let task = tokio::task::spawn_blocking(move || {
-                let mut host = match host {
-                    Some(host) => host,
-                    None => {
-                        let root = std::path::absolute(root).ok()?;
-                        if let Err(error) = DirBuilder::new().mode(0o700).create(&root) {
-                            if error.kind() != ErrorKind::AlreadyExists {
-                                return None;
-                            }
+                let mut host = if let Some(host) = host {
+                    host
+                } else {
+                    let root = std::path::absolute(root).ok()?;
+                    if let Err(error) = DirBuilder::new().mode(0o700).create(&root) {
+                        if error.kind() != ErrorKind::AlreadyExists {
+                            return None;
                         }
-                        local_storage_host(node, root, LIMITS)
                     }
+                    local_storage_host(node, root, LIMITS)
                 };
                 let ok = runtime.block_on(async {
                     tokio::select! {

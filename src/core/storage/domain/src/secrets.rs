@@ -300,7 +300,7 @@ impl SealedSecret {
 
     pub fn key_id(&self) -> SecretsKeyId {
         let mut id = [0; Self::KEY_ID_BYTES];
-        id.copy_from_slice(&self.0[1..1 + Self::KEY_ID_BYTES]);
+        id.copy_from_slice(&self.0[1..=Self::KEY_ID_BYTES]);
         SecretsKeyId(id)
     }
 }

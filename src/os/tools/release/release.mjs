@@ -26,7 +26,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -62,7 +62,9 @@ export const inDays = (count, now = Date.now()) =>
   new Date(now + count * 864e5).toISOString().slice(0, 10);
 
 const sleep = (time) => {
-  if (time) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, time);
+  if (time) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, time);
+  }
 };
 
 /// `keys` is the folder with the public keys, and `key` the file with the secret
@@ -73,7 +75,9 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
       try {
         return action();
       } catch (error) {
-        if (time === times) throw error;
+        if (time === times) {
+          throw error;
+        }
         sleep(pause * time);
       }
     }
@@ -120,11 +124,15 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
   // A publication that stopped halfway leaves the next list beside or instead
   // of the last one. Either is good, as long as its own signature fits.
   function readOnce(track) {
-    if (!tracks.includes(track)) throw new Error(`No such track: ${track}`);
+    if (!tracks.includes(track)) {
+      throw new Error(`No such track: ${track}`);
+    }
     const folder = folderOf(track);
     const there = store.files(folder);
     const none = { track, folder, there, releases: new Map() };
-    if (!there) return none;
+    if (!there) {
+      return none;
+    }
     const present = lists
       .flatMap((name) => [name, `${name}.new`])
       .filter((name) => whole(there.get(name)));
@@ -132,8 +140,9 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
     if (
       !lists.some((name) => present.includes(name)) &&
       !lists.every((name) => present.includes(`${name}.new`))
-    )
+    ) {
       return none;
+    }
     const at = temporary();
     store.download(folder, present, at);
     for (const end of [
@@ -150,7 +159,9 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
   }
 
   function sign(track, folder, until, keptLines = []) {
-    if (!key) throw new Error('No key to sign a list with');
+    if (!key) {
+      throw new Error('No key to sign a list with');
+    }
     const keep = join(temporary(), 'kept');
     writeFileSync(keep, keptLines.map((line) => `${line}\n`).join(''));
     execFileSync('sh', [source('tools/signing/sign-list.sh'), folder, resolve(key), until, keep], {
@@ -158,8 +169,9 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
     });
     const [list, signature] = lists.map((name) => join(folder, name));
     // A wrong key would stop every machine of the track at its next look.
-    if (!signedFor(track, list, signature))
+    if (!signedFor(track, list, signature)) {
       throw new Error(`The key is not the one of the ${track} track`);
+    }
     return [list, signature];
   }
 
@@ -171,10 +183,16 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
     const [list, signature] = lists;
     const there = (name) => store.files(folder).has(name);
     persist(5, () => {
-      if (!there(`${list}.new`)) return;
-      if (there(list)) store.remove(folder, list);
+      if (!there(`${list}.new`)) {
+        return;
+      }
+      if (there(list)) {
+        store.remove(folder, list);
+      }
       if (there(`${signature}.new`)) {
-        if (there(signature)) store.remove(folder, signature);
+        if (there(signature)) {
+          store.remove(folder, signature);
+        }
         store.rename(folder, `${signature}.new`, signature);
       }
       store.rename(folder, `${list}.new`, list);
@@ -185,17 +203,22 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
   async function check(track, version, candidate) {
     const from = before[track] ?? 'dev';
     const [list, signature] = lists.map((name) => resolve(candidate, name));
-    if (!signedFor(from, list, signature))
+    if (!signedFor(from, list, signature)) {
       throw new Error(`Nobody who may publish for ${from} signed the list of this candidate`);
+    }
     const { releases: listed, expires } = parseList(from, readFileSync(list, 'utf8'));
-    if (!expires || expires < inDays(0))
+    if (!expires || expires < inDays(0)) {
       throw new Error(`The list of this candidate was valid until ${expires}`);
+    }
     const found = listed.get(version);
-    if (!found) throw new Error(`Release ${version} is not on the list of this candidate`);
+    if (!found) {
+      throw new Error(`Release ${version} is not on the list of this candidate`);
+    }
     complete(version, found);
     for (const [file, sha256] of found) {
-      if ((await digest(join(candidate, fileName(from, version, file)))) !== sha256)
+      if ((await digest(join(candidate, fileName(from, version, file)))) !== sha256) {
         throw new Error(`Changed after it was signed: ${file} of ${version}`);
+      }
     }
     const written = JSON.parse(
       readFileSync(join(candidate, fileName(from, version, record)), 'utf8'),
@@ -214,14 +237,17 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
     const at = temporary();
     const name = fileName(track, version, record);
     store.download(folder, [name], at);
-    if ((await digest(join(at, name))) !== listed.get(version)?.get(record))
+    if ((await digest(join(at, name))) !== listed.get(version)?.get(record)) {
       throw new Error(`The record of ${version} changed on ${track}`);
+    }
     return JSON.parse(readFileSync(join(at, name), 'utf8'));
   }
 
   // GitHub does not give the checksum of every file.
   async function contents(folder, name, { sha256 }) {
-    if (sha256) return sha256;
+    if (sha256) {
+      return sha256;
+    }
     const at = temporary();
     store.download(folder, [name], at);
     const found = await digest(join(at, name));
@@ -237,22 +263,28 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
       for (const [file, sha256] of found) {
         const name = fileName(track, one, file);
         wanted.add(name);
-        if (one === version) continue;
+        if (one === version) {
+          continue;
+        }
         const asset = there.get(name);
         // Machines refuse such a file. Somebody has to find out how it changed.
-        if (!whole(asset) || (asset.sha256 && asset.sha256 !== sha256))
+        if (!whole(asset) || (asset.sha256 && asset.sha256 !== sha256)) {
           throw new Error(`${name} is missing or changed in ${folder}`);
+        }
       }
     }
-    if (!now.there) store.create(folder);
+    if (!now.there) {
+      store.create(folder);
+    }
     const stage = temporary();
     const until = inDays(days[track]);
     const added = version && next.has(version) ? [...next.get(version)] : [];
-    for (const [file] of added)
+    for (const [file] of added) {
       symlinkSync(
         resolve(candidate, fileName(from, version, file)),
         join(stage, fileName(track, version, file)),
       );
+    }
     const signed = sign(
       track,
       stage,
@@ -277,26 +309,40 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
       }
     }
     for (const name of missing) {
-      if (there.has(name)) store.remove(folder, name);
+      if (there.has(name)) {
+        store.remove(folder, name);
+      }
       store.upload(folder, [join(stage, name)]);
     }
     // The last list stays until the new one is there. After a publication that
     // stopped halfway it can still have the other name.
-    if (now.end?.[0] === '.new') swap(folder);
-    else
-      for (const name of lists) if (there.has(`${name}.new`)) store.remove(folder, `${name}.new`);
-    for (const path of signed) copyFileSync(path, `${path}.new`);
+    if (now.end?.[0] === '.new') {
+      swap(folder);
+    } else {
+      for (const name of lists) {
+        if (there.has(`${name}.new`)) {
+          store.remove(folder, `${name}.new`);
+        }
+      }
+    }
+    for (const path of signed) {
+      copyFileSync(path, `${path}.new`);
+    }
     store.upload(
       folder,
       signed.map((path) => `${path}.new`),
     );
     swap(folder);
-    for (const name of store.files(folder).keys())
-      if (!wanted.has(name)) store.remove(folder, name);
+    for (const name of store.files(folder).keys()) {
+      if (!wanted.has(name)) {
+        store.remove(folder, name);
+      }
+    }
     const [first] = next.keys();
     const records = [];
-    for (const one of next.keys())
+    for (const one of next.keys()) {
       records.push(await describe(track, one, { folder, releases: next }));
+    }
     store.describe(
       folder,
       `Canaveral OS ${track}${first ? ` ${first}` : ''}`,
@@ -308,12 +354,16 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
     read,
     describe,
     async offer(version, from, candidate, about) {
-      if (!isVersion(version)) throw new Error(`No version: ${version}`);
+      if (!isVersion(version)) {
+        throw new Error(`No version: ${version}`);
+      }
       mkdirSync(candidate, { recursive: true });
-      if (readdirSync(candidate).length) throw new Error(`${candidate} is not empty`);
+      if (readdirSync(candidate).length > 0) {
+        throw new Error(`${candidate} is not empty`);
+      }
       const found = new Map([[record, '']]);
       const described = [];
-      for (const name of readdirSync(from).sort()) {
+      for (const name of readdirSync(from).toSorted()) {
         const path = join(from, name);
         const sha256 = await digest(path);
         found.set(name, sha256);
@@ -333,7 +383,9 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
       const now = read(track);
       const version = which === 'newest' ? versions(now.releases)[0] : which;
       const found = now.releases.get(version);
-      if (!found) throw new Error(`Release ${version ?? which} is not on ${track}`);
+      if (!found) {
+        throw new Error(`Release ${version ?? which} is not on ${track}`);
+      }
       mkdirSync(to, { recursive: true });
       store.download(
         now.folder,
@@ -341,8 +393,9 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
         to,
       );
       for (const [file, sha256] of found) {
-        if ((await digest(join(to, fileName(track, version, file)))) !== sha256)
+        if ((await digest(join(to, fileName(track, version, file)))) !== sha256) {
           throw new Error(`${file} of ${version} is not what the list of ${track} says`);
+        }
       }
       copyFileSync(now.list, join(to, lists[0]));
       copyFileSync(now.signature, join(to, lists[1]));
@@ -350,7 +403,9 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
     },
     /// `after` is the release that the trial updated from.
     async publish(track, version, candidate, after) {
-      if (!isVersion(version)) throw new Error(`No version: ${version}`);
+      if (!isVersion(version)) {
+        throw new Error(`No version: ${version}`);
+      }
       const { from, found } = await check(track, version, candidate);
       const all = new Map(tracks.map((one) => [one, read(one)]));
       checkSame(
@@ -374,7 +429,9 @@ export function releases({ store, keys, key, work, pause = 5000 }) {
     /// Without a new release. Machines refuse a list that is too old.
     async renew(track, failed) {
       const now = read(track);
-      if (!now.releases.size) return false;
+      if (now.releases.size === 0) {
+        return false;
+      }
       await update(track, now, nextReleases(track, now.releases), { failed });
       return true;
     },
@@ -426,12 +483,17 @@ async function main([action, ...args], env) {
         debian: debianDate(),
         run: env.RUN_URL ?? null,
       });
-    } else if (action === 'fetch' && args.length === 3) console.log(await release.fetch(...args));
-    else if (action === 'publish' && (args.length === 3 || args.length === 4))
+    } else if (action === 'fetch' && args.length === 3) {
+      console.log(await release.fetch(...args));
+    } else if (action === 'publish' && (args.length === 3 || args.length === 4)) {
       await release.publish(...args);
-    else if (action === 'renew' && (args.length === 1 || args.length === 2)) {
-      if (!(await release.renew(...args))) console.log(`${args[0]} has no releases yet`);
-    } else usage();
+    } else if (action === 'renew' && (args.length === 1 || args.length === 2)) {
+      if (!(await release.renew(...args))) {
+        console.log(`${args[0]} has no releases yet`);
+      }
+    } else {
+      usage();
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

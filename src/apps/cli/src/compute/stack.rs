@@ -856,7 +856,7 @@ mod tests {
     fn release_history_names_the_author_date_result_and_completed_changes() {
         let release = json!({
             "number": 2, "createdBy": {"displayName": "Project admin"},
-            "createdAt": 1735689600, "restoredFrom": 1,
+            "createdAt": 1_735_689_600, "restoredFrom": 1,
             "changedServices": ["api", "web", "worker"],
             "keptServices": ["mailer"],
             "result": {"state": "stopped", "service": "web", "reason": "unavailable"},
@@ -870,7 +870,7 @@ mod tests {
 
     fn shop() -> String {
         format!(
-            r#"stack: shop
+            r"stack: shop
 services:
   web:
     architecture: aarch64
@@ -885,7 +885,7 @@ volumes:
   uploads: {{ size: 10GiB }}
 routes:
   site: {{ tcp: 8443, to: web/http, audience: public }}
-"#
+"
         )
     }
 

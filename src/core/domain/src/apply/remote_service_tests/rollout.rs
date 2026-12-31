@@ -1376,7 +1376,7 @@ fn a_failing_drain_cover_can_give_its_room_to_the_correction() {
             node_id: Uuid::from_u128(5),
             incarnation: 1,
         };
-        let hosts = &[HOST, SECOND, THIRD, fourth][..usize::from(replicas) + 1];
+        let hosts = &[HOST, SECOND, THIRD, fourth][..=usize::from(replicas)];
         let mut cluster = Cluster::new(hosts, replicas);
         let service = cluster.service();
         for &host in hosts {
@@ -2948,12 +2948,12 @@ fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
     let start = std::env::var("CANAVERAL_ROLLOUT_SEED_START")
         .map(|value| value.parse::<u32>().expect("a numeric rollout seed"))
         .unwrap_or_default();
-    let count = std::env::var("CANAVERAL_ROLLOUT_SEED_COUNT")
-        .map(|value| value.parse::<u32>().expect("a numeric seed count"))
-        .unwrap_or(5_000);
-    let workers = std::env::var("CANAVERAL_ROLLOUT_SEED_WORKERS")
-        .map(|value| value.parse::<usize>().expect("a numeric worker count"))
-        .unwrap_or(3);
+    let count = std::env::var("CANAVERAL_ROLLOUT_SEED_COUNT").map_or(5_000, |value| {
+        value.parse::<u32>().expect("a numeric seed count")
+    });
+    let workers = std::env::var("CANAVERAL_ROLLOUT_SEED_WORKERS").map_or(3, |value| {
+        value.parse::<usize>().expect("a numeric worker count")
+    });
     assert!(count > 0);
     assert!((1..=3).contains(&workers));
     let start = u64::from(start);
@@ -3147,7 +3147,7 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
         }
         let allowed = usize::from(desired);
         let when = format!("{case}, after {action:?} at position {event}");
-        for _ in 0..1 + random.next(10) {
+        for _ in 0..=random.next(10) {
             floor = floor.min(allowed);
             sample_pass(&mut cluster, floor, &when);
             floor = floor.max(protected_copies(&cluster, None).len().min(allowed));

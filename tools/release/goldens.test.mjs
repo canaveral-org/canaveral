@@ -39,7 +39,7 @@ function repository(t) {
   write('crates/store/src/wire.rs', SOURCE);
   write(
     MANIFEST,
-    JSON.stringify(
+    `${JSON.stringify(
       {
         frozen_at: null,
         goldens: [
@@ -58,7 +58,7 @@ function repository(t) {
       },
       null,
       2,
-    ) + '\n',
+    )}\n`,
   );
   updateGoldens(root);
   const git = (...args) =>
@@ -223,7 +223,7 @@ test('check holds the freeze against the tag when a golden and its hash are edit
   edited.goldens[1].sha256 = createHash('sha256')
     .update(markedText(SOURCE.replace('434e5656', '434e5657'), 'wire-frame').text)
     .digest('hex');
-  writeFileSync(join(root, MANIFEST), JSON.stringify(edited, null, 2) + '\n');
+  writeFileSync(join(root, MANIFEST), `${JSON.stringify(edited, null, 2)}\n`);
   assert.deepEqual(checkGoldens(root), []);
   // `check` compares with the frozen_at tag without being asked, and with --against-tag.
   assert.throws(
@@ -237,7 +237,7 @@ test('check holds the freeze against the tag when a golden and its hash are edit
   // Unfreezing in the same change does not escape --against-tag.
   writeFileSync(
     join(root, MANIFEST),
-    JSON.stringify({ ...edited, frozen_at: null }, null, 2) + '\n',
+    `${JSON.stringify({ ...edited, frozen_at: null }, null, 2)}\n`,
   );
   assert.deepEqual(checkFrozen(root).problems, []);
   assert.throws(
@@ -249,7 +249,7 @@ test('check holds the freeze against the tag when a golden and its hash are edit
   writeFileSync(join(root, MANIFEST), pristine);
   const dropped = readManifest(root);
   dropped.goldens = dropped.goldens.filter((entry) => entry.name !== 'wire-frame');
-  writeFileSync(join(root, MANIFEST), JSON.stringify(dropped, null, 2) + '\n');
+  writeFileSync(join(root, MANIFEST), `${JSON.stringify(dropped, null, 2)}\n`);
   assert.throws(
     () => main(['check'], root),
     /Golden wire-frame is listed at v0\.10\.0-rc\.1 but no longer in tools\/release\/goldens\.json\. A frozen golden is never removed\./,

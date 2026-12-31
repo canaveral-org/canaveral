@@ -606,12 +606,11 @@ impl Host<'_> {
         else {
             return false;
         };
-        let request = match recorded {
-            Ok(SessionReply::Heartbeat(heartbeat)) => *heartbeat,
-            _ => {
-                heartbeat.pending = PendingHeartbeat::default();
-                return true;
-            }
+        let request = if let Ok(SessionReply::Heartbeat(heartbeat)) = recorded {
+            *heartbeat
+        } else {
+            heartbeat.pending = PendingHeartbeat::default();
+            return true;
         };
         if renewal::execution(request) != exact.execution {
             return true;

@@ -241,10 +241,10 @@ impl ServicePanel {
         if tab != Tab::Variables {
             self.databases = None;
         }
-        if tab != Tab::Logs {
-            self.logs = None;
-        } else {
+        if tab == Tab::Logs {
             self.start_logs(window, cx);
+        } else {
+            self.logs = None;
         }
         cx.notify();
     }

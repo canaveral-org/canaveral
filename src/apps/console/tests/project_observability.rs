@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn listed(fixture: &Fixture, count: usize) -> Vec<String> {
     fixture.answer_quiet_health();
@@ -459,7 +459,7 @@ async fn project_charts_show_a_row_for_each_service_and_keep_refusals_local(
         if request.path.contains("000000000001/metrics") {
             FakeResponse::problem(403, "forbidden")
         } else {
-            let metrics: Value = common::healthy_use();
+            let metrics = common::healthy_use();
             FakeResponse::new(200, metrics)
         }
     });

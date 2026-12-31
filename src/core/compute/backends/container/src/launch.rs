@@ -610,7 +610,7 @@ mod tests {
                     "TOKEN=/run/secrets/api-token".into(),
                     "--".into()
                 ],
-                &program[..]
+                (&*program)
             ]
             .concat()
         );
@@ -694,7 +694,7 @@ mod tests {
         ] {
             assert!(service_mounts(&spec, invalid).is_err());
         }
-        let mut legacy = spec.clone();
+        let mut legacy = spec;
         legacy.containers[0].volumes[0].destination = None;
         assert!(service_mounts(&legacy, [a, b]).is_err());
     }

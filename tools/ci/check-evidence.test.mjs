@@ -163,22 +163,22 @@ test('(c) a trial record needs a tracked record file and a revision', () => {
 test('(c) a record outside the tree is a pinned file of this repository or a Linear issue', () => {
   const cell = (url) => page({ daemon: `\`trial record\` ([record](${url}), \`0123abcd\`)` });
   const file = 'https://github.com/canaveralhq/canaveral/blob/';
-  const pinned = 'a'.repeat(40) + '/docs/run.md#result';
+  const pinned = `${'a'.repeat(40)}/docs/run.md#result`;
   for (const url of [
     file + pinned,
-    'https://github.com/canaveral-org/canaveral/blob/' + pinned,
-    'https://github.com/canaveralorg/canaveral/blob/' + pinned,
-    'https://github.com/seventwo-studio/canaveral/blob/' + pinned,
+    `https://github.com/canaveral-org/canaveral/blob/${pinned}`,
+    `https://github.com/canaveralorg/canaveral/blob/${pinned}`,
+    `https://github.com/seventwo-studio/canaveral/blob/${pinned}`,
     'https://linear.app/seventwo/issue/CVRL-1',
     'https://linear.app/seventwo/issue/CVRL-12/try-the-installer#comment-0123abcd',
   ]) {
     assert.deepEqual(checkEvidence(cell(url), map, { exists }), [], url);
   }
   for (const url of [
-    file + 'main/docs/run.md',
-    file + 'abcdef1/docs/run.md',
-    'https://github.com/someone/canaveral/blob/' + pinned,
-    'https://github.com/canaveralhq/canaveral-os/blob/' + pinned,
+    `${file}main/docs/run.md`,
+    `${file}abcdef1/docs/run.md`,
+    `https://github.com/someone/canaveral/blob/${pinned}`,
+    `https://github.com/canaveralhq/canaveral-os/blob/${pinned}`,
     'https://example.org/run.md',
     'https://linear.app/seventwo/document/run-0123456789ab',
     'https://linear.app/seventwo/issue/CVRL-1#comment-a',
@@ -289,27 +289,31 @@ test('(e) a mandatory proof needs a trial record in its cell', () => {
 test('installer VM trials require the matching platform and a recorded guest reboot', () => {
   const check = (index, fields) => {
     const cells = Array(3).fill('`not claimed`');
-    cells[index] = '`trial record` ([record](../records/run.md), `0123abcd`, ' + fields + ')';
+    cells[index] = `\`trial record\` ([record](../records/run.md), \`0123abcd\`, ${fields})`;
     const markdown = page()
       .replaceAll('`daemon`', '`installer`')
       .replace(
         /^\| `installer` \| `hosted CI job` .*$/m,
-        '| `installer` | ' + cells.join(' | ') + ' |',
+        `| \`installer\` | ${cells.join(' | ')} |`,
       );
     return checkEvidence(markdown, map, { exists });
   };
-  for (const index of [0, 1, 2]) assert.deepEqual(check(index, '`physical`'), []);
+  for (const index of [0, 1, 2]) {
+    assert.deepEqual(check(index, '`physical`'), []);
+  }
   for (const [index, vm] of ['`linux-x86_64-vm`', '`linux-arm64-vm`', '`macos-vm`'].entries()) {
-    const guest = vm + ', `boot-before=100`, `boot-after=200`';
+    const guest = `${vm}, \`boot-before=100\`, \`boot-after=200\``;
     assert.deepEqual(check(index, guest), []);
     for (const other of [0, 1, 2]) {
-      if (other !== index) assert.match(check(other, guest)[0], /does not match/);
+      if (other !== index) {
+        assert.match(check(other, guest)[0], /does not match/);
+      }
     }
     assert.match(check(index, guest.replace(vm, '`other-vm`'))[0], /does not match/);
     for (const fields of [
       'unknown',
-      guest + ', `physical`',
-      guest + ', ' + vm,
+      `${guest}, \`physical\``,
+      `${guest}, ${vm}`,
       '`macos-vm`, `linux-arm64-vm`',
     ]) {
       assert.match(check(index, fields)[0], /requires one installer environment/);
@@ -319,8 +323,8 @@ test('installer VM trials require the matching platform and a recorded guest reb
       guest.replace('200', '100'),
       guest.replace('200', '99'),
       guest.replace('200', 'bad'),
-      guest + ', `boot-after=300`',
-      guest + ', `boot-before=50`',
+      `${guest}, \`boot-after=300\``,
+      `${guest}, \`boot-before=50\``,
     ]) {
       assert.match(check(index, fields)[0], /requires increasing guest boot times/);
     }
@@ -339,7 +343,7 @@ test('the checked-in evidence matrix matches the coverage map', () => {
   const core = parse(read('.github/workflows/core.yaml'));
   const local = parse(read('tools/ci/local-suites.yaml'));
   const jobs = [
-    ...new Set([...Object.keys(local), ...Object.keys(core.jobs).map((id) => 'core/' + id)]),
+    ...new Set([...Object.keys(local), ...Object.keys(core.jobs).map((id) => `core/${id}`)]),
   ];
   const blockers = [];
   assert.deepEqual(
@@ -352,11 +356,12 @@ test('the checked-in evidence matrix matches the coverage map', () => {
     [],
   );
   // Unmet mandatory proofs are release blockers, never pull request failures.
-  for (const blocker of blockers)
+  for (const blocker of blockers) {
     assert.match(
       blocker,
       /^Mandatory proof for installer on (linux-x86_64|macos-arm64) has no `trial record`/,
     );
+  }
 });
 
 const singleNode =
@@ -401,18 +406,19 @@ test('(e) --release refuses a final version with blockers and reports for a cand
     ).fails,
     false,
   );
-  assert.equal(blockersFail(undefined), false);
+  assert.equal(blockersFail(), false);
   assert.equal(blockersFail('1.2.3-rc.4'), false);
   assert.equal(blockersFail('1.2.3'), true);
-  for (const version of ['v0.10.0', '0.10', '0.10.0-beta.1', '0.10.0+1'])
+  for (const version of ['v0.10.0', '0.10', '0.10.0-beta.1', '0.10.0+1']) {
     assert.throws(() => blockersFail(version), /is not X\.Y\.Z or X\.Y\.Z-rc\.N/);
+  }
 });
 
 test('(e) builds, not trialled meets only the row that names it', () => {
   const built = '`builds, not trialled` (the candidate workflow)';
   assert.deepEqual(
     evaluate(
-      page({ mandatory: singleNode.split('\n')[1] + '\n', daemon: built }),
+      page({ mandatory: `${singleNode.split('\n')[1]}\n`, daemon: built }),
       map,
       { exists },
       '0.10.0',
@@ -476,12 +482,14 @@ test('the command reports blockers to the job summary and fails only a final rel
   assert.match(run('--release', '0.10.0-rc.1'), /matches tools\/ci\/coverage\.yaml/);
   assert.throws(() => run('--release', 'v0.10.0'), /is not X\.Y\.Z or X\.Y\.Z-rc\.N/);
   assert.throws(() => run('--final'), /Usage/);
-  if (/Release blockers/.test(report))
+  if (/Release blockers/.test(report)) {
     assert.throws(
       () => run('--release', '0.10.0'),
       (error) => /refuse final release 0\.10\.0/.test(error.stdout) && error.status === 1,
     );
-  else assert.match(run('--release', '0.10.0'), /No release blockers/);
+  } else {
+    assert.match(run('--release', '0.10.0'), /No release blockers/);
+  }
 });
 
 test('a link in a form the check cannot follow is refused and is no record', () => {
@@ -522,21 +530,23 @@ test('a link in a form the check cannot follow is refused and is no record', () 
   for (const link of [
     '[run](../README.md>)',
     '[x](\\)[run](../README.md))',
-    '[run](../README.md\u00a0"title")',
-  ])
+    '[run](../README.md\u00A0"title")',
+  ]) {
     assert.ok(!recordLinks(link).files.includes('../README.md'), link);
+  }
   for (const link of [
     '[run](<../README.md>)',
     '[`run` 1](../README.md)',
     '[run [1]](../README.md "title")',
-  ])
+  ]) {
     assert.deepEqual(recordLinks(link).files, ['../README.md'], link);
+  }
   assert.equal(
-    checkEvidence(page() + `\n[record]: ${url}\n`, map, { exists, pinned: () => null }).length,
+    checkEvidence(`${page()}\n[record]: ${url}\n`, map, { exists, pinned: () => null }).length,
     1,
   );
   assert.equal(
-    checkEvidence(page() + `\n[run](${url}\n"title")\n`, map, { exists, pinned: () => null })
+    checkEvidence(`${page()}\n[run](${url}\n"title")\n`, map, { exists, pinned: () => null })
       .length,
     1,
   );

@@ -20,8 +20,8 @@ const record =
 // Both processes write one stream: the parent's start, the child's start with
 // its output, the child's ok and summary, then the parent's ok and summary.
 const body = (...middle) =>
-  [start + start + 'Apple run x ready', ...middle, 'ok', summary, 'ok', summary].join('\n');
-const valid = body(record) + '\n';
+  [`${start + start}Apple run x ready`, ...middle, 'ok', summary, 'ok', summary].join('\n');
+const valid = `${body(record)}\n`;
 const refuse = (text, pattern = /Apple renewal:/) =>
   assert.throws(() => gradeRenewal(path, text), pattern);
 
@@ -56,8 +56,8 @@ test('Apple renewal refuses a run that is not exact success', () => {
   refuse(valid.replace(summary, summary.replace('0 failed', '1 failed')));
   refuse(valid.replace(summary, summary.replace('0 ignored', '1 ignored')));
   refuse(valid.replace(summary, 'test result: FAILED. 0 passed; 1 failed;'));
-  refuse(valid + summary + '\n');
-  refuse(valid + `test other::test ... ok\n`);
+  refuse(`${valid + summary}\n`);
+  refuse(`${valid}test other::test ... ok\n`);
   refuse(valid.replace('Apple run x ready', "thread 'main' panicked at x"));
   // The orders are fixed: child ok and summary, then the parent's.
   refuse([start + start, record, summary, 'ok', summary, 'ok'].join('\n'));
@@ -79,9 +79,9 @@ test('Apple renewal needs one well-formed record with decimal counters', () => {
     refuse(lines(patch('echo_ns', bad)));
   }
   refuse(lines(record.replace(' stopped_seen_ns=1013200000000', '')));
-  refuse(lines(record + ' extra=1'));
+  refuse(lines(`${record} extra=1`));
   refuse(lines(record.replace('first_due_ns', 'FIRST_due_ns')));
-  refuse(lines('prefix ' + record));
+  refuse(lines(`prefix ${record}`));
   refuse(
     lines(
       record.replace(
@@ -133,7 +133,7 @@ test('tools/lab/apple opts in to renewal as a separate case and keeps the four r
   assert.ok(script.includes('all) modes=(exchange half-close late-close control) ;;'));
   assert.ok(
     script.includes(
-      'exchange|half-close|late-close|control|renewal|macos) modes=("${4:-exchange}") ;;',
+      'exchange | half-close | late-close | control | renewal | macos) modes=("${4:-exchange}") ;;',
     ),
   );
   assert.ok(script.includes(`${renewalCase}`));

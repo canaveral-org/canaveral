@@ -20,3 +20,6 @@ canaveral-domain-cluster = { path = "../../cluster/placement" }
 canaveral-domain-foundation = { path = "../../foundation" }
 serde.workspace = true
 uuid.workspace = true
+
+[lints]
+workspace = true

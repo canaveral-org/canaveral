@@ -87,17 +87,17 @@ jobs:
       - run: npm run check:no-python
       - run: node tools/ci/check-links.mjs
       - run: npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund
+      # The Console has its own toolchain, and with it its own rustfmt.
+      - run: ../../../tools/ci/retry.sh rustup toolchain install
+        working-directory: src/apps/console
+      - run: npm run format:check
+      - run: npm run lint
       - run: npm run check:boundaries
       - run: node tools/ci/dependency-graph.mjs --check
       - name: Check the evidence matrix against the coverage map
         run: node tools/ci/check-evidence.mjs
       - id: core-coverage
-        env:
-          FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
         run: |
-          if [[ "$FULL" == true ]]; then
-            cargo fmt --all --check
-          fi
           node tools/ci/check-coverage.mjs --sources
           echo 'inventory=sources' >> "$GITHUB_OUTPUT"
           echo 'checked=true' >> "$GITHUB_OUTPUT"

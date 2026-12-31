@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 
 import { isAlias, parse, parseDocument, visit } from 'yaml';
 
-import { validationTests } from './check-coverage.mjs';
+import { triggerNames, validationTests } from './check-coverage.mjs';
 
 const directory = new URL('../../.github/workflows/', import.meta.url);
 const cargoCache = './.github/actions/cargo-cache';
 const cacheCommit = '0057852bfaa89a56745cba8c7296529d2fc39830';
-const expression = (source) => '${{ ' + source + ' }}';
+const expression = (source) => `\${{ ${source} }}`;
 // https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations
 const callKeys = new Set([
   'name',
@@ -32,12 +32,12 @@ function startupErrors(workflows) {
   const issues = [];
   for (const [file, workflow] of Object.entries(workflows)) {
     for (const [id, job] of Object.entries(workflow.jobs ?? {})) {
-      const label = file + ' job ' + id;
+      const label = `${file} job ${id}`;
       for (const { uses } of job.steps ?? []) {
         // The repository requires a full commit pin for repository actions.
         // A new local action needs its execution policy checked here.
         if (uses?.startsWith('./') && uses !== cargoCache) {
-          issues.push(label + ' uses an unchecked local action ' + uses);
+          issues.push(`${label} uses an unchecked local action ${uses}`);
         }
         // Local actions and Docker images use different reference formats.
         if (
@@ -46,34 +46,40 @@ function startupErrors(workflows) {
           !uses.startsWith('docker://') &&
           !/@[\da-f]{40}$/i.test(uses)
         ) {
-          issues.push(label + ' must pin ' + uses + ' to a full commit SHA');
+          issues.push(`${label} must pin ${uses} to a full commit SHA`);
         }
       }
-      if (!job.uses) continue;
+      if (!job.uses) {
+        continue;
+      }
       for (const key of Object.keys(job).filter((key) => !callKeys.has(key))) {
-        issues.push(label + ' cannot use ' + key + ' when calling a workflow');
+        issues.push(`${label} cannot use ${key} when calling a workflow`);
       }
       const target = /^\.\/\.github\/workflows\/([\w.-]+\.ya?ml)$/.exec(job.uses)?.[1];
-      if (!target) continue;
+      if (!target) {
+        continue;
+      }
       const events = workflows[target]?.on ?? {};
       if (!Object.hasOwn(events, 'workflow_call')) {
-        issues.push(label + ' must call an existing workflow_call target');
+        issues.push(`${label} must call an existing workflow_call target`);
         continue;
       }
       const inputs = events.workflow_call?.inputs ?? {};
       const values = job.with ?? {};
       for (const [name, value] of Object.entries(values)) {
-        if (!Object.hasOwn(inputs, name)) issues.push(label + ' passes unknown input ' + name);
-        else if (
-          !(typeof value === 'string' && value.includes('$' + '{{')) &&
+        if (!Object.hasOwn(inputs, name)) {
+          issues.push(`${label} passes unknown input ${name}`);
+        } else if (
+          !(typeof value === 'string' && value.includes('${{')) &&
           typeof value !== inputs[name].type
         ) {
-          issues.push(label + ' passes the wrong type for ' + name);
+          issues.push(`${label} passes the wrong type for ${name}`);
         }
       }
       for (const [name, definition] of Object.entries(inputs)) {
-        if (definition.required && !Object.hasOwn(values, name))
-          issues.push(label + ' omits required input ' + name);
+        if (definition.required && !Object.hasOwn(values, name)) {
+          issues.push(`${label} omits required input ${name}`);
+        }
       }
     }
   }
@@ -99,27 +105,32 @@ export function pinCommentErrors(files) {
   const issues = [];
   const seen = new Map();
   for (const [file, text] of Object.entries(files)) {
-    text.split('\n').forEach((line, index) => {
+    for (const [index, line] of text.split('\n').entries()) {
       const match = /^\s*(?:-\s+)?uses:\s*(\S+?)(?:\s+#\s*(.*?))?\s*$/.exec(line);
-      if (!match || match[1].startsWith('./') || match[1].startsWith('docker://')) return;
+      if (!match || match[1].startsWith('./') || match[1].startsWith('docker://')) {
+        continue;
+      }
       const [, reference, comment] = match;
-      const label = file + ':' + (index + 1) + ' ' + reference;
-      if (reference === branchReference) return;
+      const label = `${file}:${index + 1} ${reference}`;
+      if (reference === branchReference) {
+        continue;
+      }
       const pin = /^([\w.-]+\/[\w.-]+)(?:\/[\w./-]+)?@([\da-f]{40})$/i.exec(reference);
-      if (!pin) return; // startupErrors reports a reference that is not a full SHA
+      if (!pin) {
+        continue;
+      } // startupErrors reports a reference that is not a full SHA
       if (!/^v\d+\.\d+\.\d+$/.test(comment ?? '')) {
-        issues.push(label + ' must end with a version comment such as # v1.2.3');
-        return;
+        issues.push(`${label} must end with a version comment such as # v1.2.3`);
+        continue;
       }
       const [, action, commit] = pin;
       const known = seen.get(action);
-      if (!known) seen.set(action, { commit, version: comment, label });
-      else if (known.commit !== commit || known.version !== comment) {
-        issues.push(
-          label + ' disagrees with ' + known.label + ' on the commit or version of ' + action,
-        );
+      if (!known) {
+        seen.set(action, { commit, version: comment, label });
+      } else if (known.commit !== commit || known.version !== comment) {
+        issues.push(`${label} disagrees with ${known.label} on the commit or version of ${action}`);
       }
-    });
+    }
   }
   return issues;
 }
@@ -130,13 +141,13 @@ function pinFiles() {
   for (const file of readdirSync(new URL('workflows/', root)).filter((file) =>
     /\.ya?ml$/.test(file),
   )) {
-    files['workflows/' + file] = readFileSync(new URL('workflows/' + file, root), 'utf8');
+    files[`workflows/${file}`] = readFileSync(new URL(`workflows/${file}`, root), 'utf8');
   }
   for (const entry of readdirSync(new URL('actions/', root), { withFileTypes: true }).filter(
     (entry) => entry.isDirectory(),
   )) {
     for (const name of ['action.yaml', 'action.yml']) {
-      const path = 'actions/' + entry.name + '/' + name;
+      const path = `actions/${entry.name}/${name}`;
       try {
         files[path] = readFileSync(new URL(path, root), 'utf8');
       } catch {
@@ -159,9 +170,9 @@ test('every action pin carries one version comment, and one commit per action', 
 
 test('the only branch reference is the organisation pull request message workflow', () => {
   const sha = 'a'.repeat(40);
-  assert.deepEqual(pinCommentErrors({ 'a.yaml': '    uses: ' + branchReference + '\n' }), []);
+  assert.deepEqual(pinCommentErrors({ 'a.yaml': `    uses: ${branchReference}\n` }), []);
   assert.deepEqual(
-    pinCommentErrors({ 'a.yaml': '      - uses: actions/checkout@' + sha + ' # v4.4.0\n' }),
+    pinCommentErrors({ 'a.yaml': `      - uses: actions/checkout@${sha} # v4.4.0\n` }),
     [],
   );
   // Any other branch reference is rejected by startupErrors, not here.
@@ -174,27 +185,24 @@ test('the only branch reference is the organisation pull request message workflo
 test('a pin without a version comment, with a non-semver comment or with two versions fails', () => {
   const a = 'a'.repeat(40);
   const b = 'b'.repeat(40);
+  assert.equal(pinCommentErrors({ 'a.yaml': `      - uses: actions/checkout@${a}\n` }).length, 1);
   assert.equal(
-    pinCommentErrors({ 'a.yaml': '      - uses: actions/checkout@' + a + '\n' }).length,
+    pinCommentErrors({ 'a.yaml': `      - uses: actions/checkout@${a} # main\n` }).length,
     1,
   );
   assert.equal(
-    pinCommentErrors({ 'a.yaml': '      - uses: actions/checkout@' + a + ' # main\n' }).length,
-    1,
-  );
-  assert.equal(
-    pinCommentErrors({ 'a.yaml': '      - uses: actions/checkout@' + a + ' # v4\n' }).length,
+    pinCommentErrors({ 'a.yaml': `      - uses: actions/checkout@${a} # v4\n` }).length,
     1,
   );
   const two = pinCommentErrors({
-    'a.yaml': '      - uses: actions/cache/save@' + a + ' # v4.3.0\n',
-    'b.yaml': '      - uses: actions/cache/restore@' + b + ' # v4.2.0\n',
+    'a.yaml': `      - uses: actions/cache/save@${a} # v4.3.0\n`,
+    'b.yaml': `      - uses: actions/cache/restore@${b} # v4.2.0\n`,
   });
   assert.equal(two.length, 1);
   assert.deepEqual(
     pinCommentErrors({
-      'a.yaml': '      - uses: actions/cache/save@' + a + ' # v4.3.0\n',
-      'b.yaml': '      - uses: actions/cache/restore@' + a + ' # v4.3.0\n',
+      'a.yaml': `      - uses: actions/cache/save@${a} # v4.3.0\n`,
+      'b.yaml': `      - uses: actions/cache/restore@${a} # v4.3.0\n`,
     }),
     [],
   );
@@ -222,8 +230,7 @@ function assertCargoCachePolicy(action) {
       input: 'download-key',
       path: '~/.cargo/registry/cache\n~/.cargo/git/db\n',
       env: {
-        CACHE_PREFIX:
-          'cargo-downloads-v2-' + expression('runner.os') + '-' + expression('runner.arch') + '-',
+        CACHE_PREFIX: `cargo-downloads-v2-${expression('runner.os')}-${expression('runner.arch')}-`,
       },
       prefix: expression('env.CACHE_PREFIX'),
       restore: expression('env.CACHE_PREFIX'),
@@ -234,7 +241,7 @@ function assertCargoCachePolicy(action) {
       path: [
         'target/debug/.fingerprint',
         'target/debug/build',
-        ...['rlib', 'rmeta', 'dylib', 'so', 'dll', 'd'].map((ext) => 'target/debug/deps/*.' + ext),
+        ...['rlib', 'rmeta', 'dylib', 'so', 'dll', 'd'].map((ext) => `target/debug/deps/*.${ext}`),
         '',
       ].join('\n'),
       env: {
@@ -248,29 +255,25 @@ function assertCargoCachePolicy(action) {
           expression("env.CARGO_PROFILE_TEST_DEBUG || 'default'"),
           '',
         ].join('-'),
-        CACHE_MANIFESTS:
-          expression(
-            "hashFiles('rust-toolchain.toml', 'Cargo.toml', 'src/core/**/Cargo.toml', 'src/apps/daemon/**/Cargo.toml', 'src/apps/cli/Cargo.toml', 'src/sdk/**/Cargo.toml', 'tools/build/**/Cargo.toml', '.cargo/config', '.cargo/config.toml')",
-          ) + '-',
+        CACHE_MANIFESTS: `${expression(
+          "hashFiles('rust-toolchain.toml', 'Cargo.toml', 'src/core/**/Cargo.toml', 'src/apps/daemon/**/Cargo.toml', 'src/apps/cli/Cargo.toml', 'src/sdk/**/Cargo.toml', 'tools/build/**/Cargo.toml', '.cargo/config', '.cargo/config.toml')",
+        )}-`,
       },
       prefix: expression('env.CACHE_BASE') + expression('env.CACHE_MANIFESTS'),
       // Only checks fall back to a cache of other manifests. A run on main saves
       // what it restored, so it starts from matching manifests or from nothing.
-      restore:
-        expression('env.CACHE_BASE') +
-        expression('env.CACHE_MANIFESTS') +
-        '\n' +
-        expression("github.ref != 'refs/heads/main' && env.CACHE_BASE || ''") +
-        '\n',
+      restore: `${expression('env.CACHE_BASE') + expression('env.CACHE_MANIFESTS')}\n${expression(
+        "github.ref != 'refs/heads/main' && env.CACHE_BASE || ''",
+      )}\n`,
     },
   ];
   assert.deepEqual(
-    steps.map(({ name, ...step }) => step),
+    steps.map(({ name: _name, ...step }) => step),
     [
       ...caches.map(({ id, path, env, prefix, restore }) => ({
         id,
-        if: "inputs.mode == 'restore'" + (id === 'build' ? " && inputs.build != ''" : ''),
-        uses: 'actions/cache/restore@' + cacheCommit,
+        if: `inputs.mode == 'restore'${id === 'build' ? " && inputs.build != ''" : ''}`,
+        uses: `actions/cache/restore@${cacheCommit}`,
         env,
         with: {
           path,
@@ -279,24 +282,20 @@ function assertCargoCachePolicy(action) {
         },
       })),
       ...caches.map(({ input, path }) => ({
-        if:
-          "inputs.mode == 'save' && github.ref == 'refs/heads/main' && inputs." + input + " != ''",
-        uses: 'actions/cache/save@' + cacheCommit,
-        with: { path, key: expression('inputs.' + input) },
+        if: `inputs.mode == 'save' && github.ref == 'refs/heads/main' && inputs.${input} != ''`,
+        uses: `actions/cache/save@${cacheCommit}`,
+        with: { path, key: expression(`inputs.${input}`) },
       })),
     ],
     'Only the four pinned cache steps with their approved paths, keys and main-only writes may run',
   );
-  assert.deepEqual(Object.keys(action.outputs).sort(), ['build-key', 'download-key']);
+  assert.deepEqual(Object.keys(action.outputs).toSorted(), ['build-key', 'download-key']);
   for (const { id, input } of caches) {
-    const { description, ...output } = action.outputs[input];
+    const output = { ...action.outputs[input] };
+    delete output.description;
     assert.deepEqual(output, {
       value: expression(
-        'steps.' +
-          id +
-          ".outputs.cache-hit != 'true' && steps." +
-          id +
-          ".outputs.cache-primary-key || ''",
+        `steps.${id}.outputs.cache-hit != 'true' && steps.${id}.outputs.cache-primary-key || ''`,
       ),
     });
   }
@@ -316,13 +315,15 @@ for (const [name, mutate] of [
   [
     'broader build outputs',
     (action) => {
-      for (const index of [1, 3]) action.runs.steps[index].with.path = 'target/debug/deps\n';
+      for (const index of [1, 3]) {
+        action.runs.steps[index].with.path = 'target/debug/deps\n';
+      }
     },
   ],
   [
     'a key without debuginfo',
     (action) => {
-      action.runs.steps[1].env.CACHE_BASE = action.runs.steps[1].env.CACHE_BASE.replace(
+      action.runs.steps[1].env.CACHE_BASE = action.runs.steps[1].env.CACHE_BASE.replaceAll(
         /-\$\{\{ env\.CARGO_PROFILE_(DEV|TEST)_DEBUG.*? \}\}/g,
         '',
       );
@@ -347,7 +348,7 @@ for (const [name, mutate] of [
     },
   ],
 ]) {
-  test('the Cargo cache policy rejects ' + name, () => {
+  test(`the Cargo cache policy rejects ${name}`, () => {
     const action = cargoCacheAction();
     mutate(action);
     assert.throws(() => assertCargoCachePolicy(action));
@@ -370,7 +371,8 @@ test('one core job fetches the complete lockfile before saving a main download m
   const { steps } = jobs['vm-driver'];
   const writer = steps.findIndex((step) => step.uses === cargoCache && step.with?.['download-key']);
   assert.ok(writer > 0);
-  const { name, ...fetch } = steps[writer - 1];
+  const fetch = { ...steps[writer - 1] };
+  delete fetch.name;
   assert.deepEqual(fetch, {
     if: "github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.download-key != ''",
     run: 'cargo fetch --locked',
@@ -387,7 +389,9 @@ test('one core job fetches the complete lockfile before saving a main download m
 // and the Console pins its own.
 const consoleFolder = 'src/apps/console';
 function toolchains(folder) {
-  if (folder === "${{ matrix.console && 'src/apps/console' || '.' }}") return ['.', consoleFolder];
+  if (folder === "${{ matrix.console && 'src/apps/console' || '.' }}") {
+    return ['.', consoleFolder];
+  }
   return [folder.startsWith(consoleFolder) ? consoleFolder : '.'];
 }
 function singleDownloads(workflows) {
@@ -402,30 +406,38 @@ function singleDownloads(workflows) {
   return Object.entries(workflows).flatMap(([file, { jobs }]) =>
     Object.entries(jobs).flatMap(([id, { steps = [], defaults }]) => {
       const issues = steps
-        .flatMap(({ run = '' }) => run.replace(/\\\n\s*/g, ' ').split('\n'))
+        .flatMap(({ run = '' }) => run.replaceAll(/\\\n\s*/g, ' ').split('\n'))
         .map((line) => line.trim())
         .flatMap((line) => {
-          if (/\bretry\.sh\b/.test(line))
+          if (/\bretry\.sh\b/.test(line)) {
             return repeated.test(line)
               ? []
               : [`${file} job ${id} repeats something else than one download: ${line}`];
+          }
           return once.test(line) || (/\bcurl\b/.test(line) && !line.includes('--retry-all-errors'))
             ? [`${file} job ${id} downloads only once: ${line}`]
             : [];
         });
-      const installed = new Set(),
-        missing = new Set();
+      const installed = new Set();
+      const missing = new Set();
       for (const step of steps) {
-        const { run = '' } = step,
-          own = toolchains(
-            step['working-directory'] ?? defaults?.run?.['working-directory'] ?? '.',
-          );
-        if (!step.if && /^\S*tools\/ci\/retry\.sh"? rustup toolchain install$/.test(run))
-          own.forEach((name) => installed.add(name));
-        const uses = consoleBuild.test(run) ? [consoleFolder] : cargo.test(run) ? own : [];
-        if (uses.length && /^\s*(?:cd|pushd) /m.test(run))
+        const { run = '' } = step;
+        const own = toolchains(
+          step['working-directory'] ?? defaults?.run?.['working-directory'] ?? '.',
+        );
+        if (!step.if && /^\S*tools\/ci\/retry\.sh"? rustup toolchain install$/.test(run)) {
+          for (const name of own) {
+            installed.add(name);
+          }
+        }
+        const built = cargo.test(run) ? own : [];
+        const uses = consoleBuild.test(run) ? [consoleFolder] : built;
+        if (uses.length > 0 && /^\s*(?:cd|pushd) /m.test(run)) {
           issues.push(`${file} job ${id} changes the folder before Cargo: use working-directory`);
-        uses.filter((name) => !installed.has(name)).forEach((name) => missing.add(name));
+        }
+        for (const name of uses.filter((name) => !installed.has(name))) {
+          missing.add(name);
+        }
       }
       return [
         ...issues,
@@ -477,8 +489,9 @@ test('a lost connection does not end a required job or a round', () => {
     [install, { run: 'cargo clippy', 'working-directory': consoleFolder }],
     [{ run: install, 'working-directory': consoleFolder }, 'cargo clippy'],
     [install, 'node tools/release/console-app.mjs build --output a'],
-  ])
+  ]) {
     assert.equal(issues(...runs), 1, JSON.stringify(runs));
+  }
 });
 
 test('a download runs three times before it fails', () => {
@@ -492,7 +505,7 @@ test('a download runs three times before it fails', () => {
     ]) {
       const result = spawnSync(
         'bash',
-        [script, 'bash', '-c', 'echo x >> tries; ' + body, 'one two'],
+        [script, 'bash', '-c', `echo x >> tries; ${body}`, 'one two'],
         {
           cwd: folder,
           encoding: 'utf8',
@@ -518,9 +531,7 @@ test('action pins reject a truncated SHA before GitHub loads the workflow', () =
   const step = { uses: shortPin };
   const workflow = { jobs: { detect: { steps: [step] } } };
   const check = () => startupErrors({ 'validate.yaml': workflow });
-  assert.deepEqual(check(), [
-    'validate.yaml job detect must pin ' + shortPin + ' to a full commit SHA',
-  ]);
+  assert.deepEqual(check(), [`validate.yaml job detect must pin ${shortPin} to a full commit SHA`]);
   step.uses = fullPin;
   assert.deepEqual(check(), []);
 });
@@ -579,17 +590,18 @@ test('main validation calls the full workflow unless enforce mode has a positive
     .trimEnd()
     .split('\n')
     .map((line) => line.split('=')[0]);
-  assert.deepEqual(outputs.sort(), Object.keys(verify.outputs).sort());
+  assert.deepEqual(outputs.toSorted(), Object.keys(verify.outputs).toSorted());
   for (const name of outputs) {
     const source = `steps.${step.id}.outputs.${name}`;
     const expression =
-      name === 'reason' ? source + " || 'The verification job did not report a decision.'" : source;
-    assert.equal(verify.outputs[name], '${{ ' + expression + ' }}');
+      name === 'reason' ? `${source} || 'The verification job did not report a decision.'` : source;
+    assert.equal(verify.outputs[name], `\${{ ${expression} }}`);
   }
 
   // Evaluate the tested expression with each verifier result and mode. It is
   // restricted to the literal shape above before being evaluated.
-  const shouldRun = new Function('needs', 'github', 'always', 'return ' + full.if.slice(3, -2));
+  // oxlint-disable-next-line no-new-func -- runs the literal workflow condition checked above
+  const shouldRun = new Function('needs', 'github', 'always', `return ${full.if.slice(3, -2)}`);
   for (const mode of ['enforce', 'shadow', '']) {
     for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
       for (const verified of ['true', 'false', '']) {
@@ -625,7 +637,8 @@ test('only a manual dispatch can rebuild shared caches after exact main verifica
   );
 
   // Test the literal condition above against both workflow entry points.
-  const scheduled = new Function('github', 'needs', 'return ' + refresh.if);
+  // oxlint-disable-next-line no-new-func -- runs the literal workflow condition checked above
+  const scheduled = new Function('github', 'needs', `return ${refresh.if}`);
   for (const event_name of ['push', 'workflow_dispatch']) {
     for (const ref of ['refs/heads/main', 'refs/heads/topic']) {
       const manual = event_name === 'workflow_dispatch' && ref === 'refs/heads/main';
@@ -651,7 +664,7 @@ test('only a manual dispatch can rebuild shared caches after exact main verifica
   const saves = (job) =>
     job.steps.some(
       ({ uses, with: inputs }) =>
-        uses === 'actions/cache/save@' + cacheCommit ||
+        uses === `actions/cache/save@${cacheCommit}` ||
         (uses === cargoCache && inputs?.mode === 'save'),
     );
   const writers = Object.keys(core.jobs).filter((id) => saves(core.jobs[id]));
@@ -685,19 +698,23 @@ const scopes = [
 ];
 
 function permissionSet(value, label, issues) {
-  if (value === undefined) return undefined;
+  if (value === undefined) {
+    return;
+  }
   if (value === 'read-all' || value === 'write-all') {
     return Object.fromEntries(scopes.map((scope) => [scope, value === 'read-all' ? 1 : 2]));
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    issues.push(label + ' has unsupported permissions ' + JSON.stringify(value));
+    issues.push(`${label} has unsupported permissions ${JSON.stringify(value)}`);
     return {};
   }
   const set = {};
   for (const [scope, level] of Object.entries(value)) {
-    if (!Object.hasOwn(levels, level))
-      issues.push(label + ' has unsupported level ' + level + ' for ' + scope);
-    else set[scope] = levels[level];
+    if (!Object.hasOwn(levels, level)) {
+      issues.push(`${label} has unsupported level ${level} for ${scope}`);
+    } else {
+      set[scope] = levels[level];
+    }
   }
   return set;
 }
@@ -718,7 +735,9 @@ export function permissionErrors(workflows) {
   // permissions it can actually hold.
   function visit(target, granted, path) {
     const callee = workflows[target];
-    if (!callee || path.includes(target)) return;
+    if (!callee || path.includes(target)) {
+      return;
+    }
     const label = [...path, target].join(' -> ');
     const top = permissionSet(callee.permissions, label, issues);
     within(top, granted, label);
@@ -726,16 +745,24 @@ export function permissionErrors(workflows) {
       const own = permissionSet(job.permissions, `${label} job ${id}`, issues);
       within(own, granted, `${label} job ${id}`);
       const nested = /^\.\/\.github\/workflows\/([\w.-]+\.ya?ml)$/.exec(job.uses ?? '')?.[1];
-      if (nested) visit(nested, own ?? top ?? granted, [...path, target]);
+      if (nested) {
+        visit(nested, own ?? top ?? granted, [...path, target]);
+      }
     }
   }
   for (const [file, workflow] of Object.entries(workflows)) {
-    if (Object.hasOwn(workflow.on ?? {}, 'workflow_call') && Object.keys(workflow.on).length === 1)
+    if (
+      Object.hasOwn(workflow.on ?? {}, 'workflow_call') &&
+      Object.keys(workflow.on).length === 1
+    ) {
       continue;
+    }
     const top = permissionSet(workflow.permissions, file, issues);
     for (const [id, job] of Object.entries(workflow.jobs ?? {})) {
       const target = /^\.\/\.github\/workflows\/([\w.-]+\.ya?ml)$/.exec(job.uses ?? '')?.[1];
-      if (!target) continue;
+      if (!target) {
+        continue;
+      }
       const granted = permissionSet(job.permissions, `${file} job ${id}`, issues) ?? top;
       // The default token permissions are a repository setting this check cannot read.
       if (!granted) {
@@ -760,7 +787,7 @@ test('every caller grants each permission its called workflows request', () => {
       .filter(([, job]) => job.uses === './.github/workflows/validate.yaml')
       .map(([id]) => `${file}/${id}`),
   );
-  assert.deepEqual(callers.sort(), ['main.yaml/full']);
+  assert.deepEqual(callers.toSorted(), ['main.yaml/full']);
 });
 
 test('the permission check rejects a callee that exceeds any caller, at any depth', () => {
@@ -823,7 +850,7 @@ test('a change to a boundary input always runs boundary enforcement', () => {
   ]) {
     const steps = validate.steps.filter((step) => step.run === run);
     assert.deepEqual(
-      steps.map(({ name, ...step }) => step),
+      steps.map(({ name: _name, ...step }) => step),
       [{ run }],
     );
   }
@@ -832,7 +859,7 @@ test('a change to a boundary input always runs boundary enforcement', () => {
   assert.equal(proof['continue-on-error'], undefined);
   assert.match(
     proof.run,
-    /\nnode tools\/ci\/check-coverage\.mjs --sources\necho 'inventory=sources' >> "\$GITHUB_OUTPUT"\necho 'checked=true' >> "\$GITHUB_OUTPUT"\n?$/,
+    /^node tools\/ci\/check-coverage\.mjs --sources\necho 'inventory=sources' >> "\$GITHUB_OUTPUT"\necho 'checked=true' >> "\$GITHUB_OUTPUT"\n?$/,
   );
   // The job follows the event alone: no plan output, no detector and no area
   // decide whether it runs.
@@ -870,21 +897,22 @@ test('hosted validation, image builds and dispatches never execute development s
     /\b(?:cargo (?:test|nextest)|swift test|node --test|npm (?:run )?test|npm run check:stack|repeat-tests\.sh|check\.sh (?:proofs|joint-|loss-|projection|mutations|witnesses|soak)|image-trial\/|host-executor-(?:vm-)?fixture|check-protected-vm-lifecycle|check-supervisor-systemd|test-(?:linux|macos)\.sh)/;
   // Canaveral OS is only proven by building and booting it. A pull request that
   // changes it does so on hosted machines, and that is the os-ci check.
-  const osSuites = [
+  const osSuites = new Set([
     'Test the release tracks, and who can sign for them',
     'Check the format, the lint and the tests',
-  ];
+  ]);
   for (const file of readdirSync(directory).filter((name) => /\.ya?ml$/.test(name))) {
     const workflow = parse(readFileSync(new URL(file, directory), 'utf8'));
     for (const [id, job] of Object.entries(workflow.jobs)) {
       for (const step of job.steps ?? []) {
         const command = step.run ?? '';
-        if (!(file === 'os.yaml' && osSuites.includes(step.name)))
-          assert.doesNotMatch(command, suites, file + '/' + id);
+        if (!(file === 'os.yaml' && osSuites.has(step.name))) {
+          assert.doesNotMatch(command, suites, `${file}/${id}`);
+        }
         for (const line of command
           .split('\n')
           .filter((line) => line.includes('check-coverage.mjs'))) {
-          assert.equal(line.trim(), 'node tools/ci/check-coverage.mjs --sources', file + '/' + id);
+          assert.equal(line.trim(), 'node tools/ci/check-coverage.mjs --sources', `${file}/${id}`);
         }
       }
     }
@@ -893,8 +921,8 @@ test('hosted validation, image builds and dispatches never execute development s
 
 test('release workflows keep write access in the publish job', () => {
   const read = (name) => parse(readFileSync(new URL(name, directory), 'utf8'));
-  const release = read('release.yaml'),
-    candidate = read('release-candidate.yaml');
+  const release = read('release.yaml');
+  const candidate = read('release-candidate.yaml');
   const writes = [];
   const idTokens = [];
   for (const [file, workflow] of [
@@ -904,21 +932,27 @@ test('release workflows keep write access in the publish job', () => {
     assert.deepEqual(workflow.permissions, {}, `${file} grants top-level permissions`);
     for (const [name, job] of Object.entries(workflow.jobs)) {
       const permissions = job.permissions ?? {};
-      if (typeof permissions !== 'object') assert.fail(`${file} job ${name} grants ${permissions}`);
+      if (typeof permissions !== 'object') {
+        assert.fail(`${file} job ${name} grants ${permissions}`);
+      }
       for (const [scope, level] of Object.entries(permissions)) {
-        if (level !== 'write') continue;
-        if (scope === 'id-token') idTokens.push(`${file}:${name}`);
-        else if (!(
+        if (level !== 'write') {
+          continue;
+        }
+        if (scope === 'id-token') {
+          idTokens.push(`${file}:${name}`);
+        } else if (!(
           file === 'release-candidate.yaml' &&
           name === 'attest' &&
           scope === 'attestations'
-        ))
+        )) {
           writes.push(`${file}:${name}:${scope}`);
+        }
       }
     }
   }
   assert.deepEqual(writes, ['release.yaml:publish:contents']);
-  assert.deepEqual(idTokens.sort(), ['release-candidate.yaml:attest', 'release.yaml:sign']);
+  assert.deepEqual(idTokens.toSorted(), ['release-candidate.yaml:attest', 'release.yaml:sign']);
   const { publish, postcheck } = release.jobs;
   assert.deepEqual(publish.permissions, { contents: 'write' });
   assert.equal(publish.if, "github.event_name == 'push'");
@@ -933,30 +967,31 @@ test('nothing that a pull request starts can reach a signing key', () => {
   const allowed = new Set(['push', 'workflow_dispatch']);
   const guarded = [];
   for (const file of readdirSync(directory).filter((file) => /\.ya?ml$/.test(file))) {
-    const text = readFileSync(new URL(file, directory), 'utf8'),
-      workflow = parse(text);
+    const text = readFileSync(new URL(file, directory), 'utf8');
+    const workflow = parse(text);
     const jobs = Object.entries(workflow.jobs).filter(([, job]) => job.environment !== undefined);
     const secrets = [...text.matchAll(/secrets(?:\.|\[)\s*['"]?(\w+)/g)]
       .map((match) => match[1])
       .filter((name) => name !== 'GITHUB_TOKEN');
-    if (!jobs.length && !secrets.length) continue;
+    if (jobs.length === 0 && secrets.length === 0) {
+      continue;
+    }
     guarded.push(file);
-    for (const event of typeof workflow.on === 'string'
-      ? [workflow.on]
-      : Array.isArray(workflow.on)
-        ? workflow.on
-        : Object.keys(workflow.on)) {
+    for (const event of triggerNames(workflow.on)) {
       // GitHub starts a schedule only from the default branch.
-      if (file === 'os-nightly-build.yaml' && event === 'schedule') continue;
+      if (file === 'os-nightly-build.yaml' && event === 'schedule') {
+        continue;
+      }
       assert.ok(allowed.has(event), `${file} holds keys and starts on ${event}`);
     }
     // Outside its environment a job has no key to read.
     for (const [name, job] of Object.entries(workflow.jobs)) {
-      if (JSON.stringify(job).includes('secrets'))
+      if (JSON.stringify(job).includes('secrets')) {
         assert.ok(job.environment, `${file} job ${name} reads a secret outside an environment`);
+      }
     }
   }
-  assert.deepEqual(guarded.sort(), [
+  assert.deepEqual(guarded.toSorted(), [
     'console-release.yaml',
     'os-dev-build.yaml',
     'os-nightly-build.yaml',
@@ -976,8 +1011,11 @@ test('the OS publishes nothing until the owner has turned that on', () => {
       "github.repository_id == '1445961009' && vars.CANAVERAL_OS_PUBLISHING == 'enabled' && github.ref == 'refs/heads/main'",
     );
     // Every other job needs the plan, which also refuses unprotected keys.
-    for (const [name, job] of Object.entries(jobs))
-      if (name !== 'plan') assert.ok([job.needs].flat().includes('plan'), `${track} ${name}`);
+    for (const [name, job] of Object.entries(jobs)) {
+      if (name !== 'plan') {
+        assert.ok([job.needs].flat().includes('plan'), `${track} ${name}`);
+      }
+    }
   }
 });
 
@@ -1021,7 +1059,9 @@ test('the console release stays off, builds without keys and publishes without t
         !line.includes('--without-running'),
     );
     assert.deepEqual(job.environment ? runs : [], [], `${name} has a key and runs the app`);
-    if (name.startsWith('check')) assert.equal(runs.length, 1);
+    if (name.startsWith('check')) {
+      assert.equal(runs.length, 1);
+    }
   }
   // Each build is published after its own check only, so an old build that fails
   // cannot hold up a new one.

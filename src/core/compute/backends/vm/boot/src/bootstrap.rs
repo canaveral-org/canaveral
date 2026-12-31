@@ -26,6 +26,7 @@ pub fn select(id: uuid::Uuid, root: u64, devices: &[Candidate]) -> Result<&Candi
 pub fn run() -> Result<()> {
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: getpid takes no arguments and cannot fail.
         if unsafe { libc::getpid() } != 1 {
             return Err("bootstrap requires Linux PID1".into());
         }
@@ -59,6 +60,8 @@ mod native {
             CString::new(target)?,
             CString::new(kind)?,
         );
+        // SAFETY: the three strings are NUL-terminated and outlive the call, and mount accepts a
+        // null data pointer.
         syscall(unsafe { libc::mount(s.as_ptr(), t.as_ptr(), k.as_ptr(), flags, std::ptr::null()) })
     }
     fn mountpoint(path: &str) -> Result<()> {
@@ -76,8 +79,9 @@ mod native {
         }
         Ok(b)
     }
-    pub fn run() -> Result<()> {
+    pub(super) fn run() -> Result<()> {
         // Refuse host use before any privileged effect. No namespace bypass exists.
+        // SAFETY: getpid and geteuid take no arguments and cannot fail.
         if unsafe { libc::getpid() } != 1 || unsafe { libc::geteuid() } != 0 {
             return Err("root Linux PID1 required".into());
         }
@@ -126,13 +130,12 @@ mod native {
                     return Err("invalid block name".into());
                 }
                 let path = format!("/dev/{name}");
-                let mut f = match OpenOptions::new()
+                let Ok(mut f) = OpenOptions::new()
                     .read(true)
                     .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
                     .open(&path)
-                {
-                    Ok(f) => f,
-                    Err(_) => continue,
+                else {
+                    continue;
                 };
                 let m = f.metadata()?;
                 if !m.file_type().is_block_device() {
@@ -146,9 +149,8 @@ mod native {
                     Ok(v) => v.trim().to_owned(),
                     Err(_) => continue,
                 };
-                let uuid = match crate::formats::erofs(&mut f) {
-                    Ok(v) => v,
-                    Err(_) => continue,
+                let Ok(uuid) = crate::formats::erofs(&mut f) else {
+                    continue;
                 };
                 devices.push(Candidate {
                     name,
@@ -189,20 +191,22 @@ mod native {
         // MS_MOVE preserves the nested /etc/canaveral filesystem root mount.
         for path in ["/dev", "/sys", "/proc"] {
             let p = CString::new(path)?;
+            // SAFETY: `p` is a NUL-terminated path that outlives the call.
             syscall(unsafe { libc::umount2(p.as_ptr(), 0) })?;
         }
         std::env::set_current_dir("/newroot")?;
         mount(".", "/", "", libc::MS_MOVE)?;
         let dot = CString::new(".")?;
+        // SAFETY: `dot` is a NUL-terminated path that outlives the call.
         syscall(unsafe { libc::chroot(dot.as_ptr()) })?;
         std::env::set_current_dir("/")?;
         // Without arguments, the agent as PID 1 boots the guest.
         let agent = CString::new(AGENT_PATH)?;
         let args = [agent.as_ptr(), std::ptr::null()];
         let env = [std::ptr::null()];
-        unsafe {
-            libc::execve(agent.as_ptr(), args.as_ptr(), env.as_ptr());
-        }
+        // SAFETY: `args` and `env` end with a null pointer, and `agent` is NUL-terminated; all
+        // three live until execve replaces this process or fails.
+        unsafe { libc::execve(agent.as_ptr(), args.as_ptr(), env.as_ptr()) };
         Err(std::io::Error::last_os_error().into())
     }
 }

@@ -3516,14 +3516,7 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                         reply.code(ErrorCode::NotFound);
                     }
                 }
-                if !is_allowed(actor) {
-                    assert!(
-                        matches!(reply.status, 401 | 403 | 404),
-                        "{name} {} for {actor} failed outside authorization: {}",
-                        policy["scope"],
-                        reply.status
-                    );
-                } else {
+                if is_allowed(actor) {
                     match name {
                         "getOrganisationMember"
                         | "editOrganisationMember"
@@ -3550,6 +3543,13 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                         }
                         _ => {}
                     }
+                } else {
+                    assert!(
+                        matches!(reply.status, 401 | 403 | 404),
+                        "{name} {} for {actor} failed outside authorization: {}",
+                        policy["scope"],
+                        reply.status
+                    );
                 }
                 if reply.status == 404 && case.path.contains(&format!("/organisations/{}", f.org)) {
                     let missing = case.path.replace(
@@ -5276,7 +5276,7 @@ async fn unanswered_watch_pings_release_the_stream_without_store_reads() {
         tokio::time::sleep(interval / 2).await;
     };
     assert_eq!(frame(&mut replacement).await["type"], "checkpoint");
-    for sequence in [1u64, 2] {
+    for sequence in [1_u64, 2] {
         let next = tokio::time::timeout(interval * 5, idle.next())
             .await
             .unwrap();
@@ -6931,7 +6931,7 @@ async fn the_cli_gives_a_service_internet_access_and_takes_it_away() {
         (vec!["internet-access", &object, "off", "--version=2"], None),
     ] {
         let scope = ["--organisation", &org, "--project", &project, "service"];
-        let args = [&["permanent"], &scope[..], &tail[..]].concat();
+        let args = [&["permanent"], &scope[..], (&*tail)].concat();
         let service = cli(&server, &session, &args).await;
         assert_eq!(
             service["spec"]["workload"]["config"].get("internetAccess"),

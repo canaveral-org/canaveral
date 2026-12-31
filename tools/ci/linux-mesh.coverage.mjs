@@ -39,15 +39,17 @@ export function derive(add, rustMembers) {
   const file = 'src/core/cluster/mesh/src/linux/native.rs';
   const operations = new Set();
   for (const name of ['LinuxAdapter', 'LinuxClock', 'LinuxConfig']) {
-    for (const method of rustMembers(file, `impl ${name}\\b`, /^    pub fn (\w+)\b/gm))
+    for (const method of rustMembers(file, `impl ${name}\\b`, /^    pub fn (\w+)\b/gm)) {
       operations.add(`${name}.${method}`);
+    }
   }
   for (const [trait, type] of [
     ['Adapter', 'LinuxAdapter'],
     ['ContinuousClock', 'LinuxClock'],
   ]) {
-    for (const method of rustMembers(file, `impl ${trait} for ${type}\\b`, /^    fn (\w+)\b/gm))
+    for (const method of rustMembers(file, `impl ${trait} for ${type}\\b`, /^    fn (\w+)\b/gm)) {
       operations.add(`${type}.${method}`);
+    }
   }
   add('mesh-linux-operation', [...operations]);
 }

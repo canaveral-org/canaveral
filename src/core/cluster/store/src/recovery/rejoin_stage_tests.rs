@@ -543,7 +543,9 @@ impl Session {
                 report.put("rejoin", "skipped:node-has-demands");
                 return Ok(());
             }
-            _ => return refuse("the store refused the join for another reason"),
+            Outcome::V1(_) => {
+                return refuse("the store refused the join for another reason");
+            }
         }
         let joined = self.fences_after_join(node, &fences)?;
         let row = self.row(id)?;

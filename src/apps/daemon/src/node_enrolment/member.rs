@@ -506,46 +506,43 @@ pub(crate) async fn join(args: Join) -> Result<serde_json::Value, Failure> {
         }
     }
 
-    let mut state = match MemberState::read(&directory)? {
-        Some(state) => {
-            if state.installation_id != offer.installation_id
-                || !state.accepts_epoch(offer.epoch)
-                || args.node_id.is_some_and(|node_id| state.node_id != node_id)
-                || matches!(state.phase, Phase::Active { .. })
-            {
-                return Err(local("state directory already belongs to an installation"));
-            }
-            state
+    let mut state = if let Some(state) = MemberState::read(&directory)? {
+        if state.installation_id != offer.installation_id
+            || !state.accepts_epoch(offer.epoch)
+            || args.node_id.is_some_and(|node_id| state.node_id != node_id)
+            || matches!(state.phase, Phase::Active { .. })
+        {
+            return Err(local("state directory already belongs to an installation"));
         }
-        None => {
-            let mesh = mesh::LocalKey::generate()?;
-            let mesh_public_key = mesh.public_string();
-            let state = MemberState {
-                installation_id: offer.installation_id,
-                node_id: args.node_id.unwrap_or_else(Uuid::new_v4),
-                endpoints: offer.endpoints.clone(),
-                authorities: offer.authorities.clone(),
-                epoch: offer.epoch.unwrap_or_else(initial_epoch),
-                _bundle_revision: 0,
-                checkpoint: None,
-                renewal_handoff: None,
-                private_key: STANDARD.encode(key()?.serialize_der()),
-                pending_mesh_key: Some(mesh),
-                phase: Phase::Pending {
-                    operation_id: Uuid::new_v4(),
-                    previous_incarnation: args.previous_incarnation,
-                    name: args.name.unwrap_or_else(|| "Joined node".into()),
-                    inventory: canaverald::inventory(&directory, true)
-                        .await
-                        .map_err(Failure::Api)?,
-                    mesh_public_key,
-                },
-            };
-            state.write(&directory, false)?;
-            #[cfg(test)]
-            crash_boundary("pending");
-            state
-        }
+        state
+    } else {
+        let mesh = mesh::LocalKey::generate()?;
+        let mesh_public_key = mesh.public_string();
+        let state = MemberState {
+            installation_id: offer.installation_id,
+            node_id: args.node_id.unwrap_or_else(Uuid::new_v4),
+            endpoints: offer.endpoints.clone(),
+            authorities: offer.authorities.clone(),
+            epoch: offer.epoch.unwrap_or_else(initial_epoch),
+            _bundle_revision: 0,
+            checkpoint: None,
+            renewal_handoff: None,
+            private_key: STANDARD.encode(key()?.serialize_der()),
+            pending_mesh_key: Some(mesh),
+            phase: Phase::Pending {
+                operation_id: Uuid::new_v4(),
+                previous_incarnation: args.previous_incarnation,
+                name: args.name.unwrap_or_else(|| "Joined node".into()),
+                inventory: canaverald::inventory(&directory, true)
+                    .await
+                    .map_err(Failure::Api)?,
+                mesh_public_key,
+            },
+        };
+        state.write(&directory, false)?;
+        #[cfg(test)]
+        crash_boundary("pending");
+        state
     };
     let Phase::Pending {
         operation_id,
@@ -1114,12 +1111,18 @@ pub(super) fn lab_pinned_voter(
 }
 
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) mod host_trust;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 mod lab_proof10;
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) mod vm_sessions;
 
 /// The latest watched member state, only while it keeps the lane's startup
@@ -1172,28 +1175,28 @@ pub(crate) async fn run_member(
     let key = &key;
     let executor_volumes = services.executor_volumes;
     let ended = tokio::select! {
-        _ = shutdown => Ok(()),
-        _ = report_inventory(&mut state, directory, key, renew_before, executor_volumes, observed, report_soon) => Ok(()),
-        _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
+        () = shutdown => Ok(()),
+        () = report_inventory(&mut state, directory, key, renew_before, executor_volumes, observed, report_soon) => Ok(()),
+        () = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { noticed(cut_off, contact_mesh(&state?, key, request).await) }
         }) => Ok(()),
-        _ = copies::follow(directory, subject.installation_id, async |request| {
+        () = copies::follow(directory, subject.installation_id, async |request| {
             contact_backup(&pinned_state(&backup_latest, epoch)?, key, request).await
         }) => Ok(()),
-        _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
+        () = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
             async move { contact_placement(&state?, key, request, probe).await }
         }) => Ok(()),
-        _ = super::simulators::drive(directory, subject) => Ok(()),
-        _ = async {
+        () = super::simulators::drive(directory, subject) => Ok(()),
+        () = async {
             #[cfg(target_os = "linux")]
             vm_sessions::drive(vm_latest, key, subject, vm_probe).await;
             #[cfg(not(target_os = "linux"))]
             let _ = (vm_latest, vm_probe);
             std::future::pending::<()>().await;
         } => Ok(()),
-        _ = super::ingress::drive(
+        () = super::ingress::drive(
             directory, subject, services.ingress,
             |controller| mesh::probe_live_grant(&ingress_probe, controller),
             |request| {
@@ -1201,7 +1204,7 @@ pub(crate) async fn run_member(
                 async move { contact_ingress(&state?, key, request).await }
             },
         ) => Ok(()),
-        _ = async {
+        () = async {
             if let Some(execution) = services.protected_execution {
                 drive_heartbeats(execution, latest, key, epoch).await;
             } else {
@@ -2880,7 +2883,7 @@ where
                     uncertain = failure;
                 }
                 Ok(Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED))) => {
-                    renewal_refused = true
+                    renewal_refused = true;
                 }
                 Ok(outcome) => return outcome,
             }
@@ -4128,7 +4131,7 @@ mod tests {
             }
         };
         let mut worker = HeartbeatWorker::default();
-        let (_, _, result) = tokio::join!(
+        let ((), (), result) = tokio::join!(
             serve(fixture.listener, renewal::Refused::NotAdmitted),
             serve(busy, renewal::Refused::Busy),
             submit_heartbeat_wire(&state, &fixture.key, heartbeat, Some(&clock), &mut worker),
@@ -4183,7 +4186,7 @@ mod tests {
         let (host, mut supervisor) = HostHeartbeats::channel();
         let start = tokio::time::Instant::now();
         let worker = tokio::spawn(async move {
-            drive_heartbeats(host, latest, &key, AuthorityEpoch::BOOTSTRAP).await
+            drive_heartbeats(host, latest, &key, AuthorityEpoch::BOOTSTRAP).await;
         });
         let server = async {
             for round in 0..4 {

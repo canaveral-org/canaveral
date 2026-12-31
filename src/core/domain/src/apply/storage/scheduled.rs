@@ -55,7 +55,7 @@ impl Bundle {
                 self.first_scheduled = Some(before.min(volume.id));
             }
             VolumePlacement::Local { node_id } => self.require(node_id, None)?,
-            _ => return Ok(false),
+            VolumePlacement::Replicated { .. } => return Ok(false),
         }
         if let Some(snapshot) = volume.restored_from {
             let Some(source) =

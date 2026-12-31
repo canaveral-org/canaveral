@@ -389,10 +389,10 @@ fn plan_binding_replay_and_deadline_keep_the_gate_closed() {
             (|plan: &mut Plan| plan.recipient.node_id = Uuid::from_u128(8)) as fn(&mut Plan),
         ),
         ("incarnation", |plan: &mut Plan| {
-            plan.recipient.incarnation += 1
+            plan.recipient.incarnation += 1;
         }),
         ("installation", |plan: &mut Plan| {
-            plan.scope.installation = Uuid::from_u128(8)
+            plan.scope.installation = Uuid::from_u128(8);
         }),
         ("epoch", |plan: &mut Plan| plan.scope.epoch += 1),
         ("nonce", |plan: &mut Plan| plan.nonce = Uuid::from_u128(8)),
@@ -1555,7 +1555,7 @@ fn a_missing_underlay_route_is_named_and_marks_its_paths_unverified() {
     let mut underlay = Underlay::default();
     let mut check = |at: Duration| {
         let mut status = status();
-        let (_, events) = conditions(|| underlay.check(local, &mut status, lookup, start + at));
+        let ((), events) = conditions(|| underlay.check(local, &mut status, lookup, start + at));
         (status, events)
     };
     let flags = |status: &Status| {

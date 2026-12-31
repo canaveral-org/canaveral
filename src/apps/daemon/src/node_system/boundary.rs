@@ -993,7 +993,7 @@ mod tests {
                 Request::Network {},
                 json!({"do": "look"}),
                 json!({ "network": network }),
-                Answer::Network(serde_json::from_value(network.clone()).unwrap()),
+                Answer::Network(serde_json::from_value(network).unwrap()),
             ),
             (
                 change(BOOT, right),

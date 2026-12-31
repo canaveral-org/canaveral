@@ -83,10 +83,12 @@ export const proof5Messages = Object.freeze({
 });
 
 function requireProof5(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
-const options = ['receipt', 'workload', 'timing-profile', 'peer', 'cut-s'];
+const options = new Set(['receipt', 'workload', 'timing-profile', 'peer', 'cut-s']);
 
 export function parseProof5Args(argv) {
   const flags = {};
@@ -98,7 +100,7 @@ export function parseProof5Args(argv) {
       continue;
     }
     requireProof5(
-      options.includes(match[1]) && !Object.hasOwn(flags, match[1]) && match[2] !== '',
+      options.has(match[1]) && !Object.hasOwn(flags, match[1]) && match[2] !== '',
       `Unknown, repeated or empty option --${match[1]}.`,
     );
     flags[match[1]] = match[2];
@@ -107,8 +109,9 @@ export function parseProof5Args(argv) {
     positional.length === 1 && positional[0] && !positional[0].startsWith('-'),
     'Expected one new evidence directory after the options.',
   );
-  for (const name of ['receipt', 'workload', 'timing-profile'])
+  for (const name of ['receipt', 'workload', 'timing-profile']) {
     requireProof5(flags[name], `--${name} is required.`);
+  }
   let cutS;
   if (Object.hasOwn(flags, 'cut-s')) {
     requireProof5(/^[1-9][0-9]{0,3}$/.test(flags['cut-s']), '--cut-s takes whole seconds.');
@@ -145,7 +148,7 @@ export function proof5Profile(profile, labLossTiming) {
     version: measured.version,
     provenance: measured.provenance,
     evidence: measured.evidence,
-    executions: Object.keys(measured.executions).sort(),
+    executions: Object.keys(measured.executions).toSorted(),
     applied: timingSummary(measured),
   };
 }
@@ -159,14 +162,14 @@ const meshRecord = (mesh) =>
   link(mesh.interface) &&
   Number.isSafeInteger(mesh.port) &&
   mesh.port > 0 &&
-  mesh.port <= 65535;
+  mesh.port <= 65_535;
 
 // The actor is c1, where the operator session lives. The peer receives no
 // requests from it. The two remaining voters are the interim leader and the
 // quiet voter used to steer elections.
 export function proof5Plan(
   receipt,
-  { workload, peer = 'cvl-lab-c2', cutS, receiptPath, profile, profileSha256 },
+  { workload, peer = 'cvl-lab-c2', cutS: requestedCutS, receiptPath, profile, profileSha256 },
 ) {
   requireProof5(
     receipt?.status === 'deployed' &&
@@ -188,7 +191,7 @@ export function proof5Plan(
           slot.mesh?.endpoint === endpoints[i] &&
           meshRecord(slot.mesh) &&
           (i < 4
-            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65535
+            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65_535
             : slot.raft_port === null),
       ) &&
       new Set(receipt.guests.map((slot) => slot.management_ipv4)).size === slots.length &&
@@ -250,7 +253,7 @@ export function proof5Plan(
   const target = voters.find((slot) => slot.guest === peer && slot !== actor);
   requireProof5(target, '--peer must be cvl-lab-c2, c3 or c4.');
   const [interim, quiet] = voters.filter((slot) => slot !== actor && slot !== target);
-  cutS ??= proof5Limits.cut_default_s;
+  const cutS = requestedCutS ?? proof5Limits.cut_default_s;
   requireProof5(
     Number.isSafeInteger(cutS) && cutS >= proof5Limits.cut_min_s && cutS <= proof5Limits.cut_max_s,
     `--cut-s is ${proof5Limits.cut_min_s} to ${proof5Limits.cut_max_s} seconds.`,
@@ -335,8 +338,9 @@ export function proof5StatusFresh(state) {
     !Number.isSafeInteger(state.observed_at) ||
     state.observed_at <= 0 ||
     !ns.test(state.sampled_realtime_ns ?? '')
-  )
+  ) {
     return false;
+  }
   const observed = BigInt(state.observed_at) * 1_000_000_000n;
   const sampled = BigInt(state.sampled_realtime_ns);
   return observed <= sampled && sampled - observed < seconds(proof5Limits.status_live_s);
@@ -349,15 +353,19 @@ export function proof5AppliedAfter(state, reference, intervening = []) {
     !proof5StatusFresh(state) ||
     !Number.isSafeInteger(state.last_applied) ||
     state.last_applied < 0
-  )
+  ) {
     return null;
-  if (reference === undefined) return state.last_applied;
+  }
+  if (reference === undefined) {
+    return state.last_applied;
+  }
   if (
     !ns.test(reference?.sampled_realtime_ns ?? '') ||
     !uuid.test(state.boot_id ?? '') ||
     state.boot_id !== reference.boot_id
-  )
+  ) {
     return null;
+  }
   const boundary = BigInt(reference.sampled_realtime_ns);
   const witnessed = intervening.some(
     (prior) =>
@@ -384,8 +392,15 @@ const leaderOf = (states, voters) => {
 };
 // The one voter each phase's cuts may leave without a quorum path: the
 // target under the split, then the actor once leadership reverses.
-const blockedIn = (plan, phase) =>
-  phase === 'split' ? plan.target : phase === 'reverse' ? plan.actor : null;
+const blockedIn = (plan, phase) => {
+  if (phase === 'split') {
+    return plan.target;
+  }
+  if (phase === 'reverse') {
+    return plan.actor;
+  }
+  return null;
+};
 // An election's whole budget runs from the deposition group's confirmed
 // readiness: the successor's read, the heal and the agreeing poll.
 const electionDeadline = (group) => BigInt(group.mac_confirmed_ns) + seconds(proof5Limits.elect_s);
@@ -416,7 +431,9 @@ const appliedSince = (rounds, round, slot, reference) =>
 function progressCheck(rounds, leader, term, followers, reference, extra = () => true) {
   let baseline = null;
   return (round) => {
-    if (!ledBy(round, leader, term)) return false;
+    if (!ledBy(round, leader, term)) {
+      return false;
+    }
     baseline ??= appliedSince(rounds, round, leader, reference);
     const applied = Object.fromEntries(
       followers.map((slot) => [slot.guest, appliedSince(rounds, round, slot, reference)]),
@@ -457,7 +474,13 @@ const renewalBy = (row, workload, leader, term, executions, hosts) => {
 };
 
 export function defaultIo(receipt) {
-  const slow = ['proof4-receipts', 'proof4-supervisor', 'inspect'];
+  const guestTimeout = (operation) => {
+    if (operation === 'raft-events') {
+      return 45_000;
+    }
+    return operation === 'write' ? 30_000 : 10_000;
+  };
+  const slow = new Set(['proof4-receipts', 'proof4-supervisor', 'inspect']);
   return {
     deploy: (slot, operation, ...args) =>
       transfer(
@@ -465,7 +488,7 @@ export function defaultIo(receipt) {
         'phase1-deploy-guest',
         [receipt.build_sha256, slot.guest, slot.endpoint, operation, ...args],
         [],
-        slow.includes(operation) ? 30_000 : 10_000,
+        slow.has(operation) ? 30_000 : 10_000,
         4 << 20,
       ),
     guest: (slot, operation, ...args) =>
@@ -474,12 +497,12 @@ export function defaultIo(receipt) {
         'proof5-guest',
         [receipt.build_sha256, slot.guest, slot.endpoint, operation, ...args],
         [],
-        operation === 'raft-events' ? 45_000 : operation === 'write' ? 30_000 : 10_000,
+        guestTimeout(operation),
         16 << 20,
       ),
     lab(args, base) {
-      const out = openSync(base + '.stdout', 'wx', 0o600);
-      const err = openSync(base + '.stderr', 'wx', 0o600);
+      const out = openSync(`${base}.stdout`, 'wx', 0o600);
+      const err = openSync(`${base}.stderr`, 'wx', 0o600);
       try {
         // Pin the managed deployment's daemon, whatever the operator's shell holds.
         const child = spawn(labPath, args, {
@@ -497,7 +520,9 @@ export function defaultIo(receipt) {
           }),
           // lab's exit trap stops and verifies its own cut.
           terminate: () => {
-            if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+            if (child.exitCode === null && child.signalCode === null) {
+              child.kill('SIGTERM');
+            }
           },
         };
       } finally {
@@ -602,7 +627,9 @@ export async function runProof5(plan, io, output) {
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const live = () => !abort.signal.aborted;
@@ -613,9 +640,13 @@ export async function runProof5(plan, io, output) {
   const lastLeader = () => evidence.leaders.at(-1) ?? null;
   // Executions in order: the original first, then by when they were noted.
   const executionOrder = () =>
-    Object.keys(evidence.executions).sort((a, b) => {
-      if (a === evidence.original?.execution) return -1;
-      if (b === evidence.original?.execution) return 1;
+    Object.keys(evidence.executions).toSorted((a, b) => {
+      if (a === evidence.original?.execution) {
+        return -1;
+      }
+      if (b === evidence.original?.execution) {
+        return 1;
+      }
       return BigInt(evidence.executions[a].first_noted_mac_ns) <
         BigInt(evidence.executions[b].first_noted_mac_ns)
         ? -1
@@ -634,12 +665,12 @@ export async function runProof5(plan, io, output) {
       scopes: [],
     };
     const states = await Promise.all(voters.map((slot) => timed(() => io.guest(slot, 'status'))));
-    voters.forEach((slot, i) => {
+    for (const [i, slot] of voters.entries()) {
       const state = states[i];
       round.status[slot.guest] = state.error
         ? { error: state.error }
         : proof5StatusRecord(state.value, state.mac_received_ns);
-    });
+    }
     // The original cut blocks Append to the target, then Barrier from the
     // actor to the target once leadership reverses. Only that one voter
     // may report quorum_unavailable. Reconfirm the term on all four after
@@ -670,7 +701,9 @@ export async function runProof5(plan, io, output) {
         from: leaderSlot.guest,
         ...(found.error ? { error: found.error } : { rows: found.value.length }),
       };
-      if (!found.error) noteExecutions(found.value, found.mac_received_ns);
+      if (!found.error) {
+        noteExecutions(found.value, found.mac_received_ns);
+      }
     }
     round.executions = executionOrder();
     for (const execution of round.executions) {
@@ -686,8 +719,9 @@ export async function runProof5(plan, io, output) {
           mac_sent_ns: sample.mac_sent_ns,
           mac_received_ns: sample.mac_received_ns,
         });
-        if (sample.value?.populated === true)
+        if (sample.value?.populated === true) {
           record.seen_running_on[host.guest] ??= sample.mac_received_ns;
+        }
       }
     }
     round.mac_received_ns = String(io.hrtime());
@@ -696,7 +730,9 @@ export async function runProof5(plan, io, output) {
   };
   const noteExecutions = (rows, macNs) => {
     for (const row of rows) {
-      if (row.workloadId !== workload || !uuid.test(row.executionId ?? '')) continue;
+      if (row.workloadId !== workload || !uuid.test(row.executionId ?? '')) {
+        continue;
+      }
       const host = hosts.find((slot) => slot.node_id === row.sender?.nodeId);
       evidence.executions[row.executionId] ??= {
         host: host?.guest ?? null,
@@ -711,7 +747,9 @@ export async function runProof5(plan, io, output) {
     while (live() && io.hrtime() < end) {
       const round = await observe(why);
       const result = await check(round);
-      if (result) return result;
+      if (result) {
+        return result;
+      }
       await io.sleep(proof5Limits.round_s * 1000, abort.signal);
     }
     throw new Error(live() ? message : 'Interrupted.');
@@ -761,17 +799,22 @@ export async function runProof5(plan, io, output) {
     const end = io.hrtime() + seconds(proof5Limits.ready_s);
     while (io.hrtime() < end) {
       const log = parseRunLog(io.readText(join(dir, 'run.log')));
-      if (cutIdPattern.test(log.id ?? '')) record.id = log.id;
-      if (Object.hasOwn(record, 'mac_exited_ns'))
+      if (cutIdPattern.test(log.id ?? '')) {
+        record.id = log.id;
+      }
+      if (Object.hasOwn(record, 'mac_exited_ns')) {
         throw new Error(`Fault group ${key} ended before it was confirmed.`);
+      }
       if (
         record.id &&
-        new RegExp(` id=${record.id} ready$`, 'm').test(io.readText(join(dir, from + '.log')))
+        new RegExp(` id=${record.id} ready$`, 'm').test(io.readText(join(dir, `${from}.log`)))
       ) {
         record.mac_confirmed_ns = String(io.hrtime());
         return record;
       }
-      if (!live()) break;
+      if (!live()) {
+        break;
+      }
       await io.sleep(250, abort.signal);
     }
     throw new Error(live() ? `Fault group ${key} was not confirmed active.` : 'Interrupted.');
@@ -792,13 +835,17 @@ export async function runProof5(plan, io, output) {
   const healGroup = async (key) => {
     const record = evidence.groups[key];
     const child = children.find((entry) => entry.key === key);
-    if (!record || !child) return true;
+    if (!record || !child) {
+      return true;
+    }
     // A group confirmed late still names its ID in run.log.
     record.id ??= parseRunLog(io.readText(join(output, key, 'run.log'))).id;
-    if (record.id && !cutIdPattern.test(record.id)) delete record.id;
+    if (record.id && !cutIdPattern.test(record.id)) {
+      delete record.id;
+    }
     if (!Object.hasOwn(record, 'mac_exited_ns') && record.id && !record.mac_heal_requested_ns) {
       record.mac_heal_requested_ns = String(io.hrtime());
-      const heal = io.lab(['fault-heal', record.id], join(output, key + '.heal'));
+      const heal = io.lab(['fault-heal', record.id], join(output, `${key}.heal`));
       const result = await within(
         heal.done.catch((error) => ({ code: null, error: error.message })),
         proof5Limits.heal_wait_s * 1000,
@@ -840,7 +887,7 @@ export async function runProof5(plan, io, output) {
       },
       remaining(),
       message,
-      phase + ': successor barrier',
+      `${phase}: successor barrier`,
     );
     const term = statusOf(provisional, slot).leader.term;
     group.successor_barrier = { round: provisional.index, guest: slot.guest, term };
@@ -849,7 +896,7 @@ export async function runProof5(plan, io, output) {
       (round) => ledBy(round, slot, term) && BigInt(round.mac_received_ns) <= deadline && round,
       remaining(),
       message,
-      phase + ': election',
+      `${phase}: election`,
     );
   };
   const write = async (phase, leader) => {
@@ -891,8 +938,9 @@ export async function runProof5(plan, io, output) {
         !events.error &&
         Array.isArray(events.value?.events) &&
         events.value.events.some(predicate)
-      )
+      ) {
         return true;
+      }
       await io.sleep(proof5Limits.round_s * 1000, abort.signal);
     }
     evidence.errors.push(`${why}: ${live() ? message : 'Interrupted.'}`);
@@ -953,7 +1001,7 @@ export async function runProof5(plan, io, output) {
   try {
     // Owned, active deployment that matches the receipt, with c1 leading.
     const inspected = await Promise.all(guests.map((slot) => io.deploy(slot, 'inspect')));
-    inspected.forEach((row, i) =>
+    for (const [i, row] of inspected.entries()) {
       requireProof5(
         row?.build_sha256 === plan.receipt.build_sha256 &&
           row.address === guests[i].management_ipv4 &&
@@ -964,10 +1012,10 @@ export async function runProof5(plan, io, output) {
           row.pending === false &&
           row.replacing_build === false,
         `${guests[i].guest} is not the receipt's active, owned deployment.`,
-      ),
-    );
+      );
+    }
     const units = await Promise.all(guests.map((slot) => io.deploy(slot, 'host-loss-units')));
-    guests.forEach((slot, i) => {
+    for (const [i, slot] of guests.entries()) {
       requireProof5(
         units[i].boot_id === slot.boot_id &&
           units[i].core?.active === 'active' &&
@@ -986,7 +1034,7 @@ export async function runProof5(plan, io, output) {
         supervisor: units[i].supervisor,
       };
       since[slot.guest] = sinceOf(units[i].realtime_ns);
-    });
+    }
     // Every voter reports fresh, with failover eligible: the planned
     // measured-lab profile applied and the lab and failover options on.
     const asked = String(io.hrtime());
@@ -1002,7 +1050,7 @@ export async function runProof5(plan, io, output) {
       mac_received_ns: String(io.hrtime()),
       status: records,
     };
-    voters.forEach((slot) => {
+    for (const slot of voters) {
       evidence.applied_profiles[slot.guest] = records[slot.guest].loss_timing;
       requireProof5(
         records[slot.guest].boot_id === slot.boot_id &&
@@ -1014,7 +1062,7 @@ export async function runProof5(plan, io, output) {
         eligible(records[slot.guest], plan),
         `${slot.guest}: the applied loss profile or failover settings differ from the plan.`,
       );
-    });
+    }
     const leader = leaderOf(records, voters);
     requireProof5(leader, 'The four voters do not agree on one known leader.');
     requireProof5(
@@ -1065,8 +1113,9 @@ export async function runProof5(plan, io, output) {
     );
     noteExecutions([grant], String(io.hrtime()));
     // Voters date Raft events and receipts; hosts date supervisor stops.
-    for (const slot of [actor, target, interim, quiet, ...hosts])
+    for (const slot of [actor, target, interim, quiet, ...hosts]) {
       evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    }
     interrupted();
 
     phase = 'split';
@@ -1241,10 +1290,12 @@ export async function runProof5(plan, io, output) {
       'split',
       ...Object.keys(plan.groups)
         .filter((key) => key !== 'split')
-        .reverse(),
+        .toReversed(),
     ];
     for (const key of order) {
-      if (evidence.groups[key] && !evidence.groups[key].run_log) await healGroup(key);
+      if (evidence.groups[key] && !evidence.groups[key].run_log) {
+        await healGroup(key);
+      }
     }
     if (evidence.status !== 'refused' && !evidence.interrupted) {
       phase = 'collect';
@@ -1263,8 +1314,9 @@ export async function runProof5(plan, io, output) {
         evidence.receipts[slot.guest] = await collect(() =>
           io.deploy(slot, 'proof4-receipts', workload, since[slot.guest]),
         );
-        if (Array.isArray(evidence.receipts[slot.guest]))
+        if (Array.isArray(evidence.receipts[slot.guest])) {
           noteExecutions(evidence.receipts[slot.guest], String(io.hrtime()));
+        }
       }
       for (const host of hosts) {
         evidence.supervisor[host.guest] = {};
@@ -1276,13 +1328,16 @@ export async function runProof5(plan, io, output) {
       }
       // Sample every execution once more after the receipts named them all.
       await observe('final executions');
-      for (const slot of voters)
+      for (const slot of voters) {
         evidence.raft_events[slot.guest] = await collect(() =>
           io.guest(slot, 'raft-events', since[slot.guest]),
         );
+      }
       // Second anchors after the journal reads, so each event lies inside.
       for (const slot of guests) {
-        if (!evidence.clocks[slot.guest]?.before) continue;
+        if (!evidence.clocks[slot.guest]?.before) {
+          continue;
+        }
         try {
           evidence.clocks[slot.guest].after = await calibrate(slot);
         } catch (error) {
@@ -1293,7 +1348,7 @@ export async function runProof5(plan, io, output) {
   } finally {
     // Any group lab has not finished: ask it to stop, then wait once more.
     const pending = children.filter((child) => !Object.hasOwn(child.record, 'mac_exited_ns'));
-    if (pending.length) {
+    if (pending.length > 0) {
       await within(
         Promise.all(pending.map((child) => child.done)),
         proof5Limits.child_margin_s * 1000,
@@ -1324,15 +1379,19 @@ export async function runProof5(plan, io, output) {
         !Object.hasOwn(record, 'mac_exited_ns') ||
         (record.run_log.started && record.run_log.cleanup_status !== '0'),
     );
-    evidence.cleanup = !Object.keys(evidence.groups).length
-      ? 'none'
-      : unconfirmed.length
-        ? 'unconfirmed'
-        : 'confirmed';
+    if (Object.keys(evidence.groups).length === 0) {
+      evidence.cleanup = 'none';
+    } else if (unconfirmed.length > 0) {
+      evidence.cleanup = 'unconfirmed';
+    } else {
+      evidence.cleanup = 'confirmed';
+    }
     evidence.finished_utc = io.utc();
-    io.write(join(output, 'proof5.json'), JSON.stringify(evidence, null, 2) + '\n');
+    io.write(join(output, 'proof5.json'), `${JSON.stringify(evidence, null, 2)}\n`);
   }
-  if (evidence.status === 'refused') throw new Error(evidence.error);
+  if (evidence.status === 'refused') {
+    throw new Error(evidence.error);
+  }
   return evidence;
 }
 
@@ -1374,7 +1433,9 @@ function mappings(plan, evidence, missing) {
 // confirmed readiness to the earliest of the heal request, lab's exit and
 // the guest deadline counted from spawn.
 function window(record) {
-  if (!record?.mac_confirmed_ns || !record.id) return null;
+  if (!record?.mac_confirmed_ns || !record.id) {
+    return null;
+  }
   const ends = [
     big(record.mac_heal_requested_ns),
     big(record.mac_exited_ns),
@@ -1416,8 +1477,9 @@ function preflightTerm(plan, preflight, split) {
     spawned > confirmed ||
     !timedPoll(preflight, voters) ||
     !receivedBy(preflight, spawned)
-  )
+  ) {
     return null;
+  }
   const leader = leaderOf(preflight.status, voters);
   return leader?.nodeId === actor.node_id &&
     Number.isSafeInteger(leader.term) &&
@@ -1429,7 +1491,9 @@ function preflightTerm(plan, preflight, split) {
 function firstOf(rounds, check) {
   for (const round of rounds) {
     const result = check(round);
-    if (result) return result;
+    if (result) {
+      return result;
+    }
   }
   return null;
 }
@@ -1452,7 +1516,9 @@ function derivePhases(plan, evidence, cut) {
   const leaders = [];
   for (const { leader, status, index } of rounds) {
     const last = leaders.at(-1);
-    if (!leader || (last?.nodeId === leader.nodeId && last.term === leader.term)) continue;
+    if (!leader || (last?.nodeId === leader.nodeId && last.term === leader.term)) {
+      continue;
+    }
     // Known once the last voter's read arrived.
     const read = voters
       .map((slot) => big(status?.[slot.guest]?.mac_received_ns))
@@ -1462,7 +1528,8 @@ function derivePhases(plan, evidence, cut) {
       term: leader.term,
       round: index,
       guest: voters.find((slot) => slot.node_id === leader.nodeId)?.guest ?? null,
-      first_observed_mac_ns: read.length ? String(read.reduce((a, b) => (a > b ? a : b))) : null,
+      first_observed_mac_ns:
+        read.length > 0 ? String(read.reduce((a, b) => (a > b ? a : b))) : null,
     });
   }
 
@@ -1472,7 +1539,9 @@ function derivePhases(plan, evidence, cut) {
   // term, and completes inside the election's budget.
   const election = (key, slot, phase, after) => {
     const group = groups[key];
-    if (after === null || group?.exit_code !== 0) return null;
+    if (after === null || group?.exit_code !== 0) {
+      return null;
+    }
     const [spawned, confirmed, requested, healed, exited] = [
       group.mac_spawned_ns,
       group.mac_confirmed_ns,
@@ -1485,9 +1554,10 @@ function derivePhases(plan, evidence, cut) {
       spawned > confirmed ||
       requested > healed ||
       requested > exited
-    )
+    ) {
       return null;
-    const barrier = polls(phase + ': successor barrier').find((round) => {
+    }
+    const barrier = polls(`${phase}: successor barrier`).find((round) => {
       const self = round.status?.[slot.guest];
       return (
         proof5StatusFresh(self) &&
@@ -1501,10 +1571,11 @@ function derivePhases(plan, evidence, cut) {
       !timedPoll(barrier, [slot]) ||
       !sentAfter(barrier, confirmed) ||
       !receivedBy(barrier, requested)
-    )
+    ) {
       return null;
+    }
     const term = barrier.status[slot.guest].leader.term;
-    const agreed = polls(phase + ': election').find((round) => ledBy(round, slot, term));
+    const agreed = polls(`${phase}: election`).find((round) => ledBy(round, slot, term));
     return agreed &&
       timedPoll(agreed, voters) &&
       sentAfter(agreed, healed) &&
@@ -1573,7 +1644,9 @@ function derivePhases(plan, evidence, cut) {
         ledBy(round, target, reverse.term) &&
         voters.every((slot) => appliedSince(rounds, round, slot, healed) !== null),
     );
-    if (receivedBy(agreed, min(regainStarts))) confirmed = agreed;
+    if (receivedBy(agreed, min(regainStarts))) {
+      confirmed = agreed;
+    }
   }
 
   const regain = election('depose-target', actor, 'regain', reverse?.term ?? null);
@@ -1601,7 +1674,9 @@ export function assessProof5(plan, evidence) {
   const failures = [];
   const missing = [...(evidence.errors ?? [])];
   const notes = [];
-  if (evidence.interrupted) missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  if (evidence.interrupted) {
+    missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  }
   const clock = mappings(plan, evidence, missing);
   const map = clock.journal;
   const groups = evidence.groups ?? {};
@@ -1613,8 +1688,9 @@ export function assessProof5(plan, evidence) {
   const cut = window(split);
 
   // The split ran as requested, with the exact frame lists.
-  if (!cut) missing.push('The split was not confirmed active.');
-  else {
+  if (!cut) {
+    missing.push('The split was not confirmed active.');
+  } else {
     const log = split.run_log ?? {};
     if (
       log.mode !== 'raft-requests-one-way' ||
@@ -1624,12 +1700,15 @@ export function assessProof5(plan, evidence) {
       missing.push('The split run log does not name the requested one-way Raft cut.');
     }
     for (const [key, value] of Object.entries(proof5Frames)) {
-      if (log[key] !== value) missing.push(`The split run log lacks the exact ${key} list.`);
+      if (log[key] !== value) {
+        missing.push(`The split run log lacks the exact ${key} list.`);
+      }
     }
   }
   for (const [key, record] of Object.entries(groups)) {
-    if (record.run_log?.started && record.run_log.cleanup_status !== '0')
+    if (record.run_log?.started && record.run_log.cleanup_status !== '0') {
       missing.push(`Fault group ${key} did not confirm its cleanup.`);
+    }
   }
 
   // Raft events from each voter's journal on this boot.
@@ -1641,7 +1720,9 @@ export function assessProof5(plan, evidence) {
       events[slot.guest] = [];
       continue;
     }
-    if (read.truncated) missing.push(`${slot.guest}: the Raft fault event history is truncated.`);
+    if (read.truncated) {
+      missing.push(`${slot.guest}: the Raft fault event history is truncated.`);
+    }
     events[slot.guest] = read.events.map((event) => ({
       ...event,
       at: map(slot, read.boot, event.monotonic_us),
@@ -1690,35 +1771,39 @@ export function assessProof5(plan, evidence) {
   const unlisted = [
     ...new Set(dropped.map((event) => event.frame_type).filter((type) => !requestTypes.has(type))),
   ];
-  if (unlisted.length)
+  if (unlisted.length > 0) {
     notes.push(
       `${actor.guest} also dropped ${unlisted.join(', ')}, which the run.log request list does not name.`,
     );
+  }
   const wrongWay = (events[target.guest] ?? []).filter(
     (event) =>
       event.message === proof5Messages.dropped &&
       event.peer === actor.node_id &&
       event.cut === split?.id,
   );
-  if (wrongWay.length)
+  if (wrongWay.length > 0) {
     failures.push(
       `${target.guest} dropped ${wrongWay.length} requests to ${actor.guest} under the split: the cut ran in the wrong direction.`,
     );
+  }
   const derived = derivePhases(plan, evidence, cut);
   if (derived.t0 === null) {
     missing.push(
       `Phase split: the preflight status reads do not show all four voters fresh under ${actor.guest} at one term before the split.`,
     );
   }
-  if (!phases.split)
+  if (!phases.split) {
     missing.push('Phase split: the fresh write and its progress were not recorded.');
-  else if (!derived.progress)
+  } else if (!derived.progress) {
     missing.push(
       `Phase split: the status reads do not show the fresh write's progress under ${actor.guest}.`,
     );
-  if (!first || first.status !== 'created')
+  }
+  if (!first || first.status !== 'created') {
     missing.push(`No fresh write through ${actor.guest} was confirmed while it led.`);
-  if (cut && first?.status === 'created' && !droppedAppend.length) {
+  }
+  if (cut && first?.status === 'created' && droppedAppend.length === 0) {
     missing.push(
       `${actor.guest} logged no dropped Append to ${target.guest} after the fresh write while the split was active.`,
     );
@@ -1726,14 +1811,16 @@ export function assessProof5(plan, evidence) {
 
   // Phase 2: the actor loses the lead to the interim voter, which brings the
   // target up to date.
-  if (!phases.lose || !derived.lose)
+  if (!phases.lose || !derived.lose) {
     missing.push(
       `Phase lose: no agreed transition from ${actor.guest} to ${interim.guest} was observed.`,
     );
-  if (derived.lose && !derived.caught)
+  }
+  if (derived.lose && !derived.caught) {
     missing.push(
       `Phase lose: the status reads do not show ${target.guest} catching up from ${interim.guest}.`,
     );
+  }
 
   // Phase 3: the target leads while the split holds and the actor accepts
   // its entries. Only a leader sends AppendEntries.
@@ -1773,7 +1860,7 @@ export function assessProof5(plan, evidence) {
       missing.push(`${target.guest} was observed leading only after the split ended.`);
     }
   }
-  if (cut && !suffix.length) {
+  if (cut && suffix.length === 0) {
     missing.push(
       `${target.guest} logged no accepted AppendEntries suffix reply from ${actor.guest} inside the split; a ping or TCP handshake is not reverse Raft delivery.`,
     );
@@ -1821,31 +1908,41 @@ export function assessProof5(plan, evidence) {
       `Phase regain: the status reads do not show ${target.guest} applying the write after the split healed.`,
     );
   }
-  if (split?.run_log?.status !== '0' || !split?.heal || split.heal.exit_code !== 0)
+  if (split?.run_log?.status !== '0' || !split?.heal || split.heal.exit_code !== 0) {
     missing.push('The split was not healed by its ID.');
-  if (!second || second.status !== 'created')
+  }
+  if (!second || second.status !== 'created') {
     missing.push(`No fresh write through ${actor.guest} was confirmed after it regained the lead.`);
-  if (healedAt !== null && !resumed.length)
+  }
+  if (healedAt !== null && resumed.length === 0) {
     missing.push(
       `${actor.guest} logged no accepted AppendEntries suffix reply from ${target.guest} after the split healed.`,
     );
+  }
 
   // Leaders in turn: actor, interim, target, actor, with rising terms.
   const { leaders } = derived;
   const sequence = [actor, interim, target, actor].map((slot) => slot.node_id);
   let at = 0;
-  for (const entry of leaders) if (at < sequence.length && entry.nodeId === sequence[at]) at++;
-  if (at < sequence.length)
+  for (const entry of leaders) {
+    if (at < sequence.length && entry.nodeId === sequence[at]) {
+      at++;
+    }
+  }
+  if (at < sequence.length) {
     missing.push('The leader sequence actor, interim, target, actor was not fully observed.');
+  }
   for (let i = 1; i < leaders.length; i++) {
-    if (leaders[i].term < leaders[i - 1].term)
+    if (leaders[i].term < leaders[i - 1].term) {
       failures.push(`The agreed leader term went backwards in round ${leaders[i].round}.`);
+    }
   }
   const extra = leaders.filter((entry) => !sequence.includes(entry.nodeId));
-  if (extra.length)
+  if (extra.length > 0) {
     notes.push(
       `Unsteered leaders observed: ${extra.map((entry) => `${entry.guest ?? entry.nodeId}@${entry.term}`).join(', ')}.`,
     );
+  }
 
   // Identities: no reboot or restart anywhere, so the actor kept running.
   for (const slot of guests) {
@@ -1855,17 +1952,22 @@ export function assessProof5(plan, evidence) {
       missing.push(`${slot.guest}: no unit identity after the run.`);
       continue;
     }
-    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id)
+    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id) {
       missing.push(`${slot.guest}: guest boot changed.`);
-    if (!sameUnit(was.core, now.core)) missing.push(`${slot.guest}: daemon restarted.`);
-    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor))
+    }
+    if (!sameUnit(was.core, now.core)) {
+      missing.push(`${slot.guest}: daemon restarted.`);
+    }
+    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor)) {
       missing.push(`${slot.guest}: supervisor restarted.`);
+    }
   }
   for (const round of rounds) {
     for (const [guest, state] of Object.entries(round.status ?? {})) {
       const slot = guests.find((other) => other.guest === guest);
-      if (!state.error && state.boot_id !== slot?.boot_id)
+      if (!state.error && state.boot_id !== slot?.boot_id) {
         missing.push(`Round ${round.index}: ${guest} boot changed.`);
+      }
     }
   }
 
@@ -1879,7 +1981,7 @@ export function assessProof5(plan, evidence) {
     const unshown = rounds
       .filter((round) => !eligible(round.status?.[slot.guest], plan))
       .map((round) => round.index);
-    if (unshown.length) {
+    if (unshown.length > 0) {
       missing.push(
         `${slot.guest}: applied timing profile or failover settings unconfirmed in round ${unshown.join(', ')}.`,
       );
@@ -1891,36 +1993,45 @@ export function assessProof5(plan, evidence) {
   const executions = evidence.executions ?? {};
   const originalId = evidence.original?.execution;
   for (const slot of voters) {
-    if (!Array.isArray(evidence.receipts?.[slot.guest]))
+    if (!Array.isArray(evidence.receipts?.[slot.guest])) {
       missing.push(`${slot.guest}: no heartbeat receipts.`);
+    }
   }
   const ids = Object.keys(executions);
-  const order = ids.slice().sort((a, b) => {
-    if (a === originalId) return -1;
-    if (b === originalId) return 1;
+  const order = ids.slice().toSorted((a, b) => {
+    if (a === originalId) {
+      return -1;
+    }
+    if (b === originalId) {
+      return 1;
+    }
     return BigInt(executions[a].first_noted_mac_ns) < BigInt(executions[b].first_noted_mac_ns)
       ? -1
       : 1;
   });
   for (const id of ids) {
-    if (!hosts.some((host) => host.guest === executions[id].host))
+    if (!hosts.some((host) => host.guest === executions[id].host)) {
       failures.push(`Execution ${id} ran on an unexpected node ${executions[id].node_id}.`);
+    }
   }
   // Each execution that ran needs measured bounds: without them its loss
   // and replacement were not eligible.
   for (const id of order) {
-    if (!plan.profile.executions.includes(id))
+    if (!plan.profile.executions.includes(id)) {
       missing.push(`The loss timing profile has no bounds for execution ${id}.`);
+    }
   }
   for (const round of rounds) {
     for (const id of round.executions ?? []) {
-      if (!plan.profile.executions.includes(id))
+      if (!plan.profile.executions.includes(id)) {
         missing.push(`Round ${round.index}: current execution ${id} has no profile bounds.`);
+      }
     }
   }
   const replacements = order.slice(1);
-  if (replacements.length > 1)
+  if (replacements.length > 1) {
     failures.push(`More than one replacement execution: ${replacements.join(', ')}.`);
+  }
   for (const round of rounds) {
     const running = [
       ...new Set(
@@ -1929,10 +2040,11 @@ export function assessProof5(plan, evidence) {
           .map((sample) => sample.execution),
       ),
     ];
-    if (running.length > 1)
+    if (running.length > 1) {
       failures.push(
         `Executions ${running.join(' and ')} were observed running together in round ${round.index}.`,
       );
+    }
     const hostsRunning = round.scopes.filter((sample) => sample.populated === true);
     for (const sample of hostsRunning) {
       if (executions[sample.execution] && sample.host !== executions[sample.execution].host) {
@@ -1946,7 +2058,9 @@ export function assessProof5(plan, evidence) {
   for (let i = 0; i < order.length; i++) {
     for (const newer of order.slice(i + 1)) {
       const started = Object.values(executions[newer].seen_running_on ?? {}).map(BigInt);
-      if (!started.length) continue;
+      if (started.length === 0) {
+        continue;
+      }
       const from = min(started);
       const late = rounds
         .flatMap((round) => round.scopes)
@@ -1956,19 +2070,22 @@ export function assessProof5(plan, evidence) {
             sample.populated === true &&
             BigInt(sample.mac_sent_ns) >= from,
         );
-      if (late)
+      if (late) {
         failures.push(
           `Execution ${order[i]} kept running on ${late.host} after ${newer} replaced it.`,
         );
+      }
     }
   }
   const finalRound = rounds.findLast((round) => round.why === 'final executions');
-  if (!finalRound) missing.push('No final sample of the workload executions.');
-  else {
+  if (!finalRound) {
+    missing.push('No final sample of the workload executions.');
+  } else {
     for (const id of order) {
       const samples = finalRound.scopes.filter((sample) => sample.execution === id);
-      if (samples.length !== hosts.length || samples.some((sample) => sample.error))
+      if (samples.length !== hosts.length || samples.some((sample) => sample.error)) {
         missing.push(`No final scope sample of execution ${id} on both hosts.`);
+      }
     }
     for (const id of order.slice(0, -1)) {
       if (
@@ -1988,9 +2105,9 @@ export function assessProof5(plan, evidence) {
   };
   for (const id of order) {
     const rows = supervisorRows(id);
-    if (rows === null)
+    if (rows === null) {
       missing.push(`No supervisor records for execution ${id} from ${executions[id].host}.`);
-    else if (!rows.some((row) => ns.test(row.deadline_ns ?? ''))) {
+    } else if (!rows.some((row) => ns.test(row.deadline_ns ?? ''))) {
       missing.push(
         `The supervisor on ${executions[id].host} never applied a deadline for execution ${id}.`,
       );
@@ -2010,9 +2127,13 @@ export function assessProof5(plan, evidence) {
   const receipts = [];
   for (const slot of voters) {
     const rows = evidence.receipts?.[slot.guest];
-    if (!Array.isArray(rows)) continue;
+    if (!Array.isArray(rows)) {
+      continue;
+    }
     for (const row of rows) {
-      if (row.workloadId !== evidence.workload) continue;
+      if (row.workloadId !== evidence.workload) {
+        continue;
+      }
       const at =
         row.received?.boot_id === slot.boot_id
           ? clock.boottime(slot, slot.boot_id, row.received.boot_ns)
@@ -2035,13 +2156,13 @@ export function assessProof5(plan, evidence) {
       ? stops.map((row) => clock.boottime(originalHost, originalHost.boot_id, row.stopped_ns))
       : [];
     let stop = null;
-    if (!stops.length)
+    if (stops.length === 0) {
       missing.push(
         `No empty-scope mark of the original execution ${originalId} bounds the replacement order.`,
       );
-    else if (stopIntervals.some((interval) => !interval))
+    } else if (stopIntervals.some((interval) => !interval)) {
       missing.push('The original empty-scope mark lies outside its host clock calibration.');
-    else {
+    } else {
       const latest = stopIntervals.reduce((a, b) =>
         BigInt(a.latest_ns) > BigInt(b.latest_ns) ? a : b,
       );
@@ -2059,15 +2180,16 @@ export function assessProof5(plan, evidence) {
         row.hostBootId === replacementHost?.boot_id,
     );
     let start = null;
-    if (!initial.length)
+    if (initial.length === 0) {
       missing.push(`No initial authority grant for replacement execution ${replacementId}.`);
-    if (!requests.length)
+    }
+    if (requests.length === 0) {
       missing.push(
         `No authority request of replacement execution ${replacementId} bounds the replacement order.`,
       );
-    else if (requests.some(({ at }) => !at))
+    } else if (requests.some(({ at }) => !at)) {
       missing.push('A replacement authority request lies outside the voter clock calibration.');
-    else {
+    } else {
       start = {
         ...requests
           .map(({ at }) => at)
@@ -2081,10 +2203,11 @@ export function assessProof5(plan, evidence) {
         original_empty_by: stop,
         replacement_request_not_before: start,
       };
-      if (separation.status !== 'pass')
+      if (separation.status !== 'pass') {
         missing.push(
           'The original empty-scope mark and the first replacement authority request intervals touch or overlap.',
         );
+      }
     }
     // No second live execution: no grant to the original after the
     // replacement's first request, and the original's host sampled empty in
@@ -2104,8 +2227,9 @@ export function assessProof5(plan, evidence) {
           row.received?.boot_id === before.boot &&
           received !== null &&
           received < big(before.boottime_ns)
-        )
+        ) {
           continue;
+        }
         if (
           !at ||
           (BigInt(at.latest_ns) >= BigInt(start.earliest_ns) &&
@@ -2116,10 +2240,11 @@ export function assessProof5(plan, evidence) {
           );
         }
       }
-      if (late)
+      if (late) {
         failures.push(
           `${late.voter} granted the original execution ${originalId} after the replacement's first authority request.`,
         );
+      }
     }
     const noted = big(executions[replacementId].first_noted_mac_ns);
     const later = rounds.filter((round) => noted !== null && BigInt(round.mac_sent_ns) >= noted);
@@ -2132,26 +2257,27 @@ export function assessProof5(plan, evidence) {
             sample.populated === false,
         ),
     );
-    if (!later.length || unproven.length) {
+    if (later.length === 0 || unproven.length > 0) {
       missing.push(
         `The original execution ${originalId} is not shown empty on ${originalHost?.guest} in every round after the replacement.`,
       );
     }
-    if (!Object.keys(executions[replacementId].seen_running_on ?? {}).length) {
+    if (Object.keys(executions[replacementId].seen_running_on ?? {}).length === 0) {
       missing.push(`The replacement execution ${replacementId} was never observed running.`);
     }
-  } else if (!replacements.length && originalId) {
+  } else if (replacements.length === 0 && originalId) {
     const running = finalRound?.scopes.some(
       (sample) => sample.execution === originalId && sample.populated === true,
     );
-    if (running)
+    if (running) {
       notes.push(
         `Execution ${originalId} kept running on ${executions[originalId].host}; nothing was replaced.`,
       );
-    else
+    } else {
       missing.push(
         `Execution ${originalId} stopped without a replacement: the workload did not survive the leader changes.`,
       );
+    }
   }
 
   // Each new leader renewed the current execution at its own term before
@@ -2164,33 +2290,45 @@ export function assessProof5(plan, evidence) {
     ['regain', actor],
   ]) {
     const term = derived[key]?.term;
-    if (term === undefined) continue;
+    if (term === undefined) {
+      continue;
+    }
     const observed = big(
       leaders.find((entry) => entry.nodeId === slot.node_id && entry.term === term)
         ?.first_observed_mac_ns,
     );
-    const allowed = order.filter(
-      (id) =>
-        id !== originalId ||
-        !replacementId ||
-        !(observed !== null && BigInt(executions[replacementId].first_noted_mac_ns) < observed),
+    const allowed = new Set(
+      order.filter(
+        (id) =>
+          id !== originalId ||
+          !replacementId ||
+          !(observed !== null && BigInt(executions[replacementId].first_noted_mac_ns) < observed),
+      ),
     );
     const rows = Array.isArray(evidence.receipts?.[slot.guest])
       ? evidence.receipts[slot.guest]
       : [];
     const grant = rows.find(
       (row) =>
-        allowed.includes(row.executionId) &&
+        allowed.has(row.executionId) &&
         renewalBy(row, evidence.workload, slot, term, executions, hosts),
     );
     renewed[key] = grant ? { leader: slot.guest, term, execution: grant.executionId } : null;
-    if (!grant)
+    if (!grant) {
       missing.push(
         `${slot.guest} decided no live renewal grant for the current execution at term ${term}.`,
       );
+    }
   }
 
-  const verdict = failures.length ? 'failed' : missing.length ? 'inconclusive' : 'passed';
+  let verdict;
+  if (failures.length > 0) {
+    verdict = 'failed';
+  } else if (missing.length > 0) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'passed';
+  }
   return {
     verdict,
     failures: [...new Set(failures)],
@@ -2229,13 +2367,17 @@ async function main(argv) {
   const listing = spawnSync(labPath, ['list'], { encoding: 'utf8', timeout: 60_000 });
   requireProof5(
     listing.status === 0,
-    'lab list refused the lab home: ' + String(listing.stderr).trim(),
+    `lab list refused the lab home: ${String(listing.stderr).trim()}`,
   );
   labSlotsReady(listing.stdout, slots);
   // As tools/lab/lab does, Lima sees no LIMA_* or LIMACTL_* setting but the home.
-  for (const key of Object.keys(process.env)) if (/^LIMA(CTL)?_/.test(key)) delete process.env[key];
+  for (const key of Object.keys(process.env)) {
+    if (/^LIMA(CTL)?_/.test(key)) {
+      delete process.env[key];
+    }
+  }
   process.env.LIMA_HOME = realpathSync(home);
-  const receipt = JSON.parse(read(options.receiptPath, 262144));
+  const receipt = JSON.parse(read(options.receiptPath, 262_144));
   const profileBytes = read(options.profilePath, 1 << 20);
   const plan = proof5Plan(receipt, {
     ...options,

@@ -236,21 +236,18 @@ async fn installed_supervisor_creates_and_deletes_one_kvm_guest() {
         }
     })
     .await;
-    let version = match running {
-        Ok(version) => version,
-        Err(_) => {
-            let committed = store
-                .read(Query {
-                    actor: Actor::Node(control.actor()),
-                    at: now(),
-                    kind: QueryKind::PermanentExecution { object, replica: 0 },
-                })
-                .await;
-            let sessions = supervisor
-                .call(SessionOperation::List { after: None })
-                .await;
-            panic!("QEMU did not report ready: committed={committed:?}, supervisor={sessions:?}");
-        }
+    let Ok(version) = running else {
+        let committed = store
+            .read(Query {
+                actor: Actor::Node(control.actor()),
+                at: now(),
+                kind: QueryKind::PermanentExecution { object, replica: 0 },
+            })
+            .await;
+        let sessions = supervisor
+            .call(SessionOperation::List { after: None })
+            .await;
+        panic!("QEMU did not report ready: committed={committed:?}, supervisor={sessions:?}");
     };
     let SessionReply::Sessions { sessions, .. } = supervisor
         .call(SessionOperation::List { after: None })

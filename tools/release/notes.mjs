@@ -45,23 +45,33 @@ export function readSupport(text = readFileSync(SUPPORT_FILE, 'utf8')) {
     !support ||
     typeof support !== 'object' ||
     JSON.stringify(Object.keys(support)) !== JSON.stringify(SUPPORT_KEYS)
-  )
+  ) {
     throw new Error(`support.json must have exactly the keys ${SUPPORT_KEYS.join(', ')}.`);
-  for (const key of ['scope', 'otherwise'])
-    if (typeof support[key] !== 'string' || !support[key])
+  }
+  for (const key of ['scope', 'otherwise']) {
+    if (typeof support[key] !== 'string' || !support[key]) {
       throw new Error(`support.json ${key} must be a text.`);
+    }
+  }
   for (const key of ['supported', 'trial_once']) {
-    if (!Array.isArray(support[key]))
-      throw new Error(`support.json ${key} must be a list of targets.`);
-    for (const target of support[key])
-      if (!Object.hasOwn(TARGETS, target))
+    if (!Array.isArray(support[key])) {
+      throw new TypeError(`support.json ${key} must be a list of targets.`);
+    }
+    for (const target of support[key]) {
+      if (!Object.hasOwn(TARGETS, target)) {
         throw new Error(
           `support.json names unknown target ${target}; the targets are ${Object.keys(TARGETS).join(', ')}.`,
         );
+      }
+    }
   }
-  if (!support.supported.length) throw new Error('support.json supports no target.');
+  if (support.supported.length === 0) {
+    throw new Error('support.json supports no target.');
+  }
   const listed = [...support.supported, ...support.trial_once];
-  if (new Set(listed).size !== listed.length) throw new Error('support.json lists a target twice.');
+  if (new Set(listed).size !== listed.length) {
+    throw new Error('support.json lists a target twice.');
+  }
   return support;
 }
 
@@ -80,13 +90,16 @@ function proseUntil(lines, start, stop) {
   const taken = [];
   let fence = false;
   for (const line of lines.slice(start)) {
-    if (/^\s*(?:```|~~~)/.test(line)) fence = !fence;
-    else if (!fence && (END.test(line) || stop(line))) break;
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      fence = !fence;
+    } else if (!fence && (END.test(line) || stop(line))) {
+      break;
+    }
     taken.push(line);
   }
   return taken
     .join('\n')
-    .replace(/<!--[\s\S]*?-->/g, '')
+    .replaceAll(/<!--[\s\S]*?-->/g, '')
     .trim();
 }
 
@@ -95,25 +108,24 @@ export function readCommit(message) {
   const [subject, ...lines] = message.replaceAll('\r\n', '\n').trim().split('\n');
   const match = /^([a-z]+)(?:\(([^)]+)\))?(!)?: (.+)$/u.exec(subject);
   const compatibility = [];
-  lines.forEach((line, index) => {
+  for (const [index, line] of lines.entries()) {
     const footer = /^BREAKING[ -]CHANGE: (.*)$/.exec(line);
-    if (footer)
+    if (footer) {
       compatibility.push(
-        (
-          footer[1] +
-          '\n' +
-          proseUntil(lines, index + 1, (next) =>
-            /^(?:#+ |[A-Za-z-]+(?:: | #)|BREAKING CHANGE: )/.test(next),
-          )
-        ).trim(),
+        `${footer[1]}\n${proseUntil(lines, index + 1, (next) =>
+          /^(?:#+ |[A-Za-z-]+(?:: | #)|BREAKING CHANGE: )/.test(next),
+        )}`.trim(),
       );
+    }
     if (/^## Wire and export changes\s*$/i.test(line)) {
       const text = proseUntil(lines, index + 1, (next) => /^##? |^BREAKING[ -]CHANGE: /.test(next));
       // "None." may be followed by a sentence that says why.
-      if (text && !/^none(?:$|\.(?:\s|$))/i.test(text)) compatibility.push(text);
+      if (text && !/^none(?:$|\.(?:\s|$))/i.test(text)) {
+        compatibility.push(text);
+      }
     }
-  });
-  const type = match?.[3] || compatibility.length ? 'compatibility' : match?.[1];
+  }
+  const type = match?.[3] || compatibility.length > 0 ? 'compatibility' : match?.[1];
   return {
     group: ['compatibility', 'feat', 'fix'].includes(type) ? type : 'other',
     scope: match?.[2],
@@ -129,10 +141,12 @@ export function renderNotes(messages) {
     const items = commits
       .filter((commit) => commit.group === group)
       .map(({ scope, summary, compatibility }) => {
-        const details = compatibility.map((text) => '\n\n' + text.replace(/^(?=.)/gm, '  '));
+        const details = compatibility.map((text) => `\n\n${text.replaceAll(/^(?=.)/gm, '  ')}`);
         return `- ${scope ? `**${scope}:** ` : ''}${summary}${details.join('')}`;
       });
-    if (!items.length) return group === 'compatibility' ? `## ${title}\n\nNone.\n` : '';
+    if (items.length === 0) {
+      return group === 'compatibility' ? `## ${title}\n\nNone.\n` : '';
+    }
     return `## ${title}\n\n${items.join(group === 'compatibility' ? '\n\n' : '\n')}\n`;
   })
     .filter(Boolean)
@@ -170,7 +184,7 @@ export function renderSupport({
   return [
     '## Support\n',
     `These statuses apply to a ${support.scope} of Canaveral ${version}.\n`,
-    lines.join('\n') + '\n',
+    `${lines.join('\n')}\n`,
     `${PREVIEW} are ${support.otherwise}. [Evidence](https://github.com/${REPOSITORY}/blob/${tag}/${evidencePath}) lists what each has been shown to do.\n`,
   ].join('\n');
 }
@@ -217,14 +231,17 @@ export function commitMessages({ root, from, to }) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   const [start, end] = [from, to].map((revision) =>
-    git(['rev-parse', '--verify', '--end-of-options', revision + '^{commit}']).trim(),
+    git(['rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`]).trim(),
   );
-  if (git(['merge-base', start, end]).trim() !== start)
+  if (git(['merge-base', start, end]).trim() !== start) {
     throw new Error(`${from} is not an ancestor of ${to}.`);
+  }
   const messages = git(['log', '--first-parent', '-z', '--format=%B', `${start}..${end}`])
     .split('\0')
     .filter((message) => message.trim());
-  if (!messages.length) throw new Error(`There are no commits after ${from} up to ${to}.`);
+  if (messages.length === 0) {
+    throw new Error(`There are no commits after ${from} up to ${to}.`);
+  }
   return messages;
 }
 
@@ -235,7 +252,7 @@ function formatStatements(notes) {
   // One statement runs to the next one, a blank line or the next list item.
   return section
     .split(/\n\s*\n|\n\s*[-*] |(?=State format: )/)
-    .map((part) => part.replace(/\s+/g, ' ').trim())
+    .map((part) => part.replaceAll(/\s+/g, ' ').trim())
     .flatMap((part) => {
       const match = /State format: (schema|raft|snapshot) (\S+) to (\w+)\. (.+)$/.exec(part);
       // An unfilled "<...>" from the message below explains nothing.
@@ -259,36 +276,49 @@ export const MIGRATES = 'The upgrade migrates existing state.';
 export function checkCompatibility({ previous, next, notes }) {
   checkRelease(previous);
   checkRelease(next);
-  if (compareVersions(next.version, previous.version) <= 0)
+  if (compareVersions(next.version, previous.version) <= 0) {
     throw new Error(`Release ${next.version} does not follow ${previous.version}.`);
-  const before = previous.targets[0].state_format,
-    after = next.targets[0].state_format;
-  const statements = formatStatements(notes),
-    missing = [];
+  }
+  const before = previous.targets[0].state_format;
+  const after = next.targets[0].state_format;
+  const statements = formatStatements(notes);
+  const missing = [];
   for (const name of Object.keys(after)) {
-    const from = String(before[name]),
-      to = String(after[name]),
-      reached = new Set([from]);
-    if (from === to) continue;
+    const from = String(before[name]);
+    const to = String(after[name]);
+    const reached = new Set([from]);
+    if (from === to) {
+      continue;
+    }
     // A Set visits members added during iteration.
-    for (const value of reached)
-      for (const step of statements)
-        if (step.name === name && step.from === value) reached.add(step.to);
-    if (!reached.has(to))
+    for (const value of reached) {
+      for (const step of statements) {
+        if (step.name === name && step.from === value) {
+          reached.add(step.to);
+        }
+      }
+    }
+    if (!reached.has(to)) {
       missing.push(
         `- State format: ${name} ${from} to ${to}. <Say whether the upgrade keeps existing state and whether the previous release can open it afterwards.>`,
       );
+    }
   }
-  if (missing.length)
+  if (missing.length > 0) {
     throw new Error(
       `The state format changed since ${previous.version} and the notes do not describe it. Add under "## ${COMPATIBILITY}", with the text in <> filled in:\n${missing.join('\n')}`,
     );
-  if (compareVersions(previous.version, FORWARD_MIGRATION_FROM) < 0) return;
-  const changed = Object.keys(after).filter((name) => String(before[name]) !== String(after[name]));
-  const unmigrated = statements.filter(
-    (step) => changed.includes(step.name) && !step.text.includes(MIGRATES),
+  }
+  if (compareVersions(previous.version, FORWARD_MIGRATION_FROM) < 0) {
+    return;
+  }
+  const changed = new Set(
+    Object.keys(after).filter((name) => String(before[name]) !== String(after[name])),
   );
-  if (unmigrated.length) {
+  const unmigrated = statements.filter(
+    (step) => changed.has(step.name) && !step.text.includes(MIGRATES),
+  );
+  if (unmigrated.length > 0) {
     throw new Error(
       `Canaveral promises forward state migration from ${FORWARD_MIGRATION_FROM}: a release after ${previous.version} must migrate the state it wrote. Each "State format:" statement of a changed format must say "${MIGRATES}"; these do not:\n${unmigrated.map((step) => `- State format: ${step.name} ${step.from} to ${step.to}. ${step.text}`).join('\n')}`,
     );

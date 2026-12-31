@@ -707,7 +707,10 @@ fn fits_after_interruption(
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 pub(in crate::apply) fn on_host(
     reader: &impl Reader,
     at: Timestamp,

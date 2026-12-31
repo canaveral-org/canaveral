@@ -21,13 +21,12 @@ pub(super) fn listen_tcp(address: &str) {
 
 pub(super) fn try_tcp(address: &str) {
     let destination: Ipv4Addr = address.parse().unwrap();
-    let mut stream = match TcpStream::connect_timeout(
+    let Ok(mut stream) = TcpStream::connect_timeout(
         &SocketAddrV4::new(destination, UDP).into(),
         Duration::from_millis(450),
-    ) {
-        Ok(stream) => stream,
-        Err(_) => std::process::exit(1),
-    };
+    ) else {
+std::process::exit(1);
+};
     stream
         .set_read_timeout(Some(Duration::from_secs(1)))
         .unwrap();
@@ -189,7 +188,7 @@ fn routed_udp_dns(
 ///
 /// This engine has no upstream, so a query the resolver chose to
 /// forward would get no reply. Each reply here is the resolver's own.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "every argument is a separate fact")]
 fn routed_project_answers(
     resolver: &DnsServer,
     client: &Guest,

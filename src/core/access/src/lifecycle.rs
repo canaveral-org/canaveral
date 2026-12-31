@@ -166,7 +166,7 @@ impl Ledger {
     fn pending(&self) -> Option<LifecycleAttempt> {
         self.receipts.values().find_map(|receipt| match receipt {
             Receipt::Pending(attempt) => Some(*attempt),
-            _ => None,
+            Receipt::Complete { .. } => None,
         })
     }
 

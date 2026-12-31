@@ -393,7 +393,7 @@ async fn managed_child_snapshots_default_ceiling_within_the_relay_deadline() {
 async fn read_managed_reply(client: &mut ChildClient) -> Message {
     let mut heartbeat = tokio::time::interval(wire::KEEPALIVE_INTERVAL);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut nonce = 1u64;
+    let mut nonce = 1_u64;
     let mut ping_pending = false;
     let mut reply = None;
     let exchange = async {
@@ -1256,8 +1256,8 @@ impl BrokerHarness {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
-            });
-        }
+            })
+        };
         let child = command.spawn().unwrap();
         drop(guest);
         control.set_nonblocking(true).unwrap();
@@ -1346,7 +1346,7 @@ impl Harness for BrokerHarness {
         self.client.as_mut().unwrap().call(request).await
     }
     async fn progress(&mut self) {
-        self.client.as_mut().unwrap().progress().await
+        self.client.as_mut().unwrap().progress().await;
     }
     fn stream_reserved(&self, stream: u64) -> bool {
         self.client.as_ref().unwrap().stream_reserved(stream)
@@ -2579,9 +2579,7 @@ impl Target for Panicking {
     fn invoke(&mut self, request: Request) -> Reply {
         let mutation = request.mutation.unwrap_or(0);
         self.log.push(format!("start {mutation}"));
-        if mutation == 1 {
-            panic!("mutation 1 panics");
-        }
+        assert!(mutation != 1, "mutation 1 panics");
         Reply::Error(Error::Conflict)
     }
 }

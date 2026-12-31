@@ -2,12 +2,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
-  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,6 +38,20 @@ import {
   triggerIssues,
   workloadCapabilities,
 } from './check-coverage.mjs';
+import {
+  concurrencyGroup,
+  condition,
+  coreJobsInput,
+  coreResultsOutput,
+  gateEnv,
+  gateName,
+  gateTimeout,
+  proofUpload,
+  runName,
+} from './ci-plan.mjs';
+import { derive as deriveContainer, rustRuns as containerRuns } from './container.coverage.mjs';
+import { mcpTools } from './mcp.coverage.mjs';
+import { rustRuns as vmRuns } from './vm.coverage.mjs';
 
 test('workload driver methods, reconciliation states and limits are derived from Rust', () => {
   const { trait, state, limit } = workloadCapabilities();
@@ -64,20 +76,6 @@ test('workload driver methods, reconciliation states and limits are derived from
     'SERVICE_OBSERVATION_STALE_SECONDS',
   ]);
 });
-
-import {
-  concurrencyGroup,
-  condition,
-  coreJobsInput,
-  coreResultsOutput,
-  gateEnv,
-  gateName,
-  gateTimeout,
-  proofUpload,
-  runName,
-} from './ci-plan.mjs';
-import { derive as deriveContainer, rustRuns as containerRuns } from './container.coverage.mjs';
-import { rustRuns as vmRuns } from './vm.coverage.mjs';
 
 test('Swift inventory selects the workflow filter within the registered target', () => {
   const inventory = [
@@ -106,8 +104,6 @@ test('privileged inventory selects only its explicitly launched ignored cases', 
   assert.throws(() => selectRustTests(all, ignored, ['missing']), /Missing explicit ignored test/);
   assert.throws(() => selectRustTests(all, ignored, ['portable']), /Missing explicit ignored test/);
 });
-
-import { mcpTools } from './mcp.coverage.mjs';
 
 test('MCP tool inventory derives both plain and scoped tool definitions', () => {
   const sources = [
@@ -170,7 +166,7 @@ function fixture() {
           steps: [
             { run: 'node tools/ci/ci-gate.mjs', env: { ...gateEnv } },
             {
-              uses: 'actions/upload-artifact@' + 'a'.repeat(40),
+              uses: `actions/upload-artifact@${'a'.repeat(40)}`,
               if: proofUpload.if,
               with: { ...proofUpload.with },
             },
@@ -260,9 +256,12 @@ test('all references to split Rust suites point to a job that runs their target'
   );
   for (const { checks } of map.coverage) {
     for (const { job, tests = [] } of checks) {
-      if (!targets.has(job)) continue;
-      for (const name of tests)
+      if (!targets.has(job)) {
+        continue;
+      }
+      for (const name of tests) {
         assert.ok(targets.get(job).has(name.split('::', 1)[0]), `${job} does not run ${name}`);
+      }
     }
   }
 });
@@ -317,7 +316,9 @@ test('the lab jobs run each Node suite once and check native ACLs on macOS', () 
     assert.deepEqual(registeredRunners[job], [runner]);
     assert.equal(localSuites[job].steps.at(-1).run, check);
     const suites = ['node --test tools/lab/lab.test.mjs tools/lab/acceptance/results.test.mjs'];
-    if (id === 'lab-macos') suites.push('node --test tools/release/install.test.mjs');
+    if (id === 'lab-macos') {
+      suites.push('node --test tools/release/install.test.mjs');
+    }
     assert.deepEqual(
       commands[job].filter((command) => command.startsWith('node ')),
       [check, ...suites],
@@ -582,7 +583,9 @@ test('lease inventory rejects a configuration that drops a pinned property', () 
   try {
     const source = new URL('../../src/core/cluster/models/lease/', import.meta.url);
     for (const file of readdirSync(source)) {
-      if (/\.(cfg|tla|sh)$/.test(file)) copyFileSync(new URL(file, source), join(directory, file));
+      if (/\.(cfg|tla|sh)$/.test(file)) {
+        copyFileSync(new URL(file, source), join(directory, file));
+      }
     }
     const config = join(directory, 'RaftProjectionPairSix.cfg');
     const original = readFileSync(config, 'utf8');
@@ -625,7 +628,7 @@ test('a selected lease job checks only its own suite mappings', () => {
   data.sources = {};
   data.map.coverage = data.map.coverage.flatMap((group) => {
     const checks = group.checks.filter((check) => check.job === selectedJob);
-    return checks.length ? [{ ...group, checks }] : [];
+    return checks.length > 0 ? [{ ...group, checks }] : [];
   });
   assert.doesNotThrow(() => checkRegistry({ ...data, selectedJob }));
   data.map.coverage.at(-1).checks[0].tests = [];
@@ -744,8 +747,9 @@ test('every workflow job runs on a free standard runner', () => {
     matrix({ include: [{ os: 'windows-2025' }] }),
     matrix({ os: ['macos-15'], include: [{ extra: true }] }),
     { uses: './.github/workflows/core.yaml' },
-  ])
+  ]) {
     assert.equal(refused(job), 0, JSON.stringify(job));
+  }
   for (const job of [
     {},
     { 'runs-on': 'ubuntu-24.04-16core' },
@@ -764,8 +768,9 @@ test('every workflow job runs on a free standard runner', () => {
     matrix({ os: ['ubuntu-24.04'], include: '${{ fromJSON(needs.plan.outputs.more) }}' }),
     matrix({}),
     matrix('${{ fromJSON(needs.plan.outputs.build) }}'),
-  ])
+  ]) {
     assert.equal(refused(job), 1, JSON.stringify(job));
+  }
 });
 
 test('supervisor registration derives the Rust surface and requires mapped proofs', async () => {
@@ -788,7 +793,7 @@ test('supervisor registration derives the Rust surface and requires mapped proof
 test('container registration derives its contract and requires a real native fixture', () => {
   const sources = {};
   deriveContainer((kind, names) => {
-    sources[kind] = names.map((name) => kind + ':' + name);
+    sources[kind] = names.map((name) => `${kind}:${name}`);
   }, rustMembers);
   assert.ok(sources['container-operation'].includes('container-operation:seal_operations_through'));
   assert.ok(sources['container-operation'].includes('container-operation:AttachedNetwork.open'));
@@ -844,18 +849,21 @@ test('Firecracker inventory runs both setup refusals with the other variable set
   const spec = vmRuns.find((run) => run.job === 'core/vm-firecracker');
   const variables = ['CNV_FC_STORE', 'CNV_FC_FIXTURE_NS'];
   const previous = variables.map((variable) => process.env[variable]);
-  for (const variable of variables) process.env[variable] = 'set';
+  for (const variable of variables) {
+    process.env[variable] = 'set';
+  }
   const withheld = [];
   try {
     const result = rustInventory(spec, new Set(), {
       invokeTest(file, args) {
-        if (file === 'cargo')
+        if (file === 'cargo') {
           return JSON.stringify({
             reason: 'compiler-artifact',
             executable: 'fixture',
             profile: { test: true },
             target: { name: 'firecracker_native', kind: ['test'] },
           });
+        }
         assert.equal(file, 'fixture');
         assert.deepEqual(args, ['--list', '--format', 'terse']);
         assert.deepEqual(withheld, variables);
@@ -873,8 +881,11 @@ test('Firecracker inventory runs both setup refusals with the other variable set
     assert.deepEqual([...result.names], ['firecracker_native::boot']);
   } finally {
     for (const [index, variable] of variables.entries()) {
-      if (previous[index] === undefined) delete process.env[variable];
-      else process.env[variable] = previous[index];
+      if (previous[index] === undefined) {
+        delete process.env[variable];
+      } else {
+        process.env[variable] = previous[index];
+      }
     }
   }
 });
@@ -994,7 +1005,9 @@ test('client and daemon status commands have separate coverage IDs', () => {
           )
           .join('\n');
       }
-      if (args.includes('--list')) return '';
+      if (args.includes('--list')) {
+        return '';
+      }
       const module = file === 'canaverald' ? 'local_cli' : 'cli';
       assert.equal(args[1], `${module}::tests::subcommand_inventory`);
       return 'CORE_CLI_SUBCOMMANDS=["status"]\nCORE_INSTALLER_CLI_FLAGS=[]';
@@ -1010,13 +1023,14 @@ test('Windows installer inventory never invokes Unix command discovery', () => {
     {},
     {
       invokeTest(file, args) {
-        if (file === 'cargo')
+        if (file === 'cargo') {
           return JSON.stringify({
             reason: 'compiler-artifact',
             executable: 'canaverald.exe',
             profile: { test: true },
             target: { name: 'canaverald', kind: ['bin'] },
           });
+        }
         assert.ok(args.includes('--list'));
         return args.includes('--ignored') ? '' : 'installer_test: test\n';
       },

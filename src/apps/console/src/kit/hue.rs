@@ -8,24 +8,24 @@ use super::{look::palette, system::contrast};
 use crate::model::{map::COLOURS, palette::Rgb};
 
 const LIGHT: [Rgb; COLOURS] = [
-    Rgb(0x3b6fd4),
-    Rgb(0x1f8a66),
-    Rgb(0xc2641c),
-    Rgb(0x8a4fd0),
-    Rgb(0xc03f7a),
-    Rgb(0x1b8299),
-    Rgb(0x857a14),
+    Rgb(0x003b_6fd4),
+    Rgb(0x001f_8a66),
+    Rgb(0x00c2_641c),
+    Rgb(0x008a_4fd0),
+    Rgb(0x00c0_3f7a),
+    Rgb(0x001b_8299),
+    Rgb(0x0085_7a14),
 ];
 const DARK: [Rgb; COLOURS] = [
-    Rgb(0x7aa7f7),
-    Rgb(0x7dd3b0),
-    Rgb(0xf0a060),
-    Rgb(0xc49bf5),
-    Rgb(0xee8fb5),
-    Rgb(0x5fc4d6),
-    Rgb(0xc9bd5a),
+    Rgb(0x007a_a7f7),
+    Rgb(0x007d_d3b0),
+    Rgb(0x00f0_a060),
+    Rgb(0x00c4_9bf5),
+    Rgb(0x00ee_8fb5),
+    Rgb(0x005f_c4d6),
+    Rgb(0x00c9_bd5a),
 ];
-const FULL: [Rgb; 2] = [Rgb(0xb07608), Rgb(0xffdfa0)];
+const FULL: [Rgb; 2] = [Rgb(0x00b0_7608), Rgb(0x00ff_dfa0)];
 
 /// One of the colours for apps, counted round.
 pub fn hue(index: usize, cx: &App) -> Hsla {

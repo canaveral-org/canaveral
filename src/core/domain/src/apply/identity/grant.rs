@@ -21,7 +21,7 @@ pub(in crate::apply) enum GrantActor {
 /// A positive policy decision. The lifetime ties it to the reader it was made
 /// on, so a grant cannot outlive the snapshot it was checked against.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 pub(in crate::apply) struct Grant<'r> {
     actor: GrantActor,
     action: Action,
@@ -32,7 +32,7 @@ pub(in crate::apply) struct Grant<'r> {
 #[cfg(any(test, feature = "testing"))]
 impl Grant<'_> {
     /// A grant a scripted Identity decided, for other owners' tests.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
     pub(in crate::apply) fn scripted(actor: GrantActor, action: Action, target: Target) -> Self {
         Self {
             actor,
@@ -43,7 +43,7 @@ impl Grant<'_> {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 impl Grant<'_> {
     pub(in crate::apply) fn actor(&self) -> GrantActor {
         self.actor
@@ -61,13 +61,13 @@ impl Grant<'_> {
 impl Identity {
     pub(in crate::apply) fn grant_actor(self) -> GrantActor {
         match self {
-            Identity::Anonymous | Identity::Join(_) => GrantActor::Anonymous,
-            Identity::Revoked => GrantActor::Revoked,
-            Identity::Node(node) => GrantActor::Node(node),
-            Identity::Internal => GrantActor::Internal,
-            Identity::Setup { .. } => GrantActor::Setup,
-            Identity::Key { object, read, .. } => GrantActor::ProjectKey { object, read },
-            Identity::Person {
+            Self::Anonymous | Self::Join(_) => GrantActor::Anonymous,
+            Self::Revoked => GrantActor::Revoked,
+            Self::Node(node) => GrantActor::Node(node),
+            Self::Internal => GrantActor::Internal,
+            Self::Setup { .. } => GrantActor::Setup,
+            Self::Key { object, read, .. } => GrantActor::ProjectKey { object, read },
+            Self::Person {
                 account, operator, ..
             } => GrantActor::Account {
                 id: account,
@@ -79,7 +79,7 @@ impl Identity {
     /// The account behind a signed-in person, `None` for any other caller.
     pub(in crate::apply) fn account(self) -> Option<Uuid> {
         match self {
-            Identity::Person { account, .. } => Some(account),
+            Self::Person { account, .. } => Some(account),
             _ => None,
         }
     }
@@ -87,21 +87,21 @@ impl Identity {
     /// True for a project key that may write but cannot read the project,
     /// so a write answers with a receipt and not the resource.
     pub(in crate::apply) fn write_only(self) -> bool {
-        matches!(self, Identity::Key { read: false, .. })
+        matches!(self, Self::Key { read: false, .. })
     }
 
     /// The project rule that decides this caller's command. Only a person's
     /// rights depend on it.
     pub(in crate::apply) fn rules(self) -> ProjectRules {
         match self {
-            Identity::Person { rules, .. } => rules,
+            Self::Person { rules, .. } => rules,
             _ => ProjectRules::CURRENT,
         }
     }
 
     /// True for a signed-in person who is an operator.
     pub(in crate::apply) fn is_operator(self) -> bool {
-        matches!(self, Identity::Person { operator: true, .. })
+        matches!(self, Self::Person { operator: true, .. })
     }
 
     /// The principal a public route's receipt is stored under, for callers
@@ -110,24 +110,22 @@ impl Identity {
     /// answer `None` here.
     pub(in crate::apply) fn receipt_principal(self) -> Option<ReceiptPrincipal> {
         match self {
-            Identity::Person { account, .. } => Some(ReceiptPrincipal::Account(account)),
-            Identity::Setup { verifier, .. } => Some(ReceiptPrincipal::Setup(verifier)),
-            Identity::Node(node) => Some(ReceiptPrincipal::Node(node)),
-            Identity::Join(verifier) => Some(ReceiptPrincipal::Join(verifier)),
-            Identity::Anonymous | Identity::Revoked | Identity::Internal | Identity::Key { .. } => {
-                None
-            }
+            Self::Person { account, .. } => Some(ReceiptPrincipal::Account(account)),
+            Self::Setup { verifier, .. } => Some(ReceiptPrincipal::Setup(verifier)),
+            Self::Node(node) => Some(ReceiptPrincipal::Node(node)),
+            Self::Join(verifier) => Some(ReceiptPrincipal::Join(verifier)),
+            Self::Anonymous | Self::Revoked | Self::Internal | Self::Key { .. } => None,
         }
     }
 }
 
 /// Decide whether `identity` may take `action` on `target`, on `reader`.
-pub(in crate::apply) fn authorize<'r>(
-    reader: &'r impl Reader,
+pub(in crate::apply) fn authorize(
+    reader: &impl Reader,
     identity: Identity,
     action: Action,
     target: Target,
-) -> Decision<Grant<'r>> {
+) -> Decision<Grant<'_>> {
     let actor = identity.grant_actor();
     let (org, project) = target.scopes();
     let mut visible = matches!(target, Target::Public | Target::Installation);

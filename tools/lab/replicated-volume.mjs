@@ -23,9 +23,11 @@ const claim =
   'Synchronous DRBD 9 protocol C on a private link with a diskless third vote. ' +
   'The former primary retained its open descriptor across loss of quorum. ' +
   'Measured on three disposable guests sharing one Mac. No installed daemon, production failover or timing qualification.';
-export const blockDigest = (run, name) => sha256((run + '/' + name).repeat(256).slice(0, 4096));
+export const blockDigest = (run, name) => sha256(`${run}/${name}`.repeat(256).slice(0, 4096));
 function need(ok, message, kind = 'failed') {
-  if (!ok) throw new VolumeError(kind, message);
+  if (!ok) {
+    throw new VolumeError(kind, message);
+  }
 }
 
 export function record(line, slot, verb, run, boots) {
@@ -57,7 +59,9 @@ export function record(line, slot, verb, run, boots) {
     'inconclusive',
   );
   boots[slot] = { boot, time };
-  if (verb !== 'status') return value;
+  if (verb !== 'status') {
+    return value;
+  }
   let data;
   try {
     data = JSON.parse(value);
@@ -65,7 +69,7 @@ export function record(line, slot, verb, run, boots) {
     throw new VolumeError('inconclusive', 'bad kernel status');
   }
   need(
-    data?.name === 'cvl-' + run &&
+    data?.name === `cvl-${run}` &&
       data['node-id'] === node(slot) &&
       data.devices?.length === 1 &&
       data.devices[0].minor === 71 &&
@@ -79,7 +83,7 @@ export function record(line, slot, verb, run, boots) {
     const disk = connection.peer_devices?.[0];
     const path = connection.paths?.[0];
     const endpoint = (p, s) =>
-      p?.address === '10.77.0.' + (node(s) + 1) && p.port === 7789 && p.family === 'ipv4';
+      p?.address === `10.77.0.${node(s) + 1}` && p.port === 7789 && p.family === 'ipv4';
     need(
       peer &&
         peer !== slot &&
@@ -123,7 +127,15 @@ export function converged(
   },
 ) {
   const role = (s) => (s === primary || (s === 'a' && partition) ? 'Primary' : 'Secondary');
-  const disk = (s) => (s === 'c' ? 'Diskless' : blank ? 'Inconsistent' : 'UpToDate');
+  const disk = (s) => {
+    if (s === 'c') {
+      return 'Diskless';
+    }
+    if (blank) {
+      return 'Inconsistent';
+    }
+    return 'UpToDate';
+  };
   return slots.every((s) => {
     const v = views[s];
     if (
@@ -131,10 +143,13 @@ export function converged(
       v.disk !== disk(s) ||
       v.quorum !== (s !== isolated) ||
       v.open !== (s === held)
-    )
+    ) {
       return false;
+    }
     return slots.every((p) => {
-      if (p === s) return true;
+      if (p === s) {
+        return true;
+      }
       const link = v.peers[p];
       if (s === isolated || p === isolated) {
         return (
@@ -158,22 +173,28 @@ export function converged(
 
 export async function prove({ run, call, observe, maxSamples = 100, pause = delay, service }) {
   const expect = async (slot, verb, value) => {
-    need((await call(slot, verb)) === value, slot + ' unexpected ' + verb);
+    need((await call(slot, verb)) === value, `${slot} unexpected ${verb}`);
   };
   const full = async (verb, value) => {
-    for (const slot of slots) await expect(slot, verb, value);
+    for (const slot of slots) {
+      await expect(slot, verb, value);
+    }
   };
   const settle = async (name, state) => {
     for (let i = 0; i < maxSamples; i++) {
       const views = {};
-      for (const slot of slots) views[slot] = await call(slot, 'status');
+      for (const slot of slots) {
+        views[slot] = await call(slot, 'status');
+      }
       if (converged(views, state)) {
         observe(name, views);
         return;
       }
-      if (i + 1 < maxSamples) await pause(500);
+      if (i + 1 < maxSamples) {
+        await pause(500);
+      }
     }
-    throw new VolumeError('inconclusive', 'no converged view at ' + name);
+    throw new VolumeError('inconclusive', `no converged view at ${name}`);
   };
   const first = blockDigest(run, 'first');
   const second = blockDigest(run, 'second');
@@ -215,7 +236,9 @@ export async function prove({ run, call, observe, maxSamples = 100, pause = dela
   await settle('resynchronised', { primary: 'b' });
   await copies(second, second);
   await expect('b', 'secondary', 'secondary');
-  for (const slot of ['c', 'b', 'a']) await expect(slot, 'down', 'down');
+  for (const slot of ['c', 'b', 'a']) {
+    await expect(slot, 'down', 'down');
+  }
   await copies(second, second);
 }
 
@@ -238,13 +261,27 @@ export async function main(
     return exitCodes.refused;
   }
   const run = options.cleanupRun ?? randomBytes(8).toString('hex');
-  const mode = options.cleanupRun ? 'cleanup' : serviceFor ? 'service' : 'partition';
-  const scope = options.cleanupRun ? null : serviceFor ? serviceClaim : claim;
+  let mode;
+  if (options.cleanupRun) {
+    mode = 'cleanup';
+  } else if (serviceFor) {
+    mode = 'service';
+  } else {
+    mode = 'partition';
+  }
+  let scope;
+  if (options.cleanupRun) {
+    scope = null;
+  } else if (serviceFor) {
+    scope = serviceClaim;
+  } else {
+    scope = claim;
+  }
   const started = new Date().toISOString();
   const checkpoints = [];
   const metadata = { run, mode, started, source, claim: scope };
   evidence.write('run.json', metadata);
-  console.error('replicated-volume run ' + run + ' (resume cleanup with --cleanup=' + run + ')');
+  console.error(`replicated-volume run ${run} (resume cleanup with --cleanup=${run})`);
   const script = readFileSync(
     new URL('./replicated-volume-guest.sh', import.meta.url),
     'utf8',
@@ -256,13 +293,19 @@ export async function main(
     labRunner({ lab: fileURLToPath(new URL('./lab', import.meta.url)), script, run, env });
   const control = new AbortController();
   const abort = () => control.abort();
-  for (const name of ['SIGINT', 'SIGTERM']) process.on(name, abort);
+  for (const name of ['SIGINT', 'SIGTERM']) {
+    process.on(name, abort);
+  }
   const boots = {};
   const touched = new Set(options.cleanupRun ? slots : []);
   const call = async (slot, verb) => {
     const signal = verb === 'cleanup' ? undefined : control.signal;
-    if (signal?.aborted) throw new VolumeError('interrupted', 'interrupted');
-    if (verb === 'prepare') touched.add(slot);
+    if (signal?.aborted) {
+      throw new VolumeError('interrupted', 'interrupted');
+    }
+    if (verb === 'prepare') {
+      touched.add(slot);
+    }
     const timeoutS = serviceFor ? ({ prepare: 300, cold: 600 }[verb] ?? 90) : 90;
     const result = await invoke({
       role: roles[slot],
@@ -273,16 +316,15 @@ export async function main(
     });
     if (result.code !== 0 || result.aborted || result.timedOut) {
       evidence.event('error', { slot, verb, exit: result.code, stderr: result.stderr });
-      throw new VolumeError(
-        result.aborted
-          ? 'interrupted'
-          : result.timedOut
-            ? 'inconclusive'
-            : verb === 'preflight'
-              ? 'refused'
-              : 'failed',
-        slot + ' failed ' + verb,
-      );
+      let kind = 'failed';
+      if (result.aborted) {
+        kind = 'interrupted';
+      } else if (result.timedOut) {
+        kind = 'inconclusive';
+      } else if (verb === 'preflight') {
+        kind = 'refused';
+      }
+      throw new VolumeError(kind, `${slot} failed ${verb}`);
     }
     const value = record(result.stdout, slot, verb, run, boots);
     evidence.event('observation', { slot, verb, ...boots[slot], value });
@@ -298,12 +340,15 @@ export async function main(
   let readyForCleanup = !serviceFor;
   try {
     const service = serviceFor?.({ run, env, evidence, boots, signal: control.signal });
-    if (!options.cleanupRun) await prove({ run, call, observe, maxSamples, pause, service });
+    if (!options.cleanupRun) {
+      await prove({ run, call, observe, maxSamples, pause, service });
+    }
     // Stop before removing either replica when any service or export is
     // still present. An interrupted handoff needs operator inspection.
     if (serviceFor) {
-      for (const slot of slots)
-        need((await call(slot, 'pre-clean')) === 'idle', slot + ' still in use');
+      for (const slot of slots) {
+        need((await call(slot, 'pre-clean')) === 'idle', `${slot} still in use`);
+      }
       readyForCleanup = true;
     }
   } catch (error) {
@@ -311,7 +356,9 @@ export async function main(
     message = error.message;
   } finally {
     for (const slot of ['a', 'b', 'c']) {
-      if (!touched.has(slot)) continue;
+      if (!touched.has(slot)) {
+        continue;
+      }
       if (!readyForCleanup) {
         residues.push(slot);
         continue;
@@ -320,14 +367,24 @@ export async function main(
         need((await call(slot, 'cleanup')) === 'clean', 'guest still busy');
       } catch {
         residues.push(slot);
-        if (serviceFor) readyForCleanup = false;
+        if (serviceFor) {
+          readyForCleanup = false;
+        }
       }
     }
-    for (const name of ['SIGINT', 'SIGTERM']) process.off(name, abort);
+    for (const name of ['SIGINT', 'SIGTERM']) {
+      process.off(name, abort);
+    }
   }
-  if (control.signal.aborted) status = 'interrupted';
-  if (status !== 'interrupted' && residues.length) status = 'failed';
-  if (status === 'passed' && options.cleanupRun) status = 'cleaned';
+  if (control.signal.aborted) {
+    status = 'interrupted';
+  }
+  if (status !== 'interrupted' && residues.length > 0) {
+    status = 'failed';
+  }
+  if (status === 'passed' && options.cleanupRun) {
+    status = 'cleaned';
+  }
   const cleanup = { clean: residues.length === 0, residues };
   evidence.write('result.json', {
     ...metadata,
@@ -337,10 +394,13 @@ export async function main(
     checkpoints,
     cleanup,
   });
-  console.error('replicated-volume ' + status + (message ? ' (' + message + ')' : ''));
-  if (!cleanup.clean) console.error('Inspect leftover resources on slots ' + residues.join(', '));
+  console.error(`replicated-volume ${status}${message ? ` (${message})` : ''}`);
+  if (!cleanup.clean) {
+    console.error(`Inspect leftover resources on slots ${residues.join(', ')}`);
+  }
   return exitCodes[status];
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   process.exitCode = await main(process.argv.slice(2));
+}

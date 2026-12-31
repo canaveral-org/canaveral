@@ -171,9 +171,7 @@ impl Lapse {
 fn in_transit(error: &Failure) -> bool {
     matches!(
         error,
-        Failure::Network
-            | Failure::Api(ErrorCode::ControlLeaderRequired)
-            | Failure::Api(ErrorCode::Unavailable)
+        Failure::Network | Failure::Api(ErrorCode::ControlLeaderRequired | ErrorCode::Unavailable)
     )
 }
 
@@ -373,12 +371,11 @@ pub(super) fn resolve<H>(
     own: impl Fn(&ProjectEndpoint) -> Option<H>,
     reachable: impl Fn(&ProjectNetworkSlice) -> bool,
 ) -> Option<(Vec<H>, Vec<std::net::Ipv4Addr>)> {
-    let (page, rows, current): (_, Vec<_>, _) = match evidence.snapshot(now) {
-        Some(page) => (page, evidence.live(now, service, replica).collect(), true),
-        None => {
-            let page = evidence.cut_off(now)?;
-            (page, rows(page, service, replica).collect(), false)
-        }
+    let (page, rows, current): (_, Vec<_>, _) = if let Some(page) = evidence.snapshot(now) {
+        (page, evidence.live(now, service, replica).collect(), true)
+    } else {
+        let page = evidence.cut_off(now)?;
+        (page, rows(page, service, replica).collect(), false)
     };
     let mut local = Vec::new();
     let mut remote = Vec::new();
@@ -420,17 +417,20 @@ pub(super) fn dns_target(name: &str) -> Option<(Uuid, Option<u16>)> {
 /// like a technical name to itself.
 fn readable(name: &str) -> bool {
     name != "canaveral-ingress"
-        && !name
+        && name
             .strip_prefix("svc-")
             .and_then(|rest| rest.get(..36))
-            .is_some_and(|id| Uuid::try_parse(id).is_ok())
+            .is_none_or(|id| Uuid::try_parse(id).is_err())
 }
 
 /// The resolver's answer for one project name. A label control can never
 /// publish is NXDOMAIN without consulting `published`, so it stays NXDOMAIN
 /// while control is unreachable or the evidence has lapsed. For any other
 /// name `published` answers, and `None` is SERVFAIL.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) fn dns_answer(
     name: &ProjectName,
     published: impl FnOnce() -> Option<ProjectAnswer>,
@@ -490,7 +490,7 @@ pub(super) fn local_name(
     work: PermanentWork,
     local_until: Option<Instant>,
 ) -> Result<(), Lapse> {
-    if !local_until.is_some_and(|until| now < until) {
+    if local_until.is_none_or(|until| now >= until) {
         return Err(Lapse::SupervisionLapsed);
     }
     let evidence = evidence.ok_or(Lapse::ReadFailed)?;
@@ -618,7 +618,10 @@ impl Exchange {
 /// never wait for the outcome. So does a control that stops while it
 /// answers: once it has published names, the first such read only fails, and
 /// the last page keeps answering until the next one.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub(super) async fn request(
     member: &member::MemberState,
     expected: SubjectId,
@@ -1329,7 +1332,7 @@ mod tests {
         assert!(exchange.unanswered(at(40), at(41)));
 
         for between in [Exchange::failed, |exchange: &Exchange| {
-            exchange.answered(true, std::time::Instant::now())
+            exchange.answered(true, std::time::Instant::now());
         }] {
             between(&exchange);
             assert!(!exchange.unanswered(at(50), at(51)));
@@ -1656,7 +1659,7 @@ mod tests {
         evidence.set(shared(70, 90, false), time(60_600), time(60_601));
         assert_eq!(
             answer(&evidence, time(60_700), running).unwrap().0,
-            [0u64; 0]
+            [0_u64; 0]
         );
         assert_eq!(
             local_name(Some(&evidence), time(60_700), work(), running),
@@ -1666,7 +1669,7 @@ mod tests {
         evidence.failed(time(61_300), &Failure::Network);
         assert_eq!(
             answer(&evidence, time(65_000), running).unwrap().0,
-            [0u64; 0]
+            [0_u64; 0]
         );
     }
 

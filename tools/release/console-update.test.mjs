@@ -33,15 +33,15 @@ const pair = () => {
   const { privateKey } = generateKeyPairSync('ed25519');
   return { pem: privateKey.export({ type: 'pkcs8', format: 'pem' }), text: publicText(privateKey) };
 };
-const PREVIEW = pair(),
-  STABLE = pair(),
-  OTHER = pair();
+const PREVIEW = pair();
+const STABLE = pair();
+const OTHER = pair();
 const ENV = {
   CONSOLE_PREVIEW_UPDATE_PUBLIC_KEY: PREVIEW.text,
   CONSOLE_STABLE_UPDATE_PUBLIC_KEY: STABLE.text,
 };
-const preview = { ...ENV, CONSOLE_UPDATE_KEY: PREVIEW.pem },
-  stable = { ...ENV, CONSOLE_UPDATE_KEY: STABLE.pem };
+const preview = { ...ENV, CONSOLE_UPDATE_KEY: PREVIEW.pem };
+const stable = { ...ENV, CONSOLE_UPDATE_KEY: STABLE.pem };
 
 const temporary = (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'canaveral-console-update-'));
@@ -51,9 +51,9 @@ const temporary = (t) => {
 
 /** A dev build in `<root>/dev-<number>`, around an app that stands for a notarised one. */
 function dev(root, number, { env = preview, keys = `${PREVIEW.text},${STABLE.text}` } = {}) {
-  const app = join(root, `app-${number}`),
-    zip = join(root, `${number}.zip`),
-    output = join(root, `dev-${number}`);
+  const app = join(root, `app-${number}`);
+  const zip = join(root, `${number}.zip`);
+  const output = join(root, `dev-${number}`);
   mkdirSync(join(app, 'Contents/MacOS'), { recursive: true });
   writeFileSync(join(app, 'Contents/MacOS', EXECUTABLE), `binary ${keys}`);
   writeFileSync(zip, `archive ${number}`);
@@ -104,8 +104,8 @@ function memory() {
 }
 
 test('a build is signed for its own track only', (t) => {
-  const root = temporary(t),
-    directory = dev(root, 7);
+  const root = temporary(t);
+  const directory = dev(root, 7);
   const manifest = readBuild(directory, ENV);
   assert.deepEqual(
     { track: manifest.track, build: manifest.build, version: manifest.version },
@@ -133,10 +133,10 @@ test('a build is signed for its own track only', (t) => {
 });
 
 test('promotion keeps the archive and changes only the track', (t) => {
-  const root = temporary(t),
-    from = dev(root, 7),
-    nightly = join(root, 'nightly'),
-    last = join(root, 'stable');
+  const root = temporary(t);
+  const from = dev(root, 7);
+  const nightly = join(root, 'nightly');
+  const last = join(root, 'stable');
   promote({ from, track: 'nightly', output: nightly, env: preview });
   promote({ from: nightly, track: 'stable', output: last, env: stable });
   const [before, after] = [readBuild(from, ENV), readBuild(last, ENV)];
@@ -148,8 +148,8 @@ test('promotion keeps the archive and changes only the track', (t) => {
 });
 
 test('a changed archive and a missing or wrong key are refused', (t) => {
-  const root = temporary(t),
-    directory = dev(root, 7);
+  const root = temporary(t);
+  const directory = dev(root, 7);
   appendFileSync(join(directory, readBuild(directory, ENV).archive.name), '!');
   assert.throws(() => readBuild(directory, ENV), /does not match update\.json/);
   assert.throws(
@@ -170,8 +170,8 @@ test('a changed archive and a missing or wrong key are refused', (t) => {
 });
 
 test('the key of a track can be replaced while old builds still update', (t) => {
-  const root = temporary(t),
-    both = { ...ENV, CONSOLE_PREVIEW_UPDATE_PUBLIC_KEY: `${PREVIEW.text},${OTHER.text}` };
+  const root = temporary(t);
+  const both = { ...ENV, CONSOLE_PREVIEW_UPDATE_PUBLIC_KEY: `${PREVIEW.text},${OTHER.text}` };
   const keys = `${PREVIEW.text},${OTHER.text},${STABLE.text}`;
   assert.equal(
     readBuild(dev(root, 7, { env: { ...both, CONSOLE_UPDATE_KEY: PREVIEW.pem }, keys }), both)
@@ -185,10 +185,11 @@ test('the key of a track can be replaced while old builds still update', (t) => 
 });
 
 test('a build becomes a release of its own and old previews go', async (t) => {
-  const root = temporary(t),
-    destination = memory();
-  for (const number of [1, 2, 3])
+  const root = temporary(t);
+  const destination = memory();
+  for (const number of [1, 2, 3]) {
     await publish({ assets: dev(root, number), destination, env: ENV, keep: { dev: 2 } });
+  }
   assert.deepEqual(
     destination.releases.map(({ tag, state, prerelease }) => ({ tag, state, prerelease })),
     [
@@ -225,10 +226,12 @@ test('a build becomes a release of its own and old previews go', async (t) => {
 });
 
 test('a track takes a newer build of the track before it, never an older one', async () => {
-  const destination = memory(),
-    add = (tag, state = 'published') => destination.releases.push({ tag, state });
+  const destination = memory();
+  const add = (tag, state = 'published') => destination.releases.push({ tag, state });
   assert.equal(await next({ destination, track: 'nightly' }), null);
-  for (const tag of ['console-dev-9', 'console-dev-10', 'console-nightly-9', 'v1.0.0']) add(tag);
+  for (const tag of ['console-dev-9', 'console-dev-10', 'console-nightly-9', 'v1.0.0']) {
+    add(tag);
+  }
   add('console-dev-11', 'draft');
   assert.deepEqual(await next({ destination, track: 'nightly' }), {
     build: 10,
@@ -247,8 +250,8 @@ test('a track takes a newer build of the track before it, never an older one', a
 });
 
 test('nightly takes the last dev build of an earlier day', async () => {
-  const destination = memory(),
-    day = 24 * 60 * 60 * 1000;
+  const destination = memory();
+  const day = 24 * 60 * 60 * 1000;
   const add = (tag, published) => destination.releases.push({ tag, state: 'published', published });
   add('console-dev-12', 2 * day + 5);
   assert.equal(await next({ destination, track: 'nightly', before: 2 * day }), null);
@@ -306,7 +309,9 @@ test('new keys go to GitHub only, each private half to its own environment', () 
     (existing, tags = []) =>
     (command, args, input) => {
       calls.push({ args, input });
-      if (args[1]?.includes('/matching-refs/')) return JSON.stringify(tags);
+      if (args[1]?.includes('/matching-refs/')) {
+        return JSON.stringify(tags);
+      }
       return args[1] === 'list' ? JSON.stringify(existing) : '';
     };
   const printed = newKeys({ repository: 'o/r', run: run([]) });
@@ -377,7 +382,7 @@ test('the signed description that the Console reads keeps its form', () => {
     manifest,
     signature,
   } = JSON.parse(readFileSync(new URL('./fixtures/console-update.json', import.meta.url)));
-  assert.equal(JSON.stringify(checkManifest(JSON.parse(manifest)), null, 2) + '\n', manifest);
+  assert.equal(`${JSON.stringify(checkManifest(JSON.parse(manifest)), null, 2)}\n`, manifest);
   const publicKey = createPublicKey({
     format: 'jwk',
     key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(key, 'base64').toString('base64url') },

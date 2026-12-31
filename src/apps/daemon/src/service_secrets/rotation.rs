@@ -385,7 +385,7 @@ impl Custody {
                 Ok(())
             }
             Outcome::V1(Applied::Rejected(code)) => Err(code),
-            _ => Err(ErrorCode::Internal),
+            Outcome::V1(_) => Err(ErrorCode::Internal),
         }
     }
 

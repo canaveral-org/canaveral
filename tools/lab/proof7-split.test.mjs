@@ -33,7 +33,7 @@ import {
   runProof7Split,
 } from './proof7-split.mjs';
 
-const names = ['c1', 'c2', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const execution = '40000000-0000-0000-0000-000000000001';
@@ -80,7 +80,7 @@ function receipt(changes = {}) {
         host_link: 'cvl-mesh-host',
         interface: 'cnvwg0',
         endpoint: `198.18.124.${i < 2 ? i + 1 : i + 3}`,
-        port: 51820,
+        port: 51_820,
       },
       ...(i >= 2 && { placement: { roster_loaded: true } }),
     })),
@@ -109,7 +109,7 @@ const profileBytes = ({ executions = [execution, bystander], ...fields } = {}) =
       {
         version: 3,
         provenance: 'measured-lab',
-        evidence: 'lab run 7 lab-measurements:sha256:' + 'e'.repeat(64),
+        evidence: `lab run 7 lab-measurements:sha256:${'e'.repeat(64)}`,
         executions: Object.fromEntries(executions.map((id) => [id, bounds])),
         meshDrain: mesh,
         ...fields,
@@ -216,8 +216,11 @@ function world(planned, scenario = {}) {
   const advance = (ns) => {
     clock += ns;
     for (const timer of timers.splice(0)) {
-      if (clock >= timer.at) timer.resolve();
-      else timers.push(timer);
+      if (clock >= timer.at) {
+        timer.resolve();
+      } else {
+        timers.push(timer);
+      }
     }
   };
   const after = (ns) => new Promise((resolve) => timers.push({ at: clock + ns, resolve }));
@@ -231,7 +234,9 @@ function world(planned, scenario = {}) {
   const term = (at) => (state.healedAt !== null && at >= state.healedAt ? 4 : 3);
   const beats = () => {
     const rows = [];
-    for (let at = t0 - 60n * second; at <= clock; at += 5n * second) rows.push(at);
+    for (let at = t0 - 60n * second; at <= clock; at += 5n * second) {
+      rows.push(at);
+    }
     return rows;
   };
   // Deadlines the target supervisor applied, from grants and continuations.
@@ -249,7 +254,9 @@ function world(planned, scenario = {}) {
   const haltAt = () => {
     let armed = null;
     for (const row of deadlines()) {
-      if (armed !== null && row.applied > armed) return armed + 100_000_000n;
+      if (armed !== null && row.applied > armed) {
+        return armed + 100_000_000n;
+      }
       armed = armed === null || row.deadline > armed ? row.deadline : armed;
     }
     return armed !== null && clock > armed ? armed + 100_000_000n : null;
@@ -262,23 +269,30 @@ function world(planned, scenario = {}) {
   // Local status as phase1-deploy-guest returns it. The interruption counts
   // c1's voter reads inside the split.
   const statusOf = (slot, voterRead = false) => {
-    if (voterRead && slot === c1 && cutActive() && ++state.rounds === scenario.interruptAtRound)
+    if (voterRead && slot === c1 && cutActive() && ++state.rounds === scenario.interruptAtRound) {
       signals.emit('SIGTERM');
+    }
     const known = healthy(clock) || (scenario.leaderDuringSplit && cutActive());
     let leader = known
       ? { status: 'known', nodeId: node(1), term: term(clock) }
       : { status: 'unknown', reason: 'quorum_unavailable' };
-    if (scenario.leadersDisagree && slot === c2 && state.cutAt === null)
+    if (scenario.leadersDisagree && slot === c2 && state.cutAt === null) {
       leader = { status: 'known', nodeId: node(2), term: 3 };
+    }
     const pinned = scenario.pinMismatch && slot === c2 ? { ...revision, index: 40 } : revision;
     const changed = scenario.authorityChanged && slot === c2 && cutActive();
     // The committed profile summary each voter reports: the bound one unless
     // a scenario withholds it, names another or replaces it inside the split.
     let lossTiming = applied;
-    if (scenario.timingOther && slot === c2) lossTiming = { ...applied, sha256: 'c'.repeat(64) };
-    if (scenario.timingNewerInSplit && slot === c2 && cutActive())
+    if (scenario.timingOther && slot === c2) {
+      lossTiming = { ...applied, sha256: 'c'.repeat(64) };
+    }
+    if (scenario.timingNewerInSplit && slot === c2 && cutActive()) {
       lossTiming = { ...applied, version: '4', sha256: 'c'.repeat(64) };
-    if (scenario.timingAbsent && slot === c1) lossTiming = { status: 'absent' };
+    }
+    if (scenario.timingAbsent && slot === c1) {
+      lossTiming = { status: 'absent' };
+    }
     const peers = planned.guests
       .filter((other) => other !== slot && !(scenario.noOverlay && slot === c1 && other === c2))
       .map((other) => ({ nodeId: other.node_id, overlayAddress: overlayOf(other) }));
@@ -306,7 +320,14 @@ function world(planned, scenario = {}) {
   // phase, c1 can omit lossPins inside the split, and c2 can go stale.
   const voterStatus = (slot) => {
     const report = clock - (clock % (2n * second));
-    const phase = state.cutAt === null ? 'before' : cutActive() ? 'split' : 'after';
+    let phase;
+    if (state.cutAt === null) {
+      phase = 'before';
+    } else if (cutActive()) {
+      phase = 'split';
+    } else {
+      phase = 'after';
+    }
     const pinned = slot === c2 && (scenario.pinned === 'always' || scenario.pinned === phase);
     const stale = scenario.staleInSplit && slot === c2 && phase === 'split';
     const absent =
@@ -367,7 +388,7 @@ function world(planned, scenario = {}) {
     due_ns: String(at + 89n * second),
     issuers: issuersOf()
       .map((slot) => slot.node_id)
-      .sort()
+      .toSorted()
       .join(','),
     installed_ns: String(at + 50_000_000n),
     ...journalled(target, at + 50_000_000n),
@@ -378,10 +399,15 @@ function world(planned, scenario = {}) {
     written,
     files,
     state,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     async sleep(ms, signal) {
-      if (!signal?.aborted) advance(BigInt(Math.round(ms * 1e6)));
+      if (!signal?.aborted) {
+        advance(BigInt(Math.round(ms * 1e6)));
+      }
       await new Promise((resolve) => setImmediate(resolve));
     },
     mkdir: (path) => calls.push(['mkdir', path]),
@@ -394,7 +420,7 @@ function world(planned, scenario = {}) {
       calls.push(['deploy', slot.guest, operation]);
       advance(20_000_000n);
       switch (operation) {
-        case 'inspect':
+        case 'inspect': {
           return {
             build_sha256: 'a'.repeat(64),
             address: slot.management_ipv4,
@@ -404,8 +430,10 @@ function world(planned, scenario = {}) {
             boot_id: slot.boot_id,
             identity: { installation_id: installation, node_id: slot.node_id },
           };
-        case 'status':
+        }
+        case 'status': {
           return statusOf(slot);
+        }
         case 'host-loss-units': {
           const unit = (id) => ({
             active: 'active',
@@ -428,7 +456,7 @@ function world(planned, scenario = {}) {
               slot.role === 'host' ? unit(slot === h1 ? 'a'.repeat(32) : 'b'.repeat(32)) : null,
           };
         }
-        case 'proof4-clock':
+        case 'proof4-clock': {
           return {
             boot: slot.boot_id,
             boottime_ns: String(round10(clock)),
@@ -441,8 +469,10 @@ function world(planned, scenario = {}) {
               time_daemons: ['systemd-timesyncd'],
             },
           };
-        default:
-          throw new Error('unexpected deploy operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected deploy operation ${operation}`);
+        }
       }
     },
     async guest(slot, operation, ...args) {
@@ -457,8 +487,9 @@ function world(planned, scenario = {}) {
         case 'host': {
           const before = stamp();
           const scopes = [];
-          if (slot === h2 && scenario.h2ScopeFails && cutActive())
+          if (slot === h2 && scenario.h2ScopeFails && cutActive()) {
             throw new Error('Guest transfer or verification failed.');
+          }
           if (slot === target) {
             scopes.push({
               execution,
@@ -475,9 +506,12 @@ function world(planned, scenario = {}) {
               ),
             });
           }
-          if (slot === h2 && scenario.stranger)
+          if (slot === h2 && scenario.stranger) {
             scopes.push({ execution: stranger, populated: true });
-          if (slot === h2 && replaced()) scopes.push({ execution: replacement, populated: true });
+          }
+          if (slot === h2 && replaced()) {
+            scopes.push({ execution: replacement, populated: true });
+          }
           return {
             scopes,
             placement: { host: slot.node_id, roster_loaded: true },
@@ -487,8 +521,12 @@ function world(planned, scenario = {}) {
           };
         }
         case 'supervisor': {
-          if (slot !== target) return [];
-          if (scenario.noSupervisor) return [];
+          if (slot !== target) {
+            return [];
+          }
+          if (scenario.noSupervisor) {
+            return [];
+          }
           const rows = deadlines()
             .filter((row) => row.applied <= clock)
             .map((row) => ({
@@ -514,7 +552,9 @@ function world(planned, scenario = {}) {
           return rows;
         }
         case 'receipts': {
-          if (scenario.noGrant) return [];
+          if (scenario.noGrant) {
+            return [];
+          }
           const rows = [];
           const receiptAt = (at, outcome, extra = {}) => ({
             received: {
@@ -580,7 +620,9 @@ function world(planned, scenario = {}) {
           return rows;
         }
         case 'conditions': {
-          if (scenario.conditionsFail) throw new Error('Guest transfer or verification failed.');
+          if (scenario.conditionsFail) {
+            throw new Error('Guest transfer or verification failed.');
+          }
           const rows = [];
           const row = (condition) => ({
             condition,
@@ -591,12 +633,17 @@ function world(planned, scenario = {}) {
             realtime_us: String((real0 + clock) / 1000n),
             monotonic_us: String(clock / 1000n),
           });
-          if (scenario.loss && slot === c2) rows.push(row('protected_host_loss_recorded'));
-          if (scenario.suspect && slot === c1) rows.push(row('protected_host_suspect'));
+          if (scenario.loss && slot === c2) {
+            rows.push(row('protected_host_loss_recorded'));
+          }
+          if (scenario.suspect && slot === c1) {
+            rows.push(row('protected_host_suspect'));
+          }
           return rows;
         }
-        default:
-          throw new Error('unexpected guest operation ' + operation);
+        default: {
+          throw new Error(`unexpected guest operation ${operation}`);
+        }
       }
     },
     async split(slot, operation, ...args) {
@@ -610,22 +657,26 @@ function world(planned, scenario = {}) {
         ...scenario.journalRead?.[slot.guest],
       });
       switch (operation) {
-        case 'status':
+        case 'status': {
           return voterStatus(slot);
+        }
         case 'promises': {
-          if (scenario.promisesFail === slot.guest)
+          if (scenario.promisesFail === slot.guest) {
             throw new Error('Guest transfer or verification failed.');
+          }
           const signs = issuersOf().includes(slot) && !(scenario.unsigned === slot.guest);
           return read(signs ? continued().map((at) => promiseRecord(slot, at)) : []);
         }
-        case 'continuations':
+        case 'continuations': {
           return read(
             slot !== target || scenario.continuationUnlogged
               ? []
               : continued().map(continuationRecord),
           );
-        default:
-          throw new Error('unexpected proof7-split-guest operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected proof7-split-guest operation ${operation}`);
+        }
       }
     },
     async ping(slot, kind, address, count) {
@@ -637,9 +688,15 @@ function world(planned, scenario = {}) {
       );
       let ok = true;
       const pair = [slot, to].every((guest) => guest === c1 || guest === c2);
-      if (pair && cutActive()) ok = Boolean(scenario.cutLeak);
-      if (!pair && kind === 'underlay' && cutActive() && scenario.hostPathDown) ok = slot !== h2;
-      if (scenario.prePingFails && state.cutAt === null && kind === 'overlay') ok = false;
+      if (pair && cutActive()) {
+        ok = Boolean(scenario.cutLeak);
+      }
+      if (!pair && kind === 'underlay' && cutActive() && scenario.hostPathDown) {
+        ok = slot !== h2;
+      }
+      if (scenario.prePingFails && state.cutAt === null && kind === 'overlay') {
+        ok = false;
+      }
       return {
         boot: slot.boot_id,
         kind,
@@ -667,15 +724,17 @@ function world(planned, scenario = {}) {
           `id=${cutId}\nmode=paths\nfrom=${args[1]}\nto=${args[2]}\nseconds=${args[6]}\nstarted=x\n`,
         );
         files.set(
-          join(dir, args[1] + '.log'),
+          join(dir, `${args[1]}.log`),
           `2026-12-20T00:00:00Z uptime=1.00 id=${cutId} ready\n`,
         );
         state.cut = { dir, resolve };
         after(BigInt(args[6]) * second).then(() => {
-          if (state.healedAt === null) state.healedAt = clock;
+          if (state.healedAt === null) {
+            state.healedAt = clock;
+          }
           files.set(
             join(dir, 'run.log'),
-            files.get(join(dir, 'run.log')) + 'finished=x\ncleanup_status=0\nstatus=0\n',
+            `${files.get(join(dir, 'run.log'))}finished=x\ncleanup_status=0\nstatus=0\n`,
           );
           resolve({ code: 0 });
         });
@@ -685,13 +744,14 @@ function world(planned, scenario = {}) {
         const code = scenario.healFails ? 1 : 0;
         files.set(
           join(dir, 'run.log'),
-          files.get(join(dir, 'run.log')) +
-            `heal_requested=x\nfinished=x\ncleanup_status=${code}\nstatus=${code}\n`,
+          `${files.get(
+            join(dir, 'run.log'),
+          )}heal_requested=x\nfinished=x\ncleanup_status=${code}\nstatus=${code}\n`,
         );
         ended({ code });
         resolve({ code });
       } else {
-        throw new Error('unexpected lab command ' + args.join(' '));
+        throw new Error(`unexpected lab command ${args.join(' ')}`);
       }
       return { done };
     },
@@ -705,8 +765,8 @@ async function run(overrides = {}, scenario = {}, planned = plan(overrides)) {
   let error;
   try {
     evidence = await runProof7Split(planned, io, '/evidence/run');
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
   return {
     planned,
@@ -757,7 +817,7 @@ test('phase1 proof 7 split passes only with verified continuations past the leas
   // Only read-only verbs reach the guests; voters report status only
   // through proof7-split-guest.
   const verbs = (kind) =>
-    [...new Set(io.calls.filter((call) => call[0] === kind).map((call) => call[2]))].sort();
+    [...new Set(io.calls.filter((call) => call[0] === kind).map((call) => call[2]))].toSorted();
   assert.deepEqual(verbs('deploy'), ['host-loss-units', 'inspect', 'proof4-clock', 'status']);
   assert.deepEqual(verbs('guest'), ['conditions', 'host', 'receipts', 'supervisor']);
   assert.deepEqual(verbs('split'), ['continuations', 'promises', 'status']);
@@ -966,7 +1026,7 @@ test('phase1 proof 7 split binds the applied measured-lab profile and needs the 
     sha256: digest(profileBytes()),
     version: 3,
     provenance: 'measured-lab',
-    evidence: 'lab run 7 lab-measurements:sha256:' + 'e'.repeat(64),
+    evidence: `lab run 7 lab-measurements:sha256:${'e'.repeat(64)}`,
     executions: [execution, bystander],
     applied,
   });
@@ -1010,7 +1070,10 @@ test('phase1 proof 7 split binds the applied measured-lab profile and needs the 
   assert.throws(() => plan({ profilePath: 'profile.json' }), /absolute loss timing profile path/);
   // proof7-pin.mjs builds on the shared split plan, which needs no profile.
   assert.equal(basePlan().timing, undefined);
-  assert.deepEqual(basePlan(), (({ timing, profilePath, ...rest }) => rest)(planned));
+  assert.deepEqual(
+    basePlan(),
+    (({ timing: _timing, profilePath: _profilePath, ...rest }) => rest)(planned),
+  );
   // The established lossTiming reading: exactly this summary, with lab mode.
   const state = { bootstrapOptions: { labLossTiming: true }, lossTiming: applied };
   assert.equal(proof7SplitTimingShown(state, planned.timing), true);
@@ -1030,7 +1093,7 @@ test('phase1 proof 7 split binds the applied measured-lab profile and needs the 
       JSON.stringify(changed),
     );
   }
-  assert.equal(proof7SplitTimingShown(state, undefined), false);
+  assert.equal(proof7SplitTimingShown(state), false);
 });
 
 test('phase1 proof 7 split refuses before any cut unless both voters report the bound profile covering the execution and every populated scope', async () => {
@@ -1056,7 +1119,9 @@ test('phase1 proof 7 split refuses before any cut unless both voters report the 
   ]) {
     const planned = plan(overrides);
     // A plan with another profile must still be the one both voters report.
-    if (overrides.profileBytes) scenario.timingOther = false;
+    if (overrides.profileBytes) {
+      scenario.timingOther = false;
+    }
     const io = world(planned, scenario);
     if (overrides.profileBytes) {
       const status = io.split;
@@ -1075,8 +1140,8 @@ test('phase1 proof 7 split refuses before any cut unless both voters report the 
     let error;
     try {
       await runProof7Split(planned, io, '/evidence/run');
-    } catch (caught) {
-      error = caught;
+    } catch (error_) {
+      error = error_;
     }
     const evidence = io.written['/evidence/run/proof7-split.json'];
     assert.match(error?.message ?? '', pattern, JSON.stringify(scenario));
@@ -1287,7 +1352,8 @@ test('phase1 proof 7 split shows the no-pin premise only from fresh lossPins non
   // fresh report was observed in a later second than the window's first
   // sample; every fresh report must show exactly none.
   const [c1] = plan().voters;
-  const state = (sampledS, observedS, lossPins = { status: 'none' }) => ({
+  const noPins = { status: 'none' };
+  const state = (sampledS, observedS, lossPins = noPins) => ({
     boot_id: c1.boot_id,
     service_state: 'active',
     daemonRunning: true,
@@ -1454,8 +1520,16 @@ test("phase1 proof 7 split shows continuation only from supervisor records cross
     change(copy);
     return assessProof7Split(planned, copy);
   };
-  const each = (copy, guest, fn) => copy.promises[guest].records.forEach(fn);
-  const cont = (copy, fn) => copy.continuations['cvl-lab-h1'].records.forEach(fn);
+  const each = (copy, guest, fn) => {
+    for (const record of copy.promises[guest].records) {
+      fn(record);
+    }
+  };
+  const cont = (copy, fn) => {
+    for (const record of copy.continuations['cvl-lab-h1'].records) {
+      fn(record);
+    }
+  };
   for (const [change, verdict, pattern] of [
     [
       (copy) => {
@@ -1605,7 +1679,7 @@ test("phase1 proof 7 split shows continuation only from supervisor records cross
     ],
     [
       (copy) => {
-        for (const key of ['before', 'cvl-lab-h1'])
+        for (const key of ['before', 'cvl-lab-h1']) {
           copy.supervisor[key] = copy.supervisor[key].filter(
             (row) =>
               row.event !== 'deadline' ||
@@ -1613,6 +1687,7 @@ test("phase1 proof 7 split shows continuation only from supervisor records cross
                 (receipt) => receipt.grantDeadlineHostBootNs === row.deadline_ns,
               ),
           );
+        }
       },
       'inconclusive',
       /no supervisor deadline record names its deadline/,
@@ -1697,7 +1772,7 @@ test('phase1 proof 7 split entry point refuses without the phase1 lab profile or
     '--timing-profile=p.json',
     join(root, 'run'),
   ];
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   delete env.CANAVERAL_LAB_PROFILE;
   const unprofiled = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env });
   assert.equal(unprofiled.status, 1);
@@ -1715,13 +1790,18 @@ test('phase1 proof 7 split leaves no heal or child drain timer pending after suc
   const planned = plan();
   const io = world(planned);
   const real = defaultIo(receipt()).sleep;
-  const bounds = [proof7SplitLimits.heal_wait_s * 1000, proof7SplitLimits.child_margin_s * 1000];
+  const bounds = new Set([
+    proof7SplitLimits.heal_wait_s * 1000,
+    proof7SplitLimits.child_margin_s * 1000,
+  ]);
   const simulated = io.sleep;
   const started = [];
   let pending = 0;
   // Only the two bounds that race a lab child run on real timers.
   io.sleep = (ms, signal) => {
-    if (!bounds.includes(ms)) return simulated(ms, signal);
+    if (!bounds.has(ms)) {
+      return simulated(ms, signal);
+    }
     started.push(ms);
     pending++;
     return real(ms, signal).finally(() => {
@@ -1747,9 +1827,10 @@ function guestFixture(t) {
     join(guest, 'proc/sys/kernel/random'),
     join(guest, 'etc'),
     join(guest, 'usr/lib/canaveral-core'),
-  ])
+  ]) {
     mkdirSync(dir, { recursive: true });
-  writeFileSync(join(guest, 'proc/sys/kernel/random/boot_id'), boot(1) + '\n');
+  }
+  writeFileSync(join(guest, 'proc/sys/kernel/random/boot_id'), `${boot(1)}\n`);
   writeFileSync(join(guest, 'etc/canaveral-lab-guest'), '');
   writeFileSync(join(guest, 'usr/lib/canaveral-core/canaverald'), '', { mode: 0o755 });
   const stub = (name, body) => writeFileSync(join(bin, name), body, { mode: 0o755 });
@@ -1830,7 +1911,7 @@ esac
   const placement = 'canaveral::vm_placement_evidence';
   writeFileSync(
     join(root, 'journal'),
-    [
+    `${[
       line(promiseTarget, promise),
       line(promiseTarget, { ...promise, boot: undefined, boot_ns: undefined }),
       line(promiseTarget, { ...promise, challenge: 'x' }),
@@ -1844,7 +1925,7 @@ esac
       line(placement, { ...continuation, issuers: 'x' }),
       line(placement, { ...continuation, due_ns: undefined }),
       line(placement, { event: 'deadline', execution, boot: boot(3), deadline_ns: '95000000000' }),
-    ].join('\n') + '\n',
+    ].join('\n')}\n`,
   );
   stub(
     'journalctl',
@@ -1855,7 +1936,7 @@ esac
     'utf8',
   )
     .replaceAll('$EUID != 0', '1 == 0')
-    .replaceAll(/\/(?:opt|usr|etc|proc)\//g, (match) => '$LAB_GUEST' + match);
+    .replaceAll(/\/(?:opt|usr|etc|proc)\//g, (match) => `$LAB_GUEST${match}`);
   const endpoint = {
     c1: '198.18.124.1',
     c2: '198.18.124.2',
@@ -1865,7 +1946,7 @@ esac
   const call = (slot, operation, args = [], env = {}) => {
     writeFileSync(
       join(guest, 'opt/canaveral-lab-managed/owner'),
-      JSON.stringify({ build_sha256: pin, guest: 'cvl-lab-' + (env.OWNER ?? slot) }),
+      JSON.stringify({ build_sha256: pin, guest: `cvl-lab-${env.OWNER ?? slot}` }),
     );
     return spawnSync(
       '/bin/bash',
@@ -1874,7 +1955,7 @@ esac
         script,
         'proof7-split-guest',
         pin,
-        'cvl-lab-' + slot,
+        `cvl-lab-${slot}`,
         env.ENDPOINT ?? endpoint[slot],
         operation,
         ...args,
@@ -1882,7 +1963,7 @@ esac
       {
         cwd: guest,
         encoding: 'utf8',
-        env: { ...process.env, PATH: bin + ':' + process.env.PATH, LAB_GUEST: guest, ...env },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LAB_GUEST: guest, ...env },
       },
     );
   };
@@ -1911,7 +1992,7 @@ test('phase1 proof 7 split guest reads voter status with lossPins and only valid
   assert.match(rollback.stderr, /went backwards/);
   assert.equal(status.status, 0, status.stderr);
   assert.deepEqual(JSON.parse(status.stdout), {
-    observedAt: 1766000100,
+    observedAt: 1_766_000_100,
     daemonRunning: true,
     raftRunning: true,
     lossPins: { status: 'none' },
@@ -1940,7 +2021,9 @@ test('phase1 proof 7 split guest reads voter status with lossPins and only valid
 
   const promises = call('c1', 'promises', [workload, '1766000000']);
   assert.equal(promises.status, 0, promises.stderr);
-  const { event, message, ...kept } = promise;
+  const kept = { ...promise };
+  delete kept.event;
+  delete kept.message;
   assert.deepEqual(JSON.parse(promises.stdout), {
     boot: boot(1),
     rejected: 2,
@@ -1963,7 +2046,9 @@ test('phase1 proof 7 split guest reads voter status with lossPins and only valid
   );
   const continuations = call('h1', 'continuations', [workload, '1766000000']);
   assert.equal(continuations.status, 0, continuations.stderr);
-  const { event: kind, message: text, ...installed } = continuation;
+  const installed = { ...continuation };
+  delete installed.event;
+  delete installed.message;
   assert.deepEqual(JSON.parse(continuations.stdout), {
     boot: boot(1),
     rejected: 2,

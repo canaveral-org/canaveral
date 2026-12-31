@@ -7,15 +7,18 @@
 export function summary(visits, from, to) {
   const visitors = {};
   for (const visit of visits) {
-    if (visit.at < from || visit.at >= to) continue;
-    const row = (visitors[visit.visitor] ??= {
+    if (visit.at < from || visit.at >= to) {
+      continue;
+    }
+    visitors[visit.visitor] ??= {
       requests: 0,
       failed: 0,
       longestGapMs: 0,
       slowestMs: 0,
       answers: [],
       errors: {},
-    });
+    };
+    const row = visitors[visit.visitor];
     row.requests += 1;
     if (visit.ok) {
       row.answers.push(visit.at + visit.ms);
@@ -28,7 +31,10 @@ export function summary(visits, from, to) {
   }
   for (const row of Object.values(visitors)) {
     let last = from;
-    for (const answer of [...row.answers.filter((time) => time < to).sort((a, b) => a - b), to]) {
+    for (const answer of [
+      ...row.answers.filter((time) => time < to).toSorted((a, b) => a - b),
+      to,
+    ]) {
       row.longestGapMs = Math.max(row.longestGapMs, answer - last);
       last = answer;
     }

@@ -113,11 +113,7 @@ pub(super) fn build(
         machine = super::windows::machine(request);
         qemu_cpu = super::windows::CPU;
     }
-    let disk_index = if windows.is_some_and(|(phase, _)| phase == WindowsPhase::Install) {
-        1
-    } else {
-        0
-    };
+    let disk_index = i32::from(windows.is_some_and(|(phase, _)| phase == WindowsPhase::Install));
     let mut arguments = vec![
         "-nodefaults".into(),
         "-no-user-config".into(),

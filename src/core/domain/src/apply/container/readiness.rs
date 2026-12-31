@@ -99,7 +99,7 @@ pub(in crate::apply) fn project_silence(
                 && condition.message == message)
                 || (leaving && condition.kind == PermanentConditionType::Stopping)
         });
-        if !explained && !(leaving && in_contact(reader, object, replica, permit, now)?) {
+        if !(explained || leaving && in_contact(reader, object, replica, permit, now)?) {
             value.conditions.push(PermanentCondition {
                 reason: "execution_unreported".into(),
                 message,
@@ -391,7 +391,7 @@ fn ready_replica(
         PermanentConfig::Service(service) => valid_until(service, &health, now),
         // Nothing asks a machine whether it is well. It counts while it runs.
         PermanentConfig::Vm(_) => observed_until(&health, now),
-        _ => return Err(StoreError::Corrupt.into()),
+        PermanentConfig::Route(_) => return Err(StoreError::Corrupt.into()),
     };
     Ok(until.map(|until| (work, until)))
 }

@@ -434,8 +434,8 @@ async fn serve_watch<S: Store>(
     let interval = state.config.limits.watch_ping_interval;
     let mut ping = interval_at(Instant::now() + interval, interval);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut sequence = 0u64;
-    let mut answered = 0u64;
+    let mut sequence = 0_u64;
+    let mut answered = 0_u64;
 
     loop {
         tokio::select! {

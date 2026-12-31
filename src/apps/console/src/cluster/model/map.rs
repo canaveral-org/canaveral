@@ -1196,7 +1196,7 @@ pub(crate) mod tests {
         let nodes = [node(ONE, "One", 1), node(TWO, "Two", 1)];
         let usage = HashMap::from([(ONE.parse().unwrap(), usage())]);
         let map = map(&nodes, &usage, &HashMap::new(), None, 1);
-        let [two, one] = &map.machines[..] else {
+        let [two, one] = &*map.machines else {
             panic!("{map:?}");
         };
         // 1.5 of 4 processors and 3 of 8 GiB, not of the budgets.
@@ -1371,7 +1371,7 @@ pub(crate) mod tests {
             map.machines[0].tiles[0].colour,
             map.machines[1].tiles[0].colour
         );
-        let [waiting] = &map.waiting[..] else {
+        let [waiting] = &*map.waiting else {
             panic!("{:?}", map.waiting);
         };
         assert_eq!(waiting.tile.copies, 2);
@@ -1406,7 +1406,7 @@ pub(crate) mod tests {
                 ..Work::default()
             };
             let map = draw(&nodes, Some(&work), 1);
-            let [waiting] = &map.waiting[..] else {
+            let [waiting] = &*map.waiting else {
                 panic!("{reason:?}: {:?}", map.waiting)
             };
             assert_eq!(waiting.reason, reason);
@@ -1483,7 +1483,7 @@ pub(crate) mod tests {
         assert!(map.elsewhere.is_empty() && map.waiting.is_empty());
         // "Two" runs the cluster, so it comes first.
         assert!(map.machines[1].tiles.is_empty());
-        let [tile] = &map.machines[0].tiles[..] else {
+        let [tile] = &*map.machines[0].tiles else {
             panic!("{:?}", map.machines[0].tiles);
         };
         assert_eq!((tile.kind, tile.tone), (Kind::Vm, Tone::Active));

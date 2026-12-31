@@ -1206,7 +1206,7 @@ impl Default for FindReads {
 }
 
 impl FindReads {
-    pub fn list<T: Decode + Send + 'static, R: 'static>(
+    pub(crate) fn list<T: Decode + Send + 'static, R: 'static>(
         &self,
         scope: Option<Scope>,
         kinds: &'static [&'static str],
@@ -1238,7 +1238,7 @@ impl FindReads {
         )
     }
 
-    pub fn apps(
+    pub(crate) fn apps(
         &self,
         organisation: Id,
         project: Id,
@@ -1300,7 +1300,7 @@ impl FindReads {
         })
     }
 
-    pub fn projects(&self, organisation: Id, cx: &mut App) -> Entity<Live<Vec<Project>>> {
+    pub(crate) fn projects(&self, organisation: Id, cx: &mut App) -> Entity<Live<Vec<Project>>> {
         self.list(
             Some(Scope::Organisation(organisation)),
             &["project", "project_member"],

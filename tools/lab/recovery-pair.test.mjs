@@ -254,7 +254,7 @@ test('recovery pair CLI keeps rejected input private', () => {
 test('recovery pair CLI accepts exactly 64 KiB and rejects a longer valid projection', () => {
   const padded = JSON.stringify(input()).padEnd(64 * 1024);
   assert.equal(cli(padded).status, EXIT.ok);
-  const tooLarge = cli(padded + ' ');
+  const tooLarge = cli(`${padded} `);
   assert.equal(tooLarge.status, EXIT.invalid);
   assert.equal(tooLarge.stdout, '');
   assert.equal(tooLarge.stderr, `${MESSAGES.invalid}\n`);

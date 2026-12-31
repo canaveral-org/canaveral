@@ -18,3 +18,6 @@ canaveral-plugin = { path = "../../../../plugins" }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+
+[lints]
+workspace = true

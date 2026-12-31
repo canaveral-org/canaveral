@@ -136,13 +136,14 @@ for (const [label, change, expected] of [
     },
     true,
   ],
-])
+]) {
   test(label, () => {
     const input = fixture();
     change(input);
     input.results.detect.outputs = { plan: JSON.stringify(input.plan) };
     assert.equal(gateErrors(input.results).length > 0, expected);
   });
+}
 
 test('unselected skips require a successful detector and cancellation cannot pass', () => {
   const { plan, results } = fixture(false);
@@ -547,14 +548,15 @@ for (const [label, change, reason] of [
     },
     /Missing or invalid main validation context/,
   ],
-])
-  test('main validation falls back for ' + label, async () => {
+]) {
+  test(`main validation falls back for ${label}`, async () => {
     const input = mainFixture();
     change(input);
     const result = await input.read();
     assert.equal(result.verified, false);
     assert.match(result.reason, reason);
   });
+}
 
 test('main validation stops the current request and retries at the overall deadline', async (t) => {
   const deadline = new AbortController();
@@ -614,13 +616,13 @@ test('main validation CLI writes the decision and effective mode to Actions', as
       name: 'verified in shadow',
       mode: 'shadow',
       effective: 'shadow',
-      summary: 'Shadow mode runs full validation. Enforce mode verdict: ' + verifiedSummary,
+      summary: `Shadow mode runs full validation. Enforce mode verdict: ${verifiedSummary}`,
     },
     {
       name: 'verified with an unknown mode',
       mode: 'other',
       effective: 'shadow',
-      summary: 'Shadow mode runs full validation. Enforce mode verdict: ' + verifiedSummary,
+      summary: `Shadow mode runs full validation. Enforce mode verdict: ${verifiedSummary}`,
     },
     {
       name: 'missing context',
@@ -630,10 +632,13 @@ test('main validation CLI writes the decision and effective mode to Actions', as
       reason: 'Missing or invalid main validation context.',
       summary: 'Full validation: Missing or invalid main validation context.',
     },
-  ])
+  ]) {
     await t.test(scenario.name, async (test) => {
       const input = mainFixture();
-      if (scenario.noRuns) input.runs = [];
+      if (scenario.noRuns) {
+        input.runs = [];
+      }
+      const answered = scenario.noRuns ? 2 : 4;
       let requests = 0;
       const server = createServer((request, response) => {
         requests++;
@@ -645,8 +650,8 @@ test('main validation CLI writes the decision and effective mode to Actions', as
       test.after(() => new Promise((done) => server.close(done)));
       const dir = mkdtempSync(join(tmpdir(), 'canaveral-main-cli-'));
       test.after(() => rmSync(dir, { recursive: true, force: true }));
-      const output = join(dir, 'output'),
-        summary = join(dir, 'summary');
+      const output = join(dir, 'output');
+      const summary = join(dir, 'summary');
       await promisify(execFile)(process.execPath, [cli, '--verify-main'], {
         timeout: 5000,
         env: {
@@ -670,9 +675,10 @@ test('main validation CLI writes the decision and effective mode to Actions', as
           '',
         ].join('\n'),
       );
-      assert.equal(readFileSync(summary, 'utf8'), scenario.summary + '\n');
-      assert.equal(requests, scenario.missingToken ? 0 : scenario.noRuns ? 2 : 4);
+      assert.equal(readFileSync(summary, 'utf8'), `${scenario.summary}\n`);
+      assert.equal(requests, scenario.missingToken ? 0 : answered);
     });
+  }
 });
 
 test('main validation retries a bounded number of API requests and hides error details', async () => {
@@ -683,7 +689,7 @@ test('main validation retries a bounded number of API requests and hides error d
     request: async (_url, { signal }) => {
       assert.ok(signal instanceof AbortSignal);
       requests++;
-      throw Error('private address from network exception');
+      throw new Error('private address from network exception');
     },
   });
   assert.equal(requests, 3);
@@ -731,8 +737,8 @@ for (const [label, change, expected] of [
     },
     [/not a pull request merge commit/],
   ],
-])
-  test('gate freshness: ' + label, () => {
+]) {
+  test(`gate freshness: ${label}`, () => {
     const input = {
       tested: { parents: 2, base: sha('1'), head: sha('2'), ref: 'main' },
       current: { ref: 'main', base: sha('1'), head: sha('2') },
@@ -740,8 +746,11 @@ for (const [label, change, expected] of [
     change(input);
     const errors = freshnessErrors(input.tested, input.current);
     assert.equal(errors.length, expected.length);
-    expected.forEach((pattern, index) => assert.match(errors[index], pattern));
+    for (const [index, pattern] of expected.entries()) {
+      assert.match(errors[index], pattern);
+    }
   });
+}
 
 function stackFixture() {
   const branch = (ref, digit) => ({ ref, sha: sha(digit) });
@@ -775,7 +784,7 @@ function stackFixture() {
   };
   const request = async (url) => {
     const value = answers[url.pathname.replace('/repos/owner/repo/', '')];
-    return { ok: !!value, json: async () => value };
+    return { ok: Boolean(value), json: async () => value };
   };
   const read = (ref = 'main') =>
     readFreshness({
@@ -920,13 +929,14 @@ for (const [label, change] of [
       answers['git/ref/heads/main'].object.sha = sha('9');
     },
   ],
-])
-  test('linear stack freshness refuses ' + label, async () => {
+]) {
+  test(`linear stack freshness refuses ${label}`, async () => {
     const input = linearStackFixture();
     change(input);
     const { tested, current } = await input.read();
     assert.ok(freshnessErrors(tested, current).length);
   });
+}
 
 test('the ready gate verifies the synthetic merge of each lower layer against the live stack', async () => {
   const { answers, read } = stackFixture();
@@ -1035,13 +1045,14 @@ for (const [label, change] of [
       answers[`commits/${sha('5')}`].parents.push({ sha: sha('9') });
     },
   ],
-])
-  test('stack freshness refuses ' + label, async () => {
+]) {
+  test(`stack freshness refuses ${label}`, async () => {
     const input = stackFixture();
     change(input);
     const { tested, current } = await input.read();
     assert.ok(freshnessErrors(tested, current).length);
   });
+}
 
 test('a closed prefix keeps its stack positions but contributes no synthetic merge', async () => {
   const { answers, layers, read } = stackFixture();
@@ -1061,8 +1072,10 @@ test('a closed prefix keeps its stack positions but contributes no synthetic mer
 
 test('a direct target proof survives a metadata edit after the preceding PR merges', async () => {
   const { answers, pull, layers, read } = stackFixture();
-  layers[0].state = layers[1].state = 'closed';
-  layers[2].base = pull.base = { ...pull.stack.base };
+  layers[0].state = 'closed';
+  layers[1].state = 'closed';
+  pull.base = { ...pull.stack.base };
+  layers[2].base = pull.base;
   answers[`commits/${sha('7')}`].parents[0].sha = pull.base.sha;
   const { tested, current } = await read();
   assert.deepEqual(freshnessErrors(tested, current), []);
@@ -1143,7 +1156,7 @@ test('a metadata edit carries a stack proof only for the same immediate base and
 });
 
 test('gate freshness fails closed when the pull request cannot be re-read', async () => {
-  assert.equal(freshnessErrors(undefined, undefined).length, 1);
+  assert.equal(freshnessErrors().length, 1);
   const paths = [];
   const answers = {
     [`commits/${sha('3')}`]: { parents: [{ sha: sha('1') }, { sha: sha('2') }] },
@@ -1179,7 +1192,7 @@ test('gate freshness fails closed when the pull request cannot be re-read', asyn
     delays: [0, 0],
     request: async () => {
       attempts++;
-      throw Error('network');
+      throw new Error('network');
     },
   });
   assert.equal(attempts, 3);
@@ -1189,8 +1202,8 @@ for (const [label, rules, expectedRequests] of [
   ['queue present', [{ type: 'merge_queue' }], 1],
   ['queue absent', [{ type: 'required_status_checks' }], 1],
   ['queue lookup failed', undefined, 3],
-])
-  test('gate freshness with a moved base: ' + label, async () => {
+]) {
+  test(`gate freshness with a moved base: ${label}`, async () => {
     const ref = 'release/v1';
     const answers = {
       [`commits/${sha('3')}`]: { parents: [{ sha: sha('1') }, { sha: sha('2') }] },
@@ -1241,6 +1254,7 @@ for (const [label, rules, expectedRequests] of [
       assert.match(errors[0], /Base branch release\/v1 moved/);
     }
   });
+}
 
 function fullRun() {
   const results = Object.fromEntries(['detect', ...requiredJobs].map((id) => [id, success({})]));
@@ -1257,8 +1271,11 @@ test('a full run requires every fixed job and core job', () => {
   for (const id of requiredJobs) {
     for (const result of [undefined, 'skipped', 'failure', 'cancelled']) {
       const incomplete = fullRun();
-      if (result) incomplete[id].result = result;
-      else delete incomplete[id];
+      if (result) {
+        incomplete[id].result = result;
+      } else {
+        delete incomplete[id];
+      }
       assert.ok(
         gateErrors(incomplete, false, { full: true }).includes(
           `${id} did not succeed (${result ?? 'missing'}).`,
@@ -1361,13 +1378,14 @@ for (const [label, change] of [
       results.core = { result: 'skipped' };
     },
   ],
-])
-  test('the plan must keep the always-run jobs: ' + label, () => {
+]) {
+  test(`the plan must keep the always-run jobs: ${label}`, () => {
     const input = fixture();
     change(input);
     input.results.detect.outputs = { plan: JSON.stringify(input.plan) };
     assert.deepEqual(gateErrors(input.results), ['Missing or invalid job plan.']);
   });
+}
 
 // A carried run reports the ci-required conclusion of the newest full run of
 // its own pull request for its head and current base. Candidates come from the
@@ -1435,8 +1453,9 @@ test('a carried run reads only the newest full run for its head', () => {
       candidate(10, { head_repository: undefined, pull_requests: [] }),
     ],
     ['another branch with the same commit', candidate(10, { head_branch: 'feat/y' })],
-  ])
+  ]) {
     assert.deepEqual(carryCandidates([run], scope), [], label);
+  }
   assert.deepEqual(carryCandidates([candidate(10)], { ...scope, repo: undefined }), []);
   for (const [label, verdictRun, jobs, state] of [
     ['full run', candidate(1), full(), 'proof'],
@@ -1486,8 +1505,9 @@ test('a carried run reads only the newest full run for its head', () => {
       [],
       'skip',
     ],
-  ])
+  ]) {
     assert.equal(carryVerdict(verdictRun, jobs).state, state, label);
+  }
   assert.equal(carryVerdict(candidate(1), full(job('ci-required', 'failure'))).passed, false);
 });
 
@@ -1512,8 +1532,9 @@ test("a carried run never carries another pull request's or an earlier base's ru
     ['unknown proof version', proofOf(run, { version: 2 }), 'fail'],
     // A merged or closed same-branch pull request leaves the live list empty; a missing proof fails closed.
     ['no proof', undefined, 'fail'],
-  ])
+  ]) {
     assert.equal(proofVerdict(run, gate, proof, live).state, state, label);
+  }
   assert.equal(
     proofVerdict(run, carryVerdict(run, full(job('ci-required', 'failure'))), proofOf(run), live)
       .state,
@@ -1541,8 +1562,8 @@ test('a cancelled carried run ends for the newer one that waits behind it', asyn
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   // Two quick edits after the full run: the second cancelled the first before
   // its gate started, so that gate runs anyway while the second is pending.
-  const done = candidate(10),
-    first = candidate(11, { display_title: carryTitle, status: 'in_progress' });
+  const done = candidate(10);
+  const first = candidate(11, { display_title: carryTitle, status: 'in_progress' });
   const second = candidate(12, { display_title: carryTitle, status: 'pending' });
   writeFileSync(join(directory, 'ci-required-proof.json'), JSON.stringify(proofOf(done)));
   execFileSync('zip', ['-q', 'proof.zip', 'ci-required-proof.json'], { cwd: directory });
@@ -1554,28 +1575,33 @@ test('a cancelled carried run ends for the newer one that waits behind it', asyn
     const [, id, part] =
       /^\/repos\/owner\/repo\/actions\/(?:runs|artifacts)\/(\d+)(?:\/(\w+))?$/.exec(url.pathname) ??
       [];
-    if (part === 'zip')
+    if (part === 'zip') {
       return { ok: true, arrayBuffer: async () => readFileSync(join(directory, 'proof.zip')) };
-    const body =
-      part === 'jobs'
-        ? { total_count: jobs[id].length, jobs: jobs[id] }
-        : part === 'artifacts'
-          ? {
-              artifacts: [
-                { id: 10, name: 'ci-required-proof-1', expired: false, size_in_bytes: 200 },
-              ],
-            }
-          : id
-            ? {
-                id: Number(id),
-                head_sha: sha('2'),
-                workflow_id: 5,
-                head_repository: { id: 100 },
-                head_branch: 'feat/x',
-              }
-            : url.pathname.endsWith('/pulls/7')
-              ? { head: { sha: sha('2') }, base: { ref: 'main' } }
-              : { workflow_runs: [second, first, done] };
+    }
+    const respond = () => {
+      if (part === 'jobs') {
+        return { total_count: jobs[id].length, jobs: jobs[id] };
+      }
+      if (part === 'artifacts') {
+        return {
+          artifacts: [{ id: 10, name: 'ci-required-proof-1', expired: false, size_in_bytes: 200 }],
+        };
+      }
+      if (id) {
+        return {
+          id: Number(id),
+          head_sha: sha('2'),
+          workflow_id: 5,
+          head_repository: { id: 100 },
+          head_branch: 'feat/x',
+        };
+      }
+      if (url.pathname.endsWith('/pulls/7')) {
+        return { head: { sha: sha('2') }, base: { ref: 'main' } };
+      }
+      return { workflow_runs: [second, first, done] };
+    };
+    const body = respond();
     return { ok: true, json: async () => body };
   };
   const carry = (run) =>
@@ -1587,7 +1613,7 @@ test('a cancelled carried run ends for the newer one that waits behind it', asyn
       pr: '7',
       request,
       delays: [],
-      wait: async () => assert.fail('run ' + run + ' waited'),
+      wait: async () => assert.fail(`run ${run} waited`),
       log: () => {},
     });
   assert.deepEqual(await carry('11'), [
@@ -1605,8 +1631,9 @@ test('a cancelled carried run ends for the newer one that waits behind it', asyn
       'finished newer carried run',
       candidate(12, { display_title: carryTitle, conclusion: 'cancelled' }),
     ],
-  ])
+  ]) {
     assert.equal(replacedBy([run], 11), undefined, label);
+  }
 });
 
 test('a carried run waits for the full run and fails closed', async (t) => {
@@ -1626,43 +1653,49 @@ test('a carried run waits for the full run and fails closed', async (t) => {
     const jobs = /^actions\/runs\/(\d+)\/jobs$/.exec(path);
     const artifacts = /^actions\/runs\/(\d+)\/artifacts$/.exec(path);
     const download = /^actions\/artifacts\/(\d+)\/zip$/.exec(path);
-    if (download && state.proofs[download[1]])
+    if (download && state.proofs[download[1]]) {
       return { ok: true, arrayBuffer: async () => zip(state.proofs[download[1]]) };
-    const body =
-      path === 'actions/runs/11'
-        ? {
-            id: 11,
-            head_sha: head,
-            workflow_id: 5,
-            head_repository: { id: 100 },
-            head_branch: 'feat/x',
-          }
-        : path === 'pulls/7'
-          ? {
-              head: { sha: state.head },
-              base: { ref: state.base, sha: state.tip },
-              stack: state.stack,
-            }
-          : path === 'actions/workflows/5/runs'
-            ? { workflow_runs: state.runs }
-            : jobs && state.jobs[jobs[1]]
-              ? { total_count: state.jobs[jobs[1]].length, jobs: state.jobs[jobs[1]] }
-              : artifacts
-                ? {
-                    artifacts:
-                      state.proofs[artifacts[1]] &&
-                      url.searchParams.get('name') === 'ci-required-proof-1'
-                        ? [
-                            {
-                              id: Number(artifacts[1]),
-                              name: 'ci-required-proof-1',
-                              expired: false,
-                              size_in_bytes: 200,
-                            },
-                          ]
-                        : [],
-                  }
-                : undefined;
+    }
+    const respond = () => {
+      if (path === 'actions/runs/11') {
+        return {
+          id: 11,
+          head_sha: head,
+          workflow_id: 5,
+          head_repository: { id: 100 },
+          head_branch: 'feat/x',
+        };
+      }
+      if (path === 'pulls/7') {
+        return {
+          head: { sha: state.head },
+          base: { ref: state.base, sha: state.tip },
+          stack: state.stack,
+        };
+      }
+      if (path === 'actions/workflows/5/runs') {
+        return { workflow_runs: state.runs };
+      }
+      if (jobs && state.jobs[jobs[1]]) {
+        return { total_count: state.jobs[jobs[1]].length, jobs: state.jobs[jobs[1]] };
+      }
+      if (artifacts) {
+        return {
+          artifacts:
+            state.proofs[artifacts[1]] && url.searchParams.get('name') === 'ci-required-proof-1'
+              ? [
+                  {
+                    id: Number(artifacts[1]),
+                    name: 'ci-required-proof-1',
+                    expired: false,
+                    size_in_bytes: 200,
+                  },
+                ]
+              : [],
+        };
+      }
+    };
+    const body = respond();
     return body ? { ok: true, json: async () => body } : { ok: false };
   };
   const logs = [];
@@ -1688,7 +1721,9 @@ test('a carried run waits for the full run and fails closed', async (t) => {
   const waits = [];
   const wait = async (ms) => {
     waits.push(ms);
-    if (++polls === 2) running.status = 'completed';
+    if (++polls === 2) {
+      running.status = 'completed';
+    }
   };
   assert.deepEqual(await carryForward({ ...context, wait }), []);
   assert.equal(waits.length, 2);
@@ -1758,7 +1793,9 @@ test('a carried run waits for the full run and fails closed', async (t) => {
   state.runs = [];
   let listed = 0;
   const late = async () => {
-    if (++listed === 2) state.runs = [running];
+    if (++listed === 2) {
+      state.runs = [running];
+    }
   };
   assert.deepEqual(await carryForward({ ...context, wait: late, polls: 5 }), []);
   state.runs = [];
@@ -1786,7 +1823,7 @@ test('a carried run waits for the full run and fails closed', async (t) => {
       await carryForward({
         ...context,
         request: async () => {
-          throw Error('https://internal.test');
+          throw new Error('https://internal.test');
         },
       })
     )[0],

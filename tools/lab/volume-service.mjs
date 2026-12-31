@@ -14,7 +14,9 @@ const serviceClaim =
 const slots = { a: 'target', b: 'first', c: 'second' };
 const load = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
 function required(ok, why) {
-  if (!ok) throw new VolumeError('failed', why);
+  if (!ok) {
+    throw new VolumeError('failed', why);
+  }
 }
 export function serviceScripts() {
   const attachment = load('./volume-export.sh');
@@ -25,15 +27,12 @@ export function serviceScripts() {
 }
 
 function deriveUuid(runId, owner, label) {
-  const h = sha256('canaveral-lab-volume-export:v1:' + runId + ':' + owner + ':' + label).slice(
-    0,
-    32,
-  );
-  const variant = ((parseInt(h[16], 16) & 3) | 8).toString(16);
+  const h = sha256(`canaveral-lab-volume-export:v1:${runId}:${owner}:${label}`).slice(0, 32);
+  const variant = ((Number.parseInt(h[16], 16) & 3) | 8).toString(16);
   return [
     h.slice(0, 8),
     h.slice(8, 12),
-    '8' + h.slice(13, 16),
+    `8${h.slice(13, 16)}`,
     variant + h.slice(17, 20),
     h.slice(20),
   ].join('-');
@@ -42,7 +41,7 @@ function deriveUuid(runId, owner, label) {
 export function namesFor(runId, owner) {
   const hostUuid = deriveUuid(runId, owner, 'host');
   return {
-    nqn: 'nqn.2026-12.studio.seventwo.canaveral:lab-volume-export:' + runId + '-' + owner,
+    nqn: `nqn.2026-12.studio.seventwo.canaveral:lab-volume-export:${runId}-${owner}`,
     hostUuid,
     hostnqn: hostnqnFor(hostUuid),
     nsUuid: deriveUuid(runId, owner, 'namespace'),
@@ -84,10 +83,11 @@ export function checkAttachment(f, state, mounted = false) {
       state.controller && f.controller === state.controller && f.device === state.device,
       'different controller detached',
     );
-    state.controller = state.device = undefined;
+    state.controller = undefined;
+    state.device = undefined;
     return;
   }
-  required(drbd?.resource === 'cvl-' + run, 'foreign DRBD resource');
+  required(drbd?.resource === `cvl-${run}`, 'foreign DRBD resource');
   if (verb === 'withdraw') {
     required(
       !state.controller && f.listener === null && drbd.role === 'Primary' && drbd.open === false,
@@ -98,8 +98,8 @@ export function checkAttachment(f, state, mounted = false) {
   const bytes = f.size_bytes;
   required(
     Number.isSafeInteger(bytes) &&
-      bytes > 3000000000 &&
-      bytes < 3221225472 &&
+      bytes > 3_000_000_000 &&
+      bytes < 3_221_225_472 &&
       (state.bytes === undefined || state.bytes === bytes),
     'different volume geometry',
   );
@@ -115,7 +115,7 @@ export function checkAttachment(f, state, mounted = false) {
         f.allowed_hosts.length === 1 &&
         f.allowed_hosts[0] === names.hostnqn &&
         f.controller_limit === 1 &&
-        f.listener === address + ':4420' &&
+        f.listener === `${address}:4420` &&
         Array.isArray(f.connected_peers) &&
         f.connected_peers.length === 0 &&
         drbd.minor === 71 &&
@@ -159,8 +159,9 @@ export function checkAttachment(f, state, mounted = false) {
   }
 }
 
-export function client({ run, env, evidence, boots, signal, invoke }) {
+export function client({ run, env, evidence, boots, signal, invoke: given }) {
   const attachmentState = {};
+  let invoke = given;
   if (!invoke) {
     const lab = fileURLToPath(new URL('./lab', import.meta.url));
     const { attachment, compute } = serviceScripts();
@@ -171,26 +172,32 @@ export function client({ run, env, evidence, boots, signal, invoke }) {
   }
   return async (kind, slot, verb, owner, expected) => {
     const timeoutS = { start: 780, probe: 240, stop: 150, stage: 180, mount: 300 }[verb] ?? 150;
-    const label = slot + ' ' + verb + ' on ' + owner;
-    if (signal.aborted) throw new VolumeError('interrupted', label);
+    const label = `${slot} ${verb} on ${owner}`;
+    if (signal.aborted) {
+      throw new VolumeError('interrupted', label);
+    }
     evidence.event('step', { source: kind, slot, verb, owner });
     const output = await invoke[kind]({ role: slots[slot], verb, args: [owner], timeoutS, signal });
-    if (output.aborted) throw new VolumeError('interrupted', label);
-    if (output.timedOut) throw new VolumeError('inconclusive', label + ' timed out');
+    if (output.aborted) {
+      throw new VolumeError('interrupted', label);
+    }
+    if (output.timedOut) {
+      throw new VolumeError('inconclusive', `${label} timed out`);
+    }
     if (output.code !== 0) {
       // A child can also print application output. Keep only the guest guard's fixed diagnostic.
       const reason = /^service guest refused: ([a-z0-9 -]{1,72})$/m.exec(output.stderr ?? '')?.[1];
-      throw new VolumeError('failed', label + ' refused' + (reason ? ' (' + reason + ')' : ''));
+      throw new VolumeError('failed', `${label} refused${reason ? ` (${reason})` : ''}`);
     }
     let facts;
     try {
       facts = JSON.parse(output.stdout);
     } catch {
-      throw new VolumeError('inconclusive', label + ' missing facts');
+      throw new VolumeError('inconclusive', `${label} missing facts`);
     }
     required(
       facts?.run === run && facts.slot === slot && facts.verb === verb && facts.owner === owner,
-      label + ' mismatched reply',
+      `${label} mismatched reply`,
     );
     const current = boots[slot];
     required(
@@ -200,18 +207,21 @@ export function client({ run, env, evidence, boots, signal, invoke }) {
         /^\d+\.\d{2}$/.test(facts.uptime) &&
         Number.isFinite(Number(facts.uptime)) &&
         Number(facts.uptime) >= current.time,
-      label + ' wrong guest or time',
+      `${label} wrong guest or time`,
     );
     if (kind === 'compute' && verb === 'stage') {
       required(
         typeof facts.replica_sha256 === 'string' &&
           /^[a-f0-9]{64}$/.test(facts.replica_sha256) &&
           facts.media_sha256 === sha256(load('./media-playback.mjs')),
-        label + ' unverified replica or playback script',
+        `${label} unverified replica or playback script`,
       );
     }
-    if (kind === 'compute') required(facts.result === expected, label + ' wrong result');
-    else checkAttachment(facts, attachmentState, expected === 'mounted');
+    if (kind === 'compute') {
+      required(facts.result === expected, `${label} wrong result`);
+    } else {
+      checkAttachment(facts, attachmentState, expected === 'mounted');
+    }
     current.time = Number(facts.uptime);
     evidence.event('checked', {
       slot,
@@ -243,7 +253,7 @@ export async function exercise({ call, expect, settle, observe, run }) {
     const target = (verb) => run('attachment', owner, verb, owner);
     const initiator = (verb, expected) => run('attachment', 'c', verb, owner, expected);
     await expect(owner, 'primary', 'primary');
-    await settle(owner + '-promoted', { primary: owner, held: null });
+    await settle(`${owner}-promoted`, { primary: owner, held: null });
     await target('export');
     await target('check-export');
     await initiator('attach');
@@ -251,23 +261,25 @@ export async function exercise({ call, expect, settle, observe, run }) {
     await compute(owner, 'mount', 'mounted');
     await initiator('check-attach', 'mounted');
     await compute(owner, 'start', 'healthy');
-    await settle(owner + '-serving', { primary: owner, held: owner });
+    await settle(`${owner}-serving`, { primary: owner, held: owner });
     await expect(replica, 'cut-secondary', 'isolated');
-    await settle(owner + '-degraded', { primary: owner, held: owner, isolated: replica });
+    await settle(`${owner}-degraded`, { primary: owner, held: owner, isolated: replica });
     await compute(owner, 'probe', 'played');
-    await settle(owner + '-played', { primary: owner, held: owner, isolated: replica });
+    await settle(`${owner}-played`, { primary: owner, held: owner, isolated: replica });
     await expect(replica, 'heal', 'healed');
-    await settle(owner + '-rejoined', { primary: owner, held: owner });
+    await settle(`${owner}-rejoined`, { primary: owner, held: owner });
     await compute(owner, 'verify', 'healthy');
     await compute(owner, 'stop', 'unmounted');
     await initiator('check-attach', 'unmounted');
     await initiator('detach');
     await target('withdraw');
-    await settle(owner + '-withdrawn', { primary: owner, held: null });
+    await settle(`${owner}-withdrawn`, { primary: owner, held: null });
     await expect(owner, 'secondary', 'secondary');
-    await settle(owner + '-offline', {});
+    await settle(`${owner}-offline`, {});
   }
-  for (const slot of ['c', 'b', 'a']) await expect(slot, 'down', 'down');
+  for (const slot of ['c', 'b', 'a']) {
+    await expect(slot, 'down', 'down');
+  }
   const a = await call('a', 'cold');
   const b = await call('b', 'cold');
   required(/^[\da-f]{64}$/.test(a) && a === b, 'cold filesystem mismatch');
@@ -277,5 +289,6 @@ export async function exercise({ call, expect, settle, observe, run }) {
 export function main(argv, env = process.env) {
   return replicate(argv, env, { serviceFor, serviceClaim });
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   process.exitCode = await main(process.argv.slice(2));
+}

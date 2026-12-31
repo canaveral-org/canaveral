@@ -692,7 +692,7 @@ async fn a_short_outage_costs_nobody_their_simulator(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn only_who_is_signed_in_uses_the_key_of_a_simulator(cx: &mut TestAppContext) {
+fn only_who_is_signed_in_uses_the_key_of_a_simulator(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let fixture = Fixture::signed_in();
     let someone_else = {

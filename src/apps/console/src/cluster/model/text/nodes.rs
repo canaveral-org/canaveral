@@ -36,7 +36,7 @@ pub fn state(state: &NodeState) -> &str {
         NodeState::Active => "Active",
         NodeState::Removed => "Removed",
         // A state that this version does not know, as the API names it.
-        other => other.as_str(),
+        other @ NodeState::Unknown(_) => other.as_str(),
     }
 }
 
@@ -71,7 +71,7 @@ fn platform(platform: &NodeInventoryPlatform) -> &str {
     match platform {
         NodeInventoryPlatform::Macos => "macOS",
         NodeInventoryPlatform::Linux => "Linux",
-        other => other.as_str(),
+        other @ NodeInventoryPlatform::Unknown(_) => other.as_str(),
     }
 }
 

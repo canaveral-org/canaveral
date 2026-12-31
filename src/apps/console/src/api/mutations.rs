@@ -33,7 +33,7 @@ pub enum MutationState {
 /// What the application does once a change settles, such as reading the
 /// changed data again. It runs after each send, even when the view that
 /// started the change has closed.
-pub type Then = Rc<dyn Fn(&MutationState, &mut App)>;
+pub(super) type Then = Rc<dyn Fn(&MutationState, &mut App)>;
 
 struct Entry {
     call: Call,

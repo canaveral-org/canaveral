@@ -532,14 +532,14 @@ async fn validate_learner(
     store: &SqliteStore,
     change: &MembershipChange,
 ) -> Result<(), MembershipRefusal> {
-    let (peer, ca, pin) = match change {
-        MembershipChange::AddLearner {
-            peer,
-            ca,
-            leaf_spki,
-            ..
-        } => (peer, ca, leaf_spki),
-        _ => return Ok(()),
+    let MembershipChange::AddLearner {
+        peer,
+        ca,
+        leaf_spki: pin,
+        ..
+    } = change
+    else {
+        return Ok(());
     };
     let pin = pin.as_deref().ok_or(ErrorCode::InvalidRequest)?;
     let snapshot = store

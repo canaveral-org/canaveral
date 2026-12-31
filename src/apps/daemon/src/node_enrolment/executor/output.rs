@@ -448,7 +448,7 @@ mod tests {
         observation.stop_evidence = Some(StopEvidence::AbsenceConfirmed);
         let wrong_permit = ReplicaReport {
             permit_id: work.permit.id + 1,
-            ..observation.clone()
+            ..observation
         };
         assert!(confirmed_natural_exit_slot(work, &[wrong_permit]).is_none());
         let slot = confirmed_natural_exit_slot(work, &[observation]).expect("confirmed exit slot");

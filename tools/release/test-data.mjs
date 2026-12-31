@@ -12,7 +12,7 @@ import { BUILD_RECORD, cleanCommit, parseStateFormat } from './package.mjs';
 export function placeholderBinary(target, name) {
   const header = Buffer.alloc(64);
   if (TARGETS[target].os === 'linux') {
-    header.write('\x7fELF\x02\x01\x01', 'latin1');
+    header.write('\x7FELF\x02\x01\x01', 'latin1');
     header.writeUInt16LE(TARGETS[target].arch === 'arm64' ? 183 : 62, 18);
   } else {
     header.writeUInt32LE(0xfeedfacf, 0);
@@ -43,11 +43,11 @@ export function codeSignature(kind) {
   ];
   const header = Buffer.alloc(12 + 8 * blobs.length);
   let offset = header.length;
-  blobs.forEach(([type, bytes], index) => {
+  for (const [index, [type, bytes]] of blobs.entries()) {
     header.writeUInt32BE(type, 12 + index * 8);
     header.writeUInt32BE(offset, 16 + index * 8);
     offset += bytes.length;
-  });
+  }
   header.writeUInt32BE(0xfade0cc0, 0);
   header.writeUInt32BE(offset, 4);
   header.writeUInt32BE(blobs.length, 8);
@@ -59,9 +59,9 @@ export function codeSignature(kind) {
  * append `signature` as its data, as test data.
  */
 export function withCodeSignature(macho, signature) {
-  const count = macho.readUInt32LE(16),
-    size = macho.readUInt32LE(20),
-    end = 32 + size;
+  const count = macho.readUInt32LE(16);
+  const size = macho.readUInt32LE(20);
+  const end = 32 + size;
   const command = Buffer.alloc(16);
   command.writeUInt32LE(0x1d, 0);
   command.writeUInt32LE(16, 4);
@@ -75,8 +75,8 @@ export function withCodeSignature(macho, signature) {
 
 /** Write one target's placeholder binaries and the build record that marks them. */
 export function writePlaceholderBuild({ builds, target, version, commit, stateFormat }) {
-  const directory = join(builds, target),
-    versions = {};
+  const directory = join(builds, target);
+  const versions = {};
   mkdirSync(directory, { recursive: true });
   const binaries = BINARIES.map((name) => {
     const bytes = placeholderBinary(target, name);
@@ -95,7 +95,7 @@ export function writePlaceholderBuild({ builds, target, version, commit, stateFo
     state_format: stateFormat,
     test_data: true,
   };
-  writeFileSync(join(directory, BUILD_RECORD), JSON.stringify(record, null, 2) + '\n');
+  writeFileSync(join(directory, BUILD_RECORD), `${JSON.stringify(record, null, 2)}\n`);
   return record;
 }
 
@@ -114,12 +114,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       'Usage: test-data.mjs --builds <directory> --target <os-arch> --version <version> --state-format "<output of canaverald --state-format-version>"',
     );
     process.exitCode = 2;
-  } else
+  } else {
     writePlaceholderBuild({
       builds,
       target,
       version,
       commit: cleanCommit(),
-      stateFormat: parseStateFormat(line + '\n'),
+      stateFormat: parseStateFormat(`${line}\n`),
     });
+  }
 }

@@ -5,8 +5,9 @@ import { createConnection } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const [socketPath, ...actions] = process.argv.slice(2);
-if (!socketPath)
+if (!socketPath) {
   throw new Error("Usage: node keyboard.mjs SOCKET [TEXT | '<Key>' | --picture=FILE]...");
+}
 
 // The keys of a US keyboard, as QEMU calls them.
 const plain = {
@@ -62,10 +63,18 @@ const named = {
 };
 
 const press = (letter) => {
-  if (/[a-z0-9]/.test(letter)) return [letter];
-  if (/[A-Z]/.test(letter)) return ['shift', letter.toLowerCase()];
-  if (plain[letter]) return [plain[letter]];
-  if (shifted[letter]) return ['shift', ...press(shifted[letter])];
+  if (/[a-z0-9]/.test(letter)) {
+    return [letter];
+  }
+  if (/[A-Z]/.test(letter)) {
+    return ['shift', letter.toLowerCase()];
+  }
+  if (plain[letter]) {
+    return [plain[letter]];
+  }
+  if (shifted[letter]) {
+    return ['shift', ...press(shifted[letter])];
+  }
   throw new Error(`No key for ${JSON.stringify(letter)}`);
 };
 const chord = (names) =>
@@ -80,7 +89,9 @@ socket.setEncoding('utf8').on('data', (data) => {
   text += data;
   for (let end; (end = text.indexOf('\n')) >= 0; text = text.slice(end + 1)) {
     const said = JSON.parse(text.slice(0, end));
-    if ('return' in said || 'error' in said) waiting.shift()?.(said);
+    if ('return' in said || 'error' in said) {
+      waiting.shift()?.(said);
+    }
   }
 });
 const ask = async (execute, args) => {
@@ -89,7 +100,9 @@ const ask = async (execute, args) => {
     socket.once('error', reject);
     socket.write(`${JSON.stringify({ execute, arguments: args })}\n`);
   });
-  if (said.error) throw new Error(`${execute}: ${said.error.desc}`);
+  if (said.error) {
+    throw new Error(`${execute}: ${said.error.desc}`);
+  }
 };
 
 await ask('qmp_capabilities');

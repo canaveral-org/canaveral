@@ -100,7 +100,7 @@ async fn c1_sole_voter_clears_a_planned_outage_for_a_running_h1_vm() {
     let cleared = tokio::select! {
         _ = &mut serve => panic!("control exited before the planned outage was cleared"),
         result = tokio::time::timeout(
-            TRIGGER_WAIT + Duration::from_secs(900),
+            TRIGGER_WAIT + Duration::from_mins(15),
             planned_trial_controller(store, base, &state, relay),
         ) => result.expect("the rehearsal timed out"),
     };

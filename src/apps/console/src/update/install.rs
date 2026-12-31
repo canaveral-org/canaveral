@@ -129,7 +129,7 @@ impl Installed {
             .map_err(|_| changed())?
             .filter_map(|entry| Some(entry.ok()?.path()))
             .collect();
-        let [app] = &entries[..] else {
+        let [app] = &*entries else {
             return Err(changed());
         };
         let staged = self.staged(work.path());
@@ -328,7 +328,7 @@ fn is_work(path: &Path) -> bool {
 /// Removes what an update left behind when the Mac stopped in the middle of it.
 /// A day is longer than any update takes.
 fn remove_abandoned(directory: &Path) {
-    let day = Duration::from_secs(24 * 60 * 60);
+    let day = Duration::from_hours(24);
     let old = |path: &Path| {
         let metadata = fs::symlink_metadata(path).ok()?;
         let age = SystemTime::now().duration_since(metadata.modified().ok()?);

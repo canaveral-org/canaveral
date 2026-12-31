@@ -16,7 +16,7 @@ pub(super) struct App {
 
 impl App {
     /// Takes an `.ipa`, a zip or a tar.gz as it is, and packs a `.app` directory.
-    pub fn open(path: &Path) -> Result<Self, Problem> {
+    pub(super) fn open(path: &Path) -> Result<Self, Problem> {
         let unusable = |_| Problem::local("app_not_readable");
         let name = path.file_name().and_then(|name| name.to_str());
         let name = name.unwrap_or_default().to_ascii_lowercase();

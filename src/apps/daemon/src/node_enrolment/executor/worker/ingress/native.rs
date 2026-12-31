@@ -324,10 +324,10 @@ fn target(
         unreachable!()
     };
     Target {
-        namespace,
+        backend,
         source,
         peer,
-        backend,
+        namespace,
     }
 }
 
@@ -2529,8 +2529,8 @@ async fn revocation_trial(with_vm: bool) {
         }
     };
     tokio::select! {
-        _ = driving => panic!("ingress driver exited"),
-        _ = verify => {}
+        () = driving => panic!("ingress driver exited"),
+        () = verify => {}
     }
     if let Some(vm) = vm {
         vm.finish().await;

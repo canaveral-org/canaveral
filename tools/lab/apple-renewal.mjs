@@ -34,22 +34,29 @@ const RECORD = new RegExp(`APPLE_RENEWAL ${KEYS.map((key) => `${key}=${COUNTER}`
 const fail = (message) => {
   throw new Error(`Apple renewal: ${message}`);
 };
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escape = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // `--list` prints `path::name: test`. The entry is the single listed test whose
 // final path segment is the renewal case, so a run can use `--exact`.
 export function exactEntry(listing, name = renewalCase) {
-  if (typeof listing !== 'string' || listing.length > 1 << 20) fail('unreadable libtest list');
+  if (typeof listing !== 'string' || listing.length > 1 << 20) {
+    fail('unreadable libtest list');
+  }
   const found = [];
   for (const raw of listing.split('\n')) {
     const text = raw.replace(/\r$/, '');
     const match = /^([A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*): test$/.exec(text);
-    if (!match) continue;
+    if (!match) {
+      continue;
+    }
     const path = match[1];
-    if (path === name || path.endsWith(`::${name}`)) found.push(path);
+    if (path === name || path.endsWith(`::${name}`)) {
+      found.push(path);
+    }
   }
-  if (found.length !== 1)
+  if (found.length !== 1) {
     fail(`expected exactly one libtest entry for ${name}, found ${found.length}`);
+  }
   return found[0];
 }
 
@@ -67,9 +74,12 @@ function stripPrefixes(text, prefix) {
 // Check the two libtest processes and return the single timing record. `test`
 // is the full exact entry. Throws unless both completed with exact success.
 export function gradeRenewal(test, output) {
-  if (typeof test !== 'string' || test === '' || typeof output !== 'string')
+  if (typeof test !== 'string' || test === '' || typeof output !== 'string') {
     fail('invalid grading input');
-  if (output.length > 8 << 20) fail('output is larger than the grading bound');
+  }
+  if (output.length > 8 << 20) {
+    fail('output is larger than the grading bound');
+  }
   const prefix = `test ${test} ... `;
   const bare = prefix.trimEnd();
   const summary =
@@ -80,65 +90,91 @@ export function gradeRenewal(test, output) {
   const summaries = [];
   const records = [];
   const lines = output.split('\n').map((text) => text.replace(/\r$/, ''));
-  lines.forEach((text, index) => {
+  for (const [index, text] of lines.entries()) {
     if (/(^|\s)test result:/.test(text)) {
       const at = text.indexOf('test result:');
       const tail = text.slice(at);
-      if (text.slice(0, at).trim() !== '' && !prefixed.test(text))
+      if (text.slice(0, at).trim() !== '' && !prefixed.test(text)) {
         fail('unexpected text before a libtest summary');
-      if (!summary.test(tail)) fail('a libtest process did not report exactly one pass');
+      }
+      if (!summary.test(tail)) {
+        fail('a libtest process did not report exactly one pass');
+      }
       summaries.push(index);
-      return;
+      continue;
     }
-    if (/\bFAILED\b|\bpanicked\b|\.\.\. failed\b/.test(text)) fail('the output reports a failure');
+    if (/\bFAILED\b|\bpanicked\b|\.\.\. failed\b/.test(text)) {
+      fail('the output reports a failure');
+    }
     // Another libtest entry means another test ran.
     const other = text.replace(prefixed, '');
-    if (/^test \S+ \.\.\. /.test(other) || /^test \S+ \.\.\.$/.test(other))
+    if (/^test \S+ \.\.\. /.test(other) || /^test \S+ \.\.\.$/.test(other)) {
       fail('another test ran');
+    }
     const { rest, count } = stripPrefixes(text, prefix);
     prefixes += count;
     if (rest === 'ok') {
       oks.push(index);
-      return;
+      continue;
     }
     // A prefix cut short by the next process's output is still a prefix.
     if (rest === '' || rest === bare) {
-      if (rest === bare) prefixes += 1;
-      return;
+      if (rest === bare) {
+        prefixes += 1;
+      }
+      continue;
     }
     const record = RECORD.exec(rest);
     if (rest.includes('APPLE_RENEWAL')) {
-      if (!record || !rest.startsWith('APPLE_RENEWAL ')) fail('malformed APPLE_RENEWAL line');
+      if (!record || !rest.startsWith('APPLE_RENEWAL ')) {
+        fail('malformed APPLE_RENEWAL line');
+      }
       records.push({ index, rest, values: record.slice(1) });
     }
-  });
-  if (prefixes !== 2) fail(`expected two libtest starts for the exact entry, saw ${prefixes}`);
-  if (oks.length !== 2) fail(`expected two completed ok results, saw ${oks.length}`);
-  if (summaries.length !== 2) fail(`expected two libtest summaries, saw ${summaries.length}`);
+  }
+  if (prefixes !== 2) {
+    fail(`expected two libtest starts for the exact entry, saw ${prefixes}`);
+  }
+  if (oks.length !== 2) {
+    fail(`expected two completed ok results, saw ${oks.length}`);
+  }
+  if (summaries.length !== 2) {
+    fail(`expected two libtest summaries, saw ${summaries.length}`);
+  }
   // The child finishes first and the parent, Control, last.
   if (!(oks[0] < summaries[0] && summaries[0] < oks[1] && oks[1] < summaries[1])) {
     fail('libtest results are out of order');
   }
-  if (records.length !== 1) fail(`expected one APPLE_RENEWAL line, saw ${records.length}`);
-  if (records[0].index > oks[0]) fail('the APPLE_RENEWAL line follows the child result');
+  if (records.length !== 1) {
+    fail(`expected one APPLE_RENEWAL line, saw ${records.length}`);
+  }
+  if (records[0].index > oks[0]) {
+    fail('the APPLE_RENEWAL line follows the child result');
+  }
   return checkRecord(records[0].values);
 }
 
 export function checkRecord(values) {
   const numbers = values.map((value) => {
     const number = BigInt(value);
-    if (number > U64) fail('a counter exceeds 64 bits');
+    if (number > U64) {
+      fail('a counter exceeds 64 bits');
+    }
     return number;
   });
   const [first, renewed, echo, proof, completeBy, stopped] = numbers;
-  if (!(first < echo && echo < renewed))
+  if (!(first < echo && echo < renewed)) {
     fail('the echo is not past the first lease and inside the renewed one');
-  if (renewed < first + AFTER_FIRST)
+  }
+  if (renewed < first + AFTER_FIRST) {
     fail('the renewed lease does not outlast the first by an echo');
-  if (!(renewed <= proof && proof <= completeBy))
+  }
+  if (!(renewed <= proof && proof <= completeBy)) {
     fail('the stop proof is outside the renewed completion window');
-  if (!(proof <= stopped && stopped <= completeBy))
+  }
+  if (!(proof <= stopped && stopped <= completeBy)) {
     fail('Stopped was observed outside the proof window');
+  }
   return Object.fromEntries(KEYS.map((key, index) => [key, numbers[index]]));
 }
 

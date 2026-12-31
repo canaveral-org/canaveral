@@ -102,7 +102,9 @@ const sinceOf = (realtime) => String(BigInt(realtime) / 1_000_000_000n - 120n);
 const sameUnit = (a, b) => a?.invocation && a.invocation === b?.invocation;
 
 function requireSplit(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 const options = ['receipt', 'workload', 'timing-profile', 'cut-s'];
@@ -126,7 +128,9 @@ export function parseProof7SplitArgs(argv) {
     positional.length === 1 && positional[0] && !positional[0].startsWith('-'),
     'Expected one new evidence directory after the options.',
   );
-  for (const name of options.slice(0, 3)) requireSplit(flags[name], `--${name} is required.`);
+  for (const name of options.slice(0, 3)) {
+    requireSplit(flags[name], `--${name} is required.`);
+  }
   let cutS;
   if (Object.hasOwn(flags, 'cut-s')) {
     requireSplit(/^[1-9][0-9]{0,3}$/.test(flags['cut-s']), '--cut-s takes whole seconds.');
@@ -150,14 +154,14 @@ const meshRecord = (mesh) =>
   link(mesh.interface) &&
   Number.isSafeInteger(mesh.port) &&
   mesh.port > 0 &&
-  mesh.port <= 65535;
+  mesh.port <= 65_535;
 const revisionRecord = (value) =>
   Number.isSafeInteger(value?.term) &&
   Number.isSafeInteger(value.index) &&
   typeof value.leader === 'string' &&
   uuid.test(value.leader);
 
-export function proof7SplitPlan(receipt, { workload, cutS, receiptPath }) {
+export function proof7SplitPlan(receipt, { workload, cutS: requestedCutS, receiptPath }) {
   requireSplit(
     receipt?.voters === 2,
     'Proof 7 needs a deployed receipt that records two voters (--voters=2).',
@@ -181,7 +185,7 @@ export function proof7SplitPlan(receipt, { workload, cutS, receiptPath }) {
           slot.mesh?.endpoint === endpoints[i] &&
           meshRecord(slot.mesh) &&
           (i < 2
-            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65535
+            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65_535
             : slot.raft_port === null),
       ) &&
       new Set(receipt.guests.map((slot) => slot.management_ipv4)).size === slots.length &&
@@ -232,7 +236,7 @@ export function proof7SplitPlan(receipt, { workload, cutS, receiptPath }) {
     typeof workload === 'string' && uuid.test(workload),
     'Expected the replica reservation UUID from workloadId.',
   );
-  cutS ??= proof7SplitLimits.cut_default_s;
+  const cutS = requestedCutS ?? proof7SplitLimits.cut_default_s;
   requireSplit(
     Number.isSafeInteger(cutS) &&
       cutS >= proof7SplitLimits.cut_min_s &&
@@ -291,7 +295,7 @@ export function proof7SplitTiming(receipt, profileBytes) {
     version: profile.version,
     provenance: profile.provenance,
     evidence: profile.evidence,
-    executions: Object.keys(profile.executions).sort(),
+    executions: Object.keys(profile.executions).toSorted(),
     applied: timingSummary(profile),
   };
 }
@@ -375,8 +379,8 @@ export function defaultIo(receipt) {
         4096,
       ),
     lab(args, base) {
-      const out = openSync(base + '.stdout', 'wx', 0o600);
-      const err = openSync(base + '.stderr', 'wx', 0o600);
+      const out = openSync(`${base}.stdout`, 'wx', 0o600);
+      const err = openSync(`${base}.stderr`, 'wx', 0o600);
       try {
         const child = spawn(labPath, args, { stdio: ['ignore', out, err] });
         return {
@@ -446,8 +450,9 @@ export function proof7SplitStatusFresh(state, slot) {
     !Number.isSafeInteger(state.observedAt) ||
     state.observedAt <= 0 ||
     !ns.test(state.sampled_realtime_ns ?? '')
-  )
+  ) {
     return false;
+  }
   const observed = seconds(state.observedAt);
   const sampled = BigInt(state.sampled_realtime_ns);
   return observed <= sampled && sampled - observed < seconds(proof7SplitLimits.status_live_s);
@@ -457,9 +462,13 @@ export function proof7SplitStatusFresh(state, slot) {
 // any report that names pins, and null for an absent or unknown value. Only
 // 'none' is ever read as no pin.
 export function proof7SplitLossPins(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
   const keys = Object.keys(value);
-  if (value.status === 'none') return keys.length === 1 ? 'none' : null;
+  if (value.status === 'none') {
+    return keys.length === 1 ? 'none' : null;
+  }
   return value.status === 'pinned' ? 'pinned' : null;
 }
 const pinText = (slot, state) => {
@@ -501,19 +510,21 @@ export function proof7SplitPinWindow(
     (read) =>
       read.state?.boot_id === slot.boot_id && ns.test(read.state?.sampled_realtime_ns ?? ''),
   );
-  if (!first)
+  if (!first) {
     return {
       ...result,
       status: 'unshown',
       reasons: [`${slot.guest}: no status read in the window.`],
     };
+  }
   const boundary = BigInt(first.state.sampled_realtime_ns);
   const prior = [];
   for (const read of reads) {
     const { state } = read;
     if (!proof7SplitStatusFresh(state, slot)) {
-      if (requireEveryFresh)
+      if (requireEveryFresh) {
         result.reasons.push(`${slot.guest}: ${read.when} gave no fresh status.`);
+      }
       continue;
     }
     result.fresh++;
@@ -538,22 +549,27 @@ export function proof7SplitPinWindow(
         lateFromMac !== null &&
         big(read.mac_sent_ns) !== null &&
         BigInt(read.mac_sent_ns) > lateFromMac
-      )
+      ) {
         result.late_qualified++;
+      }
     }
     prior.push(state);
   }
-  if (!result.fresh) result.reasons.push(`${slot.guest}: no fresh status in the window.`);
-  else if (!result.qualified)
+  if (!result.fresh) {
+    result.reasons.push(`${slot.guest}: no fresh status in the window.`);
+  } else if (!result.qualified) {
     result.reasons.push(
       `${slot.guest}: no report with lossPins none was read after the window began.`,
     );
+  }
   if (lateFromMac !== null && result.qualified && !result.late_qualified) {
     result.reasons.push(
       `${slot.guest}: no report with lossPins none was read after the lease and loss margin.`,
     );
   }
-  if (result.status !== 'pinned' && result.reasons.length) result.status = 'unshown';
+  if (result.status !== 'pinned' && result.reasons.length > 0) {
+    result.status = 'unshown';
+  }
   return result;
 }
 // The populated scopes on each host, as drain-move-guest host reads them.
@@ -573,9 +589,15 @@ const sameRevision = (a, b) =>
 // Why a status shows another renewal authority than the deployed pin, or null.
 export function authorityChange(state, revision) {
   const pin = state?.renewalRosterPin;
-  if (pin == null) return null;
-  if (pin.membershipChanged === true) return 'a latched membership change';
-  if (!sameRevision(pin.revision, revision)) return 'a different renewal roster pin';
+  if (pin == null) {
+    return null;
+  }
+  if (pin.membershipChanged === true) {
+    return 'a latched membership change';
+  }
+  if (!sameRevision(pin.revision, revision)) {
+    return 'a different renewal roster pin';
+  }
   return null;
 }
 const agreedLeader = (states) => {
@@ -663,7 +685,9 @@ export async function runProof7Split(plan, io, output) {
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const since = {};
@@ -698,7 +722,9 @@ export async function runProof7Split(plan, io, output) {
     const end = io.hrtime() + BigInt(ms) * 1_000_000n;
     while (!abort.signal.aborted && io.hrtime() < end) {
       const result = await check();
-      if (result) return result;
+      if (result) {
+        return result;
+      }
       await io.sleep(500, abort.signal);
     }
     throw new Error(abort.signal.aborted ? 'Interrupted.' : message);
@@ -737,10 +763,13 @@ export async function runProof7Split(plan, io, output) {
     await ping(stage, c1, c2, 'overlay', overlays[c1.guest][c2.guest]);
     await ping(stage, c2, c1, 'overlay', overlays[c2.guest][c1.guest]);
     for (const host of hosts) {
-      for (const voter of voters) await ping(stage, host, voter, 'underlay', voter.management_ipv4);
+      for (const voter of voters) {
+        await ping(stage, host, voter, 'underlay', voter.management_ipv4);
+      }
     }
-    for (const voter of voters)
+    for (const voter of voters) {
       await ping(stage, targetSlot, voter, 'overlay', overlays[targetSlot.guest][voter.guest]);
+    }
   };
   const readStatuses = async () =>
     Object.fromEntries(
@@ -793,7 +822,7 @@ export async function runProof7Split(plan, io, output) {
       'The no-pin split needs the bound loss timing profile (proof7SplitRunPlan).',
     );
     const inspected = await Promise.all(guests.map((slot) => io.deploy(slot, 'inspect')));
-    inspected.forEach((row, i) =>
+    for (const [i, row] of inspected.entries()) {
       requireSplit(
         row?.build_sha256 === plan.receipt.build_sha256 &&
           row.address === guests[i].management_ipv4 &&
@@ -804,8 +833,8 @@ export async function runProof7Split(plan, io, output) {
           row.pending === false &&
           row.replacing_build === false,
         `${guests[i].guest} is not the receipt's active, owned deployment.`,
-      ),
-    );
+      );
+    }
     // Voters report through proof7-split-guest, with lossPins and the guest
     // sample time; hosts through phase1-deploy-guest.
     const states = await Promise.all(
@@ -814,7 +843,7 @@ export async function runProof7Split(plan, io, output) {
       ),
     );
     const units = await Promise.all(guests.map((slot) => io.deploy(slot, 'host-loss-units')));
-    guests.forEach((slot, i) => {
+    for (const [i, slot] of guests.entries()) {
       requireSplit(
         states[i].boot_id === slot.boot_id &&
           states[i].service_state === 'active' &&
@@ -834,7 +863,7 @@ export async function runProof7Split(plan, io, output) {
         supervisor: units[i].supervisor,
       };
       since[slot.guest] = sinceOf(units[i].realtime_ns);
-    });
+    }
     for (const slot of voters) {
       const state = states[guests.indexOf(slot)];
       evidence.statuses.before[slot.guest] = statusRecord(state);
@@ -927,7 +956,7 @@ export async function runProof7Split(plan, io, output) {
     const baseline = proof7SplitBaseline(hosts, scopes);
     const unknown = baseline.filter((row) => !plan.timing.executions.includes(row.execution));
     requireSplit(
-      !unknown.length,
+      unknown.length === 0,
       `Populated scopes the bound profile does not cover: ` +
         `${unknown.map((row) => `${row.guest}/${row.execution}`).join(', ')}; the split runs only with identified executions.`,
     );
@@ -961,7 +990,9 @@ export async function runProof7Split(plan, io, output) {
       evidence.pings.every((row) => row.received > 0),
       "A pre-test ping failed; the split pair, a host's path or the mesh is not available.",
     );
-    for (const slot of guests) evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    for (const slot of guests) {
+      evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    }
     await io.sleep(proof7SplitLimits.settle_s * 1000, abort.signal);
     requireSplit(!abort.signal.aborted, 'Interrupted before any fault.');
     // The last reads before the cut: each voter's fresh status must report
@@ -989,8 +1020,9 @@ export async function runProof7Split(plan, io, output) {
             proof7SplitStatusFresh(status[slot.guest], slot) &&
             proof7SplitLossPins(status[slot.guest].lossPins) === 'none',
         )
-      )
+      ) {
         break;
+      }
       requireSplit(
         attempt + 1 < proof7SplitLimits.pin_reads,
         'A voter gave no fresh status reporting lossPins none before the cut.',
@@ -1015,11 +1047,13 @@ export async function runProof7Split(plan, io, output) {
     await waitFor(
       () => {
         const log = parseRunLog(io.readText(join(dir('cut'), 'run.log')));
-        if (cut.settled()) throw new Error('The cut ended before it was confirmed.');
+        if (cut.settled()) {
+          throw new Error('The cut ended before it was confirmed.');
+        }
         if (
           invocation.test(log.id ?? '') &&
           new RegExp(` id=${log.id} ready$`, 'm').test(
-            io.readText(join(dir('cut'), c1.guest + '.log')),
+            io.readText(join(dir('cut'), `${c1.guest}.log`)),
           )
         ) {
           cut.record.id = log.id;
@@ -1122,17 +1156,25 @@ export async function runProof7Split(plan, io, output) {
               count !== null &&
               Object.hasOwn(seen, leaderSlot.guest) &&
               count > seen[leaderSlot.guest];
-            if (count !== null) seen[leaderSlot.guest] ??= count;
-            if (round.renewed) break;
+            if (count !== null) {
+              seen[leaderSlot.guest] ??= count;
+            }
+            if (round.renewed) {
+              break;
+            }
           }
           await io.sleep(proof7SplitLimits.round_s * 1000, abort.signal);
         }
-        if (overlays) await pingSet('healed');
+        if (overlays) {
+          await pingSet('healed');
+        }
         phase = 'collect';
         // Two more voter reads a few seconds apart, so a report read wholly
         // after the heal exists even when renewal came in the first round.
         for (let read = 0; read < 2; read++) {
-          if (read) await io.sleep(proof7SplitLimits.pin_gap_s * 1000, abort.signal);
+          if (read) {
+            await io.sleep(proof7SplitLimits.pin_gap_s * 1000, abort.signal);
+          }
           evidence.statuses.after.push({ utc: io.utc(), status: await readStatuses() });
         }
         for (const slot of guests) {
@@ -1153,16 +1195,19 @@ export async function runProof7Split(plan, io, output) {
             io.split(slot, 'promises', workload, since[slot.guest]),
           );
         }
-        for (const slot of hosts)
+        for (const slot of hosts) {
           evidence.supervisor[slot.guest] = await settled(() =>
             io.guest(slot, 'supervisor', since[slot.guest]),
           );
+        }
         evidence.continuations[targetSlot.guest] = await settled(() =>
           io.split(targetSlot, 'continuations', workload, since[targetSlot.guest]),
         );
         // Second anchors after every read, so collected events lie inside them.
         for (const slot of guests) {
-          if (!evidence.clocks[slot.guest]?.before) continue;
+          if (!evidence.clocks[slot.guest]?.before) {
+            continue;
+          }
           try {
             evidence.clocks[slot.guest].after = await calibrate(slot);
           } catch (error) {
@@ -1174,10 +1219,13 @@ export async function runProof7Split(plan, io, output) {
   } catch (error) {
     evidence.errors.push(`${phase}: ${error.message}`);
   } finally {
-    if (children.length)
+    if (children.length > 0) {
       await within(Promise.all(children), proof7SplitLimits.child_margin_s * 1000);
+    }
     for (const [key, record] of Object.entries(evidence.faults)) {
-      if (key !== 'heal') record.run_log = parseRunLog(io.readText(join(output, key, 'run.log')));
+      if (key !== 'heal') {
+        record.run_log = parseRunLog(io.readText(join(output, key, 'run.log')));
+      }
       record.id ??= record.run_log?.id;
     }
     io.signals.off('SIGINT', onInt);
@@ -1188,17 +1236,20 @@ export async function runProof7Split(plan, io, output) {
     }
     evidence.cleanup = proof7SplitCleanup(evidence);
     evidence.finished_utc = io.utc();
-    io.write(join(output, 'proof7-split.json'), JSON.stringify(evidence, null, 2) + '\n');
+    io.write(join(output, 'proof7-split.json'), `${JSON.stringify(evidence, null, 2)}\n`);
   }
-  if (evidence.status === 'refused') throw new Error(evidence.error);
+  if (evidence.status === 'refused') {
+    throw new Error(evidence.error);
+  }
   return evidence;
 }
 
 export function proof7SplitCleanup(evidence) {
   const cut = evidence.faults?.cut;
   const result = { cut: 'none' };
-  if (cut)
+  if (cut) {
     result.cut = cut.exit_code === 0 && cut.run_log?.status === '0' ? 'confirmed' : 'unconfirmed';
+  }
   result.status = result.cut === 'unconfirmed' ? 'unconfirmed' : 'confirmed';
   return result;
 }
@@ -1219,10 +1270,16 @@ export function confirmedFaultWindow(cut) {
   }
   let end = spawn + seconds(cut.run_log.seconds);
   for (const event of [cut.mac_heal_requested_ns, cut.mac_exited_ns]) {
-    if (event === undefined) continue;
+    if (event === undefined) {
+      continue;
+    }
     const time = big(event);
-    if (time === null) return null;
-    if (time < end) end = time;
+    if (time === null) {
+      return null;
+    }
+    if (time < end) {
+      end = time;
+    }
   }
   return end > from ? { from, end } : null;
 }
@@ -1236,8 +1293,9 @@ export function proof7SplitCutWindow(plan, evidence) {
     cut.run_log.from === c1.guest &&
     cut.run_log.to === c2.guest &&
     cut.run_log.seconds === String(plan.cutS)
-  ))
+  )) {
     return null;
+  }
   return confirmedFaultWindow(cut);
 }
 
@@ -1265,15 +1323,17 @@ export function proof7SplitPremise(plan, evidence) {
   for (const slot of plan.voters) {
     const last = evidence.statuses?.before_cut?.[slot.guest];
     const pins = proof7SplitStatusFresh(last, slot) ? proof7SplitLossPins(last.lossPins) : null;
-    const before = {
-      status: pins === 'none' ? 'shown' : pins === 'pinned' ? 'pinned' : 'unshown',
-      reasons:
-        pins === 'none'
-          ? []
-          : pins === 'pinned'
-            ? [`${pinText(slot, last)} before the cut.`]
-            : [`${slot.guest}: no fresh status reporting lossPins none before the cut.`],
-    };
+    let before;
+    if (pins === 'none') {
+      before = { status: 'shown', reasons: [] };
+    } else if (pins === 'pinned') {
+      before = { status: 'pinned', reasons: [`${pinText(slot, last)} before the cut.`] };
+    } else {
+      before = {
+        status: 'unshown',
+        reasons: [`${slot.guest}: no fresh status reporting lossPins none before the cut.`],
+      };
+    }
     const preflight = evidence.statuses?.before?.[slot.guest];
     if (proof7SplitLossPins(preflight?.lossPins) === 'pinned') {
       before.status = 'pinned';
@@ -1298,15 +1358,19 @@ export function proof7SplitPremise(plan, evidence) {
       })),
     ]);
     voters[slot.guest] = { before, during, after };
-    for (const part of [before, during, after]) reasons.push(...part.reasons);
+    for (const part of [before, during, after]) {
+      reasons.push(...part.reasons);
+    }
     const seen = evidence.conditions?.[slot.guest];
     if (!Array.isArray(seen)) {
       unread.push(slot.guest);
       continue;
     }
-    for (const row of seen)
-      if (lossActivity.has(row.condition))
+    for (const row of seen) {
+      if (lossActivity.has(row.condition)) {
         activity.push(`${slot.guest}: ${row.condition} for ${row.node}`);
+      }
+    }
   }
   const parts = Object.values(voters).flatMap((windows) => Object.values(windows));
   if (parts.some((part) => part.status === 'pinned')) {
@@ -1319,11 +1383,13 @@ export function proof7SplitPremise(plan, evidence) {
       activity,
     };
   }
-  if (parts.some((part) => part.status !== 'shown') || unread.length) {
-    if (unread.length) reasons.push(`No loss conditions were read from ${unread.join(', ')}.`);
+  if (parts.some((part) => part.status !== 'shown') || unread.length > 0) {
+    if (unread.length > 0) {
+      reasons.push(`No loss conditions were read from ${unread.join(', ')}.`);
+    }
     return { status: 'unshown', reason: reasons.join(' '), voters, activity };
   }
-  if (activity.length) {
+  if (activity.length > 0) {
     return {
       status: 'doubtful',
       reason: 'Both voters reported no pin, but one journalled loss activity around the split.',
@@ -1349,7 +1415,9 @@ export function assessProof7Split(plan, evidence) {
   const failures = [];
   const missing = [...(evidence.errors ?? [])];
   const notes = [];
-  if (evidence.interrupted) missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  if (evidence.interrupted) {
+    missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  }
   const target = hosts.find((slot) => slot.guest === evidence.target);
   const execution = evidence.execution;
   const clocks = {};
@@ -1377,8 +1445,9 @@ export function assessProof7Split(plan, evidence) {
   const rounds = evidence.rounds ?? [];
 
   const cutWindow = proof7SplitCutWindow(plan, evidence);
-  if (!cutWindow)
+  if (!cutWindow) {
     missing.push('The cut between cvl-lab-c1 and cvl-lab-c2 was not confirmed active.');
+  }
   const inCut = (at) =>
     cutWindow &&
     at &&
@@ -1397,7 +1466,9 @@ export function assessProof7Split(plan, evidence) {
         row.stage === stage && row.from === from.guest && row.to === to.guest && row.kind === kind,
     );
   const placedPing = (slot, row) => {
-    if (!row || row.error_call || row.boot !== slot.boot_id) return null;
+    if (!row || row.error_call || row.boot !== slot.boot_id) {
+      return null;
+    }
     const from = map(slot, row.started_boottime_ns);
     const to =
       big(row.finished_boottime_ns) === null
@@ -1439,10 +1510,11 @@ export function assessProof7Split(plan, evidence) {
   if (target) {
     for (const voter of voters) {
       const row = pick('split', target, voter, 'overlay');
-      if (row)
+      if (row) {
         notes.push(
           `During the split the mesh ping ${target.guest} to ${voter.guest} ${row.received > 0 ? 'succeeded' : 'failed'}.`,
         );
+      }
     }
   }
   for (const [from, to] of [
@@ -1450,8 +1522,9 @@ export function assessProof7Split(plan, evidence) {
     [c2, c1],
   ]) {
     const row = pick('healed', from, to, 'underlay');
-    if (!(row && !row.error_call && row.received > 0))
+    if (!(row && !row.error_call && row.received > 0)) {
       missing.push(`The direct path ${from.guest} to ${to.guest} is not shown healed.`);
+    }
   }
 
   // Grants. Every grant to the execution is journalled by the voter that
@@ -1465,30 +1538,36 @@ export function assessProof7Split(plan, evidence) {
       continue;
     }
     for (const row of rows) {
-      if (row.workloadId !== plan.workload) continue;
+      if (row.workloadId !== plan.workload) {
+        continue;
+      }
       const at = row.received?.boot_id === slot.boot_id ? map(slot, row.received.boot_ns) : null;
       if (row.executionId !== execution) {
-        if (['granted', 'ready'].includes(row.outcome))
+        if (['granted', 'ready'].includes(row.outcome)) {
           replacements.push(
             `${slot.guest} answered ${row.stage} ${row.outcome} for execution ${row.executionId}.`,
           );
+        }
         continue;
       }
-      if (row.outcome === 'granted')
+      if (row.outcome === 'granted') {
         grants.push({ slot, row, at, deadline: big(row.grantDeadlineHostBootNs) });
+      }
     }
   }
-  if (replacements.length)
+  if (replacements.length > 0) {
     failures.push(`Another execution of the workload was authorized: ${replacements.join(' ')}`);
+  }
   const during = grants.filter((grant) => inCut(grant.at));
-  if (during.length) {
+  if (during.length > 0) {
     const text = during.map((grant) => `${grant.slot.guest} ${grant.row.stage}`).join(', ');
-    if (splitHeld && cutWindow)
+    if (splitHeld && cutWindow) {
       failures.push(`A voter granted the execution while the voters were split: ${text}.`);
-    else
+    } else {
       missing.push(
         `A voter granted the execution inside the cut window, which the cut is not shown to have split: ${text}.`,
       );
+    }
   }
   const afterCut = (grant) =>
     cutWindow && grant.at && BigInt(grant.at.earliest_ns) >= cutWindow.end;
@@ -1501,9 +1580,10 @@ export function assessProof7Split(plan, evidence) {
         grant.row.hostBootId === target?.boot_id,
     )
     .map((grant) => grant.deadline);
-  const lastGrant = preDeadlines.length ? maxOf(preDeadlines) : null;
-  if (execution && lastGrant === null)
+  const lastGrant = preDeadlines.length > 0 ? maxOf(preDeadlines) : null;
+  if (execution && lastGrant === null) {
     missing.push('No ordinary grant deadline for the execution before the split.');
+  }
   const granted = new Set(grants.map((grant) => grant.row.grantDeadlineHostBootNs));
 
   // Continuation, shown directly.
@@ -1519,13 +1599,15 @@ export function assessProof7Split(plan, evidence) {
     .filter(Array.isArray)
     .flat()
     .filter((row) => row.execution === execution && row.boot === target?.boot_id);
-  if (target && !Array.isArray(evidence.supervisor?.[target.guest]))
+  if (target && !Array.isArray(evidence.supervisor?.[target.guest])) {
     missing.push(`${target.guest}: no supervisor records after the split.`);
+  }
   const stops = supervised.filter((row) => row.event === 'stop' || ns.test(row.stopped_ns ?? ''));
-  if (stops.length)
+  if (stops.length > 0) {
     failures.push(
       `The target supervisor stopped the protected execution (${stops[0].cause ?? 'no cause'}).`,
     );
+  }
   const deadlineRecords = new Set(
     supervised
       .filter((row) => row.event === 'deadline' && big(row.deadline_ns) !== null)
@@ -1543,9 +1625,12 @@ export function assessProof7Split(plan, evidence) {
       missing.push(`${slot.guest}: no ${what} read from this boot.`);
       return [];
     }
-    if (read.truncated) missing.push(`${slot.guest}: the ${what} were truncated.`);
-    if (read.rejected)
+    if (read.truncated) {
+      missing.push(`${slot.guest}: the ${what} were truncated.`);
+    }
+    if (read.rejected) {
       notes.push(`${slot.guest}: ${read.rejected} malformed ${what} were not used.`);
+    }
     return read.records;
   };
   const promises = execution
@@ -1580,7 +1665,7 @@ export function assessProof7Split(plan, evidence) {
   const partial = [];
   const foreignIssuers = new Set();
   const foreign = continuations.filter((row) => row.execution !== execution);
-  if (foreign.length) {
+  if (foreign.length > 0) {
     failures.push(
       `The target supervisor installed a continuation for another execution of the workload: ` +
         `${[...new Set(foreign.map((row) => row.execution))].join(', ')}.`,
@@ -1588,8 +1673,9 @@ export function assessProof7Split(plan, evidence) {
   }
   for (const row of continuations.filter((record) => record.execution === execution)) {
     const problems = [];
-    if (row.boot !== target.boot_id || row.journal_boot !== target.boot_id)
+    if (row.boot !== target.boot_id || row.journal_boot !== target.boot_id) {
       problems.push('another host boot');
+    }
     if (
       row.installation !== plan.receipt.installation_id ||
       row.host !== target.node_id ||
@@ -1610,33 +1696,41 @@ export function assessProof7Split(plan, evidence) {
     ) {
       problems.push('its deadline is not its send time plus its duration');
     } else {
-      if (due <= sent || due > deadline)
+      if (due <= sent || due > deadline) {
         problems.push('its installed due is outside its send time and deadline');
-      if (lastGrant === null || deadline <= lastGrant)
+      }
+      if (lastGrant === null || deadline <= lastGrant) {
         problems.push('its deadline is not later than the last grant');
+      }
     }
-    if (granted.has(row.deadline_ns)) problems.push('a journalled grant names the same deadline');
-    if (!deadlineRecords.has(row.deadline_ns))
+    if (granted.has(row.deadline_ns)) {
+      problems.push('a journalled grant names the same deadline');
+    }
+    if (!deadlineRecords.has(row.deadline_ns)) {
       problems.push('no supervisor deadline record names its deadline');
+    }
     const issuers = typeof row.issuers === 'string' ? row.issuers.split(',') : [];
     if (
-      !issuers.length ||
+      issuers.length === 0 ||
       !issuers.every((id) => uuid.test(id)) ||
       new Set(issuers).size !== issuers.length
     ) {
       problems.push('its issuer list is empty or malformed');
     }
     const outside = issuers.filter((id) => uuid.test(id) && !voterIds.has(id));
-    if (outside.length) {
+    if (outside.length > 0) {
       problems.push('an issuer is not a deployed voter');
-      for (const id of outside) foreignIssuers.add(id);
+      for (const id of outside) {
+        foreignIssuers.add(id);
+      }
     }
     const installed =
       big(row.installed_ns) !== null && row.boot === target.boot_id
         ? map(target, row.installed_ns)
         : null;
-    if (!installed)
+    if (!installed) {
       problems.push("its installation time is absent or not placed on the run's timeline");
+    }
     const signed = [];
     for (const id of issuers.filter((issuer) => voterIds.has(issuer))) {
       const slot = voterIds.get(id);
@@ -1660,13 +1754,13 @@ export function assessProof7Split(plan, evidence) {
       const ordered = placed.filter(
         ({ at }) => !installed || BigInt(at.earliest_ns) <= BigInt(installed.latest_ns),
       );
-      if (!matching.length)
+      if (matching.length === 0) {
         problems.push(`${slot.guest} journalled no reserved promise for this heartbeat`);
-      else if (!placed.length)
+      } else if (placed.length === 0) {
         problems.push(`${slot.guest}'s reserved promise is not placed on the run's timeline`);
-      else if (!ordered.length)
+      } else if (ordered.length === 0) {
         problems.push(`${slot.guest}'s reserved promise was signed only after the installation`);
-      else {
+      } else {
         const chosen = ordered.find(({ at }) => inCut(at)) ?? ordered[0];
         signed.push({
           voter: slot.guest,
@@ -1693,11 +1787,15 @@ export function assessProof7Split(plan, evidence) {
       in_split: Boolean(inCut(installed)),
       promises: signed,
     };
-    if (problems.length) unverified.push({ ...record, problems });
-    else if (record.in_split && signed.every((promise) => promise.in_split)) verified.push(record);
-    else partial.push(record.challenge);
+    if (problems.length > 0) {
+      unverified.push({ ...record, problems });
+    } else if (record.in_split && signed.every((promise) => promise.in_split)) {
+      verified.push(record);
+    } else {
+      partial.push(record.challenge);
+    }
   }
-  if (foreignIssuers.size) {
+  if (foreignIssuers.size > 0) {
     failures.push(
       `The target supervisor credited a promise from ${[...foreignIssuers].join(', ')}, which is not a ` +
         'deployed voter.',
@@ -1709,8 +1807,9 @@ export function assessProof7Split(plan, evidence) {
   const grouped = (records, inside) => {
     const byProblem = new Map();
     for (const record of records) {
-      for (const problem of record.problems)
+      for (const problem of record.problems) {
         byProblem.set(problem, [...(byProblem.get(problem) ?? []), record.challenge]);
+      }
     }
     const listed = (challenges) =>
       challenges.slice(0, 5).join(', ') + (challenges.length > 5 ? ', …' : '');
@@ -1733,12 +1832,12 @@ export function assessProof7Split(plan, evidence) {
       false,
     ),
   );
-  if (partial.length) {
+  if (partial.length > 0) {
     notes.push(
       `${partial.length} continuation records match their issuers' promises but are not wholly inside the split.`,
     );
   }
-  if (execution && !verified.length) {
+  if (execution && verified.length === 0) {
     missing.push(
       'No verified continuation is shown: no continuation record of the execution, installed inside the ' +
         'split, is matched by a reserved promise each named issuer signed inside the split.',
@@ -1757,7 +1856,7 @@ export function assessProof7Split(plan, evidence) {
         ),
     ),
   );
-  if (verified.length) {
+  if (verified.length > 0) {
     notes.push(
       `${corroborated.length} of ${verified.length} verified continuations match an ungranted heartbeat receipt ` +
         'with the same challenge at every issuer.',
@@ -1786,7 +1885,9 @@ export function assessProof7Split(plan, evidence) {
     for (const slot of hosts) {
       const read = reads?.[slot.guest];
       if (!read || read.error || !Array.isArray(read.scopes)) {
-        if (slot !== target) missing.push(`${when}: no scope read from ${slot.guest}.`);
+        if (slot !== target) {
+          missing.push(`${when}: no scope read from ${slot.guest}.`);
+        }
         continue;
       }
       for (const row of others.filter((other) => other.guest === slot.guest)) {
@@ -1816,7 +1917,9 @@ export function assessProof7Split(plan, evidence) {
     const running = read.scopes.some(
       (row) => row.execution === execution && row.populated === true,
     );
-    if (!running) stopped ??= round.index;
+    if (!running) {
+      stopped ??= round.index;
+    }
     const hostNow = read.before?.boot === target.boot_id ? big(read.before.boottime_ns) : null;
     if (
       running &&
@@ -1831,28 +1934,31 @@ export function assessProof7Split(plan, evidence) {
         verified.some(
           (record) => big(record.installed_ns) <= hostNow && big(record.due_ns) >= hostNow,
         )
-      )
+      ) {
         covered = true;
+      }
     }
     for (const slot of hosts) {
       for (const row of round.scopes?.[slot.guest]?.scopes ?? []) {
-        if (row.populated && !baseline.has(`${slot.guest}/${row.execution}`))
+        if (row.populated && !baseline.has(`${slot.guest}/${row.execution}`)) {
           appeared.add(`${slot.guest}/${row.execution}`);
+        }
       }
     }
   }
   for (const slot of hosts) {
     for (const row of evidence.scopes?.after?.[slot.guest]?.scopes ?? []) {
-      if (row.populated && !baseline.has(`${slot.guest}/${row.execution}`))
+      if (row.populated && !baseline.has(`${slot.guest}/${row.execution}`)) {
         appeared.add(`${slot.guest}/${row.execution}`);
+      }
     }
   }
   watchOthers(evidence.scopes?.after, 'After the heal');
   if (execution && target) {
     const read = evidence.scopes?.after?.[target.guest];
-    if (!read || read.error || !Array.isArray(read.scopes))
+    if (!read || read.error || !Array.isArray(read.scopes)) {
       missing.push('After the heal: no scope read from the target.');
-    else if (
+    } else if (
       stopped === null &&
       !read.scopes.some((row) => row.execution === execution && row.populated === true)
     ) {
@@ -1866,17 +1972,20 @@ export function assessProof7Split(plan, evidence) {
       }.`,
     );
   }
-  if (stopped !== null)
+  if (stopped !== null) {
     failures.push(
       `From round ${stopped} the protected execution was not running during the split.`,
     );
-  if (appeared.size) failures.push(`A new protected execution ran: ${[...appeared].join(', ')}.`);
+  }
+  if (appeared.size > 0) {
+    failures.push(`A new protected execution ran: ${[...appeared].join(', ')}.`);
+  }
   if (execution && !pastLease) {
     missing.push(
       'The execution is not shown running inside the split past its last grant deadline plus the loss margin.',
     );
   }
-  if (execution && pastLease && verified.length && !covered) {
+  if (execution && pastLease && verified.length > 0 && !covered) {
     missing.push(
       'No verified continuation installed before a round past the last grant plus the loss margin ' +
         'held a due beyond that round.',
@@ -1892,16 +2001,21 @@ export function assessProof7Split(plan, evidence) {
   for (const [when, status] of allStatuses) {
     for (const slot of voters) {
       const state = status?.[slot.guest];
-      if (!state || state.error) continue;
+      if (!state || state.error) {
+        continue;
+      }
       const changed = authorityChange(state, plan.rosterRevision);
-      if (changed) failures.push(`${slot.guest} reported ${changed} ${when}.`);
+      if (changed) {
+        failures.push(`${slot.guest} reported ${changed} ${when}.`);
+      }
     }
   }
   // The bound profile, committed and identical on both voters throughout:
   // the preflight and last pre-cut statuses, then every status that is fresh
   // or reports lossTiming at all. It must cover the execution.
-  if (!plan.timing?.applied) missing.push('No loss timing profile was bound to the run.');
-  else if (execution && !plan.timing.executions?.includes(execution)) {
+  if (!plan.timing?.applied) {
+    missing.push('No loss timing profile was bound to the run.');
+  } else if (execution && !plan.timing.executions?.includes(execution)) {
     missing.push(`The bound loss timing profile does not cover execution ${execution}.`);
   }
   const timingReads = [
@@ -1919,10 +2033,12 @@ export function assessProof7Split(plan, evidence) {
         (!state ||
           state.error ||
           !(proof7SplitStatusFresh(state, slot) || Object.hasOwn(state, 'lossTiming')))
-      )
+      ) {
         continue;
-      if (!proof7SplitTimingShown(state, plan.timing))
+      }
+      if (!proof7SplitTimingShown(state, plan.timing)) {
         missing.push(`${timingText(slot, state)} ${when}, not the bound profile.`);
+      }
     }
   }
   for (const round of rounds) {
@@ -1954,7 +2070,9 @@ export function assessProof7Split(plan, evidence) {
         : 'A voter reported a known leader during the split.',
     );
   }
-  if (!rounds.length) missing.push('No observation round ran during the split.');
+  if (rounds.length === 0) {
+    missing.push('No observation round ran during the split.');
+  }
 
   // Loss: neither voter recorded a loss or started a replacement.
   for (const slot of voters) {
@@ -1964,12 +2082,15 @@ export function assessProof7Split(plan, evidence) {
       continue;
     }
     for (const row of seen) {
-      if (row.condition === 'protected_host_loss_recorded')
+      if (row.condition === 'protected_host_loss_recorded') {
         failures.push(`${slot.guest} recorded node ${row.node} lost.`);
-      if (row.condition === 'protected_vm_replacement')
+      }
+      if (row.condition === 'protected_vm_replacement') {
         failures.push(`${slot.guest} advanced a replacement for node ${row.node}.`);
-      if (row.condition === 'ordinary_renewal_membership_changed')
+      }
+      if (row.condition === 'ordinary_renewal_membership_changed') {
         failures.push(`${slot.guest} latched a membership change.`);
+      }
     }
   }
 
@@ -1984,15 +2105,17 @@ export function assessProof7Split(plan, evidence) {
       grant.at &&
       BigInt(grant.at.earliest_ns) > healAt,
   );
-  if (execution && !renewed.length)
+  if (execution && renewed.length === 0) {
     missing.push('No leader is shown granting the execution an ordinary renewal after the heal.');
+  }
   const finalLeader =
     [...(evidence.heal_rounds ?? [])]
-      .reverse()
+      .toReversed()
       .map((round) => agreedLeader(voters.map((slot) => round.status?.[slot.guest])))
       .find(Boolean) ?? null;
-  if (execution && !finalLeader)
+  if (execution && !finalLeader) {
     missing.push('The voters are not shown agreeing on a leader after the heal.');
+  }
 
   // Exact identities: no reboot and no daemon or supervisor restart anywhere.
   const before = evidence.identities?.before ?? {};
@@ -2004,20 +2127,34 @@ export function assessProof7Split(plan, evidence) {
       missing.push(`${slot.guest}: no unit identity after the rehearsal.`);
       continue;
     }
-    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id)
+    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id) {
       missing.push(`${slot.guest}: guest boot changed.`);
-    if (!sameUnit(was.core, now.core)) missing.push(`${slot.guest}: daemon restarted.`);
-    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor))
+    }
+    if (!sameUnit(was.core, now.core)) {
+      missing.push(`${slot.guest}: daemon restarted.`);
+    }
+    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor)) {
       missing.push(`${slot.guest}: supervisor restarted.`);
+    }
   }
 
   const premise = proof7SplitPremise(plan, evidence);
-  if (premise.status !== 'shown')
+  if (premise.status !== 'shown') {
     missing.push(`The no-pin premise is ${premise.status}: ${premise.reason}`);
+  }
   const cleanup = proof7SplitCleanup(evidence);
-  if (cleanup.cut !== 'confirmed') missing.push("The cut's recovery was not confirmed.");
+  if (cleanup.cut !== 'confirmed') {
+    missing.push("The cut's recovery was not confirmed.");
+  }
 
-  const verdict = failures.length ? 'failed' : missing.length ? 'inconclusive' : 'passed';
+  let verdict;
+  if (failures.length > 0) {
+    verdict = 'failed';
+  } else if (missing.length > 0) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'passed';
+  }
   const raw = (value) => (value === null ? null : String(value));
   return {
     verdict,
@@ -2026,7 +2163,7 @@ export function assessProof7Split(plan, evidence) {
     notes,
     premise,
     continuation: {
-      status: verified.length && covered ? 'shown' : 'unshown',
+      status: verified.length > 0 && covered ? 'shown' : 'unshown',
       verified,
       unverified,
       last_grant_deadline_host_boot_ns: raw(lastGrant),
@@ -2057,12 +2194,16 @@ async function main(argv) {
   const listing = spawnSync(labPath, ['list'], { encoding: 'utf8', timeout: 60_000 });
   requireSplit(
     listing.status === 0,
-    'lab list refused the lab home: ' + String(listing.stderr).trim(),
+    `lab list refused the lab home: ${String(listing.stderr).trim()}`,
   );
   labSlotsReady(listing.stdout, slots);
-  for (const key of Object.keys(process.env)) if (/^LIMA(CTL)?_/.test(key)) delete process.env[key];
+  for (const key of Object.keys(process.env)) {
+    if (/^LIMA(CTL)?_/.test(key)) {
+      delete process.env[key];
+    }
+  }
   process.env.LIMA_HOME = realpathSync(home);
-  const receipt = JSON.parse(read(parsed.receiptPath, 262144));
+  const receipt = JSON.parse(read(parsed.receiptPath, 262_144));
   const plan = proof7SplitRunPlan(receipt, {
     ...parsed,
     receiptPath: realpathSync(parsed.receiptPath),

@@ -19,7 +19,7 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 test('accepts final releases and release candidates only', () => {
   for (const version of ['0.10.0', '0.10.0-rc.1', '1.0.0-rc.12', '10.20.30']) {
     assert.equal(parseVersion(version).version, version);
-    assert.equal(versionFromTag('v' + version), version);
+    assert.equal(versionFromTag(`v${version}`), version);
   }
   for (const version of [
     '',
@@ -48,7 +48,7 @@ test('accepts final releases and release candidates only', () => {
 test('refuses build metadata with its reason', () => {
   for (const version of ['0.10.0+1', '0.10.0-rc.1+build.5']) {
     assert.throws(() => parseVersion(version), /installer ignores it/);
-    assert.throws(() => versionFromTag('v' + version), /installer ignores it/);
+    assert.throws(() => versionFromTag(`v${version}`), /installer ignores it/);
   }
 });
 
@@ -65,11 +65,11 @@ test('orders versions as the installer does', () => {
     '1.0.0-rc.1',
     '1.0.0',
   ];
-  ordered.forEach((left, i) =>
-    ordered.forEach((right, j) =>
-      assert.equal(compareVersions(left, right), Math.sign(i - j), `${left} ${right}`),
-    ),
-  );
+  for (const [i, left] of ordered.entries()) {
+    for (const [j, right] of ordered.entries()) {
+      assert.equal(compareVersions(left, right), Math.sign(i - j), `${left} ${right}`);
+    }
+  }
 });
 
 test('every crate of the repository carries the one workspace version', () => {

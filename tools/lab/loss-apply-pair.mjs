@@ -79,7 +79,9 @@ export const termJustification = Object.freeze({
 });
 
 function need(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -120,7 +122,7 @@ export function pairDeployment(receipt) {
   const controls = receipt.lab_controls;
   need(
     object(controls) &&
-      Object.keys(controls).sort().join(' ') === 'lossTimingProfile raftCuts' &&
+      Object.keys(controls).toSorted().join(' ') === 'lossTimingProfile raftCuts' &&
       typeof controls.raftCuts === 'boolean' &&
       controls.lossTimingProfile === true,
     'The deployment receipt must record lab_controls with lossTimingProfile true; redeploy the pair with ' +
@@ -164,7 +166,7 @@ export function pairDeployment(receipt) {
 // daemon's digest against the build's manifest.
 async function checkBuilds(io, deployment, what) {
   const rows = await Promise.all(deployment.guests.map((slot) => io.build(slot)));
-  rows.forEach((row, i) => {
+  for (const [i, row] of rows.entries()) {
     const slot = deployment.guests[i];
     need(
       row?.build_sha256 === deployment.build_sha256 &&
@@ -185,7 +187,7 @@ async function checkBuilds(io, deployment, what) {
       sameLab(row.lab_settings, expected) && (slot.role !== 'control' || row.lab_guest === true),
       `${what}: ${slot.guest}: the installed lab control settings differ from the receipt's lab_controls.`,
     );
-  });
+  }
 }
 
 // One poll as readiness sees it, plus the voters' loss pins: a pin is fatal,
@@ -194,7 +196,7 @@ function pairReadiness(deployment, states, pins) {
   const seen = readiness(deployment, states, pins);
   const changes = [...seen.changes];
   const problems = [...seen.problems];
-  deployment.controls.forEach((slot, i) => {
+  for (const [i, slot] of deployment.controls.entries()) {
     const value = states[i]?.lossPins;
     if (value?.status === 'pinned') {
       changes.push(
@@ -206,8 +208,8 @@ function pairReadiness(deployment, states, pins) {
     } else if (value == null && states[i]) {
       problems.push(`${slot.guest}: lossPins report (a build that reports it, and a fresh read)`);
     }
-  });
-  return { changes, problems, leader: problems.length ? null : seen.leader };
+  }
+  return { changes, problems, leader: problems.length > 0 ? null : seen.leader };
 }
 
 // Poll until every guest is ready, both voters report no pin and one
@@ -219,7 +221,7 @@ async function pairSteady(io, deployment, pins, accept, deadline, limits, what) 
   for (;;) {
     const states = await poll(io, deployment);
     const seen = pairReadiness(deployment, states, pins);
-    need(!seen.changes.length, `${what}: ${seen.changes.join('; ')}.`);
+    need(seen.changes.length === 0, `${what}: ${seen.changes.join('; ')}.`);
     problems = seen.problems;
     if (seen.leader) {
       const verdict = accept(seen.leader);
@@ -230,7 +232,9 @@ async function pairSteady(io, deployment, pins, accept, deadline, limits, what) 
       if (verdict === true) {
         stable = last && same(last, seen.leader) ? stable + 1 : 1;
         last = seen.leader;
-        if (stable >= limits.stable_polls) return { leader: seen.leader, states };
+        if (stable >= limits.stable_polls) {
+          return { leader: seen.leader, states };
+        }
       } else {
         stable = 0;
         problems = [
@@ -276,8 +280,8 @@ async function hostLeases(io, deployment, live, supervisors, limits, what) {
     const populated = state.scopes
       .filter((row) => row?.populated === true)
       .map((row) => row.execution)
-      .sort();
-    const expected = [...live[slot.guest]].sort();
+      .toSorted();
+    const expected = [...live[slot.guest]].toSorted();
     need(
       same(populated, expected),
       `${what}: ${slot.guest} runs ${populated.join(', ') || 'no protected execution'}, ` +
@@ -331,8 +335,11 @@ async function hostLeases(io, deployment, live, supervisors, limits, what) {
 // an ordinary grant after the restart.
 async function grantCounts(io, deployment, live, what) {
   const hostOf = new Map();
-  for (const slot of deployment.hosts)
-    for (const execution of live[slot.guest]) hostOf.set(execution, slot);
+  for (const slot of deployment.hosts) {
+    for (const execution of live[slot.guest]) {
+      hostOf.set(execution, slot);
+    }
+  }
   const counts = Object.fromEntries([...hostOf.keys()].map((execution) => [execution, 0]));
   const keys = new Set();
   for (const slot of deployment.controls) {
@@ -352,8 +359,9 @@ async function grantCounts(io, deployment, live, what) {
       );
       keys.add(JSON.stringify([row.execution, row.node, row.host_boot, row.workload]));
       const host = hostOf.get(row.execution);
-      if (host && row.node === host.node_id && row.host_boot === host.boot_id)
+      if (host && row.node === host.node_id && row.host_boot === host.boot_id) {
         counts[row.execution] += row.grants;
+      }
     }
   }
   return { counts, keys };
@@ -364,7 +372,7 @@ function noNewGrants(before, after, what) {
     .filter((key) => !before.keys.has(key))
     .map((key) => JSON.parse(key)[0]);
   need(
-    !added.length,
+    added.length === 0,
     `${what}: a voter granted renewal to an execution that did not hold one before: ${added.join(', ')}.`,
   );
 }
@@ -380,13 +388,14 @@ async function resumedGrants(io, deployment, live, baseline, deadline, limits, w
     const pending = Object.keys(start.counts).filter(
       (execution) => now.counts[execution] <= start.counts[execution],
     );
-    if (!pending.length)
+    if (pending.length === 0) {
       return Object.fromEntries(
         Object.keys(start.counts).map((execution) => [
           execution,
           now.counts[execution] - start.counts[execution],
         ]),
       );
+    }
     need(
       io.now() < deadline,
       `${what}: ordinary grants did not resume for ${pending.join(', ')} within the bound.`,
@@ -441,8 +450,9 @@ export async function applyPairTiming(
     },
     expected,
   };
-  if (plan.status !== 'qualified')
+  if (plan.status !== 'qualified') {
     return { ...base, status: 'missing_evidence', missing: plan.missing };
+  }
   const live = Object.fromEntries(
     deployment.hosts.map((slot) => [
       slot.guest,
@@ -488,12 +498,12 @@ export async function applyPairTiming(
     'Before applying',
   );
   const voterStates = before.states.slice(0, 2);
-  deployment.controls.forEach((slot, i) =>
+  for (const [i, slot] of deployment.controls.entries()) {
     need(
       sameRevision(voterStates[i].renewalRosterPin?.revision, deployment.revision),
       `${slot.guest}: the renewal roster pin is not the receipt's settled revision.`,
-    ),
-  );
+    );
+  }
   const pins = Object.fromEntries(
     deployment.controls.map((slot, i) => [slot.guest, voterStates[i].renewalRosterPin]),
   );
@@ -550,7 +560,9 @@ export async function applyPairTiming(
     };
   }
   const identity = (slot) => ({ slot, version, envelopeSha, profileSha: expected.sha256 });
-  for (const slot of order) inspected(slot, await io.inspect(identity(slot)));
+  for (const slot of order) {
+    inspected(slot, await io.inspect(identity(slot)));
+  }
 
   let current = before.leader;
   try {
@@ -559,7 +571,9 @@ export async function applyPairTiming(
       result.steps.push(step);
       const seen = inspected(slot, await io.inspect(identity(slot)));
       const place = async () => {
-        if (seen.file === 'current') return;
+        if (seen.file === 'current') {
+          return;
+        }
         const placed = await io.place(identity(slot), envelope);
         need(typeof placed?.placed === 'boolean', `${slot.guest}: invalid placement receipt.`);
         step.placed = placed.placed;
@@ -598,14 +612,14 @@ export async function applyPairTiming(
         await checkBuilds(io, deployment, what);
         noNewGrants(grants, await grantCounts(io, deployment, live, what), what);
         if (shortAt !== null) {
-          deployment.controls.forEach((voter, i) =>
+          for (const [i, voter] of deployment.controls.entries()) {
             need(
               ['absent', 'older', 'current'].includes(
                 classifyTiming(gate.states[i].lossTiming, expected),
               ),
               `${what}: ${voter.guest}: the committed loss timing changed while waiting.`,
-            ),
-          );
+            );
+          }
           need(
             same(inspected(slot, await io.inspect(identity(slot))), seen),
             `${what}: the daemon or its lab file changed while waiting.`,
@@ -614,7 +628,9 @@ export async function applyPairTiming(
         // Read last, so the sample is fresh when it allows the restart.
         lease = await hostLeases(io, deployment, live, supervisors, limits, what);
         now = io.now();
-        if (lease.lapseAt - now >= needed) break;
+        if (lease.lapseAt - now >= needed) {
+          break;
+        }
         shortAt ??= now;
         need(
           now - shortAt < limits.lease_wait_ms,
@@ -657,8 +673,9 @@ export async function applyPairTiming(
           if (
             leader.term < from.term ||
             (leader.term === from.term && leader.nodeId !== from.nodeId)
-          )
+          ) {
             return 'fatal';
+          }
           return wasLeader ? leader.term > from.term : true;
         },
         deadline,
@@ -709,7 +726,7 @@ export async function applyPairTiming(
     for (;;) {
       const states = await poll(io, deployment);
       const seen = pairReadiness(deployment, states, pins);
-      need(!seen.changes.length, `While confirming: ${seen.changes.join('; ')}.`);
+      need(seen.changes.length === 0, `While confirming: ${seen.changes.join('; ')}.`);
       need(
         !seen.leader || same(seen.leader, current),
         `While confirming: the leader changed to ${seen.leader?.nodeId} in term ${seen.leader?.term}.`,
@@ -752,7 +769,9 @@ export async function applyPairTiming(
       await io.sleep(limits.poll_ms);
     }
   } catch (error) {
-    if (!result.changed) throw error;
+    if (!result.changed) {
+      throw error;
+    }
     return {
       ...result,
       status: 'aborted',
@@ -813,14 +832,17 @@ export async function main(args, { env = process.env, io, log = console.log, lim
       measurementPaths.length > 0,
     usage,
   );
-  const receipt = JSON.parse(read(receiptPath, 262144));
+  const receipt = JSON.parse(read(receiptPath, 262_144));
   const profileBytes = read(profilePath, 1 << 20);
-  const measurementBytes = measurementPaths.map((path) => read(path, 65536));
+  const measurementBytes = measurementPaths.map((path) => read(path, 65_536));
   let runIo = io;
   if (!runIo) {
     env.LIMA_HOME = labHome(env);
-    for (const key of Object.keys(env))
-      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') delete env[key];
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') {
+        delete env[key];
+      }
+    }
     runIo = defaultIo(receipt);
   }
   const result = await applyPairTiming(

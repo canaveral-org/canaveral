@@ -295,7 +295,9 @@ export const packPrograms = {
 // from each path in the staged system to its place in the pack.
 export function packFiles(root, entries, name) {
   const programs = Object.entries(packPrograms[name] ?? {});
-  if (!programs.length) return new Map();
+  if (programs.length === 0) {
+    return new Map();
+  }
   const core = coreFiles(root, entries);
   const found = select(
     root,
@@ -306,12 +308,14 @@ export function packFiles(root, entries, name) {
   const places = new Map();
   for (const path of found.keys()) {
     const own = programs.find(([, file]) => program(file).test(path))?.[0];
-    if (own || !core.has(path))
+    if (own || !core.has(path)) {
       places.set(path, `/usr/lib/canaveral-${name}/${own ?? `lib/${posix.basename(path)}`}`);
+    }
   }
   for (const [, file] of programs) {
-    if (![...places.keys()].some((path) => program(file).test(path)))
+    if (![...places.keys()].some((path) => program(file).test(path))) {
       throw new Error(`The system has no ${file} for the pack ${name}`);
+    }
   }
   return places;
 }
@@ -326,7 +330,9 @@ function select(root, entries, rules, wanted) {
   const kept = new Map();
   for (const path of files.keys()) {
     const rule = rules.find(([pattern]) => pattern.test(path));
-    if (rule && wanted(path)) kept.set(path, { need: rule[1], reason: rule[2] });
+    if (rule && wanted(path)) {
+      kept.set(path, { need: rule[1], reason: rule[2] });
+    }
   }
 
   // Follow each kept program to its libraries, and each link to its file.
@@ -341,34 +347,48 @@ function select(root, entries, rules, wanted) {
   for (const [path, why] of kept) {
     const entry = files.get(path);
     const add = (found) => {
-      if (!kept.has(found)) kept.set(found, why);
+      if (!kept.has(found)) {
+        kept.set(found, why);
+      }
     };
     if (entry.type === 'symlink') {
       // Unit links are judged below, once it is known which services stay.
-      if (!unitFile.test(path) && files.has(target(path))) add(target(path));
+      if (!unitFile.test(path) && files.has(target(path))) {
+        add(target(path));
+      }
       continue;
     }
-    if (path.endsWith('.efi') || /\/(?:modules|firmware|doc)\//.test(path)) continue;
+    if (path.endsWith('.efi') || /\/(?:modules|firmware|doc)\//.test(path)) {
+      continue;
+    }
     if (isElf(host(path))) {
       const { needed, optional } = readElf(host(path));
       for (const name of needed) {
         const found = library(name);
-        if (found) add(found);
-        else missing.add(`${path} needs ${name}`);
+        if (found) {
+          add(found);
+        } else {
+          missing.add(`${path} needs ${name}`);
+        }
       }
       for (const { soname, priority } of optional) {
         const found = priority !== 'suggested' && soname.map(library).find(Boolean);
-        if (found) add(found);
+        if (found) {
+          add(found);
+        }
       }
     } else if (entry.executable) {
       const interpreter = /^#!\s*(\/\S+)/.exec(
         readFileSync(host(path), 'latin1').slice(0, 256),
       )?.[1];
-      if (interpreter && !kept.has(merged(interpreter)))
+      if (interpreter && !kept.has(merged(interpreter))) {
         missing.add(`${path} needs ${interpreter}`);
+      }
     }
   }
-  if (missing.size) throw new Error(`Missing from the core image:\n${[...missing].join('\n')}`);
+  if (missing.size > 0) {
+    throw new Error(`Missing from the core image:\n${[...missing].join('\n')}`);
+  }
 
   // Drop services whose program is gone, then whatever pointed at them.
   const programs = (path) =>
@@ -379,22 +399,25 @@ function select(root, entries, rules, wanted) {
     (name.startsWith('/') ? [merged(name)] : [`/usr/bin/${name}`, `/usr/sbin/${name}`]).some(
       (path) => kept.has(path) || kept.has(path.replace('/usr/sbin/', '/usr/bin/')),
     );
-  for (const path of [...kept.keys()]) {
+  for (const path of kept.keys()) {
     if (
       unitFile.test(path) &&
       files.get(path).type === 'file' &&
       !elsewhere.test(path) &&
       !programs(path).every(present)
-    )
+    ) {
       kept.delete(path);
+    }
   }
   const units = '/usr/lib/systemd/system/';
   for (let before = -1; before !== kept.size;) {
     before = kept.size;
-    for (const path of [...kept.keys()]) {
+    for (const path of kept.keys()) {
       if (files.get(path).type === 'symlink') {
         const to = target(path);
-        if (!kept.has(to) && !directories.has(to) && !outside.test(to)) kept.delete(path);
+        if (!kept.has(to) && !directories.has(to) && !outside.test(to)) {
+          kept.delete(path);
+        }
       } else if (path.startsWith(units)) {
         const name = path.slice(units.length);
         const activated = /^([^/]+)\.(?:socket|timer|path)$/.exec(name)?.[1];
@@ -403,15 +426,18 @@ function select(root, entries, rules, wanted) {
         if (
           (service && files.has(units + service) && !kept.has(units + service)) ||
           (extended && files.has(units + extended) && !kept.has(units + extended))
-        )
+        ) {
           kept.delete(path);
+        }
       }
     }
   }
   return kept;
 
   function readActivated(path, name) {
-    if (!name) return undefined;
+    if (!name) {
+      return;
+    }
     return (
       /^(?:Service|Unit)=(\S+)$/m.exec(readFileSync(host(path), 'utf8'))?.[1] ??
       (files.has(`${units}${name}@.service`) ? `${name}@.service` : `${name}.service`)

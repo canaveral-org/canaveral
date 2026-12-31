@@ -103,9 +103,7 @@ impl Guest for Apple {
     type Backend = AppleDriver<NativeBackend>;
 
     fn scratch_parent() -> PathBuf {
-        env::var_os("CNV_APPLE_DRIVER_SCRATCH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "/tmp".into())
+        env::var_os("CNV_APPLE_DRIVER_SCRATCH").map_or_else(|| "/tmp".into(), PathBuf::from)
     }
 
     fn move_media() -> Option<[u8; 32]> {

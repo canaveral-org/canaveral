@@ -10,12 +10,14 @@ import { guestProcessLimit } from './diagnostics.mjs';
 
 const [, , org, project, host, address, scratch, keyFile] = process.argv;
 const { CVL_CLI, CVL_PORT, CVL_SESSION, CVL_SSH, CVL_IMAGE, CVL_RESULTS } = process.env;
-const api = 'http://127.0.0.1:' + CVL_PORT;
+const api = `http://127.0.0.1:${CVL_PORT}`;
 const cliScope = ['--organisation', org, '--project', project];
 const run = promisify(execFile);
 class TrialFailure extends Error {}
 const checkState = (condition, message) => {
-  if (!condition) throw new TrialFailure(message);
+  if (!condition) {
+    throw new TrialFailure(message);
+  }
 };
 const now = () => new Date().toISOString();
 const bootId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -101,7 +103,9 @@ async function step(name, waitingFor, work, setup = false) {
     };
     throw failure;
   } finally {
-    if (previous && observation.lastApi) previous.lastApi = observation.lastApi;
+    if (previous && observation.lastApi) {
+      previous.lastApi = observation.lastApi;
+    }
     current = previous;
   }
 }
@@ -111,7 +115,9 @@ async function request(operation, attempt, replaySafe = false) {
   for (let turn = 0; ; ++turn) {
     const result = await attempt();
     observation.lastApi = result.answer;
-    if (result.ok) return result.value;
+    if (result.ok) {
+      return result.value;
+    }
     if (
       observation.setup &&
       replaySafe &&
@@ -134,7 +140,7 @@ async function request(operation, attempt, replaySafe = false) {
       await delay(700);
       continue;
     }
-    throw new TrialFailure(operation + ' failed');
+    throw new TrialFailure(`${operation} failed`);
   }
 }
 
@@ -145,7 +151,7 @@ async function cli(section, ...args) {
 }
 
 async function limitedCli(limits, section, ...args) {
-  const operation = section === 'work' ? 'work' : section + ' ' + args[0];
+  const operation = section === 'work' ? 'work' : `${section} ${args[0]}`;
   const read = section === 'work' || args[0] === 'show' || args[0] === 'explain';
   return request(
     operation,
@@ -173,7 +179,9 @@ async function limitedCli(limits, section, ...args) {
         let refusal;
         try {
           refusal = JSON.parse(error.stderr);
-        } catch {}
+        } catch {
+          // Without a JSON refusal on stderr, the failure is classified below.
+        }
         return {
           answer: refusal
             ? problem(operation, refusal)
@@ -214,7 +222,7 @@ function openAgent(key) {
         try {
           ++id;
           agent.stdin.write(
-            JSON.stringify({
+            `${JSON.stringify({
               jsonrpc: '2.0',
               id,
               method: 'tools/call',
@@ -226,10 +234,12 @@ function openAgent(key) {
                   'io.modelcontextprotocol/clientCapabilities': {},
                 },
               },
-            }) + '\n',
+            })}\n`,
           );
           const line = await replies.next();
-          if (line.done) return { answer: answer(name, null, 'mcp_connection_closed') };
+          if (line.done) {
+            return { answer: answer(name, null, 'mcp_connection_closed') };
+          }
           let reply;
           try {
             reply = JSON.parse(line.value);
@@ -242,7 +252,7 @@ function openAgent(key) {
               answer: answer(
                 name,
                 null,
-                reply.error?.code === -32602 ? 'invalid_mcp_arguments' : 'invalid_mcp_response',
+                reply.error?.code === -32_602 ? 'invalid_mcp_arguments' : 'invalid_mcp_response',
               ),
             };
           }
@@ -282,12 +292,13 @@ function offersImage(key) {
   return request(
     operation,
     async () => {
-      let response, body;
+      let response;
+      let body;
       try {
         response = await fetch(
-          api + '/api/v1/organisations/' + org + '/projects/' + project + '/ephemeral-choices',
+          `${api}/api/v1/organisations/${org}/projects/${project}/ephemeral-choices`,
           {
-            headers: { Authorization: 'ProjectKey ' + key },
+            headers: { Authorization: `ProjectKey ${key}` },
             redirect: 'error',
             signal: AbortSignal.timeout(10_000),
           },
@@ -302,9 +313,12 @@ function offersImage(key) {
           ),
         };
       }
-      if (!response.ok) return { answer: problem(operation, body, undefined, response.status) };
-      if (!Array.isArray(body.items))
+      if (!response.ok) {
+        return { answer: problem(operation, body, undefined, response.status) };
+      }
+      if (!Array.isArray(body.items)) {
         return { answer: answer(operation, response.status, 'invalid_api_response') };
+      }
       const offered = body.items.some(
         (item) =>
           item.image === image && item.kind === 'linux_sandbox' && item.architecture === 'x86_64',
@@ -320,10 +334,12 @@ function offersImage(key) {
 }
 
 async function commandLimit(leaseId, mutation) {
-  if (!bootId.test(leaseId)) return { serial: 'unavailable' };
+  if (!bootId.test(leaseId)) {
+    return { serial: 'unavailable' };
+  }
   // A sandbox's provider directory is named after its lease. The serial
   // file is replaced on each boot. Its contents are never printed.
-  const path = '/var/lib/canaveral-microvm/machines/' + leaseId + '/serial.log';
+  const path = `/var/lib/canaveral-microvm/machines/${leaseId}/serial.log`;
   try {
     const { stdout } = await run(
       CVL_SSH,
@@ -389,10 +405,12 @@ async function until(description, seconds, read) {
   const end = performance.now() + seconds * 1000;
   do {
     const value = await read();
-    if (value) return value;
+    if (value) {
+      return value;
+    }
     await delay(400);
   } while (performance.now() < end);
-  throw new TrialFailure('timed out waiting for ' + description);
+  throw new TrialFailure(`timed out waiting for ${description}`);
 }
 
 function show(id) {
@@ -449,13 +467,13 @@ async function runsOnHost(row) {
 
 async function fill(slot, level = normal) {
   const id = await step(
-    'request ' + slot + ' sandbox',
+    `request ${slot} sandbox`,
     'sandbox request accepted',
     () => submit(level),
     true,
   );
   const row = await step(
-    'start ' + slot + ' sandbox',
+    `start ${slot} sandbox`,
     'sandbox ready',
     async () => {
       try {
@@ -465,7 +483,9 @@ async function fill(slot, level = normal) {
         if (lastApi?.state === 'waiting') {
           try {
             current.placementCode = safeCode((await cli('environment', 'explain', id)).reason);
-          } catch {}
+          } catch {
+            // The placement code only adds detail to the failure.
+          }
           current.lastApi = lastApi;
         }
         throw error;
@@ -473,22 +493,16 @@ async function fill(slot, level = normal) {
     },
     true,
   );
-  return step(
-    'seed ' + slot + ' sandbox',
-    'workspace file written and guest boot ID read',
-    async () => {
-      await runsOnHost(row);
-      const marker = 'priority-trial-' + slot;
-      const [boot] = await script(
-        row,
-        "printf '%s\n' " +
-          marker +
-          ' >priority-trial.txt; sync; cat /proc/sys/kernel/random/boot_id',
-      );
-      checkState(bootId.test(boot), 'missing first guest boot ID');
-      return { row, marker, boot };
-    },
-  );
+  return step(`seed ${slot} sandbox`, 'workspace file written and guest boot ID read', async () => {
+    await runsOnHost(row);
+    const marker = `priority-trial-${slot}`;
+    const [boot] = await script(
+      row,
+      `printf '%s\n' ${marker} >priority-trial.txt; sync; cat /proc/sys/kernel/random/boot_id`,
+    );
+    checkState(bootId.test(boot), 'missing first guest boot ID');
+    return { row, marker, boot };
+  });
 }
 
 async function inspect(sandbox, row, expectReboot) {
@@ -524,7 +538,9 @@ async function observeNotice(sandboxes, victim) {
       );
       const indices = rows.flatMap((row, i) => (row.state === 'preemption_notice' ? [i] : []));
       checkState(indices.length <= 1, 'more than one sandbox received notice');
-      if (!indices.length) return;
+      if (indices.length === 0) {
+        return;
+      }
       const i = indices[0];
       checkState(sandboxes[i] === victim, 'Normal sandbox received notice ahead of Low');
       const row = await agent.call('environment_status', { requestId: rows[i].id });
@@ -621,7 +637,7 @@ async function admitChallenger(sandboxes, level) {
 
 function report(check, status, measurement) {
   const row = JSON.stringify({ group: 'K', check, status, measurement });
-  appendFileSync(CVL_RESULTS, row + '\n');
+  appendFileSync(CVL_RESULTS, `${row}\n`);
   console.log(row);
 }
 
@@ -684,7 +700,9 @@ try {
       let value;
       try {
         value = readFileSync(keyFile, 'utf8').trim();
-      } catch {}
+      } catch {
+        // A missing key file fails the state check below.
+      }
       checkState(value, 'could not read the trial project key');
       return value;
     });
@@ -707,7 +725,9 @@ try {
       await submit(normal),
       sandboxes.map((sandbox) => sandbox.row),
     );
-    for (const sandbox of sandboxes) await inspect(sandbox, await show(sandbox.row.id), false);
+    for (const sandbox of sandboxes) {
+      await inspect(sandbox, await show(sandbox.row.id), false);
+    }
     return equal;
   });
   await checked('higher sandbox gets room and the paused sandbox resumes', async () => {
@@ -823,7 +843,9 @@ try {
     );
     const higherReadyAt = now();
     const applied = await applying;
-    if (applied.error) throw applied.error;
+    if (applied.error) {
+      throw applied.error;
+    }
     checkState(applied.value.complete === true, 'priority service creation did not complete');
     const settled = await cli('service', 'show', 'probe');
     checkState(

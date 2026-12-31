@@ -183,7 +183,7 @@ pub(super) struct Connect {
 }
 
 impl Connect {
-    pub fn fits(&self, tip: Tip) -> bool {
+    pub(super) fn fits(&self, tip: Tip) -> bool {
         matches!(self.answers.get(&tip), Some(Ok(())))
     }
 
@@ -192,7 +192,7 @@ impl Connect {
     }
 
     /// The line as it would be now.
-    pub fn route(&self, scene: &Scene) -> Option<Route> {
+    pub(super) fn route(&self, scene: &Scene) -> Option<Route> {
         let still = |_| Place::default();
         let start = scene.end(self.from, still);
         let target = self

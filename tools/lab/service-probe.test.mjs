@@ -15,15 +15,15 @@ const clientEnd = script.indexOf(end, clientStart);
 const source = script.slice(clientStart, clientEnd);
 
 function load(requireModule = createRequire(import.meta.url), runtime = process) {
-  const module = { exports: {} };
+  const client = { exports: {} };
   // eslint-disable-next-line no-new-func
   new Function('module', 'exports', 'require', 'process', source)(
-    module,
-    module.exports,
+    client,
+    client.exports,
     requireModule,
     runtime,
   );
-  return module.exports;
+  return client.exports;
 }
 const probe = load();
 
@@ -85,8 +85,12 @@ function healthy(check) {
   if (check.kind === 'service' || check.kind === 'ordinal') {
     return reply(check, { answers: check.addresses.map((address) => ({ data: ipv4(address) })) });
   }
-  if (check.kind === 'empty') return reply(check);
-  if (check.kind === 'absent') return reply(check, { rcode: 3 });
+  if (check.kind === 'empty') {
+    return reply(check);
+  }
+  if (check.kind === 'absent') {
+    return reply(check, { rcode: 3 });
+  }
   return reply(check, { rcode: 2 });
 }
 
@@ -122,7 +126,7 @@ function fakeIo({
   };
   const io = {
     written: [],
-    runtime: () => ({ node: 'test', uid: 65534, gid: 65534 }),
+    runtime: () => ({ node: 'test', uid: 65_534, gid: 65_534 }),
     clock: () => ({
       boot_id: BOOT,
       boottime_ns: String(5_000_000_000n + now),
@@ -133,7 +137,9 @@ function fakeIo({
     stopped: () => seq >= stopAfter,
     write: (record) => io.written.push(JSON.parse(JSON.stringify(record))),
     sleepUntil: async (due) => {
-      if (due > now) now = due;
+      if (due > now) {
+        now = due;
+      }
     },
     clientAlive: () => {
       seq += 1;
@@ -159,12 +165,12 @@ test('service probe accepts only complete engine task names under both prefixes'
     assert.equal(probe.parsePlan(withTask(task)).task, task);
     for (const bad of [
       task.slice(0, -1),
-      task + '0',
-      prefix + 'client',
-      prefix + 'f'.repeat(63) + 'g',
+      `${task}0`,
+      `${prefix}client`,
+      `${prefix + 'f'.repeat(63)}g`,
       prefix + 'A'.repeat(64),
       prefix + '/'.repeat(64),
-      'lab-' + TASK.slice(4),
+      `lab-${TASK.slice(4)}`,
     ]) {
       assert.throws(() => probe.parsePlan(withTask(bad)), /TASK must be/);
     }
@@ -175,7 +181,7 @@ test('service probe arguments accept the documented forms and refuse every malfo
   const plan = probe.parsePlan(base);
   assert.equal(plan.samples, 1);
   assert.equal(plan.set, 'full');
-  assert.equal(plan.uid, 65534);
+  assert.equal(plan.uid, 65_534);
   assert.equal(plan.local, 0);
   assert.equal(plan.socket, '/var/lib/canaveral-host/run/containerd.sock');
   const tuned = probe.parsePlan([
@@ -410,7 +416,7 @@ test('service probe encodes a standard query and refuses malformed, looping or o
   const query = probe.encodeQuery(0x1234, 'Svc-A.cvl', 'AAAA');
   assert.equal(
     query.toString('hex'),
-    `123401000001000000000000${'05737663 2d61 03 63766c 00'.replace(/ /g, '')}001c0001`,
+    `123401000001000000000000${'05737663 2d61 03 63766c 00'.replaceAll(' ', '')}001c0001`,
   );
   const check = { name: 'svc-a.cvl', type: 'A' };
   const decoded = probe.decodeReply(
@@ -429,7 +435,7 @@ test('service probe encodes a standard query and refuses malformed, looping or o
   ]);
   assert.throws(() => probe.decodeReply(loop), probe.MalformedError);
   const full = buildReply({ name: 'a.cvl', answers: [{ data: ipv4('10.0.0.1') }] });
-  assert.throws(() => probe.decodeReply(full.subarray(0, full.length - 2)), probe.MalformedError);
+  assert.throws(() => probe.decodeReply(full.subarray(0, -2)), probe.MalformedError);
   assert.throws(() => probe.decodeReply(Buffer.alloc(11)), probe.MalformedError);
   assert.throws(
     () => probe.decodeReply(buildReply({ name: 'a.cvl', qdcount: 2 })),
@@ -517,8 +523,9 @@ test('service probe classifies local-first answers with TTL 0 and fails order, m
 test('service probe tells NXDOMAIN of a bad label, SERVFAIL, an empty AAAA, an unknown rcode and transport failures apart', () => {
   const list = probe.checks(probe.parsePlan(base));
   const byId = Object.fromEntries(list.map((check) => [check.id, check]));
-  for (const check of list)
+  for (const check of list) {
     assert.equal(probe.classify(check, healthy(check)).verdict, 'pass', check.id);
+  }
   const aaaa = byId['aaaa.cvl'];
   const aaaaAnswer = probe.classify(
     aaaa,
@@ -540,7 +547,7 @@ test('service probe tells NXDOMAIN of a bad label, SERVFAIL, an empty AAAA, an u
   assert.equal(refused.status, 'REFUSED');
   const service = byId['service.cvl'];
   assert.deepEqual(probe.classify(service, reply(service, { rcode: 2 })).reasons, ['status']);
-  assert.deepEqual(probe.classify(service, { kind: 'timeout', elapsed_us: 1000000, strays: 2 }), {
+  assert.deepEqual(probe.classify(service, { kind: 'timeout', elapsed_us: 1_000_000, strays: 2 }), {
     id: 'service.cvl',
     name: service.name,
     type: 'A',
@@ -551,7 +558,7 @@ test('service probe tells NXDOMAIN of a bad label, SERVFAIL, an empty AAAA, an u
     other_records: 0,
     verdict: 'fail',
     reasons: ['timeout'],
-    elapsed_us: 1000000,
+    elapsed_us: 1_000_000,
     strays: 2,
   });
   const unreachable = probe.classify(service, { kind: 'error', code: 'ECONNREFUSED' });
@@ -587,8 +594,9 @@ test('service probe HTTP records keep the status code and byte count and never a
     ['response', 200, 900, 'pass', 'remote', 1],
   );
   const text = JSON.stringify(ok);
-  for (const secret of ['secret-token', 'Set-Cookie', 'BODY-TEXT', 'root:x', 'OK'])
+  for (const secret of ['secret-token', 'Set-Cookie', 'BODY-TEXT', 'root:x', 'OK']) {
     assert.ok(!text.includes(secret), secret);
+  }
   const cases = [
     [
       { connected: true, head: Buffer.from('HTTP/1.1 404 Not Found\r\n'), bytes: 30 },
@@ -654,9 +662,15 @@ test('service probe samples on a fixed schedule, skips overrun slots and summari
   const io = fakeIo({
     cost: (seq) => (seq === 6 ? 450_000_000n : 10_000_000n),
     dns: (check, seq) => {
-      if (!cut(seq)) return healthy(check);
-      if (check.id.startsWith('service')) return reply(check, { answers: [{ data: ipv4(LOCAL) }] });
-      if (check.id === 'ordinal1.cvl') return reply(check, { rcode: 2 });
+      if (!cut(seq)) {
+        return healthy(check);
+      }
+      if (check.id.startsWith('service')) {
+        return reply(check, { answers: [{ data: ipv4(LOCAL) }] });
+      }
+      if (check.id === 'ordinal1.cvl') {
+        return reply(check, { rcode: 2 });
+      }
       return healthy(check);
     },
     http: (target, seq) =>
@@ -763,7 +777,9 @@ test('service probe handles a failed or late UDP connect after the task loses it
       connect(port, address, cb) {
         assert.equal(port, 53);
         assert.equal(address, '10.81.0.1');
-        if (stage === 'open') throw failure;
+        if (stage === 'open') {
+          throw failure;
+        }
         connecting = cb;
       },
       send() {
@@ -776,8 +792,12 @@ test('service probe handles a failed or late UDP connect after the task loses it
     };
     const fake = load(
       (name) => {
-        if (name === 'node:dgram') return { createSocket: () => socket };
-        if (name === 'node:fs') return { readFileSync: () => BOOT };
+        if (name === 'node:dgram') {
+          return { createSocket: () => socket };
+        }
+        if (name === 'node:fs') {
+          return { readFileSync: () => BOOT };
+        }
         return createRequire(import.meta.url)(name);
       },
       { argv: [], hrtime: process.hrtime, stdout: { on() {} }, on() {} },
@@ -787,11 +807,17 @@ test('service probe handles a failed or late UDP connect after the task loses it
       { resolver: '10.81.0.1' },
     );
     const pending = io.dns(check);
-    if (stage === 'timeout') await pending;
-    if (connecting) connecting(stage === 'connect' ? failure : undefined);
+    if (stage === 'timeout') {
+      await pending;
+    }
+    if (connecting) {
+      connecting(stage === 'connect' ? failure : undefined);
+    }
     const result = await pending;
     assert.equal(result.kind, stage === 'timeout' ? 'timeout' : 'error');
-    if (stage !== 'timeout') assert.equal(result.code, failure.code);
+    if (stage !== 'timeout') {
+      assert.equal(result.code, failure.code);
+    }
     assert.equal(sends, stage === 'send' ? 1 : 0);
     assert.equal(closes, 1);
   }
@@ -836,7 +862,9 @@ test('service probe records a gone or replaced client and an interruption, and s
   const clock = broken.clock;
   broken.clock = () => {
     calls += 1;
-    if (calls === 3) throw Object.assign(new Error('x'), { code: 'EIO' });
+    if (calls === 3) {
+      throw Object.assign(new Error('x'), { code: 'EIO' });
+    }
     return clock();
   };
   assert.equal(await probe.runProbe(plan, identity, broken), 1);
@@ -875,12 +903,12 @@ test('service probe guest script stays read-only: no writes, signals, units, rul
   const shell = shellCode();
   const forbidden =
     /\b(kill|pkill|killall|rm|rmdir|mkdir|mv|cp|ln|tee|touch|chmod|chown|mount|umount|sysctl|systemctl|systemd-run|nft|iptables|ip6tables|conntrack|modprobe|truncate|dd|install|ethtool|tc)\b/;
-  shell
-    .split('\n')
-    .forEach((line, index) => assert.doesNotMatch(line, forbidden, `line ${index + 1}: ${line}`));
+  for (const [index, line] of shell.split('\n').entries()) {
+    assert.doesNotMatch(line, forbidden, `line ${index + 1}: ${line}`);
+  }
   assert.doesNotMatch(shell, /\bip\b[^\n]*\b(add|del|delete|set|flush|replace|change|exec)\b/);
   // Redirections go only to standard error or /dev/null; quoted awk programs are not redirections.
-  const unquoted = shell.replace(/'[^'\n]*'/g, "''");
+  const unquoted = shell.replaceAll(/'[^'\n]*'/g, "''");
   for (const match of unquoted.matchAll(/(?<![<>=!-])>(?!&2|\/dev\/null|>)/g)) {
     assert.fail(
       `file redirection near: ${unquoted.slice(Math.max(0, match.index - 40), match.index + 20)}`,
@@ -922,7 +950,7 @@ test('service probe guest script guards the guest before reading the task and ru
     JSON.stringify(positions),
   );
   assert.deepEqual(
-    [...positions].sort((a, b) => a - b),
+    [...positions].toSorted((a, b) => a - b),
     positions,
   );
   const guard = shell.slice(shell.indexOf('\nguard() {'), shell.indexOf('\nnetns_inode() {'));

@@ -19,7 +19,7 @@ const ALL: Support = Support {
 
 fn shop() -> File {
     file(&format!(
-        r#"stack: shop
+        r"stack: shop
 services:
   web:
     architecture: aarch64
@@ -40,7 +40,7 @@ volumes:
   uploads: {{ size: 10GiB }}
 routes:
   site: {{ tcp: 8443, to: web/http, audience: public }}
-"#
+"
     ))
 }
 

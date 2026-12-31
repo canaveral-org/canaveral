@@ -3,7 +3,6 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
   lstatSync,
-  mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
@@ -42,7 +41,6 @@ import {
   coreJobsInput,
   declaredInputJobs,
   diffPaths,
-  draftFeedback,
   gateName,
   matches,
   planEvent,
@@ -56,14 +54,14 @@ import {
 const selected = ({ validate }) =>
   Object.keys(validate)
     .filter((id) => validate[id])
-    .sort();
+    .toSorted();
 const selectedCore = ({ core }) =>
   Object.keys(core)
     .filter((id) => core[id])
-    .sort();
+    .toSorted();
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const workflow = (file) =>
-  parse(readFileSync(join(root, '.github/workflows', file + '.yaml'), 'utf8'));
+  parse(readFileSync(join(root, '.github/workflows', `${file}.yaml`), 'utf8'));
 const workflows = { validate: workflow('validate'), core: workflow('core') };
 
 function repo(t) {
@@ -91,7 +89,10 @@ function repo(t) {
       const parts = path.split('/');
       const leaf = parts.pop();
       let dir = tree;
-      for (const part of parts) dir = dir[part] ??= {};
+      for (const part of parts) {
+        dir[part] ??= {};
+        dir = dir[part];
+      }
       dir[leaf] = git(['hash-object', '-w', '--stdin'], content);
     }
     function writeTree(dir) {
@@ -100,10 +101,10 @@ function repo(t) {
         Object.entries(dir)
           .map(([name, value]) =>
             typeof value === 'string'
-              ? '100644 blob ' + value + '\t' + name
-              : '040000 tree ' + writeTree(value) + '\t' + name,
+              ? `100644 blob ${value}\t${name}`
+              : `040000 tree ${writeTree(value)}\t${name}`,
           )
-          .join('\n') + (Object.keys(dir).length ? '\n' : ''),
+          .join('\n') + (Object.keys(dir).length > 0 ? '\n' : ''),
       );
     }
     return git(
@@ -124,8 +125,8 @@ test('Git comparisons use the merge base and retain both sides of a rename', (t)
     start,
   );
   const head = commit({ [after]: 'same bytes' }, start);
-  assert.deepEqual(diffPaths(cwd, base, head).sort(), [after, old].sort());
-  assert.equal(classifyCheckout(cwd, base, head, cwd, workflows).reason, 'unknown input ' + old);
+  assert.deepEqual(diffPaths(cwd, base, head).toSorted(), [after, old].toSorted());
+  assert.equal(classifyCheckout(cwd, base, head, cwd, workflows).reason, `unknown input ${old}`);
   assert.equal(classifyCheckout(cwd, 'e'.repeat(40), head, cwd, workflows).full, true);
 });
 
@@ -138,7 +139,7 @@ test('Git planner follows document readers and changed coverage rows, and any wo
     'src/core/cluster/store/README.md': 'old',
     'tools/card.json': '"https://example.org/README.md"',
     'tools/lab/read.test.mjs': 'readFile("docs/example.md")',
-    '.github/workflows/example.yaml': 'steps:\n  - uses: actions/checkout@' + 'a'.repeat(40),
+    '.github/workflows/example.yaml': `steps:\n  - uses: actions/checkout@${'a'.repeat(40)}`,
     'tools/ci/coverage.yaml':
       'coverage:\n  - capabilities: [feature:a]\n    checks: [{job: core/foundation, tests: [a]}]',
   };
@@ -193,7 +194,7 @@ function metadata(cwd, names = roots, retiredDep = false) {
         'canaveral-store': 'src/core/cluster/store',
         'canaveral-volume': 'src/core/storage/volumes',
         'canaveral-mobile-native': 'src/core/compute/backends/mobile/native',
-      }[name] ?? 'crates/' + name,
+      }[name] ?? `crates/${name}`,
       'Cargo.toml',
     ),
   }));
@@ -211,8 +212,8 @@ function metadata(cwd, names = roots, retiredDep = false) {
 
 test('Git planner reads both lock and member graphs and widens on graph errors', (t) => {
   const { cwd, commit } = repo(t);
-  const entry = (name) => '[[package]]\nname = "' + name + '"\nversion = "1"\n';
-  const file = (extra = '') => '[workspace]\nmembers = ["src/core/storage/volumes"' + extra + ']\n';
+  const entry = (name) => `[[package]]\nname = "${name}"\nversion = "1"\n`;
+  const file = (extra = '') => `[workspace]\nmembers = ["src/core/storage/volumes"${extra}]\n`;
   const start = commit({
     'Cargo.lock': entry('kept') + entry('retired-dependency'),
     'Cargo.toml': file(', "crates/retired-member"'),
@@ -237,7 +238,9 @@ test('Git planner reads both lock and member graphs and widens on graph errors',
   assert.equal(removed.areas.foundation, true);
   assert.equal(removed.areas['mobile-native'], false);
   const unreadable = compare(lock, { directory: cwd, metadata: {} });
-  for (const area of Object.keys(config.cargo)) assert.equal(unreadable.areas[area], true, area);
+  for (const area of Object.keys(config.cargo)) {
+    assert.equal(unreadable.areas[area], true, area);
+  }
   assert.throws(
     () =>
       rustAreas(
@@ -267,11 +270,7 @@ test('Git planner runs locked all-feature Cargo metadata', (t) => {
   const cargo = join(cwd, 'cargo');
   writeFileSync(
     cargo,
-    '#!/bin/sh\nprintf "%s\\n" "$@" > "' +
-      join(cwd, 'args') +
-      '"\ncat "' +
-      join(cwd, 'graph') +
-      '"\n',
+    `#!/bin/sh\nprintf "%s\\n" "$@" > "${join(cwd, 'args')}"\ncat "${join(cwd, 'graph')}"\n`,
     { mode: 0o700 },
   );
   writeFileSync(
@@ -279,7 +278,7 @@ test('Git planner runs locked all-feature Cargo metadata', (t) => {
     JSON.stringify(metadata(cwd, [...roots, 'canaveral-mobile-test'])),
   );
   const original = process.env.PATH;
-  process.env.PATH = cwd + ':' + original;
+  process.env.PATH = `${cwd}:${original}`;
   t.after(() => {
     process.env.PATH = original;
   });
@@ -303,7 +302,7 @@ test('merge trees with symlinks widen PR checks', (t) => {
   const workflowsTree = git(['rev-parse', 'HEAD:.github']);
   const linked = git(
     ['mktree'],
-    '040000 tree ' + workflowsTree + '\t.github\n120000 blob ' + link + '\tlink\n',
+    `040000 tree ${workflowsTree}\t.github\n120000 blob ${link}\tlink\n`,
   );
   const sha = git(['commit-tree', linked, '-p', base, '-p', branch], 'linked merge\n');
   git(['update-ref', 'HEAD', sha]);
@@ -344,11 +343,11 @@ test('input discovery requires explicit sharing for Rust, script, workflow and f
       ['script/verify.mjs', 'readFileSync("fixtures/shared.json")'],
       ['.github/workflows/test.yaml', 'run: node script/verify.mjs'],
       ...['module.rs', 'included.rs', 'text.txt', 'blob.bin', 'build.txt', 'shared.json'].map(
-        (path) => ['fixtures/' + path, ''],
+        (path) => [`fixtures/${path}`, ''],
       ),
     ]),
   );
-  assert.deepEqual([...edges.keys()].sort(), [
+  assert.deepEqual([...edges.keys()].toSorted(), [
     'fixtures/blob.bin',
     'fixtures/build.txt',
     'fixtures/included.rs',
@@ -395,8 +394,9 @@ test('input discovery requires explicit sharing for Rust, script, workflow and f
     'src/core/compute/backends/vm/boot/src/lib.rs reads undeclared input src/core/compute/backends/vm/data.json',
     'src/core/compute/backends/vm/providers/apple/helper/reader.swift reads undeclared input tools/build/shared.json',
   ]);
-  for (const path of ['unplaced/reader.mjs', 'unplaced/data.json'])
+  for (const path of ['unplaced/reader.mjs', 'unplaced/data.json']) {
     assert.equal(classify([path], new Map()).full, true, path);
+  }
 });
 
 test('checked-in validation separates draft feedback and cannot skip the required gate', () => {
@@ -407,10 +407,10 @@ test('checked-in validation separates draft feedback and cannot skip the require
   assert.equal(validate.on.pull_request.types.includes('unlabeled'), false);
   assert.equal(
     validate.concurrency['cancel-in-progress'],
-    '$' + "{{ github.event_name == 'pull_request' }}",
+    "${{ github.event_name == 'pull_request' }}",
   );
-  assert.deepEqual(gate.needs.toSorted(), ['detect', 'builds', ...requiredJobs].sort());
-  assert.equal(gate.if, '$' + '{{ always() }}');
+  assert.deepEqual(gate.needs.toSorted(), ['detect', 'builds', ...requiredJobs].toSorted());
+  assert.equal(gate.if, '${{ always() }}');
   assert.equal(gate.name, gateName);
   assert.equal(core.on.workflow_call.inputs.jobs.default, '');
   assert.equal(validate.jobs.core.with.jobs, coreJobsInput);
@@ -422,7 +422,9 @@ test('checked-in validation separates draft feedback and cannot skip the require
     assert.equal(validate.jobs[id].needs, 'detect');
     assert.equal(validate.jobs[id].if, condition(id));
   }
-  for (const [id, job] of Object.entries(core.jobs)) assert.equal(job.if, condition('core/' + id));
+  for (const [id, job] of Object.entries(core.jobs)) {
+    assert.equal(job.if, condition(`core/${id}`));
+  }
 
   for (const change of [
     (v) => {
@@ -451,9 +453,9 @@ test('checked-in validation separates draft feedback and cannot skip the require
       scopes.jobs.unknown = ['vm'];
     },
   ]) {
-    const v = structuredClone(validate),
-      c = structuredClone(core),
-      scopes = structuredClone(config);
+    const v = structuredClone(validate);
+    const c = structuredClone(core);
+    const scopes = structuredClone(config);
     change(v, c, scopes);
     assert.notEqual(checkScopes(v, c, scopes).length, 0);
   }
@@ -564,18 +566,24 @@ test('the actual gate re-reads the pull request base on ready pull requests', as
   const live = { base: tested.base, head: tested.head, ref: 'main', status: 200 };
   const server = createServer((request, response) => {
     const path = request.url.split('?')[0].replace('/repos/owner/repo/', '');
-    const body =
-      path === `commits/${tested.merge}`
-        ? { parents: [{ sha: tested.base }, { sha: tested.head }] }
-        : path === 'pulls/7'
-          ? { base: { ref: live.ref }, head: { sha: live.head } }
-          : path === `git/ref/heads/${live.ref}`
-            ? { object: { sha: live.base } }
-            : path === `compare/${tested.base}...${live.base}`
-              ? { status: 'ahead', merge_base_commit: { sha: tested.base } }
-              : path === 'rules/branches/main'
-                ? (live.rules ?? [])
-                : undefined;
+    const respond = () => {
+      if (path === `commits/${tested.merge}`) {
+        return { parents: [{ sha: tested.base }, { sha: tested.head }] };
+      }
+      if (path === 'pulls/7') {
+        return { base: { ref: live.ref }, head: { sha: live.head } };
+      }
+      if (path === `git/ref/heads/${live.ref}`) {
+        return { object: { sha: live.base } };
+      }
+      if (path === `compare/${tested.base}...${live.base}`) {
+        return { status: 'ahead', merge_base_commit: { sha: tested.base } };
+      }
+      if (path === 'rules/branches/main') {
+        return live.rules ?? [];
+      }
+    };
+    const body = respond();
     response.writeHead(body ? live.status : 404, { 'content-type': 'application/json' });
     response.end(JSON.stringify(body ?? {}));
   });
@@ -694,7 +702,9 @@ function evaluate(source, context) {
             (name) => () =>
               name
           )(tokens[index++]);
-      if (bracket) expect(']');
+      if (bracket) {
+        expect(']');
+      }
       const object = value;
       value = () => object()?.[key()] ?? null;
     }
@@ -711,23 +721,32 @@ function evaluate(source, context) {
       expect(')');
       return inner;
     }
-    if (token.startsWith("'")) return () => token.slice(1, -1).replace(/''/g, "'");
-    if (['true', 'false', 'null'].includes(token) || /^\d+$/.test(token))
+    if (token.startsWith("'")) {
+      return () => token.slice(1, -1).replaceAll("''", "'");
+    }
+    if (['true', 'false', 'null'].includes(token) || /^\d+$/.test(token)) {
       return () => JSON.parse(token);
+    }
     if (tokens[index] === '(') {
       assert.ok(['format', 'fromJSON', 'toJSON'].includes(token));
       index++;
       const args = [];
       while (tokens[index] !== ')') {
         args.push(or());
-        if (tokens[index] === ',') index++;
+        if (tokens[index] === ',') {
+          index++;
+        }
       }
       index++;
-      if (token === 'fromJSON') return () => JSON.parse(args[0]());
-      if (token === 'toJSON') return () => JSON.stringify(args[0]());
+      if (token === 'fromJSON') {
+        return () => JSON.parse(args[0]());
+      }
+      if (token === 'toJSON') {
+        return () => JSON.stringify(args[0]());
+      }
       return () => {
         const values = args.map((arg) => arg());
-        return values[0].replace(/\{(\d+)\}/g, (_, n) => String(values[Number(n) + 1]));
+        return values[0].replaceAll(/\{(\d+)\}/g, (_, n) => String(values[Number(n) + 1]));
       };
     }
     assert.match(token, /^[A-Za-z_]/);
@@ -736,9 +755,9 @@ function evaluate(source, context) {
   function compare() {
     let left = primary();
     while (['==', '!='].includes(tokens[index])) {
-      const op = tokens[index++],
-        a = left,
-        b = primary();
+      const op = tokens[index++];
+      const a = left;
+      const b = primary();
       left = () => equal(a(), b()) === (op === '==');
     }
     return left;
@@ -748,8 +767,8 @@ function evaluate(source, context) {
       let left = next();
       while (tokens[index] === operator) {
         index++;
-        const a = left,
-          b = next();
+        const a = left;
+        const b = next();
         left = () => pick(a, b);
       }
       return left;
@@ -771,7 +790,7 @@ const render = (text, context) => {
   const whole = /^\$\{\{([\s\S]*)\}\}$/.exec(text.trim());
   return whole
     ? evaluate(whole[1], context)
-    : text.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, inner) => String(evaluate(inner, context)));
+    : text.replaceAll(/\$\{\{([\s\S]*?)\}\}/g, (_, inner) => String(evaluate(inner, context)));
 };
 
 test('unchanged-input events neither cancel the full run nor leave the head without ci-required', async (t) => {
@@ -854,7 +873,7 @@ test('unchanged-input events neither cancel the full run nor leave the head with
       'ci-draft',
     ],
   ]) {
-    assert.equal(!!evaluate(activeEvent, context), active, label);
+    assert.equal(Boolean(evaluate(activeEvent, context)), active, label);
     assert.equal(render(validate.jobs['ci-required'].name, context), gate, label);
     assert.equal(
       render(validate.jobs['ci-required'].steps[1].env.UNCHANGED_INPUT, context),
@@ -876,14 +895,16 @@ test('unchanged-input events neither cancel the full run nor leave the head with
       label,
     );
     if (context.github.event.pull_request?.draft) {
-      assert.equal(!!evaluate(planEvent, context), active, label);
-      assert.equal(!!evaluate(validate.jobs.validate.if, context), active, label);
-      assert.equal(!!evaluate(validate.jobs['workflow-lint'].if, context), active, label);
+      assert.equal(Boolean(evaluate(planEvent, context)), active, label);
+      assert.equal(Boolean(evaluate(validate.jobs.validate.if, context)), active, label);
+      assert.equal(Boolean(evaluate(validate.jobs['workflow-lint'].if, context)), active, label);
       continue;
     }
     for (const [id, job] of Object.entries(validate.jobs)) {
-      if (['detect', 'builds', 'ci-required'].includes(id)) continue;
-      assert.equal(!!evaluate(job.if, context), active, `${label}: ${id}`);
+      if (['detect', 'builds', 'ci-required'].includes(id)) {
+        continue;
+      }
+      assert.equal(Boolean(evaluate(job.if, context)), active, `${label}: ${id}`);
     }
   }
   const unchanged = await runGate({
@@ -920,37 +941,45 @@ test('unchanged-input events neither cancel the full run nor leave the head with
       rmSync(directory, { recursive: true, force: true });
       return;
     }
-    const body =
-      path === 'actions/runs/11'
-        ? {
-            id: 11,
-            head_sha: head,
-            workflow_id: 5,
-            head_repository: { id: 100 },
-            head_branch: 'feat/x',
-          }
-        : path === 'pulls/7'
-          ? { head: { sha: live.head }, base: { ref: 'main' } }
-          : path === 'actions/workflows/5/runs' &&
-              url.searchParams.get('head_sha') === head &&
-              url.searchParams.get('event') === 'pull_request'
-            ? { workflow_runs: live.runs }
-            : job && live.jobs[job[1]]
-              ? { total_count: live.jobs[job[1]].length, jobs: live.jobs[job[1]] }
-              : artifacts
-                ? {
-                    artifacts: live.proofs[artifacts[1]]
-                      ? [
-                          {
-                            id: Number(artifacts[1]),
-                            name: 'ci-required-proof-1',
-                            expired: false,
-                            size_in_bytes: 200,
-                          },
-                        ]
-                      : [],
-                  }
-                : undefined;
+    const respond = () => {
+      if (path === 'actions/runs/11') {
+        return {
+          id: 11,
+          head_sha: head,
+          workflow_id: 5,
+          head_repository: { id: 100 },
+          head_branch: 'feat/x',
+        };
+      }
+      if (path === 'pulls/7') {
+        return { head: { sha: live.head }, base: { ref: 'main' } };
+      }
+      if (
+        path === 'actions/workflows/5/runs' &&
+        url.searchParams.get('head_sha') === head &&
+        url.searchParams.get('event') === 'pull_request'
+      ) {
+        return { workflow_runs: live.runs };
+      }
+      if (job && live.jobs[job[1]]) {
+        return { total_count: live.jobs[job[1]].length, jobs: live.jobs[job[1]] };
+      }
+      if (artifacts) {
+        return {
+          artifacts: live.proofs[artifacts[1]]
+            ? [
+                {
+                  id: Number(artifacts[1]),
+                  name: 'ci-required-proof-1',
+                  expired: false,
+                  size_in_bytes: 200,
+                },
+              ]
+            : [],
+        };
+      }
+    };
+    const body = respond();
     response.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
     response.end(JSON.stringify(body ?? {}));
   });
@@ -1225,8 +1254,8 @@ test('the workflow check rejects step skips, allowed failures and other reusable
       /Unsanctioned condition for job validate/,
     ],
   ]) {
-    const v = structuredClone(validate),
-      c = structuredClone(core);
+    const v = structuredClone(validate);
+    const c = structuredClone(core);
     change(v, c);
     const issues = checkScopes(v, c);
     assert.ok(
@@ -1248,14 +1277,14 @@ test('input discovery reads every tracked source kind', () => {
       ['tools/reader.ts', 'import "../fixtures/third.json"'],
       ['tools/ci/policy.mjs', 'read("fixtures/generated.json")'],
       ...['shared.json', 'other.json', 'third.json', 'generated.json'].map((path) => [
-        'fixtures/' + path,
+        `fixtures/${path}`,
         '',
       ]),
       ['script/shared.mjs', ''],
     ]),
   );
   assert.deepEqual(
-    Object.fromEntries([...edges].map(([target, sources]) => [target, [...sources].sort()])),
+    Object.fromEntries([...edges].map(([target, sources]) => [target, [...sources].toSorted()])),
     {
       'fixtures/shared.json': [
         'src/core/compute/backends/vm/providers/apple/helper/Tests/Reader.swift',
@@ -1290,11 +1319,13 @@ test('a gate without an explicit draft flag applies the full rule', async () => 
 
 test('every job in the checked-in workflows has inputs in the area map', () => {
   const { validate, core } = workflows;
-  const fixed = ['detect', 'builds', 'ci-required', 'core', 'validate', 'workflow-lint'];
-  for (const id of Object.keys(validate.jobs).filter((id) => !fixed.includes(id)))
+  const fixed = new Set(['detect', 'builds', 'ci-required', 'core', 'validate', 'workflow-lint']);
+  for (const id of Object.keys(validate.jobs).filter((id) => !fixed.has(id))) {
     assert.ok(Object.hasOwn(config.jobs, id), id);
-  for (const id of Object.keys(core.jobs))
-    assert.ok(Object.hasOwn(config.jobs, 'core/' + id), 'core/' + id);
+  }
+  for (const id of Object.keys(core.jobs)) {
+    assert.ok(Object.hasOwn(config.jobs, `core/${id}`), `core/${id}`);
+  }
   for (const id of [
     'core/mesh-control',
     'core/apple-helper',
@@ -1361,7 +1392,9 @@ function generatedOutputs(tracked) {
   const outputs = new Map(Object.entries(config.generatedOutputs));
   for (const path of tracked) {
     const file = join(root, path);
-    if (outputs.has(path) || !lstatSync(file).isFile()) continue;
+    if (outputs.has(path) || !lstatSync(file).isFile()) {
+      continue;
+    }
     const header = Buffer.alloc(1024);
     const descriptor = openSync(file, 'r');
     const length = readSync(descriptor, header, 0, header.length, 0);
@@ -1369,7 +1402,9 @@ function generatedOutputs(tracked) {
     const match = generatorMarker.exec(
       header.toString('utf8', 0, length).split('\n').slice(0, 5).join('\n'),
     );
-    if (match) outputs.set(path, match[1]);
+    if (match) {
+      outputs.set(path, match[1]);
+    }
   }
   return outputs;
 }
@@ -1385,17 +1420,18 @@ test('a generated output selects every check its generator selects', () => {
     'src/core/api/src/generated/types.rs',
     'src/sdk/rust/src/generated/types.rs',
     'docs/api-reference.md',
-  ])
+  ]) {
     assert.ok(outputs.has(path), path);
+  }
   for (const [output, generator] of outputs) {
-    assert.ok(tracked.includes(output), output + ' is not tracked');
+    assert.ok(tracked.includes(output), `${output} is not tracked`);
     assert.ok(
-      tracked.some((path) => path.startsWith(generator + '/')),
-      output + ' names ' + generator + ', which holds no tracked file',
+      tracked.some((path) => path.startsWith(`${generator}/`)),
+      `${output} names ${generator}, which holds no tracked file`,
     );
     const selected = new Set(plannedJobs(output));
     assert.deepEqual(
-      plannedJobs(generator + '/').filter((id) => !selected.has(id)),
+      plannedJobs(`${generator}/`).filter((id) => !selected.has(id)),
       [],
       output,
     );
@@ -1411,7 +1447,9 @@ test('a contract change selects the contract, Rust, SDK and documentation checks
   const codegenJob = runner('cargo test -p canaveral-sdk-codegen');
   const selects = (path, ...ids) => {
     const jobs = plannedJobs(path);
-    for (const id of ids) assert.ok(jobs.includes(id), path + ' selects ' + id);
+    for (const id of ids) {
+      assert.ok(jobs.includes(id), `${path} selects ${id}`);
+    }
   };
   selects('docs/api-reference.md', 'core/sdk', codegenJob);
   selects(
@@ -1427,12 +1465,14 @@ test('a contract change selects the contract, Rust, SDK and documentation checks
     .split('\0')
     .filter((path) => /^src\/core\/.+\/api\/[^/]+\.yaml$/.test(path));
   assert.ok(fragments.includes('src/core/storage/domain/api/storage.yaml'));
-  for (const path of ['src/core/api/root.yaml', ...fragments])
+  for (const path of ['src/core/api/root.yaml', ...fragments]) {
     selects(path, contractJob, 'core/foundation', 'core/sdk');
-  for (const name of readdirSync(join(root, 'src/sdk/rust/src/generated')))
-    selects('src/sdk/rust/src/generated/' + name, 'core/sdk', codegenJob);
+  }
+  for (const name of readdirSync(join(root, 'src/sdk/rust/src/generated'))) {
+    selects(`src/sdk/rust/src/generated/${name}`, 'core/sdk', codegenJob);
+  }
   for (const name of readdirSync(join(root, 'src/core/api/src/generated'))) {
-    selects('src/core/api/src/generated/' + name, contractJob);
+    selects(`src/core/api/src/generated/${name}`, contractJob);
   }
 });
 
@@ -1544,8 +1584,9 @@ test('developer suites follow their own inputs including fixture-only groups', (
     'mesh-control',
     'linux-mesh-wire',
     'apple-helper',
-  ])
+  ]) {
     assert.ok(quarantine.includes(id), id);
+  }
   assert.deepEqual(jobsFor(['tools/lab/mesh/test-macos.sh']), ['macos-mesh-wire']);
 });
 
@@ -1567,14 +1608,17 @@ const omittedFlags = (plan) =>
     ...Object.keys(plan.validate).filter((id) => id !== 'core' && !plan.validate[id]),
     ...Object.keys(plan.core)
       .filter((id) => !plan.core[id])
-      .map((id) => 'core/' + id),
-  ].sort();
+      .map((id) => `core/${id}`),
+  ].toSorted();
 
 function readyResults(plan) {
   const results = fullResults();
-  for (const id of Object.keys(plan.validate))
-    if (results[id] && !plan.validate[id]) results[id] = { result: 'skipped', outputs: {} };
-  if (plan.validate.core)
+  for (const id of Object.keys(plan.validate)) {
+    if (results[id] && !plan.validate[id]) {
+      results[id] = { result: 'skipped', outputs: {} };
+    }
+  }
+  if (plan.validate.core) {
     results.core.outputs.results = JSON.stringify(
       Object.fromEntries(
         requiredCoreJobs.map((id) => [
@@ -1583,6 +1627,7 @@ function readyResults(plan) {
         ]),
       ),
     );
+  }
   results.detect.outputs.plan = JSON.stringify(plan);
   return results;
 }
@@ -1624,8 +1669,9 @@ test('a ready pull request omits only ready-scoped jobs that its merge tree leav
   assert.deepEqual(selectedCore(unrelated.plan), []);
   assert.deepEqual(omittedFlags(unrelated.plan), unrelated.plan.omitted.toSorted());
   assert.deepEqual(unrelated.plan.ready, { base, head: unrelated.head, tree: unrelated.tree });
-  for (const key of ['reused', 'carried', 'fingerprints', 'checkpoint', 'unaffected'])
+  for (const key of ['reused', 'carried', 'fingerprints', 'checkpoint', 'unaffected']) {
     assert.equal(Object.hasOwn(unrelated.plan, key), false, key);
+  }
   assert.equal(unrelated.plan.core.foundation, false);
   assert.deepEqual(
     gateErrors(readyResults(unrelated.plan), false, { full: true, ready: { sha: unrelated.tree } }),
@@ -1799,30 +1845,35 @@ test('ready-scoped jobs follow the plan on pull requests and always run on full 
       detect: { outputs: { plan: event_name === 'pull_request' ? JSON.stringify(plan) : '' } },
     },
   });
-  const runs = (id, ctx) => !!evaluate(validate.jobs[id].if, ctx);
-  for (const draft of [false, true])
+  const runs = (id, ctx) => Boolean(evaluate(validate.jobs[id].if, ctx));
+  for (const draft of [false, true]) {
     assert.equal(runs('core', context('pull_request', draft)), true);
+  }
   plan.validate.core = false;
-  for (const draft of [false, true])
+  for (const draft of [false, true]) {
     assert.equal(runs('core', context('pull_request', draft)), false);
-  for (const event of ['push', 'merge_group', 'workflow_dispatch'])
+  }
+  for (const event of ['push', 'merge_group', 'workflow_dispatch']) {
     assert.equal(runs('core', context(event)), true);
+  }
   // The core caller passes the plan's flags on drafts and ready pull requests only.
   assert.equal(validate.jobs.core.with.jobs, coreJobsInput);
   assert.equal(render(coreJobsInput, context('push')), '');
   assert.equal(render(coreJobsInput, context('merge_group')), '');
-  for (const draft of [false, true])
+  for (const draft of [false, true]) {
     assert.deepEqual(JSON.parse(render(coreJobsInput, context('pull_request', draft))), plan.core);
+  }
   for (const id of readyScoped) {
     const { if: source } = workflows.core.jobs[id.slice(5)];
     assert.equal(source, condition(id), id);
-    for (const flag of [true, false])
+    for (const flag of [true, false]) {
       assert.equal(
-        !!evaluate(source, { inputs: { jobs: JSON.stringify({ [id.slice(5)]: flag }) } }),
+        Boolean(evaluate(source, { inputs: { jobs: JSON.stringify({ [id.slice(5)]: flag }) } })),
         flag,
         id,
       );
-    assert.equal(!!evaluate(source, { inputs: { jobs: '' } }), true, id);
+    }
+    assert.equal(Boolean(evaluate(source, { inputs: { jobs: '' } })), true, id);
   }
 });
 
@@ -1838,7 +1889,9 @@ test('ready-scoped jobs read only inputs inside their areas', () => {
   // A changed file selects the job, or makes the whole plan full. A README or
   // a docs page selects the jobs of the files that name it, like any document.
   const selects = (id, path) => {
-    if (/(^|\/)README(?:\.[^/]+)?$/i.test(path) || /^docs\/.*\.md$/i.test(path)) return true;
+    if (/(^|\/)README(?:\.[^/]+)?$/i.test(path) || /^docs\/.*\.md$/i.test(path)) {
+      return true;
+    }
     const plan = planJobs(classify([path], new Map()), validate, core);
     return plan.full || plan.core[id.slice(5)];
   };
@@ -1846,23 +1899,28 @@ test('ready-scoped jobs read only inputs inside their areas', () => {
   // manifests in its prefix, both of which force full validation here.
   const named = (text) =>
     text
-      .replace(/--bin +\S+/g, '')
+      .replaceAll(/--bin +\S+/g, '')
       .replace('npm --prefix tools/ci ci', 'tools/ci/package.json tools/ci/package-lock.json')
       .split(/[\s"'=;|&()]+/)
       .flatMap((word) => {
         const path = word.replace(/^\.\//, '').replace(/\/$/, '');
-        if (files.has(path)) return [path];
+        if (files.has(path)) {
+          return [path];
+        }
         return path.length > 1 &&
           path !== '.' &&
-          tracked.some((file) => file.startsWith(path + '/'))
-          ? tracked.filter((file) => file.startsWith(path + '/'))
+          tracked.some((file) => file.startsWith(`${path}/`))
+          ? tracked.filter((file) => file.startsWith(`${path}/`))
           : [];
       });
   for (const id of readyScoped) {
     const steps = core.jobs[id.slice(5)].steps.filter((step) => typeof step.run === 'string');
     assert.ok(steps.length, id);
-    for (const step of steps)
-      for (const path of named(step.run)) assert.ok(selects(id, path), `${id} reads ${path}`);
+    for (const step of steps) {
+      for (const path of named(step.run)) {
+        assert.ok(selects(id, path), `${id} reads ${path}`);
+      }
+    }
   }
   // The lease suites run only check.sh, which works inside src/core/cluster/models/lease/ and
   // verifies the pinned upstream source archive before building TLC.
@@ -1885,8 +1943,10 @@ function stagedResults(plan) {
   const results = plan ? readyResults(plan) : fullResults();
   results.validate.outputs.inventory = 'sources';
   const products = plan?.builds ?? [];
-  results.builds = { result: products.length ? 'success' : 'skipped' };
-  if (products.length) results.detect.outputs.builds = JSON.stringify(products);
+  results.builds = { result: products.length > 0 ? 'success' : 'skipped' };
+  if (products.length > 0) {
+    results.detect.outputs.builds = JSON.stringify(products);
+  }
   return JSON.stringify(results);
 }
 
@@ -2001,8 +2061,7 @@ test('documents, one crate and shared inputs select their own checks', () => {
 
 test('a lockfile change selects the crates that use the changed package and the workspace checks', (t) => {
   const { cwd, commit } = repo(t);
-  const entry = (name, version) =>
-    '[[package]]\nname = "' + name + '"\nversion = "' + version + '"\n';
+  const entry = (name, version) => `[[package]]\nname = "${name}"\nversion = "${version}"\n`;
   const start = commit({ 'Cargo.lock': entry('retired-dependency', '1') });
   const head = commit({ 'Cargo.lock': entry('retired-dependency', '2') }, start);
   const graph = (version) => {
@@ -2019,8 +2078,9 @@ test('a lockfile change selects the crates that use the changed package and the 
   const plan = planJobs(scope, workflows.validate, workflows.core);
   assert.equal(plan.core['mobile-native'], true);
   assert.equal(plan.core['foundation-store'], true, 'cargo deny reads the whole lockfile');
-  for (const id of ['apple-native', 'storage-local', 'container', 'swift-package'])
+  for (const id of ['apple-native', 'storage-local', 'container', 'swift-package']) {
     assert.equal(plan.core[id], false, id);
+  }
   assert.equal(plan.core.foundation, true, 'workspace lockfile validation reaches Foundation');
   assert.deepEqual(pullRequestPlan(plan, '3'.repeat(40), false).builds, buildTargets);
 });
@@ -2035,7 +2095,7 @@ test('every workspace member belongs to an area that a job covers', () => {
   const covered = new Set(Object.values(config.jobs).flat());
   for (const directory of members) {
     const name = /^\[package\]\s[^[]*?^name\s*=\s*"([^"]+)"/m.exec(
-      read(directory + '/Cargo.toml'),
+      read(`${directory}/Cargo.toml`),
     )?.[1];
     assert.ok(name, directory);
     const areas = Object.entries(config.cargo)
@@ -2046,7 +2106,7 @@ test('every workspace member belongs to an area that a job covers', () => {
       .map(([area]) => area);
     assert.ok(
       areas.some((area) => covered.has(area)),
-      directory + ' needs a row in tools/ci/ci-areas.json',
+      `${directory} needs a row in tools/ci/ci-areas.json`,
     );
   }
 });

@@ -716,7 +716,7 @@ mod tests {
                 uuid(1),
                 uuid(1),
                 None,
-                exited.clone(),
+                exited,
             ),
             (
                 at(VmState::Stopped, uuid(1)),

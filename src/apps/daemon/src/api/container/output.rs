@@ -146,8 +146,8 @@ fn mark_renewal_problem(
 /// What the nodes of `service` answer to the reads that `request` makes for
 /// its replicas, with the service as it is after they answered. Keep the
 /// admission permit until the JSON response has been constructed.
-pub(super) async fn gather<'a, S: Store>(
-    state: &'a State<S>,
+pub(super) async fn gather<S: Store>(
+    state: &State<S>,
     actor: Actor,
     object: Object,
     mut service: Box<PermanentResource>,
@@ -155,7 +155,7 @@ pub(super) async fn gather<'a, S: Store>(
 ) -> ApiResult<(
     Box<PermanentResource>,
     Vec<ReplicaOutput>,
-    Option<SemaphorePermit<'a>>,
+    Option<SemaphorePermit<'_>>,
 )> {
     let relay = state.diagnostics.as_ref().and_then(|d| d.output.as_deref());
     let mut tails = unavailable(&service);

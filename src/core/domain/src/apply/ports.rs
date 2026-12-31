@@ -15,7 +15,10 @@
 //! `mutation/cluster/view.rs`, so its record keys stay sealed there.
 
 // Each port gains its consumers in a later extraction.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "each port gains its consumers in a later extraction"
+)]
 
 use super::identity::grant::{self, GrantActor};
 use super::*;

@@ -12,10 +12,10 @@ use gpui_kit::{
     Styled as _, Window, div,
 };
 
-pub struct Pieces;
+pub(super) struct Pieces;
 
 impl Pieces {
-    pub fn build(_: &mut Window, cx: &mut App) -> Entity<Self> {
+    pub(super) fn build(_: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|_| Self)
     }
 }
@@ -123,7 +123,7 @@ fn machine(
 ) -> AnyElement {
     let blue = kit::kind_color(Kind::Service, cx);
     let teal = kit::kind_color(Kind::Vm, cx);
-    let points = processor.map(load).unwrap_or_default();
+    let points = processor.map_or_default(load);
     kit::card(
         name,
         name,

@@ -1560,7 +1560,7 @@ async fn role_history_lists_changes_across_pages(cx: &mut TestAppContext) {
     let (window, _) = on_website(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        words::ROLE_HISTORY.to_string(),
+        words::ROLE_HISTORY.to_owned(),
         "Ada Example changed Grace Example from Member to Admin, 15 December 2025, 00:01 UTC"
             .into(),
         "Ada Example changed Lin Example from Admin to No access".into(),

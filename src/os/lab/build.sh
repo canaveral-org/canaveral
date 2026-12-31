@@ -46,6 +46,7 @@ src=${CANAVERAL_OS_SRC:-$(cd "$(dirname "$0")/.." && pwd -P)}
   echo "Canaveral OS source has no mkosi.conf: $src" >&2; exit 2
 }
 src=$(cd "$src" && pwd -P)
+# shellcheck source=lib.sh
 . "$src/lab/lib.sh"
 case $work in /?*) ;; *)
   echo "CANAVERAL_OS_WORK must be an absolute path" >&2; exit 2
@@ -201,6 +202,7 @@ set -- "$out"/canaveral-*_"$version".raw
 [ -e "$1" ] || shift
 node "$src/lab/check-core-size.mjs" "$variant" "$lab_arch" "$root_slot" "$boot_file" "$@"
 # shellcheck disable=SC2086 # nothing, or one word
+# shellcheck disable=SC2248 # $lab is one option or nothing.
 node --no-warnings "$src/lab/check-core-files.mjs" $lab "$root_slot" "$boot_file" "$@"
 if [ "$measure" = 1 ]; then
   set --

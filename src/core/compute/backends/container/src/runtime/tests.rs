@@ -2659,8 +2659,8 @@ fn a_member_named_under_both_prefixes_is_held_and_never_mutated() {
         {
             let mut fixture = fake.0.lock().unwrap();
             let copy = fixture.objects[&tracked].clone();
-            fixture.objects.insert(stray.clone(), copy);
-        }
+            fixture.objects.insert(stray.clone(), copy)
+        };
         let observed = observe(&mut driver, 5, Readiness::Ready);
         assert!(observed.held, "before_cvl={before_cvl}");
         assert_eq!(observed.replica, Lifecycle::Unknown);

@@ -156,7 +156,10 @@ fn matches_spec(
         )?)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn render(
     member: &ContainerSpec,
     cgroup: &str,
@@ -416,7 +419,7 @@ fn render(
             "cgroupsPath": cgroup,
             "resources": {
                 "devices": [{"allow":false,"access":"rwm"}],
-                "cpu":{"quota":u64::from(member.limits.cpu_millis)*100,"period":100000},
+                "cpu":{"quota":u64::from(member.limits.cpu_millis)*100,"period":100_000},
                 "memory":{"limit":member.limits.memory_bytes,"swap":member.limits.memory_bytes},
                 "pids":{"limit":member.limits.processes}
             },
@@ -457,7 +460,7 @@ fn render(
         .iter()
         .position(|rule| rule["names"][0] == "socket")
         .expect("the AF_UNIX rule is present");
-    rules.splice(unix + 1..unix + 1, internet_socket_rules(rendering));
+    rules.splice((unix + 1)..=unix, internet_socket_rules(rendering));
     if rendering >= Rendering::FileCalls {
         // Databases set the mode of their own files and lock them. A set-user-ID
         // bit gives nothing: a process owns only files of its own user, it can

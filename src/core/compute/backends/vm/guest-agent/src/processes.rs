@@ -245,7 +245,10 @@ struct Running {
     /// The cleanup could not be completed and is the supervisor's.
     handed_over: bool,
     /// A terminal leader, which leads its own session. Only Linux walks it.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux uses it")
+    )]
     session: bool,
     /// Injected failure of the next signal round, alongside its steps.
     #[cfg(test)]
@@ -335,8 +338,8 @@ impl Running {
                     }
                 }
                 Err(exec.execute())
-            });
-        }
+            })
+        };
         let child = command
             .spawn()
             .map_err(|error| match error.raw_os_error() {
@@ -873,7 +876,7 @@ impl Job {
                         io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                     ) => {}
                 Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-                    self.input_offset = self.input.len()
+                    self.input_offset = self.input.len();
                 }
                 Err(error) => return Err(io_error(error)),
             }
@@ -948,7 +951,7 @@ impl Processes {
     }
 
     /// Cleanup the agent handed to the supervisor, for the embedder to act on.
-    pub fn unresolved(&self) -> Vec<UnresolvedCleanup> {
+    pub(crate) fn unresolved(&self) -> Vec<UnresolvedCleanup> {
         self.unresolved
             .iter()
             .map(|(&resource, &failure)| UnresolvedCleanup { resource, failure })
@@ -1001,7 +1004,7 @@ impl Processes {
         }
     }
 
-    pub fn tick(&mut self, now: Instant, limits: &Limits) -> Result<()> {
+    pub(crate) fn tick(&mut self, now: Instant, limits: &Limits) -> Result<()> {
         for job in self.commands.values_mut() {
             if let Err(error) = job.process.tick(now).and_then(|()| job.fill(limits)) {
                 if job.process.failure.is_none() {
@@ -1077,7 +1080,7 @@ impl Processes {
         Ok(())
     }
 
-    pub fn detach(&mut self, limits: &Limits) {
+    pub(crate) fn detach(&mut self, limits: &Limits) {
         for job in self.commands.values_mut() {
             let _ = job.process.finish(ProcessState::Cancelled);
         }
@@ -1087,14 +1090,20 @@ impl Processes {
         }
     }
 
-    pub fn detach_one(&mut self, session: u64, limits: &Limits) {
+    pub(crate) fn detach_one(&mut self, session: u64, limits: &Limits) {
         if let Some(terminal) = self.terminals.get_mut(&session) {
             let deadline = Instant::now() + Duration::from_millis(limits.reconnect_ms.into());
             terminal.detach_deadline.get_or_insert(deadline);
         }
     }
 
-    pub fn run(&mut self, spec: Process, dir: File, limits: &Limits, id: u64) -> Result<CommandId> {
+    pub(crate) fn run(
+        &mut self,
+        spec: Process,
+        dir: File,
+        limits: &Limits,
+        id: u64,
+    ) -> Result<CommandId> {
         self.admit_process(id)?;
         if self.commands.len() >= limits.concurrent_commands as usize {
             if let Some((&retired, _)) = self.commands.iter().find(|(_, job)| job.drained()) {
@@ -1154,7 +1163,7 @@ impl Processes {
     /// Stop every command and terminal, collect all of them together for at
     /// most `DROP_COLLECT`, record what is left as unresolved and return
     /// every record. Nothing is left to `Drop`.
-    pub fn shutdown(&mut self) -> Vec<UnresolvedCleanup> {
+    pub(crate) fn shutdown(&mut self) -> Vec<UnresolvedCleanup> {
         for (id, job) in std::mem::take(&mut self.commands) {
             self.retire(Resource::Command(id), job.process);
         }
@@ -1180,7 +1189,7 @@ impl Processes {
         self.unresolved()
     }
 
-    pub fn inspect(&mut self, args: Inspect, limits: &Limits) -> Result<CommandStatus> {
+    pub(crate) fn inspect(&mut self, args: Inspect, limits: &Limits) -> Result<CommandStatus> {
         let Some(job) = self.commands.get_mut(&args.command) else {
             return Err(self.unresolved_failure(Resource::Command(args.command)));
         };
@@ -1199,7 +1208,7 @@ impl Processes {
         })
     }
 
-    pub fn cancel(&mut self, args: CommandId) -> Result<Empty> {
+    pub(crate) fn cancel(&mut self, args: CommandId) -> Result<Empty> {
         self.commands
             .get_mut(&args.command)
             .ok_or(Error::NotFound)?
@@ -1208,7 +1217,7 @@ impl Processes {
         Ok(Empty {})
     }
 
-    pub fn open_terminal(
+    pub(crate) fn open_terminal(
         &mut self,
         args: TerminalOpen,
         dir: File,
@@ -1240,7 +1249,7 @@ impl Processes {
         Ok(TerminalId { session: id })
     }
 
-    pub fn read_terminal(
+    pub(crate) fn read_terminal(
         &mut self,
         args: TerminalRead,
         reconnect: bool,
@@ -1267,7 +1276,7 @@ impl Processes {
         })
     }
 
-    pub fn resize(&mut self, args: TerminalResize) -> Result<Empty> {
+    pub(crate) fn resize(&mut self, args: TerminalResize) -> Result<Empty> {
         let terminal = self
             .terminals
             .get_mut(&args.session)
@@ -1277,7 +1286,11 @@ impl Processes {
         Ok(Empty {})
     }
 
-    pub fn write_terminal(&mut self, args: TerminalWrite, limits: &Limits) -> Result<Written> {
+    pub(crate) fn write_terminal(
+        &mut self,
+        args: TerminalWrite,
+        limits: &Limits,
+    ) -> Result<Written> {
         let terminal = self
             .terminals
             .get_mut(&args.session)
@@ -1298,7 +1311,7 @@ impl Processes {
         })
     }
 
-    pub fn close_terminal(&mut self, args: TerminalId) -> Result<Empty> {
+    pub(crate) fn close_terminal(&mut self, args: TerminalId) -> Result<Empty> {
         let mut terminal = self
             .terminals
             .remove(&args.session)
@@ -1314,7 +1327,7 @@ fn only_exited_leader(pid: Pid) -> bool {
     // Seatbelt may report EPERM for a group containing only its zombie
     // leader. Query the kernel's process-group inventory before accepting it.
     const PROC_PGRP_ONLY: u32 = 2;
-    let mut members = [0i32; 256];
+    let mut members = [0_i32; 256];
     let capacity = std::mem::size_of_val(&members);
     // SAFETY: libproc writes at most capacity bytes to this initialized array.
     let bytes = unsafe {
@@ -1416,9 +1429,11 @@ pub fn establish_child_reaping() -> io::Result<()> {
     // flags, and a mask that sigemptyset then initializes.
     let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
     action.sa_sigaction = libc::SIG_DFL;
-    // SAFETY: both calls receive valid pointers to initialized values.
-    if unsafe { libc::sigemptyset(&mut action.sa_mask) } != 0
-        || unsafe { libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut()) } != 0
+    // SAFETY: `sa_mask` is a live signal set inside `action`, which sigemptyset may write.
+    if unsafe { libc::sigemptyset(&raw mut action.sa_mask) } != 0
+        // SAFETY: `action` is fully initialized and only read, and sigaction accepts null for the
+        // previous action.
+        || unsafe { libc::sigaction(libc::SIGCHLD, &raw const action, std::ptr::null_mut()) } != 0
     {
         return Err(io::Error::last_os_error());
     }
@@ -1627,7 +1642,7 @@ mod tests {
                 processes.tick(Instant::now(), &limits).unwrap();
             }
             let _ = processes.cancel(CommandId { command: 1 });
-            let process = &processes.commands.get(&1).unwrap().process;
+            let process = &processes.commands[&1].process;
             assert!(process.lost, "probe {probe:?}");
             assert!(process.leader().is_none(), "probe {probe:?}");
             assert!(process.settled(), "probe {probe:?}");
@@ -1652,7 +1667,7 @@ mod tests {
             for _ in 0..5 {
                 processes.tick(Instant::now(), &limits).unwrap();
             }
-            let process = &processes.commands.get(&1).unwrap().process;
+            let process = &processes.commands[&1].process;
             assert_eq!(process.numeric_signals, signalled, "probe {probe:?}");
             assert!(!process.reaped, "probe {probe:?}: never waited on again");
             let record = vec![UnresolvedCleanup {
@@ -1697,7 +1712,7 @@ mod tests {
                 revents: 0,
             };
             // SAFETY: poll_fd is an initialized entry and stdout owns the fd.
-            let ready = unsafe { libc::poll(&mut poll_fd, 1, 5_000) };
+            let ready = unsafe { libc::poll(&raw mut poll_fd, 1, 5_000) };
             assert_eq!(ready, 1, "shell did not announce its group: {ready}");
             nonblocking(stdout).unwrap();
             let mut marker = [0];
@@ -1960,7 +1975,7 @@ mod tests {
             unsafe {
                 let mut ignore: libc::sigaction = std::mem::zeroed();
                 ignore.sa_sigaction = libc::SIG_IGN;
-                libc::sigaction(libc::SIGCHLD, &ignore, std::ptr::null_mut());
+                libc::sigaction(libc::SIGCHLD, &raw const ignore, std::ptr::null_mut());
                 if !matches!(sigchld_leaves_children_waitable(), Ok(false)) {
                     failures |= 1;
                 }
@@ -1970,13 +1985,13 @@ mod tests {
                     libc::_exit(0);
                 }
                 let mut status = 0;
-                if libc::waitpid(grandchild, &mut status, 0) != -1 {
+                if libc::waitpid(grandchild, &raw mut status, 0) != -1 {
                     failures |= 2;
                 }
                 let mut no_wait: libc::sigaction = std::mem::zeroed();
                 no_wait.sa_sigaction = libc::SIG_DFL;
                 no_wait.sa_flags = libc::SA_NOCLDWAIT;
-                libc::sigaction(libc::SIGCHLD, &no_wait, std::ptr::null_mut());
+                libc::sigaction(libc::SIGCHLD, &raw const no_wait, std::ptr::null_mut());
                 if !matches!(sigchld_leaves_children_waitable(), Ok(false)) {
                     failures |= 4;
                 }
@@ -1989,7 +2004,7 @@ mod tests {
                 if grandchild == 0 {
                     libc::_exit(0);
                 }
-                if libc::waitpid(grandchild, &mut status, 0) != grandchild {
+                if libc::waitpid(grandchild, &raw mut status, 0) != grandchild {
                     failures |= 16;
                 }
                 libc::_exit(failures);
@@ -1997,7 +2012,7 @@ mod tests {
         }
         let mut status = 0;
         // SAFETY: waits for the child forked above.
-        assert_eq!(unsafe { libc::waitpid(child, &mut status, 0) }, child);
+        assert_eq!(unsafe { libc::waitpid(child, &raw mut status, 0) }, child);
         assert!(libc::WIFEXITED(status));
         assert_eq!(libc::WEXITSTATUS(status), 0, "failed checks");
     }
@@ -2089,9 +2104,9 @@ mod tests {
         // cannot be recycled, and is collected once a round succeeds.
         assert!(!terminal.process.reaped);
         tick_until(&mut processes, |processes| {
-            processes.terminals.get(&id).unwrap().process.settled()
+            processes.terminals[&id].process.settled()
         });
-        let terminal = processes.terminals.get(&id).unwrap();
+        let terminal = &processes.terminals[&id];
         assert_eq!(terminal.process.step_errors, 0);
         assert!(!terminal.process.handed_over);
         assert_eq!(terminal.process.signal, Some(libc::SIGKILL));

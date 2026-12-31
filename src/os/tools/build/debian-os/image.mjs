@@ -15,7 +15,7 @@ import {
 import { explainUpdateLibraries } from './update-libraries.mjs';
 
 function fileBytes(stat, path) {
-  if (!stat.isFile() || !Number.isSafeInteger(stat.size) || stat.size <= 0) {
+  if (!stat.isFile() || !Number.isSafeInteger(stat.size) || stat.size === 0) {
     throw new Error(`Expected a nonempty regular file: ${path}`);
   }
   return stat.size;
@@ -26,10 +26,13 @@ function readArtifact(path, inspect) {
   try {
     const bytes = fileBytes(fstatSync(fd), path);
     function read(offset, length) {
-      if (offset > bytes || length > bytes - offset) throw new Error(`Truncated artifact: ${path}`);
+      if (offset > bytes || length > bytes - offset) {
+        throw new Error(`Truncated artifact: ${path}`);
+      }
       const buffer = Buffer.alloc(length);
-      if (readSync(fd, buffer, 0, length, offset) !== length)
+      if (readSync(fd, buffer, 0, length, offset) !== length) {
         throw new Error(`Short read: ${path}`);
+      }
       return buffer;
     }
     return inspect(bytes, read);
@@ -91,7 +94,9 @@ export function measureUki(path, copyInitrd, copyCommandLine) {
     const sections = new Map();
     for (let offset = 0; offset < table.length; offset += 40) {
       const name = table.toString('ascii', offset, offset + 8).replace(/\0.*$/, '');
-      if (!['.linux', '.initrd', '.cmdline'].includes(name)) continue;
+      if (!['.linux', '.initrd', '.cmdline'].includes(name)) {
+        continue;
+      }
       const size = table.readUInt32LE(offset + 8);
       const rawSize = table.readUInt32LE(offset + 16);
       const start = table.readUInt32LE(offset + 20);
@@ -106,16 +111,19 @@ export function measureUki(path, copyInitrd, copyCommandLine) {
       }
       sections.set(name, { size, start });
     }
-    if (!sections.has('.linux') || !sections.has('.initrd'))
+    if (!sections.has('.linux') || !sections.has('.initrd')) {
       throw new Error(`UKI needs a kernel and initrd: ${path}`);
+    }
     const kernel = sections.get('.linux');
     const initrd = sections.get('.initrd');
     if (kernel.start < initrd.start + initrd.size && initrd.start < kernel.start + kernel.size) {
       throw new Error(`Overlapping UKI kernel and initrd: ${path}`);
     }
-    if (copyInitrd) copyInitrd(read(initrd.start, initrd.size));
+    if (copyInitrd) {
+      copyInitrd(read(initrd.start, initrd.size));
+    }
     const line = sections.get('.cmdline');
-    if (copyCommandLine)
+    if (copyCommandLine) {
       copyCommandLine(
         line
           ? read(line.start, line.size)
@@ -123,6 +131,7 @@ export function measureUki(path, copyInitrd, copyCommandLine) {
               .replace(/[\0\n]+$/, '')
           : '',
       );
+    }
     return { architecture, bytes, kernelBytes: kernel.size, initrdBytes: initrd.size };
   });
 }
@@ -208,25 +217,35 @@ export function validateImage(report, policy) {
   if (
     new Set(policy.rootAllowlist.map((entry) => entry.path)).size !== policy.rootAllowlist.length ||
     new Set(policy.initrdAllowlist).size !== policy.initrdAllowlist.length
-  )
+  ) {
     throw new Error('Duplicate allowlist paths');
-  if (report.architecture !== policy.architecture)
+  }
+  if (report.architecture !== policy.architecture) {
     errors.push(`Architecture ${report.architecture} does not match ${policy.architecture}`);
+  }
   checkLimit('Core', report.coreBytes, policy.maxCoreBytes);
   checkLimit('Initrd', report.uki.initrdBytes, policy.maxInitrdBytes);
   for (const [name, bytes] of Object.entries(report.packBytes)) {
-    if (!Object.hasOwn(policy.maxPackBytes, name)) errors.push(`Unlisted pack: ${name}`);
-    else checkLimit(`Pack ${name}`, bytes, policy.maxPackBytes[name]);
+    if (!Object.hasOwn(policy.maxPackBytes, name)) {
+      errors.push(`Unlisted pack: ${name}`);
+    } else {
+      checkLimit(`Pack ${name}`, bytes, policy.maxPackBytes[name]);
+    }
   }
   for (const name of Object.keys(policy.maxPackBytes)) {
-    if (!Object.hasOwn(report.packBytes, name)) errors.push(`Missing pack: ${name}`);
+    if (!Object.hasOwn(report.packBytes, name)) {
+      errors.push(`Missing pack: ${name}`);
+    }
   }
-  for (const copy of report.kernelCopies) errors.push(`Kernel copy in root: ${copy.path}`);
+  for (const copy of report.kernelCopies) {
+    errors.push(`Kernel copy in root: ${copy.path}`);
+  }
   const allowedRoot = new Map(policy.rootAllowlist.map((entry) => [entry.path, entry]));
   for (const entry of report.rootAllowlist) {
     const allowed = allowedRoot.get(entry.path);
-    if (!allowed) errors.push(`Unlisted root path: ${entry.path}`);
-    else if (
+    if (!allowed) {
+      errors.push(`Unlisted root path: ${entry.path}`);
+    } else if (
       entry.type !== allowed.type ||
       entry.executable !== allowed.executable ||
       entry.target !== allowed.target
@@ -235,16 +254,24 @@ export function validateImage(report, policy) {
     }
     allowedRoot.delete(entry.path);
   }
-  for (const path of allowedRoot.keys()) errors.push(`Missing root path: ${path}`);
+  for (const path of allowedRoot.keys()) {
+    errors.push(`Missing root path: ${path}`);
+  }
   const allowedInitrd = new Set(policy.initrdAllowlist);
   for (const path of report.initrdAllowlist) {
-    if (!allowedInitrd.delete(path)) errors.push(`Unlisted initrd path: ${path}`);
+    if (!allowedInitrd.delete(path)) {
+      errors.push(`Unlisted initrd path: ${path}`);
+    }
   }
-  for (const path of allowedInitrd) errors.push(`Missing initrd path: ${path}`);
+  for (const path of allowedInitrd) {
+    errors.push(`Missing initrd path: ${path}`);
+  }
   return errors;
 
   function checkLimit(label, bytes, max) {
-    if (bytes > max) errors.push(`${label} is ${bytes} bytes, above its ${max}-byte limit`);
+    if (bytes > max) {
+      errors.push(`${label} is ${bytes} bytes, above its ${max}-byte limit`);
+    }
   }
 }
 

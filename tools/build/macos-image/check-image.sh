@@ -36,7 +36,8 @@ for home in "$root"/Users/*; do
   state="$home/Library/Application Support/Canaveral Guest"
   # Launch markers and journals belong to one launch only. A boot during preparation
   # leaves only the empty service lock, which carries no identity.
-  if [ -d "$state" ] && [ -n "$(ls -A "$state" 2>/dev/null | grep -vx guest-helper.lock)" ]; then fail "$state holds helper state from an earlier launch."; fi
+  # shellcheck disable=SC2010 # `ls` follows a linked folder, and the one name to skip is fixed.
+  if [ -d "$state" ] && ls -A "$state" 2>/dev/null | grep -qvx guest-helper.lock; then fail "$state holds helper state from an earlier launch."; fi
   if [ -e "$home/.ssh/authorized_keys" ] || [ -e "$home/.ssh/authorized_keys2" ]; then fail "$home/.ssh grants key login."; fi
   keychain="$home/Library/Keychains/login.keychain-db"
   if [ -f "$keychain" ] && security find-generic-password -s app.canaveral.guest "$keychain" >/dev/null 2>&1; then fail "$keychain holds the manual helper credential."; fi

@@ -74,7 +74,7 @@ impl Channel for FakeChannel {
     fn exchange(&mut self, frame: Frame<Request>, _: Duration) -> io::Result<Frame<Reply>> {
         let mut bytes = Vec::new();
         apple_protocol::write(&mut bytes, &frame)?;
-        let frame = apple_protocol::read::<_, Request>(&bytes[..])?;
+        let frame = apple_protocol::read::<_, Request>(&*bytes)?;
         let guest = &mut *self.0.lock().unwrap();
         if matches!(frame.message, Request::Hello { .. }) {
             match guest.fault {
@@ -266,7 +266,7 @@ impl Channel for FakeChannel {
                 message: reply,
             },
         )?;
-        apple_protocol::read(&bytes[..])
+        apple_protocol::read(&*bytes)
     }
 
     fn reaped(&mut self) -> io::Result<bool> {
@@ -450,8 +450,8 @@ impl TestFixture {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
+            builder.permissions(fs::Permissions::from_mode(0o700))
+        };
         Self {
             root: builder.tempdir().unwrap(),
             installation: Uuid::new_v4(),
@@ -729,8 +729,8 @@ fn parent_loss_recovery_follows_the_helpers_proof() {
                 VmState::Paused
             } else {
                 VmState::Stopped
-            };
-        }
+            }
+        };
         drop(parent);
         let successor = fixture.reopen();
         let expected = if survived {

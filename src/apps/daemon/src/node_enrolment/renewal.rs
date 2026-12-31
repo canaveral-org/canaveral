@@ -70,7 +70,7 @@ fn stable_voters(
     epoch: AuthorityEpoch,
 ) -> Result<Revision, StartupRefusal> {
     if !epoch.admits(view.epoch)
-        || !matches!(&view.committed.voter_sets[..], [voters] if voters.contains(&local))
+        || !matches!(&*view.committed.voter_sets, [voters] if voters.contains(&local))
         || !view.committed.learners.is_empty()
     {
         return Err(StartupRefusal::RequiresStableVoter);
@@ -718,7 +718,7 @@ fn heartbeat(renewal: &LeaseRenewal) -> Heartbeat {
 }
 
 pub(super) fn decode_message(envelope: &str) -> Result<Message, Refused> {
-    if envelope.len() > 4096usize.div_ceil(3) * 4 {
+    if envelope.len() > 4096_usize.div_ceil(3) * 4 {
         return Err(Refused::InvalidRequest);
     }
     let bytes = STANDARD
@@ -1003,10 +1003,10 @@ pub(super) async fn grant(
     let issuer = authority.leader.node_id;
     let key = key_from_base64(key).map_err(|_| Refused::Unavailable)?;
     if checkpoint.authorities.get(&issuer) != Some(ca)
-        || !roster
+        || roster
             .keys
             .get(&issuer)
-            .is_some_and(|expected| key.public_key_raw() == expected)
+            .is_none_or(|expected| key.public_key_raw() != expected)
     {
         return Err(Refused::Unavailable);
     }

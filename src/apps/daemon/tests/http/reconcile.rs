@@ -89,7 +89,7 @@ impl Fake {
                     ..Engine::default()
                 })
             }
-            _ => return Err(DriverFault),
+            std::collections::btree_map::Entry::Vacant(_) => return Err(DriverFault),
         };
         if engine.work != Some(operation.execution) {
             return Err(DriverFault);
@@ -580,7 +580,7 @@ async fn local_reconciliation_replays_and_cleans_up_with_a_restarted_controller(
     f.create(permanent_spec(PermanentKind::Vm)).await;
     let grant = f.grant(&mut f.reconciler()).await;
     f.fake.change(grant, |engine| {
-        engine.fault = Some((DriverStep::Start, Fault::LostReply))
+        engine.fault = Some((DriverStep::Start, Fault::LostReply));
     });
     for _ in 0..16 {
         f.reconciler().step(&f.store).await.unwrap();
@@ -652,7 +652,7 @@ async fn local_reconciliation_holds_each_uncertain_effect_until_cleared() {
             f.delete().await;
         }
         f.fake.change(grant, |engine| {
-            engine.fault = Some((step, Fault::Indeterminate))
+            engine.fault = Some((step, Fault::Indeterminate));
         });
         f.passes(&mut controller, 10).await;
         let pending = controller.hold(&f.store, grant).await.unwrap().unwrap();
@@ -709,7 +709,7 @@ async fn protected_and_superseded_grants_cannot_dispatch() {
         Err(ReconcileError::ProtectionUnavailable)
     ));
     f.fake.change(grant, |engine| {
-        assert!(engine.calls.is_empty() && engine.observations.is_empty())
+        assert!(engine.calls.is_empty() && engine.observations.is_empty());
     });
     let stale = Execution {
         permit: ReportPermit {
@@ -725,7 +725,7 @@ async fn protected_and_superseded_grants_cannot_dispatch() {
         Err(ReconcileError::Rejected(ErrorCode::PermanentReportStale))
     ));
     f.fake.change(stale, |engine| {
-        assert!(engine.calls.is_empty() && engine.observations.is_empty())
+        assert!(engine.calls.is_empty() && engine.observations.is_empty());
     });
     let wrong_generation = Execution {
         permit: ReportPermit {
@@ -771,7 +771,7 @@ async fn observe_before_retry_and_seeded_restarts_keep_effects_and_capacity_cons
     let mut controller = f.reconciler();
     let grant = f.grant(&mut controller).await;
     f.fake.change(grant, |engine| {
-        engine.fault = Some((DriverStep::Start, Fault::RefuseBeforeEffect))
+        engine.fault = Some((DriverStep::Start, Fault::RefuseBeforeEffect));
     });
     let mut seed: u64 = std::env::var("CANAVERAL_TEST_SEED")
         .ok()
@@ -780,7 +780,7 @@ async fn observe_before_retry_and_seeded_restarts_keep_effects_and_capacity_cons
     let delete_at = 20 + seed % 5;
     let mut starts = 0;
     for turn in 0..80 {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         if seed >> 63 != 0 {
             controller = f.reconciler();
         }
@@ -920,8 +920,7 @@ async fn stale_assignment_cannot_reserve_and_live_assignment_cannot_release() {
 
     controller.set_draining(store, true).await.unwrap();
     for _ in 0..15 {
-        if let Ok(View::AssignmentNode(None)) =
-            f.read(QueryKind::AssignmentNode { workload_id }).await
+        if f.read(QueryKind::AssignmentNode { workload_id }).await == Ok(View::AssignmentNode(None))
         {
             break;
         }
@@ -1434,7 +1433,7 @@ async fn durable_reconciliation_survives_sigkill_across_commit_dispatch_and_repo
 
     let engine_file = root.join("engine.json");
     change_process_engine(&engine_file, 1, |engine| {
-        engine.fault = Some((DriverStep::Start, Fault::Indeterminate))
+        engine.fault = Some((DriverStep::Start, Fault::Indeterminate));
     });
     kill_at(root, "hold_saved").await;
     kill_at(root, "hold_committed").await;
@@ -2024,7 +2023,7 @@ async fn clearing_drain_mid_teardown_cannot_reuse_completed_start() {
             stopped = engine
                 .calls
                 .last()
-                .is_some_and(|op| op.step == DriverStep::Stop)
+                .is_some_and(|op| op.step == DriverStep::Stop);
         });
         if stopped {
             break;
@@ -2032,7 +2031,7 @@ async fn clearing_drain_mid_teardown_cannot_reuse_completed_start() {
         controller.step(&f.store).await.unwrap();
     }
     f.fake.change(grant, |engine| {
-        assert_eq!(engine.state, DriverState::Stopped)
+        assert_eq!(engine.state, DriverState::Stopped);
     });
     controller.set_draining(&f.store, false).await.unwrap();
     f.passes(&mut controller, 24).await;
@@ -2310,7 +2309,7 @@ async fn transient_observation_failure_recovers_without_operator() {
     let mut controller = f.reconciler();
     let grant = f.grant(&mut controller).await;
     f.fake.change(grant, |engine| {
-        engine.fault = Some((DriverStep::Start, Fault::LostReply))
+        engine.fault = Some((DriverStep::Start, Fault::LostReply));
     });
     for _ in 0..12 {
         let mut started = false;
@@ -2548,7 +2547,7 @@ async fn role_loss_requires_draining_a_live_replica_and_retires_its_permit() {
     controller.set_draining(&f.store, true).await.unwrap();
     f.passes(&mut controller, 32).await;
     f.fake.change(grant, |engine| {
-        assert_eq!(engine.state, DriverState::Absent)
+        assert_eq!(engine.state, DriverState::Absent);
     });
     commit(&f.store, f.owner, lose_role(), Some(rev().await)).await;
     controller.set_draining(&f.store, false).await.unwrap();
@@ -2922,7 +2921,7 @@ async fn seeded_workloads_check_every_effect_and_quota_against_an_independent_or
     let mut scripted = BTreeSet::new();
     let mut quota_probed = false;
     for turn in 0..180 {
-        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+        rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         // Keep enough uninterrupted turns for all cursors to cycle.
         if rng >> 62 == 1 {
             controller = fresh();
@@ -3958,7 +3957,7 @@ async fn held_vm_exit_records_evidence_while_start_is_indeterminate() {
     let mut controller = f.reconciler();
     let work = f.grant(&mut controller).await;
     f.fake.change(work, |engine| {
-        engine.fault = Some((DriverStep::Start, Fault::Indeterminate))
+        engine.fault = Some((DriverStep::Start, Fault::Indeterminate));
     });
     f.passes(&mut controller, 12).await;
     assert_eq!(

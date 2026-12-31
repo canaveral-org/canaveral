@@ -40,14 +40,14 @@ function holdsKey(text) {
   return [...text.matchAll(pem)].some(({ index }) => {
     const start = text.indexOf('KEY', index);
     const body = text.slice(text.indexOf('-----', start) + 5).split('-----', 1)[0];
-    return !published.has(createHash('sha256').update(body.replace(/\s/g, '')).digest('hex'));
+    return !published.has(createHash('sha256').update(body.replaceAll(/\s/g, '')).digest('hex'));
   });
 }
 
 // A file that is one key in binary form, without a password.
 const isKey = (data) =>
   data[0] === 0x30 &&
-  data.length < 65536 &&
+  data.length < 65_536 &&
   ['pkcs8', 'pkcs1', 'sec1'].some((type) => {
     try {
       return Boolean(createPrivateKey({ key: data, format: 'der', type }));
@@ -61,26 +61,36 @@ const isKey = (data) =>
 export function privateData(entries, read, builder = '') {
   const found = [];
   for (const { path, type } of entries) {
-    if (type !== 'file') continue;
-    if (names.test(posix.basename(path)) || folders.test(path))
+    if (type !== 'file') {
+      continue;
+    }
+    if (names.test(posix.basename(path)) || folders.test(path)) {
       found.push(`Can hold a secret: ${path}`);
+    }
     // One character per byte, so that a key inside a program is found as well.
     const data = read(path);
     const text = data.toString('latin1');
-    if (holdsKey(text) || isKey(data)) found.push(`Holds a private key: ${path}`);
-    for (const [what, pattern] of tokens)
-      if (pattern.test(text)) found.push(`Holds ${what}: ${path}`);
+    if (holdsKey(text) || isKey(data)) {
+      found.push(`Holds a private key: ${path}`);
+    }
+    for (const [what, pattern] of tokens) {
+      if (pattern.test(text)) {
+        found.push(`Holds ${what}: ${path}`);
+      }
+    }
     // A short name, such as "debian", says nothing about a computer.
-    if (builder.length >= 8 && text.includes(builder))
+    if (builder.length >= 8 && text.includes(builder)) {
       found.push(`Names the computer that built it: ${path}`);
+    }
     if (
       path === '/etc/hostname' ||
       (path === '/etc/machine-id' && !/^(?:uninitialized)?\s*$/.test(text))
     ) {
       found.push(`Gives every machine the same identity: ${path}`);
     }
-    if (path === '/etc/canaveral-core/config.json' && /"(?:node|installation)_name"/.test(text))
+    if (path === '/etc/canaveral-core/config.json' && /"(?:node|installation)_name"/.test(text)) {
       found.push(`Gives every machine the same name: ${path}`);
+    }
   }
   return found;
 }

@@ -555,7 +555,7 @@ fn a_fence_that_is_half_recorded_already_ends_access() {
     // At the last look, after which nothing checks again.
     let world = lab.world.clone();
     lab.world.during("emu avd name", move || {
-        world.during("lease-status", move || write(&marker, &json!({})))
+        world.during("lease-status", move || write(&marker, &json!({})));
     });
     assert_eq!(code(lab.driver.serial(&mine)), Code::LeaseEnded);
 }
@@ -970,7 +970,7 @@ fn a_device_that_is_not_the_launched_one_is_never_controlled() {
     launch["argv"].as_array_mut().unwrap().pop();
     write(&lab.file(&mine, "launch.json"), &launch);
     assert_eq!(code(lab.driver.serial(&mine)), Code::Ownership);
-    let mut other = mine.clone();
+    let mut other = mine;
     other.context = "project/request/2".into();
     assert_eq!(code(lab.driver.serial(&other)), Code::Ownership);
 }
@@ -1253,14 +1253,14 @@ fn a_foreign_virtual_device_is_not_removed() {
                 &lab.file(mine, "avd-created.json"),
                 "fingerprint",
                 json!("x"),
-            )
+            );
         },
         |lab, mine| {
             patch(
                 &lab.file(mine, "avd-create-started.json"),
                 "name",
                 json!("x"),
-            )
+            );
         },
         |lab, mine| {
             let avd = lab.file(mine, "device.avd");
@@ -1332,7 +1332,7 @@ fn an_avd_home_that_takes_the_name_after_provisioning_launches_nothing() {
     let lab = lab();
     let (mine, lease) = leased();
     let avds = lab.world.root.join("d/avds");
-    let (from, to) = (avds.clone(), lab.world.root.join("d/avds-moved"));
+    let (from, to) = (avds, lab.world.root.join("d/avds-moved"));
     lab.world.during("avdmanager", move || {
         fs::rename(&from, &to).unwrap();
         fs::create_dir(&from).unwrap();

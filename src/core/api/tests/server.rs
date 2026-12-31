@@ -209,7 +209,7 @@ fn an_operation_with_a_body_decodes_it_and_refuses_a_value_out_of_bounds() {
     assert_eq!(refused["code"], "invalid_request");
     assert_eq!(refused["field"], "/projectHostnames");
 
-    let mut unknown = limits.clone();
+    let mut unknown = limits;
     unknown["extra"] = json!(1);
     let response = call(&registrar, OperationId::SetHostnameLimits, body(&unknown));
     assert_eq!(response.status, 400, "unknown fields are refused");

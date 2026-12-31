@@ -303,7 +303,7 @@ mod linux {
         );
     }
 
-    pub fn run() {
+    pub(crate) fn run() {
         let arguments: Vec<_> = env::args().skip(1).collect();
         if arguments.iter().any(|arg| arg == "--list") {
             println!("{CASE}: test");
@@ -451,8 +451,8 @@ mod linux {
         }
         if registry_only {
             crate::native_registry::refuses_ambiguous_tar(&root, project);
-            assert!(ctr(&root, &["images", "list", "--quiet"]).is_empty());
-            assert!(ctr(&root, &["containers", "list", "--quiet"]).is_empty());
+            assert_eq!(ctr(&root, &["images", "list", "--quiet"]), "");
+            assert_eq!(ctr(&root, &["containers", "list", "--quiet"]), "");
             let pulled = crate::native_registry::loopback(&root, project, None);
             let image = pulled.image_digest().clone();
             let request = |operation| {
@@ -570,7 +570,7 @@ mod linux {
             runtime.start(request(2, 1), &floors).unwrap(),
             Outcome::Failed(Effect::Start)
         );
-        assert!(ctr(&root, &["tasks", "list", "--quiet"]).trim().is_empty());
+        assert_eq!(ctr(&root, &["tasks", "list", "--quiet"]).trim(), "");
         drop(runtime);
         let mut runtime = open();
         assert_eq!(
@@ -724,7 +724,7 @@ mod linux {
                 .unwrap(),
             Outcome::CachePruned
         );
-        assert!(ctr(&root, &["images", "list", "--quiet"]).trim().is_empty());
+        assert_eq!(ctr(&root, &["images", "list", "--quiet"]).trim(), "");
 
         let network_dir = tempfile::tempdir_in(&root).unwrap();
         std::fs::set_permissions(network_dir.path(), std::fs::Permissions::from_mode(0o700))
@@ -776,7 +776,7 @@ mod linux {
             runtime.start(request(1201, 3), &floors).unwrap(),
             Outcome::Failed(Effect::Start)
         );
-        assert!(ctr(&root, &["tasks", "list", "--quiet"]).trim().is_empty());
+        assert_eq!(ctr(&root, &["tasks", "list", "--quiet"]).trim(), "");
         let watchdog = std::sync::Arc::new(
             runtime
                 .arm_stop_watchdog(
@@ -795,7 +795,7 @@ mod linux {
                 .unwrap(),
             Outcome::Failed(Effect::Start)
         );
-        assert!(ctr(&root, &["tasks", "list", "--quiet"]).trim().is_empty());
+        assert_eq!(ctr(&root, &["tasks", "list", "--quiet"]).trim(), "");
         std::fs::rename(&saved_resolver, &resolver).unwrap();
         require_started(
             &root,

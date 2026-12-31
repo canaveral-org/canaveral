@@ -48,7 +48,7 @@ impl Machines {
         fetch(&self.kept(), INSTALLATION, &contact).await
     }
 
-    async fn answer(&self, request: Request) -> Result<Option<(Part, Vec<u8>)>, Failure> {
+    fn answer(&self, request: Request) -> Result<Option<(Part, Vec<u8>)>, Failure> {
         Ok(self.copies.part(WORKER, request).unwrap())
     }
 
@@ -61,7 +61,7 @@ impl Machines {
 #[tokio::test(start_paused = true)]
 async fn a_machine_keeps_a_whole_copy_and_says_so() {
     let machines = Machines::new();
-    let ask = async |request| machines.answer(request).await;
+    let ask = async |request| machines.answer(request);
     assert!(!machines.fetch(ask).await.unwrap());
     let content: Vec<_> = (0..PART_BYTES * 5 / 2).map(|at| (at % 251) as u8).collect();
     let now = crate::node_enrolment::now();
@@ -73,7 +73,7 @@ async fn a_machine_keeps_a_whole_copy_and_says_so() {
         asked.set(asked.get() + 1);
         match asked.get() {
             2 => Err(Failure::Api(ErrorCode::RateLimited)),
-            _ => machines.answer(request).await,
+            _ => machines.answer(request),
         }
     };
     assert!(machines.fetch(busy_once).await.unwrap());
@@ -108,7 +108,7 @@ async fn a_machine_keeps_a_whole_copy_and_says_so() {
 #[tokio::test(start_paused = true)]
 async fn a_backup_from_a_wrong_clock_does_not_stop_the_copies() {
     let machines = Machines::new();
-    let ask = async |request| machines.answer(request).await;
+    let ask = async |request| machines.answer(request);
     let now = crate::node_enrolment::now();
     // The control node's clock was hours ahead when it made a few, and this
     // machine has them.
@@ -138,16 +138,17 @@ async fn an_unfinished_or_wrong_copy_is_not_kept() {
 
     // The connection ends, or the backup is removed, after the first part.
     let lost = async |request| match first(&request) {
-        true => machines.answer(request).await,
+        true => machines.answer(request),
         false => Err(Failure::Network),
     };
     let result = machines.fetch(lost).await;
     assert!(matches!(result, Err(Problem::CutOff)), "{result:?}");
     // One that comes back in time goes on where it was.
     let failures = Cell::new(0);
-    let unsteady = async |request| match first(&request) || failures.get() == RETRIES {
-        true => machines.answer(request).await,
-        false => {
+    let unsteady = async |request| {
+        if first(&request) || failures.get() == RETRIES {
+            machines.answer(request)
+        } else {
             failures.set(failures.get() + 1);
             Err(Failure::Network)
         }
@@ -158,7 +159,7 @@ async fn an_unfinished_or_wrong_copy_is_not_kept() {
         if !first(&request) {
             fs::remove_file(&made).unwrap();
         }
-        machines.answer(request).await
+        machines.answer(request)
     };
     assert!(!machines.fetch(removed).await.unwrap());
 

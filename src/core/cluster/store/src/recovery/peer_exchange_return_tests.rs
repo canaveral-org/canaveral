@@ -83,7 +83,10 @@ pub(super) fn identities(lower: StoreMarker, higher: StoreMarker) -> Identities 
 
 /// What the returning node asks. The node a frame names is a claim only.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only a few exist at a time, so a box saves nothing"
+)]
 enum Ask {
     Join {
         node: NodeActor,

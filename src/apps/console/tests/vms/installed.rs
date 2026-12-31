@@ -39,7 +39,7 @@ async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut Tes
         "name": "fixture-vm", "schemaVersion": 1,
         "workload": { "kind": "vm", "config": {
             "architecture": "aarch64", "boot": { "platform": "linux", "image": { "id": Uuid::nil() } },
-            "resources": { "cpuMillicores": 1000, "memoryBytes": 1073741824, "diskBytes": 2147483648_u64, "gpuMemoryBytes": 0 },
+            "resources": { "cpuMillicores": 1000, "memoryBytes": 1_073_741_824, "diskBytes": 2_147_483_648_u64, "gpuMemoryBytes": 0 },
             "secrets": [], "volumes": []
         }}
     });

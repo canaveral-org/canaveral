@@ -232,7 +232,9 @@ impl ProjectCanvas {
                 canaveral_sdk::types::PermanentRouteConfigListener::Https(listener) => {
                     listener.hostname.clone()
                 }
-                _ => route.spec.name.clone(),
+                canaveral_sdk::types::PermanentRouteConfigListener::Tcp(_) => {
+                    route.spec.name.clone()
+                }
             };
             (Thing::Route(route.id), name)
         });
@@ -955,7 +957,7 @@ impl ProjectCanvas {
         }
         if let Some((_, panel)) = &self.panel {
             panel.update(cx, |panel, cx| {
-                panel.set_change_unavailable(unavailable, cx)
+                panel.set_change_unavailable(unavailable, cx);
             });
         }
         if let Some(form) = self.adding.form() {
@@ -1126,7 +1128,7 @@ impl ProjectCanvas {
             CanvasEvent::Removing(_) | CanvasEvent::Withdrawn
                 if self.can_change(cx) && self.databases_current(cx) =>
             {
-                self.redrawn(cx)
+                self.redrawn(cx);
             }
             CanvasEvent::Removing(_) | CanvasEvent::Withdrawn => cx.notify(),
             CanvasEvent::Selected => {
@@ -1266,10 +1268,10 @@ impl ProjectCanvas {
         };
         let zoom = vec![
             tool("zoom-in", words::ZOOM_IN, IconName::Plus, |view, cx| {
-                view.zoom_by(1.25, cx)
+                view.zoom_by(1.25, cx);
             }),
             tool("zoom-out", words::ZOOM_OUT, IconName::Minus, |view, cx| {
-                view.zoom_by(0.8, cx)
+                view.zoom_by(0.8, cx);
             }),
             tool(
                 "show-all",
@@ -1627,9 +1629,9 @@ impl ProjectCanvas {
                 }));
                 panel.offer_takeover(Rc::new(move |window, cx| {
                     let _ = canvas.update(cx, |canvas, cx| {
-                        canvas.take_over(Thing::Service(id), window, cx)
+                        canvas.take_over(Thing::Service(id), window, cx);
                     });
-                }))
+                }));
             });
             if full {
                 let focus = first.unwrap_or_else(|| panel.read(cx).focus_handle(cx));
@@ -1958,13 +1960,13 @@ impl ProjectCanvas {
         let reload: Reload = Rc::new(move |cx| {
             match target {
                 ManagementTarget::Workload(api::Kind::Service) => {
-                    live::reload_services(organisation, project, cx)
+                    live::reload_services(organisation, project, cx);
                 }
                 ManagementTarget::Workload(api::Kind::Vm) => {
-                    live::reload_vms(organisation, project, cx)
+                    live::reload_vms(organisation, project, cx);
                 }
                 ManagementTarget::Workload(api::Kind::Route) => {
-                    live::reload_routes(organisation, project, cx)
+                    live::reload_routes(organisation, project, cx);
                 }
                 ManagementTarget::Volume => live::reload_volumes(organisation, project, cx),
             }

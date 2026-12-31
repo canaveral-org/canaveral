@@ -95,13 +95,7 @@ test('storage links use one peer per other guest and verify all three links', ()
     for (const target of [1, 2, 3].filter((n) => n !== i + 1)) {
       assert.ok(
         peers.includes(
-          slot +
-            ' peer ' +
-            String(target).padStart(43, '0') +
-            '= ' +
-            target +
-            ' 192.168.104.1' +
-            target,
+          `${slot} peer ${String(target).padStart(43, '0')}= ${target} 192.168.104.1${target}`,
         ),
       );
     }
@@ -122,7 +116,7 @@ test('storage link rollback covers only attempted links and teardown refuses a b
     );
   }
   for (const slot of ['a', 'b', 'c']) {
-    const { result, calls } = execute('down', { FAIL_STEP: slot + ':idle' });
+    const { result, calls } = execute('down', { FAIL_STEP: `${slot}:idle` });
     assert.notEqual(result.status, 0);
     assert.ok(calls.every((step) => step.endsWith('idle')));
   }

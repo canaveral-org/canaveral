@@ -652,11 +652,12 @@ fn watch(dir: &Path, generation: Uuid, base: File) -> io::Result<()> {
 fn hand_over() {
     // SAFETY: descriptor 1 stays open for the life of this process.
     let output = unsafe { rustix::fd::BorrowedFd::borrow_raw(1) };
-    while let Err(rustix::io::Errno::INTR) = rustix::net::send(
+    while rustix::net::send(
         output,
         &[1],
         rustix::net::SendFlags::NOSIGNAL | rustix::net::SendFlags::DONTWAIT,
-    ) {}
+    ) == Err(rustix::io::Errno::INTR)
+    {}
     // End of file also reports the handover, even if the byte was not sent.
     let _ = rustix::net::shutdown(output, rustix::net::Shutdown::Write);
 }
@@ -1097,7 +1098,7 @@ pub(super) fn remove_watch_group(id: Uuid, run: &super::Run) -> Result<()> {
 
 pub(super) fn validate_cgroup(path: &Path) -> io::Result<()> {
     // CGROUP2_SUPER_MAGIC from Linux uapi/linux/magic.h.
-    if rustix::fs::statfs(path)?.f_type != 0x63677270 {
+    if rustix::fs::statfs(path)?.f_type != 0x6367_7270 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(())

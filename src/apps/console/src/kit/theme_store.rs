@@ -31,7 +31,7 @@ const MAX_BYTES: usize = 1024 * 1024;
 const LAST_BACKUP: usize = 9;
 
 impl Store {
-    pub fn load(&self) -> (Themes, Option<Recovery>) {
+    pub(super) fn load(&self) -> (Themes, Option<Recovery>) {
         self.read_choices()
             .unwrap_or_else(|_| (Themes::default(), Some(Recovery::Damaged)))
     }
@@ -113,7 +113,7 @@ impl Store {
     /// Makes a change to what is in the file, after the ones that could not be
     /// saved before. `shown` already has those, and is used when the file can't
     /// be read.
-    pub fn change(
+    pub(super) fn change(
         &self,
         shown: Themes,
         unsaved: &[Edit],

@@ -23,8 +23,8 @@ const body = (wire) =>
 
 test('groups each commit once', () => {
   const notes = renderNotes([
-    'feat: add volumes (#5)\n\n' + body('None.'),
-    'feat(cli): print usage (#4)\n\n' + body('- The CLI adds `node usage`.\n  It is read-only.'),
+    `feat: add volumes (#5)\n\n${body('None.')}`,
+    `feat(cli): print usage (#4)\n\n${body('- The CLI adds `node usage`.\n  It is read-only.')}`,
     'fix: keep the lease (#3)',
     'refactor!: drop the old socket (#2)',
     'chore: update dependencies (#1)\n\nBREAKING CHANGE: the minimum system\nis now newer.\n\nCo-authored-by: Someone <a@example.com>',
@@ -68,15 +68,16 @@ test('groups each commit once', () => {
 });
 
 test('reads the wire section up to its end', () => {
-  const details = (wire) => readCommit('feat: x\n\n' + body(wire)).compatibility;
+  const details = (wire) => readCommit(`feat: x\n\n${body(wire)}`).compatibility;
   for (const none of [
     'None.',
     'none',
     'None. Documentation only.',
     '<!-- fill in -->\nNone.',
     '<!-- fill in -->',
-  ])
+  ]) {
     assert.deepEqual(details(none), [], none);
+  }
   assert.deepEqual(details('None to the API; the CLI drops `x`.'), [
     'None to the API; the CLI drops `x`.',
   ]);
@@ -104,10 +105,10 @@ test('the pull request template is not a compatibility change as written', () =>
   );
   const wire = /^## Wire and export changes\n\n([\s\S]*?)\n\n## /m.exec(template)?.[1];
   assert.match(wire, /^<!--[\s\S]*-->\n\nNone\.$/);
-  assert.deepEqual(readCommit('feat: x (#1)\n\n' + template).compatibility, []);
-  assert.deepEqual(readCommit('feat: x\n\n' + body(wire)).compatibility, []);
+  assert.deepEqual(readCommit(`feat: x (#1)\n\n${template}`).compatibility, []);
+  assert.deepEqual(readCommit(`feat: x\n\n${body(wire)}`).compatibility, []);
   assert.deepEqual(
-    readCommit('feat: x\n\n' + body(wire.replace(/None\.$/, 'New route.'))).compatibility,
+    readCommit(`feat: x\n\n${body(wire.replace(/None\.$/, 'New route.'))}`).compatibility,
     ['New route.'],
   );
 });
@@ -173,7 +174,7 @@ test('only the published image manifest precedes the first core state format', (
   const first = release('0.10.0-rc.1', format);
   const run = (tag, previous, next) => {
     writeFileSync(join(dir, 'previous'), previous);
-    writeFileSync(join(dir, 'next'), JSON.stringify(next, null, 2) + '\n');
+    writeFileSync(join(dir, 'next'), `${JSON.stringify(next, null, 2)}\n`);
     writeFileSync(join(dir, 'notes'), '## Compatibility changes\n\nNone.\n');
     return execFileSync(
       process.execPath,
@@ -193,7 +194,7 @@ test('only the published image manifest precedes the first core state format', (
     );
   };
   assert.match(run('v0.9.0', legacy, first), /no core state formats/);
-  assert.throws(() => run('v0.9.0', legacy + ' ', first), /differs from the published/);
+  assert.throws(() => run('v0.9.0', `${legacy} `, first), /differs from the published/);
   assert.throws(() => run('v0.9.0', legacy, { version: first.version }), /schema_version/);
   assert.throws(() => run('v0.8.0', legacy, first), /schema_version/);
   assert.throws(() => run('v0.9.0', legacy, release('0.10.0-rc.2', format)), /schema_version/);
@@ -201,8 +202,8 @@ test('only the published image manifest precedes the first core state format', (
 
 test('the compatibility gate wants every format change explained', () => {
   const previous = release('0.10.0', { schema: 50, raft: 47, snapshot: 'CNVSNP42' });
-  const same = release('0.10.1', previous.targets[0].state_format),
-    changed = release('0.11.0', { schema: 52, raft: 47, snapshot: 'CNVSNP43' });
+  const same = release('0.10.1', previous.targets[0].state_format);
+  const changed = release('0.11.0', { schema: 52, raft: 47, snapshot: 'CNVSNP43' });
   const gate = (next, notes) => () => checkCompatibility({ previous, next, notes });
   const section = (text) => `## Compatibility changes\n\n${text}\n\n## Features\n\n- x\n`;
   gate(same, section('None.'))();
@@ -222,10 +223,10 @@ test('the compatibility gate wants every format change explained', () => {
   // The suggested lines count only once their placeholder is replaced.
   const suggested = message.split('\n').slice(1).join('\n');
   assert.throws(gate(changed, section(suggested)), /schema 50 to 52/);
-  gate(changed, section(suggested.replace(/<.*>/g, why)))();
+  gate(changed, section(suggested.replaceAll(/<.*>/g, why)))();
   assert.throws(gate(changed, section('- State format: schema 50 to 52.')), /schema 50 to 52/);
   assert.throws(
-    gate(changed, section('None.') + suggested.replace(/<.*>/g, why)),
+    gate(changed, section('None.') + suggested.replaceAll(/<.*>/g, why)),
     /schema 50 to 52/,
   );
 
@@ -324,7 +325,7 @@ test('hosted smoke results do not establish Linux arm64 support', () => {
 
 test('a recorded installer trial establishes Linux arm64 support', () => {
   for (const detail of ['`physical`', '`linux-arm64-vm`, `boot-before=100`, `boot-after=200`']) {
-    const evidence = installerEvidence(trial.slice(0, -1) + ', ' + detail + ')');
+    const evidence = installerEvidence(`${trial.slice(0, -1)}, ${detail})`);
     assert.match(
       renderSupport({ version: '0.10.0', support: SUPPORT, candidate: hostedFailure, evidence }),
       arm64Build,
@@ -349,7 +350,7 @@ test('a record that only Linear holds does not establish support in the notes', 
     });
   assert.match(notes(linear), arm64Build);
   assert.match(
-    notes(linear + ', [result](trial.json)'),
+    notes(`${linear}, [result](trial.json)`),
     /^- Linux arm64 \(`linux-arm64`\): supported \(one trial run\)$/m,
   );
 });
@@ -417,8 +418,8 @@ shasum -a 256 --check --ignore-missing SHA256SUMS    # macOS
 });
 
 test('from 0.10.0-rc.1 a changed state format must be migrated forward', () => {
-  const format = { schema: 50, raft: 47, snapshot: 'CNVSNP42' },
-    next = { schema: 51, raft: 47, snapshot: 'CNVSNP42' };
+  const format = { schema: 50, raft: 47, snapshot: 'CNVSNP42' };
+  const next = { schema: 51, raft: 47, snapshot: 'CNVSNP42' };
   const section = (text) => `## Compatibility changes\n\n- ${text}\n`;
   const kept =
     'State format: schema 50 to 51. The upgrade migrates existing state. Older releases cannot open it.';

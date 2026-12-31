@@ -454,13 +454,12 @@ impl Shared {
     /// reads the generation afterwards sees it, and closes admission. Returns
     /// the generation that includes every message read so far.
     fn sync_routes(&self) -> u64 {
-        let changed = match self.monitor.lock() {
-            Ok(monitor) => self.read_routes(&monitor),
+        let changed = if let Ok(monitor) = self.monitor.lock() {
+            self.read_routes(&monitor)
+        } else {
             // Fails closed until configure clears the poison.
-            Err(_) => {
-                self.routes.fetch_add(1, Ordering::SeqCst);
-                true
-            }
+            self.routes.fetch_add(1, Ordering::SeqCst);
+            true
         };
         if changed {
             self.revoke();
@@ -580,7 +579,7 @@ impl Shared {
     }
 
     fn drain_wake(&self) {
-        let mut buffer = [0u8; 64];
+        let mut buffer = [0_u8; 64];
         while (&self.wake.0).read(&mut buffer).is_ok_and(|size| size > 0) {}
     }
 
@@ -1008,13 +1007,14 @@ impl Drop for MacosAdapter {
                 // is abandoned in its place. Should even that fail to
                 // start, the name is released with the passes still naming
                 // it.
-                match sentinel.and_then(|mut sentinel| (!sentinel.ended()).then_some(sentinel)) {
-                    Some(sentinel) => sentinel.abandon(),
-                    None => {
-                        let held = [devices.tunnel.descriptor(), self.anchor_lock.as_raw_fd()];
-                        if let Ok(fresh) = self.shared.filter.sentinel(&held) {
-                            fresh.abandon();
-                        }
+                if let Some(sentinel) =
+                    sentinel.and_then(|mut sentinel| (!sentinel.ended()).then_some(sentinel))
+                {
+                    sentinel.abandon();
+                } else {
+                    let held = [devices.tunnel.descriptor(), self.anchor_lock.as_raw_fd()];
+                    if let Ok(fresh) = self.shared.filter.sentinel(&held) {
+                        fresh.abandon();
                     }
                 }
             }
@@ -1129,7 +1129,7 @@ fn admit(
 
 /// Discard every queued input in full passes until one pass reads nothing.
 fn fence(
-    #[cfg_attr(not(test), allow(unused_variables))] shared: &Shared,
+    #[cfg_attr(not(test), allow(unused_variables, reason = "only tests use it"))] shared: &Shared,
     devices: &mut Devices,
     relay: &BTreeMap<SocketAddr, UdpSocket>,
 ) -> io::Result<()> {
@@ -1308,9 +1308,10 @@ fn run(shared: &Shared, stop: &AtomicBool) -> io::Result<()> {
 /// One pass of the data plane, with the devices lock held.
 fn batch(shared: &Shared, devices: Option<&mut Devices>) -> io::Result<()> {
     #[cfg(test)]
-    if shared.test.inject_panic.swap(false, Ordering::SeqCst) {
-        panic!("injected macOS packet driver panic");
-    }
+    assert!(
+        !shared.test.inject_panic.swap(false, Ordering::SeqCst),
+        "injected macOS packet driver panic"
+    );
     // Route messages first: a change since the last full scan closes the
     // gate before anything else is released.
     shared.sync_routes();
@@ -1479,7 +1480,7 @@ impl Adapter for MacosAdapter {
     }
 
     fn bind_relay(&mut self, listener: SocketAddr) -> io::Result<()> {
-        MacosAdapter::bind_relay(self, listener)
+        Self::bind_relay(self, listener)
     }
 
     fn receive_relay(
@@ -1487,15 +1488,15 @@ impl Adapter for MacosAdapter {
         listener: SocketAddr,
         buffer: &mut [u8],
     ) -> io::Result<Option<(usize, SocketAddr)>> {
-        MacosAdapter::receive_relay(self, listener, buffer)
+        Self::receive_relay(self, listener, buffer)
     }
 
     fn kernel_endpoints(&self) -> io::Result<BTreeMap<PublicKey, Option<SocketAddr>>> {
-        MacosAdapter::kernel_endpoints(self)
+        Self::kernel_endpoints(self)
     }
 
     fn uninstall(&mut self) -> io::Result<()> {
-        MacosAdapter::uninstall(self)
+        Self::uninstall(self)
     }
 
     fn configure(&mut self, config: &InterfaceConfig) -> io::Result<()> {

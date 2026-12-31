@@ -74,7 +74,9 @@ const capped = (list) =>
   list.length > LIST_CAP ? [...list.slice(0, LIST_CAP), `+${list.length - LIST_CAP}`] : list;
 
 function need(condition, message) {
-  if (!condition) throw new EvidenceError(message);
+  if (!condition) {
+    throw new EvidenceError(message);
+  }
 }
 
 // --- Parsing -----------------------------------------------------------
@@ -140,29 +142,37 @@ function parseStart(r, lineNo) {
     at(`checks differ from the ${p.set} set`),
   );
   const checks = r.checks.map((check) => {
-    const status =
-      check.id === 'bad-label.cvl'
-        ? 'NXDOMAIN'
-        : check.id === 'unknown.cvl'
-          ? 'SERVFAIL'
-          : 'NOERROR';
+    let status;
+    if (check.id === 'bad-label.cvl') {
+      status = 'NXDOMAIN';
+    } else if (check.id === 'unknown.cvl') {
+      status = 'SERVFAIL';
+    } else {
+      status = 'NOERROR';
+    }
     need(check.expect === status, at(`check ${check.id} has an unexpected status expectation`));
-    const expected = check.id.startsWith('service.')
-      ? [local, remote]
-      : check.id.startsWith('ordinal')
-        ? [o[Number(check.id[7])].address]
-        : [];
+    let expected;
+    if (check.id.startsWith('service.')) {
+      expected = [local, remote];
+    } else if (check.id.startsWith('ordinal')) {
+      expected = [o[Number(check.id[7])].address];
+    } else {
+      expected = [];
+    }
     need(
       check.addresses.join(',') === expected.join(','),
       at(`check ${check.id} expects other addresses`),
     );
-    const role = check.id.startsWith('service.')
-      ? 'service'
-      : !expected.length
-        ? 'control'
-        : expected[0] === local
-          ? 'local'
-          : 'remote';
+    let role;
+    if (check.id.startsWith('service.')) {
+      role = 'service';
+    } else if (expected.length === 0) {
+      role = 'control';
+    } else if (expected[0] === local) {
+      role = 'local';
+    } else {
+      role = 'remote';
+    }
     return { id: check.id, role, expect: check.expect, addresses: expected };
   });
   const targets = HTTP_IDS[p.http];
@@ -212,7 +222,7 @@ function entryVerdict(entry, at) {
     at('has no reasons'),
   );
   need(
-    entry.verdict === (entry.reasons.length ? 'fail' : 'pass'),
+    entry.verdict === (entry.reasons.length > 0 ? 'fail' : 'pass'),
     at('verdict disagrees with its reasons'),
   );
 }
@@ -312,7 +322,10 @@ function parseSample(r, probe, lineNo) {
     Array.isArray(r.failed) && r.failed.join(',') === failed.join(','),
     at('failed list disagrees with its records'),
   );
-  need(r.verdict === (failed.length ? 'fail' : 'pass'), at('verdict disagrees with its records'));
+  need(
+    r.verdict === (failed.length > 0 ? 'fail' : 'pass'),
+    at('verdict disagrees with its records'),
+  );
   return {
     line: lineNo,
     seq: r.seq,
@@ -336,8 +349,9 @@ export function parseEvidence(text) {
   need(typeof text === 'string' && text.length > 0, 'the evidence is empty');
   const lines = text.split('\n');
   let truncated = false;
-  if (lines.at(-1) === '') lines.pop();
-  else {
+  if (lines.at(-1) === '') {
+    lines.pop();
+  } else {
     try {
       JSON.parse(lines.at(-1));
     } catch {
@@ -377,7 +391,7 @@ export function parseEvidence(text) {
   const probe = parseStart(records[0], 1);
   const samples = [];
   let summary = null;
-  records.slice(1).forEach((record, i) => {
+  for (const [i, record] of records.slice(1).entries()) {
     const lineNo = i + 2;
     need(summary === null, `line ${lineNo}: a record follows the summary`);
     need(
@@ -386,7 +400,7 @@ export function parseEvidence(text) {
     );
     if (record.kind === 'summary') {
       summary = { record, line: lineNo };
-      return;
+      continue;
     }
     const sample = parseSample(record, probe, lineNo);
     const previous = samples.at(-1);
@@ -404,43 +418,63 @@ export function parseEvidence(text) {
     );
     need(!previous || sample.t >= previous.t, `line ${lineNo}: the boot clock went backwards`);
     samples.push(sample);
-  });
+  }
   return { probe, samples, summary, truncated };
 }
 
 // --- Analysis ------------------------------------------------------------
 
 function present(entry, address) {
-  if (entry.addresses.includes(address)) return true;
+  if (entry.addresses.includes(address)) {
+    return true;
+  }
   return entry.partial ? null : false;
 }
 
 // Why one DNS record failed, in terms of what was lost.
 export function dnsClass(entry, check) {
-  if (entry.verdict === 'pass') return 'pass';
-  if (entry.status === 'timeout') return 'silent';
-  if (entry.status === 'malformed') return 'malformed';
-  if (!entry.answered) return 'transport';
+  if (entry.verdict === 'pass') {
+    return 'pass';
+  }
+  if (entry.status === 'timeout') {
+    return 'silent';
+  }
+  if (entry.status === 'malformed') {
+    return 'malformed';
+  }
+  if (!entry.answered) {
+    return 'transport';
+  }
   if (entry.status !== check.expect) {
-    return entry.status === 'SERVFAIL'
-      ? 'servfail'
-      : entry.status === 'NXDOMAIN'
-        ? 'nxdomain'
-        : 'rcode';
+    if (entry.status === 'SERVFAIL') {
+      return 'servfail';
+    }
+    if (entry.status === 'NXDOMAIN') {
+      return 'nxdomain';
+    }
+    return 'rcode';
   }
   const lost = check.addresses.filter((address) => present(entry, address) === false);
-  if (lost.length === 2) return 'no_address';
+  if (lost.length === 2) {
+    return 'no_address';
+  }
   // A service answer lists the local address first, then the remote one.
   if (lost.length === 1) {
-    if (check.role !== 'service') return `lost_${check.role}`;
+    if (check.role !== 'service') {
+      return `lost_${check.role}`;
+    }
     return lost[0] === check.addresses[0] ? 'lost_local' : 'lost_remote';
   }
   return 'wrong_answer';
 }
 
 export function httpClass(entry) {
-  if (entry.verdict === 'pass') return 'pass';
-  if (entry.outcome === 'response') return 'status';
+  if (entry.verdict === 'pass') {
+    return 'pass';
+  }
+  if (entry.outcome === 'response') {
+    return 'status';
+  }
   return (
     { timeout: 'connect_timeout', timeout_after_connect: 'stalled' }[entry.outcome] ?? entry.outcome
   );
@@ -450,27 +484,36 @@ export function httpClass(entry) {
 // when a successful reply omits it. Count resolver errors separately.
 function signals(sample, probe) {
   const seen = new Set();
-  sample.dns.forEach((entry, i) => {
+  for (const [i, entry] of sample.dns.entries()) {
     const check = probe.checks[i];
-    if (entry.status === 'timeout') seen.add('resolver_silent');
-    else if (
+    if (entry.status === 'timeout') {
+      seen.add('resolver_silent');
+    } else if (
       entry.status === 'unreachable' ||
       entry.status === 'error' ||
       entry.status === 'malformed'
-    )
+    ) {
       seen.add('dns_transport');
-    if (entry.answered && entry.status === 'SERVFAIL' && check.expect !== 'SERVFAIL')
+    }
+    if (entry.answered && entry.status === 'SERVFAIL' && check.expect !== 'SERVFAIL') {
       seen.add('servfail');
-    if (!entry.answered || entry.status !== check.expect) return;
-    if (check.addresses.includes(probe.local) && present(entry, probe.local) === false)
+    }
+    if (!entry.answered || entry.status !== check.expect) {
+      continue;
+    }
+    if (check.addresses.includes(probe.local) && present(entry, probe.local) === false) {
       seen.add('local_name_lost');
-    if (check.addresses.includes(probe.remote) && present(entry, probe.remote) === false)
+    }
+    if (check.addresses.includes(probe.remote) && present(entry, probe.remote) === false) {
       seen.add('remote_answer_lost');
-  });
+    }
+  }
   for (const entry of sample.http) {
-    if (entry.outcome !== 'response')
+    if (entry.outcome !== 'response') {
       seen.add(entry.id === 'http.local' ? 'http_local_unreachable' : 'http_remote_unreachable');
-    else if (entry.verdict === 'fail') seen.add('http_status');
+    } else if (entry.verdict === 'fail') {
+      seen.add('http_status');
+    }
   }
   return seen;
 }
@@ -480,10 +523,18 @@ function signals(sample, probe) {
 const end = (sample) => sample.t + BOOT_STEP_NS + sample.elapsed_ns;
 
 function windowOf(sample, start, stop) {
-  if (end(sample) <= start) return 'baseline';
-  if (sample.t < start) return 'edge_start';
-  if (end(sample) <= stop) return 'during';
-  if (sample.t < stop) return 'edge_end';
+  if (end(sample) <= start) {
+    return 'baseline';
+  }
+  if (sample.t < start) {
+    return 'edge_start';
+  }
+  if (end(sample) <= stop) {
+    return 'during';
+  }
+  if (sample.t < stop) {
+    return 'edge_end';
+  }
   return 'after';
 }
 
@@ -524,12 +575,22 @@ function checkTimeline(samples, id, classify, start, stop) {
       continue;
     }
     let j = i;
-    while (j + 1 < samples.length && fails[j + 1]) j += 1;
+    while (j + 1 < samples.length && fails[j + 1]) {
+      j += 1;
+    }
     const first = samples[i];
     const last = samples[j];
     const min = last.t - end(first) > 0n ? last.t - end(first) : 0n;
     const before = i > 0 ? samples[i - 1] : null;
     const after = j + 1 < samples.length ? samples[j + 1] : null;
+    let open = null;
+    if (!before && !after) {
+      open = 'both';
+    } else if (!before) {
+      open = 'start';
+    } else if (!after) {
+      open = 'end';
+    }
     const run = {
       samples: j - i + 1,
       first_seq: first.seq,
@@ -538,18 +599,21 @@ function checkTimeline(samples, id, classify, start, stop) {
       last_from_start_ms: ms(last.t - start),
       failing_span_min_ms: ms(min),
       failing_span_max_ms: before && after ? ms(end(after) - before.t) : null,
-      open: !before && !after ? 'both' : !before ? 'start' : !after ? 'end' : null,
+      open,
       minNs: min,
     };
     if (
       !longest ||
       run.minNs > longest.minNs ||
       (run.minNs === longest.minNs && run.samples > longest.samples)
-    )
+    ) {
       longest = run;
+    }
     i = j + 1;
   }
-  if (longest) delete longest.minNs;
+  if (longest) {
+    delete longest.minNs;
+  }
   return {
     onset:
       onsetIndex >= 0
@@ -586,20 +650,30 @@ function summaryFindings(summary, probe, samples, finding) {
     (sum, sample, i) => sum + (i ? sample.slot - samples[i - 1].slot - 1 : 0),
     0,
   );
-  const tail = samples.length ? probe.planned - 1 - samples.at(-1).slot : probe.planned;
+  const tail = samples.length > 0 ? probe.planned - 1 - samples.at(-1).slot : probe.planned;
   const problems = [];
-  if (s.slots !== probe.planned) problems.push('slots');
-  if (s.samples !== samples.length) problems.push('samples');
-  if (s.samples_failed !== failed) problems.push('samples_failed');
-  if (s.client_gone_samples !== samples.filter((sample) => !sample.alive).length)
+  if (s.slots !== probe.planned) {
+    problems.push('slots');
+  }
+  if (s.samples !== samples.length) {
+    problems.push('samples');
+  }
+  if (s.samples_failed !== failed) {
+    problems.push('samples_failed');
+  }
+  if (s.client_gone_samples !== samples.filter((sample) => !sample.alive).length) {
     problems.push('client_gone_samples');
-  if (s.slots_skipped < gaps || s.slots_skipped > gaps + tail) problems.push('slots_skipped');
+  }
+  if (s.slots_skipped < gaps || s.slots_skipped > gaps + tail) {
+    problems.push('slots_skipped');
+  }
   const ids = [
     ...probe.checks.map((check) => check.id),
     ...probe.targets.map((target) => target.id),
   ];
-  if (Object.keys(s.checks).sort().join(',') !== [...ids].sort().join(',')) problems.push('checks');
-  else {
+  if (Object.keys(s.checks).toSorted().join(',') !== [...ids].toSorted().join(',')) {
+    problems.push('checks');
+  } else {
     for (const id of ids) {
       const stat = s.checks[id];
       const entries = samples.map((sample) => entryOf(sample, id));
@@ -628,13 +702,24 @@ function summaryFindings(summary, probe, samples, finding) {
     }
   }
   const complete = s.samples === s.slots && !s.interrupted && !s.aborted;
-  const verdict = s.samples_failed > 0 || s.aborted ? 'fail' : complete ? 'pass' : 'incomplete';
-  if (s.verdict !== verdict) problems.push('verdict');
-  need(!problems.length, at(`disagrees with the samples: ${problems.join(', ')}`));
-  if (s.interrupted)
+  let verdict;
+  if (s.samples_failed > 0 || s.aborted) {
+    verdict = 'fail';
+  } else if (complete) {
+    verdict = 'pass';
+  } else {
+    verdict = 'incomplete';
+  }
+  if (s.verdict !== verdict) {
+    problems.push('verdict');
+  }
+  need(problems.length === 0, at(`disagrees with the samples: ${problems.join(', ')}`));
+  if (s.interrupted) {
     finding('run_interrupted', 'a signal stopped the run before its planned slots');
-  if (s.aborted)
+  }
+  if (s.aborted) {
     finding('run_aborted', `a sample failed to complete: ${String(s.aborted).slice(0, 64)}`);
+  }
 }
 
 function windowStats(list, probe, lo, hi) {
@@ -649,16 +734,27 @@ function windowStats(list, probe, lo, hi) {
     trailing_unobserved_ms: null,
     signals: Object.fromEntries(SIGNALS.map((name) => [name, 0])),
   };
-  for (const sample of list) for (const name of signals(sample, probe)) stats.signals[name] += 1;
-  if (!list.length) return stats;
+  for (const sample of list) {
+    for (const name of signals(sample, probe)) {
+      stats.signals[name] += 1;
+    }
+  }
+  if (list.length === 0) {
+    return stats;
+  }
   let gap = 0n;
-  list.forEach((sample, i) => {
-    if (i && sample.t - list[i - 1].t > gap) gap = sample.t - list[i - 1].t;
-  });
+  for (const [i, sample] of list.entries()) {
+    if (i && sample.t - list[i - 1].t > gap) {
+      gap = sample.t - list[i - 1].t;
+    }
+  }
   stats.max_sample_gap_ms = list.length > 1 ? ms(gap) : null;
-  if (lo !== null) stats.leading_unobserved_ms = ms(list[0].t - lo > 0n ? list[0].t - lo : 0n);
-  if (hi !== null)
+  if (lo !== null) {
+    stats.leading_unobserved_ms = ms(list[0].t - lo > 0n ? list[0].t - lo : 0n);
+  }
+  if (hi !== null) {
     stats.trailing_unobserved_ms = ms(hi - end(list.at(-1)) > 0n ? hi - end(list.at(-1)) : 0n);
+  }
   return stats;
 }
 
@@ -684,29 +780,33 @@ export function analyze(evidence, outage) {
   const findings = [];
   const finding = (code, detail, extra = {}) => findings.push({ code, detail, ...extra });
 
-  if (truncated)
+  if (truncated) {
     finding('truncated_last_line', 'the last line was cut off mid-write and is ignored');
+  }
   summaryFindings(summary, probe, samples, finding);
-  if (!probe.locality_matches)
+  if (!probe.locality_matches) {
     finding('locality_mismatch', 'the declared local replica was not seen on the probe guest');
+  }
 
   // Skipped slots, a missing tail, late or overrunning samples.
   const skipped = [];
-  samples.forEach((sample, i) => {
-    if (i && sample.slot > samples[i - 1].slot + 1)
+  for (const [i, sample] of samples.entries()) {
+    if (i && sample.slot > samples[i - 1].slot + 1) {
       skipped.push([samples[i - 1].slot + 1, sample.slot - 1]);
-  });
-  if (skipped.length) {
+    }
+  }
+  if (skipped.length > 0) {
     finding('slots_skipped', 'slots with no sample: nothing is known of them', {
       slots: capped(skipped),
       count: skipped.reduce((sum, [a, b]) => sum + b - a + 1, 0),
     });
   }
   const unsampled = probe.planned - 1 - (samples.at(-1)?.slot ?? -1);
-  if (unsampled > 0)
+  if (unsampled > 0) {
     finding('unsampled_tail', 'planned slots after the last sample were never sampled', {
       count: unsampled,
     });
+  }
   const anchor = samples.reduce((min, sample) => {
     const due = sample.mono - BigInt(sample.slot) * probe.interval_ns;
     return min === null || due < min ? due : min;
@@ -716,27 +816,39 @@ export function analyze(evidence, outage) {
   const overran = [];
   for (const sample of samples) {
     const lateness = sample.mono - anchor - BigInt(sample.slot) * probe.interval_ns;
-    if (lateness > maxLate) maxLate = lateness;
-    if (probe.planned > 1 && lateness >= probe.interval_ns) late.push(sample.seq);
-    if (probe.planned > 1 && sample.elapsed_ns > probe.interval_ns) overran.push(sample.seq);
+    if (lateness > maxLate) {
+      maxLate = lateness;
+    }
+    if (probe.planned > 1 && lateness >= probe.interval_ns) {
+      late.push(sample.seq);
+    }
+    if (probe.planned > 1 && sample.elapsed_ns > probe.interval_ns) {
+      overran.push(sample.seq);
+    }
   }
-  if (late.length)
+  if (late.length > 0) {
     finding('samples_late', 'samples began a whole interval or more after their slot', {
       seqs: capped(late),
     });
-  if (overran.length)
+  }
+  if (overran.length > 0) {
     finding('samples_overran', 'samples took longer than the interval', { seqs: capped(overran) });
+  }
   const jumps = [];
-  samples.forEach((sample, i) => {
-    if (!i) return;
+  for (const [i, sample] of samples.entries()) {
+    if (!i) {
+      continue;
+    }
     const drift = sample.t - samples[i - 1].t - (sample.mono - samples[i - 1].mono);
     need(
       drift >= -2n * BOOT_STEP_NS,
       `line ${sample.line}: the boot clock advanced less than the monotonic clock`,
     );
-    if (drift > 2n * BOOT_STEP_NS) jumps.push(sample.seq);
-  });
-  if (jumps.length) {
+    if (drift > 2n * BOOT_STEP_NS) {
+      jumps.push(sample.seq);
+    }
+  }
+  if (jumps.length > 0) {
     finding(
       'boot_clock_jump',
       'the boot clock ran ahead of the monotonic clock (a suspended guest?)',
@@ -744,7 +856,7 @@ export function analyze(evidence, outage) {
     );
   }
   const gone = samples.filter((sample) => !sample.alive);
-  if (gone.length) {
+  if (gone.length > 0) {
     finding(
       'client_changed',
       'the client task was gone or replaced: those samples are not of the same client',
@@ -757,7 +869,9 @@ export function analyze(evidence, outage) {
 
   // Windows on the boot clock, with coverage against the run guidance.
   const byWindow = Object.fromEntries(WINDOWS.map((name) => [name, []]));
-  for (const sample of samples) byWindow[windowOf(sample, start, stop)].push(sample);
+  for (const sample of samples) {
+    byWindow[windowOf(sample, start, stop)].push(sample);
+  }
   const windows = {
     baseline: windowStats(byWindow.baseline, probe, null, start),
     edge_start: windowStats(byWindow.edge_start, probe, null, null),
@@ -766,13 +880,14 @@ export function analyze(evidence, outage) {
     after: windowStats(byWindow.after, probe, stop, null),
   };
   for (const name of ['baseline', 'during', 'after']) {
-    if (!byWindow[name].length)
+    if (byWindow[name].length === 0) {
       finding(`no_${name}_coverage`, `no sample lies wholly in the ${name} window`);
+    }
   }
-  if (byWindow.baseline.length && start - byWindow.baseline[0].t < GUIDANCE.before_ns) {
+  if (byWindow.baseline.length > 0 && start - byWindow.baseline[0].t < GUIDANCE.before_ns) {
     finding('baseline_short', 'sampling began less than 10 s before the outage start');
   }
-  if (byWindow.after.length && byWindow.after.at(-1).t - stop < GUIDANCE.after_ns) {
+  if (byWindow.after.length > 0 && byWindow.after.at(-1).t - stop < GUIDANCE.after_ns) {
     finding('after_short', 'sampling ended less than 30 s after the outage end');
   }
 
@@ -788,8 +903,11 @@ export function analyze(evidence, outage) {
       let pass = 0;
       for (const sample of byWindow[name]) {
         const kind = check.classify(entryOf(sample, check.id));
-        if (kind === 'pass') pass += 1;
-        else classes[kind] = (classes[kind] ?? 0) + 1;
+        if (kind === 'pass') {
+          pass += 1;
+        } else {
+          classes[kind] = (classes[kind] ?? 0) + 1;
+        }
       }
       perWindow[name] = { pass, fail: byWindow[name].length - pass, failures: classes };
     }
@@ -857,29 +975,46 @@ export function parseArgs(args) {
       continue;
     }
     const key = arg.slice(2);
-    if (!arg.startsWith('--') || !OPTIONS.has(key)) throw new UsageError(`unknown option ${arg}`);
-    if (Object.hasOwn(values, key)) throw new UsageError(`--${key} given twice`);
-    if (i + 1 >= args.length) throw new UsageError(`--${key} needs a value`);
+    if (!arg.startsWith('--') || !OPTIONS.has(key)) {
+      throw new UsageError(`unknown option ${arg}`);
+    }
+    if (Object.hasOwn(values, key)) {
+      throw new UsageError(`--${key} given twice`);
+    }
+    if (i + 1 >= args.length) {
+      throw new UsageError(`--${key} needs a value`);
+    }
     values[key] = String(args[++i]);
   }
-  if (positional.length !== 1) throw new UsageError(USAGE);
-  const [path] = positional;
-  if (path.includes('\0') || /^[a-z][a-z0-9+.-]*:/i.test(path))
-    throw new UsageError('PROBE_JSONL must be a local file path');
-  if (!UUID_RE.test(values['boot-id'] ?? ''))
-    throw new UsageError('--boot-id must be the probe guest boot UUID');
-  for (const key of ['outage-start-ns', 'outage-end-ns']) {
-    if (!NS_RE.test(values[key] ?? ''))
-      throw new UsageError(`--${key} must be a boot-clock time in nanoseconds`);
+  if (positional.length !== 1) {
+    throw new UsageError(USAGE);
   }
-  if (!Object.hasOwn(CUTS, values.cut ?? '')) throw new UsageError('--cut must be 10s or 40s');
-  if (values.guest !== undefined && !GUEST_RE.test(values.guest))
+  const [path] = positional;
+  if (path.includes('\0') || /^[a-z][a-z0-9+.-]*:/i.test(path)) {
+    throw new UsageError('PROBE_JSONL must be a local file path');
+  }
+  if (!UUID_RE.test(values['boot-id'] ?? '')) {
+    throw new UsageError('--boot-id must be the probe guest boot UUID');
+  }
+  for (const key of ['outage-start-ns', 'outage-end-ns']) {
+    if (!NS_RE.test(values[key] ?? '')) {
+      throw new UsageError(`--${key} must be a boot-clock time in nanoseconds`);
+    }
+  }
+  if (!Object.hasOwn(CUTS, values.cut ?? '')) {
+    throw new UsageError('--cut must be 10s or 40s');
+  }
+  if (values.guest !== undefined && !GUEST_RE.test(values.guest)) {
     throw new UsageError('--guest must be a guest name');
+  }
   const startNs = BigInt(values['outage-start-ns']);
   const endNs = BigInt(values['outage-end-ns']);
-  if (endNs <= startNs) throw new UsageError('the outage must end after it starts');
-  if (endNs - startNs < CUTS[values.cut])
+  if (endNs <= startNs) {
+    throw new UsageError('the outage must end after it starts');
+  }
+  if (endNs - startNs < CUTS[values.cut]) {
     throw new UsageError(`the outage window is shorter than the ${values.cut} cut`);
+  }
   return {
     path,
     outage: {
@@ -900,13 +1035,18 @@ export function readEvidence(path) {
   );
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile()) throw new UsageError('PROBE_JSONL must be a regular file');
-    if (stat.size === 0 || stat.size > MAX_BYTES)
+    if (!stat.isFile()) {
+      throw new UsageError('PROBE_JSONL must be a regular file');
+    }
+    if (stat.size === 0 || stat.size > MAX_BYTES) {
       throw new UsageError(`PROBE_JSONL must hold 1 to ${MAX_BYTES} bytes`);
+    }
     const bytes = Buffer.alloc(stat.size);
     for (let at = 0; at < bytes.length;) {
       const n = readSync(fd, bytes, at, bytes.length - at, at);
-      if (!n) throw new UsageError('PROBE_JSONL shrank while it was read');
+      if (!n) {
+        throw new UsageError('PROBE_JSONL shrank while it was read');
+      }
       at += n;
     }
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -922,7 +1062,9 @@ export function main(args, { read = readEvidence, log = console.log, warn = cons
   const refuse = (status, message, code) => {
     log(JSON.stringify({ report: REPORT, status, error: message }));
     warn(`service-probe-analyze: ${message}`);
-    if (status === 'usage') warn(USAGE);
+    if (status === 'usage') {
+      warn(USAGE);
+    }
     return code;
   };
   let parsed;
@@ -931,22 +1073,31 @@ export function main(args, { read = readEvidence, log = console.log, warn = cons
     parsed = parseArgs(args);
     text = read(parsed.path);
   } catch (error) {
-    if (error instanceof UsageError) return refuse('usage', error.message, 2);
-    if (typeof error?.code === 'string')
+    if (error instanceof UsageError) {
+      return refuse('usage', error.message, 2);
+    }
+    if (typeof error?.code === 'string') {
       return refuse('usage', `cannot read PROBE_JSONL: ${error.code}`, 2);
-    if (error instanceof TypeError) return refuse('usage', 'PROBE_JSONL is not valid UTF-8', 2);
+    }
+    if (error instanceof TypeError) {
+      return refuse('usage', 'PROBE_JSONL is not valid UTF-8', 2);
+    }
     throw error;
   }
   let report;
   try {
     report = analyze(parseEvidence(text), parsed.outage);
   } catch (error) {
-    if (error instanceof EvidenceError) return refuse('invalid', error.message, 3);
+    if (error instanceof EvidenceError) {
+      return refuse('invalid', error.message, 3);
+    }
     throw error;
   }
   log(JSON.stringify(report));
-  if (report.status !== 'analyzed') return 3;
-  return report.findings.length ? 1 : 0;
+  if (report.status !== 'analyzed') {
+    return 3;
+  }
+  return report.findings.length > 0 ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

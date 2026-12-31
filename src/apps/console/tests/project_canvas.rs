@@ -216,7 +216,7 @@ fn visible_positions(
                 canaveral_console::canvas::DisplayNode::Block { id, .. } => {
                     canvas.block_position(id)
                 }
-                _ => None,
+                canaveral_console::canvas::DisplayNode::Group { .. } => None,
             })
             .collect()
     })
@@ -1032,7 +1032,7 @@ async fn a_move_is_saved_and_stays_while_the_project_grows(cx: &mut TestAppConte
     let tree = spoken(cx, window);
     assert!(tree.contains("is not saved yet"), "{tree}");
     // The first move fixes every other block where it stands too.
-    let [first] = &saves(&fixture)[..] else {
+    let [first] = &*saves(&fixture) else {
         panic!("one move is one save");
     };
     assert_eq!(first["places"].as_array().unwrap().len(), 7);
@@ -1138,7 +1138,7 @@ async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext
     answer_places(&fixture, &json!([]));
     stop_moving(cx);
     assert_eq!(visible_positions(cx, &screen), shown, "nothing jumps back");
-    let [saved] = &saves(&fixture)[..] else {
+    let [saved] = &*saves(&fixture) else {
         panic!("three quick moves are one save");
     };
     let saved = saved["places"].as_array().unwrap();
@@ -1168,7 +1168,7 @@ async fn a_move_just_before_leaving_the_project_is_saved(cx: &mut TestAppContext
     let other = parsed(&id(0x1b, 9));
     visit(cx, window, &shell, Route::ProjectCanvas(parsed(LAB), other));
     assert!(gone.upgrade().is_none(), "the canvas is still there");
-    let [saved] = &saves(&fixture)[..] else {
+    let [saved] = &*saves(&fixture) else {
         panic!("one move is one save");
     };
     // Someone else may have moved the others, and nobody looks any more.
@@ -1223,7 +1223,7 @@ async fn a_move_that_was_not_saved_gives_way_to_a_later_one(cx: &mut TestAppCont
     move_web(cx, &fixture, window, &screen);
     answer_places(&fixture, &json!([]));
     stop_moving(cx);
-    let [mine] = &saves(&fixture)[..] else {
+    let [mine] = &*saves(&fixture) else {
         panic!("one move is one save");
     };
     let mut theirs = mine["places"].clone();

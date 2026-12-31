@@ -807,13 +807,12 @@ fn survey() {
         after == Ok(enabled_before),
         &after,
     );
-    if !survey.0.is_empty() {
-        panic!(
-            "pfctl survey: {} mismatches: {}",
-            survey.0.len(),
-            survey.0.join("; ")
-        );
-    }
+    assert!(
+        survey.0.is_empty(),
+        "pfctl survey: {} mismatches: {}",
+        survey.0.len(),
+        survey.0.join("; ")
+    );
     println!("PFCTL_SURVEY passed");
 }
 
@@ -927,9 +926,10 @@ impl Drop for Provisioned {
             self.enabled_before,
             main == self.main_before
         );
-        if !restored && !thread::panicking() {
-            panic!("the runner's packet filter was not left as it was found");
-        }
+        assert!(
+            !(!restored && !thread::panicking()),
+            "the runner's packet filter was not left as it was found"
+        );
     }
 }
 
@@ -1098,7 +1098,7 @@ fn captured_ports(bytes: &[u8]) -> Vec<(u16, u16)> {
 }
 
 fn checksum(parts: &[&[u8]]) -> u16 {
-    let mut sum = 0u32;
+    let mut sum = 0_u32;
     for part in parts {
         for chunk in part.chunks(2) {
             sum += u32::from(u16::from_be_bytes([chunk[0], *chunk.get(1).unwrap_or(&0)]));
@@ -1123,7 +1123,7 @@ fn udp_packet(source: SocketAddr, destination: SocketAddr, payload: &[u8]) -> Ve
     .concat();
     match (source.ip(), destination.ip()) {
         (IpAddr::V4(from), IpAddr::V4(to)) => {
-            let mut header = [0u8; 20];
+            let mut header = [0_u8; 20];
             header[0] = 0x45;
             header[2..4].copy_from_slice(&((20 + length) as u16).to_be_bytes());
             header[8] = 64;
@@ -1147,7 +1147,7 @@ fn udp_packet(source: SocketAddr, destination: SocketAddr, payload: &[u8]) -> Ve
                 sum => sum,
             };
             udp[6..8].copy_from_slice(&sum.to_be_bytes());
-            let mut header = [0u8; 40];
+            let mut header = [0_u8; 40];
             header[0] = 0x60;
             header[4..6].copy_from_slice(&(length as u16).to_be_bytes());
             header[6] = 17;
@@ -1981,8 +1981,8 @@ fn macos_wire_fixture() {
         }
         covering.delete();
         b.read_back()
-            .expect("read-back passes once the scoped route is gone");
-    }
+            .expect("read-back passes once the scoped route is gone")
+    };
 
     println!(
         "ASSERT a planted host route inside the prefix fails read-back, and the filter drops what it carries"
@@ -2286,7 +2286,7 @@ fn foreign_listed() -> bool {
 fn earlier_refused(
     a: &mut MacosAdapter,
     label: &str,
-    refused: &Option<Result<(), filter::FilterRefusal>>,
+    refused: Option<&Result<(), filter::FilterRefusal>>,
 ) {
     println!("ASSERT {label}");
     assert!(
@@ -2300,14 +2300,18 @@ fn earlier_refused(
         || a.packet_filter().checks >= checks + 2,
     );
     let status = a.packet_filter();
-    assert_eq!(&status.last, refused, "{label}: the watcher's check");
+    assert_eq!(
+        status.last.as_ref(),
+        refused,
+        "{label}: the watcher's check"
+    );
     assert!(status.degraded.is_some(), "{label}: {status:?}");
     assert!(
         a.set_gate(Some(gate(a, 1, 60_000))).is_err(),
         "{label}: a grant committed while {EARLY_ANCHOR} is listed"
     );
     assert_eq!(
-        &a.packet_filter().last,
+        a.packet_filter().last.as_ref(),
         refused,
         "{label}: the check after the refused grant"
     );
@@ -2358,13 +2362,13 @@ fn macos_foreign_anchor_fixture() {
         assert!(pfctl(&["-a", EARLY_ANCHOR, "-f", "-"], Some(&rule)).success);
     });
     holds("earlier-anchor-pass-rule", "pass");
-    earlier_refused(&mut a, "earlier-anchor-pass-rule", &refused);
+    earlier_refused(&mut a, "earlier-anchor-pass-rule", refused.as_ref());
 
     // A block rule in its place: harmless in itself, refused all the same.
     let rule = "block drop quick inet from any to 192.0.2.99\n";
     assert!(pfctl(&["-a", EARLY_ANCHOR, "-f", "-"], Some(rule)).success);
     holds("earlier-anchor-block-rule", "block");
-    earlier_refused(&mut a, "earlier-anchor-block-rule", &refused);
+    earlier_refused(&mut a, "earlier-anchor-block-rule", refused.as_ref());
 
     // Flushed: pf keeps the anchor and lists it, so it still refuses.
     let flushed = pfctl(&["-a", EARLY_ANCHOR, "-F", "rules"], None);
@@ -2374,7 +2378,7 @@ fn macos_foreign_anchor_fixture() {
         Ok(Anchor::Rules(Vec::new())),
         "earlier-anchor-flushed-refused: the flushed anchor holds no filter rule"
     );
-    earlier_refused(&mut a, "earlier-anchor-flushed-refused", &refused);
+    earlier_refused(&mut a, "earlier-anchor-flushed-refused", refused.as_ref());
     drop(a);
 
     // Evidence only: whether flushing everything pfctl can flush in the
@@ -2582,9 +2586,10 @@ fn macos_production_route_fixture() {
         }));
     }
     a.set_gate(Some(next)).expect("renew across a stall");
-    if a.shared.test.renewal.lock().unwrap().is_some() {
-        panic!("stalled-renewal-egress: fixture failure: the stall hook did not run");
-    }
+    assert!(
+        !a.shared.test.renewal.lock().unwrap().is_some(),
+        "stalled-renewal-egress: fixture failure: the stall hook did not run"
+    );
     if a.peer_stats(identity(2, 22))
         .unwrap()
         .unwrap()
@@ -2661,9 +2666,10 @@ fn macos_production_route_fixture() {
     }
     let capture = Capture::start(Capture::port(&socket), &mut control_from(&socket));
     grant(&mut a, 1, 60_000);
-    if a.shared.test.drain.lock().unwrap().is_some() {
-        panic!("fresh-admission-backlog: fixture failure: the drain hook did not run");
-    }
+    assert!(
+        !a.shared.test.drain.lock().unwrap().is_some(),
+        "fresh-admission-backlog: fixture failure: the drain hook did not run"
+    );
     driver_pass(&a.shared);
     let seen = plaintext_seen(&mut peer, &queued);
     require_silence(

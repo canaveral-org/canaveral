@@ -26,6 +26,14 @@ import {
   runName,
 } from './ci-plan.mjs';
 
+/** The event names of a workflow's `on`, in any of its three forms. */
+export function triggerNames(on) {
+  if (typeof on === 'string') {
+    return [on];
+  }
+  return Array.isArray(on) ? on : Object.keys(on ?? {});
+}
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path) => readFileSync(resolve(root, path), 'utf8');
 const readYaml = (path) => parse(read(path));
@@ -48,7 +56,7 @@ const daemon = 'src/apps/daemon/src';
 const packages = await Promise.all(
   readdirSync(new URL('.', import.meta.url))
     .filter((name) => name.endsWith('.coverage.mjs'))
-    .sort()
+    .toSorted()
     .map((name) => import(new URL(name, import.meta.url))),
 );
 const store = 'src/core/cluster/store/src';
@@ -178,17 +186,20 @@ export function checkRunners(core, runners, local) {
     ) {
       issues.push(`Local suite ${job} must run on exactly ${expected.join(', ')}`);
     }
-    if (!spec) continue; // Pure fixture suites have no hosted build.
+    if (!spec) {
+      continue;
+    } // Pure fixture suites have no hosted build.
     const matrix = spec.strategy?.matrix;
     const dimension =
       matrix && Object.keys(matrix).length === 1 ? Object.keys(matrix)[0] : undefined;
-    const actual = !matrix
-      ? [spec?.['runs-on']]
-      : dimension === 'os'
-        ? matrix.os
-        : dimension === 'include' && Array.isArray(matrix.include)
-          ? matrix.include.map((entry) => entry.os)
-          : undefined;
+    let actual;
+    if (!matrix) {
+      actual = [spec?.['runs-on']];
+    } else if (dimension === 'os') {
+      actual = matrix.os;
+    } else if (dimension === 'include' && Array.isArray(matrix.include)) {
+      actual = matrix.include.map((entry) => entry.os);
+    }
     const exact =
       Array.isArray(actual) &&
       actual.length === expected.length &&
@@ -210,7 +221,9 @@ export function rustMembers(path, declaration, memberPattern) {
   const source = read(path);
   const type = new RegExp(`^${declaration}[^\\n]*\\{\\n([\\s\\S]*?)^}`, 'm').exec(source);
   const members = [...(type?.[1] ?? '').matchAll(memberPattern)].map((match) => match[1]);
-  if (!members.length) throw new Error(`Cannot derive ${declaration} from ${path}`);
+  if (members.length === 0) {
+    throw new Error(`Cannot derive ${declaration} from ${path}`);
+  }
   return members;
 }
 
@@ -370,16 +383,20 @@ const compiledKinds = new Set(['cli', 'daemon', 'installer-cli']);
 export function deriveCapabilities(contract, cli, sourceOnly = false) {
   const sources = {};
   const add = (kind, names) => {
-    if (sourceOnly && compiledKinds.has(kind)) return;
+    if (sourceOnly && compiledKinds.has(kind)) {
+      return;
+    }
     if (
       !Array.isArray(names) ||
-      !names.length ||
+      names.length === 0 ||
       names.some((name) => typeof name !== 'string' || !name)
     ) {
       throw new Error(`Empty or invalid ${kind} capability source`);
     }
     const ids = names.map((name) => `${kind}:${name}`);
-    if (new Set(ids).size !== ids.length) throw new Error(`Duplicate ${kind} capabilities`);
+    if (new Set(ids).size !== ids.length) {
+      throw new Error(`Duplicate ${kind} capabilities`);
+    }
     sources[kind] = [...(sources[kind] ?? []), ...ids];
   };
 
@@ -425,11 +442,17 @@ export function deriveCapabilities(contract, cli, sourceOnly = false) {
       .concat(replicationSurface.trait, workload.trait),
   );
   for (const [kind, names] of Object.entries(replicationSurface)) {
-    if (kind !== 'trait') add(kind, names);
+    if (kind !== 'trait') {
+      add(kind, names);
+    }
   }
-  for (const pkg of packages) pkg.derive?.(add, rustMembers, read, cli);
+  for (const pkg of packages) {
+    pkg.derive?.(add, rustMembers, read, cli);
+  }
   const ids = Object.values(sources).flat();
-  if (new Set(ids).size !== ids.length) throw new Error('Duplicate derived capabilities');
+  if (new Set(ids).size !== ids.length) {
+    throw new Error('Duplicate derived capabilities');
+  }
   return sources;
 }
 
@@ -463,11 +486,11 @@ const fullCondition =
   "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')";
 const detectStepConditions = [
   planEvent,
-  draftFeedback + " && github.event.action != 'ready_for_review'",
+  `${draftFeedback} && github.event.action != 'ready_for_review'`,
   "github.event_name != 'pull_request'",
 ];
 const gateStepConditions = [
-  'always() && !cancelled() && ' + draftFeedback,
+  `always() && !cancelled() && ${draftFeedback}`,
   proofUpload.if,
   'cancelled()',
 ];
@@ -487,17 +510,21 @@ function isMainCargoPrefetch(step, job) {
 }
 
 function isMainCacheSave(step, condition, previous) {
-  if (step.uses !== cacheSave) return false;
+  if (step.uses !== cacheSave) {
+    return false;
+  }
   const restore = previous.find(
     (candidate) =>
       candidate.uses === cacheSave.replace('/save@', '/restore@') &&
       candidate.id &&
-      step.with?.key === '${{ steps.' + candidate.id + '.outputs.cache-primary-key }}',
+      step.with?.key === `\${{ steps.${candidate.id}.outputs.cache-primary-key }}`,
   );
-  if (!restore || restore.with?.path !== step.with?.path) return false;
+  if (!restore || restore.with?.path !== step.with?.path) {
+    return false;
+  }
   return (
     condition ===
-    "github.ref == 'refs/heads/main' && steps." + restore.id + ".outputs.cache-hit != 'true'"
+    `github.ref == 'refs/heads/main' && steps.${restore.id}.outputs.cache-hit != 'true'`
   );
 }
 
@@ -507,14 +534,28 @@ function stepIssues(label, job, allowed = stepConditions) {
   const issues = [];
   for (const [index, step] of (job?.steps ?? []).entries()) {
     const name = `${label} step ${step.id ?? step.name ?? index + 1}`;
-    if (Object.hasOwn(step, 'continue-on-error')) issues.push(`${name} is allowed to fail`);
-    if (step.if === undefined) continue;
+    if (Object.hasOwn(step, 'continue-on-error')) {
+      issues.push(`${name} is allowed to fail`);
+    }
+    if (step.if === undefined) {
+      continue;
+    }
     const test = expression(step.if);
-    if (label === 'Job validate' && test === fullCondition && step.uses === cargoCache) continue;
-    if (isMainCargoPrefetch(step, job)) continue;
-    if (isMainCacheSave(step, test, job.steps.slice(0, index))) continue;
-    if (test === failureUpload && /^actions\/upload-artifact@/.test(step.uses ?? '')) continue;
-    if (!allowed.includes(test)) issues.push(`Unsanctioned step condition in ${name}`);
+    if (label === 'Job validate' && test === fullCondition && step.uses === cargoCache) {
+      continue;
+    }
+    if (isMainCargoPrefetch(step, job)) {
+      continue;
+    }
+    if (isMainCacheSave(step, test, job.steps.slice(0, index))) {
+      continue;
+    }
+    if (test === failureUpload && step.uses?.startsWith('actions/upload-artifact@')) {
+      continue;
+    }
+    if (!allowed.includes(test)) {
+      issues.push(`Unsanctioned step condition in ${name}`);
+    }
   }
   return issues;
 }
@@ -523,32 +564,28 @@ function stepIssues(label, job, allowed = stepConditions) {
 // token on a pull request's content. None may start a workflow here: CI for
 // pull requests runs on pull_request, where the plan reads only changed paths
 // on same-repository drafts and nothing else is scoped.
-const untrustedTriggers = ['pull_request_target', 'workflow_run'];
+const untrustedTriggers = new Set(['pull_request_target', 'workflow_run']);
 
 export function repositoryWorkflows() {
   const directory = resolve(root, '.github/workflows');
   return Object.fromEntries(
     readdirSync(directory)
       .filter((name) => /\.ya?ml$/.test(name))
-      .map((name) => [name, readYaml('.github/workflows/' + name)]),
+      .map((name) => [name, readYaml(`.github/workflows/${name}`)]),
   );
 }
 
 export function triggerIssues(workflows) {
   const issues = [];
   for (const [file, workflow] of Object.entries(workflows)) {
-    const events =
-      typeof workflow?.on === 'string'
-        ? [workflow.on]
-        : Array.isArray(workflow?.on)
-          ? workflow.on
-          : Object.keys(workflow?.on ?? {});
-    for (const event of events.filter((event) => untrustedTriggers.includes(event))) {
+    const events = triggerNames(workflow?.on);
+    for (const event of events.filter((event) => untrustedTriggers.has(event))) {
       issues.push(`Workflow ${file} must not run on ${event}`);
     }
     // Not a check: this moves the newest dev build of the OS to the nightly track.
-    if (events.includes('schedule') && file !== 'os-nightly-build.yaml')
+    if (events.includes('schedule') && file !== 'os-nightly-build.yaml') {
       issues.push(`Workflow ${file} must not run on a schedule`);
+    }
     if (file === 'validate.yaml' && events.includes('push')) {
       issues.push('validate.yaml must receive main pushes through the verification workflow');
     }
@@ -581,8 +618,9 @@ export function runnerIssues(workflows, computed = computedRunners) {
       if (job.uses) {
         // A workflow of this repository is checked itself, but nothing here can
         // see which machine one from elsewhere asks for.
-        if (!workflowFile(job.uses) && job.uses !== sharedWorkflow)
+        if (!workflowFile(job.uses) && job.uses !== sharedWorkflow) {
           issues.push(`Job ${id} in ${file} must not call a workflow of another repository`);
+        }
         continue;
       }
       const key = /^\$\{\{ matrix\.(\w+) \}\}$/.exec(job['runs-on'])?.[1];
@@ -593,13 +631,16 @@ export function runnerIssues(workflows, computed = computedRunners) {
       const included = [matrix?.include ?? []]
         .flat()
         .map((entry) => (typeof entry === 'string' ? entry : entry?.[key]))
-        .filter((label) => label !== undefined || !listed.length);
-      const labels = !key
-        ? [job['runs-on']]
-        : typeof matrix === 'string'
-          ? (file === 'release-candidate.yaml' && computed[matrix]) || []
-          : [...listed, ...included];
-      if (!labels.length || !labels.every((label) => freeRunners.includes(label))) {
+        .filter((label) => label !== undefined || listed.length === 0);
+      let labels;
+      if (!key) {
+        labels = [job['runs-on']];
+      } else if (typeof matrix === 'string') {
+        labels = (file === 'release-candidate.yaml' && computed[matrix]) || [];
+      } else {
+        labels = [...listed, ...included];
+      }
+      if (labels.length === 0 || !labels.every((label) => freeRunners.includes(label))) {
         issues.push(
           `Job ${id} in ${file} must run on a free standard runner: ${freeRunners.join(', ')}`,
         );
@@ -630,13 +671,15 @@ export function repositoryFiles() {
 export function jobCommands(validate, core) {
   const runs = (job) =>
     (job.steps ?? []).flatMap((step) => {
-      if (typeof step.run !== 'string' || isMainCargoPrefetch(step, job)) return [];
+      if (typeof step.run !== 'string' || isMainCargoPrefetch(step, job)) {
+        return [];
+      }
       const directory = step['working-directory'] ?? job.defaults?.run?.['working-directory'];
-      return [directory ? `cd ${directory}\n` + step.run : step.run];
+      return [directory ? `cd ${directory}\n${step.run}` : step.run];
     });
   const commands = Object.fromEntries([
     ...Object.entries(validate.jobs).map(([id, job]) => [id, runs(job)]),
-    ...Object.entries(core.jobs).map(([id, job]) => ['core/' + id, runs(job)]),
+    ...Object.entries(core.jobs).map(([id, job]) => [`core/${id}`, runs(job)]),
   ]);
   return commands;
 }
@@ -646,14 +689,16 @@ export function suiteCommands(local) {
   // The final inventory runs these files directly with node:test. Give the
   // scope checker the same inputs it sees for a standalone node --test step.
   for (const { job, localCheck, files } of nodeRuns) {
-    if (localCheck) commands[job]?.push(`node --test ${files.join(' ')}`);
+    if (localCheck) {
+      commands[job]?.push(`node --test ${files.join(' ')}`);
+    }
   }
   return commands;
 }
 
 export function checkScopes(validate, core, scopes = config, local = localSuites) {
-  const workflows = repositoryWorkflows(),
-    files = repositoryFiles();
+  const workflows = repositoryWorkflows();
+  const files = repositoryFiles();
   const issues = [...triggerIssues(workflows), ...runnerIssues(workflows)];
   // Jobs that run on every event need no area.
   const always = [
@@ -661,13 +706,14 @@ export function checkScopes(validate, core, scopes = config, local = localSuites
     'ci-required',
     ...Object.entries(core.jobs)
       .filter(([, job]) => job.if === undefined)
-      .map(([id]) => 'core/' + id),
+      .map(([id]) => `core/${id}`),
   ];
   // Follow each script once across both sets. Opaque-script declarations must
   // still describe a real command even if it runs only during development.
   const commands = jobCommands(validate, core);
-  for (const [id, steps] of Object.entries(suiteCommands(local)))
+  for (const [id, steps] of Object.entries(suiteCommands(local))) {
     (commands[id] ??= []).push(...steps);
+  }
   issues.push(
     ...commandScopeIssues(commands, {
       scopes: { ...scopes, jobs: { ...scopes.localJobs, ...scopes.jobs } },
@@ -683,45 +729,49 @@ export function checkScopes(validate, core, scopes = config, local = localSuites
     ...Object.fromEntries(Object.entries(core.jobs).map(([id, job]) => [`core/${id}`, job])),
   };
   for (const [id, areas] of Object.entries(scopes.jobs)) {
-    if (!jobs[id]) issues.push(`Unknown area-scoped job ${id}`);
+    if (!jobs[id]) {
+      issues.push(`Unknown area-scoped job ${id}`);
+    }
     if (
       !Array.isArray(areas) ||
-      !areas.length ||
+      areas.length === 0 ||
       areas.some((area) => !Object.hasOwn(scopes.paths, area))
     ) {
       issues.push(`Job ${id} must have a nonempty list of known areas`);
     }
   }
   for (const [id, job] of Object.entries(jobs)) {
-    if (id === 'ci-required') continue;
+    if (id === 'ci-required') {
+      continue;
+    }
     // A job the area map does not know would run on every draft push, and the
     // full gate would not know to require it. Fail here so it is registered.
     if (!fixedJobs.has(id) && !Object.hasOwn(scopes.jobs, id)) {
       issues.push(`Job ${id} has no inputs in tools/ci/ci-areas.json`);
     }
-    if (Object.hasOwn(job, 'continue-on-error')) issues.push(`Job ${id} is allowed to fail`);
+    if (Object.hasOwn(job, 'continue-on-error')) {
+      issues.push(`Job ${id} is allowed to fail`);
+    }
     const nested = id.startsWith('core/');
-    if (!nested && !needs.has(id)) issues.push(`Job ${id} is missing from ci-required accounting`);
+    if (!nested && !needs.has(id)) {
+      issues.push(`Job ${id} is missing from ci-required accounting`);
+    }
     const scoped = Object.hasOwn(scopes.jobs, id) || id === 'core';
     // A job without an area may skip only on an event that changes no input.
+    const unconditional = nested || id === 'detect' ? [undefined] : [undefined, activeEvent];
     const allowed =
       matrixJobs.includes(id) || scoped || ['validate', 'workflow-lint'].includes(id)
         ? [condition(id)]
-        : nested || id === 'detect'
-          ? [undefined]
-          : [undefined, activeEvent];
+        : unconditional;
     if (!allowed.includes(job.if)) {
       issues.push(`Unsanctioned condition for job ${id}`);
     }
     if (scoped && !nested && (job.needs !== 'detect' || !top.detect)) {
       issues.push(`Job ${id} must depend on change detection`);
     }
+    const otherSteps = id === 'detect' ? detectStepConditions : stepConditions;
     const allowedSteps =
-      id === 'builds'
-        ? buildTargets.map((target) => `matrix.product == '${target}'`)
-        : id === 'detect'
-          ? detectStepConditions
-          : stepConditions;
+      id === 'builds' ? buildTargets.map((target) => `matrix.product == '${target}'`) : otherSteps;
     issues.push(...stepIssues(`Job ${id}`, job, allowedSteps));
   }
   if (top.validate) {
@@ -733,19 +783,21 @@ export function checkScopes(validate, core, scopes = config, local = localSuites
       const job = top[id];
       if (
         !needs.has(id) ||
-        job?.strategy?.matrix?.[key] !== '${{ fromJSON(needs.detect.outputs.' + field + ') }}' ||
+        job?.strategy?.matrix?.[key] !== `\${{ fromJSON(needs.detect.outputs.${field}) }}` ||
         Object.keys(job.strategy.matrix).length !== 1 ||
         job.strategy['fail-fast'] !== false ||
         ![job.needs].flat().includes('detect')
-      )
-        issues.push('Invalid required matrix ' + id);
+      ) {
+        issues.push(`Invalid required matrix ${id}`);
+      }
     }
   }
   // The gate reads the results of every job in core.yaml. It could not see a
   // skipped job inside any other called workflow.
   for (const [id, job] of Object.entries(jobs)) {
-    if (job.uses && (id !== 'core' || workflowFile(job.uses) !== 'core.yaml'))
+    if (job.uses && (id !== 'core' || workflowFile(job.uses) !== 'core.yaml')) {
       issues.push(`Job ${id} must not call a reusable workflow`);
+    }
   }
   if (
     validate.concurrency?.group !== concurrencyGroup ||
@@ -781,7 +833,7 @@ export function checkScopes(validate, core, scopes = config, local = localSuites
         !Object.hasOwn(step, 'continue-on-error'),
     ) ||
     !gate.steps?.some((step) => step.if === 'cancelled()' && step.run === 'exit 1') ||
-    stepIssues('Job ci-required', gate, gateStepConditions).length
+    stepIssues('Job ci-required', gate, gateStepConditions).length > 0
   ) {
     issues.push('ci-required must run the shared gate and reject cancellation');
   }
@@ -807,20 +859,24 @@ export function checkRegistry({
   ];
   const allAreas = { ...scopes.jobs, ...scopes.localJobs };
   for (const [id, areas] of Object.entries(scopes.localJobs ?? {})) {
-    if (Object.hasOwn(scopes.jobs, id) || !local[id]) issues.push(`Invalid local-only suite ${id}`);
+    if (Object.hasOwn(scopes.jobs, id) || !local[id]) {
+      issues.push(`Invalid local-only suite ${id}`);
+    }
     if (
       !Array.isArray(areas) ||
-      !areas.length ||
+      areas.length === 0 ||
       areas.some((area) => !Object.hasOwn(scopes.paths, area))
     ) {
       issues.push(`Suite ${id} must have a nonempty list of known areas`);
     }
   }
   for (const [id, suite] of Object.entries(local)) {
-    if (id !== 'validate' && !Object.hasOwn(allAreas, id)) issues.push(`Unknown local suite ${id}`);
+    if (id !== 'validate' && !Object.hasOwn(allAreas, id)) {
+      issues.push(`Unknown local suite ${id}`);
+    }
     if (
       !Array.isArray(suite.platforms) ||
-      !suite.platforms.length ||
+      suite.platforms.length === 0 ||
       !suite.steps?.length ||
       suite.steps.some(
         (step) =>
@@ -831,7 +887,9 @@ export function checkRegistry({
     }
   }
   const workflows = { ...validate.jobs };
-  for (const [id, job] of Object.entries(core.jobs)) workflows[`${caller}/${id}`] = job;
+  for (const [id, job] of Object.entries(core.jobs)) {
+    workflows[`${caller}/${id}`] = job;
+  }
   const needs = new Set([validate.jobs['ci-required']?.needs ?? []].flat());
   const mandatory = (id) =>
     workflows[id] &&
@@ -862,7 +920,9 @@ export function checkRegistry({
     );
     const check = `node tools/ci/check-coverage.mjs --job ${job}`;
     const inScope = (suite.deferred || suite.localCheck) && (!selectedJob || job === selectedJob);
-    if (inScope) expected.push({ command: check, cwd: '.' });
+    if (inScope) {
+      expected.push({ command: check, cwd: '.' });
+    }
     if (!expected.every(({ command, cwd }) => runsIn(local[job], command, cwd))) {
       issues.push(`A test command is absent or conditional in local suite ${job}`);
     }
@@ -876,16 +936,20 @@ export function checkRegistry({
   }
   const checkJob = (job) => {
     const parent = job.startsWith(`${caller}/`) ? caller : job;
-    if (!Object.hasOwn(workflows, job)) issues.push(`Unknown hosted job ${job}`);
-    else if (!needs.has(parent) || !mandatory(job) || !mandatory(parent)) {
+    if (!Object.hasOwn(workflows, job)) {
+      issues.push(`Unknown hosted job ${job}`);
+    } else if (!needs.has(parent) || !mandatory(job) || !mandatory(parent)) {
       issues.push(`Hosted job ${job} is missing from the mandatory ci-required set`);
     }
   };
 
-  for (const id of Object.keys(core.jobs)) checkJob(`${caller}/${id}`);
+  for (const id of Object.keys(core.jobs)) {
+    checkJob(`${caller}/${id}`);
+  }
 
-  if (selectedJob && !inventories[selectedJob]?.tests.size)
+  if (selectedJob && !inventories[selectedJob]?.tests.size) {
     issues.push(`No test inventory for ${selectedJob}`);
+  }
   const known = new Set(Object.values(sources).flat());
   const seen = new Set();
   // Inventory verifies declarations and compiled names. Local command results are recorded separately.
@@ -897,7 +961,9 @@ export function checkRegistry({
       continue;
     }
     for (const capability of group.capabilities) {
-      if (seen.has(capability)) issues.push(`Duplicate capability ${capability}`);
+      if (seen.has(capability)) {
+        issues.push(`Duplicate capability ${capability}`);
+      }
       seen.add(capability);
       if (
         !selectedJob &&
@@ -915,11 +981,18 @@ export function checkRegistry({
           commands?.length ||
           (tests?.length && !(inventories[job]?.deferred && job !== selectedJob)),
       );
-    if (!credited) for (const capability of group.capabilities) pending.add(capability);
+    if (!credited) {
+      for (const capability of group.capabilities) {
+        pending.add(capability);
+      }
+    }
     for (const { job, tests, commands, localCommands } of group.checks) {
-      if (!Object.hasOwn(scopes.localJobs ?? {}, job)) checkJob(job);
-      if (!tests?.length && !commands?.length && !localCommands?.length)
+      if (!Object.hasOwn(scopes.localJobs ?? {}, job)) {
+        checkJob(job);
+      }
+      if (!tests?.length && !commands?.length && !localCommands?.length) {
         issues.push(`Coverage group ${job} has no tests for ${group.capabilities[0]}`);
+      }
       // A developer command can never replace a hosted build or policy check.
       for (const command of commands ?? []) {
         if (!runsIn(workflows[job], command)) {
@@ -927,8 +1000,9 @@ export function checkRegistry({
         }
       }
       for (const command of localCommands ?? []) {
-        if (!runsIn(local[job], command))
+        if (!runsIn(local[job], command)) {
           issues.push(`Missing developer command ${command} in ${job}`);
+        }
       }
       for (const test of tests ?? []) {
         const suite = inventories[job];
@@ -937,7 +1011,9 @@ export function checkRegistry({
         if (!suite || (!deferred && !suite.tests.has(test))) {
           issues.push(`Unknown or ignored test ${test} in local suite ${job}`);
         }
-        if (leaseJobs.includes(job)) mappedLeaseTests.add(test);
+        if (leaseJobs.includes(job)) {
+          mappedLeaseTests.add(test);
+        }
       }
     }
   }
@@ -953,7 +1029,7 @@ export function checkRegistry({
         issues.push('Uncovered entries require a feature capability and a reason');
       }
     } else {
-      if (!/^api:/.test(capability ?? '') || (!selectedJob && !known.has(capability))) {
+      if (!capability?.startsWith('api:') || (!selectedJob && !known.has(capability))) {
         issues.push(`Unknown or non-API uncovered capability ${capability}`);
       }
       if (
@@ -971,16 +1047,21 @@ export function checkRegistry({
     uncovered.add(capability);
   }
   for (const capability of known) {
-    if (!seen.has(capability) && !uncovered.has(capability))
+    if (!seen.has(capability) && !uncovered.has(capability)) {
       issues.push(`Missing capability ${capability}`);
+    }
   }
   // A selected job checks only its own suite; sibling suites are checked in their own runs.
   const leaseScope = selectedJob ? leaseJobs.filter((job) => job === selectedJob) : leaseJobs;
   for (const test of leaseScope.flatMap((job) => [...(inventories[job]?.tests ?? [])])) {
-    if (!mappedLeaseTests.has(test)) issues.push(`Missing coverage mapping for ${test}`);
+    if (!mappedLeaseTests.has(test)) {
+      issues.push(`Missing coverage mapping for ${test}`);
+    }
   }
   for (const [capability, { job, test }] of Object.entries(requiredEvidence)) {
-    if (selectedJob && selectedJob !== job) continue;
+    if (selectedJob && selectedJob !== job) {
+      continue;
+    }
     if (
       !map.coverage.some(
         (group) =>
@@ -991,7 +1072,9 @@ export function checkRegistry({
       issues.push(`${capability} requires ${test} in ${job}`);
     }
   }
-  if (issues.length) throw new Error([...new Set(issues)].join('\n'));
+  if (issues.length > 0) {
+    throw new Error([...new Set(issues)].join('\n'));
+  }
   return { pending };
 }
 
@@ -1000,8 +1083,9 @@ export function parseLeaseInventory(output) {
   const modes = new Set();
   for (const name of names) {
     const match = /^lease-model::([a-z-]+)\/\w+\/[\w-]+\/\w+(?:\/\w+)?$/.exec(name);
-    if (!match || !leaseModes.includes(match[1]))
+    if (!match || !leaseModes.includes(match[1])) {
       throw new Error(`Invalid lease inventory entry ${name}`);
+    }
     modes.add(match[1]);
   }
   if (new Set(names).size !== names.length || modes.size !== leaseModes.length) {
@@ -1045,8 +1129,9 @@ export function selectRustTests(all, ignored, explicitIgnored) {
   const skipped = new Set(ignored);
   if (explicitIgnored) {
     for (const name of explicitIgnored) {
-      if (!all.includes(name) || !skipped.has(name))
+      if (!all.includes(name) || !skipped.has(name)) {
         throw new Error(`Missing explicit ignored test ${name}`);
+      }
     }
     return { names: explicitIgnored, skipped: [] };
   }
@@ -1089,15 +1174,19 @@ export function rustInventory(
   const found = new Set();
   for (const line of output.trim().split('\n')) {
     const artifact = JSON.parse(line);
-    if (artifact.reason !== 'compiler-artifact' || !artifact.executable || !artifact.profile.test)
+    if (artifact.reason !== 'compiler-artifact' || !artifact.executable || !artifact.profile.test) {
       continue;
+    }
     const target = artifact.target.kind.includes('bin')
       ? `${artifact.target.name}-bin`
       : artifact.target.name;
-    if (!targets.includes(target)) continue;
+    if (!targets.includes(target)) {
+      continue;
+    }
     found.add(target);
-    for (const variable of requiredSetup[target] ?? [])
+    for (const variable of requiredSetup[target] ?? []) {
       assertFixtureRequiresSetup(artifact.executable, variable, execute);
+    }
     const listed = selectRustTests(
       rustTests(artifact.executable, [], invokeTest),
       customTargets.includes(target)
@@ -1105,8 +1194,12 @@ export function rustInventory(
         : rustTests(artifact.executable, ['--ignored'], invokeTest),
       explicitIgnored,
     );
-    for (const name of listed.names) names.add(`${target}${suffix}::${name}`);
-    for (const name of listed.skipped) skipped.add(`${target}${suffix}::${name}`);
+    for (const name of listed.names) {
+      names.add(`${target}${suffix}::${name}`);
+    }
+    for (const name of listed.skipped) {
+      skipped.add(`${target}${suffix}::${name}`);
+    }
     if (collectCli && (target === 'canaverald-bin' || target === 'canaveral-bin')) {
       const module = target === 'canaverald-bin' ? 'local_cli' : 'cli';
       const inventory = invokeTest(artifact.executable, [
@@ -1115,21 +1208,32 @@ export function rustInventory(
         '--nocapture',
       ]);
       const line = inventory.split('\n').find((line) => line.startsWith('CORE_CLI_SUBCOMMANDS='));
-      if (!line) throw new Error(`${target} did not report its CLI command tree`);
+      if (!line) {
+        throw new Error(`${target} did not report its CLI command tree`);
+      }
       const commands = JSON.parse(line.slice('CORE_CLI_SUBCOMMANDS='.length));
       const daemon = target === 'canaverald-bin';
-      for (const name of commands) (daemon ? cli.daemon : cli.commands).add(name);
-      if (!daemon) continue;
+      for (const name of commands) {
+        (daemon ? cli.daemon : cli.commands).add(name);
+      }
+      if (!daemon) {
+        continue;
+      }
       const flags = inventory
         .split('\n')
         .find((line) => line.startsWith('CORE_INSTALLER_CLI_FLAGS='));
-      if (!flags) throw new Error('Canaverald did not report its installer CLI flags');
-      for (const name of JSON.parse(flags.slice('CORE_INSTALLER_CLI_FLAGS='.length)))
+      if (!flags) {
+        throw new Error('Canaverald did not report its installer CLI flags');
+      }
+      for (const name of JSON.parse(flags.slice('CORE_INSTALLER_CLI_FLAGS='.length))) {
         cli.installerFlags.add(name);
+      }
     }
   }
   for (const target of targets) {
-    if (!found.has(target)) throw new Error(`Cargo did not produce the ${target} test executable`);
+    if (!found.has(target)) {
+      throw new Error(`Cargo did not produce the ${target} test executable`);
+    }
   }
   return { names, skipped };
 }
@@ -1142,20 +1246,27 @@ async function nodeInventory({ files, target, cwd = '.', timeout = 30_000, local
     process.chdir(resolve(root, cwd));
     const stream = run({ files: files.map((file) => resolve(root, file)), timeout });
     for await (const { type, data } of stream) {
-      if (type !== 'test:pass' && type !== 'test:fail') continue;
+      if (type !== 'test:pass' && type !== 'test:fail') {
+        continue;
+      }
       const name = `${target}::${data.name}`;
-      if (data.skip || data.todo) skipped.add(name);
-      else if (type === 'test:pass') names.add(name);
-      else {
-        if (localCheck) console.error(data.details?.error);
+      if (data.skip || data.todo) {
+        skipped.add(name);
+      } else if (type === 'test:pass') {
+        names.add(name);
+      } else {
+        if (localCheck) {
+          console.error(data.details?.error);
+        }
         throw new Error(`JavaScript inventory failed in ${data.name}`, {
           cause: data.details?.error,
         });
       }
-      if (localCheck)
+      if (localCheck) {
         console.log(
           `${data.skip || data.todo ? 'Skipped' : 'Passed'} ${name} (${Math.round(data.details.duration_ms)} ms)`,
         );
+      }
     }
   } finally {
     process.chdir(original);
@@ -1167,7 +1278,9 @@ export function swiftTestNames(output, target, filter) {
   const selected = new RegExp(filter);
   return output.split('\n').flatMap((line) => {
     const match = /^(\w+)\.(\w+)\/(\w+)$/.exec(line.trim());
-    if (match?.[1] !== target || !selected.test(line.trim())) return [];
+    if (match?.[1] !== target || !selected.test(line.trim())) {
+      return [];
+    }
     return [`${target}::${match[2]}.${match[3]}`];
   });
 }
@@ -1175,7 +1288,7 @@ export function swiftTestNames(output, target, filter) {
 function swiftInventory({ command, target, cwd, env }) {
   const args = command.split(' ');
   const packagePath = args[args.indexOf('--package-path') + 1];
-  const filter = args[args.indexOf('--filter') + 1].replace(/^'|'$/g, '');
+  const filter = args[args.indexOf('--filter') + 1].replaceAll(/^'|'$/g, '');
   const output = invoke(
     'swift',
     ['test', '--package-path', packagePath, '--disable-sandbox', 'list', '--skip-build'],
@@ -1196,13 +1309,15 @@ export function checkSkippedTests(
 ) {
   const declared = new Set();
   const extended = every.filter(({ test, platform: name }) => {
-    if (name && !Object.hasOwn(platforms, name))
+    if (name && !Object.hasOwn(platforms, name)) {
       throw new Error(`Unknown platform ${name} for ${test}`);
+    }
     return !name || platforms[name] === platform;
   });
   const record = (test) => {
-    if (declared.has(test) || !skipped.has(test))
+    if (declared.has(test) || !skipped.has(test)) {
       throw new Error(`Duplicate or stale skipped test entry ${test}`);
+    }
     declared.add(test);
   };
   console.log(`Core quarantine (${quarantine.length} entries)`);
@@ -1222,12 +1337,16 @@ export function checkSkippedTests(
     record(test);
   }
   for (const { test, reason } of extended) {
-    if (!reason) throw new Error(`No reason given for extended test ${test}`);
+    if (!reason) {
+      throw new Error(`No reason given for extended test ${test}`);
+    }
     record(test);
     console.log(`Extended test: ${test} | ${reason}`);
   }
   for (const test of skipped) {
-    if (!declared.has(test)) throw new Error(`Undeclared skipped test ${test}`);
+    if (!declared.has(test)) {
+      throw new Error(`Undeclared skipped test ${test}`);
+    }
   }
 }
 
@@ -1235,7 +1354,9 @@ async function main() {
   const sourceOnly = process.argv[2] === '--sources';
   const jobMode = process.argv[2] === '--job';
   const selectedJob = jobMode ? process.argv[3] : undefined;
-  if (jobMode && !selectedJob) throw new Error('--job requires a local suite ID');
+  if (jobMode && !selectedJob) {
+    throw new Error('--job requires a local suite ID');
+  }
   const inventories = {};
   const skipped = new Set();
   const cli = { daemon: new Set(), commands: new Set(), installerFlags: new Set() };
@@ -1246,24 +1367,32 @@ async function main() {
   ]) {
     for (const spec of runs) {
       const { job, command, cwd = '.', platformJob = false, localCheck = false } = spec;
-      const suite = (inventories[job] ??= {
+      inventories[job] ??= {
         commands: [],
         tests: new Set(),
         deferred: platformJob,
         localCheck,
-      });
+      };
+      const suite = inventories[job];
       // A runner-local Node inventory executes the tests itself. checkRegistry
       // requires that exact --job command as the last unconditional step.
-      if (inventoryFor !== nodeInventory || !localCheck || !platformJob)
+      if (inventoryFor !== nodeInventory || !localCheck || !platformJob) {
         suite.commands.push({ command, cwd });
-      if (sourceOnly) continue;
+      }
+      if (sourceOnly) {
+        continue;
+      }
       if (selectedJob ? job !== selectedJob : platformJob) {
         suite.deferred = true;
         continue;
       }
       const result = await inventoryFor(spec, cli);
-      for (const name of result.names) suite.tests.add(name);
-      for (const name of result.skipped) skipped.add(name);
+      for (const name of result.names) {
+        suite.tests.add(name);
+      }
+      for (const name of result.skipped) {
+        skipped.add(name);
+      }
     }
   }
   Object.assign(
@@ -1279,7 +1408,7 @@ async function main() {
     selectedJob
       ? job === selectedJob || (!job && selectedJob === foundation)
       : !job || inventories[job]?.deferred === false;
-  if (!sourceOnly)
+  if (!sourceOnly) {
     checkSkippedTests(
       {
         quarantine: quarantine.quarantine.filter(relevant),
@@ -1288,17 +1417,21 @@ async function main() {
       skipped,
       new Date().toISOString().slice(0, 10),
     );
+  }
   const sources = selectedJob
     ? {}
     : deriveCapabilities(readYaml('src/core/api/openapi.yaml'), cli, sourceOnly);
-  const map = readYaml(
-    (selectedJob ? process.argv[4] : sourceOnly ? undefined : process.argv[2]) ??
-      'tools/ci/coverage.yaml',
-  );
+  let mapArgument;
+  if (selectedJob) {
+    mapArgument = process.argv[4];
+  } else if (!sourceOnly) {
+    mapArgument = process.argv[2];
+  }
+  const map = readYaml(mapArgument ?? 'tools/ci/coverage.yaml');
   if (selectedJob) {
     map.coverage = map.coverage.flatMap((group) => {
       const checks = group.checks.filter((check) => check.job === selectedJob);
-      return checks.length ? [{ ...group, checks }] : [];
+      return checks.length > 0 ? [{ ...group, checks }] : [];
     });
   }
   const { pending } = checkRegistry({

@@ -9,15 +9,21 @@ export const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index';
 
 /** Parse `cargo tree --prefix depth -f ' {p}'` into package keys and their direct dependencies. */
 export function parseTree(text) {
-  const edges = new Map(),
-    path = [];
+  const edges = new Map();
+  const path = [];
   for (const line of text.split('\n').filter(Boolean)) {
     const match = /^(\d+) (\S+) v(\S+)/.exec(line);
-    if (!match) throw new Error(`Unexpected cargo tree line: ${line}`);
-    const depth = Number(match[1]),
-      key = `${match[2]}@${match[3]}`;
-    if (!edges.has(key)) edges.set(key, new Set());
-    if (depth > 0) edges.get(path[depth - 1]).add(key);
+    if (!match) {
+      throw new Error(`Unexpected cargo tree line: ${line}`);
+    }
+    const depth = Number(match[1]);
+    const key = `${match[2]}@${match[3]}`;
+    if (!edges.has(key)) {
+      edges.set(key, new Set());
+    }
+    if (depth > 0) {
+      edges.get(path[depth - 1]).add(key);
+    }
     path.length = depth;
     path.push(key);
   }
@@ -29,7 +35,9 @@ export function lockChecksums(lock) {
   const checksums = new Map();
   for (const block of lock.split('[[package]]').slice(1)) {
     const field = (name) => new RegExp(`^${name} = "(.*)"$`, 'm').exec(block)?.[1];
-    if (field('checksum')) checksums.set(`${field('name')}@${field('version')}`, field('checksum'));
+    if (field('checksum')) {
+      checksums.set(`${field('name')}@${field('version')}`, field('checksum'));
+    }
   }
   return checksums;
 }
@@ -42,19 +50,23 @@ export function lockChecksums(lock) {
  */
 export function combine(metadata, trees, checksums) {
   const known = new Map(metadata.packages.map((item) => [`${item.name}@${item.version}`, item]));
-  const packages = new Map(),
-    roots = {};
+  const packages = new Map();
+  const roots = {};
   for (const [binary, edges] of Object.entries(trees)) {
     roots[binary] = [...edges.keys()][0];
     for (const [key, needs] of edges) {
       const item = known.get(key);
-      if (!item) throw new Error(`cargo metadata does not describe ${key}.`);
-      if (item.source !== null && item.source !== REGISTRY)
+      if (!item) {
+        throw new Error(`cargo metadata does not describe ${key}.`);
+      }
+      if (item.source !== null && item.source !== REGISTRY) {
         throw new Error(
           `${key} does not come from crates.io. Teach the SBOM about its source first.`,
         );
-      if (item.source !== null && !checksums.has(key))
+      }
+      if (item.source !== null && !checksums.has(key)) {
         throw new Error(`Cargo.lock has no checksum for ${key}.`);
+      }
       const entry = packages.get(key) ?? {
         name: item.name,
         version: item.version,
@@ -66,11 +78,13 @@ export function combine(metadata, trees, checksums) {
         licenseFile: item.license_file ?? null,
         dependencies: new Set(),
       };
-      for (const need of needs) entry.dependencies.add(need);
+      for (const need of needs) {
+        entry.dependencies.add(need);
+      }
       packages.set(key, entry);
     }
   }
-  return { roots, packages: new Map([...packages].sort(([a], [b]) => (a < b ? -1 : 1))) };
+  return { roots, packages: new Map([...packages].toSorted(([a], [b]) => (a < b ? -1 : 1))) };
 }
 
 /** Ask Cargo for one target's closure. Build scripts and procedural macros run at build time and are left out. `binaries` maps each binary to its package in the workspace at `root`. */

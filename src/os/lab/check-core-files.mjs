@@ -18,7 +18,9 @@ import { privateData } from '../tools/build/debian-os/private.mjs';
 
 const lab = process.argv[2] === '--lab';
 const [slot, boot, ...packs] = process.argv.slice(lab ? 3 : 2);
-if (!packs.length) throw new Error('No packs to check');
+if (packs.length === 0) {
+  throw new Error('No packs to check');
+}
 // A pack becomes part of the system, and early boot can start anything.
 const named = (part, problems) => problems.map((problem) => `${part}: ${problem}`);
 const secrets = (entries, read) => (lab ? [] : privateData(entries, read, hostname()));
@@ -41,7 +43,8 @@ try {
   const modules = entries
     .filter(({ path }) => path.startsWith(`${tree}kernel/`) && /\.ko(?:\.xz)?$/.test(path))
     .map(({ path }) => path.slice(tree.length));
-  let early, commandLine;
+  let early;
+  let commandLine;
   const earlyFiles = new Map();
   measureCore(
     slot,
@@ -91,8 +94,9 @@ try {
       (path) => `No reason to ship in early boot: ${path}`,
     ),
   ];
-  if (problems.length)
+  if (problems.length > 0) {
     throw new Error(`${problems.slice(0, 50).join('\n')}\n${problems.length} problems`);
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

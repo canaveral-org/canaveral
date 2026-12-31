@@ -37,7 +37,6 @@ import {
   cyclesOf,
   ownerOrderViolations,
   parseOwnerRank,
-  moduleRuleFindings,
   moduleRuleViolations,
   completeViolations,
   conversionReport,
@@ -166,7 +165,7 @@ test('core boundaries reject indirect internal crates and daemon HTTP clients', 
 test('the CLI links no workspace crate but the SDK outside its tests', () => {
   const edge = (pkg, ...kinds) => ({
     pkg,
-    dep_kinds: (kinds.length ? kinds : [null]).map((kind) => ({ kind })),
+    dep_kinds: (kinds.length > 0 ? kinds : [null]).map((kind) => ({ kind })),
   });
   const packageInfo = (name) => ({ id: name, name, dependencies: [] });
   const node = (id, deps = []) => ({ id, deps });
@@ -252,7 +251,7 @@ test('the CLI reaches a library of the SDK only through the SDK', () => {
 test('the CLI reaches an owner crate only behind the domain', () => {
   const edge = (pkg, ...kinds) => ({
     pkg,
-    dep_kinds: (kinds.length ? kinds : [null]).map((kind) => ({ kind })),
+    dep_kinds: (kinds.length > 0 ? kinds : [null]).map((kind) => ({ kind })),
   });
   const node = (id, deps = []) => ({ id, deps });
   const owner = 'canaveral-domain-foundation';
@@ -874,14 +873,16 @@ test('the committed registry is sorted, one entry per line, with known kinds', (
   const text = readFileSync(new URL('./boundaries.json', import.meta.url), 'utf8');
   const registry = JSON.parse(text);
   assert.equal(text, formatRegistry(registry));
-  assert.deepEqual(Object.keys(registry.kinds).sort(), [...kinds].sort());
+  assert.deepEqual(Object.keys(registry.kinds).toSorted(), [...kinds].toSorted());
   for (const [kind, allowed] of Object.entries(registry.kinds)) {
-    for (const target of allowed)
+    for (const target of allowed) {
       assert.ok(kinds.includes(target), `${kind} allows the unknown kind ${target}`);
+    }
   }
   assert.deepEqual(registry.kinds.contract, ['contract']);
-  for (const value of Object.values(registry.components))
+  for (const value of Object.values(registry.components)) {
     assert.ok(kinds.includes(parseComponent(value).kind), value);
+  }
   assert.equal(
     formatRegistry({ b: { y: ['b', 'a'], x: 'k' }, a: {} }),
     '{\n  "a": {},\n  "b": {\n    "x": "k",\n    "y": ["a", "b"]\n  }\n}\n',
@@ -1253,8 +1254,9 @@ test('the committed module map and persistence exceptions are well formed', () =
     assert.equal(typeof parseModuleEntry(value), 'object', `${key}: ${value}`);
   }
   assert.equal('recordAccessExceptions' in registry, false);
-  for (const issue of Object.values(registry.persistenceAccessExceptions))
+  for (const issue of Object.values(registry.persistenceAccessExceptions)) {
     assert.match(issue, /^CVRL-\d+/);
+  }
 });
 
 const familyRegistry = () => ({
@@ -1307,7 +1309,7 @@ test("a record family is named only in its owner's files", () => {
 });
 
 test('record family imports through use groups and aliases are caught', () => {
-  assert.deepEqual([...recordFamilyNames('use RecordKey::{Session, Setup as S};')].sort(), [
+  assert.deepEqual([...recordFamilyNames('use RecordKey::{Session, Setup as S};')].toSorted(), [
     'Session',
     'Setup',
   ]);
@@ -1316,7 +1318,7 @@ test('record family imports through use groups and aliases are caught', () => {
     ['LeaseCredential'],
   );
   assert.deepEqual(
-    [...recordFamilyNames('use super::RecordKey as K;\nfn f() { K::Setup(v); }')].sort(),
+    [...recordFamilyNames('use super::RecordKey as K;\nfn f() { K::Setup(v); }')].toSorted(),
     ['Setup'],
   );
   assert.deepEqual(
@@ -1355,10 +1357,12 @@ test('a stale or unnumbered record family exception fails', () => {
     ),
   );
   const committed = JSON.parse(readFileSync(new URL('./boundaries.json', import.meta.url), 'utf8'));
-  for (const issue of Object.values(committed.recordFamilyExceptions))
+  for (const issue of Object.values(committed.recordFamilyExceptions)) {
     assert.match(issue, /^CVRL-\d+$/);
-  for (const module of Object.values(committed.recordFamilies))
+  }
+  for (const module of Object.values(committed.recordFamilies)) {
     assert.ok(module in committed.modules, module);
+  }
 });
 
 const committed = () =>
@@ -1373,8 +1377,9 @@ test("the committed registry keeps Environment's records inside Environment", ()
     families.includes('EphemeralQueue') && families.includes('EphemeralService'),
     families.join(),
   );
-  for (const family of families)
+  for (const family of families) {
     assert.equal(registry.recordFamilies[family], 'canaveral-domain::apply::environment', family);
+  }
   const files = new Map([
     [
       'src/core/domain/src/apply/cluster/x.rs',
@@ -1438,7 +1443,7 @@ test('the owner graph accepts the permitted crate edges and rejects every other 
   };
   assert.deepEqual(ownerGraphViolations(metadata(permitted), registry), []);
   const { edges } = ownerGraph(metadata(permitted), registry);
-  assert.deepEqual([...edges.get('storage')].sort(), ['cluster', 'foundation']);
+  assert.deepEqual([...edges.get('storage')].toSorted(), ['cluster', 'foundation']);
   const seeded = {
     ...permitted,
     // Storage reaching up to Access.
@@ -1453,7 +1458,7 @@ test('the owner graph accepts the permitted crate edges and rejects every other 
     // A reverse edge for one platform, at build time.
     'crates/foundation-lib': [{ to: 'crates/cluster-lib', kind: 'build', target: 'cfg(unix)' }],
   };
-  assert.deepEqual(ownerGraphViolations(metadata(seeded), registry).sort(), [
+  assert.deepEqual(ownerGraphViolations(metadata(seeded), registry).toSorted(), [
     'crates/cluster-lib (cluster) depends on crates/env-lib (environment) (dev): cluster may not use environment',
     'crates/foundation-lib (foundation) depends on crates/cluster-lib (cluster) (build, for cfg(unix)): foundation may not use cluster',
     'crates/net-lib (network) depends on crates/store-lib (storage) (optional): network may not use storage',
@@ -1463,7 +1468,7 @@ test('the owner graph accepts the permitted crate edges and rejects every other 
 
 test('the owner graph is acyclic, Foundation is a leaf and no owner uses composition', () => {
   const graph = committed().owners;
-  assert.deepEqual(Object.keys(graph).sort(), [...owners].sort());
+  assert.deepEqual(Object.keys(graph).toSorted(), [...owners].toSorted());
   assert.deepEqual(graph.foundation, []);
   assert.deepEqual(
     graph.composition,
@@ -1963,6 +1968,7 @@ describe('seeded violations against the repository', () => {
       // A skipped test supplies no coverage, so a missing cargo fails.
       throw new Error(
         `The seeded boundary tests need cargo on PATH to read the workspace metadata: ${error.message}`,
+        { cause: error },
       );
     }
   });
@@ -1998,10 +2004,15 @@ describe('seeded violations against the repository', () => {
           !peer.startsWith('canaveral-domain::') ||
           peerEntry.status === 'unsplit' ||
           !fileOf(peer)
-        )
+        ) {
           continue;
-        if (peer === key || peer.startsWith(`${key}::`) || key.startsWith(`${peer}::`)) continue;
-        if (!(registry.owners[entry.owners[0]] ?? []).includes(peerEntry.owners[0])) continue;
+        }
+        if (peer === key || peer.startsWith(`${key}::`) || key.startsWith(`${peer}::`)) {
+          continue;
+        }
+        if (!(registry.owners[entry.owners[0]] ?? []).includes(peerEntry.owners[0])) {
+          continue;
+        }
         const child = declaredModules(read(fileOf(peer))).modules.find(
           (name) => !(`${peer}::${name}` in registry.modules),
         );
@@ -2010,7 +2021,9 @@ describe('seeded violations against the repository', () => {
           break;
         }
       }
-      if (seed) break;
+      if (seed) {
+        break;
+      }
     }
     assert.ok(seed, 'no converted module with a permitted peer that has a private submodule');
     const path = fileOf(seed.key);

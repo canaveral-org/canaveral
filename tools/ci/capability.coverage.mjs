@@ -36,7 +36,7 @@ export const rustRuns = [
 
 export function derive(add, rustMembers, read) {
   const variant = /^    ([A-Z][A-Za-z0-9_]*)[ \t]*[({,=]/gm;
-  const snakeCase = (name) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+  const snakeCase = (name) => name.replaceAll(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
   const constants = (path, pattern) => [...read(path).matchAll(pattern)].map((match) => match[1]);
 
   add('capability-operation', constants(`${capability}/src/lib.rs`, /=> "([a-z]+\.[a-z_]+)":/g));

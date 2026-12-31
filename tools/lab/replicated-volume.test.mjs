@@ -15,10 +15,18 @@ const id = (slot) => ids.indexOf(slot);
 const baseBoot = 'ae194d92-c22e-43e8-be08-35c8507265e';
 function status(run, slot, { leader, blank, partition, open }) {
   const role = (s) => (s === leader || (s === 'a' && partition && open) ? 'Primary' : 'Secondary');
-  const disk = (s) => (s === 'c' ? 'Diskless' : blank ? 'Inconsistent' : 'UpToDate');
-  const endpoint = (s) => ({ address: '10.77.0.' + (1 + id(s)), port: 7789, family: 'ipv4' });
+  const disk = (s) => {
+    if (s === 'c') {
+      return 'Diskless';
+    }
+    if (blank) {
+      return 'Inconsistent';
+    }
+    return 'UpToDate';
+  };
+  const endpoint = (s) => ({ address: `10.77.0.${1 + id(s)}`, port: 7789, family: 'ipv4' });
   return {
-    name: 'cvl-' + run,
+    name: `cvl-${run}`,
     'node-id': id(slot),
     role: role(slot),
     devices: [
@@ -69,73 +77,92 @@ async function trial(change = () => {}, cleanup = false) {
     (run) =>
     async ({ role, verb }) => {
       const slot = { target: 'a', first: 'b', second: 'c' }[role];
-      calls.push(slot + ':' + verb);
+      calls.push(`${slot}:${verb}`);
       const block = (s) =>
         blockDigest(run, state.newData && (s === 'b' || state.healed) ? 'second' : 'first');
       const result = { slot, verb, code: 0, state, value: verb, run };
       switch (verb) {
-        case 'preflight':
+        case 'preflight': {
           result.value = 'ready';
           break;
-        case 'prepare':
+        }
+        case 'prepare': {
           result.value = 'prepared';
           break;
-        case 'status':
+        }
+        case 'status': {
           result.value = status(run, slot, state);
           break;
-        case 'seed':
+        }
+        case 'seed': {
           state.blank = false;
           result.value = 'seeded';
           break;
-        case 'primary':
+        }
+        case 'primary': {
           state.leader = slot;
           break;
-        case 'hold':
+        }
+        case 'hold': {
           state.open = true;
           result.value = block(slot);
           break;
-        case 'isolate':
+        }
+        case 'isolate': {
           state.partition = true;
           result.value = 'isolated';
           break;
+        }
         case 'reject-1':
-        case 'reject-2':
+        case 'reject-2': {
           result.value = 'pwrite:EIO';
           break;
+        }
         case 'read':
-        case 'raw':
+        case 'raw': {
           result.value = block(slot);
           break;
-        case 'replace':
+        }
+        case 'replace': {
           state.newData = true;
           result.value = block(slot);
           break;
-        case 'release':
+        }
+        case 'release': {
           state.open = false;
           result.value = 'released';
           break;
-        case 'secondary':
-          if (state.leader === slot) state.leader = null;
+        }
+        case 'secondary': {
+          if (state.leader === slot) {
+            state.leader = null;
+          }
           break;
-        case 'heal':
+        }
+        case 'heal': {
           state.healed = true;
           state.partition = false;
           result.value = 'healed';
           break;
-        case 'down':
+        }
+        case 'down': {
           state.down++;
           break;
-        case 'cleanup':
+        }
+        case 'cleanup': {
           result.value = 'clean';
           break;
-        case 'up':
+        }
+        case 'up': {
           break;
-        default:
+        }
+        default: {
           assert.fail('unknown operation');
+        }
       }
       change(result);
       const value = typeof result.value === 'object' ? JSON.stringify(result.value) : result.value;
-      const line = [run, slot, verb, baseBoot + slot, calls.length + '.00', value].join(' ') + '\n';
+      const line = `${[run, slot, verb, baseBoot + slot, `${calls.length}.00`, value].join(' ')}\n`;
       return {
         code: result.code,
         stdout: line,
@@ -204,7 +231,9 @@ test('replicated volume requires the right disk, both peer views and a diskless 
     },
   ]) {
     const result = await trial(({ slot, state, value, verb }) => {
-      if (slot === 'a' && verb === 'status' && !state.blank) breakView(value);
+      if (slot === 'a' && verb === 'status' && !state.blank) {
+        breakView(value);
+      }
     });
     assert.notEqual(result.code, 0);
     assert.ok(!result.calls.includes('a:hold'));
@@ -213,8 +242,9 @@ test('replicated volume requires the right disk, both peer views and a diskless 
 test('replicated volume requires quorum on the replacement and its loss on the old primary', async () => {
   for (const expected of ids) {
     const result = await trial(({ slot, state, value, verb }) => {
-      if (verb === 'status' && slot === expected && state.partition)
+      if (verb === 'status' && slot === expected && state.partition) {
         value.devices[0].quorum = slot === 'a';
+      }
     });
     assert.equal(result.code, 3);
     assert.ok(!result.calls.includes('b:primary'));
@@ -226,7 +256,9 @@ test('replicated volume refuses a closed writer, hung write or error outside pwr
       assert.equal(
         (
           await trial((event) => {
-            if (event.verb === verb) event.value = value;
+            if (event.verb === verb) {
+              event.value = value;
+            }
           })
         ).code,
         value ? 1 : 3,
@@ -235,7 +267,9 @@ test('replicated volume refuses a closed writer, hung write or error outside pwr
     assert.equal(
       (
         await trial((event) => {
-          if (event.verb === verb) event.timedOut = true;
+          if (event.verb === verb) {
+            event.timedOut = true;
+          }
         })
       ).code,
       3,
@@ -244,7 +278,9 @@ test('replicated volume refuses a closed writer, hung write or error outside pwr
   assert.equal(
     (
       await trial(({ verb, state, value, slot }) => {
-        if (verb === 'status' && state.open && slot === 'a') value.devices[0].open = false;
+        if (verb === 'status' && state.open && slot === 'a') {
+          value.devices[0].open = false;
+        }
       })
     ).code,
     3,
@@ -254,14 +290,17 @@ test('replicated volume catches stale bytes even if a later resync would mask th
   for (const point of ['before', 'isolated', 'after', 'offline']) {
     const result = await trial((event) => {
       const { state: s, verb, slot, run } = event;
-      if (verb !== 'raw') return;
+      if (verb !== 'raw') {
+        return;
+      }
       if (
         (point === 'before' && !s.partition && !s.healed && slot === 'b') ||
         (point === 'isolated' && s.newData && s.partition && slot === 'a') ||
         (point === 'after' && s.healed && !s.down && slot === 'b') ||
         (point === 'offline' && s.down === 3 && slot === 'a')
-      )
+      ) {
         event.value = blockDigest(run, 'stale');
+      }
     });
     assert.equal(result.code, 1);
     assert.ok(result.data.cleanup.clean);
@@ -269,14 +308,14 @@ test('replicated volume catches stale bytes even if a later resync would mask th
 });
 test('replicated volume rejects a stale boot, alias guest, wrong run or malformed record', () => {
   const run = '0123456789abcdef';
-  const line = [run, 'a', 'up', baseBoot + 'a', '34.90', 'up\n'].join(' ');
+  const line = [run, 'a', 'up', `${baseBoot}a`, '34.90', 'up\n'].join(' ');
   const boots = {};
   assert.equal(record(line, 'a', 'up', run, boots), 'up');
   for (const bad of [
     line + line,
     line.trim(),
     line.replace('34.90', '31.21'),
-    line.replace(baseBoot + 'a', baseBoot + 'b'),
+    line.replace(`${baseBoot}a`, `${baseBoot}b`),
     line.replace('34.90', 'NaN'),
     line.replace(' a ', ' c '),
     line.replace(' up ', ' raw '),
@@ -288,17 +327,23 @@ test('replicated volume rejects a stale boot, alias guest, wrong run or malforme
 });
 test('replicated volume refuses a guest before preparation and cleans failures on every touched guest', async () => {
   const refuse = await trial((event) => {
-    if (event.slot === 'c' && event.verb === 'preflight') event.code = 2;
+    if (event.slot === 'c' && event.verb === 'preflight') {
+      event.code = 2;
+    }
   });
   assert.equal(refuse.code, 2);
   assert.deepEqual(refuse.calls, ['a:preflight', 'b:preflight', 'c:preflight']);
   const interrupt = await trial((event) => {
-    if (event.verb === 'isolate') event.aborted = true;
+    if (event.verb === 'isolate') {
+      event.aborted = true;
+    }
   });
   assert.equal(interrupt.code, 4);
   assert.deepEqual(interrupt.calls.slice(-3), ['a:cleanup', 'b:cleanup', 'c:cleanup']);
   const residue = await trial((event) => {
-    if (event.verb === 'cleanup' && event.slot === 'b') event.code = 1;
+    if (event.verb === 'cleanup' && event.slot === 'b') {
+      event.code = 1;
+    }
   });
   assert.equal(residue.code, 1);
   assert.deepEqual(residue.data.cleanup, { clean: false, residues: ['b'] });
@@ -316,7 +361,7 @@ test('replicated volume uses the guest byte pattern and refuses an unmarked mach
   for (const name of ['first', 'second', 'stale']) {
     const data = spawnSync('/bin/bash', [
       '-ec',
-      'run=$1\n' + pattern + '\npattern "$2"',
+      `run=$1\n${pattern}\npattern "$2"`,
       'pattern',
       run,
       name,

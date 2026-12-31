@@ -353,10 +353,10 @@ async fn review_groups_align_each_sentence_with_its_own_take_back_action(cx: &mu
         VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            for (index, count) in [(0usize, 2usize), (1, 1)] {
+            for (index, count) in [(0_usize, 2_usize), (1, 1)] {
                 let mut group = window.within(("review-group", index));
                 let heading = group.find("review-group-heading").bounds();
-                let note = group.find(("review-group-note", 0usize)).bounds();
+                let note = group.find(("review-group-note", 0_usize)).bounds();
                 let mut previous = note.bottom();
                 assert!(note.top() >= heading.bottom());
                 for entry in 0..count {
@@ -408,7 +408,7 @@ async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
             .body
             .pointer("/spec/workload/config/containers/0/volumes");
         let volumes = volumes.unwrap().as_array().unwrap();
-        let [new] = &volumes[..] else {
+        let [new] = &**volumes else {
             panic!("one goes and one comes: {volumes:?}");
         };
         assert_ne!(new["id"], json!(drawing.volume));
@@ -553,7 +553,7 @@ async fn an_expired_answer_to_an_old_canvas_edit_cannot_end_a_new_session(cx: &m
         })
     };
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx));
     });
     for _ in 0..5_000 {
         cx.run_until_parked();
@@ -839,7 +839,7 @@ async fn a_draft_can_be_taken_back_when_someone_else_takes_its_folder(cx: &mut T
     let tree = drawing.says(cx);
     assert!(tree.contains(why), "{tree}");
     assert!(tree.contains("in /data."), "{tree}");
-    click(cx, drawing.window, ("take-back-draft", 0usize));
+    click(cx, drawing.window, ("take-back-draft", 0_usize));
     assert!(!drawing.says(cx).contains(WAITS));
     assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
 }

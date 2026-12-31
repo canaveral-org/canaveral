@@ -634,13 +634,14 @@ pub(super) async fn compose(
                 &super::lab_profile::Source::guest(),
                 replica.installation_id(),
             )?;
-            match &profile {
-                Some(profile) => tracing::info!(
+            if let Some(profile) = &profile {
+                tracing::info!(
                     condition = "lab_loss_timing_profile_loaded",
                     version = profile.version,
                     digest = %node_enrolment::loss_detector::digest(profile),
-                ),
-                None => tracing::info!(condition = "lab_loss_timing_profile_absent"),
+                );
+            } else {
+                tracing::info!(condition = "lab_loss_timing_profile_absent");
             }
             profile
         }
@@ -750,7 +751,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         () = node_enrolment::system::run(&state, canaverald::node_system::SOCKET.as_ref(), None, true) => Err(local("machine system reports stopped")),
         // Boxed, like the control role: its future is too deep to lay out inline.
         () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Member(&state))) => Err(local("AI model downloads stopped")),
-        _ = monitor.run_member() => Err(local("local status monitor stopped")),
+        () = monitor.run_member() => Err(local("local status monitor stopped")),
     }
 }
 
@@ -1132,7 +1133,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             };
             let result = tokio::select! {
                 () = store_stopped => Err(local(STORE_STOPPED)),
-                _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled(), &backup_status) => Err(local("local status monitor stopped")),
+                () = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled(), &backup_status) => Err(local("local status monitor stopped")),
                 result = control_plane => result,
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
@@ -1142,8 +1143,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     store: &store, signal: change_signal.as_ref(), node: bootstrap.node.actor(),
                 })) => Err(local("AI model downloads stopped")),
                 result = inventory => result,
-                _ = replica_transport => Err(local("replication trust refresh stopped")),
-                _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
+                () = replica_transport => Err(local("replication trust refresh stopped")),
+                () = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
                 () = backups => Err(local("state backups stopped")),
                 () = secrets_key => Err(local("sharing the secrets key stopped")),

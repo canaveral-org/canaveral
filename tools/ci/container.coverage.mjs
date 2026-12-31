@@ -128,12 +128,12 @@ export function derive(add, rustMembers) {
     ...rustMembers(contract, 'pub trait ContainerRuntime', /^    fn (\w+)\b/gm),
     ...runtimeMethods
       .filter((method) => method !== 'create_with_registry_images')
-      .map((method) => 'Runtime.' + method),
+      .map((method) => `Runtime.${method}`),
     ...rustMembers(network, 'mod linux\\b', /^        pub fn (\w+)\b/gm).map(
-      (method) => 'AttachedNetwork.' + method,
+      (method) => `AttachedNetwork.${method}`,
     ),
     ...rustMembers(watchdog, 'impl StopWatchdog\\b', publicMethods).map(
-      (method) => 'StopWatchdog.' + method,
+      (method) => `StopWatchdog.${method}`,
     ),
   ]);
   for (const [kind, type] of [
@@ -160,19 +160,17 @@ export function derive(add, rustMembers) {
     'ResolvedImage',
     'PulledImage',
   ].flatMap((type) =>
-    rustMembers(registry, 'impl ' + type + '\\b', publicMethods).map(
-      (method) => type + '.' + method,
-    ),
+    rustMembers(registry, `impl ${type}\\b`, publicMethods).map((method) => `${type}.${method}`),
   );
   registryMethods.push(
     ...rustMembers(registry, 'pub trait RegistryCredentials', /^    fn (\w+)\b/gm).map(
-      (method) => 'RegistryCredentials.' + method,
+      (method) => `RegistryCredentials.${method}`,
     ),
   );
   registryMethods.push(
     ...runtimeMethods
       .filter((method) => method === 'create_with_registry_images')
-      .map((method) => 'Runtime.' + method),
+      .map((method) => `Runtime.${method}`),
   );
   add('registry-operation', registryMethods);
   add('registry-error', rustMembers(registry, 'pub enum PullError', /^    ([A-Z]\w*)[,(]/gm));

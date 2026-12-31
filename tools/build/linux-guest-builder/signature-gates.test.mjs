@@ -31,18 +31,18 @@ test('Rust detached-signature gate rejects failed verification', (t) => {
         ...process.env,
         BUILD: root,
         INPUTS: join(root, 'inputs'),
-        PATH: join(root, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(root, 'bin')}:${process.env.PATH}`,
       },
       encoding: 'utf8',
     },
   );
   assert.notEqual(result.status, 0);
-  assert(existsSync(join(root, 'inputs', 'verify-attempted')));
-  assert(!existsSync(join(root, 'rust')), 'installer destination created before authentication');
+  assert.ok(existsSync(join(root, 'inputs', 'verify-attempted')));
+  assert.ok(!existsSync(join(root, 'rust')), 'installer destination created before authentication');
 });
 
 for (const mode of ['fetched primary mismatch', 'VALIDSIG primary mismatch']) {
-  test('Rust authentication refuses ' + mode + ' even when gpg succeeds', (t) => {
+  test(`Rust authentication refuses ${mode} even when gpg succeeds`, (t) => {
     const root = mkdtempSync(join(tmpdir(), 'canaveral-fingerprint-gate-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     mkdirSync(join(root, 'inputs'));
@@ -74,13 +74,13 @@ exit 0
           ...process.env,
           BUILD: root,
           INPUTS: join(root, 'inputs'),
-          PATH: join(root, 'bin') + ':' + process.env.PATH,
+          PATH: `${join(root, 'bin')}:${process.env.PATH}`,
         },
         encoding: 'utf8',
       },
     );
     assert.notEqual(result.status, 0);
-    assert(!existsSync(join(root, 'rust')));
+    assert.ok(!existsSync(join(root, 'rust')));
   });
 }
 test('Debian status refuses an unpinned primary even in a valid keyring', (t) => {
@@ -110,7 +110,7 @@ test('complete signature gate refuses missing kernel input before acceptance', (
     { env: { ...process.env, INPUTS: root }, encoding: 'utf8' },
   );
   assert.notEqual(result.status, 0);
-  assert(!existsSync(join(root, 'authenticated-inputs.json')));
+  assert.ok(!existsSync(join(root, 'authenticated-inputs.json')));
 });
 
 test('archive content comparison rejects changed source bytes', async () => {
@@ -123,7 +123,7 @@ test('archive content comparison rejects changed source bytes', async () => {
   for (let offset = 0; offset + 512 < changed.length;) {
     const header = changed.subarray(offset, offset + 512);
     const size =
-      parseInt(header.subarray(124, 136).toString().replace(/\0.*$/s, '').trim(), 8) || 0;
+      Number.parseInt(header.subarray(124, 136).toString().replace(/\0.*$/s, '').trim(), 8) || 0;
     const type = header[156];
     offset += 512;
     if (type === 48 || type === 0) {
@@ -151,19 +151,19 @@ test('formatter archives require signed-index hashes and a retained dependency c
     index,
     `Package: e2fsprogs\nVersion: fixture\nArchitecture: arm64\nSHA256: ${hash}\n\n`,
   );
-  writeFileSync(join(root, 'packages', hash + '.deb'), 'tampered');
+  writeFileSync(join(root, 'packages', `${hash}.deb`), 'tampered');
   writeFileSync(join(root, 'packages.tsv'), `e2fsprogs=fixture:arm64\tpackages/${hash}.deb\n`);
   assert.notEqual(verify().status, 0);
-  rmSync(join(root, 'packages', hash + '.deb'));
+  rmSync(join(root, 'packages', `${hash}.deb`));
   // Synthetic hashes model an already authenticated Packages index, not real packages.
   const { createHash } = crypto;
   const actual = createHash('sha256').update('fixture').digest('hex');
-  writeFileSync(join(root, 'packages', actual + '.deb'), 'fixture');
+  writeFileSync(join(root, 'packages', `${actual}.deb`), 'fixture');
   writeFileSync(join(root, 'packages.tsv'), `e2fsprogs=fixture:arm64\tpackages/${actual}.deb\n`);
   const stanza = `Package: e2fsprogs\nVersion: fixture\nArchitecture: arm64\nSHA256: ${actual}\n`;
-  writeFileSync(index, stanza + 'Depends: missing-lib (>= 1)\n\n');
+  writeFileSync(index, `${stanza}Depends: missing-lib (>= 1)\n\n`);
   assert.notEqual(verify().status, 0);
-  writeFileSync(index, stanza + '\n');
+  writeFileSync(index, `${stanza}\n`);
   assert.equal(verify().status, 0);
 });
 
@@ -187,7 +187,7 @@ test('apt keyring refuses an extra unpinned primary', (t) => {
         resolve('tools/build/linux-guest-builder/signature-policy.sh'),
         join(root, 'apt.gpg'),
       ],
-      { env: { ...process.env, PATH: join(root, 'bin') + ':' + process.env.PATH } },
+      { env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}` } },
     );
     assert.equal(result.status === 0, !extra);
   }

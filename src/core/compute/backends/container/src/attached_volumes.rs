@@ -273,7 +273,7 @@ mod tests {
             (vec![secrets.clone(), launcher], &["/run/canaveral"]),
             (vec![secrets.clone()], &["/run/secrets"]),
             (vec![secrets.clone()], &["/run/secrets/more"]),
-            (vec![data.clone(), secrets.clone()], &["/var/lib/data/x"]),
+            (vec![data.clone(), secrets], &["/var/lib/data/x"]),
             (vec![data, mount(8, crate::SECRETS_DIRECTORY, true)], &[]),
         ] {
             assert!(

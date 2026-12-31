@@ -22,7 +22,7 @@ import {
 } from './host-loss.mjs';
 import { timingSummary } from './loss-timing.mjs';
 
-const names = ['c1', 'c2', 'c3', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'c2', 'c3', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const original = '40000000-0000-0000-0000-000000000001';
@@ -59,7 +59,7 @@ function receipt(options = {}) {
         host_link: 'cvl-mesh-host',
         interface: 'cnvwg0',
         endpoint: `198.18.124.${i < 3 ? i + 1 : i + 2}`,
-        port: 51820,
+        port: 51_820,
       },
       ...(i >= 3 && { placement: { roster_loaded: true } }),
     })),
@@ -205,7 +205,7 @@ test('phase1 host loss plan requires the three-voter deployment, placed hosts, a
 test('phase1 host loss checks harness ownership of all five slots and parses fault run logs', () => {
   const header = 'NAME\tOWNER\tSTATE\tSTATUS\n';
   const rows = names.map((name) => `${name}\tlab\tready\tRunning`).join('\n');
-  labSlotsReady(header + rows + '\ncvl-lab-c4\tlab\tready\tStopped\n');
+  labSlotsReady(`${header + rows}\ncvl-lab-c4\tlab\tready\tStopped\n`);
   assert.throws(() => labSlotsReady(rows), /Unexpected lab list/);
   assert.throws(
     () => labSlotsReady(header + rows.replace('cvl-lab-h2\tlab', 'cvl-lab-h2\tforeign')),
@@ -249,8 +249,11 @@ function world(planned, scenario = {}) {
   const advance = (ns) => {
     clock += ns;
     for (const timer of timers.splice(0)) {
-      if (clock >= timer.at) timer.resolve();
-      else timers.push(timer);
+      if (clock >= timer.at) {
+        timer.resolve();
+      } else {
+        timers.push(timer);
+      }
     }
   };
   const after = (ns) => new Promise((resolve) => timers.push({ at: clock + ns, resolve }));
@@ -272,22 +275,25 @@ function world(planned, scenario = {}) {
       state.killedAt !== null &&
       clock > state.killedAt &&
       scenario.killRestarts !== false
-    )
+    ) {
       base = '6';
+    }
     if (
       guest === target.guest &&
       scenario.restartAfterFault &&
       state.lostAt !== null &&
       clock > state.lostAt
-    )
+    ) {
       base = '7';
+    }
     if (
       guest === survivor.guest &&
       scenario.survivorRestart &&
       state.lostAt !== null &&
       clock > state.lostAt
-    )
+    ) {
       base = '8';
+    }
     return base.repeat(32);
   };
   const row = (at, extra = {}) => ({
@@ -302,11 +308,14 @@ function world(planned, scenario = {}) {
     ...extra,
   });
   const receipts = (guest) => {
-    if (guest !== 'cvl-lab-c1' || scenario.noGrant) return [];
+    if (guest !== 'cvl-lab-c1' || scenario.noGrant) {
+      return [];
+    }
     const rows = [];
     const until = state.lostAt === null ? clock : (state.poweredAt ?? state.lostAt);
-    for (let at = t0 - 60n * second; at <= until && at <= clock; at += 5n * second)
+    for (let at = t0 - 60n * second; at <= until && at <= clock; at += 5n * second) {
       rows.push(row(at));
+    }
     const rep = repAt();
     if (rep !== null && clock >= rep && !scenario.noReplacement) {
       const sender = { nodeId: scenario.replacementOnTarget ? target.node_id : survivor.node_id };
@@ -328,7 +337,9 @@ function world(planned, scenario = {}) {
         );
       }
     }
-    return rows.sort((a, b) => (BigInt(a.received.boot_ns) < BigInt(b.received.boot_ns) ? -1 : 1));
+    return rows.toSorted((a, b) =>
+      BigInt(a.received.boot_ns) < BigInt(b.received.boot_ns) ? -1 : 1,
+    );
   };
   const io = {
     calls,
@@ -336,10 +347,15 @@ function world(planned, scenario = {}) {
     written,
     files,
     state,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     async sleep(ms, signal) {
-      if (!signal?.aborted) advance(BigInt(Math.round(ms * 1e6)));
+      if (!signal?.aborted) {
+        advance(BigInt(Math.round(ms * 1e6)));
+      }
       await new Promise((resolve) => setImmediate(resolve));
     },
     mkdir: (path) => calls.push(['mkdir', path]),
@@ -355,7 +371,7 @@ function world(planned, scenario = {}) {
         throw new Error('Guest transfer or verification failed.');
       }
       switch (operation) {
-        case 'inspect':
+        case 'inspect': {
           return {
             build_sha256: 'a'.repeat(64),
             address: slot.management_ipv4,
@@ -368,10 +384,13 @@ function world(planned, scenario = {}) {
               node_id: slot.node_id,
             },
           };
-        case 'status':
+        }
+        case 'status': {
           if (slot.guest === 'cvl-lab-c1' && state.lostAt !== null) {
             state.rounds++;
-            if (state.rounds === scenario.interruptAtRound) signals.emit('SIGTERM');
+            if (state.rounds === scenario.interruptAtRound) {
+              signals.emit('SIGTERM');
+            }
           }
           return {
             boot_id: slot.boot_id,
@@ -383,6 +402,7 @@ function world(planned, scenario = {}) {
                 scenario.mismatch === slot.guest ? scenario.applied : planned.profile.applied,
             }),
           };
+        }
         case 'host-loss-units': {
           const frozen =
             slot === target &&
@@ -406,7 +426,7 @@ function world(planned, scenario = {}) {
               slot.role === 'host' ? unit(slot === target ? 'a'.repeat(32) : 'b'.repeat(32)) : null,
           };
         }
-        case 'proof4-clock':
+        case 'proof4-clock': {
           return {
             boot: slot.boot_id,
             boottime_ns: rounded(),
@@ -419,8 +439,10 @@ function world(planned, scenario = {}) {
               time_daemons: ['systemd-timesyncd'],
             },
           };
-        case 'proof4-receipts':
+        }
+        case 'proof4-receipts': {
           return receipts(slot.guest);
+        }
         case 'proof4-supervisor': {
           if (slot === survivor) {
             const rep = repAt();
@@ -452,8 +474,9 @@ function world(planned, scenario = {}) {
           const stop = stopAt();
           return { populated: args[0] === original && (stop === null || clock < stop) };
         }
-        default:
-          throw new Error('unexpected deploy operation ' + operation);
+        default: {
+          throw new Error(`unexpected deploy operation ${operation}`);
+        }
       }
     },
     async conditions(slot, since) {
@@ -467,24 +490,26 @@ function world(planned, scenario = {}) {
           node: target.node_id,
           realtime_us: String(at - 10_000_000n),
         });
-        if (!scenario.noReplacement)
+        if (!scenario.noReplacement) {
           core.push({
             condition: 'protected_host_loss_recorded',
             node: target.node_id,
             realtime_us: String(at),
           });
-        else
+        } else {
           core.push({
             condition: 'no_qualified_timing_profile',
             node: target.node_id,
             realtime_us: String(at),
           });
-        if (scenario.falseLoss)
+        }
+        if (scenario.falseLoss) {
           core.push({
             condition: 'protected_host_loss_recorded',
             node: survivor.node_id,
             realtime_us: String(at),
           });
+        }
       }
       return { core, supervisor: slot.role === 'host' ? [] : null };
     },
@@ -508,7 +533,7 @@ function world(planned, scenario = {}) {
           `id=${cutId}\nmode=paths\nfrom=${args[1]}\nto=${args[2]}\nseconds=${args[6]}\nstarted=x\n`,
         );
         files.set(
-          join(dir, args[1] + '.log'),
+          join(dir, `${args[1]}.log`),
           `2026-12-20T00:00:00Z uptime=1.00 id=${cutId} ready\n`,
         );
         state.cut = { dir, resolve };
@@ -516,8 +541,9 @@ function world(planned, scenario = {}) {
         const { dir, resolve: ended } = state.cut;
         files.set(
           join(dir, 'run.log'),
-          files.get(join(dir, 'run.log')) +
-            'heal_requested=x\nfinished=x\ncleanup_status=0\nstatus=0\n',
+          `${files.get(
+            join(dir, 'run.log'),
+          )}heal_requested=x\nfinished=x\ncleanup_status=0\nstatus=0\n`,
         );
         ended({ code: 0 });
         resolve({ code: 0 });
@@ -547,7 +573,7 @@ function world(planned, scenario = {}) {
         );
         resolve({ code: 0 });
       } else {
-        throw new Error('unexpected lab command ' + args.join(' '));
+        throw new Error(`unexpected lab command ${args.join(' ')}`);
       }
       calls.push(['lab-base', base]);
       return { done };
@@ -563,8 +589,8 @@ async function run(overrides = {}, scenario = {}) {
   let error;
   try {
     evidence = await runHostLoss(planned, io, '/evidence/run');
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
   return { planned, io, evidence: evidence ?? io.written['/evidence/run/host-loss.json'], error };
 }
@@ -597,8 +623,8 @@ test('phase1 host loss requires matching applied timing on every voter throughou
       meshDrain: {
         observerErrorNs: 7,
         survivorClockLossNs: 6,
-        fastObserverPpm: 1000002,
-        slowSurvivorPpm: 999998,
+        fastObserverPpm: 1_000_002,
+        slowSurvivorPpm: 999_998,
       },
       executions: {},
       evidence: 'durable local status fixture',
@@ -858,9 +884,9 @@ test('phase1 host loss fails a second or misplaced replacement or a false loss a
   );
   assert.equal(
     reassess((copy) => {
-      copy.rounds.forEach((round) => {
+      for (const round of copy.rounds) {
         delete round.replacement_scope;
-      });
+      }
     }).verdict,
     'inconclusive',
   );
@@ -895,13 +921,15 @@ test('phase1 host loss leaves no heal or child drain timer pending after success
   const planned = plan();
   const io = world(planned);
   const real = defaultIo(receipt()).sleep;
-  const bounds = [hostLossLimits.heal_wait_s * 1000, hostLossLimits.child_margin_s * 1000];
+  const bounds = new Set([hostLossLimits.heal_wait_s * 1000, hostLossLimits.child_margin_s * 1000]);
   const simulated = io.sleep;
   const started = [];
   let pending = 0;
   // Only the two bounds that race a lab child run on real timers.
   io.sleep = (ms, signal) => {
-    if (!bounds.includes(ms)) return simulated(ms, signal);
+    if (!bounds.has(ms)) {
+      return simulated(ms, signal);
+    }
     started.push(ms);
     pending++;
     return real(ms, signal).finally(() => {
@@ -925,11 +953,12 @@ test('phase1 guest reports only validated daemon and supervisor unit identities'
     bin,
     join(guest, 'opt/canaveral-lab-managed'),
     join(guest, 'proc/sys/kernel/random'),
-  ])
+  ]) {
     mkdirSync(dir, { recursive: true });
-  writeFileSync(join(guest, 'proc/sys/kernel/random/boot_id'), boot(4) + '\n');
+  }
+  writeFileSync(join(guest, 'proc/sys/kernel/random/boot_id'), `${boot(4)}\n`);
   const owner = (slot) =>
-    JSON.stringify({ build_sha256: pin, guest: 'cvl-lab-' + slot, address: '192.168.104.11' });
+    JSON.stringify({ build_sha256: pin, guest: `cvl-lab-${slot}`, address: '192.168.104.11' });
   const stub = (name, body) => writeFileSync(join(bin, name), body, { mode: 0o755 });
   stub('uname', '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac\n');
   stub('ip', '#!/bin/sh\necho \'[{"addr_info":[{"local":"192.168.104.11"}]}]\'\n');
@@ -951,7 +980,7 @@ esac
     'utf8',
   )
     .replaceAll('$EUID == 0', '1 == 1')
-    .replaceAll(/\/(?:opt|var|run|usr|etc|proc)\//g, (match) => '$LAB_GUEST' + match);
+    .replaceAll(/\/(?:opt|var|run|usr|etc|proc)\//g, (match) => `$LAB_GUEST${match}`);
   const call = (slot, endpoint, env = {}, args = []) => {
     writeFileSync(join(guest, 'opt/canaveral-lab-managed/owner'), owner(slot));
     return spawnSync(
@@ -962,7 +991,7 @@ esac
         'phase1-deploy-guest',
         '--privileged',
         pin,
-        'cvl-lab-' + slot,
+        `cvl-lab-${slot}`,
         endpoint,
         'host-loss-units',
         ...args,
@@ -970,7 +999,7 @@ esac
       {
         cwd: guest,
         encoding: 'utf8',
-        env: { ...process.env, PATH: bin + ':' + process.env.PATH, LAB_GUEST: guest, ...env },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LAB_GUEST: guest, ...env },
       },
     );
   };
@@ -1036,7 +1065,7 @@ test('phase1 host loss entry point refuses without the phase1 lab profile or own
     '--timing-profile=p.json',
     join(root, 'run'),
   ];
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   delete env.CANAVERAL_LAB_PROFILE;
   const unprofiled = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env });
   assert.equal(unprofiled.status, 1);

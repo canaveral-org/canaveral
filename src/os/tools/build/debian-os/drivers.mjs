@@ -221,8 +221,9 @@ export function planDrivers(root, release) {
   const modules = [...dependencies.keys()];
   const placed = new Map(modules.map((module) => [module, driverGroup(module)]));
   const unplaced = modules.filter((module) => placed.get(module).group === 'review');
-  if (unplaced.length)
+  if (unplaced.length > 0) {
     throw new Error(`Drivers without a rule in drivers.mjs:\n${unplaced.join('\n')}`);
+  }
 
   // A soft dependency names a module or one of its aliases. The driver works
   // without some of them, but r8169 for one never finds its link chip.
@@ -230,13 +231,16 @@ export function planDrivers(root, release) {
   for (const line of lines('modules.alias')) {
     const [, alias, name] = line.split(/\s+/);
     const module = providers.get(name?.replaceAll('-', '_'));
-    if (alias && module && !/[*?[]/.test(alias))
+    if (alias && module && !/[*?[]/.test(alias)) {
       providers.set(alias, [...(providers.get(alias) ?? []), ...module]);
+    }
   }
   for (const line of lines('modules.softdep')) {
     const [kind, owner, ...requests] = line.split(/\s+/);
     const module = kind === 'softdep' && providers.get(owner.replaceAll('-', '_'))?.[0];
-    if (!module) continue;
+    if (!module) {
+      continue;
+    }
     for (const request of requests.filter((name) => !/^(?:pre|post):$/.test(name))) {
       dependencies
         .get(module)
@@ -249,8 +253,11 @@ export function planDrivers(root, release) {
       modules.filter((module) => groups.includes(placed.get(module).group) && !without.has(module)),
     );
     for (const module of selected) {
-      for (const dependency of dependencies.get(module) ?? [])
-        if (!without.has(dependency)) selected.add(dependency);
+      for (const dependency of dependencies.get(module) ?? []) {
+        if (!without.has(dependency)) {
+          selected.add(dependency);
+        }
+      }
     }
     return selected;
   };

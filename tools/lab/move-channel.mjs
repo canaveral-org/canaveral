@@ -5,7 +5,7 @@ import { createConnection, createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 function send(message) {
-  process.stdout.write(JSON.stringify(message) + '\n');
+  process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
 async function listen(path) {
@@ -27,7 +27,9 @@ async function connect(path) {
       return socket;
     } catch (error) {
       socket.destroy();
-      if (tries >= 600 || !['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error;
+      if (tries >= 600 || !['ENOENT', 'ECONNREFUSED'].includes(error.code)) {
+        throw error;
+      }
       await sleep(50);
     }
   }
@@ -36,17 +38,25 @@ async function connect(path) {
 // Before starting the test, pass a challenge and a FIN over the very same
 // three management connections. The reply must travel back after the FIN.
 async function challenge(socket, control, label) {
-  const request = 'check ' + label;
-  const reply = 'checked ' + label;
-  if (control) socket.end(request);
+  const request = `check ${label}`;
+  const reply = `checked ${label}`;
+  if (control) {
+    socket.end(request);
+  }
   let bytes = '';
   socket.on('data', (chunk) => {
     bytes += chunk;
-    if (bytes.length > 128) socket.destroy(new Error('Oversized check'));
+    if (bytes.length > 128) {
+      socket.destroy(new Error('Oversized check'));
+    }
   });
   await once(socket, 'end');
-  if (bytes !== (control ? reply : request)) throw new Error('Wrong half-close check');
-  if (!control) socket.end(reply);
+  if (bytes !== (control ? reply : request)) {
+    throw new Error('Wrong half-close check');
+  }
+  if (!control) {
+    socket.end(reply);
+  }
 }
 
 export async function moveChannel({ role, run }, directory, launch, input) {
@@ -55,7 +65,7 @@ export async function moveChannel({ role, run }, directory, launch, input) {
   const links = new Map();
   const checks = new Map();
   let localPeer;
-  const path = (slot) => directory + '/' + slot + '.sock';
+  const path = (slot) => `${directory}/${slot}.sock`;
   function attach(slot, socket) {
     const link = { socket, ended: false, closed: once(socket, 'close') };
     links.set(slot, link);
@@ -63,7 +73,7 @@ export async function moveChannel({ role, run }, directory, launch, input) {
     socket.on('end', () => send({ slot, data: null }));
   }
   for (const slot of slots) {
-    const testPath = directory + '/' + slot + '.check';
+    const testPath = `${directory}/${slot}.check`;
     const { accepted } = await listen(testPath);
     const client = await connect(testPath);
     attach(slot, await accepted);
@@ -74,7 +84,7 @@ export async function moveChannel({ role, run }, directory, launch, input) {
   // Fail promptly on management loss even while waiting for a test socket.
   process.stdin.once('end', () => {
     if (phase !== 'done') {
-      console.error('Move management connection closed early on ' + role);
+      console.error(`Move management connection closed early on ${role}`);
       process.exit(1);
     }
   });
@@ -82,7 +92,9 @@ export async function moveChannel({ role, run }, directory, launch, input) {
   let buffer = '';
   for await (const chunk of input) {
     length += chunk.length;
-    if (length > 4 * 1024 * 1024) throw new Error('Oversized move channel');
+    if (length > 4 * 1024 * 1024) {
+      throw new Error('Oversized move channel');
+    }
     buffer += chunk.toString('utf8');
     let newline;
     while ((newline = buffer.indexOf('\n')) >= 0) {
@@ -92,14 +104,16 @@ export async function moveChannel({ role, run }, directory, launch, input) {
         ['clock-settings', 'clock'].includes(frame.command) &&
         ['checked', 'running', 'done'].includes(phase)
       ) {
-        if (frame.command === 'clock-settings')
+        if (frame.command === 'clock-settings') {
           send({ state: 'clock-settings', discipline: phase1ClockDiscipline() });
-        else send({ state: 'clock', sample: phase1ClockSample() });
+        } else {
+          send({ state: 'clock', sample: phase1ClockSample() });
+        }
       } else if (frame.command === 'check' && phase === 'ready') {
         phase = 'checking';
         Promise.all(
           slots.map(async (slot) => {
-            await challenge(checks.get(slot), control, run + '/' + slot);
+            await challenge(checks.get(slot), control, `${run}/${slot}`);
             await links.get(slot).closed;
             links.delete(slot);
             if (!control) {
@@ -128,26 +142,34 @@ export async function moveChannel({ role, run }, directory, launch, input) {
         }
         // Do not publish the receipt until every local stream has drained.
         execution.then(async (receipt) => {
-          if (links.size !== slots.length) throw new Error('Missing local peer');
+          if (links.size !== slots.length) {
+            throw new Error('Missing local peer');
+          }
           await Promise.all([...links.values()].map((l) => l.closed));
           phase = 'done';
           send({ state: phase, receipt });
         });
       } else {
         const link = links.get(frame.slot);
-        if (!link || link.ended || !['checking', 'running'].includes(phase))
+        if (!link || link.ended || !['checking', 'running'].includes(phase)) {
           throw new Error('Unexpected relay data');
+        }
         if (frame.data === null) {
           link.ended = true;
           link.socket.end();
         } else {
           const data = Buffer.from(frame.data, 'base64');
-          if (!data.length || data.toString('base64') !== frame.data)
+          if (data.length === 0 || data.toString('base64') !== frame.data) {
             throw new Error('Invalid relay data');
-          if (!link.socket.write(data)) await once(link.socket, 'drain');
+          }
+          if (!link.socket.write(data)) {
+            await once(link.socket, 'drain');
+          }
         }
       }
     }
   }
-  if (phase !== 'done' || buffer) throw new Error('Move management connection closed early');
+  if (phase !== 'done' || buffer) {
+    throw new Error('Move management connection closed early');
+  }
 }

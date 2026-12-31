@@ -1,4 +1,4 @@
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "talks to the system through its C interface")]
 
 use super::wire;
 use std::cell::Cell;
@@ -36,10 +36,11 @@ impl RouteChanges {
         }
         // SAFETY: fd was created above and is uniquely owned.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        // SAFETY: sockaddr_nl accepts zero initialization and bind copies it.
+        // SAFETY: sockaddr_nl is plain integers, for which all zeros is a valid value.
         let mut subscription: libc::sockaddr_nl = unsafe { zeroed() };
         subscription.nl_family = libc::AF_NETLINK as libc::sa_family_t;
         subscription.nl_groups = libc::RTMGRP_IPV4_ROUTE as u32 | libc::RTMGRP_IPV6_ROUTE as u32;
+        // SAFETY: `subscription` is a live sockaddr_nl of the given size, and bind only reads it.
         result(unsafe {
             libc::bind(
                 fd.as_raw_fd(),
@@ -60,7 +61,7 @@ impl RouteChanges {
     }
 
     fn read(&self, fd: &OwnedFd) -> io::Result<bool> {
-        let mut buffer = [0u8; 8192];
+        let mut buffer = [0_u8; 8192];
         // SAFETY: the receive buffer is writable for its entire length.
         let bytes = unsafe {
             libc::recv(
@@ -87,7 +88,7 @@ impl RouteChanges {
     }
 }
 
-pub struct Socket {
+pub(super) struct Socket {
     fd: OwnedFd,
     protocol: libc::c_int,
     sequence: Cell<u32>,
@@ -108,10 +109,12 @@ impl Socket {
         }
         // SAFETY: fd was created above and is uniquely owned.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        let one = 1i32;
-        // SAFETY: the option and address are initialized and valid for their sizes.
+        let one = 1_i32;
+        // SAFETY: sockaddr_nl is plain integers, for which all zeros is a valid value.
         let mut kernel: libc::sockaddr_nl = unsafe { zeroed() };
         kernel.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+        // SAFETY: `one` and `kernel` are initialized, outlive the calls and match the sizes passed;
+        // `fd` is open and owned here.
         unsafe {
             for option in [10, 11] {
                 // NETLINK_CAP_ACK and NETLINK_EXT_ACK.
@@ -136,11 +139,11 @@ impl Socket {
         })
     }
 
-    pub fn command(&self, kind: u16, flags: u16, body: &[u8]) -> io::Result<()> {
+    pub(super) fn command(&self, kind: u16, flags: u16, body: &[u8]) -> io::Result<()> {
         self.batch([(kind, flags, body)])
     }
 
-    pub fn batch<'a>(
+    pub(super) fn batch<'a>(
         &self,
         commands: impl IntoIterator<Item = (u16, u16, &'a [u8])>,
     ) -> io::Result<()> {
@@ -194,7 +197,7 @@ impl Socket {
 
     /// Replies are scrubbed on drop: a WireGuard device dump includes the
     /// private key for a privileged caller.
-    pub fn request(
+    pub(super) fn request(
         &self,
         kind: u16,
         flags: u16,
@@ -292,7 +295,7 @@ impl Socket {
                 revents: 0,
             };
             // SAFETY: one writable pollfd remains live during poll.
-            let ready = unsafe { libc::poll(&mut fd, 1, remaining.as_millis().max(1) as i32) };
+            let ready = unsafe { libc::poll(&raw mut fd, 1, remaining.as_millis().max(1) as i32) };
             if ready == 0 {
                 return Err(io::ErrorKind::TimedOut.into());
             }
@@ -303,6 +306,7 @@ impl Socket {
                 }
                 return Err(error);
             }
+            // SAFETY: sockaddr_nl is plain integers, for which all zeros is a valid value.
             let mut source: libc::sockaddr_nl = unsafe { zeroed() };
             let mut source_size = size_of::<libc::sockaddr_nl>() as libc::socklen_t;
             // SAFETY: recvfrom writes only within the given lengths.
@@ -313,7 +317,7 @@ impl Socket {
                     buffer.len(),
                     libc::MSG_TRUNC | libc::MSG_DONTWAIT,
                     (&raw mut source).cast(),
-                    &mut source_size,
+                    &raw mut source_size,
                 )
             };
             if size < 0 {
@@ -391,15 +395,15 @@ fn result(value: libc::c_int) -> io::Result<()> {
     }
 }
 
-pub fn route() -> io::Result<Socket> {
+pub(super) fn route() -> io::Result<Socket> {
     Socket::open(libc::NETLINK_ROUTE)
 }
 
-pub fn generic() -> io::Result<Socket> {
+pub(super) fn generic() -> io::Result<Socket> {
     Socket::open(libc::NETLINK_GENERIC)
 }
 
-pub fn link(name: &str) -> io::Result<Option<wire::Link>> {
+pub(super) fn link(name: &str) -> io::Result<Option<wire::Link>> {
     match route()?.request(wire::GET_LINK, 0, &wire::named_link(name)) {
         Err(error) if code(&error) == Some(libc::ENODEV) => Ok(None),
         Ok(replies) if replies.len() == 1 => wire::link(&replies[0]).map(Some),

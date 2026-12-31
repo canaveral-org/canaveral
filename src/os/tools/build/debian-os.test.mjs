@@ -42,7 +42,7 @@ function fixture(t) {
 }
 
 function rootSlot() {
-  const raw = Buffer.alloc(32768);
+  const raw = Buffer.alloc(32_768);
   raw.writeUInt32LE(0xe0f5e1e2, 1024);
   raw[1036] = 12;
   raw.writeUInt32LE(3, 1060);
@@ -65,7 +65,7 @@ function checksums(blocks) {
 function signingTools(write) {
   for (const name of ['gpg', 'gpgconf']) {
     write(
-      'bin/' + name,
+      `bin/${name}`,
       `#!/bin/sh
 while [ $# -gt 0 ]; do case $1 in --output) echo fixture > "$2"; shift ;; esac; shift; done
 echo fixture
@@ -108,7 +108,7 @@ function cpio(files) {
   return Buffer.concat(
     [...files, ['TRAILER!!!', Buffer.alloc(0)]].flatMap(([path, data], index) => {
       const name = Buffer.from(`${path}\0`);
-      const fields = [index + 1, 0o100644, 0, 0, 1, 0, data.length, 0, 0, 0, 0, name.length, 0];
+      const fields = [index + 1, 0o10_0644, 0, 0, 1, 0, data.length, 0, 0, 0, 0, name.length, 0];
       const header = Buffer.from(
         `070701${fields.map((field) => field.toString(16).padStart(8, '0')).join('')}`,
       );
@@ -125,7 +125,9 @@ function initrdFrame(path, needsPadding) {
   for (let length = 1; length <= 32; length++) {
     const data = Buffer.from('abcdefghijklmnopqrstuvwxyz012345'.slice(0, length));
     const frame = compress(cpio([[path, data]]));
-    if ((frame.length % 4 !== 0) === needsPadding) return frame;
+    if ((frame.length % 4 !== 0) === needsPadding) {
+      return frame;
+    }
   }
   throw new Error('Could not generate an initrd frame with the requested alignment');
 }
@@ -151,14 +153,15 @@ function coreTree(write, tree = 'bin/core-tree') {
     0o755,
   );
   const program = Buffer.alloc(64);
-  program.write('\x7fELF\x02\x01\x01', 'latin1');
+  program.write('\x7FELF\x02\x01\x01', 'latin1');
   program.writeUInt16LE(3, 16);
   program.writeUInt16LE(62, 18); // x86-64
   write('bin/program', program, 0o755);
   write(`${tree}/init`, 'init', 0o755);
   write(`${tree}/usr/bin/systemctl`, 'fixture', 0o755);
-  for (const index of ['dep', 'softdep', 'alias'])
+  for (const index of ['dep', 'softdep', 'alias']) {
     write(`${tree}/usr/lib/modules/6.12/modules.${index}`);
+  }
 }
 
 function packageRecord(name, status = 'install ok installed') {
@@ -194,7 +197,9 @@ test('inventories installed Debian packages, built-ins, packs, firmware and modu
     'kernel/drivers/ufs/core/ufshcd-core.ko.gz',
     'kernel/drivers/net/can/vcan.ko',
   ];
-  for (const file of files) write(`${modules}/${file}`, 'driver');
+  for (const file of files) {
+    write(`${modules}/${file}`, 'driver');
+  }
   write(`${modules}/modules.builtin`, 'kernel/fs/erofs/erofs.ko\n');
   write(`${modules}/modules.dep`, `${virtio}: ${dependency}\n${dependency}:\n`);
   write(`${modules}/vmlinuz`, 'kernel');
@@ -268,15 +273,15 @@ test('reserves the EFI update filesystem, its default character tables and boot 
     core
       .filter((d) => !d.builtIn)
       .map((d) => d.module)
-      .sort(),
-    boot.map((name) => `kernel/${name}.ko.xz`).sort(),
+      .toSorted(),
+    boot.map((name) => `kernel/${name}.ko.xz`).toSorted(),
   );
   assert.deepEqual(
     core
       .filter((d) => d.builtIn)
       .map((d) => d.module)
-      .sort(),
-    builtin.map((name) => `kernel/${name}.ko`).sort(),
+      .toSorted(),
+    builtin.map((name) => `kernel/${name}.ko`).toSorted(),
   );
 });
 
@@ -293,8 +298,9 @@ test('driver sets include hard dependencies once per pack and never mix kernel r
   const controller = 'kernel/drivers/mmc/core/mmc_core.ko.xz';
   const excluded = 'kernel/drivers/gpu/display.ko';
   const missing = 'kernel/lib/not-here.ko';
-  for (const file of [boot, failover, mesh, wifi, helper, controller, excluded])
+  for (const file of [boot, failover, mesh, wifi, helper, controller, excluded]) {
     write(`${base}/${file}`, 'ko');
+  }
   write(`${base}/modules.builtin`, builtin);
   write(
     `${base}/modules.dep`,
@@ -313,10 +319,10 @@ test('driver sets include hard dependencies once per pack and never mix kernel r
   const { driverSets } = readInventory(dir);
   const set = (group, release = '6.12') =>
     driverSets.find((s) => s.group === group && s.release === release);
-  assert.deepEqual(set('core').modules, [boot, failover].sort());
-  assert.deepEqual(set('network').modules, [mesh, wifi, helper].sort());
+  assert.deepEqual(set('core').modules, [boot, failover].toSorted());
+  assert.deepEqual(set('network').modules, [mesh, wifi, helper].toSorted());
   assert.equal(set('network').moduleBytes, 6);
-  assert.deepEqual(set('wifi').modules, [wifi, helper].sort());
+  assert.deepEqual(set('wifi').modules, [wifi, helper].toSorted());
   assert.deepEqual(set('wifi').issues, []);
   assert.deepEqual(set('storage').modules, [controller]);
   assert.deepEqual(set('storage').issues, [
@@ -339,7 +345,9 @@ test('reports soft dependencies of core drivers and their helpers in the same ke
   const helper = 'kernel/lib/libcrc32c.ko.zst';
   const crc = 'kernel/crypto/crc32c-generic.ko.xz';
   const wifi = 'kernel/drivers/net/wireless/iwlwifi.ko.xz';
-  for (const file of [nic, phy, storage, helper, crc, wifi]) write(`${modules}/${file}`, 'driver');
+  for (const file of [nic, phy, storage, helper, crc, wifi]) {
+    write(`${modules}/${file}`, 'driver');
+  }
   write(`${modules}/modules.dep`, `${nic}:\n${storage}: ${helper}\n${helper}:\n`);
   write(
     `${modules}/modules.softdep`,
@@ -389,8 +397,8 @@ test('refuses symlinked soft dependency or alias indexes', (t) => {
 test('measures filesystem blocks and both UKI components on arm64 and amd64', (t) => {
   const { write } = fixture(t);
   assert.deepEqual(measureErofs(write('slot.raw', rootSlot())), {
-    slotBytes: 32768,
-    filesystemBytes: 12288,
+    slotBytes: 32_768,
+    filesystemBytes: 12_288,
   });
   for (const [machine, architecture] of [
     [0xaa64, 'arm64'],
@@ -445,7 +453,7 @@ cp -R "$FIXTURE_DIR/tree" "\${1#--extract=}"
     const uki = write('boot.efi', boot);
     const policy = {
       architecture: 'arm64',
-      maxCoreBytes: 12288 + boot.length,
+      maxCoreBytes: 12_288 + boot.length,
       maxInitrdBytes: initrd.length,
       maxPackBytes: { wifi: 4 },
       rootAllowlist: allowlist,
@@ -636,31 +644,31 @@ test('only measured update helper dependencies with unique package paths get an 
   });
   const packages = [
     {
-      ...pkg('systemd-container', [systemd + 'systemd-pull', systemd + 'systemd-sysupdate']),
+      ...pkg('systemd-container', [`${systemd}systemd-pull`, `${systemd}systemd-sysupdate`]),
       need: 'update',
     },
-    pkg('libcurl4t64', [lib + 'libcurl.so.4', lib + 'libcurl.so.4.8.0']),
-    pkg('libnghttp2-14', [lib + 'libnghttp2.so.14']),
-    pkg('shared', [lib + 'libshared.so.1']),
-    pkg('also-shared', [lib + 'libshared.so.1']),
-    pkg('outside', [lib + 'liboutside.so.1']),
-    pkg('removed', [lib + 'libremoved.so.1']),
-    pkg('unused', [lib + 'libunused.so.1']),
-    pkg('foreign', [lib + 'libforeign.so.1'], 'amd64'),
-    pkg('wrong-elf', [lib + 'libwrong.so.1']),
-    pkg('unreadable', [lib + 'libunreadable.so.1']),
-    pkg('text-file', [lib + 'libtext.so.1']),
-    pkg('truncated', [lib + 'libshort.so.1']),
-    { ...pkg('libc6', [lib + 'libc.so.6']), need: 'start', reason: 'core' },
+    pkg('libcurl4t64', [`${lib}libcurl.so.4`, `${lib}libcurl.so.4.8.0`]),
+    pkg('libnghttp2-14', [`${lib}libnghttp2.so.14`]),
+    pkg('shared', [`${lib}libshared.so.1`]),
+    pkg('also-shared', [`${lib}libshared.so.1`]),
+    pkg('outside', [`${lib}liboutside.so.1`]),
+    pkg('removed', [`${lib}libremoved.so.1`]),
+    pkg('unused', [`${lib}libunused.so.1`]),
+    pkg('foreign', [`${lib}libforeign.so.1`], 'amd64'),
+    pkg('wrong-elf', [`${lib}libwrong.so.1`]),
+    pkg('unreadable', [`${lib}libunreadable.so.1`]),
+    pkg('text-file', [`${lib}libtext.so.1`]),
+    pkg('truncated', [`${lib}libshort.so.1`]),
+    { ...pkg('libc6', [`${lib}libc.so.6`]), need: 'start', reason: 'core' },
   ];
   const inventory = write('inventory.json', JSON.stringify({ packages }));
   const elf = Buffer.alloc(64);
   elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]); // ELF64, little-endian
   elf.writeUInt16LE(3, 16); // ET_DYN
   elf.writeUInt16LE(183, 18); // EM_AARCH64
-  const pull = write('tree' + systemd + 'systemd-pull', elf, 0o755);
-  write('tree' + systemd + 'systemd-sysupdate', elf, 0o755);
-  const curl = write('tree' + lib + 'libcurl.so.4.8.0', elf);
+  const pull = write(`tree${systemd}systemd-pull`, elf, 0o755);
+  write(`tree${systemd}systemd-sysupdate`, elf, 0o755);
+  const curl = write(`tree${lib}libcurl.so.4.8.0`, elf);
   symlinkSync('libcurl.so.4.8.0', join(dirname(curl), 'libcurl.so.4'));
   symlinkSync('/outside', join(dirname(curl), 'liboutside.so.1'));
   for (const name of [
@@ -671,10 +679,11 @@ test('only measured update helper dependencies with unique package paths get an 
     'wrong.so.1',
     'unreadable.so.1',
     'c.so.6',
-  ])
-    write('tree' + lib + 'lib' + name, elf);
-  write('tree' + lib + 'libtext.so.1', 'ordinary text'.repeat(8));
-  write('tree' + lib + 'libshort.so.1', elf.subarray(0, 20));
+  ]) {
+    write(`tree${lib}lib${name}`, elf);
+  }
+  write(`tree${lib}libtext.so.1`, 'ordinary text'.repeat(8));
+  write(`tree${lib}libshort.so.1`, elf.subarray(0, 20));
   const skipped = write('unexpected-inspections');
   write(
     'bin/objdump',
@@ -838,7 +847,7 @@ test('the CLI measures fixture artifacts and enforces a reviewed policy', (t) =>
   const accepted = run(initrd, ['init']);
   assert.equal(accepted.status, 0, accepted.stderr);
   assert.equal(Object.hasOwn(JSON.parse(accepted.stdout), 'packagePathMatches'), false);
-  assert.equal(JSON.parse(accepted.stdout).coreBytes, 13312);
+  assert.equal(JSON.parse(accepted.stdout).coreBytes, 13_312);
   assert.deepEqual(JSON.parse(accepted.stdout).packBytes, { wifi: 4 });
   write('tree/usr/bin/ssh', 'unexpected', 0o755);
   write('tree/usr/lib/modules/6.12/vmlinuz', 'kernel');
@@ -846,7 +855,7 @@ test('the CLI measures fixture artifacts and enforces a reviewed policy', (t) =>
   assert.equal(rejected.status, 1);
   assert.match(rejected.stderr, /Unlisted root path: \/usr\/bin\/ssh/);
   assert.match(rejected.stderr, /Kernel copy in root: \/usr\/lib\/modules\/6.12\/vmlinuz/);
-  assert.equal(JSON.parse(rejected.stdout).coreBytes, 13312);
+  assert.equal(JSON.parse(rejected.stdout).coreBytes, 13_312);
 });
 
 test('the CLI rejects an unlisted path in later aligned or padded zstd archives', (t) => {
@@ -978,7 +987,7 @@ function checkedBuildFixture(t, { nativeZstd = true, withDaemon = false } = {}) 
       encoding: 'utf8',
       cwd: dir,
       env: {
-        PATH: join(dir, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
         ...(withDaemon && {
           CANAVERAL_CORE_SRC: dir,
           CANAVERAL_OS_DAEMON: join(dir, 'canaverald'),
@@ -1030,7 +1039,7 @@ test('a lab builder without native zstd checks every frame and preserves its las
   assert.deepEqual(report().initrdAllowlist, ['init', 'sysroot']);
   const policy = {
     architecture: 'amd64',
-    maxCoreBytes: 12288 + boot.length,
+    maxCoreBytes: 12_288 + boot.length,
     maxInitrdBytes: both.length,
     maxPackBytes: {},
     rootAllowlist: rootAllowlist(rootEntries(join(dir, 'tree'))),
@@ -1065,7 +1074,7 @@ test('a checked build replaces the lab release only after its split images pass'
     assert.deepEqual(report().packagePathMatches.packages[0].paths, ['/usr/bin/systemctl']);
     const policy = {
       architecture,
-      maxCoreBytes: 12288 + boot.length,
+      maxCoreBytes: 12_288 + boot.length,
       maxInitrdBytes: initrd.length,
       maxPackBytes: {},
       rootAllowlist: rootAllowlist(rootEntries(join(dir, 'tree'))),
@@ -1126,7 +1135,7 @@ test('the lab provisions both foreign package execution and x86-64 guest boot', 
   assert.ok(install);
   const packages = install[1].split(/\s+/);
   for (const name of ['qemu-user-binfmt', 'qemu-system-x86', 'ovmf']) {
-    assert.ok(packages.includes(name), 'missing lab package ' + name);
+    assert.ok(packages.includes(name), `missing lab package ${name}`);
   }
 });
 
@@ -1184,7 +1193,7 @@ test('OS lab publishes both slot artifacts even beside a stale memory image', (t
     write(join(cpu, 'keys/image/usr/lib/canaveral-os/tracks/dev/folder'), 'dev-7\n');
     const result = spawnSync('sh', ['-ec', '. "$1"; publish 2', 'os-test', lib], {
       env: {
-        PATH: join(dir, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
         HOST_CPU: cpu,
         CANAVERAL_OS_SRC: join(dirname(lib), '..'),
         CANAVERAL_OS_WORK: work,
@@ -1206,7 +1215,7 @@ test('OS lab publishes both slot artifacts even beside a stale memory image', (t
           `${createHash('sha256').update(artifact).digest('hex')}  canaveral-dev_2.${name}`,
       ),
     );
-    assert.deepEqual(readdirSync(folder).sort(), [
+    assert.deepEqual(readdirSync(folder).toSorted(), [
       'SHA256SUMS',
       'SHA256SUMS.gpg',
       ...lines.map((line) => line.slice(66)),
@@ -1268,7 +1277,7 @@ test('ordinary arm64 builds enforce separate plain and daemon size limits withou
       spawnSync('sh', [join(src, 'lab/build.sh'), '2', ...args], {
         encoding: 'utf8',
         env: {
-          PATH: join(dir, 'bin') + ':' + process.env.PATH,
+          PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
           CANAVERAL_OS_SRC: src,
           CANAVERAL_OS_WORK: work,
           CANAVERAL_CORE_SRC: join(dir, 'core'),
@@ -1321,7 +1330,7 @@ test('ordinary x86-64 builds keep the previous release on a mismatched UKI or in
     spawnSync('sh', [join(src, 'lab/build.sh'), '2', ...args], {
       encoding: 'utf8',
       env: {
-        PATH: join(dir, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
         CANAVERAL_OS_SRC: src,
         CANAVERAL_OS_WORK: work,
       },
@@ -1337,7 +1346,7 @@ test('ordinary x86-64 builds keep the previous release on a mismatched UKI or in
   write('bin/x86-64.efi', bootFile(0x8664));
   // The fake builder hard-links the slot. Keep the accepted file intact.
   rmSync(slot);
-  writeFileSync(slot, Buffer.alloc(32768));
+  writeFileSync(slot, Buffer.alloc(32_768));
   const invalid = run('--broken');
   assert.equal(invalid.status, 1, invalid.stderr);
   assert.match(invalid.stderr, /Expected a single-device, 32-bit EROFS image/);
@@ -1348,10 +1357,10 @@ test('ordinary x86-64 builds keep the previous release on a mismatched UKI or in
 
   // Each architecture has its own size limit.
   const large = rootSlot();
-  large.writeUInt32LE(65536, 1060);
+  large.writeUInt32LE(65_536, 1060);
   writeFileSync(slot, large);
-  truncateSync(slot, 65536 * 4096);
-  write('bin/checksums.raw', checksums(65536));
+  truncateSync(slot, 65_536 * 4096);
+  write('bin/checksums.raw', checksums(65_536));
   const larger = run();
   assert.equal(larger.status, 1, larger.stderr);
   assert.match(larger.stderr, /x86-64 plain: Core is \d+ bytes, above its 60500000-byte limit/);
@@ -1367,7 +1376,7 @@ test('ordinary disk builds refuse content without a reason before replacing a go
     spawnSync('sh', [join(src, 'lab/build.sh'), '2'], {
       encoding: 'utf8',
       env: {
-        PATH: join(dir, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
         CANAVERAL_OS_SRC: src,
         CANAVERAL_OS_WORK: join(dir, 'lab work'),
       },
@@ -1389,14 +1398,14 @@ test('ordinary disk builds refuse content without a reason before replacing a go
     'usr/share/bash-completion/completions/systemctl',
     'etc/unplanned.conf',
   ]) {
-    const path = write('bin/core-tree/' + file, 'extra', 0o755);
-    refuses(new RegExp('No reason to ship: /' + file));
+    const path = write(`bin/core-tree/${file}`, 'extra', 0o755);
+    refuses(new RegExp(`No reason to ship: /${file}`));
     rmSync(path);
   }
   const wifi = 'kernel/drivers/net/wireless/ath/ath.ko.xz';
   const disk = 'kernel/drivers/nvme/host/nvme.ko.xz';
   const index = write('bin/core-tree/usr/lib/modules/6.12/modules.dep', `${wifi}:\n${disk}:\n`);
-  const module = write('bin/core-tree/usr/lib/modules/6.12/' + wifi, 'driver');
+  const module = write(`bin/core-tree/usr/lib/modules/6.12/${wifi}`, 'driver');
   refuses(
     /Not a core driver: kernel\/drivers\/net\/wireless[^]*Missing core driver: kernel\/drivers\/nvme[^]*Missing driver in early boot: kernel\/drivers\/nvme/,
   );
@@ -1418,11 +1427,13 @@ test('ordinary disk builds refuse content without a reason before replacing a go
   const mkosi = join(dir, 'bin/mkosi');
   writeFileSync(
     mkosi,
-    readFileSync(mkosi, 'utf8') +
-      '\nmkdir -p "$out"; : > "$out/canaveral-wifi_$v.raw"; truncate -s 95000001 "$out/canaveral-wifi_$v.raw"\n',
+    `${readFileSync(
+      mkosi,
+      'utf8',
+    )}\nmkdir -p "$out"; : > "$out/canaveral-wifi_$v.raw"; truncate -s 95000001 "$out/canaveral-wifi_$v.raw"\n`,
   );
   refuses(/Driver pack wifi is 95000001 bytes, above its 95000000-byte limit/);
-  writeFileSync(mkosi, readFileSync(mkosi, 'utf8') + 'rm "$out/canaveral-wifi_$v.raw"\n');
+  writeFileSync(mkosi, `${readFileSync(mkosi, 'utf8')}rm "$out/canaveral-wifi_$v.raw"\n`);
   refuses(/Missing driver pack: wifi/);
 });
 
@@ -1460,11 +1471,11 @@ test('only the single staged kernel is omitted from the root slot', (t) => {
   const original = readFileSync(definition, 'utf8');
   const modules = 'build root/usr/lib/modules/';
   assert.notEqual(run().status, 0);
-  const unsafe = write(modules + 'bad version/vmlinuz');
+  const unsafe = write(`${modules}bad version/vmlinuz`);
   assert.notEqual(run().status, 0);
   rmSync(unsafe);
-  const image = write(modules + '6.12.122+deb13-arm64/vmlinuz', 'kernel');
-  const extra = write(modules + '6.12.122+deb13-amd64/vmlinuz');
+  const image = write(`${modules}6.12.122+deb13-arm64/vmlinuz`, 'kernel');
+  const extra = write(`${modules}6.12.122+deb13-amd64/vmlinuz`);
   assert.notEqual(run().status, 0);
   rmSync(extra);
   const link = join(dir, modules, '6.12.122+deb13-amd64/vmlinuz');
@@ -1473,13 +1484,13 @@ test('only the single staged kernel is omitted from the root slot', (t) => {
   assert.notEqual(run().status, 0);
   rmSync(link);
   assert.equal(readFileSync(definition, 'utf8'), original);
-  write(modules + '6.12.122+deb13-arm64/vmlinuz', 'kernel');
+  write(`${modules}6.12.122+deb13-arm64/vmlinuz`, 'kernel');
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(image, 'utf8'), 'kernel');
   assert.equal(
     readFileSync(definition, 'utf8'),
-    original + '\nExcludeFilesTarget=/usr/lib/modules/6.12.122+deb13-arm64/vmlinuz\n',
+    `${original}\nExcludeFilesTarget=/usr/lib/modules/6.12.122+deb13-arm64/vmlinuz\n`,
   );
 });
 
@@ -1489,13 +1500,13 @@ test('native labs agree on the kernel, serial console, boot firmware and update 
   write('bin/uname', '#!/bin/sh\ntest "$1" = -m || exit 1\necho "$HOST_CPU"\n', 0o755);
   splitArtifacts(write, 'printf "%s\\n" "$@" > "$CANAVERAL_OS_WORK/build-args"');
   for (const qemu of ['qemu-system-aarch64', 'qemu-system-x86_64']) {
-    write('bin/' + qemu, '#!/bin/sh\nprintf "%s\\n" "${0##*/}" "$@"\n', 0o755);
+    write(`bin/${qemu}`, '#!/bin/sh\nprintf "%s\\n" "${0##*/}" "$@"\n', 0o755);
   }
   const run = (cpu, ...args) =>
     spawnSync('sh', args, {
       encoding: 'utf8',
       env: {
-        PATH: join(dir, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
         HOST_CPU: cpu,
         CANAVERAL_OS_SRC: src,
         CANAVERAL_OS_WORK: join(dir, cpu),
@@ -1526,27 +1537,28 @@ test('native labs agree on the kernel, serial console, boot firmware and update 
     assert.equal(build.status, 0, build.stderr);
     const options = readFileSync(join(work, 'build-args'), 'utf8').split('\n');
     for (const option of [
-      '--architecture=' + arch,
+      `--architecture=${arch}`,
       '--secure-boot=yes',
-      '--secure-boot-key=' + join(work, 'keys/boot.key'),
-      '--extra-tree=' + join(work, 'keys/image'),
-    ])
+      `--secure-boot-key=${join(work, 'keys/boot.key')}`,
+      `--extra-tree=${join(work, 'keys/image')}`,
+    ]) {
       assert.ok(options.includes(option), option);
+    }
     const staged = (name) => readFileSync(join(work, 'tree', name), 'utf8');
     assert.doesNotMatch(staged('mkosi.conf'), /linux-image-|^Architecture=|console=/m);
     assert.match(staged('mkosi.conf'), /^KernelModulesInitrd=no$/m);
     assert.ok(statSync(join(work, 'tree/mkosi.finalize.d/45-split-core')).mode & 0o111);
     assert.ok(statSync(join(work, 'tree/mkosi.finalize.d/50-omit-kernel')).mode & 0o111);
-    const config = staged('mkosi.conf.d/10-' + arch + '.conf');
-    assert.ok(config.includes('[Match]\nArchitecture=' + arch + '\n'));
-    assert.ok(config.includes('Packages=linux-image-' + deb + '\n'));
-    assert.ok(config.includes('console=' + serial + ' '));
+    const config = staged(`mkosi.conf.d/10-${arch}.conf`);
+    assert.ok(config.includes(`[Match]\nArchitecture=${arch}\n`));
+    assert.ok(config.includes(`Packages=linux-image-${deb}\n`));
+    assert.ok(config.includes(`console=${serial} `));
     assert.ok(
       staged('mkosi.extra/usr/lib/canaveral-os/transfers/10-root.transfer').includes(
         'MatchPattern=canaveral-{track}_@v.root-%a.raw',
       ),
     );
-    const root = 'canaveral-dev_2.root-' + arch + '.raw';
+    const root = `canaveral-dev_2.root-${arch}.raw`;
     const result = run(
       cpu,
       '-ec',
@@ -1562,21 +1574,21 @@ test('native labs agree on the kernel, serial console, boot firmware and update 
     const args = result.stdout.trim().split('\n');
     assert.equal(
       args[0],
-      '--sparse=always ' +
-        join(work, 'releases/1/canaveral_1.raw') +
-        ' ' +
-        join(work, 'nodes/trial/disk.raw'),
+      `--sparse=always ${join(work, 'releases/1/canaveral_1.raw')} ${join(
+        work,
+        'nodes/trial/disk.raw',
+      )}`,
     );
-    assert.equal(args[1], '/usr/share/' + vars + ' ' + join(work, 'nodes/trial/vars.fd'));
+    assert.equal(args[1], `/usr/share/${vars} ${join(work, 'nodes/trial/vars.fd')}`);
     assert.deepEqual(args.slice(2, 7), [
-      'qemu-system-' + cpu,
+      `qemu-system-${cpu}`,
       '-machine',
       machine,
       '-accel',
       'kvm',
     ]);
-    assert.ok(args.includes('if=pflash,format=raw,readonly=on,file=/usr/share/' + firmware));
-    assert.ok(args.includes('if=pflash,format=raw,file=' + join(work, 'nodes/trial/vars.fd')));
+    assert.ok(args.includes(`if=pflash,format=raw,readonly=on,file=/usr/share/${firmware}`));
+    assert.ok(args.includes(`if=pflash,format=raw,file=${join(work, 'nodes/trial/vars.fd')}`));
     assert.equal(args[args.indexOf('-nic') + 1], 'user,model=virtio-net-pci');
     assert.ok(!args.includes('-netdev'));
     assert.equal(
@@ -1606,14 +1618,17 @@ test('the lab emulates the processor only when asked', (t) => {
     spawnSync('sh', ['-ec', '. "$1"; echo "$lab_accel $lab_cpu"', 'sh', lib], {
       encoding: 'utf8',
       env: {
-        PATH: join(dir, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
         HOST_CPU: cpu,
         CANAVERAL_OS_WORK: dir,
         ...(emulate && { CANAVERAL_OS_EMULATE: emulate }),
       },
     }).stdout.trim();
-  for (const cpu of ['aarch64', 'x86_64'])
-    for (const off of ['', '0']) assert.equal(guest(cpu, off), 'kvm host');
+  for (const cpu of ['aarch64', 'x86_64']) {
+    for (const off of ['', '0']) {
+      assert.equal(guest(cpu, off), 'kvm host');
+    }
+  }
   assert.equal(guest('aarch64', '1'), 'tcg,thread=multi max,pauth-impdef=on');
   assert.equal(guest('x86_64', '1'), 'tcg,thread=multi max');
 });
@@ -1629,8 +1644,8 @@ test('the two disk guests share only a private socket and keep distinct adapters
     ['x86_64', true],
   ]) {
     const guest = targeted ? 'x86_64' : cpu;
-    write('bin/qemu-system-' + guest, '#!/bin/sh\nprintf "%s\\n" "$0" "$@"\n', 0o755);
-    const base = join(dir, 'pair ' + cpu);
+    write(`bin/qemu-system-${guest}`, '#!/bin/sh\nprintf "%s\\n" "$0" "$@"\n', 0o755);
+    const base = join(dir, `pair ${cpu}`);
     const work = targeted ? join(base, 'pair-x86-64') : base;
     const start = (node) =>
       spawnSync(
@@ -1646,7 +1661,7 @@ test('the two disk guests share only a private socket and keep distinct adapters
         {
           encoding: 'utf8',
           env: {
-            PATH: join(dir, 'bin') + ':' + process.env.PATH,
+            PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
             HOST_CPU: cpu,
             CANAVERAL_OS_WORK: base,
           },
@@ -1659,14 +1674,14 @@ test('the two disk guests share only a private socket and keep distinct adapters
       const result = start(node);
       assert.equal(result.status, 0, result.stderr);
       const args = result.stdout.trim().split('\n');
-      assert.equal(args[0], join(dir, 'bin/qemu-system-' + guest));
+      assert.equal(args[0], join(dir, `bin/qemu-system-${guest}`));
       assert.equal(args[args.indexOf('-accel') + 1], guest === cpu ? 'kvm' : 'tcg,thread=multi');
       assert.equal(args[args.indexOf('-cpu') + 1], guest === cpu ? 'host' : 'max');
       assert.equal(args[args.indexOf('-machine') + 1], guest === 'x86_64' ? 'q35,smm=on' : 'virt');
       assert.ok(
-        args.includes('if=none,id=system,format=raw,file=' + join(work, 'nodes', node, 'disk.raw')),
+        args.includes(`if=none,id=system,format=raw,file=${join(work, 'nodes', node, 'disk.raw')}`),
       );
-      assert.ok(args.includes('if=pflash,format=raw,file=' + join(work, 'nodes', node, 'vars.fd')));
+      assert.ok(args.includes(`if=pflash,format=raw,file=${join(work, 'nodes', node, 'vars.fd')}`));
       assert.deepEqual(
         args.filter((a) => ['-net', '-nic', '-netdev'].includes(a)),
         ['-netdev'],
@@ -1676,12 +1691,12 @@ test('the two disk guests share only a private socket and keep distinct adapters
         [
           'virtio-scsi-pci',
           'scsi-hd,drive=system,bootindex=1',
-          'virtio-net-pci,netdev=lan,mac=' + mac,
+          `virtio-net-pci,netdev=lan,mac=${mac}`,
         ],
       );
       assert.equal(
         args[args.indexOf('-netdev') + 1],
-        'stream,id=lan,server=' + server + ',addr.type=unix,addr.path=' + join(work, 'link.sock'),
+        `stream,id=lan,server=${server},addr.type=unix,addr.path=${join(work, 'link.sock')}`,
       );
       assert.equal(start(node).stdout, result.stdout);
     }
@@ -1728,14 +1743,13 @@ test('a guest needs an active network and the expected lease from its peer', (t)
   write('eth0/address', '52:54:00:00:01:02\n');
   const lease = 'SERVER_ADDRESS=192.0.2.1\nADDRESS=192.0.2.2\nCLIENTID=01525400000102\n';
   const check = (network = 0) =>
-    spawnSync('sh', ['-c', 'systemctl() { return ' + network + '; }; ' + client], { cwd: dir })
-      .status;
+    spawnSync('sh', ['-c', `systemctl() { return ${network}; }; ${client}`], { cwd: dir }).status;
   assert.notEqual(check(), 0);
   write('3', lease);
   assert.equal(check(), 0);
   assert.notEqual(check(3), 0);
   for (const field of ['192.0.2.1', '192.0.2.2', '01525400000102']) {
-    write('3', lease.replace(field, field + '0'));
+    write('3', lease.replace(field, `${field}0`));
     assert.notEqual(check(), 0, field);
   }
   write('3', lease);
@@ -1777,10 +1791,11 @@ test('the A/B trial stages one stripped release daemon in all three images and k
     'lab/console/usr/lib/systemd/system/serial-getty@ttyS0.service.d/lab-shell.conf',
     'mkosi.profiles/dev/mkosi.extra/usr/lib/sysusers.d/canaveral-core.conf',
   ]) {
-    write('os source/' + name, readFileSync(new URL('../../' + name, import.meta.url)));
+    write(`os source/${name}`, readFileSync(new URL(`../../${name}`, import.meta.url)));
   }
-  for (const name of ['setup/repart.d', 'setup/encrypted.d', 'connection'])
+  for (const name of ['setup/repart.d', 'setup/encrypted.d', 'connection']) {
     mkdirSync(join(os, name), { recursive: true });
+  }
   write('core source/Cargo.lock');
   const unit = write(
     'core source/src/apps/daemon/install/fixtures/canaveral-core.service',
@@ -1816,7 +1831,7 @@ test('the A/B trial stages one stripped release daemon in all three images and k
     spawnSync('sh', [fileURLToPath(new URL('../../lab/dev.sh', import.meta.url)), 'vm', ...args], {
       encoding: 'utf8',
       env: {
-        PATH: join(dir, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
         CANAVERAL_CORE_SRC: core,
         CANAVERAL_OS_WORK: work,
         CANAVERAL_OS_SRC: os,
@@ -1826,13 +1841,10 @@ test('the A/B trial stages one stripped release daemon in all three images and k
   assert.equal(run('--unknown').status, 2);
   const plain = run();
   assert.equal(plain.status, 0, plain.stderr);
-  assert.equal(plain.stdout, 'trial ' + work + ' plain\n');
+  assert.equal(plain.stdout, `trial ${work} plain\n`);
   const trial = run('--with-core');
   assert.equal(trial.status, 0, trial.stderr);
-  assert.equal(
-    trial.stdout,
-    'trial ' + work + '/with-core ' + work + '/target/release/canaverald\n',
-  );
+  assert.equal(trial.stdout, `trial ${work}/with-core ${work}/target/release/canaverald\n`);
   for (const version of ['1', '2', '3']) {
     const baseline = join(work, 'releases', version, 'staged');
     const release = join(work, 'with-core/releases', version);
@@ -1859,7 +1871,7 @@ test('the A/B trial stages one stripped release daemon in all three images and k
     );
     assert.match(resolver, /^FallbackDNS=$/m);
     for (const setting of ['DNSStubListener', 'LLMNR', 'MulticastDNS']) {
-      assert.match(resolver, new RegExp('^' + setting + '=no$', 'm'));
+      assert.match(resolver, new RegExp(`^${setting}=no$`, 'm'));
     }
     assert.equal(existsSync(join(baseline, daemon)), false);
     assert.equal(existsSync(join(baseline, units, 'canaveral-health.service.d/core.conf')), false);
@@ -1910,7 +1922,7 @@ test('the daemon trial cannot pass on a plain OS success after install, update o
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.stdout.trim().split('\n'), [
     'canaveral-health: OK release 1',
-    ...[1, 2, 2].map((n) => 'canaveral-health: OK release ' + n + ' with canaverald'),
+    ...[1, 2, 2].map((n) => `canaveral-health: OK release ${n} with canaverald`),
   ]);
 });
 
@@ -1936,7 +1948,7 @@ test('daemon boots need a readable CA bundle and DNS appropriate to the lab link
     spawnSync(
       'sh',
       ['-ec', '. ./steps; run() { sh -ec "$1"; }; check_registry_inputs "$1"', 'sh', network],
-      { cwd: dir, env: { PATH: dir + ':' + process.env.PATH, CANAVERAL_OS_DAEMON: daemon } },
+      { cwd: dir, env: { PATH: `${dir}:${process.env.PATH}`, CANAVERAL_OS_DAEMON: daemon } },
     ).status;
   assert.equal(check('user', ''), 0);
   write('dns', 'nameserver 10.0.2.3\n');
@@ -2010,7 +2022,7 @@ test('a missing driver pack stops only a release that is still on trial', (t) =>
     const { status, stdout } = spawnSync('sh', ['health'], {
       cwd: dir,
       encoding: 'utf8',
-      env: { PATH: dir + ':' + process.env.PATH },
+      env: { PATH: `${dir}:${process.env.PATH}` },
     });
     return [status, stdout];
   };
@@ -2031,7 +2043,7 @@ test('a missing driver pack stops only a release that is still on trial', (t) =>
   write('run/encrypted', 'no\n');
   assert.deepEqual(boot('canaveral_2+2-1.efi'), [
     0,
-    'canaveral-health: warning: the data of this machine is not encrypted\n' + ok,
+    `canaveral-health: warning: the data of this machine is not encrypted\n${ok}`,
   ]);
   write('run/encrypted', 'yes\n');
   assert.deepEqual(boot('canaveral_2+2-1.efi'), [0, ok]);
@@ -2045,8 +2057,9 @@ test('a missing driver pack stops only a release that is still on trial', (t) =>
   ]);
   assert.deepEqual(boot('canaveral_2.efi'), [
     0,
-    'canaveral-health: warning: driver pack network is not active, see systemctl status systemd-sysext\n' +
-      ok,
+    `canaveral-health: warning: driver pack network is not active, see systemctl status systemd-sysext\n${
+      ok
+    }`,
   ]);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'run/health.json'), 'utf8')), {
     state: 'healthy',
@@ -2105,7 +2118,7 @@ test('a system that runs from memory passes only when it does what it says', (t)
     const { status, stdout } = spawnSync('sh', ['health'], {
       cwd: dir,
       encoding: 'utf8',
-      env: { PATH: dir + ':' + process.env.PATH },
+      env: { PATH: `${dir}:${process.env.PATH}` },
     });
     return [status, stdout];
   };
@@ -2117,10 +2130,10 @@ test('a system that runs from memory passes only when it does what it says', (t)
   assert.deepEqual(health(), [0, ok]);
   // Restarting such a machine gives it the same release again.
   file('/var/copy.erofs');
-  assert.deepEqual(health(), [0, 'canaveral-health: FAIL: root is not in memory\n' + stays]);
+  assert.deepEqual(health(), [0, `canaveral-health: FAIL: root is not in memory\n${stays}`]);
   file('/canaveral/root.erofs (deleted)');
   write('type', 'ext4\n');
-  assert.deepEqual(health(), [0, 'canaveral-health: FAIL: /var is not in memory\n' + stays]);
+  assert.deepEqual(health(), [0, `canaveral-health: FAIL: /var is not in memory\n${stays}`]);
 
   write('cmdline', 'ro canaveral.memory=1 canaveral.state=disk x=1\n');
   write('boot/canaveral_2+2-1.efi');
@@ -2130,7 +2143,7 @@ test('a system that runs from memory passes only when it does what it says', (t)
   write('boot/canaveral_2.efi');
   assert.deepEqual(health(), [
     0,
-    'canaveral-health: FAIL: /var is not the state partition\n' + stays,
+    `canaveral-health: FAIL: /var is not the state partition\n${stays}`,
   ]);
   write('mounted', './dev/canaveral/state\n');
   write('run/canaveral-os/driver-packs/canaveral-network_2.raw');
@@ -2169,12 +2182,13 @@ test('a system in memory starts only when it knows where its data is', (t) => {
       .replaceAll('/sys/', 'sys/')
       .replaceAll('-b "$data"', '-e "$data"'),
   );
-  for (const name of ['cannot-start', 'open-state', 'one-disk'])
+  for (const name of ['cannot-start', 'open-state', 'one-disk']) {
     write(
       name,
       `#!/bin/sh\necho "${name} $1"\n${name === 'cannot-start' ? 'exit 1' : ''}\n`,
       0o755,
     );
+  }
   write('sleep', '#!/bin/sh\n', 0o755);
   const start = (options) => {
     write(
@@ -2184,7 +2198,7 @@ test('a system in memory starts only when it knows where its data is', (t) => {
     const { status, stdout } = spawnSync('sh', ['memory'], {
       cwd: dir,
       encoding: 'utf8',
-      env: { PATH: dir + ':' + process.env.PATH },
+      env: { PATH: `${dir}:${process.env.PATH}` },
     });
     return [status, stdout.trim()];
   };
@@ -2271,7 +2285,7 @@ test('only the driver packs built with this release load', (t) => {
     const { status, stdout, stderr } = spawnSync('sh', ['check'], { cwd: dir, encoding: 'utf8' });
     assert.equal(status, 0, stderr);
     assert.equal(stderr, stdout);
-    return [stdout, readdirSync(join(dir, 'run/extensions')).sort()];
+    return [stdout, readdirSync(join(dir, 'run/extensions')).toSorted()];
   };
   assert.deepEqual(check(), ['', []]);
   pack('canaveral-network_2');
@@ -2279,7 +2293,7 @@ test('only the driver packs built with this release load', (t) => {
   pack('canaveral-network_1');
   // Someone with the disk in hand can add any file, also with a clever name.
   pack('canaveral-evil_2');
-  pack('canaveral-network_3\n' + line('canaveral-network_2').slice(0, -5), 'evil');
+  pack(`canaveral-network_3\n${line('canaveral-network_2').slice(0, -5)}`, 'evil');
   write('packs/evil/usr/lib/evil');
   write('run/extensions/evil/usr/lib/evil');
   const files = readdirSync(join(dir, 'packs'));
@@ -2323,7 +2337,7 @@ case $* in *--failed*) printf '%s\\n' 'var.mount loaded failed failed /var' 'oth
   const { status } = spawnSync('sh', ['cannot-start'], {
     cwd: dir,
     encoding: 'utf8',
-    env: { PATH: dir + ':' + process.env.PATH },
+    env: { PATH: `${dir}:${process.env.PATH}` },
   });
   assert.equal(status, 1);
   for (const screen of ['console', 'tty0']) {
@@ -2335,7 +2349,7 @@ case $* in *--failed*) printf '%s\\n' 'var.mount loaded failed failed /var' 'oth
   assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'sleep 60\nsystemctl --force reboot\n');
   // systemd only says that a mount failed, not that its disk never showed up.
   rmSync(join(dir, 'dev/canaveral/canaveral-var'));
-  spawnSync('sh', ['cannot-start'], { cwd: dir, env: { PATH: dir + ':' + process.env.PATH } });
+  spawnSync('sh', ['cannot-start'], { cwd: dir, env: { PATH: `${dir}:${process.env.PATH}` } });
   assert.match(
     readFileSync(join(dir, 'console'), 'utf8'),
     /  the partition canaveral-var with the data is missing\n  It tries again/,
@@ -2364,22 +2378,23 @@ test('the security chip is closed in every start before the data is used', (t) =
   for (const name of ['systemd-cryptsetup', 'systemctl', 'systemd-pcrextend']) {
     write(
       name,
-      `#!/bin/sh\necho "${name} $*" >> calls\n[ ! -e ${name}.fails ] || exit 1\n` +
-        (name === 'systemd-cryptsetup'
+      `#!/bin/sh\necho "${name} $*" >> calls\n[ ! -e ${name}.fails ] || exit 1\n${
+        name === 'systemd-cryptsetup'
           ? '[ "$SYSTEMD_CRYPTSETUP_USE_TOKEN_MODULE" = 0 ] || exit 1\n'
-          : '') +
-        (name === 'systemd-pcrextend' ? 'echo 00AB > sys/class/tpm/tpm0/pcr-sha256/15\n' : ''),
+          : ''
+      }${name === 'systemd-pcrextend' ? 'echo 00AB > sys/class/tpm/tpm0/pcr-sha256/15\n' : ''}`,
       0o755,
     );
   }
   const start = (kind, ...options) => {
-    for (const name of ['calls', 'run', 'console', 'tty0'])
+    for (const name of ['calls', 'run', 'console', 'tty0']) {
       rmSync(join(dir, name), { recursive: true, force: true });
+    }
     write('kind', `${kind}\n`);
     const { status } = spawnSync('sh', ['open-state', ...options], {
       cwd: dir,
       encoding: 'utf8',
-      env: { PATH: dir + ':' + process.env.PATH },
+      env: { PATH: `${dir}:${process.env.PATH}` },
     });
     const read = (name) =>
       existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '';
@@ -2445,7 +2460,7 @@ test('a machine with two copies of the same disk waits until one is gone', (t) =
     spawnSync('sh', ['one-disk'], {
       cwd: dir,
       encoding: 'utf8',
-      env: { PATH: dir + ':' + process.env.PATH },
+      env: { PATH: `${dir}:${process.env.PATH}` },
     });
   const own = 'S:disk/by-partlabel/canaveral-var\nS:canaveral/canaveral-var\n';
   write('data/b259:4', own);
@@ -2530,7 +2545,7 @@ test('the core probe checks the installed role before blessing a boot', (t) => {
       encoding: 'utf8',
       env: {
         CANAVERAL_HEALTH_CORE: '1',
-        PATH: dir + ':' + process.env.PATH,
+        PATH: `${dir}:${process.env.PATH}`,
         STATUS: JSON.stringify(status),
         RESULT: String(result),
       },
@@ -2593,7 +2608,7 @@ test('the core probe checks the installed role before blessing a boot', (t) => {
       encoding: 'utf8',
       env: {
         CANAVERAL_HEALTH_CORE: '1',
-        PATH: dir + ':' + process.env.PATH,
+        PATH: `${dir}:${process.env.PATH}`,
         STATUS: '{}',
         RESULT: '1',
       },
@@ -2601,8 +2616,9 @@ test('the core probe checks the installed role before blessing a boot', (t) => {
     assert.equal(status, code, file);
     assert.equal(
       stdout,
-      'canaveral-health: FAIL: canaverald did not reach its installed role\n' +
-        (code ? '' : 'canaveral-health: this release is not on trial, so the machine stays up\n'),
+      `canaveral-health: FAIL: canaverald did not reach its installed role\n${
+        code ? '' : 'canaveral-health: this release is not on trial, so the machine stays up\n'
+      }`,
     );
     assert.equal(stderr, stdout);
   }

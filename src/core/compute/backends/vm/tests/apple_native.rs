@@ -702,7 +702,7 @@ mod native {
         assert!(exists(pid), "the stalled helper outlived its cleanup");
 
         let later = RunRef {
-            instance: instance.clone(),
+            instance,
             generation: Uuid::new_v4(),
         };
         let mut successor = backend.launch(&later, &directory).unwrap();
@@ -783,7 +783,7 @@ mod native {
         let info = unsafe { info.assume_init() };
         // `struct proc_uniqidentifierinfo`: a 16-byte executable UUID, then
         // the unique ID, in 56 bytes. 17 is `PROC_PIDUNIQIDENTIFIERINFO`.
-        let mut unique = [0u64; 7];
+        let mut unique = [0_u64; 7];
         // SAFETY: proc_pidinfo writes at most 56 bytes into our 56 bytes.
         let count =
             unsafe { libc::proc_pidinfo(pid as i32, 17, 0, unique.as_mut_ptr().cast(), 56) };
@@ -913,22 +913,19 @@ mod native {
 
                 let relaunch = driver.start_paused(&run.instance);
                 assert_eq!(relaunch.is_ok(), stopped, "{label}: relaunch {relaunch:?}");
-                match relaunch {
-                    Ok(next) => {
-                        assert_ne!(next.generation, run.generation, "{label}");
-                        assert_eq!(driver.force_stop(&next), Ok(StopOutcome::Stopped));
-                        driver.destroy(&run.instance).unwrap();
-                    }
-                    Err(_) => {
-                        let recorded: Value =
-                            serde_json::from_slice(&fs::read(directory.join("run.json")).unwrap())
-                                .unwrap();
-                        assert_eq!(
-                            recorded["reference"]["generation"],
-                            json!(run.generation),
-                            "{label}"
-                        );
-                    }
+                if let Ok(next) = relaunch {
+                    assert_ne!(next.generation, run.generation, "{label}");
+                    assert_eq!(driver.force_stop(&next), Ok(StopOutcome::Stopped));
+                    driver.destroy(&run.instance).unwrap();
+                } else {
+                    let recorded: Value =
+                        serde_json::from_slice(&fs::read(directory.join("run.json")).unwrap())
+                            .unwrap();
+                    assert_eq!(
+                        recorded["reference"]["generation"],
+                        json!(run.generation),
+                        "{label}"
+                    );
                 }
             }
         }
@@ -943,7 +940,7 @@ mod native {
         let root = private_root();
         let installation = Uuid::new_v4();
         let exe = std::env::current_exe().unwrap();
-        let readable = NativeBackend::new(exe.clone())
+        let readable = NativeBackend::new(exe)
             .unwrap()
             .with_test_boot_session(Uuid::new_v4());
         let unreadable = readable.clone().with_test_boot_session_unreadable();
@@ -1129,7 +1126,7 @@ mod native {
                         id: 8,
                         session: None,
                         owner: None,
-                        message: observe.clone(),
+                        message: observe,
                     },
                     BOUND,
                 )
@@ -1954,7 +1951,7 @@ mod native {
                 revents: 0,
             };
             // SAFETY: poll receives one valid pollfd.
-            if unsafe { libc::poll(&mut descriptor, 1, 50) } <= 0 {
+            if unsafe { libc::poll(&raw mut descriptor, 1, 50) } <= 0 {
                 continue;
             }
             let request = next_fifo(&mut input);

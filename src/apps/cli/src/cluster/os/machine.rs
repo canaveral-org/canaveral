@@ -600,9 +600,9 @@ mod tests {
             "medium": "aa", "start": start, "release": "7", "identity": "machine-1",
             "machine": { "product": "Example" },
             "disks": [
-                { "id": "SN1", "name": "sda", "model": "Example Disk", "bytes": 64_000_000_000u64,
+                { "id": "SN1", "name": "sda", "model": "Example Disk", "bytes": 64_000_000_000_u64,
                   "connection": "SATA", "contents": { "blank": blank, "digest": "d1", "partitions": [] } },
-                { "id": "SN2", "name": "sdb", "model": "Stick", "bytes": 16_000_000_000u64,
+                { "id": "SN2", "name": "sdb", "model": "Stick", "bytes": 16_000_000_000_u64,
                   "connection": "USB", "refused": "this machine started from it",
                   "contents": { "blank": false, "digest": "d2", "partitions": [] } },
             ],
@@ -690,7 +690,7 @@ mod tests {
                     "start": "start-1", "machine": "machine-1", "release": "7",
                     "data": { "new": { "name": "node-1", "join": "cnv1.abc", "track": "stable",
                         "operatorKeys": [line] } },
-                    "disk": { "id": "SN1", "bytes": 64_000_000_000u64, "contents": "d1", "erase": true },
+                    "disk": { "id": "SN1", "bytes": 64_000_000_000_u64, "contents": "d1", "erase": true },
                 }}),
             ]
         );

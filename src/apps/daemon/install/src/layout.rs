@@ -21,8 +21,9 @@ pub struct Layout {
     pub assets: &'static str,
 }
 
-pub const UNIT: &str = "canaveral-core.service";
-pub const ENABLED: &str = "/etc/systemd/system/multi-user.target.wants/canaveral-core.service";
+pub(crate) const UNIT: &str = "canaveral-core.service";
+pub(crate) const ENABLED: &str =
+    "/etc/systemd/system/multi-user.target.wants/canaveral-core.service";
 pub(crate) const SUPERVISOR_UNIT: &str = "canaveral-supervisor.service";
 pub(crate) const SUPERVISOR_ENABLED: &str =
     "/etc/systemd/system/multi-user.target.wants/canaveral-supervisor.service";
@@ -44,9 +45,9 @@ const EXECUTOR_ENABLED: &str =
 pub(crate) const CONTAINERS: &str = "/var/lib/canaveral-containers";
 const EXECUTOR_RUNTIME: &str = "/run/canaveral-executor";
 pub(crate) const MESH_SOCKET: &str = "/run/canaveral-mesh/mesh.sock";
-pub const LABEL: &str = "com.canaveral.core";
-pub const LAUNCH_TARGET: &str = "system/com.canaveral.core";
-pub const BIND: &str = "127.0.0.1:8080";
+pub(crate) const LABEL: &str = "com.canaveral.core";
+pub(crate) const LAUNCH_TARGET: &str = "system/com.canaveral.core";
+pub(crate) const BIND: &str = "127.0.0.1:8080";
 pub const SETUP_FILE: &str = "operator-setup.token";
 
 impl Platform {

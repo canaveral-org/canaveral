@@ -226,7 +226,7 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
         ],
     );
     click_far(cx, window, "ports");
-    click_far(cx, window, ("remove-port", 0usize));
+    click_far(cx, window, ("remove-port", 0_usize));
     expect(&spoken(cx, window), &[words::NO_PORTS]);
     fill(cx, window, &screen, 3, "9090");
     fill(cx, window, &screen, 4, "web");

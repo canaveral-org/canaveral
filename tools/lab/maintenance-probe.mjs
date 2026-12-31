@@ -10,15 +10,15 @@ export const maintenanceKind = 'lab-maintenance-probe';
 // for the renewal probe.
 export const maintenanceCases = Object.freeze({
   'pre-ack': Object.freeze({
-    test:
-      tests +
-      'pre_ack::real_kvm_keeps_the_ordinary_lease_when_the_relay_dies_before_the_last_acknowledgement',
+    test: `${
+      tests
+    }pre_ack::real_kvm_keeps_the_ordinary_lease_when_the_relay_dies_before_the_last_acknowledgement`,
     timeoutMs: 510_000,
   }),
   extension: Object.freeze({
-    test:
-      tests +
-      'extension::real_kvm_outlives_the_ordinary_deadline_on_an_installed_extension_without_control',
+    test: `${
+      tests
+    }extension::real_kvm_outlives_the_ordinary_deadline_on_an_installed_extension_without_control`,
     timeoutMs: 570_000,
   }),
   session: Object.freeze({
@@ -85,7 +85,9 @@ const invalid = () => {
   throw new Error('Invalid maintenance KVM observations.');
 };
 const need = (ok) => {
-  if (!ok) invalid();
+  if (!ok) {
+    invalid();
+  }
 };
 
 // Control prints its start line, then the supervisor and relay children
@@ -100,32 +102,43 @@ export function libtestPassed(test, lines) {
     !Array.isArray(lines) ||
     lines.length > 8 ||
     !lines.every((s) => typeof s === 'string' && s.length <= 4096)
-  )
+  ) {
     fail();
+  }
   const start = `test ${test} ... `;
   const summary = /^test result: ok\. 1 passed; 0 failed; 0 ignored;/;
-  const starts = new RegExp(`^(?:${start.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})+(?:ok)?$`);
+  const starts = new RegExp(`^(?:${start.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')})+(?:ok)?$`);
   const summaries = [];
   let begun = 0;
   let childOk = -1;
   let controlOk = -1;
-  lines.forEach((text, i) => {
+  for (const [i, text] of lines.entries()) {
     if (text.startsWith('test result:')) {
-      if (!summary.test(text)) fail();
+      if (!summary.test(text)) {
+        fail();
+      }
       summaries.push(i);
     } else if (text === 'ok') {
-      if (controlOk !== -1) fail();
+      if (controlOk !== -1) {
+        fail();
+      }
       controlOk = i;
     } else {
-      if (!starts.test(text)) fail();
-      if (begun === 0 && text !== start) fail();
+      if (!starts.test(text)) {
+        fail();
+      }
+      if (begun === 0 && text !== start) {
+        fail();
+      }
       begun += text.split(start).length - 1;
       if (text.endsWith('ok')) {
-        if (childOk !== -1) fail();
+        if (childOk !== -1) {
+          fail();
+        }
         childOk = i;
       }
     }
-  });
+  }
   if (
     begun !== 3 ||
     summaries.length !== 2 ||
@@ -135,8 +148,9 @@ export function libtestPassed(test, lines) {
     lines
       .slice(childOk + 1)
       .some((text) => text.startsWith('test ') && !text.startsWith('test result:'))
-  )
+  ) {
     fail();
+  }
 }
 
 function parse(observations, keys) {
@@ -278,7 +292,7 @@ function session(test, { libtest, observations }) {
       libtest.length === 2 &&
       libtest[0] === `test ${test} ... ok` &&
       typeof libtest[1] === 'string' &&
-      /^test result: ok\. 1 passed; 0 failed; 0 ignored;/.test(libtest[1]),
+      libtest[1].startsWith('test result: ok. 1 passed; 0 failed; 0 ignored;'),
   );
   need(
     Array.isArray(observations) && observations.length === 1 && typeof observations[0] === 'string',
@@ -345,7 +359,9 @@ export function maintenanceEvidence(name, reply) {
   ) {
     throw new Error('Guest did not confirm the requested maintenance-probe.');
   }
-  if (name === 'session') return session(test, reply);
+  if (name === 'session') {
+    return session(test, reply);
+  }
   libtestPassed(test, reply.libtest);
   const { generation, times } = (name === 'pre-ack' ? preAck : extension)(reply.observations);
   return { generation, maintenance_boot_clock_ns: times };
@@ -360,10 +376,10 @@ export function maintenanceReceipt(name, base, evidence) {
     case: name,
     ...base,
     ...evidence,
-    scope:
-      (name === 'session'
+    scope: `${
+      name === 'session'
         ? 'ignored KVM session socket fixture with a test clock bound and store solicitation, '
-        : 'ignored KVM fixture with a test clock bound and direct binding calls, ') +
-      'no planned shutdown, qualified maintenance timing or permission to run with maintenance open',
+        : 'ignored KVM fixture with a test clock bound and direct binding calls, '
+    }no planned shutdown, qualified maintenance timing or permission to run with maintenance open`,
   };
 }

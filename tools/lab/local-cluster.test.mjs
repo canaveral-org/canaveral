@@ -66,7 +66,9 @@ const alive = (pid) => {
 };
 async function within(what, check) {
   for (let i = 0; i < 200; i++) {
-    if (check()) return;
+    if (check()) {
+      return;
+    }
     await delay(50);
   }
   assert.fail(`Not within ten seconds: ${what}`);
@@ -80,9 +82,9 @@ const limited = { timeout: 30_000 };
 // A daemon that never reports a listener keeps the runner waiting for it.
 async function hung(t) {
   const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
-  const bin = join(root, 'bin'),
-    temporary = join(root, 'tmp'),
-    pidFile = join(root, 'pid');
+  const bin = join(root, 'bin');
+  const temporary = join(root, 'tmp');
+  const pidFile = join(root, 'pid');
   mkdirSync(bin);
   mkdirSync(temporary);
   writeFileSync(
@@ -90,7 +92,9 @@ async function hung(t) {
     `#!/bin/sh\necho $$ >'${pidFile}.new'\nmv '${pidFile}.new' '${pidFile}'\nexec sleep 60\n`,
   );
   writeFileSync(join(bin, 'canaveral'), '#!/bin/sh\nexit 1\n');
-  for (const name of readdirSync(bin)) chmodSync(join(bin, name), 0o755);
+  for (const name of readdirSync(bin)) {
+    chmodSync(join(bin, name), 0o755);
+  }
   const child = spawn(process.execPath, [runner, `--bin-dir=${bin}`], {
     stdio: 'ignore',
     env: { ...process.env, TMPDIR: temporary },
@@ -127,10 +131,12 @@ test(
   limited,
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
-    const bin = join(root, 'bin'),
-      temporary = join(root, 'tmp'),
-      pids = join(root, 'pids');
-    for (const directory of [bin, temporary, pids]) mkdirSync(directory);
+    const bin = join(root, 'bin');
+    const temporary = join(root, 'tmp');
+    const pids = join(root, 'pids');
+    for (const directory of [bin, temporary, pids]) {
+      mkdirSync(directory);
+    }
     writeFileSync(join(bin, 'canaverald'), `#!/bin/sh\n: >'${pids}/'$$\nexec sleep 60\n`, {
       mode: 0o755,
     });
@@ -201,9 +207,9 @@ for (const [what, script] of [
 ]) {
   test(`local cluster ends and leaves nothing behind when ${what}`, limited, async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
-    const bin = join(root, 'bin'),
-      temporary = join(root, 'tmp'),
-      pidFile = join(root, 'pid');
+    const bin = join(root, 'bin');
+    const temporary = join(root, 'tmp');
+    const pidFile = join(root, 'pid');
     mkdirSync(bin);
     mkdirSync(temporary);
     writeFileSync(join(bin, 'canaverald'), `#!/bin/sh\necho $$ >'${pidFile}'\n${script}\n`, {

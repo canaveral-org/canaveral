@@ -1002,7 +1002,7 @@ async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) 
     let fixture = Fixture::signed_in();
     let mut running = common::served_orders("running", "running", Some(SERVICE));
     running["status"]["disk"] =
-        json!({ "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true });
+        json!({ "usedBytes": 19_u64 << 30, "availableBytes": 1_u64 << 30, "nearlyFull": true });
     let (window, shell) = on_database(cx, &fixture, running).await;
     let tree = spoken(cx, window);
     let shown = "Connected to Example API, 19 GB of disk used, 1 GB free. ";
@@ -1027,7 +1027,7 @@ async fn a_full_disk_does_not_hide_why_a_database_cannot_be_used(cx: &mut TestAp
     let fixture = Fixture::signed_in();
     let mut database = common::served_orders("stopped", "stopped", Some(SERVICE));
     database["status"]["disk"] = json!({
-        "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true
+        "usedBytes": 19_u64 << 30, "availableBytes": 1_u64 << 30, "nearlyFull": true
     });
     let (window, _) = on_database(cx, &fixture, database.clone()).await;
     let check = |cx: &mut TestAppContext, state| {

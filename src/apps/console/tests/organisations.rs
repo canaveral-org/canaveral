@@ -50,15 +50,14 @@ fn highlighted(cx: &mut TestAppContext, window: AnyWindowHandle, route: Route) -
         window.render_frame(cx);
         // The account is not among the places. It has a button of its own.
         let title = route.area().title;
-        let place = match title == Route::Account.title() {
-            true => window.find("person-menu"),
-            false => {
-                let places = window.find_all_by_role(Role::Tab).into_iter();
-                places
-                    .into_iter()
-                    .find(|place| place.label() == Some(title))
-                    .unwrap()
-            }
+        let place = if title == Route::Account.title() {
+            window.find("person-menu")
+        } else {
+            let places = window.find_all_by_role(Role::Tab).into_iter();
+            places
+                .into_iter()
+                .find(|place| place.label() == Some(title))
+                .unwrap()
         };
         place.selected() == Some(true)
     })
@@ -329,7 +328,7 @@ async fn an_organisation_left_for_another_reads_nothing_more(cx: &mut TestAppCon
         .api
         .reply("getOrganisation", FakeResponse::new(200, other));
     cx.update(|cx| {
-        canaveral_console::api::Session::global(cx).update(cx, |session, cx| session.connect(cx))
+        canaveral_console::api::Session::global(cx).update(cx, |session, cx| session.connect(cx));
     });
     settle(cx);
     assert!(matches!(state(cx), model::Session::SignedIn(_)));

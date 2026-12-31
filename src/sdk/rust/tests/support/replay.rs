@@ -5,7 +5,7 @@
 //! status, headers and body, and keeps every request it receives in the
 //! corpus form, so a test can compare a client's wire traffic with the
 //! daemon's. The SDK and CLI tests both include this file.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test program and example uses a part of it")]
 
 use axum::{
     Router,
@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::net::TcpListener;
 
 /// The corpus, as the daemon recorded it.
-pub const CORPUS: &str = include_str!("../../../../core/api/fixtures/exchanges/first-release.json");
+pub(crate) const CORPUS: &str =
+    include_str!("../../../../core/api/fixtures/exchanges/first-release.json");
 
 /// Request headers that the corpus keeps.
 const REQUEST_HEADERS: &[&str] = &[
@@ -29,13 +30,13 @@ const REQUEST_HEADERS: &[&str] = &[
     "sec-websocket-protocol",
 ];
 
-pub fn corpus() -> &'static [Value] {
+pub(crate) fn corpus() -> &'static [Value] {
     static EXCHANGES: OnceLock<Vec<Value>> = OnceLock::new();
     EXCHANGES.get_or_init(|| serde_json::from_str(CORPUS).unwrap())
 }
 
 /// The exchange called `name`.
-pub fn exchange(name: &str) -> &'static Value {
+pub(crate) fn exchange(name: &str) -> &'static Value {
     corpus()
         .iter()
         .find(|exchange| exchange["name"] == name)
@@ -43,14 +44,14 @@ pub fn exchange(name: &str) -> &'static Value {
 }
 
 #[derive(Default)]
-pub struct State {
+pub(crate) struct State {
     served: Mutex<Vec<bool>>,
     seen: Mutex<Vec<Value>>,
 }
 
 impl State {
     /// Record a request and return the exchange that answers it.
-    pub fn take(
+    pub(crate) fn take(
         &self,
         method: &Method,
         uri: &Uri,
@@ -95,13 +96,13 @@ impl State {
     }
 
     /// Every request received so far, in the corpus form, and forget them.
-    pub fn requests(&self) -> Vec<Value> {
+    pub(crate) fn requests(&self) -> Vec<Value> {
         std::mem::take(&mut self.seen.lock().unwrap())
     }
 }
 
 /// The recorded response of `exchange`.
-pub fn respond(exchange: &Value) -> Response {
+pub(crate) fn respond(exchange: &Value) -> Response {
     let recorded = &exchange["response"];
     let mut response = Response::builder()
         .status(StatusCode::from_u16(recorded["status"].as_u64().unwrap() as u16).unwrap());
@@ -124,20 +125,20 @@ fn unmatched() -> Response {
         .unwrap()
 }
 
-pub struct Replay {
+pub(crate) struct Replay {
     /// `http://address`, without a path.
     pub origin: String,
     pub state: Arc<State>,
 }
 
 impl Replay {
-    pub async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         Self::start_with(|_| Router::new()).await
     }
 
     /// Serve `routes`, built with the shared state, before the corpus
     /// fallback: for example a WebSocket route for the watch.
-    pub async fn start_with(routes: impl FnOnce(Arc<State>) -> Router) -> Self {
+    pub(crate) async fn start_with(routes: impl FnOnce(Arc<State>) -> Router) -> Self {
         let state = Arc::new(State::default());
         let fallback = {
             let state = Arc::clone(&state);
@@ -158,7 +159,7 @@ impl Replay {
         }
     }
 
-    pub fn requests(&self) -> Vec<Value> {
+    pub(crate) fn requests(&self) -> Vec<Value> {
         self.state.requests()
     }
 }

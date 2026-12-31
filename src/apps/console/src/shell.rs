@@ -732,10 +732,10 @@ impl Shell {
     fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = bars::narrow_bar(window, cx);
         let may_choose_projects = self.audience.may_visit(Route::Projects);
-        let destination = if !may_choose_projects {
-            Route::Dashboard
-        } else {
+        let destination = if may_choose_projects {
             Route::Projects
+        } else {
+            Route::Dashboard
         };
         let name = if destination == Route::Projects {
             text::frame::ALL_PROJECTS

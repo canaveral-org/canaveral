@@ -149,7 +149,7 @@ impl TransitionReceipt {
         let (checksum, payload) = body
             .split_at_checked(DIGEST_SIZE)
             .ok_or(RecordError::ReceiptMismatch)?;
-        if checksum != &Sha256::digest(payload)[..] {
+        if checksum != &*Sha256::digest(payload) {
             return Err(RecordError::ReceiptMismatch);
         }
         serde_json::from_slice(payload).map_err(|_| RecordError::ReceiptMismatch)

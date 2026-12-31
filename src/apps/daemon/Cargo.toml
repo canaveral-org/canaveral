@@ -138,3 +138,6 @@ tokio-tungstenite = "0.29"
 # The SSH fixture of the capability route tests.
 russh = { version = "=0.66.1", default-features = false, features = ["ring", "cipher-aes-gcm"] }
 russh-sftp = { version = "=4.0.0", features = ["raw-string"] }
+
+[lints]
+workspace = true

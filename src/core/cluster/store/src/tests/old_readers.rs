@@ -427,7 +427,7 @@ async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
     };
     let volume = |outcome| match outcome {
         Outcome::V1(Applied::Resource(Resource::Volume(volume))) => volume,
-        other => panic!("volume was refused: {other:?}"),
+        other @ Outcome::V1(_) => panic!("volume was refused: {other:?}"),
     };
     let store = SqliteStore::open(&source, marker).await.unwrap();
     let earlier = command(operator(), 8200, None, create(object, ""));

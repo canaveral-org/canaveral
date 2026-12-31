@@ -21,7 +21,7 @@ for tool in curl sha256sum tar mkfs.ext4 readelf; do
     echo "Missing build tool: $tool" >&2; exit 1
   }
 done
-if readelf -l "$agent" | grep -q INTERP; then
+if readelf -l "$agent" | grep INTERP >/dev/null; then
   echo 'The agent must be a static build' >&2; exit 1
 fi
 

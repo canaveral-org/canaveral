@@ -26,14 +26,21 @@ async function status() {
 }
 const holds = [];
 try {
-  for (let count = 0; count < limit - 1; count += 1) holds.push(socket());
+  for (let count = 0; count < limit - 1; count += 1) {
+    holds.push(socket());
+  }
   await delay(350);
   const below = await status();
   holds.push(socket());
   await delay(350);
   const at = await status();
-  if (below === 0 || below === 429 || at !== 429) process.exitCode = 1;
-  else console.log(`effective_connections=${limit}`);
+  if (below === 0 || below === 429 || at !== 429) {
+    process.exitCode = 1;
+  } else {
+    console.log(`effective_connections=${limit}`);
+  }
 } finally {
-  holds.forEach((stream) => stream.destroy());
+  for (const stream of holds) {
+    stream.destroy();
+  }
 }

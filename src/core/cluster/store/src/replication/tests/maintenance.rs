@@ -641,7 +641,7 @@ async fn activation_apply_rejects_stale_authority_offer_hosts_and_unresolved_los
                 ActivationRequest {
                     offer: prior.position,
                     acknowledgements: exact(&prior),
-                    ..valid.clone()
+                    ..valid
                 },
                 false,
             )?;
@@ -773,7 +773,7 @@ async fn activation_apply_rejects_stale_authority_offer_hosts_and_unresolved_los
 
             assert_eq!(attempt(next, valid.clone(), false)?, Applied::Empty.into());
             let after = raft::LogId::new(*last.committed_leader_id(), last.index + 2);
-            assert_eq!(attempt(after, valid.clone(), false)?, rejected);
+            assert_eq!(attempt(after, valid, false)?, rejected);
             let activations = control_state(&tx)?.maintenance_activations;
             assert_eq!(activations.len(), 1);
             assert_eq!(activations[0].position, LogPosition::from_log_id(&next));

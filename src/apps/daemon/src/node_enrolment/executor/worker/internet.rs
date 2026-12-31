@@ -318,12 +318,13 @@ impl ResolverRefresh {
         let result = self.settings.refresh(read_resolvers(host));
         let failed = result.is_err();
         if failed != self.failed {
-            match result {
-                Err(error) => warn_resolvers(&error),
-                Ok(_) => tracing::info!(
+            if let Err(error) = result {
+                warn_resolvers(&error);
+            } else {
+                tracing::info!(
                     condition = "host_executor_public_dns_restored",
                     "control supplies public DNS resolvers again"
-                ),
+                );
             }
         }
         self.failed = failed;
@@ -353,14 +354,13 @@ fn poll(
 ) -> Result<Option<Internet>, Failure> {
     let taken = held.lock().map_err(|_| crypto_error())?.take();
     let starting = taken.is_none();
-    let (mut keeper, changes) = match taken {
-        Some(held) => held,
-        None => {
-            let mut path = open_path(host, settings)?;
-            // Listening starts before the first check, so no change is missed.
-            let changes = InternetChanges::listen().map_err(|error| unwatched(&mut path, error))?;
-            (Keeper::new(path, std::time::Instant::now()), changes)
-        }
+    let (mut keeper, changes) = if let Some(held) = taken {
+        held
+    } else {
+        let mut path = open_path(host, settings)?;
+        // Listening starts before the first check, so no change is missed.
+        let changes = InternetChanges::listen().map_err(|error| unwatched(&mut path, error))?;
+        (Keeper::new(path, std::time::Instant::now()), changes)
     };
     let now = std::time::Instant::now();
     let mut refresh = refresh.lock().map_err(|_| crypto_error())?;

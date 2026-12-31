@@ -81,7 +81,7 @@ const token = 'ab'.repeat(16);
 
 test('phase1 selects the same VM reservation as the Rust placement contract', () => {
   const [org, project, vm] = [1, 2, 3].map(
-    (n) => '00000000-0000-0000-0000-' + String(n).padStart(12, '0'),
+    (n) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`,
   );
   const slot = vmWorkloadId(org, project, vm);
   assert.equal(slot, '1043aab4-5602-8f4d-b139-8d0258f454fa');
@@ -241,14 +241,20 @@ echo "disk 100000000 10000000 \${LAB_TEST_FREE_KIB:-90000000} 1% /"
       const stamp = (value) =>
         `token ${value}\nprofile ${profile}\nnested ${profile === 'cluster' ? 'false' : 'true'}\n`;
       const owner = join(dir, '.canaveral-lab-owner');
-      if (ownership === 'owned' || ownership === 'untokened') writeFileSync(owner, stamp(token));
-      if (ownership === 'modified') writeFileSync(owner, stamp('cd'.repeat(16)));
+      if (ownership === 'owned' || ownership === 'untokened') {
+        writeFileSync(owner, stamp(token));
+      }
+      if (ownership === 'modified') {
+        writeFileSync(owner, stamp('cd'.repeat(16)));
+      }
       if (ownership === 'symlinked') {
         writeFileSync(join(dir, 'stamp'), stamp(token));
         symlinkSync(join(dir, 'stamp'), owner);
       }
       writeFileSync(join(dir, '.canaveral-lab-state'), `state ${state}\n`);
-      if (state === 'ready') writeFileSync(join(dir, '.canaveral-lab-provisioned'), '');
+      if (state === 'ready') {
+        writeFileSync(join(dir, '.canaveral-lab-provisioned'), '');
+      }
       if (profile === 'cluster') {
         writeFileSync(
           join(dir, '.test-shape'),
@@ -307,7 +313,7 @@ const legacyAdvice =
   /older checkout that created them[\s\S]*only cvl-lab- guests: use a separate empty CANAVERAL_LAB_HOME[\s\S]*Nothing was changed/;
 const homeTree = (home) =>
   readdirSync(home, { recursive: true })
-    .sort()
+    .toSorted()
     .map((entry) => {
       const path = join(home, entry);
       return lstatSync(path).isFile() ? `${entry}=${read(path)}` : entry;
@@ -482,15 +488,15 @@ test('fault dispatch saves correlated guest timestamps for all six modes', (t) =
     for (const phase of ['started', 'finished']) {
       assert.match(manifest, new RegExp(`^${phase}=\\d{4}-\\S+\\.\\d{3}Z$`, 'm'));
     }
-    assert.match(actorLog, new RegExp('id=' + id + ' actor_ready'));
+    assert.match(actorLog, new RegExp(`id=${id} actor_ready`));
     for (const [guest, command] of [
       [actor, 'mark'],
       [peer, 'mark'],
       [actor, 'apply'],
     ]) {
-      const prefix = '\\d{4}-\\S+\\.\\d{3}Z ' + guest + ' ' + command;
-      assert.match(manifest, new RegExp('^' + prefix + ' begin$', 'm'));
-      assert.match(manifest, new RegExp('^' + prefix + ' end status=0$', 'm'));
+      const prefix = `\\d{4}-\\S+\\.\\d{3}Z ${guest} ${command}`;
+      assert.match(manifest, new RegExp(`^${prefix} begin$`, 'm'));
+      assert.match(manifest, new RegExp(`^${prefix} end status=0$`, 'm'));
     }
     assert.match(peerLog, new RegExp(`Z uptime=60.00 id=${id} peer_ready`));
     assert.match(peerLog, new RegExp(`Z uptime=60.00 id=${id} peer_finished`));
@@ -551,8 +557,11 @@ test('fault preflight and execution failures preserve evidence and release the l
     assert.equal(lab.calls().slice(before).includes('apply'), shouldApply);
     assert.deepEqual(labLocks(lab.home), []);
     const manifest = read(join(evidence, 'run.log'));
-    if (shouldApply) assert.match(manifest, /^status=[19]$/m);
-    else assert.doesNotMatch(manifest, /^status=/m);
+    if (shouldApply) {
+      assert.match(manifest, /^status=[19]$/m);
+    } else {
+      assert.doesNotMatch(manifest, /^status=/m);
+    }
     if (mode === 'guest-power-off') {
       assert.match(manifest, /did not confirm the requested power-off/);
       assert.doesNotMatch(manifest, /^stopped=/m);
@@ -579,7 +588,7 @@ test('faults accept phase1 control and host slots and refuse a mismatched slot s
     const dir = lab.instance(guest, 'owned', { profile: 'phase1' });
     const owner = join(dir, '.canaveral-lab-owner');
     chmodSync(owner, 0o600);
-    writeFileSync(owner, read(owner) + `role ${role}\n`);
+    writeFileSync(owner, `${read(owner)}role ${role}\n`);
     writeFileSync(
       join(dir, '.test-shape'),
       JSON.stringify({ cpus, memory: cpus * 2 * GiB, disk: 16 * GiB, nested: true }),
@@ -625,7 +634,9 @@ test('faults accept phase1 control and host slots and refuse a mismatched slot s
 
 test('overlapping cuts share guests with a probe and exclude lifecycle changes', async (t) => {
   const lab = fixture(t);
-  for (const guest of [actor, 'cvl-lab-c1', 'cvl-lab-c2']) lab.instance(guest);
+  for (const guest of [actor, 'cvl-lab-c1', 'cvl-lab-c2']) {
+    lab.instance(guest);
+  }
   mkdirSync(lab.path('_config'), { mode: 0o700 });
   copyFileSync(pinnedNetworks, lab.path('_config', 'networks.yaml'));
   chmodSync(lab.path('_config', 'networks.yaml'), 0o600);
@@ -653,8 +664,9 @@ test('overlapping cuts share guests with a probe and exclude lifecycle changes',
   const active = [];
   async function waitFor(path) {
     const deadline = Date.now() + 10_000;
-    while (!existsSync(path) && Date.now() < deadline)
+    while (!existsSync(path) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 20));
+    }
     assert.ok(existsSync(path), `operation did not reach ${path}`);
   }
   try {
@@ -693,9 +705,13 @@ test('overlapping cuts share guests with a probe and exclude lifecycle changes',
     assert.match(lab.run(['stop', actor], running).stderr, /a lab fault or probe is active/);
   } finally {
     probe.stdin.end();
-    for (const marker of active) rmSync(marker, { force: true });
+    for (const marker of active) {
+      rmSync(marker, { force: true });
+    }
     await probeClosed;
-    for (const result of await Promise.all(cuts)) assert.equal(result.status, 0, result.stderr);
+    for (const result of await Promise.all(cuts)) {
+      assert.equal(result.status, 0, result.stderr);
+    }
   }
   assert.equal(lab.run(['stop', actor], running).status, 0);
   assert.deepEqual(labLocks(lab.home), []);
@@ -716,12 +732,12 @@ function groupFixture(t) {
   writeFileSync(lab.path('.canaveral-lab-home'), 'phase1\n', { mode: 0o600 });
   chmodSync(lab.path('.canaveral-lab-home'), 0o600);
   const guests = ['c1', 'c2', 'c3', 'c4', 'h1'].map((slot, index) => {
-    const guest = 'cvl-lab-' + slot;
+    const guest = `cvl-lab-${slot}`;
     const expected_role = slot[0] === 'c' ? 'control' : 'host';
     const dir = lab.instance(guest, 'owned', { profile: 'phase1' });
     const owner = join(dir, '.canaveral-lab-owner');
     chmodSync(owner, 0o600);
-    writeFileSync(owner, read(owner) + `role ${expected_role}\n`);
+    writeFileSync(owner, `${read(owner)}role ${expected_role}\n`);
     const cpus = expected_role === 'control' ? 1 : 2;
     writeFileSync(
       join(dir, '.test-shape'),
@@ -738,7 +754,7 @@ function groupFixture(t) {
         host_link: 'cvl-mesh-host',
         interface: 'cnvwg0',
         endpoint: `198.18.124.${index + 1}`,
-        port: 51820 + index,
+        port: 51_820 + index,
       },
     };
   });
@@ -754,7 +770,7 @@ function groupFixture(t) {
     record,
     env,
     args(from, to, mode, evidence, seconds = '6') {
-      const csv = (slots) => slots.map((slot) => 'cvl-lab-' + slot).join(',');
+      const csv = (slots) => slots.map((slot) => `cvl-lab-${slot}`).join(',');
       return ['fault-group', csv(from), csv(to), mode, topology, join(lab.root, evidence), seconds];
     },
   };
@@ -765,8 +781,9 @@ async function activeGroup(lab, evidence, actors) {
   while (Date.now() < deadline) {
     const path = join(lab.root, evidence, 'run.log');
     const id = existsSync(path) && /^id=(\w+)$/m.exec(read(path))?.[1];
-    if (id && actors.every((actor) => existsSync(lab.path(`cut-${id}-cvl-lab-${actor}`))))
+    if (id && actors.every((actor) => existsSync(lab.path(`cut-${id}-cvl-lab-${actor}`)))) {
       return id;
+    }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.fail('group did not reach the stub activation point');
@@ -823,9 +840,12 @@ test('group cuts reserve every cross pair and heal only the selected cut', async
     );
     assert.ok(fields.includes('bidirectional_passing_control_frame=Keepalive'));
   } finally {
-    if (groupId && existsSync(lab.path(`cut-${groupId}-cvl-lab-c1`)))
+    if (groupId && existsSync(lab.path(`cut-${groupId}-cvl-lab-c1`))) {
       lab.run(['fault-heal', groupId], env);
-    if (otherId) assert.equal(lab.run(['fault-heal', otherId], env).status, 0);
+    }
+    if (otherId) {
+      assert.equal(lab.run(['fault-heal', otherId], env).status, 0);
+    }
     for (const result of await Promise.all([group, ...(other ? [other] : [])])) {
       assert.equal(result.status, 0, result.stderr);
     }
@@ -854,7 +874,7 @@ test('group cuts refuse an embedded cnv-lab- topology name and never heal an unl
   const id = 'ab'.repeat(16);
   const legacy = lab.path(`.canaveral-lab-active-cut-${id}.-c1.c3-`);
   mkdirSync(legacy);
-  writeFileSync(join(legacy, 'evidence'), join(lab.root, 'legacy-evidence') + '\n');
+  writeFileSync(join(legacy, 'evidence'), `${join(lab.root, 'legacy-evidence')}\n`);
   const heal = lab.run(['fault-heal', id], env);
   assert.equal(heal.status, 1, heal.stderr);
   assert.match(
@@ -1260,7 +1280,7 @@ test('guest service freeze thaws after a restart and preserves failed cleanup st
     assert.equal(result.status, failed ? 1 : 0, result.stderr);
     assert.equal(result.stdout.includes('thaw'), scenario !== 'resume-failed');
     assert.equal(result.stdout.includes('interrupted'), scenario === 'restart');
-    assert.equal(result.stdout.includes('cleanup_failed state=' + state), failed);
+    assert.equal(result.stdout.includes(`cleanup_failed state=${state}`), failed);
     assert.equal(existsSync(state), failed);
   }
   const direct = spawnSync('bash', [faultGuestScript], { encoding: 'utf8' });
@@ -1374,7 +1394,7 @@ test('instance operations reject unsafe names and unowned or edited guests', (t)
     'cvl-lab--a',
     'cvl-lab-a-',
     'cvl-lab-A',
-    'cvl-lab-' + 'a'.repeat(25),
+    `cvl-lab-${'a'.repeat(25)}`,
   ]) {
     assert.equal(lab.run(['stop', name]).status, 2, name);
   }
@@ -1440,7 +1460,9 @@ test('lab home is created private and refused when Lima would merge other config
 
   lab.instance('cvl-lab-c');
   mkdirSync(lab.path('_config'), { mode: 0o700 });
-  for (const file of ['user', 'user.pub']) writeFileSync(lab.path('_config', file), '');
+  for (const file of ['user', 'user.pub']) {
+    writeFileSync(lab.path('_config', file), '');
+  }
   copyFileSync(pinnedNetworks, lab.path('_config', 'networks.yaml'));
   chmodSync(lab.path('_config', 'networks.yaml'), 0o600);
 
@@ -1645,8 +1667,9 @@ test('clean refuses pending records that are symlinked, shared or malformed', (t
   assert.equal(read(elsewhere), evidence);
 
   chmodSync(journal, 0o777);
-  for (const args of [['clean', name], ['create', 'cvl-lab-b'], ['list']])
+  for (const args of [['clean', name], ['create', 'cvl-lab-b'], ['list']]) {
     refused(/pending journal is not a private directory/, args);
+  }
   chmodSync(journal, 0o700);
   renameSync(journal, `${journal}.real`);
   symlinkSync(`${journal}.real`, journal);
@@ -1748,8 +1771,9 @@ test('create stamps ownership only after its own create succeeded', (t) => {
   assert.equal(foreign.status, 1);
   assert.match(foreign.stderr, /does not carry this create's token/);
   assert.equal(existsSync(lab.path(name, '.canaveral-lab-owner')), false);
-  for (const verb of ['start', 'stop', 'destroy'])
+  for (const verb of ['start', 'stop', 'destroy']) {
     assert.match(lab.run([verb, name]).stderr, /not owned/);
+  }
   const untouched = lab.run(['clean', name]);
   assert.equal(untouched.status, 0, untouched.stderr);
   assert.match(untouched.stdout, /left cvl-lab-a untouched/);
@@ -1822,7 +1846,9 @@ test('creation bounds capacity and subsequent lifecycle operations use the owned
     1,
     'provision only on the first boot',
   );
-  for (const verb of ['create', 'start', 'stop', 'delete']) assert.ok(calls.includes(verb));
+  for (const verb of ['create', 'start', 'stop', 'delete']) {
+    assert.ok(calls.includes(verb));
+  }
 });
 
 test('disk headroom counts every lab disk at its maximum size', (t) => {
@@ -1950,7 +1976,9 @@ test('interrupted create leaves a pending record that clean resolves without ado
       lab.run(['list']).stdout,
       new RegExp(`${name}\\tpending\\tinterrupted\\tclean with lab clean ${name}`),
     );
-    if (replaced) writeFileSync(lab.path(name, 'lima.yaml'), template);
+    if (replaced) {
+      writeFileSync(lab.path(name, 'lima.yaml'), template);
+    }
     const before = lab.calls().filter((arg) => arg === 'delete').length;
     const cleaned = lab.run(['clean', name]);
     assert.equal(cleaned.status, 0, cleaned.stderr);
@@ -2021,7 +2049,7 @@ const supervisedNames = [...stageNames, 'vm-supervisor'];
 const supervisorTest =
   'node_enrolment::control::renewal_tests::vm_placement_tests::process::separate_supervisor_confirms_real_kvm_watchdog_halt';
 const stageHash = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const stageJson = (value) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
+const stageJson = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 function phase1Build(files) {
   const binaries = files.map((bytes, i) => ({
     name: supervisedNames[i],
@@ -2041,7 +2069,7 @@ function phase1Build(files) {
 // Minimal ELF headers with a null section. These fixtures never execute on the host.
 function phase1Elf(name) {
   const bytes = Buffer.alloc(128);
-  bytes.write('\x7fELF\x02\x01\x01', 'latin1');
+  bytes.write('\x7FELF\x02\x01\x01', 'latin1');
   bytes.writeUInt16LE(183, 18);
   bytes.writeBigUInt64LE(64n, 40);
   bytes.writeUInt16LE(64, 58);
@@ -2057,7 +2085,9 @@ function stageFixture(t) {
   const dir = join(lab.root, 'build with spaces');
   mkdirSync(dir);
   const files = stageNames.map(phase1Elf);
-  files.forEach((bytes, i) => writeFileSync(join(dir, stageNames[i]), bytes));
+  for (const [i, bytes] of files.entries()) {
+    writeFileSync(join(dir, stageNames[i]), bytes);
+  }
   const manifest = stageJson(phase1Build(files));
   const stage = (env = {}, record = manifest, pin = stageHash(record), ref = stageCommit) => {
     writeFileSync(join(dir, 'phase1.json'), record);
@@ -2091,7 +2121,7 @@ test('phase1 stage sends only a pinned build to a running owned slot and verifie
     build_sha256: pin,
     version: '0.10.0',
     target: 'linux-arm64',
-    directory: '/opt/canaveral-lab/runtimes/' + pin,
+    directory: `/opt/canaveral-lab/runtimes/${pin}`,
   });
   assert.deepEqual(readFileSync(lab.archive), Buffer.concat([manifest, ...files]));
   assert.match(stage({ LAB_TEST_STAGE_REPLY: '{}' }).stderr, /did not confirm/);
@@ -2146,7 +2176,9 @@ test('phase1 stage rejects a wrong ref, digest, manifest, platform or binary bef
 // command options on macOS, keeping the real byte streams and digests.
 function linuxStageTools(lab) {
   lab.executable('uname', '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac\n');
-  if (process.platform !== 'darwin') return;
+  if (process.platform !== 'darwin') {
+    return;
+  }
   lab.executable('sha256sum', '#!/bin/sh\nexec shasum -a 256 "$@"\n');
   lab.executable(
     'stat',
@@ -2184,11 +2216,13 @@ async function deployGuestModel() {
   const [pin, guest, , operation, ...args] = process.argv.slice(2);
   const previousPin = args[0]?.startsWith('--from=') ? args.shift().slice(7) : undefined;
   const flags = [];
-  while (args[0]?.startsWith('--')) flags.push(args.shift());
+  while (args[0]?.startsWith('--')) {
+    flags.push(args.shift());
+  }
   const [arg] = args;
-  const path = process.env.LAB_TEST_DEPLOY_MODEL + '.json';
+  const path = `${process.env.LAB_TEST_DEPLOY_MODEL}.json`;
   const model = JSON.parse(readFileSync(path));
-  appendFileSync(path + '.ops', `${operation} ${guest}\n`);
+  appendFileSync(`${path}.ops`, `${operation} ${guest}\n`);
   if (operation === 'vacant') {
     assert.ok(!model.guests.includes(guest));
     return console.log(JSON.stringify({ vacant: !(model.heldSpares ?? []).includes(guest) }));
@@ -2237,30 +2271,37 @@ async function deployGuestModel() {
   );
 
   switch (operation) {
-    case 'inspect':
+    case 'inspect': {
       assert.ok(!node?.previousPin || node.previousPin === previousPin);
       return report({
         build_sha256: pin,
-        address: '192.168.104.' + (index + 11),
+        address: `192.168.104.${index + 11}`,
         boot_id: id(index),
         identity: node && { node_id: node.id, installation_id: node.foreign ? id(8) : id(7) },
         active: node?.active ?? false,
-        replicated: isControl && !!node?.replicated,
+        replicated: isControl && Boolean(node?.replicated),
         pending: node?.pending ?? false,
-        replacing_build: !!node?.previousPin,
+        replacing_build: Boolean(node?.previousPin),
         mesh_endpoints: model.mesh?.[guest] ?? null,
         lab_settings: node?.lab ?? null,
         lab_guest: !(model.unmarked ?? []).includes(guest),
       });
-    case 'stage':
-      if (!isControl) assert.deepEqual(flags, []);
+    }
+    case 'stage': {
+      if (!isControl) {
+        assert.deepEqual(flags, []);
+      }
       break;
-    case 'install':
-      if (!isControl) assert.deepEqual(flags, []);
-      if (index !== 0)
+    }
+    case 'install': {
+      if (!isControl) {
+        assert.deepEqual(flags, []);
+      }
+      if (index !== 0) {
         assert.ok(
           !flags.includes('--protected-host-failover') && !flags.includes('--lab-loss-timing'),
         );
+      }
       if (index === 0 && !node) {
         model.protectedHostFailover = flags.includes('--protected-host-failover');
         model.labLossTiming = flags.includes('--lab-loss-timing');
@@ -2293,12 +2334,14 @@ async function deployGuestModel() {
       };
       save();
       break;
-    case 'lab-controls':
+    }
+    case 'lab-controls': {
       assert.deepEqual(args, []);
       return report(
         model.labReadBack?.[guest] ??
           node.lab ?? { lab_raft_cuts: false, lab_loss_timing_profile: false },
       );
+    }
     case 'operator': {
       assert.ok(node.active);
       const { publicKey, ...rest } = input();
@@ -2309,26 +2352,31 @@ async function deployGuestModel() {
       save();
       const { createHash } = await import('node:crypto');
       const raw = Buffer.from(model.recoveryPublicKey, 'base64url');
-      return report({ fingerprint: 'sha256:' + createHash('sha256').update(raw).digest('hex') });
+      return report({ fingerprint: `sha256:${createHash('sha256').update(raw).digest('hex')}` });
     }
-    case 'offer':
+    case 'offer': {
       return report({ joinString: 'cnv1.test-fixture' });
-    case 'join':
+    }
+    case 'join': {
       assert.deepEqual(input(), { joinString: 'cnv1.test-fixture' });
       model.nodes[id(index)] = { id: id(index), active: false, control: false };
       save();
       break;
-    case 'grant-control':
+    }
+    case 'grant-control': {
       model.nodes[arg].control = true;
       save();
       break;
-    case 'request-control':
+    }
+    case 'request-control': {
       assert.ok(node.control);
       return report({ AddLearner: { peer: { identity: { node_id: node.id } } } });
-    case 'endpoints':
+    }
+    case 'endpoints': {
       assert.ok(node.active);
       return report({ UpdateEndpoints: { identity: { node_id: node.id } } });
-    case 'roster':
+    }
+    case 'roster': {
       return report({
         controlSet: {
           current: { ...position, epoch: 1, voterSets: model.voterSets },
@@ -2344,17 +2392,21 @@ async function deployGuestModel() {
           roles: { control, host: control ? [] : ['vm'] },
         })),
       });
-    case 'membership-receipt':
+    }
+    case 'membership-receipt': {
       assert.equal(input().action, 'apply');
       return report(model.receipts[arg] ? { position: model.receipts[arg] } : { missing: true });
+    }
     case 'membership': {
       const request = input();
-      appendFileSync(path + '.ops', `${request.action}\n`);
+      appendFileSync(`${path}.ops`, `${request.action}\n`);
       if (request.action === 'prepare') {
         assert.deepEqual(request.expectedRevision, position);
         const [kind, change] = Object.entries(request.change)[0];
         const nodes = change.voters ?? [change.peer?.identity.node_id ?? change.identity?.node_id];
-        if (kind === 'Transition') assert.deepEqual(model.endpoints, nodes.slice(1));
+        if (kind === 'Transition') {
+          assert.deepEqual(model.endpoints, nodes.slice(1));
+        }
         model.pending = {
           kind: changeKinds[kind],
           nodes,
@@ -2385,9 +2437,15 @@ async function deployGuestModel() {
             pending.jointRevision ?? pending.expectedRevision,
           );
           assert.ok(!pending.checkpointRequired);
-          if (pending.kind === 'add_learner') model.learners.push(...pending.nodes);
-          if (pending.kind === 'update_endpoints') model.endpoints.push(...pending.nodes);
-          if (pending.kind === 'transition_voters') model.voterSets = [pending.nodes];
+          if (pending.kind === 'add_learner') {
+            model.learners.push(...pending.nodes);
+          }
+          if (pending.kind === 'update_endpoints') {
+            model.endpoints.push(...pending.nodes);
+          }
+          if (pending.kind === 'transition_voters') {
+            model.voterSets = [pending.nodes];
+          }
           model.index++;
           model.receipts[arg] = position;
           model.pending = null;
@@ -2399,7 +2457,10 @@ async function deployGuestModel() {
     case 'mesh': {
       const { peers: meshPeers } = input();
       assert.equal(meshPeers.length, model.guests.length - 1);
-      model.mesh = { ...model.mesh, [guest]: meshPeers.map((peer) => peer.split('=')[0]).sort() };
+      model.mesh = {
+        ...model.mesh,
+        [guest]: meshPeers.map((peer) => peer.split('=')[0]).toSorted(),
+      };
       save();
       break;
     }
@@ -2410,7 +2471,7 @@ async function deployGuestModel() {
       for (const name of ['kernel', 'initrd']) {
         assert.equal(
           createHash('sha256').update(Buffer.from(media[name], 'base64')).digest('hex'),
-          media[name + '_sha256'],
+          media[`${name}_sha256`],
         );
       }
       return report({ host: { nodeId: node.id }, image_pins: 1, roster_loaded: true });
@@ -2418,30 +2479,42 @@ async function deployGuestModel() {
     case 'renewal-restart': {
       assert.ok(isControl && flags.includes('--ordinary-renewal'));
       assert.deepEqual(args, []);
-      if (node.pin) return report({ restarted: false });
+      if (node.pin) {
+        return report({ restarted: false });
+      }
       assert.notEqual(model.leader, node.id);
       node.pin = settledVoter(node.id) ? 'applied' : null;
-      if (model.restartChangesMembership) model.index++;
+      if (model.restartChangesMembership) {
+        model.index++;
+      }
       save();
       writeFileSync(`${path}.warmup-${index}`, String(model.restartWarmup ?? 0));
       return report({ restarted: true });
     }
-    case 'ping':
+    case 'ping': {
       assert.deepEqual(
         input(),
         peers.map((peer) => peer.overlayAddress),
       );
       return report({ reachable: peers.map((peer) => peer.overlayAddress) });
-    case 'reset':
-      if (model.failReset) process.exit(1);
+    }
+    case 'reset': {
+      if (model.failReset) {
+        process.exit(1);
+      }
       return report({ installer_purged: true, removed: ['/opt/canaveral-lab-managed'] });
+    }
     case 'status': {
-      const optionsSeen = path + '.options-seen-' + index;
+      const optionsSeen = `${path}.options-seen-${index}`;
       const hideOptions =
         node.control && process.env.LAB_TEST_DEPLOY_TRANSIENT_OPTIONS && !existsSync(optionsSeen);
-      if (hideOptions) writeFileSync(optionsSeen, '');
+      if (hideOptions) {
+        writeFileSync(optionsSeen, '');
+      }
       const stalled = process.env.LAB_TEST_DEPLOY_STALLED === guest;
-      if (stalled) peers[0].directPathVerified = false;
+      if (stalled) {
+        peers[0].directPathVerified = false;
+      }
       // A restarted service needs a moment before it is active again.
       const warmup = `${path}.warmup-${index}`;
       const left = existsSync(warmup) ? Number(readFileSync(warmup, 'utf8')) : 0;
@@ -2454,6 +2527,24 @@ async function deployGuestModel() {
       const stale =
         model.stalePinReads?.[guest] && firstReads(`pin-${index}`, model.stalePinReads[guest]);
       const applied = { term: 1, index: model.index - (stale ? 1 : 0), leader: seed };
+      const raftLeader = () => {
+        if (process.env.LAB_TEST_DEPLOY_NO_QUORUM) {
+          return { status: 'unknown' };
+        }
+        if (lagging) {
+          return { status: 'known', nodeId: model.lagTerm.leader, term: model.lagTerm.term };
+        }
+        return { status: 'known', nodeId: model.leader, term: model.term };
+      };
+      const rosterPin = () => {
+        if (!node.control || !node.pin) {
+          return null;
+        }
+        if (node.pin === 'applied') {
+          return { revision: applied, membershipChanged: false };
+        }
+        return node.pin;
+      };
       return report({
         service_state: 'active',
         daemonRunning: true,
@@ -2461,17 +2552,8 @@ async function deployGuestModel() {
         storePresent: node.control,
         raftRunning: node.control,
         memberRunning: !node.control,
-        raftLeader: process.env.LAB_TEST_DEPLOY_NO_QUORUM
-          ? { status: 'unknown' }
-          : lagging
-            ? { status: 'known', nodeId: model.lagTerm.leader, term: model.lagTerm.term }
-            : { status: 'known', nodeId: model.leader, term: model.term },
-        renewalRosterPin:
-          !node.control || !node.pin
-            ? null
-            : node.pin === 'applied'
-              ? { revision: applied, membershipChanged: false }
-              : node.pin,
+        raftLeader: raftLeader(),
+        renewalRosterPin: rosterPin(),
         bootstrapOptions:
           node.control && !hideOptions
             ? {
@@ -2483,8 +2565,9 @@ async function deployGuestModel() {
         mesh: { gate: stalled ? 'cnv_session_fixture-private' : 'open', peers },
       });
     }
-    default:
+    default: {
       throw new Error(`Unexpected deployment operation ${operation}`);
+    }
   }
   report({});
 }
@@ -2499,7 +2582,7 @@ function deployFixture(t, supervised = false, { voters = 4, spares = [] } = {}) 
   writeFileSync(lab.path('.canaveral-lab-home'), 'phase1\n', { mode: 0o600 });
   chmodSync(lab.path('.canaveral-lab-home'), 0o600);
   const guests = [...Array.from({ length: voters }, (_, i) => `c${i + 1}`), 'h1', 'h2'].map(
-    (slot) => 'cvl-lab-' + slot,
+    (slot) => `cvl-lab-${slot}`,
   );
   const names = supervised ? supervisedNames : stageNames;
   const files = names.map(phase1Elf);
@@ -2511,7 +2594,7 @@ function deployFixture(t, supervised = false, { voters = 4, spares = [] } = {}) 
     const control = guest.startsWith('cvl-lab-c');
     const dir = lab.instance(guest, 'owned', { profile: 'phase1' });
     const owner = join(dir, '.canaveral-lab-owner');
-    writeFileSync(owner, read(owner) + `role ${control ? 'control' : 'host'}\n`);
+    writeFileSync(owner, `${read(owner)}role ${control ? 'control' : 'host'}\n`);
     chmodSync(owner, 0o600);
     writeFileSync(
       join(dir, '.test-shape'),
@@ -2525,7 +2608,9 @@ function deployFixture(t, supervised = false, { voters = 4, spares = [] } = {}) 
     const runtime = join(dir, 'runtimes', pin);
     mkdirSync(runtime, { recursive: true, mode: 0o700 });
     writeFileSync(join(runtime, 'phase1.json'), manifest);
-    files.forEach((bytes, i) => writeFileSync(join(runtime, names[i]), bytes, { mode: 0o700 }));
+    for (const [i, bytes] of files.entries()) {
+      writeFileSync(join(runtime, names[i]), bytes, { mode: 0o700 });
+    }
   }
   const args = ['deploy', pin, path, ...(voters === 4 ? [] : [`--voters=${voters}`])];
   const mock = join(lab.root, 'deploy.mjs');
@@ -2543,7 +2628,7 @@ function deployFixture(t, supervised = false, { voters = 4, spares = [] } = {}) 
     voterSets: [['10000000-0000-0000-0000-000000000001']],
   };
   writeFileSync(mock, `await (${deployGuestModel})();\n`);
-  const save = (value) => writeFileSync(mock + '.json', JSON.stringify(value));
+  const save = (value) => writeFileSync(`${mock}.json`, JSON.stringify(value));
   save(model);
   lab.executable('sudo', '#!/bin/sh\nshift 7\nexec node "$LAB_TEST_DEPLOY_MODEL" "$@"\n');
   const env = { ...phase1Env, LAB_TEST_INSTANCE_STATUS: 'Running', LAB_TEST_DEPLOY_MODEL: mock };
@@ -2675,7 +2760,9 @@ test('phase1 apply-timing checks inputs and locks the exact managed voter topolo
   const measurement = lab.path('host timing.json');
   const args = ['apply-timing', receipt, profile, '12', measurement];
   const spare = ['apply-timing', '--spare=cvl-lab-c4', ...args.slice(1)];
-  for (const file of [receipt, profile, measurement]) writeFileSync(file, '{}');
+  for (const file of [receipt, profile, measurement]) {
+    writeFileSync(file, '{}');
+  }
   for (const invalid of [
     spare.with(1, '--spare=cvl-lab-c2'),
     spare.with(0, 'apply-pair-timing'),
@@ -2738,7 +2825,7 @@ test('phase1 apply-timing checks inputs and locks the exact managed voter topolo
   const partial = all.lab.run(spare.with(2, held), all.env);
   assert.equal(partial.status, 1);
   assert.match(partial.stderr, /Expected a managed phase1 deployment receipt/);
-  assert.equal(existsSync(all.mock + '.json.ops'), false);
+  assert.equal(existsSync(`${all.mock}.json.ops`), false);
   assert.ok(!existsSync(all.lab.path('.canaveral-lab-lock')));
 });
 
@@ -2748,7 +2835,9 @@ test('phase1 apply-pair-timing checks inputs and locks exactly the two-voter pai
   const profile = lab.path('timing profile.json');
   const measurement = lab.path('host timing.json');
   const args = ['apply-pair-timing', receipt, profile, '12', measurement];
-  for (const file of [receipt, profile, measurement]) writeFileSync(file, '{}');
+  for (const file of [receipt, profile, measurement]) {
+    writeFileSync(file, '{}');
+  }
   const calls = lab.calls().length;
   for (const invalid of [
     args.slice(0, -1),
@@ -2867,7 +2956,7 @@ test('phase1 deploy provisions verified placement media on both VM hosts', (t) =
     ['cvl-lab-h1', 'cvl-lab-h2'],
   );
   assert.deepEqual(
-    read(mock + '.json.ops')
+    read(`${mock}.json.ops`)
       .split('\n')
       .filter((line) => line.startsWith('vm-placement ')),
     ['vm-placement cvl-lab-h1', 'vm-placement cvl-lab-h2'],
@@ -2886,8 +2975,8 @@ function privilegedDeployFixture(t, slot = 'c1') {
   const accountId = 'f904b397-9ac1-86e0-87d1-2f71482b8c6f';
   // The lab's public recovery key. The mock CLI's fingerprint is the hash of
   // the registered key's text.
-  const labPublic = '-' + 'p'.repeat(41) + 'A';
-  const labKey = 'sha256:' + stageHash(labPublic);
+  const labPublic = `-${'p'.repeat(41)}A`;
+  const labKey = `sha256:${stageHash(labPublic)}`;
   const daemon =
     '#!/bin/sh\ncase "$*" in *join*) echo \'{"installationId":"installation","nodeId":"node"}\' ;; *) exit 2 ;; esac\n';
   const cli = `#!/bin/bash
@@ -2946,8 +3035,9 @@ esac
     path('proc/sys/kernel/random'),
     path('etc/systemd/system'),
     path('usr/lib/canaveral-core'),
-  ])
+  ]) {
     mkdirSync(dir, { recursive: true });
+  }
   writeFileSync(path('proc/sys/kernel/random/boot_id'), '10000000-0000-0000-0000-000000000001\n');
   writeFileSync(
     join(runtime, 'phase1.json'),
@@ -2988,9 +3078,9 @@ esac
   // Run the real privileged branch with guest paths confined to the fixture.
   const script = read(fileURLToPath(new URL('./phase1-deploy-guest.sh', import.meta.url)))
     .replaceAll('$EUID == 0', '1 == 1')
-    .replaceAll(/\/(?:opt|var|run|usr|etc|proc|sys)\//g, (match) => '$LAB_GUEST' + match);
-  const slotEndpoint = '198.18.124.' + ({ h1: 5, h2: 6 }[slot] ?? slot.slice(1));
-  const run = (operation, args = [], input, env = {}, build = pin, endpoint = slotEndpoint) =>
+    .replaceAll(/\/(?:opt|var|run|usr|etc|proc|sys)\//g, (match) => `$LAB_GUEST${match}`);
+  const slotEndpoint = `198.18.124.${{ h1: 5, h2: 6 }[slot] ?? slot.slice(1)}`;
+  const run = (operation, args = [], input = '', env = {}, build = pin, endpoint = slotEndpoint) =>
     spawnSync(
       '/bin/bash',
       [
@@ -2999,7 +3089,7 @@ esac
         'phase1-deploy-guest',
         '--privileged',
         build,
-        'cvl-lab-' + slot,
+        `cvl-lab-${slot}`,
         endpoint,
         operation,
         ...args,
@@ -3010,7 +3100,7 @@ esac
         encoding: 'utf8',
         env: {
           ...process.env,
-          PATH: join(lab.root, 'bin') + ':' + process.env.PATH,
+          PATH: `${join(lab.root, 'bin')}:${process.env.PATH}`,
           LAB_GUEST: guest,
           LAB_PUBLIC: labPublic,
           ...env,
@@ -3023,7 +3113,7 @@ esac
       encoding: 'utf8',
       env: {
         ...process.env,
-        PATH: join(lab.root, 'bin') + ':' + process.env.PATH,
+        PATH: `${join(lab.root, 'bin')}:${process.env.PATH}`,
         LAB_GUEST: guest,
       },
     });
@@ -3031,7 +3121,7 @@ esac
     mkdirSync(base, { recursive: true, mode: 0o755 });
     writeFileSync(
       join(base, 'owner'),
-      JSON.stringify({ build_sha256: build, guest: 'cvl-lab-' + slot, address: '192.168.104.11' }),
+      JSON.stringify({ build_sha256: build, guest: `cvl-lab-${slot}`, address: '192.168.104.11' }),
     );
   };
   return { lab, run, worker, claim, state, operator, path, daemon, labKey, labPublic };
@@ -3086,7 +3176,7 @@ test('phase1 guest replaces an explicitly pinned earlier runtime only after inst
   const from = [`--from=${previous}`];
   assert.equal(JSON.parse(run('inspect', from).stdout).replacing_build, true);
   assert.match(
-    run('inspect', ['--from=' + 'b'.repeat(64)]).stderr,
+    run('inspect', [`--from=${'b'.repeat(64)}`]).stderr,
     /owner, address or build pin differs/,
   );
   assert.notEqual(run('install', from, undefined, { LAB_FAIL_INSTALL: '1' }).status, 0);
@@ -3107,12 +3197,10 @@ test('phase1 c1 swaps only a pinned CLI and reset recovers an interrupted swap',
   const cli = join(base, 'canaveral');
   const stage = (version) => {
     const daemon =
-      '#!/bin/sh\n# ' +
-      version +
-      '\ncase "$1" in\n' +
-      'install) cp "$0" "$LAB_GUEST/usr/lib/canaveral-core/canaverald" ;;\n' +
-      'uninstall) /bin/rm -f "$LAB_GUEST/usr/lib/canaveral-core/canaverald" ;;\n*) exit 2;; esac\n';
-    const binary = 'CLI ' + version;
+      `#!/bin/sh\n# ${version}\ncase "$1" in\n` +
+      `install) cp "$0" "$LAB_GUEST/usr/lib/canaveral-core/canaverald" ;;\n` +
+      `uninstall) /bin/rm -f "$LAB_GUEST/usr/lib/canaveral-core/canaverald" ;;\n*) exit 2;; esac\n`;
+    const binary = `CLI ${version}`;
     const manifest = JSON.stringify({
       binaries: [
         { name: 'canaverald', sha256: stageHash(daemon) },
@@ -3129,7 +3217,7 @@ test('phase1 c1 swaps only a pinned CLI and reset recovers an interrupted swap',
   };
   const previous = stage('previous');
   const next = stage('next');
-  const install = (env) => run('install', ['--from=' + previous.pin], undefined, env, next.pin);
+  const install = (env) => run('install', [`--from=${previous.pin}`], undefined, env, next.pin);
   const reset = () => run('reset', [], undefined, {}, '0'.repeat(64));
   const ownerPin = () => JSON.parse(read(owner)).build_sha256;
   const putCli = (binary) => writeFileSync(cli, binary, { mode: 0o755 });
@@ -3161,9 +3249,9 @@ test('phase1 c1 swaps only a pinned CLI and reset recovers an interrupted swap',
   assert.equal(interrupted.status, 137, interrupted.stderr);
   assert.ok(!existsSync(cli));
   assert.equal(ownerPin(), previous.pin, 'the owner must survive removal of the old CLI');
-  const foreign = base + '.build.Foreign1';
-  const similar = base + '.build.longer-than-eight';
-  const link = base + '.build.Link0001';
+  const foreign = `${base}.build.Foreign1`;
+  const similar = `${base}.build.longer-than-eight`;
+  const link = `${base}.build.Link0001`;
   mkdirSync(foreign);
   mkdirSync(similar);
   symlinkSync(foreign, link);
@@ -3171,7 +3259,7 @@ test('phase1 c1 swaps only a pinned CLI and reset recovers an interrupted swap',
   const purged = reset();
   assert.equal(purged.status, 0, purged.stderr);
   const scratch = JSON.parse(purged.stdout).removed.filter((file) =>
-    file.startsWith(base + '.build.'),
+    file.startsWith(`${base}.build.`),
   );
   assert.equal(scratch.length, 1);
   assert.ok(!existsSync(scratch[0]) && !existsSync(base));
@@ -3561,15 +3649,19 @@ test('phase1 guest reports lab controls only when the unit, its environment and 
     );
     writeFileSync(
       path('etc/systemd/system/canaveral-core.service'),
-      `[Service]\nType=exec\nUser=canaveral-core\n${unit ? unitLine + '\n' : ''}ExecStart=/usr/lib/canaveral-core/canaverald\n`,
+      `[Service]\nType=exec\nUser=canaveral-core\n${unit ? `${unitLine}\n` : ''}ExecStart=/usr/lib/canaveral-core/canaverald\n`,
     );
     writeFileSync(
       path('proc/42/environ'),
-      ['PATH=/usr/bin', secret, ...(running ? ['CANAVERAL_LAB_RAFT_CUTS=1'] : [])].join('\0') +
+      `${['PATH=/usr/bin', secret, ...(running ? ['CANAVERAL_LAB_RAFT_CUTS=1'] : [])].join(
         '\0',
+      )}\0`,
     );
-    if (marker) writeFileSync(path('etc/canaveral-lab-guest'), '', { mode: 0o600 });
-    else rmSync(path('etc/canaveral-lab-guest'), { force: true });
+    if (marker) {
+      writeFileSync(path('etc/canaveral-lab-guest'), '', { mode: 0o600 });
+    } else {
+      rmSync(path('etc/canaveral-lab-guest'), { force: true });
+    }
     return { LAB_UNIT_ENV: [secret, ...(loaded ? ['CANAVERAL_LAB_RAFT_CUTS=1'] : [])].join(' ') };
   };
   const flags = ({ cuts, profile }) => [
@@ -3593,7 +3685,7 @@ test('phase1 guest reports lab controls only when the unit, its environment and 
     const result = run('lab-controls', flags(settings), undefined, install(settings));
     assert.equal(result.status, 0, result.stderr);
     // Only the two booleans leave the guest, never the unit environment.
-    assert.equal(result.stdout, JSON.stringify(expected) + '\n');
+    assert.equal(result.stdout, `${JSON.stringify(expected)}\n`);
     assert.doesNotMatch(result.stdout + result.stderr, /hunter2|PATH=/);
   }
   for (const [settings, message] of [
@@ -3659,10 +3751,8 @@ test('phase1 guest reset removes only the lab timing profile of the installation
   const directory = path('run/canaveral-lab');
   const profile = join(directory, 'loss-timing.json');
   const base = path('opt/canaveral-lab-managed');
-  const prepare = (
-    envelope = { installationId: installation, profile: { provenance: 'measured-lab' } },
-    replicated = true,
-  ) => {
+  const measured = { installationId: installation, profile: { provenance: 'measured-lab' } };
+  const prepare = (envelope = measured, replicated = true) => {
     claim(pin);
     mkdirSync(state, { recursive: true });
     writeFileSync(
@@ -3671,7 +3761,9 @@ test('phase1 guest reset removes only the lab timing profile of the installation
     );
     mkdirSync(directory, { recursive: true });
     rmSync(profile, { force: true });
-    if (envelope) writeFileSync(profile, JSON.stringify(envelope), { mode: 0o600 });
+    if (envelope) {
+      writeFileSync(profile, JSON.stringify(envelope), { mode: 0o600 });
+    }
   };
   const reset = (env = {}) => {
     const result = run('reset', [], undefined, env, '0'.repeat(64));
@@ -3755,13 +3847,15 @@ test('phase1 guest script recovers operator sign-in and keeps credential warning
     const result = run(operation, args, request, env);
     assert.doesNotMatch(result.stdout + result.stderr, /cnv1\.|cnv_session_|session\.json/);
     assert.equal(result.status, expected === null ? 1 : 0, result.stderr);
-    if (expected !== null) assert.deepEqual(JSON.parse(result.stdout), expected);
+    if (expected !== null) {
+      assert.deepEqual(JSON.parse(result.stdout), expected);
+    }
   }
   assert.equal(statSync(join(operator, 'password')).ino, password.ino);
   // Setup registered the lab's public key, and no recovery key file exists
   // on the guest.
   assert.equal(read(path('registered')), labPublic);
-  assert.deepEqual(readdirSync(operator).sort(), ['account-id', 'password', 'session.json']);
+  assert.deepEqual(readdirSync(operator).toSorted(), ['account-id', 'password', 'session.json']);
 });
 
 test('phase1 guest accepts a leading dash in the lab public key and reports the registered one', (t) => {
@@ -3796,7 +3890,7 @@ test('phase1 guest accepts a leading dash in the lab public key and reports the 
   const other = run('operator', [], key);
   assert.equal(other.status, 0, other.stderr);
   assert.deepEqual(JSON.parse(other.stdout), {
-    fingerprint: 'sha256:' + stageHash('q'.repeat(43)),
+    fingerprint: `sha256:${stageHash('q'.repeat(43))}`,
   });
   assert.equal(read(path('registered')), 'q'.repeat(43));
   rmSync(path('registered'));
@@ -3816,7 +3910,7 @@ function labRecoveryKey(seed = randomBytes(32)) {
     type: 'pkcs8',
   });
   const publicKey = createPublicKey(privateKey).export({ format: 'jwk' }).x;
-  const fingerprint = 'sha256:' + stageHash(Buffer.from(publicKey, 'base64url'));
+  const fingerprint = `sha256:${stageHash(Buffer.from(publicKey, 'base64url'))}`;
   return {
     publicKey,
     fingerprint,
@@ -3835,9 +3929,9 @@ test('phase1 deploy keeps the recovery private key on the Mac and sends guests o
   const seed = Buffer.from(/^private-key: (.*)$/m.exec(text)[1], 'base64url');
   const expected = labRecoveryKey(seed);
   assert.equal(text, expected.text);
-  const model = JSON.parse(read(mock + '.json'));
+  const model = JSON.parse(read(`${mock}.json`));
   assert.equal(model.recoveryPublicKey, expected.publicKey);
-  assert.ok(!(read(mock + '.json') + first.stdout + first.stderr).includes(expected.seed));
+  assert.ok(!(read(`${mock}.json`) + first.stdout + first.stderr).includes(expected.seed));
   assert.deepEqual(
     readdirSync(lab.path()).filter((name) => name.includes('recovery')),
     ['phase1-recovery-key.txt'],
@@ -3847,7 +3941,7 @@ test('phase1 deploy keeps the recovery private key on the Mac and sends guests o
   const again = lab.run(args, env);
   assert.equal(again.status, 0, again.stderr);
   assert.equal(read(keyPath), text);
-  save({ ...JSON.parse(read(mock + '.json')), recoveryPublicKey: labRecoveryKey().publicKey });
+  save({ ...JSON.parse(read(`${mock}.json`)), recoveryPublicKey: labRecoveryKey().publicKey });
   const other = lab.run(args, env);
   assert.equal(other.status, 1);
   assert.match(other.stderr, /not the lab key on this Mac/);
@@ -3941,7 +4035,7 @@ test('phase1 deploy refuses a recovery key file that is not the lab key', (t) =>
     assert.equal(refused.status, 1, what);
     assert.match(refused.stderr, /Unexpected lab recovery key file/, what);
     assert.equal(lstatSync(keyPath).ino, before.ino, what);
-    assert.ok(!read(mock + '.json.ops').includes('operator '), what);
+    assert.ok(!read(`${mock}.json.ops`).includes('operator '), what);
   }
 });
 
@@ -4031,10 +4125,10 @@ test('phase1 deploy installs lab Raft cuts on every voter and verifies them apar
   // Each running service was read back before the receipt: the plan on every
   // voter and nothing on a host.
   assert.deepEqual(
-    read(mock + '.json.ops').match(/^lab-controls .*$/gm),
+    read(`${mock}.json.ops`).match(/^lab-controls .*$/gm),
     report.guests.map((guest) => `lab-controls ${guest.guest}`),
   );
-  const model = JSON.parse(read(mock + '.json'));
+  const model = JSON.parse(read(`${mock}.json`));
   const nodes = Object.values(model.nodes);
   assert.equal(nodes.length, 6);
   assert.deepEqual(
@@ -4043,7 +4137,7 @@ test('phase1 deploy installs lab Raft cuts on every voter and verifies them apar
   );
 
   // The installer fixed the setting: a deploy without it changes nothing.
-  writeFileSync(mock + '.json.ops', '');
+  writeFileSync(`${mock}.json.ops`, '');
   assertDeployRefused(
     lab,
     args,
@@ -4063,7 +4157,7 @@ test('phase1 deploy installs lab Raft cuts on every voter and verifies them apar
     env,
     /installed with different lab control settings/,
   );
-  assert.doesNotMatch(read(mock + '.json.ops'), changes);
+  assert.doesNotMatch(read(`${mock}.json.ops`), changes);
 
   // A previous receipt that recorded other lab controls is refused.
   const receipt = join(lab.root, 'lab-receipt.json');
@@ -4077,7 +4171,7 @@ test('phase1 deploy installs lab Raft cuts on every voter and verifies them apar
     env,
     /Previous deployment receipt does not match the live installation/,
   );
-  assert.doesNotMatch(read(mock + '.json.ops'), changes);
+  assert.doesNotMatch(read(`${mock}.json.ops`), changes);
 
   // A voter whose running service lost the setting fails the read-back.
   save({
@@ -4147,7 +4241,7 @@ test('phase1 deploy installs the lab loss timing profile only with its prerequis
     env,
     /cvl-lab-c2: lab control settings require the lab guest marker/,
   );
-  assert.doesNotMatch(read(mock + '.json.ops'), /^(stage|install|operator) /m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^(stage|install|operator) /m);
   save(model);
   const result = lab.run([...args, ...flags], env);
   assert.equal(result.status, 0, result.stderr);
@@ -4158,13 +4252,13 @@ test('phase1 deploy installs the lab loss timing profile only with its prerequis
     protectedHostFailover: true,
     labLossTiming: true,
   });
-  const nodes = Object.values(JSON.parse(read(mock + '.json')).nodes);
+  const nodes = Object.values(JSON.parse(read(`${mock}.json`)).nodes);
   assert.deepEqual(
     nodes.map((node) => [node.control, node.lab.lab_raft_cuts, node.lab.lab_loss_timing_profile]),
     nodes.map((node) => [node.control, node.control, node.control]),
   );
   // A spare slot is never asked about lab controls.
-  assert.doesNotMatch(read(mock + '.json.ops'), /^lab-controls cvl-lab-c4$/m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^lab-controls cvl-lab-c4$/m);
 
   // With a complete receipt, --spare must reach apply. It inspects only
   // the owned spare, which has not yet been staged as a learner.
@@ -4174,14 +4268,14 @@ test('phase1 deploy installs the lab loss timing profile only with its prerequis
   writeFileSync(receipt, result.stdout);
   writeFileSync(profile, '{}');
   writeFileSync(measurement, '{}');
-  const before = read(mock + '.json.ops');
+  const before = read(`${mock}.json.ops`);
   const inspected = lab.run(
     ['apply-timing', '--spare=cvl-lab-c4', receipt, profile, '12', measurement],
     env,
   );
   assert.equal(inspected.status, 1);
   assert.match(inspected.stderr, /cvl-lab-c4 inspection: the service must be active/);
-  assert.equal(read(mock + '.json.ops').slice(before.length), 'inspect cvl-lab-c4\n');
+  assert.equal(read(`${mock}.json.ops`).slice(before.length), 'inspect cvl-lab-c4\n');
   assert.ok(!existsSync(lab.path('.canaveral-lab-lock')));
 });
 
@@ -4227,7 +4321,7 @@ test('phase1 deploy forms four voters and two hosts, then verifies a new leader 
     );
     if (attempt === 0) {
       writeFileSync(receipt, result.stdout);
-      const before = read(mock + '.json.ops');
+      const before = read(`${mock}.json.ops`);
       assertDeployRefused(
         lab,
         [...args, '--after', receipt],
@@ -4235,16 +4329,16 @@ test('phase1 deploy forms four voters and two hosts, then verifies a new leader 
         /term did not rise above the previous deployment receipt \(term 1\) on every voter\. Last observation: cvl-lab-c1: term 1 led by cvl-lab-c1; /,
       );
       assert.doesNotMatch(
-        read(mock + '.json.ops').slice(before.length),
+        read(`${mock}.json.ops`).slice(before.length),
         /^(install|operator|mesh|membership) /m,
       );
-      const model = JSON.parse(read(mock + '.json'));
+      const model = JSON.parse(read(`${mock}.json`));
       assert.match(
-        read(mock + '.json.ops'),
+        read(`${mock}.json.ops`),
         /prepare\n[\s\S]*apply\n[\s\S]*archive\n[\s\S]*apply\n/,
       );
       save({ ...model, leader: report.guests[1].node_id, term: 2 });
-      writeFileSync(mock + '.json.ops', '');
+      writeFileSync(`${mock}.json.ops`, '');
     } else {
       assert.deepEqual(report.leader_change, {
         previous: JSON.parse(read(receipt)).raft_leader,
@@ -4254,7 +4348,7 @@ test('phase1 deploy forms four voters and two hosts, then verifies a new leader 
     }
   }
   assert.doesNotMatch(
-    read(mock + '.json.ops'),
+    read(`${mock}.json.ops`),
     /^(stage|install|offer|join|grant-control|membership) /m,
   );
 });
@@ -4301,8 +4395,8 @@ for (const voters of [1, 2, 3]) {
     const controls = report.guests.slice(0, voters).map((guest) => guest.node_id);
     assert.deepEqual(report.roster.membership.voterSets, [controls]);
     assert.deepEqual(
-      report.roster.nodes.map((node) => node.id).sort(),
-      report.guests.map((guest) => guest.node_id).sort(),
+      report.roster.nodes.map((node) => node.id).toSorted(),
+      report.guests.map((guest) => guest.node_id).toSorted(),
     );
     // Endpoints stay with the slot: the hosts keep .5 and .6 in every topology.
     const endpoints = report.guests.map((guest) => guest.mesh.endpoint);
@@ -4311,7 +4405,7 @@ for (const voters of [1, 2, 3]) {
       '198.18.124.5',
       '198.18.124.6',
     ]);
-    const model = JSON.parse(read(mock + '.json'));
+    const model = JSON.parse(read(`${mock}.json`));
     for (const guest of report.guests) {
       assert.equal(guest.mesh.read_back.peers.length, guests.length - 1);
       assert.deepEqual(guest.mesh.ping, {
@@ -4324,7 +4418,7 @@ for (const voters of [1, 2, 3]) {
         endpoints.filter((endpoint) => endpoint !== guest.mesh.endpoint),
       );
     }
-    const operations = read(mock + '.json.ops');
+    const operations = read(`${mock}.json.ops`);
     // Both hosts enrol even when the seed alone is already the voter set.
     for (const host of ['cvl-lab-h1', 'cvl-lab-h2']) {
       assert.match(operations, new RegExp(`^join ${host}$[\\s\\S]*^install ${host}$`, 'm'));
@@ -4338,14 +4432,17 @@ for (const voters of [1, 2, 3]) {
       operations,
       new RegExp(`^(?!vacant )\\S+ cvl-lab-c[${voters + 1}-4]$`, 'm'),
     );
-    if (voters === 1) assert.doesNotMatch(operations, /^(grant-control|membership) /m);
-    else assert.equal(operations.match(/^grant-control /gm).length, voters - 1);
+    if (voters === 1) {
+      assert.doesNotMatch(operations, /^(grant-control|membership) /m);
+    } else {
+      assert.equal(operations.match(/^grant-control /gm).length, voters - 1);
+    }
 
     // A restart elects again under a higher term without enrolling anything.
     const receipt = join(lab.root, `deploy-${voters}.json`);
     writeFileSync(receipt, result.stdout);
     save({ ...model, leader: report.guests[voters - 1].node_id, term: 2 });
-    writeFileSync(mock + '.json.ops', '');
+    writeFileSync(`${mock}.json.ops`, '');
     const after = lab.run([...args, ...flags, '--after', receipt], env);
     assert.equal(after.status, 0, after.stderr);
     assert.deepEqual(JSON.parse(after.stdout).leader_change, {
@@ -4354,9 +4451,9 @@ for (const voters of [1, 2, 3]) {
       changed: voters > 1,
     });
     assert.deepEqual(JSON.parse(after.stdout).renewal_pins.prepared, []);
-    assert.doesNotMatch(read(mock + '.json.ops'), /^renewal-restart /m);
+    assert.doesNotMatch(read(`${mock}.json.ops`), /^renewal-restart /m);
     assert.doesNotMatch(
-      read(mock + '.json.ops'),
+      read(`${mock}.json.ops`),
       /^(stage|install|offer|join|grant-control|membership) /m,
     );
   });
@@ -4397,7 +4494,7 @@ test('phase1 deploy never drops a deployed voter outside the requested topology'
     env,
     /cvl-lab-c4 holds a lab deployment outside the 2-voter topology/,
   );
-  assert.doesNotMatch(read(mock + '.json.ops'), changes);
+  assert.doesNotMatch(read(`${mock}.json.ops`), changes);
   assert.ok(!existsSync(lab.path('phase1-recovery-key.txt')));
 
   // A spare slot that exists must be running and owned so it can be checked.
@@ -4421,7 +4518,7 @@ test('phase1 deploy never drops a deployed voter outside the requested topology'
     /1 control or enrolled node\(s\) outside the 2-voter topology/,
   );
   assert.doesNotMatch(
-    read(mock + '.json.ops'),
+    read(`${mock}.json.ops`),
     /^(stage|install|offer|join|grant-control|membership|mesh) /m,
   );
 
@@ -4430,14 +4527,14 @@ test('phase1 deploy never drops a deployed voter outside the requested topology'
   model.voterSets = [[seed]];
   model.mesh = { 'cvl-lab-c1': ['198.18.124.2', '198.18.124.3', '198.18.124.5', '198.18.124.6'] };
   save(model);
-  writeFileSync(mock + '.json.ops', '');
+  writeFileSync(`${mock}.json.ops`, '');
   assertDeployRefused(
     lab,
     args,
     env,
     /cvl-lab-c1: deployed with a different topology than 2 voters/,
   );
-  assert.doesNotMatch(read(mock + '.json.ops'), changes);
+  assert.doesNotMatch(read(`${mock}.json.ops`), changes);
 
   // A receipt from another voter count cannot anchor a restart check.
   delete model.mesh;
@@ -4476,7 +4573,7 @@ test('phase1 reset with fewer voters resets only active slots and keeps the key 
     recovery_key: 'kept',
   });
   assert.equal(read(keyPath), key.text);
-  assert.doesNotMatch(read(mock + '.json.ops'), /^reset /m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^reset /m);
 
   save(model);
   result = reset('--voters=2');
@@ -4491,7 +4588,7 @@ test('phase1 reset with fewer voters resets only active slots and keeps the key 
   assert.deepEqual(result.receipt.spares, [{ guest: 'cvl-lab-c3', vacant: true }]);
   assert.equal(result.receipt.recovery_key, 'removed');
   assert.ok(!existsSync(keyPath));
-  assert.doesNotMatch(read(mock + '.json.ops'), /^reset cvl-lab-c3$/m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^reset cvl-lab-c3$/m);
 });
 
 test('phase1 guest keeps slot endpoints, reports spare vacancy and checks mesh topology and pings', (t) => {
@@ -4619,7 +4716,9 @@ for (const [cliPresent, mesh] of [
     const systemctl = join(path('..'), 'bin/systemctl');
     writeFileSync(systemctl, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LAB_GUEST/systemctl.log"\n');
     writeFileSync(path('unrelated'), 'keep');
-    if (!cliPresent) unlinkSync(installedCli);
+    if (!cliPresent) {
+      unlinkSync(installedCli);
+    }
     const meshFiles = [];
     if (mesh !== 'absent') {
       const installation = '10000000-0000-0000-0000-000000000001';
@@ -4663,7 +4762,7 @@ rm "${marker}"
     const result = reset();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(
-      JSON.parse(result.stdout).removed.sort(),
+      JSON.parse(result.stdout).removed.toSorted(),
       [
         base,
         ...meshFiles,
@@ -4671,7 +4770,7 @@ rm "${marker}"
         join(base, 'owner'),
         join(base, 'mesh.json'),
         unit,
-      ].sort(),
+      ].toSorted(),
     );
     assert.equal(read(path('systemctl.log')), 'stop canaveral-lab-mesh.service\ndaemon-reload\n');
     assert.equal(read(path('unrelated')), 'keep');
@@ -4688,7 +4787,7 @@ test('phase1 mesh worker publishes owned peer routes and reset forgets them afte
   const base = path('opt/canaveral-lab-managed');
   const marker = path('run/canaveral-mesh/cvl-mesh');
   const network = path('run/systemd/network/10-netplan-eth0.network');
-  const routes = join(network + '.d', '90-cvl-peer-routes.conf');
+  const routes = join(`${network}.d`, '90-cvl-peer-routes.conf');
   const manager = path('etc/systemd/networkd.conf.d/canaveral-mesh.conf');
   const uplink = path('etc/systemd/network/10-netplan-eth0.network.d/keep-dhcp.conf');
   const managed = '[Network]\nManageForeignRoutes=yes\nManageForeignRoutingPolicyRules=no\n';
@@ -4832,9 +4931,9 @@ esac
     assert.ok(existsSync(marker) && existsSync(base));
     assert.ok(!existsSync(path('systemctl.log')));
   };
-  writeFileSync(routes, expected + '# edited\n');
+  writeFileSync(routes, `${expected}# edited\n`);
   foreign();
-  assert.equal(read(routes), expected + '# edited\n');
+  assert.equal(read(routes), `${expected}# edited\n`);
   unlinkSync(routes);
   writeFileSync(path('elsewhere'), expected);
   symlinkSync(path('elsewhere'), routes);
@@ -4873,7 +4972,7 @@ test('phase1 reset requires confirmation, the dedicated home, all six owned slot
   const stamp = read(owner);
   unlinkSync(owner);
   assert.match(lab.run(args, env).stderr, /not owned.*h2/);
-  assert.ok(!existsSync(mock + '.json.ops'));
+  assert.ok(!existsSync(`${mock}.json.ops`));
   writeFileSync(owner, stamp, { mode: 0o600 });
 
   const result = lab.run(args, env);
@@ -4893,17 +4992,19 @@ test('phase1 deploy resumes prepared learner and endpoint changes without prepar
     const { lab, args, env, model, save, mock } = deployFixture(t);
     save({ ...model, interrupt: kind });
     assertDeployRefused(lab, args, env, /membership: Guest transfer or verification failed/);
-    assert.equal(JSON.parse(read(mock + '.json')).pending.kind, kind);
-    writeFileSync(mock + '.json.ops', '');
+    assert.equal(JSON.parse(read(`${mock}.json`)).pending.kind, kind);
+    writeFileSync(`${mock}.json.ops`, '');
 
     const result = lab.run(args, env);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).status, 'deployed');
-    const operations = read(mock + '.json.ops');
+    const operations = read(`${mock}.json.ops`);
     assert.match(operations, /membership cvl-lab-c1\napply\n/);
     assert.equal(operations.match(/\n(prepare|apply)\n/)?.[1], 'apply');
     assert.doesNotMatch(operations, /^endpoints cvl-lab-c2$/m);
-    if (kind === 'update_endpoints') assert.doesNotMatch(operations, /^endpoints cvl-lab-c3$/m);
+    if (kind === 'update_endpoints') {
+      assert.doesNotMatch(operations, /^endpoints cvl-lab-c3$/m);
+    }
   }
 });
 
@@ -4935,7 +5036,7 @@ test('phase1 deploy resumes with a new pinned runtime without replacing enrolled
       .map((guest) => guest.node_id),
     [model.leader, learner],
   );
-  const operations = read(mock + '.json.ops');
+  const operations = read(`${mock}.json.ops`);
   assert.match(operations, /install cvl-lab-c1\n/);
   assert.match(operations, /install cvl-lab-c2\n/);
   assert.doesNotMatch(operations, /^(stage|join) cvl-lab-c[12]$/m);
@@ -4948,12 +5049,12 @@ test('phase1 deploy refuses interrupted enrolment and an inactive seed that cann
   model.nodes[other] = { id: other, active: false, pending: true };
   save(model);
   assertDeployRefused(lab, args, env, /interrupted enrolment needs its original offer/);
-  assert.doesNotMatch(read(mock + '.json.ops'), /^install /m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^install /m);
 
   delete model.nodes[other];
   save({ ...model, inactiveSeed: true });
   assertDeployRefused(lab, args, env, /seed service is inactive after repair/);
-  assert.match(read(mock + '.json.ops'), /^install cvl-lab-c1$/m);
+  assert.match(read(`${mock}.json.ops`), /^install cvl-lab-c1$/m);
 
   save(model);
   const result = lab.run(args, env);
@@ -5024,7 +5125,9 @@ test('phase1 deploy requires the settled renewal pin on every voter and restarts
   const { lab, args, env, mock, model, save } = deployFixture(t);
   // As formed: the seed pinned at bootstrap, and c2 to c4 started as learners.
   settledRenewalModel(model);
-  for (const slot of [2, 3, 4]) model.nodes[nodeOf(slot)].pin = null;
+  for (const slot of [2, 3, 4]) {
+    model.nodes[nodeOf(slot)].pin = null;
+  }
   save({ ...model, protectedHostFailover: true });
   const flags = ['--ordinary-renewal', '--protected-host-failover'];
   assertDeployRefused(
@@ -5037,11 +5140,11 @@ test('phase1 deploy requires the settled renewal pin on every voter and restarts
         'tools/lab/lab run cvl-lab-c4 --root -- systemctl restart canaveral-core\\.service\\.',
     ),
   );
-  assert.doesNotMatch(read(mock + '.json.ops'), /^renewal-restart /m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^renewal-restart /m);
 
   // After its restart each voter is briefly inactive, then pins at startup.
-  save({ ...JSON.parse(read(mock + '.json')), restartWarmup: 1 });
-  writeFileSync(mock + '.json.ops', '');
+  save({ ...JSON.parse(read(`${mock}.json`)), restartWarmup: 1 });
+  writeFileSync(`${mock}.json.ops`, '');
   const result = lab.run([...args, ...flags, '--prepare-renewal-pins'], env);
   assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(result.stdout);
@@ -5056,7 +5159,7 @@ test('phase1 deploy requires the settled renewal pin on every voter and restarts
       membership_changed: false,
     })),
   });
-  const operations = read(mock + '.json.ops');
+  const operations = read(`${mock}.json.ops`);
   assert.deepEqual(operations.match(/^renewal-restart .*$/gm), [
     'renewal-restart cvl-lab-c2',
     'renewal-restart cvl-lab-c3',
@@ -5070,11 +5173,11 @@ test('phase1 deploy requires the settled renewal pin on every voter and restarts
   assert.doesNotMatch(operations, /^(stage|install|offer|join|grant-control|membership) /m);
 
   // A prepared deployment passes without the flag and without a restart.
-  writeFileSync(mock + '.json.ops', '');
+  writeFileSync(`${mock}.json.ops`, '');
   const again = lab.run([...args, ...flags], env);
   assert.equal(again.status, 0, again.stderr);
   assert.deepEqual(JSON.parse(again.stdout).renewal_pins.prepared, []);
-  assert.doesNotMatch(read(mock + '.json.ops'), /^(renewal-restart|install|membership) /m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^(renewal-restart|install|membership) /m);
 });
 
 test('phase1 deploy waits briefly for a voter to apply the settled roster and refuses lasting pin differences', (t) => {
@@ -5087,11 +5190,11 @@ test('phase1 deploy waits briefly for a voter to apply the settled roster and re
   assert.equal(delayed.status, 0, delayed.stderr);
   assert.deepEqual(JSON.parse(delayed.stdout).renewal_pins.prepared, []);
   assert.match(
-    read(mock + '.json.ops'),
+    read(`${mock}.json.ops`),
     /^status cvl-lab-c3\n(?:.*\n)*?status cvl-lab-c3\n(?:.*\n)*?status cvl-lab-c3\n/m,
   );
 
-  const current = JSON.parse(read(mock + '.json'));
+  const current = JSON.parse(read(`${mock}.json`));
   delete current.stalePinReads;
   const revision = { term: 1, index: current.index, leader: nodeOf(1) };
   for (const [pin, state] of [
@@ -5112,7 +5215,7 @@ test('phase1 deploy waits briefly for a voter to apply the settled roster and re
   ]) {
     current.nodes[nodeOf(3)].pin = pin;
     save(current);
-    writeFileSync(mock + '.json.ops', '');
+    writeFileSync(`${mock}.json.ops`, '');
     assertDeployRefused(
       lab,
       [...args, ...flags],
@@ -5122,7 +5225,7 @@ test('phase1 deploy waits briefly for a voter to apply the settled roster and re
           `cvl-lab-c3: ${state}\\. A pin and a latched refusal survive a restart, so deploy restarted nothing\\.`,
       ),
     );
-    assert.doesNotMatch(read(mock + '.json.ops'), /^renewal-restart /m);
+    assert.doesNotMatch(read(`${mock}.json.ops`), /^renewal-restart /m);
   }
 });
 
@@ -5146,22 +5249,22 @@ test('phase1 deploy never restarts an unpinned leader or a settled two-voter set
       env,
       /cvl-lab-c2 has no renewal pin and leads the control set\. Deploy restarted nothing/,
     );
-    assert.doesNotMatch(read(mock + '.json.ops'), /^renewal-restart /m);
+    assert.doesNotMatch(read(`${mock}.json.ops`), /^renewal-restart /m);
 
     // A membership change during preparation stops before the next voter.
     save({
-      ...JSON.parse(read(mock + '.json')),
+      ...JSON.parse(read(`${mock}.json`)),
       leader: nodeOf(1),
       restartChangesMembership: true,
     });
-    writeFileSync(mock + '.json.ops', '');
+    writeFileSync(`${mock}.json.ops`, '');
     assertDeployRefused(
       lab,
       [...args, ...flags],
       env,
       /control membership changed after the roster check/,
     );
-    assert.deepEqual(read(mock + '.json.ops').match(/^renewal-restart .*$/gm), [
+    assert.deepEqual(read(`${mock}.json.ops`).match(/^renewal-restart .*$/gm), [
       'renewal-restart cvl-lab-c2',
     ]);
   }
@@ -5184,7 +5287,7 @@ test('phase1 deploy never restarts an unpinned leader or a settled two-voter set
       env,
       /Restarting cvl-lab-c2 would leave the 2-voter control set without quorum, and that set was settled before this deploy\. Deploy restarted nothing/,
     );
-    assert.doesNotMatch(read(mock + '.json.ops'), /^renewal-restart /m);
+    assert.doesNotMatch(read(`${mock}.json.ops`), /^renewal-restart /m);
   }
 });
 
@@ -5198,7 +5301,7 @@ test('phase1 deploy after a restart gives the voters a bounded chance to report 
   writeFileSync(receipt, first.stdout);
   // Each voter first reports the term from before the restart.
   save({
-    ...JSON.parse(read(mock + '.json')),
+    ...JSON.parse(read(`${mock}.json`)),
     leader: nodeOf(2),
     term: 2,
     lagTerm: { leader: nodeOf(1), term: 1, reads: 1 },
@@ -5213,7 +5316,7 @@ test('phase1 deploy after a restart gives the voters a bounded chance to report 
 
   // A term that stays old still fails, naming what each voter reports.
   save({
-    ...JSON.parse(read(mock + '.json')),
+    ...JSON.parse(read(`${mock}.json`)),
     lagTerm: { leader: nodeOf(1), term: 1, reads: 1000 },
   });
   assertDeployRefused(
@@ -5254,7 +5357,7 @@ test('phase1 deploy refuses a different cluster or missing quorum before forming
     { ...env, NODE_OPTIONS: `--import=${clock}`, LAB_TEST_DEPLOY_NO_QUORUM: '1' },
     /Could not confirm a control quorum/,
   );
-  assert.doesNotMatch(read(mock + '.json.ops'), /^(stage|install|offer|join|membership) /m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^(stage|install|offer|join|membership) /m);
 });
 
 test('phase1 deploy identifies a stalled guest and its missing mesh path without printing raw status', (t) => {
@@ -5278,7 +5381,7 @@ test('phase1 deploy identifies a stalled guest and its missing mesh path without
     },
     /Last observation: cvl-lab-h2: open mesh gate, direct paths to cvl-lab-c1\s*$/,
   );
-  assert.doesNotMatch(read(mock + '.json.ops'), /^ping /m);
+  assert.doesNotMatch(read(`${mock}.json.ops`), /^ping /m);
 });
 
 test('phase1 deploy refuses stopped, unready, non-loopback, wrong-role and missing guests', (t) => {
@@ -5315,7 +5418,7 @@ test('phase1 deploy refuses a staged runtime directory with unsafe permissions o
   assertDeployRefused(lab, args, env, /expected a private staged runtime[\s\S]+cvl-lab-c1/);
 
   chmodSync(runtime, 0o700);
-  const moved = runtime + '.moved';
+  const moved = `${runtime}.moved`;
   renameSync(runtime, moved);
   symlinkSync(moved, runtime);
   assertDeployRefused(lab, args, env, /expected a private staged runtime[\s\S]+cvl-lab-c1/);
@@ -5345,7 +5448,7 @@ test('phase1 builder pins the artifacts and refuses a different source, missing 
     .toString()
     .replace('case "$1" in', 'case "$1" in serve) test "$2" = --help && echo --loss-timing-lab ;;');
   scripts[0] = Buffer.from(
-    daemon + '# lab dropped outbound Raft request\n# canaveral::lab_sleep_evidence\n',
+    `${daemon}# lab dropped outbound Raft request\n# canaveral::lab_sleep_evidence\n`,
   );
   const build = phase1Build(scripts);
   const source = join(lab.root, 'checkout');
@@ -5354,17 +5457,20 @@ test('phase1 builder pins the artifacts and refuses a different source, missing 
   const builder = join(source, 'tools/lab/build-phase1.sh');
   copyFileSync(new URL('./build-phase1.sh', import.meta.url), builder);
   writeFileSync(join(source, 'src/core/api/openapi.json'), 'api\n');
-  scripts.forEach((bytes, i) => writeFileSync(join(source, stageNames[i]), bytes, { mode: 0o755 }));
-  const { openapi_sha256, ...release } = build;
+  for (const [i, bytes] of scripts.entries()) {
+    writeFileSync(join(source, stageNames[i]), bytes, { mode: 0o755 });
+  }
+  const release = { ...build };
+  delete release.openapi_sha256;
   writeFileSync(
     join(source, 'release-build.json'),
     stageJson({ ...release, binaries: build.binaries.slice(0, 2) }),
   );
   lab.executable(
     'git',
-    '#!/bin/sh\ncase "$1" in rev-parse) echo ' +
-      stageCommit +
-      ' ;; status) exit 0 ;; *) exit 2 ;; esac\n',
+    `#!/bin/sh\ncase "$1" in rev-parse) echo ${
+      stageCommit
+    } ;; status) exit 0 ;; *) exit 2 ;; esac\n`,
   );
   // Write a local fixture file. This test never invokes the real Cargo toolchain.
   writeFileSync(
@@ -5406,7 +5512,7 @@ cp release-build.json "$4/build.json"
     spawnSync('bash', [builder, ...args], {
       cwd: lab.root,
       encoding: 'utf8',
-      env: { ...process.env, PATH: join(lab.root, 'bin') + ':' + process.env.PATH },
+      env: { ...process.env, PATH: `${join(lab.root, 'bin')}:${process.env.PATH}` },
     });
   assert.match(run('b'.repeat(40)).stderr, /clean checkout/);
   for (const broken of [
@@ -5474,7 +5580,7 @@ test('phase1 guest verifies all bytes before probing and publishes only a comple
         ...parts.map((p) => String(p.length)),
       ],
       {
-        env: { ...process.env, PATH: join(lab.root, 'bin') + ':' + process.env.PATH },
+        env: { ...process.env, PATH: `${join(lab.root, 'bin')}:${process.env.PATH}` },
         cwd: lab.root,
         input: change(Buffer.concat(parts)),
         encoding: 'utf8',
@@ -5545,7 +5651,7 @@ test "$*" = '--ignored --list --exact ${supervisorTest}' && echo '${supervisorTe
         ...stream.map((p) => String(p.length)),
       ],
       {
-        env: { ...process.env, PATH: join(lab.root, 'bin') + ':' + process.env.PATH },
+        env: { ...process.env, PATH: `${join(lab.root, 'bin')}:${process.env.PATH}` },
         cwd: lab.root,
         input: Buffer.concat(stream),
         encoding: 'utf8',
@@ -5572,7 +5678,7 @@ function probeInputs() {
   kernel.writeUInt32LE(0x644d5241, 56);
   kernel.writeBigUInt64LE(128n, 16);
   const busybox = Buffer.alloc(256);
-  busybox.write('\x7fELF\x02\x01\x01', 'latin1');
+  busybox.write('\x7FELF\x02\x01\x01', 'latin1');
   busybox.writeUInt16LE(2, 16);
   busybox.writeUInt16LE(183, 18);
   busybox.writeUInt32LE(1, 20);
@@ -5669,11 +5775,13 @@ function moveFixture(t) {
     const dir = lab.path(guest, 'runtimes', pin);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(join(dir, 'phase1.json'), manifest);
-    files.forEach((bytes, i) => writeFileSync(join(dir, supervisedNames[i]), bytes));
+    for (const [i, bytes] of files.entries()) {
+      writeFileSync(join(dir, supervisedNames[i]), bytes);
+    }
   }
   const command = ['move-probe', control, pin, ...args.slice(3), record];
   env.LAB_TEST_MOVE = fileURLToPath(new URL('./move.stub.mjs', import.meta.url));
-  env.NODE_OPTIONS = '--import=' + new URL('./phase1-evidence-host.stub.mjs', import.meta.url).href;
+  env.NODE_OPTIONS = `--import=${new URL('./phase1-evidence-host.stub.mjs', import.meta.url).href}`;
   const output = (name) => join(lab.root, name);
   const run = (name) => {
     rmSync(lab.path('source-clock-sampled'), { force: true });
@@ -5716,7 +5824,7 @@ test('phase1 move probe relays half-closes and binds all three receipts', (t) =>
       tick_us: 10_000,
       frequency_scaled_ppm: -65_536,
     });
-    assert.ok(existsSync(join(output('complete'), role + '.json')));
+    assert.ok(existsSync(join(output('complete'), `${role}.json`)));
     assert.ok(!readdirSync(lab.path(guest)).some((name) => name.startsWith('.move-')));
   }
   assert.notEqual(run('complete').status, 0);
@@ -5901,7 +6009,7 @@ test('phase1 renewal probe binds the generation, times and test binaries to each
   args[2] = stageHash(stageJson(record));
   args.push(manifest);
   const evidence = {
-    result: supervisorTest + ' passed',
+    result: `${supervisorTest} passed`,
     observations,
     helper_sha256: record.binaries[2].sha256,
     supervisor_sha256: record.binaries[4].sha256,
@@ -6027,7 +6135,7 @@ test('phase1 maintenance probe verifies all three receipts under the shared prob
     ];
     const reply = {
       case: name,
-      result: maintenanceCases[name].test + ' passed',
+      result: `${maintenanceCases[name].test} passed`,
       observations: maintenanceObservations[name],
       helper_sha256: record.binaries[2].sha256,
       supervisor_sha256: record.binaries[4].sha256,
@@ -6041,7 +6149,9 @@ test('phase1 maintenance probe verifies all three receipts under the shared prob
     assert.equal(receipt.case, name);
     assert.equal(receipt.guest, host);
     assert.equal(receipt.generation, name === 'session' ? undefined : maintenanceGeneration);
-    if (name === 'session') assert.equal(receipt.shutdown_refusal, 'no_qualified_timing');
+    if (name === 'session') {
+      assert.equal(receipt.shutdown_refusal, 'no_qualified_timing');
+    }
     assert.equal(receipt.supervisor_sha256, reply.supervisor_sha256);
     assert.equal(receipt.helper_sha256, reply.helper_sha256);
     assert.deepEqual(
@@ -6068,7 +6178,9 @@ test('phase1 guest boot verifies streams and executables and requires one passin
   linuxStageTools(lab);
   const bin = join(lab.root, 'bin');
   const stat = join(bin, 'stat');
-  if (existsSync(stat)) renameSync(stat, stat + '-linux');
+  if (existsSync(stat)) {
+    renameSync(stat, `${stat}-linux`);
+  }
   lab.executable(
     'stat',
     `#!/bin/bash
@@ -6103,7 +6215,7 @@ if [[ " $* " == *'/vm-supervisor '* ]]; then
   [[ " $* " == *"BindPaths="*"/.$mode-"*":/tmp "* ]] || exit 5
   if [[ $BOOT_RESULT == retained ]]; then
     for arg; do
-      if [[ \$arg == BindPaths=* ]]; then dir=\${arg#BindPaths=}; touch "\${dir%:/tmp}/state"; fi
+      if [[ $arg == BindPaths=* ]]; then dir=\${arg#BindPaths=}; touch "\${dir%:/tmp}/state"; fi
     done
     exit 2
   fi
@@ -6143,7 +6255,9 @@ echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
   const runtime = join(lab.root, 'runtimes', pin);
   mkdirSync(runtime, { recursive: true, mode: 0o700 });
   writeFileSync(join(runtime, 'phase1.json'), manifest);
-  files.forEach((bytes, i) => writeFileSync(join(runtime, stageNames[i]), bytes, { mode: 0o700 }));
+  for (const [i, bytes] of files.entries()) {
+    writeFileSync(join(runtime, stageNames[i]), bytes, { mode: 0o700 });
+  }
   const { kernel, busybox } = probeInputs();
   const { initrd, marker } = bootMedia(kernel, busybox);
   const stream = Buffer.concat([kernel, initrd]);
@@ -6160,7 +6274,7 @@ echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
   const script = readFileSync(new URL('./boot-guest.sh', import.meta.url), 'utf8');
   function run(input = stream, result = 'pass', params = args) {
     const reply = spawnSync('bash', ['-c', script, 'boot-guest', ...params], {
-      env: { ...process.env, PATH: bin + ':' + process.env.PATH, BOOT_RESULT: result },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, BOOT_RESULT: result },
       cwd: lab.root,
       input,
       encoding: 'utf8',
@@ -6188,10 +6302,7 @@ echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
   const reply = run();
   assert.equal(reply.status, 0, reply.stderr);
   assert.deepEqual(read(join(lab.root, 'calls')).trim().split('\n'), Array(4).fill('called'));
-  assert.equal(
-    read(join(lab.root, 'stopped')),
-    'canaveral-lab-boot-' + '1'.repeat(32) + '.service\n',
-  );
+  assert.equal(read(join(lab.root, 'stopped')), `canaveral-lab-boot-${'1'.repeat(32)}.service\n`);
   const receipt = JSON.parse(reply.stdout);
   assert.equal(receipt.marker, marker);
   assert.equal(receipt.initrd_sha256, stageHash(initrd));
@@ -6212,7 +6323,7 @@ echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 echo 'ok'
 echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'
 echo 'unrelated message' >&2
-${observations.map((s) => "echo '" + s + "' >&2").join('\n')}
+${observations.map((s) => `echo '${s}' >&2`).join('\n')}
 `),
   );
   const full = stageJson(phase1Build(files));
@@ -6220,7 +6331,9 @@ ${observations.map((s) => "echo '" + s + "' >&2").join('\n')}
   const dir = join(lab.root, 'runtimes', hash);
   mkdirSync(dir, { mode: 0o700 });
   writeFileSync(join(dir, 'phase1.json'), full);
-  files.forEach((bytes, i) => writeFileSync(join(dir, supervisedNames[i]), bytes, { mode: 0o700 }));
+  for (const [i, bytes] of files.entries()) {
+    writeFileSync(join(dir, supervisedNames[i]), bytes, { mode: 0o700 });
+  }
   const params = ['renewal', stageCommit, args[0], hash, ...args.slice(2)];
   assert.match(
     run(stream, 'pass', ['renewal', 'b'.repeat(40), ...params.slice(2)]).stderr,
@@ -6271,9 +6384,9 @@ printf 'ok\\n\\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 fi
 printf 'ok\\n\\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 190.30s\\n'
 echo 'private supervisor fixture at /tmp/cvl-vm-0' >&2
 if [[ $observations == pre-ack ]]; then
-${maintenanceObservations['pre-ack'].map((s) => "  echo '" + s + "' >&2").join('\n')}
+${maintenanceObservations['pre-ack'].map((s) => `  echo '${s}' >&2`).join('\n')}
 else
-${maintenanceObservations.extension.map((s) => "  echo '" + s + "' >&2").join('\n')}
+${maintenanceObservations.extension.map((s) => `  echo '${s}' >&2`).join('\n')}
 fi
 `),
   ];
@@ -6282,21 +6395,24 @@ fi
   const stagedDir = join(lab.root, 'runtimes', stagedHash);
   mkdirSync(stagedDir, { mode: 0o700 });
   writeFileSync(join(stagedDir, 'phase1.json'), staged);
-  maintenance.forEach((bytes, i) =>
-    writeFileSync(join(stagedDir, supervisedNames[i]), bytes, { mode: 0o700 }),
-  );
+  for (const [i, bytes] of maintenance.entries()) {
+    writeFileSync(join(stagedDir, supervisedNames[i]), bytes, { mode: 0o700 });
+  }
   const tail = [args[0], stagedHash, ...args.slice(2)];
   for (const kase of ['pre-ack', 'extension', 'session']) {
     const passed = run(stream, 'pass', ['maintenance', kase, stageCommit, ...tail]);
     assert.equal(passed.status, 0, passed.stderr);
     const reply = JSON.parse(passed.stdout);
     assert.equal(reply.case, kase);
-    assert.equal(reply.result, maintenanceCases[kase].test + ' passed');
+    assert.equal(reply.result, `${maintenanceCases[kase].test} passed`);
     assert.deepEqual(reply.observations, maintenanceObservations[kase]);
     assert.equal(reply.supervisor_sha256, stageHash(maintenance[4]));
     const verified = maintenanceEvidence(kase, reply);
-    if (kase === 'session') assert.equal(verified.confirmations, 1);
-    else assert.equal(verified.generation, maintenanceGeneration);
+    if (kase === 'session') {
+      assert.equal(verified.confirmations, 1);
+    } else {
+      assert.equal(verified.generation, maintenanceGeneration);
+    }
     for (const result of ['maintenance-two', 'child', 'empty', 'other']) {
       const failed = run(stream, result, ['maintenance', kase, stageCommit, ...tail]);
       assert.match(
@@ -6431,7 +6547,7 @@ printf '          Network File: %s\\n' "$LAB_TEST_NETWORK_FILE"
       const result = spawnSync('bash', [script, 'phase1'], {
         env: {
           ...process.env,
-          PATH: join(lab.root, 'bin') + ':' + process.env.PATH,
+          PATH: `${join(lab.root, 'bin')}:${process.env.PATH}`,
           LAB_GUEST: guest,
           LAB_TEST_PROVISION: calls,
           LAB_TEST_NETWORK_FILE: network,
@@ -6480,7 +6596,7 @@ test('phase1 provisioning adds owned networkd drop-ins and refuses foreign files
   mkdirSync(fresh.path('networkd.conf.d'));
   writeFileSync(fresh.path('networkd.conf.d/foreign.conf'), 'foreign\n');
   // A pre-existing temporary-looking name is not owned by provisioning.
-  symlinkSync('foreign.conf', fresh.path(manager + '.new'));
+  symlinkSync('foreign.conf', fresh.path(`${manager}.new`));
   const first = fresh.run();
   assert.equal(first.status, 0, first.stderr);
   for (const [name, expected] of Object.entries(content)) {
@@ -6492,8 +6608,11 @@ test('phase1 provisioning adds owned networkd drop-ins and refuses foreign files
       ),
       [],
     );
-    if (name === manager) assert.equal(readlinkSync(fresh.path(name + '.new')), 'foreign.conf');
-    else assert.ok(!existsSync(fresh.path(name + '.new')));
+    if (name === manager) {
+      assert.equal(readlinkSync(fresh.path(`${name}.new`)), 'foreign.conf');
+    } else {
+      assert.ok(!existsSync(fresh.path(`${name}.new`)));
+    }
   }
   assert.equal(read(fresh.path('networkd.conf.d/foreign.conf')), 'foreign\n');
   assert.ok(first.calls.indexOf('keep-dhcp.conf') < first.calls.indexOf('apt-get'));
@@ -6886,7 +7005,7 @@ test('sync archives source edits without Git metadata or ignored build products'
   assert.equal(synced.status, 0, synced.stderr);
   const members = spawnSync('tar', ['-tf', lab.archive], { encoding: 'utf8' });
   assert.equal(members.status, 0, members.stderr);
-  assert.deepEqual(members.stdout.trim().split('\n').sort(), ['./.gitignore', './source file']);
+  assert.deepEqual(members.stdout.trim().split('\n').toSorted(), ['./.gitignore', './source file']);
 });
 
 // The paths each native suite needs from REF (invariant IV).
@@ -7047,8 +7166,9 @@ test('native suites refuse a ref that lacks their files before syncing', (t) => 
     const { worktree, ref } = commitFixture(lab, {});
     const result = lab.run([verb, 'cvl-lab-a', worktree, ref]);
     assert.equal(result.status, 1, verb);
-    for (const path of Object.keys(files))
+    for (const path of Object.keys(files)) {
       assert.ok(result.stderr.includes(path), `${verb}: ${path}`);
+    }
     assert.match(result.stderr, /Use a newer ref\. Nothing was synced/);
     const unknown = lab.run([verb, 'cvl-lab-a', worktree, 'no-such-ref']);
     assert.match(unknown.stderr, /cannot resolve REF/);
@@ -7304,7 +7424,7 @@ test('Apple Linux boot names the executable init, vsock hook and echo helper in 
   const hook = '/scripts/local-bottom/cvl-lab-vsock';
   const echo = '/cvl-lab-echo';
   for (const guestPath of [init, hook]) {
-    assert.ok(script.includes(`cat > "$work/overlay${guestPath}" <<'GUEST'`));
+    assert.ok(script.includes(`cat >"$work/overlay${guestPath}" <<'GUEST'`));
   }
   assert.ok(script.includes(`chmod 0755 "$work/overlay${init}" "$work/overlay${hook}"`));
   assert.ok(script.includes(`\\n${hook}\\n' >> /scripts/local-bottom/ORDER`));
@@ -7318,9 +7438,9 @@ test('Apple readiness requires root mount followed by guest userspace', () => {
   const mounted = '[1.467] EXT4-fs (vda1): mounted filesystem uuid ro\n';
   const systemd = '[1.535] systemd[1]: systemd 255.4 running in system mode\n';
   assert.equal(check(systemd + mounted), 1);
-  assert.equal(check(mounted + 'Linux version 6.8\n'), 1);
+  assert.equal(check(`${mounted}Linux version 6.8\n`), 1);
   assert.equal(check(mounted + systemd), 0);
-  assert.equal(check(mounted + 'CANAVERAL_LAB_GUEST_READY\n'), 0);
+  assert.equal(check(`${mounted}CANAVERAL_LAB_GUEST_READY\n`), 0);
 });
 
 test('macOS rehearsal budgets the restore, guest disk and free-space floor', () => {
@@ -7356,7 +7476,7 @@ test('macOS slot provisioning keeps the full supplied root inventory', (t) => {
   };
   const merged = inventory(JSON.stringify({ roots: ['/other pool', '/older', run] }));
   assert.equal(merged.status, 0, merged.stderr);
-  assert.deepEqual(JSON.parse(merged.stdout).roots, ['/older', '/other pool', run].sort());
+  assert.deepEqual(JSON.parse(merged.stdout).roots, ['/older', '/other pool', run].toSorted());
   assert.deepEqual(JSON.parse(inventory('{"roots":[]}').stdout), { roots: [run] });
   assert.equal(inventory('{"roots":["relative"]}').status, 5);
   assert.equal(inventory('{"roots":["/valid",null]}').status, 5);
@@ -7370,7 +7490,9 @@ function slotFixture(t) {
   const anchors = `${directory}.ownership`;
   t.after(() => {
     for (const path of [directory, anchors]) {
-      if (existsSync(path) && !lstatSync(path).isSymbolicLink()) chmodSync(path, 0o700);
+      if (existsSync(path) && !lstatSync(path).isSymbolicLink()) {
+        chmodSync(path, 0o700);
+      }
     }
     rmSync(home, { recursive: true, force: true });
   });
@@ -7420,13 +7542,19 @@ function slotFixture(t) {
   const snapshot = (path = home) => {
     const info = lstatSync(path);
     const entry = [path, info.mode, info.mtimeMs];
-    if (info.isSymbolicLink()) return [entry];
-    if (info.isFile()) return [[...entry, info.mode & 0o400 ? readFileSync(path, 'base64') : null]];
-    if ((info.mode & 0o500) !== 0o500) return [entry];
+    if (info.isSymbolicLink()) {
+      return [entry];
+    }
+    if (info.isFile()) {
+      return [[...entry, info.mode & 0o400 ? readFileSync(path, 'base64') : null]];
+    }
+    if ((info.mode & 0o500) !== 0o500) {
+      return [entry];
+    }
     return [
       entry,
       ...readdirSync(path)
-        .sort()
+        .toSorted()
         .flatMap((name) => snapshot(join(path, name))),
     ];
   };
@@ -7540,8 +7668,11 @@ test('macOS slot preflight refuses missing, linked, shared and unreadable entrie
 
     reset();
     rmSync(path, { recursive: true });
-    if (directory) writeFileSync(path, '', { mode: 0o600 });
-    else mkdirSync(path, { mode: 0o700 });
+    if (directory) {
+      writeFileSync(path, '', { mode: 0o600 });
+    } else {
+      mkdirSync(path, { mode: 0o700 });
+    }
     refused(expect(label, directory ? 'is not a directory' : 'is not a regular file'));
 
     reset();
@@ -7848,7 +7979,7 @@ test('macOS disk guard refuses low or unreadable space and records samples', (t)
     `,
         marker,
       ],
-      { env, encoding: 'utf8', timeout: 29000 },
+      { env, encoding: 'utf8', timeout: 29_000 },
     );
   writeFileSync(free, 'invalid');
   const malformed = spawnSync(disk, ['sample', root], { env, encoding: 'utf8' });
@@ -7933,14 +8064,14 @@ const workloadSecret = 'cnv_session_secret_fixture';
 const zeroAmounts = { cpuMillicores: 0, memoryBytes: 0, diskBytes: 0, gpuMemoryBytes: 0 };
 const labVmResources = {
   cpuMillicores: 1000,
-  memoryBytes: 402653184,
-  diskBytes: 1048576,
+  memoryBytes: 402_653_184,
+  diskBytes: 1_048_576,
   gpuMemoryBytes: 0,
 };
 const labHostBudget = {
   cpuMillicores: 1500,
-  memoryBytes: 1073741824,
-  diskBytes: 1073741824,
+  memoryBytes: 1_073_741_824,
+  diskBytes: 1_073_741_824,
   gpuMemoryBytes: 0,
 };
 const labVmSpec = (image) => ({
@@ -7958,10 +8089,11 @@ const labVmSpec = (image) => ({
   },
 });
 const workloadNode = (guest) =>
-  '20000000-0000-4000-8000-00000000000' +
-  ({ 'cvl-lab-h1': 5, 'cvl-lab-h2': 6 }[guest] ?? guest.slice(-1));
+  `20000000-0000-4000-8000-00000000000${
+    { 'cvl-lab-h1': 5, 'cvl-lab-h2': 6 }[guest] ?? guest.slice(-1)
+  }`;
 const workloadAddress = (guest) =>
-  '192.168.104.' + (guest.startsWith('cvl-lab-c') ? '2' : '3') + guest.slice(-1);
+  `192.168.104.${guest.startsWith('cvl-lab-c') ? '2' : '3'}${guest.slice(-1)}`;
 
 async function workloadApiModel() {
   const { readFileSync, writeFileSync, existsSync } = await import('node:fs');
@@ -7972,8 +8104,9 @@ async function workloadApiModel() {
     argv.slice(0, 5).join(' ') !== '--output json --api http://127.0.0.1:7401 --session-file' ||
     argv[5] !== s.session ||
     !existsSync(argv[5])
-  )
+  ) {
     process.exit(2);
+  }
   const args = argv.slice(6);
   const line = args.join(' ');
   s.calls.push(line);
@@ -8006,7 +8139,9 @@ async function workloadApiModel() {
     problem(refusal.status, refusal.code, refusal.exit);
   }
   const input = (file) => {
-    if (!file.startsWith(s.operator + '/request.') || !existsSync(file)) process.exit(2);
+    if (!file.startsWith(`${s.operator}/request.`) || !existsSync(file)) {
+      process.exit(2);
+    }
     s.inputs.push(file);
     return JSON.parse(readFileSync(file, 'utf8'));
   };
@@ -8015,9 +8150,13 @@ async function workloadApiModel() {
   const minus = (a, b) => Object.fromEntries(Object.keys(a).map((key) => [key, a[key] - b[key]]));
   const zero = { cpuMillicores: 0, memoryBytes: 0, diskBytes: 0, gpuMemoryBytes: 0 };
   if (args[0] === 'node') {
-    if (line === 'node list') ok({ items: s.nodes, nextCursor: null, watchCursor: null });
+    if (line === 'node list') {
+      ok({ items: s.nodes, nextCursor: null, watchCursor: null });
+    }
     const found = node(args[2]) ?? missing();
-    if (args[1] === 'show') ok(found);
+    if (args[1] === 'show') {
+      ok(found);
+    }
     if (args[1] === 'usage') {
       const configured = found.cluster.budgets.permanent;
       const reserved = s.reserved[found.id] ?? zero;
@@ -8029,14 +8168,18 @@ async function workloadApiModel() {
       });
     }
     if (args[1] === 'update' && args[3] === '--version' && args[5] === '--budgets-file') {
-      if (Number(args[4]) !== found.version) problem(412, 'precondition_failed', 5);
+      if (Number(args[4]) !== found.version) {
+        problem(412, 'precondition_failed', 5);
+      }
       found.cluster.budgets = input(args[6]);
       found.version += 1;
       ok(found);
     }
   }
   if (args[0] === 'org') {
-    if (args[1] === 'show') ok(s.orgs[args[2]] ?? missing());
+    if (args[1] === 'show') {
+      ok(s.orgs[args[2]] ?? missing());
+    }
     if (
       args[1] === 'create' &&
       args[3] === '--id' &&
@@ -8055,7 +8198,9 @@ async function workloadApiModel() {
     }
   }
   if (args[0] === 'project' && args[1] === '--organisation') {
-    if (args[3] === 'show') ok(s.projects[`${args[2]}/${args[4]}`] ?? missing());
+    if (args[3] === 'show') {
+      ok(s.projects[`${args[2]}/${args[4]}`] ?? missing());
+    }
     if (args[3] === 'create' && args[5] === '--id' && args.length === 7) {
       s.projects[`${args[2]}/${args[6]}`] = {
         id: args[6],
@@ -8073,7 +8218,9 @@ async function workloadApiModel() {
     args[5] === 'vm'
   ) {
     const key = `${args[2]}/${args[4]}/${args[7]}`;
-    if (args[6] === 'show') ok(s.vms[key] ?? missing());
+    if (args[6] === 'show') {
+      ok(s.vms[key] ?? missing());
+    }
     if (args[6] === 'create' && args[8] === '--spec' && args.length === 10) {
       s.vms[key] = {
         id: args[7],
@@ -8111,8 +8258,9 @@ function workloadFixture(t, { voters = 2 } = {}) {
   const runtime = lab.path('cvl-lab-c1', 'runtimes', pin);
   mkdirSync(runtime, { mode: 0o700 });
   writeFileSync(join(runtime, 'phase1.json'), manifest);
-  for (const dir of [base, operator, at('usr/lib/canaveral-core'), at('proc/4242')])
+  for (const dir of [base, operator, at('usr/lib/canaveral-core'), at('proc/4242')]) {
     mkdirSync(dir, { recursive: true });
+  }
   chmodSync(base, 0o755);
   chmodSync(operator, 0o700);
   writeFileSync(at('usr/lib/canaveral-core/canaverald'), daemon, { mode: 0o755 });
@@ -8123,7 +8271,7 @@ function workloadFixture(t, { voters = 2 } = {}) {
   const stamp = (build = pin, address = workloadAddress('cvl-lab-c1')) =>
     writeFileSync(
       join(base, 'owner'),
-      JSON.stringify({ build_sha256: build, guest: 'cvl-lab-c1', address }) + '\n',
+      `${JSON.stringify({ build_sha256: build, guest: 'cvl-lab-c1', address })}\n`,
     );
   stamp();
   const identity = (nodeId = workloadNode('cvl-lab-c1')) =>
@@ -8132,7 +8280,7 @@ function workloadFixture(t, { voters = 2 } = {}) {
       JSON.stringify({ installationId: workloadInstallation, nodeId, epoch: 1, replicated: true }),
     );
   identity();
-  writeFileSync(join(operator, 'session.json'), workloadSecret + '\n');
+  writeFileSync(join(operator, 'session.json'), `${workloadSecret}\n`);
 
   const receipt = {
     status: 'deployed',
@@ -8186,7 +8334,7 @@ function workloadFixture(t, { voters = 2 } = {}) {
       placement: { draining: false, fenced: false },
       budgets: {
         ephemeral: { ...zeroAmounts, cpuMillicores: 250 },
-        headroom: { ...zeroAmounts, memoryBytes: 536870912 },
+        headroom: { ...zeroAmounts, memoryBytes: 536_870_912 },
         permanent: { ...zeroAmounts },
         failoverReserve: null,
       },
@@ -8225,7 +8373,7 @@ function workloadFixture(t, { voters = 2 } = {}) {
     privileged,
     workloadGuestText
       .replaceAll('$EUID == 0', '1 == 1')
-      .replaceAll(/\/(?:opt|var|run|usr|etc|proc)\//g, (match) => '$LAB_GUEST' + match),
+      .replaceAll(/\/(?:opt|var|run|usr|etc|proc)\//g, (match) => `$LAB_GUEST${match}`),
   );
   lab.executable(
     'sudo',
@@ -8248,10 +8396,10 @@ function workloadFixture(t, { voters = 2 } = {}) {
   );
   lab.executable(
     'ip',
-    '#!/bin/sh\n[ "$*" = "-j -4 addr show scope global" ] || exit 2\n' +
-      'printf \'[{"addr_info":[{"local":"10.0.2.15"},{"local":"%s"}]}]\\n\' "${LAB_TEST_ADDRESS:-' +
-      workloadAddress('cvl-lab-c1') +
-      '}"\n',
+    `#!/bin/sh\n[ "$*" = "-j -4 addr show scope global" ] || exit 2\n` +
+      `printf '[{"addr_info":[{"local":"10.0.2.15"},{"local":"%s"}]}]\\n' "\${LAB_TEST_ADDRESS:-${workloadAddress(
+        'cvl-lab-c1',
+      )}}"\n`,
   );
   lab.executable(
     'systemctl',
@@ -8284,7 +8432,7 @@ function workloadFixture(t, { voters = 2 } = {}) {
     lab.run(args(verb, ...extra), { ...workloadEnv, ...overrides });
   const guestEnv = {
     ...process.env,
-    PATH: join(lab.root, 'bin') + ':' + process.env.PATH,
+    PATH: `${join(lab.root, 'bin')}:${process.env.PATH}`,
     ...workloadEnv,
   };
   // The receiver as lab shell starts it in c1's instance directory.
@@ -8358,8 +8506,9 @@ test('phase1 workload derives the VM workload ID and checks receipts, slots and 
     ['create', 'r.json', 'd.json', '00000000-0000-0000-0000-000000000000', '', ...checked],
     ['create', 'r.json', 'd.json', workloadIds.vm, '', ...checked, 'cvl-lab-h2:host'],
     ['delete', 'r.json', 'd.json', workloadIds.vm, '', ...checked],
-  ])
+  ]) {
     assert.throws(() => parseArgs(invalid), undefined, invalid.join(' '));
+  }
 
   const guests = ['cvl-lab-c1', 'cvl-lab-h1', 'cvl-lab-h2'];
   const receipt = {
@@ -8524,7 +8673,10 @@ test('phase1 workload validates arguments, profile and receipt topology before a
   // A 3-voter receipt asks lab to check cvl-lab-c3, which this lab lacks.
   writeReceipt({ ...receipt, voters: 3 });
   assert.match(run('workload').stderr, /instance is not owned by this harness: cvl-lab-c3/);
-  writeReceipt({ ...receipt, guests: receipt.guests.map(({ placement, ...slot }) => slot) });
+  writeReceipt({
+    ...receipt,
+    guests: receipt.guests.map(({ placement: _placement, ...slot }) => slot),
+  });
   const unpinned = run('workload-status');
   assert.equal(unpinned.status, 1);
   assert.match(unpinned.stderr, /lab workload-status: Deploy with --vm-media/);
@@ -8562,7 +8714,7 @@ test('phase1 commands refuse a receipt or a phase1 home with previous cnv-lab- s
       assert.match(
         result.stderr,
         new RegExp(
-          `^lab: ${receiptPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} names guests of the previous cnv-lab- prefix\\.$`,
+          `^lab: ${receiptPath.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')} names guests of the previous cnv-lab- prefix\\.$`,
           'm',
         ),
       );
@@ -8601,7 +8753,7 @@ test('phase1 workload checks ownership, readiness and running configuration of e
     /workload refuses an altered guest configuration: cvl-lab-h1/,
   );
   rmSync(lab.path('cvl-lab-h1', '.test-patch'));
-  writeFileSync(lab.path('cvl-lab-c1', '.canaveral-lab-owner'), 'token ' + 'cd'.repeat(16) + '\n');
+  writeFileSync(lab.path('cvl-lab-c1', '.canaveral-lab-owner'), `token ${'cd'.repeat(16)}\n`);
   assert.match(run('workload').stderr, /instance is not owned by this harness: cvl-lab-c1/);
   assert.deepEqual(workloadCalls(lab), []);
 });
@@ -8659,7 +8811,7 @@ test('phase1 workload prepares one host budget, declares the VM through c1 and k
   const budgets = (id) => model.nodes.find((node) => node.id === id).cluster.budgets;
   assert.deepEqual(budgets(h1), {
     ephemeral: { ...zeroAmounts, cpuMillicores: 250 },
-    headroom: { ...zeroAmounts, memoryBytes: 536870912 },
+    headroom: { ...zeroAmounts, memoryBytes: 536_870_912 },
     permanent: labHostBudget,
     failoverReserve: null,
   });
@@ -8713,7 +8865,7 @@ test('phase1 workload refuses unbudgeted hosts, a nonzero budget and a different
   );
   assert.deepEqual(state().calls, ['node list']);
 
-  const foreign = { ...labHostBudget, memoryBytes: 2147483648 };
+  const foreign = { ...labHostBudget, memoryBytes: 2_147_483_648 };
   setState((value) => {
     value.nodes.find((node) => node.id === h1).cluster.budgets.permanent = foreign;
   });
@@ -8739,7 +8891,7 @@ test('phase1 workload refuses unbudgeted hosts, a nonzero budget and a different
       project: { organisationId: org, projectId: project },
     };
     const spec = labVmSpec(image);
-    spec.workload.config.resources = { ...labVmResources, memoryBytes: 268435456 };
+    spec.workload.config.resources = { ...labVmResources, memoryBytes: 268_435_456 };
     value.vms[`${org}/${project}/${vm}`] = {
       id: vm,
       project: { organisationId: org, projectId: project },
@@ -8775,7 +8927,7 @@ test('phase1 workload guest verifies the managed c1 deployment before it uses th
   const passed = guestRun('inventory');
   assert.equal(passed.status, 0, passed.stderr);
   assert.equal(JSON.parse(passed.stdout).nodes.length, 4);
-  writeFileSync(lab.root + '/api.json', JSON.stringify({ ...state(), calls: [] }));
+  writeFileSync(`${lab.root}/api.json`, JSON.stringify({ ...state(), calls: [] }));
 
   refused(/invalid workload operation or arguments/, {}, 'extra argument', ['surplus']);
   refused(/invalid workload operation/, {}, 'unknown operation', [], 'delete');
@@ -8785,7 +8937,7 @@ test('phase1 workload guest verifies the managed c1 deployment before it uses th
   refused(/owner, address or build differs/, {}, 'owner address');
   stamp();
   refused(/management address differs/, { LAB_TEST_ADDRESS: '192.168.104.29' }, 'address');
-  writeFileSync(join(base, 'canaveral'), cli + '# changed\n');
+  writeFileSync(join(base, 'canaveral'), `${cli}# changed\n`);
   refused(/managed CLI differs/, {}, 'CLI digest');
   writeFileSync(join(base, 'canaveral'), cli);
   chmodSync(join(base, 'canaveral'), 0o775);
@@ -8937,8 +9089,8 @@ test('phase1 workload-status reports host roles, actual usage and replica observ
           reserved: labVmResources,
           free: {
             cpuMillicores: 500,
-            memoryBytes: 671088640,
-            diskBytes: 1072693248,
+            memoryBytes: 671_088_640,
+            diskBytes: 1_072_693_248,
             gpuMemoryBytes: 0,
           },
         },

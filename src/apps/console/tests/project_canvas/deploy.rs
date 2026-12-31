@@ -236,7 +236,7 @@ fn writes(fixture: &Fixture) -> Vec<FakeRequest> {
 fn operations(fixture: &Fixture) -> Vec<String> {
     writes(fixture)
         .into_iter()
-        .map(|request| request.operation.to_string())
+        .map(|request| request.operation)
         .collect()
 }
 
@@ -298,7 +298,7 @@ fn name_to_remove(
         v.update(cx, |v, cx| {
             let id = v.selection().next().unwrap();
             cx.emit(CanvasEvent::Remove(id));
-        })
+        });
     });
     settle(cx);
     type_name_to_remove(cx, w, name);
@@ -358,14 +358,14 @@ async fn removals_wait_until_every_service_has_let_go(cx: &mut TestAppContext) {
         let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
         unlink(cx, &fixture, window, &screen, service_in(&shop, 0));
         remove(cx, &fixture, window, &screen, service_in(&shop, 1), "api");
-        if !succeeds {
+        if succeeds {
+            deploy_bar(cx, window);
+        } else {
             let held = fixture.api.reply_later("editService");
             deploy_bar(cx, window);
             wait_for_operation(cx, &fixture, "editService");
             assert_eq!(operations(&fixture), ["editService"]);
             held.send(FakeResponse::problem(409, "permanent_busy"));
-        } else {
-            deploy_bar(cx, window);
         }
         settle(cx);
         if succeeds {
@@ -465,8 +465,8 @@ async fn taking_back_a_failed_deploy_cannot_dispatch_any_kind_of_removal(cx: &mu
                 click_within(
                     cx,
                     window,
-                    ("review-group", 0usize),
-                    ("take-back-draft", 0usize),
+                    ("review-group", 0_usize),
+                    ("take-back-draft", 0_usize),
                 );
             }
             settle(cx);
@@ -501,8 +501,8 @@ async fn taking_back_a_removal_restores_its_paused_settings(cx: &mut TestAppCont
     click_within(
         cx,
         window,
-        ("review-group", 0usize),
-        ("take-back-draft", 1usize),
+        ("review-group", 0_usize),
+        ("take-back-draft", 1_usize),
     );
     click(cx, window, "not-yet");
     settle(cx);
@@ -573,7 +573,7 @@ async fn after_a_partial_failure_only_the_named_failed_change_is_left_to_deploy(
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(("review-group", 1usize)).is_none());
+        assert!(window.try_find(("review-group", 1_usize)).is_none());
     })
     .unwrap();
     click(cx, window, "not-yet");
@@ -644,8 +644,8 @@ async fn lost_removal_and_binding_answers_read_the_project_before_any_retry(
         let mut world = world.lock().unwrap();
         world.shop.databases[0]["serviceId"] = Value::Null;
         world.shop.databases[0]["version"] = json!(5);
-        world.shop.services.pop();
-    }
+        world.shop.services.pop()
+    };
     deploy_bar(cx, window);
     settle(cx);
     assert!(operations(&fixture).iter().any(|op| op == "bindDatabase"));

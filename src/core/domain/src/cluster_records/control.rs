@@ -69,7 +69,7 @@ mod tests {
         node.cluster.incarnation = incarnation;
         node.cluster.state = NodeState::Active;
         node.cluster.roles.control = true;
-        node.cluster.identity.enrolment_public_key = Some(STANDARD.encode([7u8; 4]));
+        node.cluster.identity.enrolment_public_key = Some(STANDARD.encode([7_u8; 4]));
         node
     }
 

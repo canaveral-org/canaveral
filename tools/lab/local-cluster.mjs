@@ -11,6 +11,7 @@
 // the directory once its channel to this process closes, also when this is killed.
 import { fork, spawn } from 'node:child_process';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -49,18 +50,28 @@ export function parseArgs(args) {
   const split = args.indexOf('--');
   if (split !== -1) {
     options.command = args.slice(split + 1);
-    if (!options.command[0]) throw new Error('A command must follow --.');
+    if (!options.command[0]) {
+      throw new Error('A command must follow --.');
+    }
   }
   for (const arg of split === -1 ? args : args.slice(0, split)) {
     const [, name, value] = /^--(nodes|minutes|bin-dir)=(.+)$/.exec(arg) ?? [];
-    if (!name) throw new Error(`Unknown argument: ${arg}`);
-    if (name === 'bin-dir') options.binDir = resolve(value);
-    else options[name] = /^\d{1,4}$/.test(value) ? Number(value) : NaN;
+    if (!name) {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+    if (name === 'bin-dir') {
+      options.binDir = resolve(value);
+    } else {
+      options[name] = /^\d{1,4}$/.test(value) ? Number(value) : Number.NaN;
+    }
   }
   // An even number of voters tolerates no more loss than one fewer.
-  if (![1, 3, 5].includes(options.nodes)) throw new Error('--nodes must be 1, 3 or 5.');
-  if (!(options.minutes >= 1 && options.minutes <= 1440))
+  if (![1, 3, 5].includes(options.nodes)) {
+    throw new Error('--nodes must be 1, 3 or 5.');
+  }
+  if (!(options.minutes >= 1 && options.minutes <= 1440)) {
     throw new Error('--minutes must be 1 to 1440.');
+  }
   return options;
 }
 
@@ -71,7 +82,9 @@ export class Children {
   #closed = false;
 
   async spawn(program, args, options) {
-    if (this.#closed) throw new Error('The cluster is stopping.');
+    if (this.#closed) {
+      throw new Error('The cluster is stopping.');
+    }
     const child = spawn(program, args, options);
     child.leadsGroup = Boolean(options.detached);
     this.#running.set(
@@ -82,7 +95,9 @@ export class Children {
           done();
         };
         child.once('exit', ended).once('error', () => {
-          if (child.pid === undefined) ended();
+          if (child.pid === undefined) {
+            ended();
+          }
         });
       }),
     );
@@ -95,20 +110,24 @@ export class Children {
   // is killed at once: after a softer signal the child could end before the rest.
   #signal(signal) {
     for (const child of this.#running.keys()) {
-      if (!child.leadsGroup) child.kill(signal);
-      else
+      if (!child.leadsGroup) {
+        child.kill(signal);
+      } else {
         try {
           process.kill(-child.pid, 'SIGKILL');
         } catch {
           /* It is ending. */
         }
+      }
     }
   }
 
   // Resolves once the child has ended. Refuses one that ended before.
   async kill(child) {
     const ended = this.#running.get(child);
-    if (!ended) throw new Error('It had already ended.');
+    if (!ended) {
+      throw new Error('It had already ended.');
+    }
     child.kill('SIGKILL');
     await ended;
   }
@@ -134,9 +153,13 @@ async function reservePorts(count) {
         done(true),
       );
     });
-    if (bound) held.push(server);
+    if (bound) {
+      held.push(server);
+    }
   }
-  if (held.length < count) throw new Error('Not enough free loopback ports.');
+  if (held.length < count) {
+    throw new Error('Not enough free loopback ports.');
+  }
   const ports = held.map((server) => server.address().port);
   await Promise.all(held.map((server) => new Promise((done) => server.close(done))));
   return ports;
@@ -149,7 +172,9 @@ async function until(what, check) {
     const result = await check((reason) => {
       last = reason;
     });
-    if (result !== undefined) return result;
+    if (result !== undefined) {
+      return result;
+    }
     await delay(pause);
   } while (Date.now() < end);
   throw new Error(`Timed out: ${what}${last ? `. Last answer: ${last}` : ''}`);
@@ -164,10 +189,11 @@ export class Cluster {
     this.daemon = join(binDir, 'canaverald');
     this.client = join(binDir, 'canaveral');
     for (const file of [this.daemon, this.client]) {
-      if (!existsSync(file))
+      if (!existsSync(file)) {
         throw new Error(
           `${file} is missing. Run: cargo build --locked -p canaverald -p canaveral-cli`,
         );
+      }
     }
     Object.assign(this, {
       directory,
@@ -184,8 +210,8 @@ export class Cluster {
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: stepLimit,
     });
-    let output = '',
-      errors = '';
+    let output = '';
+    let errors = '';
     child.stdout.on('data', (data) => {
       output += data;
     });
@@ -276,7 +302,9 @@ export class Cluster {
         // Kept in one file per node, so a command can read it while it runs.
         writeFileSync(node.log, `${line}\n`, { flag: 'a', mode: 0o600 });
         last = line;
-        if (line.includes('"control role listening"')) done();
+        if (line.includes('"control role listening"')) {
+          done();
+        }
       });
       child.once('exit', (code, signal) =>
         fail(new Error(`${node.name} ended (${signal ?? code}): ${last.slice(-600)}`)),
@@ -319,8 +347,12 @@ export class Cluster {
   controlSet() {
     return until('reading the control set', async (note) => {
       const { status, value, text } = await this.request('GET', 'installation/control-set');
-      if (status === 200) return value;
-      if (status !== 503) throw new Error(`Control set: ${status} ${text}`);
+      if (status === 200) {
+        return value;
+      }
+      if (status !== 503) {
+        throw new Error(`Control set: ${status} ${text}`);
+      }
       note(text);
     });
   }
@@ -341,8 +373,12 @@ export class Cluster {
         { action: 'prepare', expectedRevision, change },
         operation,
       );
-      if (status === 200) return true;
-      if (!retryable(status, value)) throw new Error(`Preparing ${name}: ${status} ${text}`);
+      if (status === 200) {
+        return true;
+      }
+      if (!retryable(status, value)) {
+        throw new Error(`Preparing ${name}: ${status} ${text}`);
+      }
       note(text);
     });
     return until(`applying ${name}`, async (note) => {
@@ -353,16 +389,20 @@ export class Cluster {
         { action: 'apply', expectedRevision: pending?.jointRevision ?? expectedRevision },
         operation,
       );
-      if (applied.status === 200) return applied.value;
+      if (applied.status === 200) {
+        return applied.value;
+      }
       note(applied.text);
       if (applied.status === 409 && applied.value?.code === 'control_checkpoint_required') {
         const position = (await this.controlSet()).pending?.checkpointRequired;
-        if (position) await this.request('PUT', path, { action: 'archive', position }, operation);
-        return undefined;
+        if (position) {
+          await this.request('PUT', path, { action: 'archive', position }, operation);
+        }
+        return;
       }
-      if (!retryable(applied.status, applied.value))
+      if (!retryable(applied.status, applied.value)) {
         throw new Error(`Applying ${name}: ${applied.status} ${applied.text}`);
-      return undefined;
+      }
     });
   }
 
@@ -410,9 +450,10 @@ export class Cluster {
         );
         return true;
       } catch (error) {
-        if (error.code !== 'version_conflict') throw error;
+        if (error.code !== 'version_conflict') {
+          throw error;
+        }
         note(error.message);
-        return undefined;
       }
     });
     const request = await this.run(this.daemon, [
@@ -461,7 +502,9 @@ export class Cluster {
 
   async form(count) {
     await this.bootstrap();
-    if (count === 1) return;
+    if (count === 1) {
+      return;
+    }
     const [first] = this.nodes;
     const { installationId } = await this.cli('join-token', 'material');
     await this.change({
@@ -475,7 +518,9 @@ export class Cluster {
         leaf_spki: null,
       },
     });
-    while (this.nodes.length < count) await this.join();
+    while (this.nodes.length < count) {
+      await this.join();
+    }
     const voters = this.nodes.map((node) => node.id);
     await this.change({ Transition: { voters, departing: {} } });
     const { voterSets } = (await this.controlSet()).current;
@@ -500,7 +545,9 @@ export class Cluster {
       createInterface({ input: socket }).once('line', async (name) => {
         const node = this.nodes.find((candidate) => candidate.name === name);
         try {
-          if (!node) throw new Error('No such node.');
+          if (!node) {
+            throw new Error('No such node.');
+          }
           await this.children.kill(node.child);
           socket.end('ended\n');
         } catch (error) {
@@ -537,8 +584,12 @@ export async function killNode({ control }, name) {
   const socket = connect(control);
   socket.setEncoding('utf8').write(`${name}\n`);
   let answer = '';
-  for await (const data of socket) answer += data;
-  if (answer !== 'ended\n') throw new Error(`Could not kill ${name}: ${answer.trim()}`);
+  for await (const data of socket) {
+    answer += data;
+  }
+  if (answer !== 'ended\n') {
+    throw new Error(`Could not kill ${name}: ${answer.trim()}`);
+  }
 }
 
 // The first argument of the supervisor, which only this file starts.
@@ -546,20 +597,28 @@ const supervise = '--supervise';
 
 async function supervisor({ nodes, binDir, command: [program, ...args] }) {
   // Ctrl-C and a closed terminal reach the other process, which then lets go.
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {});
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(signal, () => {});
+  }
   const released = new Promise((done) => process.once('disconnect', done));
-  if (!process.connected) return;
+  if (!process.connected) {
+    return;
+  }
   const send = (message) =>
     new Promise((done) => {
-      if (process.connected) process.send(message, () => done());
-      else done();
+      if (process.connected) {
+        process.send(message, () => done());
+      } else {
+        done();
+      }
     });
   // An error in a callback, such as a full disk under a log, ends the cluster too.
   const broken = new Promise((_, fail) => {
     process.on('uncaughtException', fail);
   });
   const children = new Children();
-  let directory, cluster;
+  let directory;
+  let cluster;
   try {
     directory = realpathSync(mkdtempSync(join(tmpdir(), 'cvl-local-')));
     cluster = new Cluster({ binDir, directory, children, log: (line) => send({ log: line }) });
@@ -572,16 +631,16 @@ async function supervisor({ nodes, binDir, command: [program, ...args] }) {
         send({
           ready: { file, cli: cluster.client, api: cluster.nodes[0].api, session: cluster.session },
         });
-        if (!program) return;
+        if (!program) {
+          return;
+        }
         const command = await children.spawn(program, args, {
           detached: true,
           stdio: ['ignore', 'inherit', 'inherit'],
           env: { ...process.env, CANAVERAL_CLUSTER: file },
         });
-        const status = await new Promise((done) =>
-          command.once('exit', (code, signal) => done(code ?? 128 + constants.signals[signal])),
-        );
-        send({ ended: status });
+        const [code, signal] = await once(command, 'exit');
+        send({ ended: code ?? 128 + constants.signals[signal] });
       });
     await Promise.race([formed.then(() => released), released, broken]);
   } catch (error) {
@@ -589,7 +648,9 @@ async function supervisor({ nodes, binDir, command: [program, ...args] }) {
   } finally {
     await children.stop();
     for (const path of [directory, cluster?.socketDirectory]) {
-      if (path) rmSync(path, { recursive: true, force: true });
+      if (path) {
+        rmSync(path, { recursive: true, force: true });
+      }
     }
   }
 }
@@ -612,7 +673,9 @@ export async function main(args, log = (line) => process.stderr.write(`${line}\n
   });
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const onSignal = (signal) => stop(128 + constants.signals[signal]);
-  for (const signal of signals) process.on(signal, onSignal);
+  for (const signal of signals) {
+    process.on(signal, onSignal);
+  }
   const timer = setTimeout(() => {
     log(`Stopping after ${options.minutes} minutes`);
     stop(124);
@@ -629,10 +692,16 @@ export async function main(args, log = (line) => process.stderr.write(`${line}\n
   });
   ended.then(() => lost(new Error('The supervisor ended early.')));
   keeper.on('message', (message) => {
-    if (message.log) log(message.log);
-    if (message.failed) lost(new Error(message.failed));
-    if (message.ended !== undefined) stop(message.ended);
-    if (message.ready && !options.command.length) {
+    if (message.log) {
+      log(message.log);
+    }
+    if (message.failed) {
+      lost(new Error(message.failed));
+    }
+    if (message.ended !== undefined) {
+      stop(message.ended);
+    }
+    if (message.ready && options.command.length === 0) {
       const { file, cli, api, session } = message.ready;
       log(
         `Ready: ${file}\n${cli} --api ${api} --session-file ${session} node list\nCtrl-C stops it.`,
@@ -646,9 +715,13 @@ export async function main(args, log = (line) => process.stderr.write(`${line}\n
     return 1;
   } finally {
     clearTimeout(timer);
-    if (keeper.connected) keeper.disconnect();
+    if (keeper.connected) {
+      keeper.disconnect();
+    }
     await ended;
-    for (const signal of signals) process.off(signal, onSignal);
+    for (const signal of signals) {
+      process.off(signal, onSignal);
+    }
   }
 }
 

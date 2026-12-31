@@ -65,7 +65,9 @@ const executionFields = [
 const meshFields = ['slowSurvivorPpm', 'fastObserverPpm', 'survivorClockLossNs', 'observerErrorNs'];
 
 function need(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -191,7 +193,9 @@ export function candidateSlot(candidate, { voters, guests }) {
 }
 
 const labSettingsOf = (controls) => {
-  if (controls === undefined) return { lab_raft_cuts: false, lab_loss_timing_profile: false };
+  if (controls === undefined) {
+    return { lab_raft_cuts: false, lab_loss_timing_profile: false };
+  }
   need(
     exactKeys(controls, ['raftCuts', 'lossTimingProfile']) &&
       typeof controls.raftCuts === 'boolean' &&
@@ -415,7 +419,7 @@ export function canonicalProfile(profile) {
     evidence: profile.evidence,
     executions: Object.fromEntries(
       Object.keys(profile.executions)
-        .sort()
+        .toSorted()
         .map((id) => [id, fields(executionFields, profile.executions[id])]),
     ),
     ...(profile.meshDrain && { meshDrain: fields(meshFields, profile.meshDrain) }),
@@ -442,9 +446,15 @@ export function matchesProfile(actual, expected) {
 // status --local reports lossTiming as the committed profile summary,
 // {status:'absent'} when none is committed, and nothing when it is unknown.
 export function classifyTiming(value, expected) {
-  if (value === undefined || value === null) return 'unknown';
-  if (!object(value)) return 'invalid';
-  if (value.status === 'absent') return Object.keys(value).length === 1 ? 'absent' : 'invalid';
+  if (value === undefined || value === null) {
+    return 'unknown';
+  }
+  if (!object(value)) {
+    return 'invalid';
+  }
+  if (value.status === 'absent') {
+    return Object.keys(value).length === 1 ? 'absent' : 'invalid';
+  }
   if (
     value.status !== 'applied' ||
     Object.keys(value).length !== summaryKeys.length ||
@@ -459,8 +469,12 @@ export function classifyTiming(value, expected) {
     return 'invalid';
   }
   const order = BigInt(value.version) - BigInt(expected.version);
-  if (order > 0n) return 'newer';
-  if (order < 0n) return 'older';
+  if (order > 0n) {
+    return 'newer';
+  }
+  if (order < 0n) {
+    return 'older';
+  }
   return summaryKeys.every((key) => value[key] === expected[key]) ? 'current' : 'conflict';
 }
 
@@ -472,7 +486,7 @@ export function classifyTiming(value, expected) {
 function committedProfiles(controls, states, expected, allowCommitted) {
   const committed = {};
   const byVersion = new Map();
-  controls.forEach((slot, i) => {
+  for (const [i, slot] of controls.entries()) {
     const value = states[i].lossTiming;
     const state = classifyTiming(value, expected);
     need(
@@ -496,14 +510,16 @@ function committedProfiles(controls, states, expected, allowCommitted) {
         'the leader commits only newer versions.',
     );
     committed[slot.guest] = value;
-    if (value.status !== 'applied') return;
+    if (value.status !== 'applied') {
+      continue;
+    }
     const summary = JSON.stringify(summaryKeys.map((key) => value[key]));
     need(
       (byVersion.get(value.version) ?? summary) === summary,
       `The voters report different committed profiles with version ${value.version}.`,
     );
     byVersion.set(value.version, summary);
-  });
+  }
   return committed;
 }
 
@@ -569,12 +585,14 @@ export function parseMeasurement(bytes, deployment) {
     !slot.candidate || rule.subjects === 'voters',
     `${name}: the candidate ${slot.guest} supplies only voter bounds, not ${receipt.bound}.`,
   );
-  const eligible =
-    rule.subjects === 'host'
-      ? slot.role === 'host'
-      : rule.subjects === 'voters'
-        ? slot.role === 'control'
-        : true;
+  let eligible;
+  if (rule.subjects === 'host') {
+    eligible = slot.role === 'host';
+  } else if (rule.subjects === 'voters') {
+    eligible = slot.role === 'control';
+  } else {
+    eligible = true;
+  }
   need(
     eligible,
     `${name}: ${receipt.bound} must be measured on a ${rule.subjects === 'host' ? 'host' : 'voter'}.`,
@@ -607,7 +625,9 @@ export function actualExecutions(deployment, observations) {
   for (const slot of deployment.controls) {
     for (const row of observations[slot.guest].renewals) {
       const host = hosts.get(row.node);
-      if (!host || row.host_boot !== host.boot_id || !uuid.test(row.execution ?? '')) continue;
+      if (!host || row.host_boot !== host.boot_id || !uuid.test(row.execution ?? '')) {
+        continue;
+      }
       const seen = granted.get(row.execution);
       need(!seen || seen.host === host, `Execution ${row.execution} was renewed for two hosts.`);
       granted.set(row.execution, { host, workload: row.workload });
@@ -620,15 +640,22 @@ export function actualExecutions(deployment, observations) {
     for (const row of observations[host.guest].executions) {
       const grant = granted.get(row.execution);
       const running = row.deadline === true && row.stopped !== true;
-      if (grant?.host === host) actual.set(row.execution, { ...grant, live: running });
-      else if (running) unconfirmed.push({ execution: row.execution, host });
+      if (grant?.host === host) {
+        actual.set(row.execution, { ...grant, live: running });
+      } else if (running) {
+        unconfirmed.push({ execution: row.execution, host });
+      }
     }
   }
-  for (const [execution, entry] of actual) if (entry.live) live.push(execution);
+  for (const [execution, entry] of actual) {
+    if (entry.live) {
+      live.push(execution);
+    }
+  }
   return { actual, live, unconfirmed };
 }
 
-const compare = (a, b) => (BigInt(a) > BigInt(b) ? 1 : BigInt(a) < BigInt(b) ? -1 : 0);
+const compare = (a, b) => Number(BigInt(a) > BigInt(b)) - Number(BigInt(a) < BigInt(b));
 
 // Every bound the profile uses needs a measurement from each subject it
 // depends on. A missing one leaves the profile unqualified. A profile value
@@ -676,7 +703,7 @@ export function assessMeasurements(profile, measurements, deployment, actual) {
   }
   const reference = measurementSetReference(measurements);
   need(
-    !measurements.length || profile.evidence.includes(reference),
+    measurements.length === 0 || profile.evidence.includes(reference),
     `The profile evidence must contain ${reference}.`,
   );
   return {
@@ -691,7 +718,7 @@ export function assessMeasurements(profile, measurements, deployment, actual) {
 export function measurementSetReference(measurements) {
   const lines = measurements
     .map((m) => `sha256:${m.sha256}\n`)
-    .sort()
+    .toSorted()
     .join('');
   return `lab-measurements:sha256:${digest(Buffer.from(lines))}`;
 }
@@ -745,12 +772,12 @@ export async function planLossTiming(
   );
 
   const states = await Promise.all(deployment.guests.map((slot) => io.deploy(slot, 'status')));
-  states.forEach((state, i) =>
+  for (const [i, state] of states.entries()) {
     need(
       state?.boot_id === deployment.guests[i].boot_id && state.service_state === 'active',
       `${deployment.guests[i].guest}: the guest boot or daemon changed since the deployment receipt.`,
-    ),
-  );
+    );
+  }
   const voterStates = states.slice(0, deployment.voters);
   const leader = voterStates[0].raftLeader;
   need(
@@ -784,7 +811,7 @@ export async function planLossTiming(
 
   const observed = await Promise.all(deployment.guests.map((slot) => io.observe(slot)));
   const observations = {};
-  observed.forEach((seen, i) => {
+  for (const [i, seen] of observed.entries()) {
     const slot = deployment.guests[i];
     need(
       seen?.guest === slot.guest &&
@@ -807,7 +834,7 @@ export async function planLossTiming(
       `${slot.guest}: incomplete observation.`,
     );
     observations[slot.guest] = seen;
-  });
+  }
 
   const { actual, live, unconfirmed } = actualExecutions(deployment, observations);
   for (const execution of Object.keys(profile.executions)) {
@@ -830,7 +857,7 @@ export async function planLossTiming(
     )
     .map((row) => row.version)
     .filter(Number.isSafeInteger);
-  const seenVersion = versions.length ? Math.max(...versions) : null;
+  const seenVersion = versions.length > 0 ? Math.max(...versions) : null;
   need(
     seenVersion === null || profile.version > seenVersion,
     `The leader commits only newer versions; voters have logged version ${seenVersion}.`,
@@ -856,7 +883,7 @@ export async function planLossTiming(
         'without one its identity and coverage are unconfirmed.',
     );
   }
-  const status = missing.length ? 'missing_evidence' : 'qualified';
+  const status = missing.length > 0 ? 'missing_evidence' : 'qualified';
   return {
     label,
     status,
@@ -870,7 +897,7 @@ export async function planLossTiming(
     },
     leader: { node_id: leader.nodeId, term: leader.term },
     ...(deployment.candidate && { candidate: candidateSummary(deployment.candidate, 'learner') }),
-    measured_voters: missing.length ? null : deployment.voterSubjects.map((slot) => slot.guest),
+    measured_voters: missing.length > 0 ? null : deployment.voterSubjects.map((slot) => slot.guest),
     profile: {
       version: profile.version,
       sha256: digest(profileBytes),
@@ -949,10 +976,10 @@ export function profileCoverage({
     actual,
   );
   return {
-    status: missing.length ? 'missing_evidence' : 'covered',
+    status: missing.length > 0 ? 'missing_evidence' : 'covered',
     version: profile.version,
     sha256: timingSummary(profile).sha256,
-    measured_voters: missing.length ? null : deployment.voterSubjects.map((slot) => slot.guest),
+    measured_voters: missing.length > 0 ? null : deployment.voterSubjects.map((slot) => slot.guest),
     ...(deployment.candidate && { candidate: candidateSummary(deployment.candidate, 'learner') }),
     measurement_set: reference,
     missing,
@@ -1008,11 +1035,15 @@ export function buildLossTimingProfile({
     const values = subjects
       .map((slot) => {
         const m = index.get(`${bound} ${slot.node_id}`);
-        if (!m) missing.push(`${bound} for ${slot.guest} (${owner}).`);
+        if (!m) {
+          missing.push(`${bound} for ${slot.guest} (${owner}).`);
+        }
         return m?.value;
       })
       .filter((value) => value !== undefined);
-    if (values.length !== subjects.length) return undefined;
+    if (values.length !== subjects.length) {
+      return;
+    }
     const chosen = values.reduce((a, b) =>
       (boundRules[bound].atMost ? compare(a, b) <= 0 : compare(a, b) >= 0) ? a : b,
     );
@@ -1049,13 +1080,14 @@ export function buildLossTimingProfile({
         ]),
       )
     : undefined;
-  if (missing.length)
+  if (missing.length > 0) {
     throw Object.assign(new Error(`Missing measurements: ${missing.join(' ')}`), { missing });
+  }
   const unused = measurements.filter(
     (m) => !usesMeasurement(m, Object.values(executions), meshDrain),
   );
   need(
-    !unused.length,
+    unused.length === 0,
     `Measurements no bound uses: ${unused.map((m) => `sha256:${m.sha256}`).join(', ')}.`,
   );
   need(
@@ -1135,7 +1167,10 @@ export const inspectSpare = (receipt) =>
 export function spareOption(args) {
   const flags = args.filter((arg) => arg.startsWith('--spare'));
   need(flags.length <= 1, '--spare is given more than once.');
-  need(!flags.length || flags[0] === `--spare=${spareGuest}`, `--spare takes only ${spareGuest}.`);
+  need(
+    flags.length === 0 || flags[0] === `--spare=${spareGuest}`,
+    `--spare takes only ${spareGuest}.`,
+  );
   return { spare: flags.length === 1, rest: args.filter((arg) => !arg.startsWith('--spare')) };
 }
 
@@ -1159,7 +1194,7 @@ export function profileMain(args, { log = console.log } = {}) {
   const meshDrain = flags.includes('--mesh-drain');
   const pairs = flags.filter((flag) => flag !== '--mesh-drain');
   need(
-    pairs.length && pairs.every((pair) => /^[0-9a-f-]{36}=cvl-lab-h[12]$/.test(pair)),
+    pairs.length > 0 && pairs.every((pair) => /^[0-9a-f-]{36}=cvl-lab-h[12]$/.test(pair)),
     profileUsage,
   );
   const executions = {};
@@ -1169,33 +1204,38 @@ export function profileMain(args, { log = console.log } = {}) {
     executions[execution] = host;
   }
   const bytes = buildLossTimingProfile({
-    receipt: JSON.parse(read(receiptPath, 262144)),
+    receipt: JSON.parse(read(receiptPath, 262_144)),
     version: Number(version),
     evidence,
     executions,
     meshDrain,
-    measurementBytes: rest.slice(split + 1).map((path) => read(path, 65536)),
+    measurementBytes: rest.slice(split + 1).map((path) => read(path, 65_536)),
   });
   log(bytes.toString('utf8').trimEnd());
   return 0;
 }
 
 export async function main(argv, { env = process.env, io, log = console.log } = {}) {
-  if (argv[0] === 'profile') return profileMain(argv.slice(1), { log });
+  if (argv[0] === 'profile') {
+    return profileMain(argv.slice(1), { log });
+  }
   const { spare, rest: args } = spareOption(argv);
   const [verb, receiptPath, profilePath, version, ...measurementPaths] = args;
   need(
     verb === 'plan' && receiptPath && profilePath && /^[1-9][0-9]{0,14}$/.test(version ?? ''),
     'usage: loss-timing.mjs plan [--spare=cvl-lab-c4] DEPLOY_RECEIPT PROFILE_JSON VERSION [MEASUREMENT_RECEIPT...]',
   );
-  const receipt = JSON.parse(read(receiptPath, 262144));
+  const receipt = JSON.parse(read(receiptPath, 262_144));
   const profileBytes = read(profilePath, 1 << 20);
-  const measurementBytes = measurementPaths.map((path) => read(path, 65536));
+  const measurementBytes = measurementPaths.map((path) => read(path, 65_536));
   let runIo = io;
   if (!runIo) {
     env.LIMA_HOME = labHome(env);
-    for (const key of Object.keys(env))
-      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') delete env[key];
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') {
+        delete env[key];
+      }
+    }
     runIo = defaultIo(receipt);
   }
   const candidate = spare ? await inspectCandidate(receipt, runIo) : undefined;

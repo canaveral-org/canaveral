@@ -106,8 +106,9 @@ const checks = {
 };
 
 export function unrun(selection, reason) {
-  if (selection !== 'all' && !Object.hasOwn(checks, selection))
+  if (selection !== 'all' && !Object.hasOwn(checks, selection)) {
     throw new Error('choose all or A through M');
+  }
   return Object.entries(checks)
     .filter(([group]) => selection === 'all' || group === selection)
     .flatMap(([group, names]) =>
@@ -117,5 +118,7 @@ export function unrun(selection, reason) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , selection, reason = 'inventory only'] = process.argv;
-  for (const result of unrun(selection, reason)) console.log(JSON.stringify(result));
+  for (const result of unrun(selection, reason)) {
+    console.log(JSON.stringify(result));
+  }
 }

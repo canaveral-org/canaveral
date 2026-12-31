@@ -78,8 +78,8 @@ export const STEPS = [
 
 /** The release target of this machine, or null when there is none. */
 export function hostTarget(platform = process.platform, arch = process.arch) {
-  const os = { linux: 'linux', darwin: 'macos' }[platform],
-    cpu = { x64: 'x86_64', arm64: 'arm64' }[arch];
+  const os = { linux: 'linux', darwin: 'macos' }[platform];
+  const cpu = { x64: 'x86_64', arm64: 'arm64' }[arch];
   const target = `${os}-${cpu}`;
   return Object.hasOwn(TARGETS, target) ? target : null;
 }
@@ -92,7 +92,8 @@ export function execProgram(file, args, { timeout = 300_000 } = {}) {
       args,
       { encoding: 'utf8', timeout, maxBuffer: 16 * 1024 ** 2 },
       (error, stdout, stderr) => {
-        const status = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+        const failure = typeof error?.code === 'number' ? error.code : 1;
+        const status = error ? failure : 0;
         resolvePromise({
           status,
           stdout,
@@ -139,7 +140,7 @@ export async function runTrial({
   };
   const root = sudo ? ['sudo', '-n'] : [];
   const asRoot = (file, args) =>
-    root.length ? exec(root[0], [...root.slice(1), file, ...args]) : exec(file, args);
+    root.length > 0 ? exec(root[0], [...root.slice(1), file, ...args]) : exec(file, args);
   const scratch = workdir ?? mkdtempSync(join(tmpdir(), 'canaveral-trial-'));
   const state = {};
   let failed = false;
@@ -170,17 +171,21 @@ export async function runTrial({
   }
   async function program(file, args, { sudo = false } = {}) {
     const result = await (sudo ? asRoot(file, args) : exec(file, args));
-    if (result.status !== 0)
+    if (result.status !== 0) {
       throw new Error(
         `${[file, ...args].join(' ')} exited with ${result.status}: ${String(result.stderr).trim()}`,
       );
+    }
     return result.stdout;
   }
   async function api(method, path, { body, token } = {}) {
     const headers = { accept: 'application/json' };
-    if (body !== undefined)
+    if (body !== undefined) {
       Object.assign(headers, { 'content-type': 'application/json', 'operation-id': randomUUID() });
-    if (token) headers.authorization = `Bearer ${token}`;
+    }
+    if (token) {
+      headers.authorization = `Bearer ${token}`;
+    }
     const response = await fetch(`${API}${path}`, {
       method,
       headers,
@@ -197,10 +202,11 @@ export async function runTrial({
   }
   async function expect(method, path, status, options) {
     const response = await api(method, path, options);
-    if (response.status !== status)
+    if (response.status !== status) {
       throw new Error(
         `${method} ${path} answered ${response.status}, not ${status}: ${JSON.stringify(response.value)}`,
       );
+    }
     return response.value;
   }
   function serviceArgs(...args) {
@@ -214,7 +220,9 @@ export async function runTrial({
     const args = serviceArgs('status', '--local', '--system', '--output', 'json');
     let last = 'no attempt';
     for (let attempt = 0; attempt < attempts; attempt++) {
-      if (attempt) await sleep(1000);
+      if (attempt) {
+        await sleep(1000);
+      }
       const status = await exec('sudo', args);
       if (status.status !== 0) {
         last = `status exited with ${status.status}: ${String(status.stderr).trim()}`;
@@ -222,7 +230,9 @@ export async function runTrial({
       }
       try {
         const response = await api('GET', '/me');
-        if (response.status === 401) return { attempts: attempt + 1 };
+        if (response.status === 401) {
+          return { attempts: attempt + 1 };
+        }
         last = `GET /me answered ${response.status}`;
       } catch (error) {
         last = `the API did not answer: ${error.message}`;
@@ -242,20 +252,24 @@ export async function runTrial({
     const session = await expect('PUT', `/auth/sessions/${randomUUID()}`, 201, {
       body: { accountId: account.id, password: account.password, delivery: 'bearer' },
     });
-    if (session?.delivery !== 'bearer' || typeof session.token !== 'string')
+    if (session?.delivery !== 'bearer' || typeof session.token !== 'string') {
       throw new Error('Sign-in returned no bearer token.');
+    }
     const me = await expect('GET', '/me', 200, { token: session.token });
-    if (me?.account?.id !== account.id)
+    if (me?.account?.id !== account.id) {
       throw new Error(`GET /me returned account ${me?.account?.id}, not ${account.id}.`);
+    }
     return me;
   }
 
   try {
     await step('verify', () => {
-      if (!Object.hasOwn(TARGETS, target ?? ''))
+      if (!Object.hasOwn(TARGETS, target ?? '')) {
         throw new Error(`Unknown release target ${target}.`);
-      if (target !== host)
+      }
+      if (target !== host) {
         throw new Error(`This machine is ${host ?? 'not a release target'}, not ${target}.`);
+      }
       const release = verifyRelease({ directory: assets, allowTestData });
       // The candidate record matches the trial to the archive by this digest.
       const archive = release.targets.find((item) => `${item.os}-${item.arch}` === target).archive
@@ -268,10 +282,11 @@ export async function runTrial({
       state.release = release;
       if (previousAssets) {
         const previous = verifyRelease({ directory: previousAssets, allowTestData });
-        if (compareVersions(previous.version, release.version) >= 0)
+        if (compareVersions(previous.version, release.version) >= 0) {
           throw new Error(
             `The previous release ${previous.version} does not precede ${release.version}.`,
           );
+        }
         record.previous_version = previous.version;
         state.previous = previous;
       }
@@ -293,8 +308,9 @@ export async function runTrial({
         return join(into, archiveRoot(release.version, target));
       };
       state.candidate = unpackRelease(assets, state.release, join(scratch, 'candidate'));
-      if (state.previous)
+      if (state.previous) {
         state.earlier = unpackRelease(previousAssets, state.previous, join(scratch, 'previous'));
+      }
       return {
         files: unpack(readFileSync(join(assets, archiveName(state.release.version, target))))
           .length,
@@ -304,21 +320,23 @@ export async function runTrial({
       // With an earlier release, that one is installed first and upgraded later.
       const report = await install(state.earlier ?? state.candidate);
       state.installed = true;
-      if (report.change !== 'installed')
+      if (report.change !== 'installed') {
         throw new Error(
           `The installer reported ${report.change}, not installed. Run the trial on a machine without Canaveral.`,
         );
+      }
       return { change: report.change, release: state.previous?.version ?? state.release.version };
     });
     await step('versions', async () => {
-      const version = state.release.version,
-        directory = state.candidate;
+      const version = state.release.version;
+      const directory = state.candidate;
       for (const name of ['canaverald', 'canaveral']) {
         const line = await program(join(directory, name), ['--version']);
-        if (line !== `${name} ${version}\n`)
+        if (line !== `${name} ${version}\n`) {
           throw new Error(
             `${name} --version printed ${JSON.stringify(line)}, not ${name} ${version}.`,
           );
+        }
       }
       const format = parseStateFormat(
         await program(join(directory, 'canaverald'), ['--state-format-version']),
@@ -326,10 +344,11 @@ export async function runTrial({
       const recorded = state.release.targets.find(
         (item) => `${item.os}-${item.arch}` === target,
       ).state_format;
-      if (JSON.stringify(format) !== JSON.stringify(recorded))
+      if (JSON.stringify(format) !== JSON.stringify(recorded)) {
         throw new Error(
           `canaverald reports state format ${JSON.stringify(format)}, not the recorded ${JSON.stringify(recorded)}.`,
         );
+      }
       return { version, state_format: format };
     });
     await step('sign-in', async () => {
@@ -337,8 +356,9 @@ export async function runTrial({
       const { setupCredential } = JSON.parse(
         await program('sudo', serviceArgs('setup-credential', '--system', '--output', 'json')),
       );
-      if (typeof setupCredential !== 'string')
-        throw new Error('The installer left no setup credential.');
+      if (typeof setupCredential !== 'string') {
+        throw new TypeError('The installer left no setup credential.');
+      }
       const password = randomBytes(24).toString('base64url');
       const created = await expect('PUT', '/auth/setup', 201, {
         body: { token: setupCredential, displayName: 'Release trial', password },
@@ -356,7 +376,9 @@ export async function runTrial({
       return { command: [file, ...args].join(' '), attempts: ready.attempts };
     });
     await step('upgrade', async () => {
-      if (!state.previous) return false;
+      if (!state.previous) {
+        return false;
+      }
       const from = state.previous.targets.find(
         (item) => `${item.os}-${item.arch}` === target,
       ).state_format;
@@ -368,8 +390,9 @@ export async function runTrial({
         state.candidate,
         formatChange ? ['--allow-state-format-change'] : [],
       );
-      if (report.change !== 'upgraded')
+      if (report.change !== 'upgraded') {
         throw new Error(`The installer reported ${report.change}, not upgraded.`);
+      }
       await waitForDaemon();
       // The account created before the upgrade still signs in.
       await signIn(state.account);
@@ -383,7 +406,9 @@ export async function runTrial({
     await step(
       'uninstall',
       async () => {
-        if (!state.installed) return false;
+        if (!state.installed) {
+          return false;
+        }
         const directory = state.candidate ?? state.earlier;
         await program(
           join(directory, 'canaverald'),
@@ -392,9 +417,13 @@ export async function runTrial({
         );
         const left = [];
         for (const path of INSTALLED_PATHS[TARGETS[target].os]) {
-          if ((await asRoot('test', ['-e', path])).status === 0) left.push(path);
+          if ((await asRoot('test', ['-e', path])).status === 0) {
+            left.push(path);
+          }
         }
-        if (left.length) throw new Error(`Uninstalling left ${left.join(', ')}.`);
+        if (left.length > 0) {
+          throw new Error(`Uninstalling left ${left.join(', ')}.`);
+        }
         let answered = false;
         try {
           await api('GET', '/me');
@@ -402,15 +431,21 @@ export async function runTrial({
         } catch {
           /* Nothing listens any more. */
         }
-        if (answered) throw new Error('The API still answers after uninstalling.');
+        if (answered) {
+          throw new Error('The API still answers after uninstalling.');
+        }
         return { removed: INSTALLED_PATHS[TARGETS[target].os].length };
       },
       { always: true },
     );
-    if (!workdir) rmSync(scratch, { recursive: true, force: true });
+    if (!workdir) {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   }
   record.result = failed ? 'failed' : 'passed';
-  if (evidence) writeFileSync(evidence, JSON.stringify(record, null, 2) + '\n');
+  if (evidence) {
+    writeFileSync(evidence, `${JSON.stringify(record, null, 2)}\n`);
+  }
   return record;
 }
 
@@ -435,11 +470,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       previousAssets: values['previous-assets'] && resolve(values['previous-assets']),
       evidence: resolve(values.evidence),
     });
-    for (const { name, result, duration_ms: duration, error } of record.steps)
+    for (const { name, result, duration_ms: duration, error } of record.steps) {
       console.log(`${result.padEnd(7)} ${name} (${duration} ms)${error ? `: ${error}` : ''}`);
+    }
     console.log(
       `Install trial of ${record.version ?? 'an unverified release'} on ${values.target}: ${record.result}.`,
     );
-    if (record.result !== 'passed') process.exitCode = 1;
+    if (record.result !== 'passed') {
+      process.exitCode = 1;
+    }
   }
 }

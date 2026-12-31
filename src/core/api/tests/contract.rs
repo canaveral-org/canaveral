@@ -61,7 +61,7 @@ fn requests_refuse_unknown_fields_bounds_and_constants() {
     version["version"] = json!(2);
     refused::<CapabilityRequest>(version);
 
-    refused::<CapabilityRequest>(request("files.unknown", read.clone()));
+    refused::<CapabilityRequest>(request("files.unknown", read));
     // A numbered operation needs its mutation number, and it is at least one.
     let write = json!({"path": "a", "offset": 0, "data": ""});
     refused::<CapabilityRequest>(request("files.write", write.clone()));

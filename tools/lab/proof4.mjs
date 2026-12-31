@@ -13,7 +13,9 @@ const clock = () => String(process.hrtime.bigint());
 const label = 'linux-arm64-vm';
 
 function requireProof(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 export function assessProof4({
@@ -61,9 +63,7 @@ export function assessProof4({
       row.hostBootId === hostBoot &&
       ns.test(row.grantDeadlineHostBootNs),
   );
-  const applied = supervisor
-    .filter((row) => row.boot === hostBoot && ns.test(row.deadline_ns))
-    .at(-1);
+  const applied = supervisor.findLast((row) => row.boot === hostBoot && ns.test(row.deadline_ns));
   const stopped = supervisor.find((row) => row.boot === hostBoot && ns.test(row.stopped_ns));
   requireProof(
     applied && stopped && grants.some((row) => row.grantDeadlineHostBootNs === applied.deadline_ns),
@@ -84,15 +84,17 @@ async function until(check, ms, message) {
   const deadline = performance.now() + ms;
   while (performance.now() < deadline) {
     const result = await check();
-    if (result) return result;
+    if (result) {
+      return result;
+    }
     await delay(350);
   }
   throw new Error(message);
 }
 
 async function run(receiptPath, hostName, workload, output) {
-  const receipt = JSON.parse(read(receiptPath, 262144));
-  const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+  const receipt = JSON.parse(read(receiptPath, 262_144));
+  const names = ['c1', 'c2', 'c3', 'c4', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
   requireProof(
     receipt.status === 'deployed' &&
       /^[a-f0-9]{64}$/.test(receipt.build_sha256) &&
@@ -128,13 +130,13 @@ async function run(receiptPath, hostName, workload, output) {
       [
         receipt.build_sha256,
         slot.guest,
-        '198.18.124.' + (guests.indexOf(slot) + 1),
+        `198.18.124.${guests.indexOf(slot) + 1}`,
         operation,
         ...args,
       ],
       [],
       7000,
-      524288,
+      524_288,
     );
   const calibrate = async (slot) => {
     const { discipline } = await call(slot, 'proof4-clock');
@@ -150,7 +152,9 @@ async function run(receiptPath, hostName, workload, output) {
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const id = randomBytes(16).toString('hex');
@@ -184,7 +188,7 @@ async function run(receiptPath, hostName, workload, output) {
     ]);
     // Use each guest's wall clock for its journal lower bound. Keep it
     // fixed throughout the proof so the last pre-cut grant stays visible.
-    const since = (anchor) => String(BigInt(anchor.realtime_ns) / 1000000000n - 120n);
+    const since = (anchor) => String(BigInt(anchor.realtime_ns) / 1_000_000_000n - 120n);
     const oldSince = since(evidence.old_before);
     const hostSince = since(evidence.host_before);
     const initial = await call(old, 'proof4-receipts', workload, oldSince);
@@ -245,7 +249,7 @@ async function run(receiptPath, hostName, workload, output) {
           };
         }
       },
-      20000,
+      20_000,
       'The other three voters did not agree on a successor.',
     );
     evidence.supervisor = await until(
@@ -254,7 +258,7 @@ async function run(receiptPath, hostName, workload, output) {
         evidence.supervisor = events;
         return events.some((row) => row.stopped_ns) && events;
       },
-      105000,
+      105_000,
       'The supervisor did not report physical stop during the fault.',
     );
     evidence.rules = await Promise.all([
@@ -317,7 +321,7 @@ async function run(receiptPath, hostName, workload, output) {
     throw error;
   } finally {
     const cleanup = await Promise.allSettled(
-      applied.reverse().map((slot) => call(slot, 'proof4-heal', id)),
+      applied.toReversed().map((slot) => call(slot, 'proof4-heal', id)),
     );
     evidence.cleanup = cleanup.map((result) => result.status);
     if (cleanup.some((result) => result.status === 'rejected')) {
@@ -325,7 +329,7 @@ async function run(receiptPath, hostName, workload, output) {
       evidence.error ??= 'Could not verify removal of both proof 4 fault tables.';
       process.exitCode = 1;
     }
-    writeFileSync(join(output, 'proof4.json'), JSON.stringify(evidence, null, 2) + '\n', {
+    writeFileSync(join(output, 'proof4.json'), `${JSON.stringify(evidence, null, 2)}\n`, {
       mode: 0o600,
       flag: 'wx',
     });

@@ -240,7 +240,7 @@ impl Pin {
         let mut temp = tempfile::NamedTempFile::new_in(parent)
             .map_err(|_| ErrorCode::CapabilityUnavailable)?;
         temp.write_all(&actual.0)
-            .and_then(|_| temp.as_file().sync_all())
+            .and_then(|()| temp.as_file().sync_all())
             .map_err(|_| ErrorCode::CapabilityUnavailable)?;
         match temp.persist_noclobber(&self.path) {
             Ok(_) => self
@@ -747,7 +747,7 @@ mod tests {
             [b'x'; 256].to_vec(),
             [
                 b"SSH-2.0-fixture\r\n".as_slice(),
-                &(8 * 1024 * 1024u32).to_be_bytes(),
+                &(8 * 1024 * 1024_u32).to_be_bytes(),
             ]
             .concat(),
         ] {
@@ -807,7 +807,7 @@ mod tests {
                 answered.fetch_add(1, Ordering::SeqCst);
                 std::future::ready(Ok(()))
             })
-            .await
+            .await;
         })
         .await;
         assert!(
@@ -925,7 +925,7 @@ mod tests {
             Some(ErrorCode::CapabilityLimitExceeded)
         );
         assert_eq!(node.0.available_permits(), 1, "refused at the target bound");
-        let wide = dialer(5, node.clone());
+        let wide = dialer(5, node);
         let _second = wide.reserve().unwrap();
         assert_eq!(
             wide.reserve().err(),

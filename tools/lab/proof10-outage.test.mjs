@@ -23,7 +23,7 @@ import {
   sleepRecords,
 } from './proof10-outage.mjs';
 
-const names = ['c1', 'h1', 'h2'].map((slot) => 'cvl-lab-' + slot);
+const names = ['c1', 'h1', 'h2'].map((slot) => `cvl-lab-${slot}`);
 const node = (n) => `10000000-0000-0000-0000-00000000000${n}`;
 const boot = (n) => `20000000-0000-0000-0000-00000000000${n}`;
 const original = '40000000-0000-0000-0000-000000000001';
@@ -71,7 +71,7 @@ function receipt(options = {}, extra = {}) {
         host_link: 'cvl-mesh-host',
         interface: 'cnvwg0',
         endpoint: ['198.18.124.1', '198.18.124.5', '198.18.124.6'][i],
-        port: 51820,
+        port: 51_820,
       },
       ...(i >= 1 && { placement: { roster_loaded: true } }),
     })),
@@ -312,8 +312,11 @@ function world(planned, scenario = {}) {
   const advance = (ns) => {
     clock += ns;
     for (const timer of timers.splice(0)) {
-      if (clock >= timer.at) timer.resolve();
-      else timers.push(timer);
+      if (clock >= timer.at) {
+        timer.resolve();
+      } else {
+        timers.push(timer);
+      }
     }
   };
   const after = (ns) => new Promise((resolve) => timers.push({ at: clock + ns, resolve }));
@@ -324,7 +327,9 @@ function world(planned, scenario = {}) {
   const grantTimes = () => {
     const times = [];
     const until = state.frozenFrom ?? clock;
-    for (let at = t0 - 60n * second; at < until && at <= clock; at += 5n * second) times.push(at);
+    for (let at = t0 - 60n * second; at < until && at <= clock; at += 5n * second) {
+      times.push(at);
+    }
     return times;
   };
   const lastGrant = () => grantTimes().at(-1);
@@ -340,12 +345,18 @@ function world(planned, scenario = {}) {
   // The real lab confirmed the scope empty 155 to 200 ms before the grant
   // deadline: 60 ms after the armed deadline here.
   const stopAt = () => {
-    if (state.frozenFrom === null || scenario.neverStops) return null;
+    if (state.frozenFrom === null || scenario.neverStops) {
+      return null;
+    }
     return dueOf(lastGrant()) + BigInt(scenario.stopDelayMs ?? 60) * 1_000_000n;
   };
   const restartAt = () => {
-    if (state.frozenFrom === null || scenario.noRestart) return null;
-    if (scenario.restartWhileFrozen) return state.frozenFrom + 120n * second;
+    if (state.frozenFrom === null || scenario.noRestart) {
+      return null;
+    }
+    if (scenario.restartWhileFrozen) {
+      return state.frozenFrom + 120n * second;
+    }
     return state.frozenUntil + BigInt(scenario.restartAfter ?? 20) * second;
   };
   const originalRunning = () => {
@@ -369,7 +380,9 @@ function world(planned, scenario = {}) {
   });
   const receipts = () => {
     const rows = scenario.noGrant ? [] : grantTimes().map((at) => receiptRow(at));
-    if (scenario.ambiguous) rows.push(receiptRow(t0 - 30n * second, { executionId: stray }));
+    if (scenario.ambiguous) {
+      rows.push(receiptRow(t0 - 30n * second, { executionId: stray }));
+    }
     const at = restartAt();
     if (at !== null && clock >= at) {
       const sender = { nodeId: restartHost.node_id };
@@ -404,7 +417,9 @@ function world(planned, scenario = {}) {
     ) {
       rows.push(receiptRow(state.frozenFrom + 30n * second));
     }
-    return rows.sort((a, b) => (BigInt(a.received.boot_ns) < BigInt(b.received.boot_ns) ? -1 : 1));
+    return rows.toSorted((a, b) =>
+      BigInt(a.received.boot_ns) < BigInt(b.received.boot_ns) ? -1 : 1,
+    );
   };
   const stamp = (slot) => ({
     boot: slot.boot_id,
@@ -447,16 +462,18 @@ function world(planned, scenario = {}) {
   });
   const sleepRecords = () => {
     const times = grantTimes();
-    const announced = scenario.noArmed
-      ? []
-      : scenario.staleArmed && state.frozenFrom !== null
-        ? times.slice(0, -1)
-        : times;
+    let announced = times;
+    if (scenario.noArmed) {
+      announced = [];
+    } else if (scenario.staleArmed && state.frozenFrom !== null) {
+      announced = times.slice(0, -1);
+    }
     const records = announced.map((at) =>
       sleepRow('armed', at + 5_000_000n, { deadline_ns: String(dueOf(at)) }),
     );
-    if (scenario.sleepActed === 'before')
+    if (scenario.sleepActed === 'before') {
       records.push(sleepRow('refused', t0 - second, { reason: 'not_lab_guest' }));
+    }
     if (
       scenario.sleepActed === 'during' &&
       state.frozenFrom !== null &&
@@ -480,8 +497,9 @@ function world(planned, scenario = {}) {
       scenario.controlRestarts &&
       state.frozenFrom !== null &&
       clock > state.frozenFrom
-    )
+    ) {
       base = '6';
+    }
     return base.repeat(32);
   };
   const io = {
@@ -490,10 +508,15 @@ function world(planned, scenario = {}) {
     written,
     files,
     state,
-    hrtime: () => (clock += 1000n),
+    hrtime: () => {
+      clock += 1000n;
+      return clock;
+    },
     utc: () => new Date(Number(clock / 1_000_000n)).toISOString(),
     async sleep(ms, signal) {
-      if (!signal?.aborted) advance(BigInt(Math.round(ms * 1e6)));
+      if (!signal?.aborted) {
+        advance(BigInt(Math.round(ms * 1e6)));
+      }
       await new Promise((resolve) => setImmediate(resolve));
     },
     mkdir: (path) => calls.push(['mkdir', path]),
@@ -506,7 +529,7 @@ function world(planned, scenario = {}) {
       calls.push(['deploy', slot.guest, operation]);
       advance(20_000_000n);
       switch (operation) {
-        case 'inspect':
+        case 'inspect': {
           return {
             build_sha256: 'a'.repeat(64),
             address: slot.management_ipv4,
@@ -517,16 +540,21 @@ function world(planned, scenario = {}) {
             identity: { installation_id: installation, node_id: slot.node_id },
             lab_settings: {
               lab_raft_cuts: false,
-              lab_loss_timing_profile: slot.role === 'control' && !!scenario.labProfileInstalled,
+              lab_loss_timing_profile:
+                slot.role === 'control' && Boolean(scenario.labProfileInstalled),
             },
             lab_guest: true,
           };
-        case 'status':
-          if (slot.role === 'control' && frozen())
+        }
+        case 'status': {
+          if (slot.role === 'control' && frozen()) {
             throw new Error('Guest transfer or verification failed.');
+          }
           if (slot.role === 'control' && state.frozenFrom !== null) {
             state.statusReads++;
-            if (state.statusReads === scenario.interruptAtStatus) signals.emit('SIGTERM');
+            if (state.statusReads === scenario.interruptAtStatus) {
+              signals.emit('SIGTERM');
+            }
           }
           return {
             boot_id: slot.boot_id,
@@ -562,6 +590,7 @@ function world(planned, scenario = {}) {
                   : { status: 'none' },
             }),
           };
+        }
         case 'host-loss-units': {
           const stuck =
             scenario.stuckFrozen && state.frozenFrom !== null && clock >= state.frozenFrom;
@@ -586,7 +615,7 @@ function world(planned, scenario = {}) {
               slot.role === 'host' ? unit((slot === target ? 'a' : 'b').repeat(32)) : null,
           };
         }
-        case 'proof4-clock':
+        case 'proof4-clock': {
           return {
             boot: slot.boot_id,
             boottime_ns: rounded(),
@@ -599,8 +628,10 @@ function world(planned, scenario = {}) {
               time_daemons: ['systemd-timesyncd'],
             },
           };
-        default:
-          throw new Error('unexpected deploy operation ' + operation);
+        }
+        default: {
+          throw new Error(`unexpected deploy operation ${operation}`);
+        }
       }
     },
     async guest(slot, operation, ...args) {
@@ -615,9 +646,10 @@ function world(planned, scenario = {}) {
       }
       advance(20_000_000n);
       switch (operation) {
-        case 'receipts':
+        case 'receipts': {
           assert.equal(slot.role, 'control');
           return receipts();
+        }
         case 'permits': {
           const at = restartAt();
           return at !== null && clock >= at && !scenario.noPermit
@@ -640,7 +672,7 @@ function world(planned, scenario = {}) {
         case 'supervisor': {
           const rows = [];
           if (slot === target) {
-            for (const at of grantTimes())
+            for (const at of grantTimes()) {
               rows.push(
                 placementRow(
                   {
@@ -652,6 +684,7 @@ function world(planned, scenario = {}) {
                   at + 5_000_000n,
                 ),
               );
+            }
             const stop = stopAt();
             if (stop !== null && clock >= stop && !scenario.noStopRecord) {
               rows.push(
@@ -701,8 +734,13 @@ function world(planned, scenario = {}) {
           return rows;
         }
         case 'host': {
-          if (slot === target && frozen() && ++state.outageReads === scenario.interruptAtOutageRead)
+          if (
+            slot === target &&
+            frozen() &&
+            ++state.outageReads === scenario.interruptAtOutageRead
+          ) {
             signals.emit('SIGINT');
+          }
           const before = stamp(slot);
           const scopes = [];
           if (slot === target) {
@@ -711,10 +749,12 @@ function world(planned, scenario = {}) {
               populated: originalRunning() && !scenario.notOnTarget,
             });
           }
-          if (slot === planned.other && scenario.otherScope)
+          if (slot === planned.other && scenario.otherScope) {
             scopes.push({ execution: original, populated: true });
-          if (slot === restartHost && restartRunning())
+          }
+          if (slot === restartHost && restartRunning()) {
             scopes.push({ execution: restarted, populated: true });
+          }
           if (
             slot === planned.other &&
             scenario.strayDuringOutage &&
@@ -763,8 +803,9 @@ function world(planned, scenario = {}) {
           }
           return core;
         }
-        default:
-          throw new Error('unexpected guest operation ' + operation);
+        default: {
+          throw new Error(`unexpected guest operation ${operation}`);
+        }
       }
     },
     async sleepRecords(slot, execution, since) {
@@ -793,7 +834,7 @@ function world(planned, scenario = {}) {
       after(BigInt(args[5]) * second + 2n * second).then(() => {
         files.set(
           join(dir, 'run.log'),
-          files.get(join(dir, 'run.log')) + `finished=x\nstatus=${failed ? 1 : 0}\n`,
+          `${files.get(join(dir, 'run.log'))}finished=x\nstatus=${failed ? 1 : 0}\n`,
         );
         resolve({ code: failed ? 1 : 0 });
       });
@@ -810,8 +851,8 @@ async function run(overrides = {}, scenario = {}) {
   let error;
   try {
     evidence = await runProof10Outage(planned, io, '/evidence/run');
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
   return {
     planned,
@@ -935,14 +976,14 @@ test('phase1 proof 10 outage is inconclusive without a restart, a deadline halt,
     [{ noRestart: true }, { resumeS: 60 }, /No new execution of the workload/],
     [{ stopCause: 'requested' }, {}, /not shown as the supervisor's own deadline halt/],
     [{ noStopRecord: true }, {}, /recorded no stop of the original/],
-    [{ stopDelayMs: 2_000 }, {}, null],
+    [{ stopDelayMs: 2000 }, {}, null],
     [{ controlRestarts: true }, {}, /control daemon restarted/],
     [{ grantWhileFrozen: true }, {}, /heartbeat decision while it was frozen/],
     [{ restartAfter: 250 }, { resumeS: 60 }, /No new execution of the workload/],
     [{ leaderUnknownAt: 1 }, {}, null],
     [{ pinAfter: true }, {}, /loss pin is held/],
     [{ stopDelayMs: -100 }, {}, /confirmed empty before the armed deadline/],
-    [{ stopDelayMs: 2_150 }, {}, null],
+    [{ stopDelayMs: 2150 }, {}, null],
     // A stale armed record names the arm before the last: no late halt is
     // inferred from it, and the run proves nothing.
     [{ staleArmed: true }, {}, /older arm than the last grant deadline/],
@@ -1003,17 +1044,17 @@ test('phase1 proof 10 outage never credits missing evidence in the assessment', 
     ],
     [
       (copy) => {
-        copy.resume_rounds.forEach((round) => {
+        for (const round of copy.resume_rounds) {
           round.status['cvl-lab-c1'] = { error: 'x' };
-        });
+        }
       },
       /status was not read after it returned/,
     ],
     [
       (copy) => {
-        copy.outage_rounds.forEach((round) => {
+        for (const round of copy.outage_rounds) {
           round.hosts['cvl-lab-h1'] = { error: 'x' };
-        });
+        }
       },
       /never observed empty while control was absent/,
     ],
@@ -1031,9 +1072,9 @@ test('phase1 proof 10 outage never credits missing evidence in the assessment', 
     ],
     [
       (copy) => {
-        copy.resume_rounds.forEach((round) => {
+        for (const round of copy.resume_rounds) {
           delete round.hosts['cvl-lab-h1'];
-        });
+        }
       },
       /never observed running in a host scope/,
     ],
@@ -1235,7 +1276,7 @@ test('phase1 proof 10 outage guest reads only validated lab sleep records of thi
   ]) {
     mkdirSync(dir, { recursive: true });
   }
-  writeFileSync(join(guest, 'proc/sys/kernel/random/boot_id'), boot(2) + '\n');
+  writeFileSync(join(guest, 'proc/sys/kernel/random/boot_id'), `${boot(2)}\n`);
   writeFileSync(join(guest, 'etc/canaveral-lab-guest'), '');
   const stub = (name, body) => writeFileSync(join(bin, name), body, { mode: 0o755 });
   stub('uname', '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo aarch64 ;; esac\n');
@@ -1259,7 +1300,7 @@ test('phase1 proof 10 outage guest reads only validated lab sleep records of thi
   const sleep = 'canaveral::lab_sleep_evidence';
   writeFileSync(
     join(root, 'journal'),
-    [
+    `${[
       line(sleep, armed),
       line(sleep, {
         event: 'refused',
@@ -1282,7 +1323,7 @@ test('phase1 proof 10 outage guest reads only validated lab sleep records of thi
         boot: boot(2),
         deadline_ns: '94975000000',
       }),
-    ].join('\n') + '\n',
+    ].join('\n')}\n`,
   );
   stub(
     'journalctl',
@@ -1293,12 +1334,12 @@ test('phase1 proof 10 outage guest reads only validated lab sleep records of thi
     'utf8',
   )
     .replaceAll('$EUID != 0', '1 == 0')
-    .replaceAll(/\/(?:opt|etc|proc)\//g, (match) => '$LAB_GUEST' + match);
+    .replaceAll(/\/(?:opt|etc|proc)\//g, (match) => `$LAB_GUEST${match}`);
   const endpoint = { c1: '198.18.124.1', h1: '198.18.124.5', h2: '198.18.124.6' };
   const call = (slot, operation, args = [], env = {}) => {
     writeFileSync(
       join(guest, 'opt/canaveral-lab-managed/owner'),
-      JSON.stringify({ build_sha256: pin, guest: 'cvl-lab-' + (env.OWNER ?? slot) }),
+      JSON.stringify({ build_sha256: pin, guest: `cvl-lab-${env.OWNER ?? slot}` }),
     );
     return spawnSync(
       '/bin/bash',
@@ -1307,7 +1348,7 @@ test('phase1 proof 10 outage guest reads only validated lab sleep records of thi
         script,
         'proof10-outage-guest',
         pin,
-        'cvl-lab-' + slot,
+        `cvl-lab-${slot}`,
         env.ENDPOINT ?? endpoint[slot],
         operation,
         ...args,
@@ -1315,7 +1356,7 @@ test('phase1 proof 10 outage guest reads only validated lab sleep records of thi
       {
         cwd: guest,
         encoding: 'utf8',
-        env: { ...process.env, PATH: bin + ':' + process.env.PATH, LAB_GUEST: guest },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LAB_GUEST: guest },
       },
     );
   };
@@ -1422,7 +1463,7 @@ test('phase1 proof 10 outage entry point refuses without the phase1 lab profile 
     '--witness=cvl-lab-h2',
     join(root, 'run'),
   ];
-  const env = { ...process.env, PATH: bin + ':' + process.env.PATH };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   delete env.CANAVERAL_LAB_PROFILE;
   const unprofiled = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env });
   assert.equal(unprofiled.status, 1);

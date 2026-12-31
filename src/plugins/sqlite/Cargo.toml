@@ -26,3 +26,6 @@ words = [
 
 [dependencies]
 canaveral-plugin = { path = "../../core/plugins" }
+
+[lints]
+workspace = true

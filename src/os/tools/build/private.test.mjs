@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import { privateData, published } from './debian-os/private.mjs';
 
-const look = (path, data = '', builder) =>
+const look = (path, data = '', builder = '') =>
   privateData([{ path, type: 'file' }], () => Buffer.from(data), builder);
 
 test('finds keys, tokens and the identity of a machine in a public image', () => {
@@ -17,7 +17,7 @@ test('finds keys, tokens and the identity of a machine in a public image', () =>
     passphrase: 'secret',
   });
   const gpg = `-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n${'lFgE'.repeat(16)}\n-----END PGP PRIVATE KEY BLOCK-----\n`;
-  for (const key of [plain, locked, gpg, plain.replaceAll('\n', '\r\n'), `\0\x7fELF${plain}\0`]) {
+  for (const key of [plain, locked, gpg, plain.replaceAll('\n', '\r\n'), `\0\x7FELF${plain}\0`]) {
     assert.match(look('/usr/lib/something', key).join(), /Holds a private key/);
   }
   const der = (key, type) => key.export({ type, format: 'der' });
@@ -60,8 +60,9 @@ test('accepts public keys, programs that can read keys, and machines without a n
     [],
   );
   assert.deepEqual(look('/usr/bin/x', '-----BEGIN PRIVATE KEY-----\n\0-----END'), []);
-  for (const text of ['', '\n', 'uninitialized\n'])
+  for (const text of ['', '\n', 'uninitialized\n']) {
     assert.deepEqual(look('/etc/machine-id', text), []);
+  }
   assert.deepEqual(look('/etc/canaveral-core/config.json', '{}\n'), []);
   assert.deepEqual(look('/etc/x', 'debian', 'debian'), []);
 });
@@ -70,7 +71,7 @@ test('accepts a published test key, but no other key beside it', () => {
   const make = () =>
     generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
   const [known, other] = [make(), make()];
-  const text = known.split('-----')[2].replace(/\s/g, '');
+  const text = known.split('-----')[2].replaceAll(/\s/g, '');
   published.add(createHash('sha256').update(text).digest('hex'));
   assert.deepEqual(look('/usr/lib/libgnutls.so.30', `\0${known}\0${known}`), []);
   for (const keys of [

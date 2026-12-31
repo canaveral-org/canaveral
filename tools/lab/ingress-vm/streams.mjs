@@ -15,7 +15,7 @@ const sample = () => ({
   boot_ms: Math.round(Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0]) * 1000),
   utc_ms: Date.now(),
 });
-const emit = (row) => process.stdout.write(JSON.stringify(row) + '\n');
+const emit = (row) => process.stdout.write(`${JSON.stringify(row)}\n`);
 
 export function retained() {
   let requests = 0n;
@@ -29,13 +29,15 @@ export function retained() {
       tail = Buffer.concat([tail, data]);
       while (tail.length >= 8) {
         const tag = tail.readBigUInt64BE();
-        if (tag === 0n) return stream.destroy();
+        if (tag === 0n) {
+          return stream.destroy();
+        }
         const at = process.hrtime.bigint();
         const result = Buffer.alloc(56);
         // A zero boot nonce distinguishes the retained responder.
-        [tag, 0n, at, ++requests, connections, tag, at].forEach((value, i) =>
-          result.writeBigUInt64BE(value, i * 8),
-        );
+        for (const [i, value] of [tag, 0n, at, ++requests, connections, tag, at].entries()) {
+          result.writeBigUInt64BE(value, i * 8);
+        }
         stream.write(result);
         tail = tail.subarray(8);
       }
@@ -97,10 +99,13 @@ export function request(stream, tag, timeout = 500) {
     const timer = setTimeout(() => finish(new Error('timeout')), timeout);
     function receive(data) {
       frame = Buffer.concat([frame, data]);
-      if (frame.length >= 56)
+      if (frame.length >= 56) {
         finish(frame.length === 56 ? undefined : new Error('bad frame length'));
+      }
     }
-    if (stream.destroyed) return closed();
+    if (stream.destroyed) {
+      return closed();
+    }
     stream.once('close', closed).once('error', failed).on('data', receive);
     const input = Buffer.alloc(8);
     input.writeBigUInt64BE(BigInt(tag));
@@ -114,8 +119,12 @@ export function request(stream, tag, timeout = 500) {
 export function holdPolicy(lane) {
   let matched = false;
   return (result) => {
-    if (lane === 0 || result.error || !result.nonce) return false;
-    if (lane === 1 ? result.nonce === '0' : result.nonce !== '0') matched = true;
+    if (lane === 0 || result.error || !result.nonce) {
+      return false;
+    }
+    if (lane === 1 ? result.nonce === '0' : result.nonce !== '0') {
+      matched = true;
+    }
     return matched;
   };
 }
@@ -124,7 +133,7 @@ async function series(role, lane, address, end) {
   const witness = role === 'h2';
   const held = !witness && lane > 0;
   const keep = holdPolicy(lane);
-  const base = (role === 'h1' ? 1000000 : 2000000) + lane * 10000;
+  const base = (role === 'h1' ? 1_000_000 : 2_000_000) + lane * 10_000;
   let stream;
   let sequence = 0;
   let connection = 0;
@@ -142,7 +151,9 @@ async function series(role, lane, address, end) {
     }
     const result = await request(stream, tag).catch((error) => ({ error: error.message }));
     emit({ role, lane, connection, tag, sent, received: sample(), ...result });
-    if (!keep(result)) stream.destroy();
+    if (!keep(result)) {
+      stream.destroy();
+    }
     await delay(Math.max(0, next - performance.now()));
   }
   stream?.destroy();
@@ -156,13 +167,15 @@ async function observe(end) {
       readFileSync('/var/lib/canaveral-names/runtime/mesh-status.json', 'utf8'),
     );
     const [origin, due] = status.kernelDeadline ?? [];
-    if (due) assert.equal(origin, boot);
+    if (due) {
+      assert.equal(origin, boot);
+    }
     emit({
       before,
       after: sample(),
       gate: status.gate,
       revision: status.grantRevision ?? null,
-      deadline_ns: due ? String(BigInt(due.secs) * 1000000000n + BigInt(due.nanos)) : null,
+      deadline_ns: due ? String(BigInt(due.secs) * 1_000_000_000n + BigInt(due.nanos)) : null,
     });
     await delay(50);
   }
@@ -170,27 +183,27 @@ async function observe(end) {
 
 async function run([mode, address, ...extra]) {
   const role = hostname().match(/^lima-cvl-lab-(c1|h1|h2)$/)?.[1];
-  assert(role && !extra.length);
+  assert.ok(role && extra.length === 0);
   const marker = lstatSync('/etc/canaveral-lab-guest');
-  assert(
+  assert.ok(
     marker.isFile() && marker.uid === 0 && (marker.mode & 0o7777) === 0o600 && marker.size === 0,
   );
-  const end = performance.now() + 80000;
+  const end = performance.now() + 80_000;
   if (mode === 'observe') {
-    assert(!address && role !== 'c1');
+    assert.ok(!address && role !== 'c1');
     return observe(end);
   }
-  assert(process.getuid() === 65534 && process.geteuid() === 65534);
+  assert.ok(process.getuid() === 65_534 && process.geteuid() === 65_534);
   if (mode === 'client') {
-    assert(role !== 'h2' && /^192\.168\.104\.\d{1,3}$/.test(address));
+    assert.ok(role !== 'h2' && /^192\.168\.104\.\d{1,3}$/.test(address));
     return Promise.all([0, 1, 2].map((lane) => series(role, lane, address, end)));
   }
   if (mode === 'witness') {
-    assert(!address && role === 'h2');
+    assert.ok(!address && role === 'h2');
     return series(role, 0, null, end);
   }
-  assert(mode === 'backend' && role !== 'c1' && /^10\.\d+\.\d+\.\d+$/.test(address));
-  assert(
+  assert.ok(mode === 'backend' && role !== 'c1' && /^10\.\d+\.\d+\.\d+$/.test(address));
+  assert.ok(
     Object.values(networkInterfaces())
       .flat()
       .some((row) => !row.internal && row.address === address),

@@ -351,7 +351,7 @@ mod tests {
                 "{name:<16}{:<12}{:<12}{:<8}{:<10}`\n",
                 0,
                 0,
-                100644,
+                100_644,
                 content.len()
             );
             assert_eq!(header.len(), 60);
@@ -522,7 +522,7 @@ mod tests {
                 assert!(package.sha256.len() == 64 && package.bytes > 0);
             }
             let count = places.len();
-            places.sort();
+            places.sort_unstable();
             places.dedup();
             assert_eq!(places.len(), count);
             assert!(set.files().all(|file| {

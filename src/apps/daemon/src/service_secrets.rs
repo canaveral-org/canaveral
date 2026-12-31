@@ -267,7 +267,7 @@ impl Custody {
                 .await
                 .map_err(unavailable)?
                 .ok_or(ErrorCode::Unavailable),
-            _ => Err(ErrorCode::Unavailable),
+            Outcome::V1(_) => Err(ErrorCode::Unavailable),
         }
     }
 
@@ -857,7 +857,7 @@ mod tests {
         files.keep_version(next.id, &next.secret).unwrap();
         files.retire(old.id, next.id).unwrap();
         assert!(!old_version.exists());
-        assert!(load(dir.path()).unwrap().id == next.id);
+        assert_eq!(load(dir.path()).unwrap().id, next.id);
     }
 
     #[tokio::test]
@@ -1097,7 +1097,7 @@ mod tests {
             secret_id: object.id,
             value_revision: 1,
         };
-        assert!(old_key.open(context, &sealed).unwrap().expose() == value);
+        assert_eq!(old_key.open(context, &sealed).unwrap().expose(), value);
         let mut protected = forms(&old_key.secret[..]);
         let backup_keys = async || {
             let view = custody

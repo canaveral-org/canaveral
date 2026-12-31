@@ -406,15 +406,14 @@ pub(super) async fn mutation(
         (RemoveNode | JoinToken, &Method::DELETE)
         | (
             Installation | Node | NodeDefaults | NodeIdentity | Settings | NodeSettings
-            | ProjectSettings,
+            | ProjectSettings | RecoveryKey,
             &Method::PATCH,
         )
         | (
             JoinToken | RecoveryKey | NodePlacement | PriorityLevels | PriorityMaximum
             | WorkPriority,
             &Method::PUT,
-        )
-        | (RecoveryKey, &Method::PATCH) => Ok(decode(endpoint, method, ids, node, request).await),
+        ) => Ok(decode(endpoint, method, ids, node, request).await),
         _ => Err(Box::new(request)),
     }
 }

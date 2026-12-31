@@ -396,13 +396,16 @@ fn is_locked(path: &Path) -> io::Result<bool> {
 pub(crate) fn own_folder(state: &Path) -> io::Result<PathBuf> {
     let is = |path: &Path, right: fn(&fs::Metadata) -> bool, kind| match fs::symlink_metadata(path)
     {
-        Ok(about) if right(&about) => match is_locked(path)? {
-            true => Err(io::Error::other(format!(
-                "its {} is locked",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            ))),
-            false => Ok(()),
-        },
+        Ok(about) if right(&about) => {
+            if is_locked(path)? {
+                Err(io::Error::other(format!(
+                    "its {} is locked",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                )))
+            } else {
+                Ok(())
+            }
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
         Ok(_) => Err(io::Error::other(format!(

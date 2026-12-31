@@ -14,11 +14,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const [key, certificate, folder] = process.argv.slice(2);
-if (!folder) throw new Error('Usage: firmware-keys.mjs KEY CERTIFICATE FOLDER');
+if (!folder) {
+  throw new Error('Usage: firmware-keys.mjs KEY CERTIFICATE FOLDER');
+}
 
 const guid = (text) => {
   const parts = text.split('-').map((part) => Buffer.from(part, 'hex'));
-  return Buffer.concat([...parts.slice(0, 3).map((part) => part.reverse()), ...parts.slice(3)]);
+  return Buffer.concat([...parts.slice(0, 3).map((part) => part.toReversed()), ...parts.slice(3)]);
 };
 const numbers = (...pairs) =>
   Buffer.concat(
@@ -84,8 +86,9 @@ try {
       signed,
     ]);
     // The firmware wants the signature without the 19 bytes that say what it is.
-    if (wrapped.readUInt16BE(0) !== 0x3082 || wrapped.readUInt16BE(15) !== 0xa082)
+    if (wrapped.readUInt16BE(0) !== 0x3082 || wrapped.readUInt16BE(15) !== 0xa082) {
       throw new Error('Unexpected signature format');
+    }
     const signature = wrapped.subarray(19);
     writeFileSync(
       join(folder, `${name}.auth`),

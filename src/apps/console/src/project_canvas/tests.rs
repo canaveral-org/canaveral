@@ -319,7 +319,7 @@ fn value<'a>(map: &'a Map, thing: Thing, name: &str) -> Option<&'a str> {
         BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
             Some((name.as_str(), value))
         }
-        _ => None,
+        BlockRow::Chart(_) => None,
     });
     let facts = map.facts[&thing].iter().map(|(name, value)| (*name, value));
     rows.chain(facts)
@@ -935,7 +935,7 @@ fn the_canvas_follows_the_project() {
     let api = Thing::Service(id(2, 2));
     let saved = BTreeMap::from([(web, before[&api])]);
     let map = project.map();
-    blocks.show(map.clone(), &saved, &mut canvas).unwrap();
+    blocks.show(map, &saved, &mut canvas).unwrap();
     let after = places(&blocks, &canvas);
     assert_eq!(after[&web], before[&api]);
     assert_eq!(overlaps(&drawing, &after), []);

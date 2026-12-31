@@ -27,14 +27,14 @@ const begin = "  cat <<'CLIENT'\n";
 const clientStart = script.indexOf(begin) + begin.length;
 const source = script.slice(clientStart, script.indexOf('\nCLIENT\n', clientStart));
 const probe = (() => {
-  const module = { exports: {} };
+  const client = { exports: {} };
   // eslint-disable-next-line no-new-func
   new Function('module', 'exports', 'require', source)(
-    module,
-    module.exports,
+    client,
+    client.exports,
     createRequire(import.meta.url),
   );
-  return module.exports;
+  return client.exports;
 })();
 
 const SERVICE = '01234567-0123-4567-89ab-0123456789ab';
@@ -84,9 +84,12 @@ function reply(check, { rcode = 0, addresses = [] } = {}) {
 }
 
 function healthy(check) {
-  if (check.kind === 'service' || check.kind === 'ordinal')
+  if (check.kind === 'service' || check.kind === 'ordinal') {
     return reply(check, { addresses: check.addresses });
-  if (check.kind === 'empty') return reply(check);
+  }
+  if (check.kind === 'empty') {
+    return reply(check);
+  }
   return reply(check, { rcode: check.kind === 'absent' ? 3 : 2 });
 }
 const ok200 = () => ({ connected: true, head: Buffer.from('HTTP/1.0 200 OK\r\n'), bytes: 900 });
@@ -137,7 +140,7 @@ async function record({
     }
   };
   const io = {
-    runtime: () => ({ node: 'test', uid: 65534, gid: 65534 }),
+    runtime: () => ({ node: 'test', uid: 65_534, gid: 65_534 }),
     clock: () => ({
       boot_id: BOOT,
       boottime_ns: String(((BOOT_BASE + now) / BOOT_STEP_NS) * BOOT_STEP_NS),
@@ -148,7 +151,9 @@ async function record({
     stopped: () => seq >= stopAfter,
     write: (entry) => lines.push(JSON.stringify(entry)),
     sleepUntil: async (due) => {
-      if (due > now) now = due;
+      if (due > now) {
+        now = due;
+      }
       now += oversleep(seq + 1);
     },
     clientAlive: () => {
@@ -196,10 +201,15 @@ const edit = (text, line, change) => {
 const remoteLoss = {
   dns: (check, at) => {
     const cut = at >= s(20) && at < s(62);
-    if (!cut) return healthy(check);
-    if (check.kind === 'service') return reply(check, { addresses: [LOCAL] });
-    if (check.kind === 'ordinal' && check.addresses[0] === REMOTE)
+    if (!cut) {
+      return healthy(check);
+    }
+    if (check.kind === 'service') {
+      return reply(check, { addresses: [LOCAL] });
+    }
+    if (check.kind === 'ordinal' && check.addresses[0] === REMOTE) {
       return reply(check, { rcode: 2 });
+    }
     return healthy(check);
   },
   http: (target, at) =>
@@ -221,7 +231,7 @@ test('service probe analysis splits a full-set 40 s cut into baseline, during an
   assert.deepEqual(report.findings, []);
   assert.equal(report.complete, true);
   assert.equal(report.probe.set, 'full');
-  assert.deepEqual([report.outage.window_ms, report.outage.beyond_cut_ms], [40000, 0]);
+  assert.deepEqual([report.outage.window_ms, report.outage.beyond_cut_ms], [40_000, 0]);
   const { baseline, during, after } = report.windows;
   assert.equal(baseline.failed_samples, 0);
   assert.equal(during.failed_samples, during.samples);
@@ -280,7 +290,7 @@ test('service probe analysis reports first recovery and the longest failing run 
   // 10 ms boot step and 10 ms of work.
   assert.deepEqual(service.first_recovery, {
     seq: 249,
-    from_start_ms: [41750, 42020],
+    from_start_ms: [41_750, 42_020],
     from_end_ms: [1750, 2020],
   });
   assert.equal(service.failures_after_first_recovery, 0);
@@ -290,9 +300,9 @@ test('service probe analysis reports first recovery and the longest failing run 
     first_seq: 81,
     last_seq: 248,
     first_from_start_ms: 0,
-    last_from_start_ms: 41750,
-    failing_span_min_ms: 41730,
-    failing_span_max_ms: 42270,
+    last_from_start_ms: 41_750,
+    failing_span_min_ms: 41_730,
+    failing_span_max_ms: 42_270,
     open: null,
   });
   assert.equal(report.checks['ordinal0.cvl'].onset, null);
@@ -303,7 +313,7 @@ test('service probe analysis tells resolver silence from SERVFAIL and a lost loc
   const silent = await record({
     args: ['--samples', '240', '--interval-ms', '250', '--timeout-ms', '200', '--set', 'rapid'],
     dns: (check, at) =>
-      at >= s(20) && at < s(30) ? { kind: 'timeout', elapsed_us: 200000 } : healthy(check),
+      at >= s(20) && at < s(30) ? { kind: 'timeout', elapsed_us: 200_000 } : healthy(check),
   });
   const quiet = run(silent.text, outage(20, 30, '10s'));
   assert.equal(quiet.windows.during.signals.resolver_silent, quiet.windows.during.samples);
@@ -340,8 +350,12 @@ test('service probe analysis tells resolver silence from SERVFAIL and a lost loc
   const local = await record({
     args: ['--samples', '240', '--interval-ms', '250', '--timeout-ms', '200', '--set', 'rapid'],
     dns: (check, at) => {
-      if (at < s(20) || at >= s(30)) return healthy(check);
-      if (check.kind === 'service') return reply(check, { addresses: [REMOTE] });
+      if (at < s(20) || at >= s(30)) {
+        return healthy(check);
+      }
+      if (check.kind === 'service') {
+        return reply(check, { addresses: [REMOTE] });
+      }
       return check.addresses[0] === LOCAL ? reply(check, { rcode: 3 }) : healthy(check);
     },
   });
@@ -410,7 +424,7 @@ test('service probe analysis reports skipped, late and overrunning samples and i
   const { text } = await record({
     args: ['--samples', '240', '--interval-ms', '250', '--timeout-ms', '200', '--set', 'rapid'],
     dns: (check, at) =>
-      at >= s(20) && at < s(31) ? { kind: 'timeout', elapsed_us: 200000 } : healthy(check),
+      at >= s(20) && at < s(31) ? { kind: 'timeout', elapsed_us: 200_000 } : healthy(check),
     cost: (seq) => (seq === 123 ? s(1.2) : s(0.01)),
     oversleep: (seq) => (seq === 30 ? s(0.3) : 0n),
   });
@@ -673,7 +687,9 @@ test('service probe analysis refuses malformed or inconsistent evidence', async 
   }
   // A guest suspended for a second: the boot clock runs ahead from line 101.
   const suspended = lines.map((line, i) => {
-    if (i < 100 || i === lines.length - 1) return line;
+    if (i < 100 || i === lines.length - 1) {
+      return line;
+    }
     const entry = JSON.parse(line);
     entry.boottime_ns = String(BigInt(entry.boottime_ns) + 1_000_000_000n);
     return JSON.stringify(entry);

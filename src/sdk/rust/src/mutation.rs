@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 /// The daemon keeps operation receipts for 24 hours. The SDK replays only
 /// inside that window.
-pub(crate) const RECEIPT_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+pub(crate) const RECEIPT_WINDOW: Duration = Duration::from_hours(24);
 
 /// Codes that establish a mutation's outcome when they answer a same-ID retry
 /// after an earlier dispatch left the outcome unknown. A code belongs here
@@ -174,7 +174,7 @@ impl fmt::Debug for UncertainMutationError {
             .field("retry_at", &self.retry_at)
             .field("cause", &self.cause)
             .field("can_retry", &self.can_retry())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -215,7 +215,7 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    pub fn may_have_committed(&self) -> bool {
+    pub(crate) fn may_have_committed(&self) -> bool {
         self.outcome.is_some()
     }
 

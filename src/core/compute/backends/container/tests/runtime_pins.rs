@@ -151,7 +151,7 @@ fn offline_receipt_checks_the_end_of_the_pinned_archive() {
     let engine = archive(&ENGINE.map(|name| (name, elf(183, 0))));
     let mut broken = engine.clone();
     broken.pop();
-    let mut duplicate = engine.clone();
+    let mut duplicate = engine;
     duplicate.extend(archive(&[("bin/ctr", elf(183, 1))]));
     for data in [broken, duplicate] {
         let (catalog, args) = inputs_for(dir.path(), "aarch64", &data, &elf(183, 2));

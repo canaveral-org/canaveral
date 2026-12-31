@@ -24,14 +24,14 @@ impl Method {
     /// The method as HTTP writes it.
     pub fn as_str(self) -> &'static str {
         match self {
-            Method::Delete => "DELETE",
-            Method::Get => "GET",
-            Method::Head => "HEAD",
-            Method::Options => "OPTIONS",
-            Method::Patch => "PATCH",
-            Method::Post => "POST",
-            Method::Put => "PUT",
-            Method::Trace => "TRACE",
+            Self::Delete => "DELETE",
+            Self::Get => "GET",
+            Self::Head => "HEAD",
+            Self::Options => "OPTIONS",
+            Self::Patch => "PATCH",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Trace => "TRACE",
         }
     }
 }
@@ -44,7 +44,7 @@ pub enum ParamKind {
     Number,
     Boolean,
     /// Comma-separated values of the inner kind.
-    Array(&'static ParamKind),
+    Array(&'static Self),
 }
 
 /// A query parameter.

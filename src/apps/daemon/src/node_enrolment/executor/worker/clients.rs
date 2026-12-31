@@ -61,7 +61,7 @@ impl Entrance {
                 (Some(namespace), ports)
             }
             PermanentConfig::Vm(_) => (bridges, vec![network::SSH_PORT]),
-            _ => (Some(namespace), Vec::new()),
+            PermanentConfig::Route(_) => (Some(namespace), Vec::new()),
         };
         Self {
             namespace,

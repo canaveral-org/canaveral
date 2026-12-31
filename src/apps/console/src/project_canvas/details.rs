@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Something that a line leads to, with what shows it.
-pub struct Joined {
+pub(super) struct Joined {
     pub thing: Thing,
     pub label: String,
     pub show: AnyElement,
@@ -35,7 +35,7 @@ pub(super) fn symbol(thing: Thing) -> Symbol {
 }
 
 /// What it is and how it does.
-pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement {
+pub(super) fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement {
     kit::column("about", kit::Gap::Small)
         .children(state.map(|state| kit::status("state", state.tone, state.text.clone(), cx)))
         .child(kit::quiet_line("about-text", about, cx))
@@ -43,7 +43,7 @@ pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement 
 }
 
 /// An address on a card, to copy.
-pub fn address(address: &Address) -> AnyElement {
+pub(super) fn address(address: &Address) -> AnyElement {
     let name = words::copy_address(&address.shown);
     let row = kit::line("address-value", kit::Gap::Related)
         .child(div().flex_1().min_w_0().child(kit::spoken(
@@ -61,7 +61,7 @@ pub fn address(address: &Address) -> AnyElement {
 }
 
 /// Each fact on a card of its own.
-pub fn facts(facts: Vec<(String, String)>, cx: &App) -> Option<AnyElement> {
+pub(super) fn facts(facts: Vec<(String, String)>, cx: &App) -> Option<AnyElement> {
     if facts.is_empty() {
         return None;
     }
@@ -82,7 +82,7 @@ pub fn facts(facts: Vec<(String, String)>, cx: &App) -> Option<AnyElement> {
 }
 
 /// What the lines lead to.
-pub fn joined(joined: Vec<Joined>, cx: &App) -> Option<AnyElement> {
+pub(super) fn joined(joined: Vec<Joined>, cx: &App) -> Option<AnyElement> {
     if joined.is_empty() {
         return None;
     }

@@ -50,7 +50,7 @@ function tree(t) {
 
 // A minimal ELF file: one segment that maps the file, the dynamic table and,
 // if asked for, the note with libraries that the program loads itself.
-function elf(needed = [], optional) {
+function elf(needed = [], optional = null) {
   const names = Buffer.from(`\0${needed.map((name) => `${name}\0`).join('')}`);
   const json = Buffer.from(`${JSON.stringify(optional ?? [])}\0`);
   const note = Buffer.concat([
@@ -59,33 +59,36 @@ function elf(needed = [], optional) {
     json,
     Buffer.alloc(-json.length & 3),
   ]);
-  [4, json.length, 0x407c0c0a].forEach((value, index) => note.writeUInt32LE(value, index * 4));
+  for (const [index, value] of [4, json.length, 0x407c0c0a].entries()) {
+    note.writeUInt32LE(value, index * 4);
+  }
   const table = Buffer.alloc((needed.length + 2) * 16);
   const start = 64 + 3 * 56;
   let offset = 1;
-  needed.forEach((name, index) => {
+  for (const [index, name] of needed.entries()) {
     table.writeBigInt64LE(1n, index * 16);
     table.writeBigUInt64LE(BigInt(offset), index * 16 + 8);
     offset += name.length + 1;
-  });
+  }
   table.writeBigInt64LE(5n, needed.length * 16);
   table.writeBigUInt64LE(BigInt(0x10000 + start + table.length), needed.length * 16 + 8);
   const header = Buffer.alloc(start);
-  header.write('\x7fELF\x02\x01\x01', 'latin1');
+  header.write('\x7FELF\x02\x01\x01', 'latin1');
   header.writeBigUInt64LE(64n, 32);
   header.writeUInt16LE(56, 54);
   header.writeUInt16LE(3, 56);
   const bytes = start + table.length + names.length + note.length;
-  [
+  const programHeaders = [
     [1, 0, bytes],
     [2, start, table.length],
     [4, start + table.length + names.length, optional ? note.length : 0],
-  ].forEach(([type, at, length], index) => {
+  ];
+  for (const [index, [type, at, length]] of programHeaders.entries()) {
     header.writeUInt32LE(type, 64 + index * 56);
     header.writeBigUInt64LE(BigInt(at), 72 + index * 56);
     header.writeBigUInt64LE(BigInt(0x10000 + at), 80 + index * 56);
     header.writeBigUInt64LE(BigInt(length), 96 + index * 56);
-  });
+  }
   return Buffer.concat([header, table, names, note]);
 }
 
@@ -122,14 +125,15 @@ test('keeps listed programs with their libraries and nothing else', (t) => {
   );
   write(`${libraries}/systemd/libsystemd-core.so`, elf(['libz.so.1']));
   link(`${libraries}/libz.so.1`, 'libz.so.1.3');
-  for (const name of ['libz.so.1.3', 'libkmod.so.2', 'libarchive.so.13', 'libunused.so.1'])
+  for (const name of ['libz.so.1.3', 'libkmod.so.2', 'libarchive.so.13', 'libunused.so.1']) {
     write(`${libraries}/${name}`, elf());
+  }
   write('/usr/bin/perl', elf(), 0o755);
   write('/usr/sbin/runc', elf(), 0o755);
   write('/usr/share/doc/libz/copyright', 'license');
   write('/usr/share/doc/libz/changelog.gz', 'history');
   const kept = coreFiles(root, entries());
-  assert.deepEqual([...kept.keys()].sort(), [
+  assert.deepEqual([...kept.keys()].toSorted(), [
     `${libraries}/libkmod.so.2`,
     `${libraries}/libz.so.1`,
     `${libraries}/libz.so.1.3`,
@@ -139,9 +143,12 @@ test('keeps listed programs with their libraries and nothing else', (t) => {
   ]);
   assert.ok([...kept.values()].every(({ need, reason }) => need && reason));
   // What is left is stable, so the finished image passes the same rules.
-  for (const { path, type } of entries())
-    if (type !== 'directory' && !kept.has(path)) rmSync(join(root, path));
-  assert.deepEqual([...coreFiles(root, entries()).keys()].sort(), [...kept.keys()].sort());
+  for (const { path, type } of entries()) {
+    if (type !== 'directory' && !kept.has(path)) {
+      rmSync(join(root, path));
+    }
+  }
+  assert.deepEqual([...coreFiles(root, entries()).keys()].toSorted(), [...kept.keys()].toSorted());
 });
 
 test('the pack for Wi-Fi gets its program, and only libraries that the core image lacks', (t) => {
@@ -150,9 +157,10 @@ test('the pack for Wi-Fi gets its program, and only libraries that the core imag
   write('/usr/sbin/wpa_supplicant', elf(['libc.so.6', 'libnl-3.so.200']), 0o755);
   write('/usr/sbin/wpa_cli', elf(['libreadline.so.8']), 0o755);
   link(`${libraries}/libnl-3.so.200`, 'libnl-3.so.200.26.0');
-  for (const name of ['libc.so.6', 'libnl-3.so.200.26.0', 'libreadline.so.8'])
+  for (const name of ['libc.so.6', 'libnl-3.so.200.26.0', 'libreadline.so.8']) {
     write(`${libraries}/${name}`, elf());
-  assert.deepEqual([...packFiles(root, entries(), 'wifi')].sort(), [
+  }
+  assert.deepEqual([...packFiles(root, entries(), 'wifi')].toSorted(), [
     [`${libraries}/libnl-3.so.200`, '/usr/lib/canaveral-wifi/lib/libnl-3.so.200'],
     [`${libraries}/libnl-3.so.200.26.0`, '/usr/lib/canaveral-wifi/lib/libnl-3.so.200.26.0'],
     ['/usr/sbin/wpa_supplicant', '/usr/lib/canaveral-wifi/wpa_supplicant'],
@@ -163,10 +171,12 @@ test('the pack for Wi-Fi gets its program, and only libraries that the core imag
     /The system has no mke2fs for the pack setup/,
   );
   // One that the core image has too still gets its own name in the pack.
-  for (const name of ['mke2fs', 'mkfs.fat']) write(`/usr/sbin/${name}`, elf(['libc.so.6']), 0o755);
+  for (const name of ['mke2fs', 'mkfs.fat']) {
+    write(`/usr/sbin/${name}`, elf(['libc.so.6']), 0o755);
+  }
   write('/usr/bin/systemd-cryptenroll', elf(['libc.so.6']), 0o755);
   assert.deepEqual(
-    [...packFiles(root, entries(), 'setup').values()].sort(),
+    [...packFiles(root, entries(), 'setup').values()].toSorted(),
     ['mkfs.ext4', 'mkfs.vfat', 'systemd-cryptenroll'].map(
       (name) => `/usr/lib/canaveral-setup/${name}`,
     ),
@@ -203,7 +213,7 @@ test('drops services without their program, with their links, sockets and settin
   // The keys Ctrl-Alt-Delete would start this one.
   link(`${units}/ctrl-alt-del.target`, 'reboot.target');
   assert.deepEqual(
-    [...coreFiles(root, entries()).keys()].filter((path) => path.includes('/system/')).sort(),
+    [...coreFiles(root, entries()).keys()].filter((path) => path.includes('/system/')).toSorted(),
     [
       '/etc/systemd/system/multi-user.target.wants/kept.service',
       `${units}/bare-name.service`,
@@ -215,7 +225,9 @@ test('drops services without their program, with their links, sockets and settin
 
 test('only an image for the lab has a root console', (t) => {
   const { root, write, entries } = tree(t);
-  for (const name of ['bash', 'dash', 'wc']) write(`/usr/bin/${name}`, elf(), 0o755);
+  for (const name of ['bash', 'dash', 'wc']) {
+    write(`/usr/bin/${name}`, elf(), 0o755);
+  }
   write('/usr/lib/systemd/system-generators/systemd-getty-generator', elf(), 0o755);
   write(`${units}/serial-getty@.service`, '[Service]\nExecStart=-/sbin/agetty\n');
   write(
@@ -224,18 +236,18 @@ test('only an image for the lab has a root console', (t) => {
   );
   assert.deepEqual([...coreFiles(root, entries()).keys()], ['/usr/bin/dash']);
   assert.deepEqual(
-    [...coreFiles(root, entries(), { lab: true }).keys()].sort(),
+    [...coreFiles(root, entries(), { lab: true }).keys()].toSorted(),
     entries()
       .filter(({ type }) => type !== 'directory')
       .map(({ path }) => path)
-      .sort(),
+      .toSorted(),
   );
   assert.deepEqual(
     logins(
       entries(),
       filesIn(root),
       'root=/dev/mapper/root ro systemd.import_credentials=no',
-    ).sort(),
+    ).toSorted(),
     [
       'Gives a shell or a login: /usr/bin/bash',
       'Gives a shell or a login: /usr/lib/systemd/system-generators/systemd-getty-generator',
@@ -253,11 +265,15 @@ test('the scripts of the system use no program that only the lab has', () => {
   );
   let scripts = 0;
   for (const { path, type, executable } of rootEntries(extra)) {
-    if (type !== 'file' || !executable) continue;
+    if (type !== 'file' || !executable) {
+      continue;
+    }
     const text = readFileSync(join(extra, path), 'utf8');
-    if (!text.startsWith('#!')) continue;
+    if (!text.startsWith('#!')) {
+      continue;
+    }
     scripts += 1;
-    assert.doesNotMatch(text.replace(/^\s*#.*$/gm, ''), used, path);
+    assert.doesNotMatch(text.replaceAll(/^\s*#.*$/gm, ''), used, path);
   }
   assert.ok(scripts > 5);
   assert.match('a | wc -l', used);
@@ -274,8 +290,9 @@ test('finds every way to log in', (t) => {
   // The units of the image itself, which have to pass.
   for (const folder of ['mkosi.extra', 'mkosi.profiles/daemon/mkosi.extra']) {
     const own = new URL(`../../${folder}/usr/lib/systemd/system/`, import.meta.url);
-    for (const name of readdirSync(own).filter((name) => name.endsWith('.service')))
+    for (const name of readdirSync(own).filter((name) => name.endsWith('.service'))) {
       write(`${units}/${name}`, readFileSync(new URL(name, own)));
+    }
   }
   write(`${units}/quiet.service`, '[Service]\nStandardInput=null\n');
   write('/usr/share/doc/login/copyright', 'text');
@@ -406,7 +423,7 @@ test('early boot has no shell and accepts no path without a reason', (t) => {
   write(`${units}/initrd-switch-root.service`, '[Service]\nExecStart=systemctl switch-root\n');
   write('/usr/bin/systemctl', elf(), 0o755);
   const early = [...earlyFiles(root, entries()).keys()];
-  assert.deepEqual(early.sort(), [
+  assert.deepEqual(early.toSorted(), [
     '/usr/bin/systemctl',
     '/usr/lib/systemd/system/initrd-switch-root.service',
     '/usr/lib/systemd/systemd',
@@ -456,10 +473,15 @@ test('puts every driver in the core image, a pack or neither, with what it loads
   const { root, write } = tree(t);
   moduleIndex(write, { rare: ['helper', 'nvme'], nvme: ['crc'] }, 'softdep r8169 pre: realtek\n');
   const plan = planDrivers(root, '6.12');
-  assert.deepEqual([...plan.boot].sort(), [drivers.crc, drivers.nvme].sort());
-  for (const name of ['nvme', 'nic', 'phy', 'crc']) assert.ok(plan.core.has(drivers[name]), name);
+  assert.deepEqual([...plan.boot].toSorted(), [drivers.crc, drivers.nvme].toSorted());
+  for (const name of ['nvme', 'nic', 'phy', 'crc']) {
+    assert.ok(plan.core.has(drivers[name]), name);
+  }
   // The pack brings an otherwise excluded helper, and nothing the core has.
-  assert.deepEqual([...plan.packs.get('network')].sort(), [drivers.rare, drivers.helper].sort());
+  assert.deepEqual(
+    [...plan.packs.get('network')].toSorted(),
+    [drivers.rare, drivers.helper].toSorted(),
+  );
   assert.deepEqual([...plan.packs.get('wifi')], [drivers.wifi]);
   assert.equal(plan.excluded, 2);
   assert.ok(driverGroup(drivers.sound).reason);
@@ -482,16 +504,18 @@ test('early boot has every controller of a disk inside the machine', () => {
     'usb/host/xhci-pci',
     'mmc/host/sdhci-iproc',
     'block/virtio_blk',
-  ])
+  ]) {
     assert.equal(group(path), 'boot', path);
+  }
   for (const path of [
     'nvme/host/nvme-tcp',
     'scsi/iscsi_tcp',
     'scsi/qla2xxx/qla2xxx',
     'scsi/st',
     'md/raid1',
-  ])
+  ]) {
     assert.equal(group(path), 'storage', path);
+  }
 });
 
 test('follows a soft dependency by alias and refuses a driver without a rule', (t) => {
@@ -503,8 +527,8 @@ test('follows a soft dependency by alias and refuses a driver without a rule', (
     'alias sound-service soundcore\nalias pci:v0000* nvme\n',
   );
   assert.deepEqual(
-    [...planDrivers(root, '6.12').packs.get('wifi')].sort(),
-    [drivers.wifi, drivers.sound].sort(),
+    [...planDrivers(root, '6.12').packs.get('wifi')].toSorted(),
+    [drivers.wifi, drivers.sound].toSorted(),
   );
   write('/usr/lib/modules/6.12/modules.dep', 'kernel/new-subsystem/thing.ko.xz:\n');
   assert.throws(() => planDrivers(root, '6.12'), /without a rule.*\n.*new-subsystem\/thing/);

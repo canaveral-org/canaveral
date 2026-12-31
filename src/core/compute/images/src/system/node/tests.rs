@@ -146,7 +146,7 @@ async fn a_listed_image_is_fetched_once_and_shared_as_a_plain_disk() {
         images.prepare(PROJECT, image, MediaKind::Kernel),
         ImageState::Failed(ImageProblem::WrongKind)
     );
-    let [row] = &images.stored().unwrap()[..] else {
+    let [row] = &*images.stored().unwrap() else {
         panic!("one image is stored");
     };
     assert_eq!((row.size, row.users.len()), (size, 2));
@@ -483,7 +483,7 @@ fn room_is_made_oldest_first_and_only_when_it_is_enough() {
 #[tokio::test]
 async fn unpacking_leaves_the_kept_room_alone() {
     let full_chunk = vec![1; CHUNK];
-    let disk = [&full_chunk[..], &vec![0; CHUNK], &[1; 512]].concat();
+    let disk = [(&*full_chunk), &vec![0; CHUNK], &[1; 512]].concat();
     let (revision, needed) = measure(Box::new(Cursor::new(disk)), MediaKind::RawDisk).unwrap();
     assert_eq!(revision.size, 2 * CHUNK as u64 + 512);
     assert_eq!(needed, CHUNK as u64 + 512, "empty parts take no room");

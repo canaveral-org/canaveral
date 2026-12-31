@@ -888,10 +888,10 @@ pub(crate) async fn listen(
                 renewal_lane.drain().await;
                 return;
             }
-            _ = async {
+            () = async {
                 tokio::select! {
                     _ = refresh.tick() => {}
-                    _ = async {
+                    () = async {
                         if let Some(changes) = &mut changes { let _ = changes.changed().await; }
                         else { std::future::pending::<()>().await; }
                     } => {}
@@ -950,17 +950,14 @@ pub(crate) async fn listen(
                     snapshot = None;
                     continue;
                 }
-                if server_key.as_ref().is_none_or(|(issued, _)| issued.elapsed() >= Duration::from_secs(1800)) {
-                    match ca.server_key() {
-                        Ok(key) => {
-                            server_key = Some((Instant::now(), key));
-                            snapshot = None;
-                        }
-                        Err(_) => {
-                            tracing::error!("could not issue the enrolment TLS server certificate; retrying");
-                            snapshot = None;
-                            continue;
-                        }
+                if server_key.as_ref().is_none_or(|(issued, _)| issued.elapsed() >= Duration::from_mins(30)) {
+                    if let Ok(key) = ca.server_key() {
+                        server_key = Some((Instant::now(), key));
+                        snapshot = None;
+                    } else {
+                        tracing::error!("could not issue the enrolment TLS server certificate; retrying");
+                        snapshot = None;
+                        continue;
                     }
                 }
                 if snapshot.as_ref().is_none_or(|(old, previous_basis, _)| *previous_basis != basis || old.revision != current.revision
@@ -1495,9 +1492,9 @@ impl Prefix {
         match peer.to_canonical() {
             std::net::IpAddr::V4(address) => {
                 let [a, b, c, _] = address.octets();
-                Prefix::V4([a, b, c])
+                Self::V4([a, b, c])
             }
-            std::net::IpAddr::V6(address) => Prefix::V6(address.octets()[..8].try_into().unwrap()),
+            std::net::IpAddr::V6(address) => Self::V6(address.octets()[..8].try_into().unwrap()),
         }
     }
 }
@@ -2064,7 +2061,7 @@ async fn connection(
                         }
                         return Ok(());
                     },
-                    _ = tokio::time::sleep(budget) => (renewal::Refused::Unavailable.reply(), Some("budget_expired")),
+                    () = tokio::time::sleep(budget) => (renewal::Refused::Unavailable.reply(), Some("budget_expired")),
                     answer = renewal_reply(services, basis, &chain, &envelope, attempt) => answer,
                 }
             }
@@ -3976,7 +3973,7 @@ pub(super) mod tests {
     fn a_store_cause_is_named_once_per_change_for_each_request_kind() {
         use crate::node_enrolment::mesh::tests::conditions;
         let named = StoreUnavailable::default();
-        let (_, logged) = conditions(|| {
+        let ((), logged) = conditions(|| {
             assert!(named.answered(REPORT, Some("writer_busy")));
             assert!(!named.answered(REPORT, Some("writer_busy")));
             // Each request kind keeps its own stretch.
@@ -4094,7 +4091,7 @@ pub(super) mod tests {
     fn the_local_mesh_plan_is_named_apart_from_hosts() {
         use crate::node_enrolment::mesh::tests::conditions;
         let named = StoreUnavailable::default();
-        let (_, logged) = conditions(|| {
+        let ((), logged) = conditions(|| {
             assert!(named.answered(MESH_PLAN, Some(MESH_POSITION_MOVED)));
             assert!(named.answered(LOCAL_MESH_PLAN, Some(MESH_POSITION_MOVED)));
             assert!(!named.answered(LOCAL_MESH_PLAN, Some(MESH_POSITION_MOVED)));
@@ -5610,7 +5607,7 @@ pub(super) mod tests {
                     match contact_placement(&state, signing, poll(), probe.clone()).await {
                         Ok(placement::Reply::Dispatch { dispatch: None, .. }) => break,
                         Err(Failure::Network | Failure::Local(_)) => {
-                            tokio::time::sleep(Duration::from_millis(25)).await
+                            tokio::time::sleep(Duration::from_millis(25)).await;
                         }
                         Err(error) => panic!("unexpected initial dispatch error: {error:?}"),
                         Ok(_) => panic!("unexpected initial dispatch reply"),
@@ -6382,7 +6379,7 @@ pub(super) mod tests {
                 {
                     Ok(placement::Reply::Dispatch { dispatch: None, .. }) => break,
                     Err(Failure::Network | Failure::Local(_)) => {
-                        tokio::time::sleep(Duration::from_millis(25)).await
+                        tokio::time::sleep(Duration::from_millis(25)).await;
                     }
                     _ => panic!("replacement received stale placement"),
                 }
@@ -8147,7 +8144,7 @@ pub(super) mod tests {
                 let mut claim =
                     reanchor_request(visitor.get_ref().1, issued.subject, &original_key);
                 let expected = if attempt <= 64 {
-                    *claim.proof().unwrap() = STANDARD.encode([0u8; 64]);
+                    *claim.proof().unwrap() = STANDARD.encode([0_u8; 64]);
                     ErrorCode::InvalidCredentials
                 } else {
                     // This proof would succeed if it reached verification.

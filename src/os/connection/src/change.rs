@@ -116,11 +116,11 @@ impl Changes {
         Self(Path::new(RUN).join("network.json"))
     }
 
-    pub fn last(&self) -> Option<Change> {
+    pub(crate) fn last(&self) -> Option<Change> {
         serde_json::from_slice(&fs::read(&self.0).ok()?).ok()
     }
 
-    pub fn write(&self, change: &Change) -> io::Result<()> {
+    pub(crate) fn write(&self, change: &Change) -> io::Result<()> {
         eprintln!(
             "canaveral-connection: network change {} is {:?}",
             change.id, change.state
@@ -135,7 +135,7 @@ impl Changes {
 
     /// Ends a change with `put`, which uses the saved settings again. When that
     /// fails, the next call does it again.
-    pub fn go_back(
+    pub(crate) fn go_back(
         &self,
         id: &str,
         why: &str,
@@ -167,7 +167,7 @@ impl Changes {
     }
 
     /// Whether a change with this name began before, and is not undone.
-    pub fn known(&self, id: &str) -> Option<bool> {
+    pub(crate) fn known(&self, id: &str) -> Option<bool> {
         self.last()
             .filter(|last| last.id == id)
             .map(|last| last.state != State::Undone)
@@ -175,7 +175,7 @@ impl Changes {
 
     /// Starts a change, or says why not. With the lock, nobody else tries one
     /// that has not got as far as waiting.
-    pub fn begin(&self, id: &str, run: &str) -> io::Result<Option<()>> {
+    pub(crate) fn begin(&self, id: &str, run: &str) -> io::Result<Option<()>> {
         if self.last().is_some_and(|last| last.state == State::Waiting) {
             return Ok(None);
         }
@@ -212,7 +212,7 @@ impl From<&Settings> for Wanted {
 
 impl Wanted {
     /// The whole settings, with the Wi-Fi network that this adapter has now.
-    pub fn settings(&self, now: Option<&Settings>) -> Result<Settings, String> {
+    pub(crate) fn settings(&self, now: Option<&Settings>) -> Result<Settings, String> {
         let fixed = match self.address.as_deref() {
             None if self.router.is_some() => {
                 return Err("A router needs an address of this machine.".into());
@@ -286,23 +286,22 @@ pub fn serve(from: impl Read, mut to: impl Write) -> io::Result<()> {
                 return say(Said::Busy);
             };
             let run = std::env::var("INVOCATION_ID").unwrap_or_default();
-            match changes.begin(&id, &run)? {
-                None => say(Said::Busy),
-                Some(()) => {
-                    // Without a caller the change goes on. Nobody keeps it then.
-                    let _ = say(Said::Accepted);
-                    sleep(BEFORE);
-                    if let Err(why) = attempt(settings.as_ref()) {
-                        return go_back(&changes, &id, &why, alone);
-                    }
-                    let trying = changes.last().ok_or(io::ErrorKind::NotFound)?;
-                    changes.write(&Change {
-                        state: State::Waiting,
-                        ..trying
-                    })?;
-                    drop(alone);
-                    wait(&changes, &id)
+            if changes.begin(&id, &run)?.is_none() {
+                say(Said::Busy)
+            } else {
+                // Without a caller the change goes on. Nobody keeps it then.
+                let _ = say(Said::Accepted);
+                sleep(BEFORE);
+                if let Err(why) = attempt(settings.as_ref()) {
+                    return go_back(&changes, &id, &why, alone);
                 }
+                let trying = changes.last().ok_or(io::ErrorKind::NotFound)?;
+                changes.write(&Change {
+                    state: State::Waiting,
+                    ..trying
+                })?;
+                drop(alone);
+                wait(&changes, &id)
             }
         }
     }

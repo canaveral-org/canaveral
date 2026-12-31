@@ -26,7 +26,9 @@ import { selectFirmware } from './firmware.mjs';
 import { rootEntries } from './inventory.mjs';
 
 const [root, output, artifacts] = process.argv.slice(2);
-if (!artifacts) throw new Error('Usage: split.mjs ROOT OUTPUT_DIRECTORY ARTIFACT_DIRECTORY');
+if (!artifacts) {
+  throw new Error('Usage: split.mjs ROOT OUTPUT_DIRECTORY ARTIFACT_DIRECTORY');
+}
 // Captured before mkosi removed the package database.
 const { packages } = JSON.parse(readFileSync(join(output, 'inventory.json'), 'utf8'));
 const owners = new Map(
@@ -56,20 +58,27 @@ const notices = (paths) => {
     if (entry?.type === 'symlink') {
       found.add(directory);
       names.add(entry.target.split('/').at(-1));
-    } else if (byPath.has(`${directory}/copyright`)) found.add(`${directory}/copyright`);
-    else throw new Error(`No license text for ${name}`);
+    } else if (byPath.has(`${directory}/copyright`)) {
+      found.add(`${directory}/copyright`);
+    } else {
+      throw new Error(`No license text for ${name}`);
+    }
   }
   return found;
 };
 
 const releases = readdirSync(inside('/usr/lib/modules'));
-if (releases.length !== 1) throw new Error(`Expected one kernel, found: ${releases.join(', ')}`);
+if (releases.length !== 1) {
+  throw new Error(`Expected one kernel, found: ${releases.join(', ')}`);
+}
 const [release] = releases;
 const tree = `/usr/lib/modules/${release}/`;
 const version = /^IMAGE_VERSION="?([^"\n]+)"?$/m.exec(
   readFileSync(inside('/usr/lib/os-release'), 'utf8'),
 )?.[1];
-if (!version) throw new Error('The staged system has no IMAGE_VERSION');
+if (!version) {
+  throw new Error('The staged system has no IMAGE_VERSION');
+}
 
 // 1. Drivers. Index what the core image and the packs hold together, so that a
 // pack needs no index of its own.
@@ -81,8 +90,13 @@ const shipped = new Set([
   ...[...plan.packs.values()].flatMap((modules) => [...modules]),
 ]);
 for (const { path } of entries) {
-  if (/\.ko(?:\.xz)?$/.test(path) && path.startsWith(tree) && !shipped.has(path.slice(tree.length)))
+  if (
+    /\.ko(?:\.xz)?$/.test(path) &&
+    path.startsWith(tree) &&
+    !shipped.has(path.slice(tree.length))
+  ) {
     rmSync(inside(path));
+  }
 }
 run('depmod', '-b', root, release);
 
@@ -97,11 +111,16 @@ for (const [name, modules] of packs) {
   const pack = join(work, name);
   const firmware = selectFirmware(root, entries, release, modules);
   const files = firmware.files.filter((path) => !coreFirmware.files.includes(path));
-  for (const module of modules) copy(tree + module, pack);
+  for (const module of modules) {
+    copy(tree + module, pack);
+  }
   const programs = packFiles(root, entries, name);
-  for (const path of [...files, ...notices([...files, ...programs.keys()])])
+  for (const path of [...files, ...notices([...files, ...programs.keys()])]) {
     copy(path, pack, firmware.copies.get(path));
-  for (const [path, place] of programs) copy(place, pack, path);
+  }
+  for (const [path, place] of programs) {
+    copy(place, pack, path);
+  }
   if (name === 'setup') {
     copy('/usr/lib/canaveral-setup/mke2fs.conf', pack, '/etc/mke2fs.conf');
     cpSync(installer, join(pack, 'usr/lib/canaveral-setup'), { recursive: true });
@@ -148,35 +167,48 @@ writeFileSync(
   inside('/usr/lib/canaveral-os/driver-packs.modules'),
   [...plan.packs]
     .flatMap(([name, modules]) => [...modules].map((module) => `${name} ${moduleName(module)}\n`))
-    .sort()
+    .toSorted()
     .join(''),
 );
 writeFileSync(inside('/usr/lib/os-release'), `SYSEXT_LEVEL=${version}\n`, { flag: 'a' });
 for (const modules of plan.packs.values()) {
-  for (const module of modules) rmSync(inside(tree + module), { force: true });
+  for (const module of modules) {
+    rmSync(inside(tree + module), { force: true });
+  }
 }
 for (const { path, type } of entries) {
   if (
     type !== 'directory' &&
     path.startsWith('/usr/lib/firmware/') &&
     !coreFirmware.files.includes(path)
-  )
+  ) {
     rmSync(inside(path));
+  }
 }
 
 // 3. Early boot, copied from the same files.
 const initrd = join(work, 'initrd');
 const staged = rootEntries(root);
-for (const path of earlyFiles(root, staged).keys()) copy(path, initrd);
-for (const module of plan.boot) copy(tree + module, initrd);
+for (const path of earlyFiles(root, staged).keys()) {
+  copy(path, initrd);
+}
+for (const module of plan.boot) {
+  copy(tree + module, initrd);
+}
 const bootFirmware = selectFirmware(root, staged, release, plan.boot);
-for (const path of bootFirmware.files) copy(path, initrd, bootFirmware.copies.get(path));
-for (const name of ['modules.builtin', 'modules.builtin.modinfo', 'modules.order'])
+for (const path of bootFirmware.files) {
+  copy(path, initrd, bootFirmware.copies.get(path));
+}
+for (const name of ['modules.builtin', 'modules.builtin.modinfo', 'modules.order']) {
   copy(tree + name, initrd);
+}
 run('depmod', '-b', initrd, release);
-for (const directory of ['dev', 'proc', 'run', 'sys', 'sysroot', 'tmp', 'var'])
+for (const directory of ['dev', 'proc', 'run', 'sys', 'sysroot', 'tmp', 'var']) {
   mkdirSync(join(initrd, directory));
-if (!existsSync(join(initrd, 'init'))) symlinkSync('usr/lib/systemd/systemd', join(initrd, 'init'));
+}
+if (!existsSync(join(initrd, 'init'))) {
+  symlinkSync('usr/lib/systemd/systemd', join(initrd, 'init'));
+}
 symlinkSync('os-release', join(initrd, 'etc/initrd-release'));
 // Nobody can type here. Restarting uses up one of the tries of a new release,
 // so the machine ends up on the release that worked.
@@ -235,21 +267,30 @@ execFileSync(
 // 4. The core image. Only the lab build puts the root console here.
 const lab = existsSync(join(process.env.SRCDIR, 'mkosi.lab'));
 const kept = coreFiles(root, staged, { lab });
-if (lab) writeFileSync(inside('/usr/lib/os-release'), 'VARIANT_ID=lab\n', { flag: 'a' });
+if (lab) {
+  writeFileSync(inside('/usr/lib/os-release'), 'VARIANT_ID=lab\n', { flag: 'a' });
+}
 const isNotice = (path) => path.startsWith('/usr/share/doc/');
 const needed = notices([...kept.keys()].filter((path) => !isNotice(path)));
-for (const path of kept.keys()) if (isNotice(path) && !needed.has(path)) kept.delete(path);
+for (const path of kept.keys()) {
+  if (isNotice(path) && !needed.has(path)) {
+    kept.delete(path);
+  }
+}
 // A file that this repository adds must not disappear without a word.
 for (const { path, type } of rootEntries(join(process.env.SRCDIR, 'mkosi.extra'))) {
-  if (type !== 'directory' && !kept.has(path))
+  if (type !== 'directory' && !kept.has(path)) {
     throw new Error(`Add a rule in core-files.mjs for ${path}`);
+  }
 }
 // mkosi still makes the boot file from the kernel and the stub. Neither goes
 // to the system partition.
 const untouched =
   /^\/(?:boot|efi)\/|^\/usr\/lib\/modules\/[^/]+\/vmlinuz$|\/linux[a-z0-9]+\.efi\.stub$/;
 for (const { path, type } of staged) {
-  if (type !== 'directory' && !kept.has(path) && !untouched.test(path)) rmSync(inside(path));
+  if (type !== 'directory' && !kept.has(path) && !untouched.test(path)) {
+    rmSync(inside(path));
+  }
 }
 const before = new Set(
   staged
@@ -264,14 +305,17 @@ for (const { path, type } of staged.toReversed()) {
     type === 'directory' &&
     !before.has(path) &&
     !untouched.test(`${path}/`) &&
-    !readdirSync(inside(path)).length
-  )
+    readdirSync(inside(path)).length === 0
+  ) {
     rmdirSync(inside(path));
+  }
 }
 const shippedPackages = new Map();
 for (const [path, { need, reason }] of kept) {
   const owner = !isNotice(path) && owners.get(path);
-  if (!owner) continue;
+  if (!owner) {
+    continue;
+  }
   if (!shippedPackages.has(owner)) {
     shippedPackages.set(owner, {
       name: owner.name,
@@ -286,7 +330,7 @@ for (const [path, { need, reason }] of kept) {
 }
 report.packages = [...shippedPackages.values()]
   .map((entry) => ({ ...entry, reasons: [...entry.reasons] }))
-  .sort((a, b) => a.name.localeCompare(b.name));
+  .toSorted((a, b) => a.name.localeCompare(b.name));
 report.lab = lab;
 report.core = {
   modules: plan.core.size,

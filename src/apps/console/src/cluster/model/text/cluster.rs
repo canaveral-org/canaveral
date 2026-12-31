@@ -77,7 +77,7 @@ fn kind(kind: &ControlSetReportPendingKind) -> &str {
         ControlSetReportPendingKind::TransitionVoters => "Change the voters",
         ControlSetReportPendingKind::UpdateEndpoints => "Update endpoints",
         ControlSetReportPendingKind::RetireLeafPin => "Retire a key pin",
-        other => other.as_str(),
+        other @ ControlSetReportPendingKind::Unknown(_) => other.as_str(),
     }
 }
 
@@ -226,7 +226,7 @@ pub fn token_state(state: &JoinTokenState) -> &str {
         JoinTokenState::Used => "Used",
         JoinTokenState::Expired => "Expired",
         JoinTokenState::Revoked => "Revoked",
-        other => other.as_str(),
+        other @ JoinTokenState::Unknown(_) => other.as_str(),
     }
 }
 

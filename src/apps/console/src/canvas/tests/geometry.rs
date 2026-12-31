@@ -89,9 +89,7 @@ fn a_line_bends_around_obstacles_and_follows_a_moved_end() {
 }
 
 #[gpui_kit::test]
-async fn adjacent_blocks_share_their_wire_height_even_with_different_ports(
-    cx: &mut TestAppContext,
-) {
+fn adjacent_blocks_share_their_wire_height_even_with_different_ports(cx: &mut TestAppContext) {
     use super::super::{BlockPosition, geometry::Place};
     use super::{COUNTER, READOUT, endpoint, readout, view::stage};
 

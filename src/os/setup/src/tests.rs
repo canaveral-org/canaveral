@@ -404,7 +404,7 @@ fn keys_that_others_could_read_or_change_do_not_stay() {
     let own = state.path().join("lib/canaveral-os");
     fs::create_dir_all(&own).unwrap();
     let mode = |name: &str, mode| {
-        fs::set_permissions(own.join(name), fs::Permissions::from_mode(mode)).unwrap()
+        fs::set_permissions(own.join(name), fs::Permissions::from_mode(mode)).unwrap();
     };
     let first = Identity::of(&own).unwrap();
     for (name, content) in first

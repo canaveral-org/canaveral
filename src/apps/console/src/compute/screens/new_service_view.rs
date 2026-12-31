@@ -639,7 +639,7 @@ impl NewServiceScreen {
                     });
                 });
             },
-            |_, _, _, _| {},
+            |_, (), _, _| {},
         )
         .absolute()
         .top_0()
@@ -664,22 +664,19 @@ impl NewServiceScreen {
         let lacks = missing
             .clone()
             .map(|text| quiet("missing", vec![text.into_owned()], cx));
-        let main = match self.stage {
-            Stage::Uncertain(_) => {
-                let retry = cx.listener(|this, _, _, cx| this.retry(cx));
-                kit::main_action("retry", text::TRY_AGAIN, true, retry).into_any_element()
-            }
-            _ => {
-                let label = match (self.editing(), &self.plan) {
-                    (false, _) => text::dialogs::SENDING,
-                    (true, None) => words::CREATE,
-                    (true, Some(plan)) if plan.added => words::DONE,
-                    (true, Some(_)) => words::ADD_TO_CANVAS,
-                };
-                let ready = self.editing() && self.canvas_changes && missing.is_none();
-                let create = cx.listener(|this, _, window, cx| this.create(window, cx));
-                kit::main_action("create", label, ready, create).into_any_element()
-            }
+        let main = if let Stage::Uncertain(_) = self.stage {
+            let retry = cx.listener(|this, _, _, cx| this.retry(cx));
+            kit::main_action("retry", text::TRY_AGAIN, true, retry).into_any_element()
+        } else {
+            let label = match (self.editing(), &self.plan) {
+                (false, _) => text::dialogs::SENDING,
+                (true, None) => words::CREATE,
+                (true, Some(plan)) if plan.added => words::DONE,
+                (true, Some(_)) => words::ADD_TO_CANVAS,
+            };
+            let ready = self.editing() && self.canvas_changes && missing.is_none();
+            let create = cx.listener(|this, _, window, cx| this.create(window, cx));
+            kit::main_action("create", label, ready, create).into_any_element()
         };
         let added = self.plan.as_ref().filter(|plan| plan.added);
         if let Some(plan) = added {

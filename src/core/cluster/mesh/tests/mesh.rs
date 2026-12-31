@@ -364,8 +364,8 @@ fn revision_floor_survives_reopen_including_uncertain_apply_and_epoch_change() {
                 Err(MeshError::StaleRevision)
             ));
         }
-        mesh.apply(plan(7, [])).unwrap();
-    }
+        mesh.apply(plan(7, [])).unwrap()
+    };
     let next_scope = Scope {
         epoch: 6,
         ..scope()
@@ -683,7 +683,7 @@ fn gate_waits_for_required_revision_and_drops_after_simulated_suspend() {
     assert!(!wire.release_overlay(packet(peer.identity, 1)));
     mesh.set_gate(Some(gate(2, 20))).unwrap();
     assert!(!wire.release_overlay(packet(peer.identity, 1)));
-    mesh.apply(plan(2, [peer.clone()])).unwrap();
+    mesh.apply(plan(2, [peer])).unwrap();
     let queued = wire.queue_overlay(packet_for_next_revision).unwrap();
     assert!(wire.release_overlay(packet_for_next_revision));
     clock.set(seconds(20));
@@ -714,7 +714,7 @@ fn slow_install_closes_old_traffic_and_observes_elapsed_deadline() {
     mesh.apply(plan(1, [peer.clone()])).unwrap();
     mesh.set_gate(Some(gate(1, 2))).unwrap();
     let checking = wire.clone();
-    let advancing = clock.clone();
+    let advancing = clock;
     let old_packet = packet(peer.identity, 1);
     wire.inject(Fault::Slow(Box::new(move || {
         assert_eq!(checking.snapshot().unwrap().stamp.revision, 1);
@@ -787,9 +787,10 @@ impl Seed {
 }
 
 fn seeded(seed: u64, scenario: impl FnOnce(Seed)) {
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scenario(Seed(seed)))).is_err() {
-        panic!("failing mesh simulation seed: {seed:#x}");
-    }
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scenario(Seed(seed)))).is_ok(),
+        "failing mesh simulation seed: {seed:#x}"
+    );
 }
 
 #[test]

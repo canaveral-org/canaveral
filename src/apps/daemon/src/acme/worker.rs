@@ -565,7 +565,7 @@ impl<C: OrderControl> Scheduler<'_, C> {
                     ),
                 )) => return Ok(()),
                 Err(canaveral_domain::StoreError::Unavailable) => {
-                    tokio::time::sleep(INTERVAL).await
+                    tokio::time::sleep(INTERVAL).await;
                 }
                 _ => return Err(AuthorityError::Unavailable),
             }

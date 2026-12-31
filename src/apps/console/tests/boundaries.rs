@@ -160,7 +160,7 @@ fn sdk_paths(text: &str) -> Vec<String> {
             match rest[end..].strip_prefix('{') {
                 // `canaveral_sdk::a::{b, c}`
                 Some(group) if rest[..end].ends_with("::") => {
-                    &rest[..end + 1 + group_length(group) + 1]
+                    &rest[..=(end + 1 + group_length(group))]
                 }
                 _ => rest[..end].trim_end_matches(':'),
             }

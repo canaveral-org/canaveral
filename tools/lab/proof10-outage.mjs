@@ -87,7 +87,9 @@ const sinceOf = (realtime) => String(BigInt(realtime) / 1_000_000_000n - 120n);
 const sameUnit = (a, b) => a?.invocation && a.invocation === b?.invocation;
 
 function requireOutage(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 const options = ['receipt', 'workload', 'target', 'witness', 'pause-s', 'resume-s'];
@@ -111,9 +113,13 @@ export function parseProof10OutageArgs(argv) {
     positional.length === 1 && positional[0] && !positional[0].startsWith('-'),
     'Expected one new evidence directory after the options.',
   );
-  for (const name of options.slice(0, 4)) requireOutage(flags[name], `--${name} is required.`);
+  for (const name of options.slice(0, 4)) {
+    requireOutage(flags[name], `--${name} is required.`);
+  }
   const count = (name) => {
-    if (!Object.hasOwn(flags, name)) return undefined;
+    if (!Object.hasOwn(flags, name)) {
+      return;
+    }
     requireOutage(/^[1-9][0-9]{0,3}$/.test(flags[name]), `--${name} takes whole seconds.`);
     return Number(flags[name]);
   };
@@ -137,7 +143,7 @@ const meshRecord = (mesh) =>
   link(mesh.interface) &&
   Number.isSafeInteger(mesh.port) &&
   mesh.port > 0 &&
-  mesh.port <= 65535;
+  mesh.port <= 65_535;
 const revisionRecord = (value) =>
   Number.isSafeInteger(value?.term) &&
   Number.isSafeInteger(value.index) &&
@@ -155,7 +161,7 @@ const sameRevision = (a, b) =>
 // lab Raft cuts.
 export function proof10OutagePlan(
   receipt,
-  { workload, target, witness, pauseS, resumeS, receiptPath },
+  { workload, target, witness, pauseS: requestedPauseS, resumeS: requestedResumeS, receiptPath },
 ) {
   requireOutage(
     receipt?.voters === 1,
@@ -180,7 +186,7 @@ export function proof10OutagePlan(
           slot.mesh?.endpoint === endpoints[i] &&
           meshRecord(slot.mesh) &&
           (i < 1
-            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65535
+            ? Number.isSafeInteger(slot.raft_port) && slot.raft_port > 0 && slot.raft_port <= 65_535
             : slot.raft_port === null),
       ) &&
       new Set(receipt.guests.map((slot) => slot.management_ipv4)).size === slots.length &&
@@ -251,14 +257,14 @@ export function proof10OutagePlan(
     typeof workload === 'string' && uuid.test(workload),
     'Expected the replica reservation UUID from workloadId.',
   );
-  pauseS ??= proof10OutageLimits.pause_default_s;
+  const pauseS = requestedPauseS ?? proof10OutageLimits.pause_default_s;
   requireOutage(
     Number.isSafeInteger(pauseS) &&
       pauseS >= proof10OutageLimits.pause_min_s &&
       pauseS <= proof10OutageLimits.pause_max_s,
     `--pause-s is ${proof10OutageLimits.pause_min_s} to ${proof10OutageLimits.pause_max_s} seconds.`,
   );
-  resumeS ??= proof10OutageLimits.resume_default_s;
+  const resumeS = requestedResumeS ?? proof10OutageLimits.resume_default_s;
   requireOutage(
     Number.isSafeInteger(resumeS) &&
       resumeS >= proof10OutageLimits.resume_min_s &&
@@ -333,8 +339,8 @@ export function defaultIo(receipt) {
         4 << 20,
       ),
     lab(args, base) {
-      const out = openSync(base + '.stdout', 'wx', 0o600);
-      const err = openSync(base + '.stderr', 'wx', 0o600);
+      const out = openSync(`${base}.stdout`, 'wx', 0o600);
+      const err = openSync(`${base}.stderr`, 'wx', 0o600);
       try {
         // The managed deployment's daemon, whatever the operator's shell holds.
         const child = spawn(labPath, args, {
@@ -396,11 +402,13 @@ const statusRecord = (state) => ({
 // Why the voter's status differs from the planned production deployment, or
 // null when it matches.
 export function controlDeviation(state, plan) {
-  if (state?.boot_id !== plan.control.boot_id || state.service_state !== 'active')
+  if (state?.boot_id !== plan.control.boot_id || state.service_state !== 'active') {
     return 'boot or service differs';
+  }
   const leader = state.raftLeader;
-  if (leader?.status !== 'known' || leader.nodeId !== plan.control.node_id)
+  if (leader?.status !== 'known' || leader.nodeId !== plan.control.node_id) {
     return 'c1 is not the known leader';
+  }
   const flags = state.bootstrapOptions;
   if (
     flags?.ordinaryRenewal !== true ||
@@ -409,13 +417,16 @@ export function controlDeviation(state, plan) {
   ) {
     return 'bootstrap options differ from ordinary renewal and failover with production timing';
   }
-  if (state.lossTiming?.status !== 'absent')
+  if (state.lossTiming?.status !== 'absent') {
     return 'a loss timing profile is applied or unreported';
+  }
   const pin = state.renewalRosterPin;
   if (pin?.membershipChanged !== false || !sameRevision(pin.revision, plan.rosterRevision)) {
     return 'the renewal roster pin differs from the deployed revision';
   }
-  if (state.lossPins?.status !== 'none') return 'an unresolved loss pin is held or unreported';
+  if (state.lossPins?.status !== 'none') {
+    return 'an unresolved loss pin is held or unreported';
+  }
   return null;
 }
 
@@ -423,10 +434,13 @@ export function controlDeviation(state, plan) {
 // report: another boot or leader, other options, an applied profile, another
 // pin or a held loss pin. Null when nothing contradicts it.
 export function controlContradiction(state, plan) {
-  if (state?.boot_id != null && state.boot_id !== plan.control.boot_id) return 'boot changed';
+  if (state?.boot_id != null && state.boot_id !== plan.control.boot_id) {
+    return 'boot changed';
+  }
   const leader = state?.raftLeader;
-  if (leader?.status === 'known' && leader.nodeId !== plan.control.node_id)
+  if (leader?.status === 'known' && leader.nodeId !== plan.control.node_id) {
     return 'another node leads';
+  }
   const flags = state?.bootstrapOptions;
   if (
     flags &&
@@ -436,8 +450,9 @@ export function controlContradiction(state, plan) {
   ) {
     return 'bootstrap options changed';
   }
-  if (state?.lossTiming && state.lossTiming.status !== 'absent')
+  if (state?.lossTiming && state.lossTiming.status !== 'absent') {
     return 'a loss timing profile is applied';
+  }
   const pin = state?.renewalRosterPin;
   if (
     pin &&
@@ -445,7 +460,9 @@ export function controlContradiction(state, plan) {
   ) {
     return 'the renewal roster pin changed';
   }
-  if (state?.lossPins && state.lossPins.status !== 'none') return 'a loss pin is held';
+  if (state?.lossPins && state.lossPins.status !== 'none') {
+    return 'a loss pin is held';
+  }
   return null;
 }
 
@@ -458,8 +475,9 @@ export function scopeState(read, slot, execution) {
     !Array.isArray(read.scopes) ||
     read.before?.boot !== slot.boot_id ||
     read.after?.boot !== slot.boot_id
-  )
+  ) {
     return null;
+  }
   return read.scopes.some((row) => row.execution === execution && row.populated === true);
 }
 const populatedScopes = (read) =>
@@ -489,8 +507,10 @@ export function sleepRecords(read, slot, execution) {
       (row) =>
         row.event === 'armed' && ns.test(row.deadline_ns ?? '') && ns.test(row.boot_ns ?? ''),
     )
-    .sort((a, b) =>
-      BigInt(a.boot_ns) < BigInt(b.boot_ns) ? -1 : BigInt(a.boot_ns) > BigInt(b.boot_ns) ? 1 : 0,
+    .toSorted(
+      (a, b) =>
+        Number(BigInt(a.boot_ns) > BigInt(b.boot_ns)) -
+        Number(BigInt(a.boot_ns) < BigInt(b.boot_ns)),
     );
   return { armed, acted: own.filter((row) => row.event !== 'armed') };
 }
@@ -574,7 +594,9 @@ export async function runProof10Outage(plan, io, output) {
         'Guest clock discipline changed within a calibration.',
       );
       const anchor = capture.receive(sample);
-      if (anchor) return anchor;
+      if (anchor) {
+        return anchor;
+      }
     }
   };
   const since = {};
@@ -608,7 +630,9 @@ export async function runProof10Outage(plan, io, output) {
     const end = io.hrtime() + BigInt(ms) * 1_000_000n;
     while (!abort.signal.aborted && io.hrtime() < end) {
       const result = await check();
-      if (result) return result;
+      if (result) {
+        return result;
+      }
       await io.sleep(500, abort.signal);
     }
     throw new Error(abort.signal.aborted ? 'Interrupted.' : message);
@@ -632,7 +656,7 @@ export async function runProof10Outage(plan, io, output) {
     // Owned, active deployment: each guest's lab owner stamp names this build
     // and address, and its identity is the receipt's installation and node.
     const inspected = await Promise.all(guests.map((slot) => io.deploy(slot, 'inspect')));
-    inspected.forEach((row, i) =>
+    for (const [i, row] of inspected.entries()) {
       requireOutage(
         row?.build_sha256 === plan.receipt.build_sha256 &&
           row.address === guests[i].management_ipv4 &&
@@ -643,21 +667,21 @@ export async function runProof10Outage(plan, io, output) {
           row.pending === false &&
           row.replacing_build === false,
         `${guests[i].guest} is not the receipt's active, owned deployment.`,
-      ),
-    );
+      );
+    }
     // Production timing in each guest's installed configuration, not only the receipt.
-    inspected.forEach((row, i) =>
+    for (const [i, row] of inspected.entries()) {
       requireOutage(
         productionLab(row.lab_settings),
         `${guests[i].guest}: the installed configuration names lab Raft cuts or a lab loss timing profile.`,
-      ),
-    );
+      );
+    }
     evidence.lab_settings = Object.fromEntries(
       guests.map((slot, i) => [slot.guest, inspected[i].lab_settings]),
     );
     const states = await Promise.all(guests.map((slot) => io.deploy(slot, 'status')));
     const units = await Promise.all(guests.map((slot) => io.deploy(slot, 'host-loss-units')));
-    guests.forEach((slot, i) => {
+    for (const [i, slot] of guests.entries()) {
       requireOutage(
         states[i]?.boot_id === slot.boot_id &&
           states[i].service_state === 'active' &&
@@ -678,7 +702,7 @@ export async function runProof10Outage(plan, io, output) {
         supervisor: units[i].supervisor,
       };
       since[slot.guest] = sinceOf(units[i].realtime_ns);
-    });
+    }
     const deviation = controlDeviation(states[0], plan);
     requireOutage(!deviation, `cvl-lab-c1: ${deviation}.`);
     requireOutage(
@@ -734,19 +758,21 @@ export async function runProof10Outage(plan, io, output) {
       'A lab sleep rehearsal already acted on the execution.',
     );
     const reads = await Promise.all(hosts.map((slot) => io.guest(slot, 'host')));
-    hosts.forEach((slot, i) => {
+    for (const [i, slot] of hosts.entries()) {
       evidence.baseline[slot.guest] = {
         scopes: reads[i]?.scopes ?? null,
         before: reads[i]?.before ?? null,
         after: reads[i]?.after ?? null,
       };
-    });
+    }
     requireOutage(
       scopeState(reads[hosts.indexOf(target)], target, grant.executionId) === true &&
         scopeState(reads[hosts.indexOf(other)], other, grant.executionId) === false,
       "The execution's scope is not populated on the target alone.",
     );
-    for (const slot of guests) evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    for (const slot of guests) {
+      evidence.clocks[slot.guest] = { before: await calibrate(slot) };
+    }
     // The last grant before the fault must fall inside the calibration.
     await io.sleep(proof10OutageLimits.settle_s * 1000, abort.signal);
     requireOutage(!abort.signal.aborted, 'Interrupted before any fault.');
@@ -764,7 +790,9 @@ export async function runProof10Outage(plan, io, output) {
     pause.record.seconds = plan.pauseS;
     await waitFor(
       async () => {
-        if (pause.settled()) throw new Error('The daemon pause ended before it was observed.');
+        if (pause.settled()) {
+          throw new Error('The daemon pause ended before it was observed.');
+        }
         return (await io.deploy(control, 'host-loss-units')).core?.freezer === 'frozen';
       },
       proof10OutageLimits.ready_s * 1000,
@@ -791,10 +819,10 @@ export async function runProof10Outage(plan, io, output) {
         ...guests.map((slot) => timed(() => io.deploy(slot, 'host-loss-units'))),
         ...hosts.map((slot) => timed(() => io.guest(slot, 'host'))),
       ]);
-      guests.forEach((slot, i) => {
+      for (const [i, slot] of guests.entries()) {
         round.units[slot.guest] = settledValue(samples[i]);
-      });
-      hosts.forEach((slot, i) => {
+      }
+      for (const [i, slot] of hosts.entries()) {
         const sample = samples[guests.length + i];
         round.hosts[slot.guest] = sample.error
           ? { error: sample.error }
@@ -805,12 +833,14 @@ export async function runProof10Outage(plan, io, output) {
               mac_sent_ns: sample.mac_sent_ns,
               mac_received_ns: sample.mac_received_ns,
             };
-      });
+      }
       round.mac_received_ns = String(io.hrtime());
       evidence.outage_rounds.push(round);
       await io.sleep(proof10OutageLimits.round_s * 1000, abort.signal);
     }
-    if (abort.signal.aborted) throw new Error('Interrupted during the outage.');
+    if (abort.signal.aborted) {
+      throw new Error('Interrupted during the outage.');
+    }
 
     // Control is back: wait for one new execution of the same workload that
     // runs in a host scope and has renewed.
@@ -831,13 +861,13 @@ export async function runProof10Outage(plan, io, output) {
         ...hosts.map((slot) => timed(() => io.guest(slot, 'host'))),
         timed(() => io.guest(control, 'receipts', workload, since[control.guest])),
       ]);
-      guests.forEach((slot, i) => {
+      for (const [i, slot] of guests.entries()) {
         round.status[slot.guest] = samples[i].error
           ? { error: samples[i].error }
           : statusRecord(samples[i].value);
         round.units[slot.guest] = settledValue(samples[guests.length + i]);
-      });
-      hosts.forEach((slot, i) => {
+      }
+      for (const [i, slot] of hosts.entries()) {
         const sample = samples[2 * guests.length + i];
         round.hosts[slot.guest] = sample.error
           ? { error: sample.error }
@@ -848,7 +878,7 @@ export async function runProof10Outage(plan, io, output) {
               mac_sent_ns: sample.mac_sent_ns,
               mac_received_ns: sample.mac_received_ns,
             };
-      });
+      }
       const found = samples.at(-1);
       const fresh = Array.isArray(found.value)
         ? [
@@ -864,7 +894,9 @@ export async function runProof10Outage(plan, io, output) {
         : { rows: found.value?.length ?? null, new_executions: fresh };
       round.mac_received_ns = String(io.hrtime());
       evidence.resume_rounds.push(round);
-      if (fresh.length > 1) break;
+      if (fresh.length > 1) {
+        break;
+      }
       if (fresh.length === 1) {
         const mine = found.value.filter((row) => row.executionId === fresh[0]);
         const running = hosts.some(
@@ -874,8 +906,9 @@ export async function runProof10Outage(plan, io, output) {
           running &&
           mine.some((row) => row.stage === 'initial_authority' && row.outcome === 'granted') &&
           mine.some((row) => row.stage === 'renewal' && row.outcome === 'granted')
-        )
+        ) {
           break;
+        }
       }
       await io.sleep(proof10OutageLimits.round_s * 1000, abort.signal);
     }
@@ -910,23 +943,27 @@ export async function runProof10Outage(plan, io, output) {
         evidence.permits = await collect(() =>
           io.guest(control, 'permits', workload, since[control.guest]),
         );
-        for (const slot of hosts)
+        for (const slot of hosts) {
           evidence.supervisor[slot.guest] = await collect(() =>
             io.guest(slot, 'supervisor', since[slot.guest]),
           );
+        }
         if (evidence.execution) {
           evidence.sleep = await collect(() =>
             io.sleepRecords(target, evidence.execution, since[target.guest]),
           );
         }
-        for (const slot of guests)
+        for (const slot of guests) {
           evidence.conditions[slot.guest] = await collect(() =>
             io.guest(slot, 'conditions', since[slot.guest]),
           );
+        }
         // Second anchors after the journal reads, so every collected event
         // since the first anchor lies inside the calibration.
         for (const slot of guests) {
-          if (!evidence.clocks[slot.guest]?.before) continue;
+          if (!evidence.clocks[slot.guest]?.before) {
+            continue;
+          }
           try {
             evidence.clocks[slot.guest].after = await calibrate(slot);
           } catch (error) {
@@ -937,7 +974,9 @@ export async function runProof10Outage(plan, io, output) {
     }
   } finally {
     const bound = proof10OutageLimits.child_margin_s * 1000 + (pause ? plan.pauseS * 1000 : 0);
-    if (children.length) await within(Promise.all(children), bound);
+    if (children.length > 0) {
+      await within(Promise.all(children), bound);
+    }
     for (const [key, record] of Object.entries(evidence.faults)) {
       record.run_log = parseRunLog(io.readText(join(output, key, 'run.log')));
       record.id ??= record.run_log?.id;
@@ -951,15 +990,19 @@ export async function runProof10Outage(plan, io, output) {
     // A pause that the lab did not confirm thawed keeps the run open.
     const fault = evidence.faults.pause;
     const thawed = evidence.identities.after[control.guest]?.core?.freezer === 'running';
-    evidence.cleanup = !fault
-      ? 'none'
-      : fault.exit_code === 0 && fault.run_log?.status === '0' && thawed
-        ? 'confirmed'
-        : 'unconfirmed';
+    if (!fault) {
+      evidence.cleanup = 'none';
+    } else if (fault.exit_code === 0 && fault.run_log?.status === '0' && thawed) {
+      evidence.cleanup = 'confirmed';
+    } else {
+      evidence.cleanup = 'unconfirmed';
+    }
     evidence.finished_utc = io.utc();
-    io.write(join(output, 'proof10-outage.json'), JSON.stringify(evidence, null, 2) + '\n');
+    io.write(join(output, 'proof10-outage.json'), `${JSON.stringify(evidence, null, 2)}\n`);
   }
-  if (evidence.status === 'refused') throw new Error(evidence.error);
+  if (evidence.status === 'refused') {
+    throw new Error(evidence.error);
+  }
   return evidence;
 }
 
@@ -1000,7 +1043,9 @@ export function assessProof10Outage(plan, evidence) {
   const failures = [];
   const missing = [...(evidence.errors ?? [])];
   const notes = [];
-  if (evidence.interrupted) missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  if (evidence.interrupted) {
+    missing.push(`Interrupted by ${evidence.interrupted.signal}.`);
+  }
   const map = mappings(plan, evidence, missing);
   const execution = evidence.execution;
   const before = evidence.identities?.before ?? {};
@@ -1037,8 +1082,9 @@ export function assessProof10Outage(plan, evidence) {
   if (!sameUnit(before[control.guest]?.core, after[control.guest]?.core)) {
     missing.push('The control daemon restarted, so the outage was not a pause of the same daemon.');
   }
-  if (after[control.guest]?.core?.freezer !== 'running')
+  if (after[control.guest]?.core?.freezer !== 'running') {
     missing.push('The control daemon was not observed thawed.');
+  }
 
   // Identities: no reboot and no other daemon or supervisor restart.
   for (const slot of guests) {
@@ -1048,12 +1094,15 @@ export function assessProof10Outage(plan, evidence) {
       missing.push(`${slot.guest}: no unit identity after the run.`);
       continue;
     }
-    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id)
+    if (was.boot_id !== slot.boot_id || now.boot_id !== slot.boot_id) {
       missing.push(`${slot.guest}: guest boot changed.`);
-    if (slot.role === 'host' && !sameUnit(was.core, now.core))
+    }
+    if (slot.role === 'host' && !sameUnit(was.core, now.core)) {
       missing.push(`${slot.guest}: daemon restarted.`);
-    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor))
+    }
+    if (slot.role === 'host' && !sameUnit(was.supervisor, now.supervisor)) {
       missing.push(`${slot.guest}: supervisor restarted.`);
+    }
   }
   for (const round of rounds) {
     for (const [guest, unit] of Object.entries(round.units ?? {})) {
@@ -1070,20 +1119,27 @@ export function assessProof10Outage(plan, evidence) {
   const returned = (evidence.resume_rounds ?? [])
     .map((round) => round.status?.[control.guest])
     .filter((state) => state && !state.error);
-  if (!returned.length) missing.push("The sole voter's status was not read after it returned.");
-  else {
+  if (returned.length === 0) {
+    missing.push("The sole voter's status was not read after it returned.");
+  } else {
     const contradiction = returned.map((state) => controlContradiction(state, plan)).find(Boolean);
     const deviation = controlDeviation(returned.at(-1), plan);
-    if (contradiction) missing.push(`After the outage, cvl-lab-c1: ${contradiction}.`);
-    else if (deviation) missing.push(`After the outage, cvl-lab-c1 last reported: ${deviation}.`);
+    if (contradiction) {
+      missing.push(`After the outage, cvl-lab-c1: ${contradiction}.`);
+    } else if (deviation) {
+      missing.push(`After the outage, cvl-lab-c1 last reported: ${deviation}.`);
+    }
   }
 
   // Heartbeat receipts on the voter, with receive times mapped from its clock.
   const receipts = [];
-  if (!Array.isArray(evidence.receipts)) missing.push('No heartbeat receipts from the voter.');
-  else {
+  if (!Array.isArray(evidence.receipts)) {
+    missing.push('No heartbeat receipts from the voter.');
+  } else {
     for (const row of evidence.receipts) {
-      if (row.workloadId !== evidence.workload) continue;
+      if (row.workloadId !== evidence.workload) {
+        continue;
+      }
       const at =
         row.received?.boot_id === control.boot_id
           ? map(control, control.boot_id, row.received.boot_ns)
@@ -1098,29 +1154,29 @@ export function assessProof10Outage(plan, evidence) {
         BigInt(at.earliest_ns) > frozen.confirmed &&
         BigInt(at.latest_ns) < frozen.thaw_earliest,
     );
-    if (during)
+    if (during) {
       missing.push(
         'The voter recorded a heartbeat decision while it was frozen, so the outage is not shown.',
       );
+    }
   }
   // No decision is recorded while frozen, so the last grant before the thaw
   // is the last ordinary lease before the outage.
   const lastGrant =
-    receipts
-      .filter(
-        ({ row, at }) =>
-          at &&
-          row.executionId === execution &&
-          row.stage === 'renewal' &&
-          row.outcome === 'granted' &&
-          row.hostBootId === target.boot_id &&
-          (!frozen || BigInt(at.earliest_ns) < frozen.thaw_earliest),
-      )
-      .at(-1) ?? null;
-  if (!lastGrant)
+    receipts.findLast(
+      ({ row, at }) =>
+        at &&
+        row.executionId === execution &&
+        row.stage === 'renewal' &&
+        row.outcome === 'granted' &&
+        row.hostBootId === target.boot_id &&
+        (!frozen || BigInt(at.earliest_ns) < frozen.thaw_earliest),
+    ) ?? null;
+  if (!lastGrant) {
     missing.push(
       'No ordinary grant to the original before the outage lies inside the voter calibration.',
     );
+  }
 
   // Original stop: the target supervisor's confirmation that the scope
   // emptied, on the target's boot clock, mapped to the Mac. The halt came no
@@ -1131,8 +1187,9 @@ export function assessProof10Outage(plan, evidence) {
     : [];
   const stops = mine.filter((row) => row.event === 'stop' && ns.test(row.stopped_ns ?? ''));
   const stopRow = stops.length === 1 ? stops[0] : null;
-  if (stops.length > 1)
+  if (stops.length > 1) {
     missing.push('The target supervisor recorded more than one stop of the original.');
+  }
   // The placement records carry grant deadlines, sent plus duration.
   const placed = [
     ...new Set(
@@ -1142,10 +1199,9 @@ export function assessProof10Outage(plan, evidence) {
     ),
   ]
     .map(BigInt)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    .toSorted((a, b) => Number(a > b) - Number(a < b));
   const deadline = big(stopRow?.deadline_ns ?? '') ?? placed.at(-1) ?? null;
-  const earlier =
-    deadline === null ? null : (placed.filter((value) => value < deadline).at(-1) ?? null);
+  const earlier = deadline === null ? null : (placed.findLast((value) => value < deadline) ?? null);
 
   // The watchdog's own deadline, from the last `armed` record announced before
   // the stop. It lies before the grant deadline by the clock-loss allowance
@@ -1155,40 +1211,44 @@ export function assessProof10Outage(plan, evidence) {
   const sleep = sleepRecords(evidence.sleep, target, execution);
   let due = null;
   let armed = null;
-  if (!sleep)
+  if (!sleep) {
     missing.push(
       'No complete lab sleep records of this boot from the target, so the armed deadline is unknown.',
     );
-  else {
-    if (sleep.acted.length) {
+  } else {
+    if (sleep.acted.length > 0) {
       missing.push(
         `A lab sleep rehearsal acted on the original (${[...new Set(sleep.acted.map((row) => row.event))].join(', ')}), ` +
           'so its stop is not shown as an outage halt.',
       );
     }
     armed =
-      sleep.armed
-        .filter((row) => !stopRow || BigInt(row.boot_ns) <= BigInt(stopRow.stopped_ns))
-        .at(-1) ?? null;
+      sleep.armed.findLast(
+        (row) => !stopRow || BigInt(row.boot_ns) <= BigInt(stopRow.stopped_ns),
+      ) ?? null;
     const value = big(armed?.deadline_ns ?? '');
-    if (value === null)
+    if (value === null) {
       missing.push(
         'The target supervisor announced no armed deadline for the original before its stop.',
       );
-    else if (stopRow && armed.permit !== stopRow.permit)
+    } else if (stopRow && armed.permit !== stopRow.permit) {
       missing.push('The armed record names another permit than the stop.');
-    else if (deadline !== null && value > deadline)
+    } else if (deadline !== null && value > deadline) {
       missing.push("The armed deadline lies past the supervisor's grant deadline.");
-    else if (earlier !== null && value <= earlier)
+    } else if (earlier !== null && value <= earlier) {
       missing.push('The last armed record names an older arm than the last grant deadline.');
-    else due = value;
+    } else {
+      due = value;
+    }
   }
 
   let stop = null;
-  if (!Array.isArray(rows)) missing.push('No supervisor records from the target.');
-  else if (!stopRow) {
-    if (!stops.length)
+  if (!Array.isArray(rows)) {
+    missing.push('No supervisor records from the target.');
+  } else if (!stopRow) {
+    if (stops.length === 0) {
       missing.push('The target supervisor recorded no stop of the original execution.');
+    }
   } else {
     const stopped = BigInt(stopRow.stopped_ns);
     if (stopRow.cause !== 'unrequested') {
@@ -1196,7 +1256,9 @@ export function assessProof10Outage(plan, evidence) {
         `The original stop was ${stopRow.cause ?? 'of unknown cause'}, not shown as the supervisor's own deadline halt.`,
       );
     }
-    if (deadline === null) missing.push('No supervisor deadline for the original execution.');
+    if (deadline === null) {
+      missing.push('No supervisor deadline for the original execution.');
+    }
     if (due !== null && stopped < due) {
       missing.push(
         'The scope was confirmed empty before the armed deadline, so the stop is not shown to be the deadline halt.',
@@ -1213,8 +1275,9 @@ export function assessProof10Outage(plan, evidence) {
       missing.push('The supervisor deadline lies past the last ordinary grant before the outage.');
     }
     const interval = map(target, target.boot_id, stopRow.stopped_ns);
-    if (!interval) missing.push('The original stop lies outside the target clock calibration.');
-    else {
+    if (!interval) {
+      missing.push('The original stop lies outside the target clock calibration.');
+    } else {
       stop = {
         ...interval,
         stopped_host_boot_ns: stopRow.stopped_ns,
@@ -1225,10 +1288,12 @@ export function assessProof10Outage(plan, evidence) {
         source: 'target supervisor confirmed the original scope empty',
       };
       // Only after the freeze was observed is control certainly absent.
-      if (frozen && BigInt(stop.earliest_ns) <= frozen.confirmed)
+      if (frozen && BigInt(stop.earliest_ns) <= frozen.confirmed) {
         missing.push('The original stop is not shown after the freeze was confirmed.');
-      if (frozen && BigInt(stop.latest_ns) >= frozen.thaw_earliest)
+      }
+      if (frozen && BigInt(stop.latest_ns) >= frozen.thaw_earliest) {
         missing.push('The original stop is not shown while control was absent.');
+      }
     }
   }
 
@@ -1273,24 +1338,31 @@ export function assessProof10Outage(plan, evidence) {
       round.stage === 'outage' &&
       BigInt(read.mac_sent_ns) > frozen.confirmed &&
       BigInt(read.mac_received_ns) < frozen.thaw_earliest
-    )
+    ) {
       emptied = { stage: round.stage, index: round.index, read };
+    }
   }
-  if (!emptied)
+  if (!emptied) {
     missing.push("The original's scope was never observed empty while control was absent.");
+  }
 
   // Nothing new may run while control is absent.
   for (const round of evidence.outage_rounds ?? []) {
-    if (frozen && BigInt(round.mac_sent_ns) >= frozen.thaw_earliest) continue;
+    if (frozen && BigInt(round.mac_sent_ns) >= frozen.thaw_earliest) {
+      continue;
+    }
     for (const slot of hosts) {
       const read = round.hosts?.[slot.guest];
-      if (read?.error) continue;
+      if (read?.error) {
+        continue;
+      }
       const baseline = new Set(populatedScopes(evidence.baseline?.[slot.guest]));
       for (const id of populatedScopes(read)) {
-        if (!baseline.has(id))
+        if (!baseline.has(id)) {
           failures.push(
             `Execution ${id} ran on ${slot.guest} while the voter was frozen (outage round ${round.index}).`,
           );
+        }
       }
     }
   }
@@ -1300,7 +1372,9 @@ export function assessProof10Outage(plan, evidence) {
   for (const slot of guests) {
     const seen = evidence.conditions?.[slot.guest];
     if (!Array.isArray(seen)) {
-      if (slot === control) missing.push('No daemon conditions from the voter.');
+      if (slot === control) {
+        missing.push('No daemon conditions from the voter.');
+      }
       continue;
     }
     const from = big(before[slot.guest]?.realtime_ns ?? '');
@@ -1308,38 +1382,47 @@ export function assessProof10Outage(plan, evidence) {
       const at = /^[1-9][0-9]*$/.test(String(row.realtime_us ?? ''))
         ? BigInt(row.realtime_us) * 1000n
         : null;
-      if (from !== null && at !== null && at < from) continue;
-      if (row.condition === 'protected_host_loss_recorded')
+      if (from !== null && at !== null && at < from) {
+        continue;
+      }
+      if (row.condition === 'protected_host_loss_recorded') {
         loss.recorded.push(`${slot.guest}: ${row.node}`);
-      else if (row.condition === 'no_qualified_timing_profile')
+      } else if (row.condition === 'no_qualified_timing_profile') {
         loss.refused.push(`${slot.guest}: ${row.node}`);
-      else if (row.condition === 'protected_host_suspect')
+      } else if (row.condition === 'protected_host_suspect') {
         loss.suspect.push(`${slot.guest}: ${row.node}`);
-      else if (row.condition === 'loss_timing_profile_committed') loss.profiles.push(slot.guest);
+      } else if (row.condition === 'loss_timing_profile_committed') {
+        loss.profiles.push(slot.guest);
+      }
     }
   }
-  if (loss.recorded.length)
+  if (loss.recorded.length > 0) {
     failures.push(
       `A loss was recorded without a qualified timing profile: ${loss.recorded.join(', ')}.`,
     );
-  if (loss.profiles.length) {
+  }
+  if (loss.profiles.length > 0) {
     missing.push(
       `A loss timing profile was committed during the run (${[...new Set(loss.profiles)].join(', ')}), so it did not use production timing.`,
     );
   }
-  if (loss.refused.length)
+  if (loss.refused.length > 0) {
     notes.push(
       `The voter refused a loss for want of a qualified profile: ${[...new Set(loss.refused)].join(', ')}.`,
     );
+  }
 
   // The same workload started again: one new execution on a deployment host.
   const fresh = new Map();
   for (const entry of receipts) {
     const id = entry.row.executionId;
-    if (uuid.test(id ?? '') && id !== execution) fresh.set(id, [...(fresh.get(id) ?? []), entry]);
+    if (uuid.test(id ?? '') && id !== execution) {
+      fresh.set(id, [...(fresh.get(id) ?? []), entry]);
+    }
   }
-  if (fresh.size > 1)
+  if (fresh.size > 1) {
     failures.push(`More than one new execution: ${[...fresh.keys()].join(', ')}.`);
+  }
   let restart = null;
   let start = null;
   let runningAt = null;
@@ -1349,8 +1432,9 @@ export function assessProof10Outage(plan, evidence) {
     const [id, entries] = [...fresh][0];
     const senders = [...new Set(entries.map((entry) => entry.row.sender?.nodeId))];
     const host = senders.length === 1 ? hosts.find((slot) => slot.node_id === senders[0]) : null;
-    if (!host) failures.push(`Execution ${id} ran on unexpected host ${senders.join(', ')}.`);
-    else {
+    if (!host) {
+      failures.push(`Execution ${id} ran on unexpected host ${senders.join(', ')}.`);
+    } else {
       restart = { execution: id, host: host.guest, node_id: host.node_id, boot_id: host.boot_id };
       const own = entries.filter(({ row }) => row.hostBootId === host.boot_id);
       if (!own.some(({ row }) => row.stage === 'initial_authority' && row.outcome === 'granted')) {
@@ -1359,9 +1443,9 @@ export function assessProof10Outage(plan, evidence) {
       if (!own.some(({ row }) => row.stage === 'renewal' && row.outcome === 'granted')) {
         missing.push('The new execution was not shown renewing.');
       }
-      if (entries.some(({ at }) => !at))
+      if (entries.some(({ at }) => !at)) {
         missing.push('A request of the new execution lies outside the voter calibration.');
-      else {
+      } else {
         start = {
           ...entries
             .map(({ at }) => at)
@@ -1370,25 +1454,31 @@ export function assessProof10Outage(plan, evidence) {
         };
       }
       const seen = rounds.find((round) => scopeState(round.hosts?.[host.guest], host, id) === true);
-      if (seen) runningAt = BigInt(seen.hosts[host.guest].mac_received_ns);
-      else missing.push('The new execution was never observed running in a host scope.');
+      if (seen) {
+        runningAt = BigInt(seen.hosts[host.guest].mac_received_ns);
+      } else {
+        missing.push('The new execution was never observed running in a host scope.');
+      }
       const records = evidence.supervisor?.[host.guest];
       const ownRecords = Array.isArray(records)
         ? records.filter((row) => row.execution === id && row.boot === host.boot_id)
         : [];
-      if (!ownRecords.some((row) => ns.test(row.deadline_ns ?? '')))
+      if (!ownRecords.some((row) => ns.test(row.deadline_ns ?? ''))) {
         missing.push("The new execution's supervisor never applied a deadline.");
+      }
       const launched = ownRecords.find(
         (row) => row.event === 'launch' && ns.test(row.dispatched_ns ?? ''),
       );
       const launchAt = launched && map(host, host.boot_id, launched.dispatched_ns);
-      if (launchAt)
+      if (launchAt) {
         launch = {
           ...launchAt,
           permit: launched.permit ?? null,
           dispatched_host_boot_ns: launched.dispatched_ns,
         };
-      else notes.push('No launch record of the new execution inside its host calibration.');
+      } else {
+        notes.push('No launch record of the new execution inside its host calibration.');
+      }
       const committed =
         launch?.permit && Array.isArray(evidence.permits)
           ? evidence.permits.find(
@@ -1399,9 +1489,11 @@ export function assessProof10Outage(plan, evidence) {
             )
           : null;
       const permitAt = committed && map(control, control.boot_id, committed.boot_ns);
-      if (permitAt)
+      if (permitAt) {
         permit = { ...permitAt, permit: committed.permit, node: committed.node ?? null };
-      else notes.push('No permit commit record of the new execution inside the voter calibration.');
+      } else {
+        notes.push('No permit commit record of the new execution inside the voter calibration.');
+      }
     }
   } else if (fresh.size === 0) {
     missing.push('No new execution of the workload was observed after control returned.');
@@ -1418,16 +1510,19 @@ export function assessProof10Outage(plan, evidence) {
       original_last_execution_by: stop,
       restart_not_before: start,
     };
-    if (BigInt(start.latest_ns) < BigInt(stop.earliest_ns))
+    if (BigInt(start.latest_ns) < BigInt(stop.earliest_ns)) {
       failures.push('The new execution asked for authority before the original stopped.');
-    else if (gap <= 0n)
+    } else if (gap <= 0n) {
       missing.push(
         "The original stop and the new execution's first request intervals touch or overlap.",
       );
-    if (permit && BigInt(permit.earliest_ns) <= BigInt(stop.latest_ns))
+    }
+    if (permit && BigInt(permit.earliest_ns) <= BigInt(stop.latest_ns)) {
       missing.push('The new permit is not shown committed after the original stop.');
-    if (launch && BigInt(launch.earliest_ns) <= BigInt(stop.latest_ns))
+    }
+    if (launch && BigInt(launch.earliest_ns) <= BigInt(stop.latest_ns)) {
       missing.push('The new launch is not shown after the original stop.');
+    }
   }
   if (frozen && start && BigInt(start.latest_ns) < frozen.thaw_earliest) {
     failures.push('The new execution asked for authority while the voter was frozen.');
@@ -1456,7 +1551,14 @@ export function assessProof10Outage(plan, evidence) {
     running_after_thaw_max_ns:
       frozen && runningAt !== null ? String(runningAt - frozen.thaw_earliest) : null,
   };
-  const verdict = failures.length ? 'failed' : missing.length ? 'inconclusive' : 'passed';
+  let verdict;
+  if (failures.length > 0) {
+    verdict = 'failed';
+  } else if (missing.length > 0) {
+    verdict = 'inconclusive';
+  } else {
+    verdict = 'passed';
+  }
   return {
     verdict,
     failures: [...new Set(failures)],
@@ -1495,7 +1597,7 @@ export function assessProof10Outage(plan, evidence) {
     outage:
       frozen &&
       Object.fromEntries(
-        Object.entries(frozen).map(([key, value]) => [key + '_ns', String(value)]),
+        Object.entries(frozen).map(([key, value]) => [`${key}_ns`, String(value)]),
       ),
     separation,
     elapsed,
@@ -1517,13 +1619,17 @@ async function main(argv) {
   const listing = spawnSync(labPath, ['list'], { encoding: 'utf8', timeout: 60_000 });
   requireOutage(
     listing.status === 0,
-    'lab list refused the lab home: ' + String(listing.stderr).trim(),
+    `lab list refused the lab home: ${String(listing.stderr).trim()}`,
   );
   labSlotsReady(listing.stdout, slots);
   // As tools/lab/lab does, Lima sees no LIMA_* or LIMACTL_* setting but the home.
-  for (const key of Object.keys(process.env)) if (/^LIMA(CTL)?_/.test(key)) delete process.env[key];
+  for (const key of Object.keys(process.env)) {
+    if (/^LIMA(CTL)?_/.test(key)) {
+      delete process.env[key];
+    }
+  }
   process.env.LIMA_HOME = realpathSync(home);
-  const receipt = JSON.parse(read(options.receiptPath, 262144));
+  const receipt = JSON.parse(read(options.receiptPath, 262_144));
   const plan = proof10OutagePlan(receipt, {
     ...options,
     receiptPath: realpathSync(options.receiptPath),

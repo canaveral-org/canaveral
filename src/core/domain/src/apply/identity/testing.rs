@@ -3,7 +3,7 @@
 //! the codes Identity uses.
 
 // Only other owners' unit tests use it; feature builds compile it unused.
-#![cfg_attr(not(test), allow(dead_code))]
+#![cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 
 use super::grant::{Grant, GrantActor};
 use super::*;

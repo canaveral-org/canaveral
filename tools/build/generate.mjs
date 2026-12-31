@@ -40,7 +40,7 @@ export const steps = [
       'src/sdk/rust/src/generated/',
       'docs/api-reference.md',
       ...['access', 'cluster', 'compute', 'foundation', 'networking', 'storage'].map(
-        (area) => 'src/sdk/rust/src/' + area + '/operations.rs',
+        (area) => `src/sdk/rust/src/${area}/operations.rs`,
       ),
     ],
   },
@@ -62,12 +62,16 @@ export function defaultRunner({ command, args, cwd }) {
 
 function outputFiles(root, output) {
   const path = join(root, output);
-  if (!output.endsWith('/')) return [output];
-  if (!existsSync(path)) return [];
+  if (!output.endsWith('/')) {
+    return [output];
+  }
+  if (!existsSync(path)) {
+    return [];
+  }
   return readdirSync(path, { recursive: true })
     .map((name) => output + String(name).split(sep).join('/'))
     .filter((name) => statSync(join(root, name)).isFile())
-    .sort();
+    .toSorted();
 }
 
 /// Each output of each step exists and names its generator: in its header,
@@ -79,7 +83,9 @@ export function checkMarkers(root, list = steps) {
   for (const step of list) {
     for (const output of step.outputs) {
       const files = outputFiles(root, output);
-      if (!files.length) problems.push(`${output}: missing output of ${step.generator}`);
+      if (files.length === 0) {
+        problems.push(`${output}: missing output of ${step.generator}`);
+      }
       for (const file of files) {
         if (!existsSync(join(root, file))) {
           problems.push(`${file}: missing output of ${step.generator}`);
@@ -126,9 +132,13 @@ export function contractLiterals(root) {
   const literals = new Map();
   for (const [path, item] of Object.entries(document.paths ?? {})) {
     literals.set(path, 'path template');
-    if (prefix) literals.set(prefix + path, 'path template');
+    if (prefix) {
+      literals.set(prefix + path, 'path template');
+    }
     for (const operation of Object.values(item ?? {})) {
-      if (operation?.operationId) literals.set(operation.operationId, 'operationId');
+      if (operation?.operationId) {
+        literals.set(operation.operationId, 'operationId');
+      }
     }
   }
   return literals;
@@ -136,12 +146,19 @@ export function contractLiterals(root) {
 
 function walk(root, directory, out) {
   const path = join(root, directory);
-  if (!existsSync(path)) return;
+  if (!existsSync(path)) {
+    return;
+  }
   for (const entry of readdirSync(path, { withFileTypes: true })) {
-    if (entry.name === 'target' || entry.name.startsWith('.')) continue;
+    if (entry.name === 'target' || entry.name.startsWith('.')) {
+      continue;
+    }
     const name = `${directory}/${entry.name}`;
-    if (entry.isDirectory()) walk(root, name, out);
-    else if (entry.isFile()) out.push(name);
+    if (entry.isDirectory()) {
+      walk(root, name, out);
+    } else if (entry.isFile()) {
+      out.push(name);
+    }
   }
 }
 
@@ -155,7 +172,9 @@ export function rustSources(root) {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
-    if (resolve(top) !== resolve(root)) throw new Error('not the top level');
+    if (resolve(top) !== resolve(root)) {
+      throw new Error('not the top level');
+    }
     files = execFileSync('git', ['ls-files', '-z', '--', 'src/core', 'src/apps'], {
       cwd: root,
       encoding: 'utf8',
@@ -165,26 +184,38 @@ export function rustSources(root) {
       .filter(Boolean);
   } catch {
     files = [];
-    for (const directory of ['src/core', 'src/apps']) walk(root, directory, files);
+    for (const directory of ['src/core', 'src/apps']) {
+      walk(root, directory, files);
+    }
   }
-  return files.filter((file) => file.endsWith('.rs') && existsSync(join(root, file))).sort();
+  return files.filter((file) => file.endsWith('.rs') && existsSync(join(root, file))).toSorted();
 }
 
 // Lines of `#[cfg(test)]` items, which rustfmt closes at the item's indent.
 function testLines(lines) {
   const skipped = new Set();
   for (let index = 0; index < lines.length; index++) {
-    if (!/^#\[cfg\((?:all\()?test\b/.test(lines[index].trim())) continue;
+    if (!/^#\[cfg\((?:all\()?test\b/.test(lines[index].trim())) {
+      continue;
+    }
     let item = index + 1;
-    while (item < lines.length && /^\s*#\[/.test(lines[item])) item++;
-    if (item >= lines.length) break;
+    while (item < lines.length && /^\s*#\[/.test(lines[item])) {
+      item++;
+    }
+    if (item >= lines.length) {
+      break;
+    }
     const indent = /^\s*/.exec(lines[item])[0];
     let end = item;
     if (lines[item].trimEnd().endsWith('{')) {
-      while (end + 1 < lines.length && lines[end + 1] !== `${indent}}`) end++;
+      while (end + 1 < lines.length && lines[end + 1] !== `${indent}}`) {
+        end++;
+      }
       end++;
     }
-    for (let line = index; line <= end && line < lines.length; line++) skipped.add(line);
+    for (let line = index; line <= end && line < lines.length; line++) {
+      skipped.add(line);
+    }
     index = end;
   }
   return skipped;
@@ -196,20 +227,25 @@ const stringLiteral = /"((?:[^"\\\n]|\\.)*)"/g;
 /// of the contract, outside comments and `#[cfg(test)]` items.
 export function literalViolations(file, text, literals) {
   const lines = text.split('\n');
-  if (marker.test(lines.slice(0, markerLines).join('\n'))) return [];
+  if (marker.test(lines.slice(0, markerLines).join('\n'))) {
+    return [];
+  }
   const skipped = testLines(lines);
   const found = [];
-  lines.forEach((line, index) => {
-    if (skipped.has(index)) return;
+  for (const [index, line] of lines.entries()) {
+    if (skipped.has(index)) {
+      continue;
+    }
     const code = line.trimStart().startsWith('//') ? '' : line;
     for (const match of code.matchAll(stringLiteral)) {
       const kind = literals.get(match[1]);
-      if (kind)
+      if (kind) {
         found.push(
           `${file}:${index + 1}: the ${kind} "${match[1]}" is written by hand; use the generated canaveral_api::OperationId or OPERATIONS`,
         );
+      }
     }
-  });
+  }
   return found;
 }
 
@@ -219,7 +255,9 @@ export function guard(root, { files = rustSources(root) } = {}) {
   const literals = contractLiterals(root);
   const problems = [];
   for (const file of files) {
-    if (allowed.some((pattern) => pattern.test(file))) continue;
+    if (allowed.some((pattern) => pattern.test(file))) {
+      continue;
+    }
     problems.push(...literalViolations(file, readFileSync(join(root, file), 'utf8'), literals));
   }
   return problems;
@@ -242,9 +280,13 @@ export function main(
   }
   if (flags.has('--guard')) {
     const problems = guard(root);
-    problems.forEach((problem) => error(problem));
-    if (!problems.length) log('No handwritten route or operation inventory.');
-    return problems.length ? 1 : 0;
+    for (const problem of problems) {
+      error(problem);
+    }
+    if (problems.length === 0) {
+      log('No handwritten route or operation inventory.');
+    }
+    return problems.length > 0 ? 1 : 0;
   }
   if (!flags.has('--check')) {
     for (const step of steps) {
@@ -270,8 +312,10 @@ export function main(
     }
   }
   const problems = [...checkMarkers(root), ...guard(root)];
-  problems.forEach((problem) => error(problem));
-  return failed || problems.length ? 1 : 0;
+  for (const problem of problems) {
+    error(problem);
+  }
+  return failed || problems.length > 0 ? 1 : 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

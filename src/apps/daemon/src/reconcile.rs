@@ -601,7 +601,7 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
         let view = self.run_view(store, work).await?;
         let path = self.path(work);
         let mut journal = read_journal(&path)?;
-        if journal.pending != pending || !view.tracked.is_some_and(|run| run.hold.is_some()) {
+        if journal.pending != pending || view.tracked.is_none_or(|run| run.hold.is_none()) {
             return Ok(false);
         }
         self.update_run(
@@ -874,7 +874,9 @@ impl<D: WorkloadDriver, A: AttachmentPort> Reconciler<D, A> {
                         PlacementDecision::Blocked { reason, .. } => {
                             return Ok(ReconcileStep::PlacementBlocked(reason));
                         }
-                        _ => return Err(ReconcileError::RemoteDispatchUnavailable),
+                        PlacementDecision::Place { .. } => {
+                            return Err(ReconcileError::RemoteDispatchUnavailable);
+                        }
                     }
                     return Ok(ReconcileStep::Progress);
                 }

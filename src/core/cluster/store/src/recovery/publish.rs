@@ -271,7 +271,10 @@ pub async fn publish(
 /// has been published yet, stage one and rename it into place under a
 /// staged witness. Returns the witness now on disk and the receipt this
 /// attempt staged, if any.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn prepare(
     tx: &Connection,
     seed: &SeedReceipt,
@@ -608,8 +611,8 @@ fn stage(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+        options.mode(0o600)
+    };
     let mut file = options
         .open(&staging)
         .map_err(|_| StoreError::Unavailable)?;

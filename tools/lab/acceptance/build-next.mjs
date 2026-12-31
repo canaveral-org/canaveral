@@ -54,13 +54,18 @@ try {
     ['build', '--locked', '-p', 'canaverald', '--features', 'lab-acme-authority'],
     { stdio: 'inherit' },
   );
-  if (built.status !== 0) throw new Error('Could not build the upgrade candidate');
+  if (built.status !== 0) {
+    throw new Error('Could not build the upgrade candidate');
+  }
   const next = join(output, 'canaverald-next');
   copyFileSync('target/debug/canaverald', next);
-  if (spawnSync('strip', ['--strip-debug', next], { stdio: 'inherit' }).status !== 0)
+  if (spawnSync('strip', ['--strip-debug', next], { stdio: 'inherit' }).status !== 0) {
     throw new Error('Could not strip the upgrade candidate');
+  }
   writeFileSync(join(output, 'version'), nextVersion);
 } finally {
-  paths.forEach((path, index) => writeFileSync(path, [manifest, lock, limits, settings][index]));
+  for (const [index, path] of paths.entries()) {
+    writeFileSync(path, [manifest, lock, limits, settings][index]);
+  }
   copyFileSync(join(output, 'canaverald-old'), 'target/debug/canaverald');
 }

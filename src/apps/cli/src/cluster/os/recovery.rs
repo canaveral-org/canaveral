@@ -145,7 +145,7 @@ mod tests {
     fn a_disk_gets_only_its_own_keys_and_the_newest_first() {
         let directory = tempfile::tempdir().unwrap();
         let mut made = Vec::new();
-        for number in 0..10u64 {
+        for number in 0..10_u64 {
             let (key, path) =
                 create(directory.path(), &format!("{number}"), "node-1", "SN1").unwrap();
             let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + number);

@@ -10,10 +10,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub const CASE: &str = "containerd_directory_bindings_survive_reopen_and_gate_task_release";
-pub const RECOVERY_CASE: &str = "containerd_directory_loss_allows_only_owned_containment";
+pub(crate) const CASE: &str = "containerd_directory_bindings_survive_reopen_and_gate_task_release";
+pub(crate) const RECOVERY_CASE: &str = "containerd_directory_loss_allows_only_owned_containment";
 
-pub fn run(
+pub(crate) fn run(
     root: &Path,
     project: RegistryProject,
     request: impl Fn(u64) -> Request,
@@ -203,7 +203,7 @@ pub fn run(
         Outcome::Refused(Refusal::StaleExecution)
     );
     assert_eq!(ctr(root, &["containers", "list", "--quiet"]), owned);
-    assert!(ctr(root, &["tasks", "list", "--quiet"]).is_empty());
+    assert_eq!(ctr(root, &["tasks", "list", "--quiet"]), "");
 
     let staged = root.join("directory-mount-substituted");
     fs::write(root.join("substitute-directory-mount"), []).unwrap();
@@ -217,7 +217,7 @@ pub fn run(
         "fixture did not prepare a task with the substitute"
     );
     assert_eq!(fs::metadata(&media).unwrap().ino(), original_inode);
-    assert!(ctr(root, &["tasks", "list", "--quiet"]).is_empty());
+    assert_eq!(ctr(root, &["tasks", "list", "--quiet"]), "");
     assert_eq!(ctr(root, &["containers", "list", "--quiet"]), owned);
     assert!(
         !config.join("ran").exists(),
@@ -255,14 +255,14 @@ pub fn run(
             .unwrap(),
         Outcome::CachePruned
     );
-    assert!(ctr(root, &["containers", "list", "--quiet"]).is_empty());
-    assert!(ctr(root, &["tasks", "list", "--quiet"]).is_empty());
+    assert_eq!(ctr(root, &["containers", "list", "--quiet"]), "");
+    assert_eq!(ctr(root, &["tasks", "list", "--quiet"]), "");
     fs::remove_dir_all(sources).unwrap();
     fs::remove_file(staged).unwrap();
     println!("{CASE} passed");
 }
 
-pub fn recover(
+pub(crate) fn recover(
     root: &Path,
     project: RegistryProject,
     request: impl Fn(u64) -> Request,
@@ -364,7 +364,7 @@ pub fn recover(
         runtime.stop(request(4), floors).unwrap(),
         Outcome::Applied(Effect::Stop)
     );
-    assert!(ctr(root, &["tasks", "list", "--quiet"]).is_empty());
+    assert_eq!(ctr(root, &["tasks", "list", "--quiet"]), "");
     let observation = runtime.observe_current(execution, floors).unwrap();
     assert!(!observation.held);
     assert!(matches!(observation.replica, Lifecycle::Absent { .. }));
@@ -379,8 +379,8 @@ pub fn recover(
     let observation = runtime.observe_current(execution, floors).unwrap();
     assert!(!observation.held);
     assert!(matches!(observation.replica, Lifecycle::Absent { .. }));
-    assert!(ctr(root, &["containers", "list", "--quiet"]).is_empty());
-    assert!(ctr(root, &["tasks", "list", "--quiet"]).is_empty());
+    assert_eq!(ctr(root, &["containers", "list", "--quiet"]), "");
+    assert_eq!(ctr(root, &["tasks", "list", "--quiet"]), "");
     assert!(
         !ctr(root, &["snapshots", "list"])
             .lines()

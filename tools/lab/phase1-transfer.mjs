@@ -10,12 +10,15 @@ export function read(path, limit) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || !stat.size || stat.size > limit)
+    if (!stat.isFile() || stat.size === 0 || stat.size > limit) {
       throw new Error('Expected a bounded, regular build file.');
+    }
     const bytes = Buffer.alloc(stat.size);
     for (let at = 0; at < bytes.length;) {
       const n = readSync(fd, bytes, at, bytes.length - at);
-      if (!n) throw new Error('Build file truncated during read.');
+      if (!n) {
+        throw new Error('Build file truncated during read.');
+      }
       at += n;
     }
     return bytes;
@@ -28,18 +31,24 @@ export function read(path, limit) {
 // sampling round starts. It goes when the last one finishes.
 const inFlight = new Set();
 function cancelInFlight() {
-  for (const cancel of inFlight) cancel();
+  for (const cancel of inFlight) {
+    cancel();
+  }
 }
 function own(cancel) {
   inFlight.add(cancel);
   for (const signal of ['SIGTERM', 'SIGINT']) {
     // once: a repeated signal keeps its default action. A later transfer
     // registers the listener again.
-    if (!process.listeners(signal).includes(cancelInFlight)) process.once(signal, cancelInFlight);
+    if (!process.listeners(signal).includes(cancelInFlight)) {
+      process.once(signal, cancelInFlight);
+    }
   }
   return () => {
     inFlight.delete(cancel);
-    if (inFlight.size) return;
+    if (inFlight.size > 0) {
+      return;
+    }
     process.off('SIGTERM', cancelInFlight);
     process.off('SIGINT', cancelInFlight);
   };
@@ -90,7 +99,9 @@ export async function transfer(
       try {
         process.kill(-child.pid, 'SIGKILL');
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if (error.code !== 'ESRCH') {
+          throw error;
+        }
       }
     }
   }
@@ -99,8 +110,11 @@ export async function transfer(
   let output = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
-    if (output.length + chunk.length > outputLimit) cancel();
-    else output += chunk;
+    if (output.length + chunk.length > outputLimit) {
+      cancel();
+    } else {
+      output += chunk;
+    }
   });
   try {
     const [exit, sent] = await Promise.allSettled([

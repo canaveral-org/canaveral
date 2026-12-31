@@ -128,11 +128,15 @@ function platformTool(name, top) {
   if (!platformCache.has(name)) {
     let found = null;
     for (const directory of (process.env.PATH ?? '').split(delimiter)) {
-      if (!isAbsolute(directory)) continue;
+      if (!isAbsolute(directory)) {
+        continue;
+      }
       const path = join(directory, name);
       try {
         accessSync(path, constants.X_OK);
-        if (!statSync(path).isFile()) continue;
+        if (!statSync(path).isFile()) {
+          continue;
+        }
       } catch {
         continue;
       }
@@ -142,10 +146,12 @@ function platformTool(name, top) {
     platformCache.set(name, found);
   }
   const path = platformCache.get(name);
-  if (path === null) return null;
+  if (path === null) {
+    return null;
+  }
   for (const candidate of [path, realpathSync(path)]) {
     assert.ok(
-      !candidate.startsWith(top + '/') && !/\/c(?:nv|vl)-upgrade-/.test(candidate),
+      !candidate.startsWith(`${top}/`) && !/\/c(?:nv|vl)-upgrade-/.test(candidate),
       `${name} resolves into a fixture`,
     );
   }
@@ -235,7 +241,7 @@ const absolutePaths = (text) =>
         ),
       ].map((match) => match[0]),
     ),
-  ].sort();
+  ].toSorted();
 
 // A provisioned lab guest: marker, Lima hostname, synced source with the mesh
 // provisioner, the lab container runtime and both releases' staged inputs.
@@ -282,12 +288,12 @@ function guestWorld(t, overrides = {}) {
   }
   write(
     'opt/canaveral-container-runtime/binaries.sha256',
-    ['containerd', 'ctr', 'containerd-shim-runc-v2', 'runc']
+    `${['containerd', 'ctr', 'containerd-shim-runc-v2', 'runc']
       .map(
         (tool) =>
           `${sha(readFileSync(join(G, 'opt/canaveral-container-runtime/bin', tool)))}  bin/${tool}`,
       )
-      .join('\n') + '\n',
+      .join('\n')}\n`,
   );
   write('opt/canaveral-container-runtime/version', '2.4.2\n');
   for (const release of ['old', 'new']) {
@@ -302,12 +308,18 @@ function guestWorld(t, overrides = {}) {
       0o755,
     );
   }
-  for (const name of commands) writeFileSync(join(bin, name), shim(name, top), { mode: 0o755 });
-  for (const name of readers) symlinkSync(requiredTool(name, top), join(bin, name));
-  for (const name of writers)
+  for (const name of commands) {
+    writeFileSync(join(bin, name), shim(name, top), { mode: 0o755 });
+  }
+  for (const name of readers) {
+    symlinkSync(requiredTool(name, top), join(bin, name));
+  }
+  for (const name of writers) {
     writeFileSync(join(bin, name), confined(name, requiredTool(name, top)), { mode: 0o755 });
+  }
   writeFileSync(join(G, '.calls'), '');
-  const { subtree, ...initial } = overrides;
+  const initial = { ...overrides };
+  delete initial.subtree;
   writeFileSync(
     join(G, '.world.json'),
     JSON.stringify({
@@ -465,7 +477,9 @@ function formed(t, overrides) {
 let shared;
 // One full rehearsal reused by the evidence and grading tests.
 function rehearsal(t) {
-  if (shared) return shared;
+  if (shared) {
+    return shared;
+  }
   const fixture = formed({ after: () => {} });
   const outputs = { preflightSeen: true };
   outputs.rc1 = fixture.ok('snapshot', 'rc1-ready');
@@ -475,8 +489,9 @@ function rehearsal(t) {
   outputs.executor = fixture.ok('snapshot', 'executor-restarted');
   const evidence = join(fixture.top, 'evidence');
   mkdirSync(evidence);
-  for (const name of Object.keys(FILES))
+  for (const name of Object.keys(FILES)) {
     writeFileSync(join(evidence, FILES[name]), outputs[name].stdout);
+  }
   shared = {
     fixture,
     outputs,
@@ -487,7 +502,9 @@ function rehearsal(t) {
   return shared;
 }
 process.on('exit', () => {
-  if (shared) rmSync(shared.fixture.top, { recursive: true, force: true });
+  if (shared) {
+    rmSync(shared.fixture.top, { recursive: true, force: true });
+  }
 });
 
 // Every phase on a formed guest; the world is changed before the executor restart.
@@ -512,7 +529,9 @@ function unpolledRehearsal() {
   return unpolled;
 }
 process.on('exit', () => {
-  if (unpolled) rmSync(unpolled.fixture.top, { recursive: true, force: true });
+  if (unpolled) {
+    rmSync(unpolled.fixture.top, { recursive: true, force: true });
+  }
 });
 
 const evidenceOf = (records) => ({
@@ -536,7 +555,7 @@ test('service upgrade test fake runs on an allowlisted PATH and rewrites every g
       assert.ok(lstatSync(path).isSymbolicLink(), name);
       const target = readlinkSync(path);
       assert.ok(
-        isAbsolute(target) && !target.startsWith(fixture.top + '/'),
+        isAbsolute(target) && !target.startsWith(`${fixture.top}/`),
         `${name} links to ${target}`,
       );
       continue;
@@ -549,7 +568,9 @@ test('service upgrade test fake runs on an allowlisted PATH and rewrites every g
         `${name} runs itself: ${line}`,
       );
     }
-    if (writers.includes(name)) assert.match(text, /\nexec '\/[^']+' "\$@"\n$/);
+    if (writers.includes(name)) {
+      assert.match(text, /\nexec '\/[^']+' "\$@"\n$/);
+    }
   }
   // A writer refuses a path outside the guest and leaves it alone.
   const outside = join(fixture.top, 'outside');
@@ -562,7 +583,7 @@ test('service upgrade test fake runs on an allowlisted PATH and rewrites every g
   assert.equal(readFileSync(outside, 'utf8'), 'keep');
   // The rewritten helper names no host path except the reviewed few.
   const rewritten = readFileSync(fixture.script, 'utf8');
-  assert.deepEqual(absolutePaths(rewritten), [...STILL_ABSOLUTE].sort());
+  assert.deepEqual(absolutePaths(rewritten), [...STILL_ABSOLUTE].toSorted());
 });
 
 test('service upgrade guest refuses before any change without the marker, a VM, the guest hostname or ARM64 Linux', async (t) => {
@@ -586,7 +607,9 @@ test('service upgrade guest refuses before any change without the marker, a VM, 
   await Promise.all(
     cases.map(async ([change, message]) => {
       const fixture = guestWorld(t, typeof change === 'function' ? {} : change);
-      if (typeof change === 'function') change(fixture);
+      if (typeof change === 'function') {
+        change(fixture);
+      }
       for (const step of ['preflight', 'stage', 'start-control', 'cleanup']) {
         const result = await fixture.runAsync(step);
         assert.notEqual(result.status, 0, step);
@@ -802,12 +825,14 @@ test('service upgrade stage claims the guest, verifies both binaries and refuses
   assert.deepEqual(sysctlWrites(fixture.calls()), []);
   // Each build's flags were read offline from its own help, and the daemon
   // was shown to refuse the operator's setup.
-  const probes = fixture
-    .calls()
-    .filter(([, , ...rest]) => rest.includes('--help'))
-    .map(([name, release, ...rest]) =>
-      `${release} ${name} ${rest.filter((arg) => arg !== '--help').join(' ')}`.trim(),
-    );
+  const probes = new Set(
+    fixture
+      .calls()
+      .filter(([, , ...rest]) => rest.includes('--help'))
+      .map(([name, release, ...rest]) =>
+        `${release} ${name} ${rest.filter((arg) => arg !== '--help').join(' ')}`.trim(),
+      ),
+  );
   for (const release of ['old', 'new']) {
     for (const probe of [
       'canaverald serve',
@@ -824,11 +849,11 @@ test('service upgrade stage claims the guest, verifies both binaries and refuses
       'canaveral permanent',
       'canaveral permanent service create',
     ]) {
-      assert.ok(probes.includes(`${release} ${probe}`), `${release} ${probe}`);
+      assert.ok(probes.has(`${release} ${probe}`), `${release} ${probe}`);
     }
   }
-  assert.ok(probes.includes('new canaveral permanent service watch'));
-  assert.ok(!probes.includes('old canaveral permanent service watch'));
+  assert.ok(probes.has('new canaveral permanent service watch'));
+  assert.ok(!probes.has('old canaveral permanent service watch'));
   const again = fixture.run('stage', ...fixture.stageArgs());
   assert.equal(again.status, 1);
   assert.match(again.stdout, /already exists; run cleanup/);
@@ -841,8 +866,8 @@ test('service upgrade stage claims the guest, verifies both binaries and refuses
 
 test('service upgrade stage refuses a digest, build or version that differs from the inputs', async (t) => {
   const cases = [
-    [(fixture) => ({ oldSha: 'f'.repeat(64) }), /old canaverald digest differs/],
-    [(fixture) => ({ newCliSha: 'e'.repeat(64) }), /new canaveral digest differs/],
+    [() => ({ oldSha: 'f'.repeat(64) }), /old canaverald digest differs/],
+    [() => ({ newCliSha: 'e'.repeat(64) }), /new canaveral digest differs/],
     [(fixture) => ({ newSha: fixture.inputs.old.sha256 }), /four different SHA-256 digests/],
     [(fixture) => ({ oldCliSha: fixture.inputs.old.sha256 }), /four different SHA-256 digests/],
     [() => ({ newBuild: OLD_BUILD }), /two different hexadecimal build IDs/],
@@ -1156,7 +1181,7 @@ test('service upgrade guest sends every operator command through the staged cana
   const calls = fixture.calls();
   // canaverald answered only its version, help and local status.
   for (const [name, , ...rest] of calls.filter(([name]) => name === 'canaverald')) {
-    const command = rest.filter((arg, i) => arg !== '--output' && rest[i - 1] !== '--output')[0];
+    const command = rest.find((arg, i) => arg !== '--output' && rest[i - 1] !== '--output');
     assert.ok(
       rest.includes('--help') || ['--version', 'status'].includes(command),
       `${name} ${rest.join(' ')}`,
@@ -1248,7 +1273,9 @@ test('service upgrade guest snapshots identity, PID, cgroup, DNS and the journal
   assert.equal(executor.task.dns.cnv.rcode, 'noerror');
   assert.equal(executor.journal_envelope, 'CNVREPL5');
   for (const [name, result] of Object.entries(outputs)) {
-    if (typeof result !== 'object') continue;
+    if (typeof result !== 'object') {
+      continue;
+    }
     assert.ok(
       !result.stdout.includes(TOKEN) && !result.stderr.includes(TOKEN),
       `${name} leaked the session token`,
@@ -1465,7 +1492,7 @@ test('service upgrade cleanup keeps its root and fails while a mount or workload
   const report = result.json();
   assert.equal(report.ok, false);
   assert.ok(report.failures.some((reason) => /is still populated/.test(reason)));
-  assert.ok(report.failures.some((reason) => reason === `could not unmount ${images}`));
+  assert.ok(report.failures.includes(`could not unmount ${images}`));
   assert.ok(report.failures.some((reason) => /mounts remain under/.test(reason)));
   assert.ok(existsSync(join(fixture.root, 'claim.json')));
   // The sysctls are restored even while the root stays for another cleanup.
@@ -1519,7 +1546,9 @@ test('service upgrade grading passes the expected upgrade and claims no PID cont
 test('service upgrade grading fails a changed task PID, a restarted executor or an exit at the daemon upgrade', (t) => {
   const { records } = rehearsal(t);
   const allBuilds = (change) => (value) => {
-    for (const name of ['rc1', 'daemon', 'executor']) change(value[name].builds);
+    for (const name of ['rc1', 'daemon', 'executor']) {
+      change(value[name].builds);
+    }
   };
   const cases = [
     [
@@ -1555,9 +1584,9 @@ test('service upgrade grading fails a changed task PID, a restarted executor or 
     [
       'daemon.transition',
       (value) => {
-        value.daemonTransition.samples.forEach((sample) => {
+        for (const sample of value.daemonTransition.samples) {
           sample.serve = 'active';
-        });
+        }
       },
     ],
     // A contradiction fails even beside an unreadable sample.
@@ -1643,7 +1672,7 @@ test('service upgrade grading fails a changed task PID, a restarted executor or 
     [
       'rc1.task',
       (value) => {
-        value.rc1.task.cgroup = '/system.slice/other/' + value.rc1.task.id;
+        value.rc1.task.cgroup = `/system.slice/other/${value.rc1.task.id}`;
       },
     ],
     [
@@ -1836,7 +1865,9 @@ test('service upgrade grading is inconclusive on missing evidence or an unseen f
   unreadTasks.rc1.task = null;
   assert.equal(statusOf(grade(evidenceOf(unreadTasks)), 'rc1.task'), 'inconclusive');
   const noIsolation = clone(records);
-  for (const sample of noIsolation.daemonTransition.samples) delete sample.containerd;
+  for (const sample of noIsolation.daemonTransition.samples) {
+    delete sample.containerd;
+  }
   assert.equal(statusOf(grade(evidenceOf(noIsolation)), 'daemon.isolation'), 'inconclusive');
   const noHttp = clone(records);
   noHttp.rc1.task.http = 'failed';

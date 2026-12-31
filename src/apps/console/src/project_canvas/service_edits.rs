@@ -105,7 +105,7 @@ impl ServiceEdit {
                 || {
                     self.fields
                         .iter()
-                        .all(|field| field.matches(spec, &field.value))
+                        .all(|field| field.matches(spec, field.value.as_ref()))
                 },
                 |link| link.same(spec),
             )
@@ -124,14 +124,14 @@ impl ServiceEdit {
 
     fn field_conflicts(&self, field: &Field, spec: &Value) -> bool {
         field.conflicts(spec)
-            || (self.reverted.contains(&field.path) && !field.matches(spec, &field.value))
+            || (self.reverted.contains(&field.path) && !field.matches(spec, field.value.as_ref()))
     }
 
     pub(super) fn confirm_was_undone(&mut self, spec: &Value) {
         self.reverted = self
             .fields
             .iter()
-            .filter(|field| !field.matches(spec, &field.value))
+            .filter(|field| !field.matches(spec, field.value.as_ref()))
             .map(|field| field.path.clone())
             .collect();
         self.link_reverted = self.link.as_ref().is_some_and(|link| !link.same(spec));
@@ -393,14 +393,13 @@ impl Field {
         }
     }
 
-    fn matches(&self, spec: &Value, value: &Option<Value>) -> bool {
+    fn matches(&self, spec: &Value, value: Option<&Value>) -> bool {
         let present = |value: &Value| !value.is_null();
-        self.current(spec).filter(|value| present(value))
-            == value.as_ref().filter(|value| present(value))
+        self.current(spec).filter(|value| present(value)) == value.filter(|value| present(value))
     }
 
     fn conflicts(&self, spec: &Value) -> bool {
-        !self.matches(spec, &self.before) && !self.matches(spec, &self.value)
+        !self.matches(spec, self.before.as_ref()) && !self.matches(spec, self.value.as_ref())
     }
 
     fn current<'a>(&self, spec: &'a Value) -> Option<&'a Value> {
@@ -600,13 +599,13 @@ pub(super) struct EditDraft {
 }
 
 impl EditDraft {
-    pub fn ready(&self) -> bool {
+    pub(super) fn ready(&self) -> bool {
         !self.edit.incomplete()
             && (matches!(self.state, EditState::Draft | EditState::Failed(_))
                 || matches!(self.state, EditState::Reading(read) if read.expired))
     }
 
-    pub fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         matches!(self.state, EditState::Sent)
             || matches!(self.state, EditState::Reading(read) if !read.expired)
     }

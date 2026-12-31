@@ -750,10 +750,10 @@ struct Rng(u64);
 impl Rng {
     fn next(&mut self, bound: u64) -> u64 {
         // SplitMix64 output permutation. No low-bit alternation.
-        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut x = self.0;
-        x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         (x ^ (x >> 31)) % bound
     }
 
@@ -1147,10 +1147,10 @@ fn check_sequence(seed: u64, sequence: &[Step]) -> [bool; 6] {
                 });
                 match (oracle, actual) {
                     (Ok(loan), PlacementDecision::Place { borrowed, .. }) => {
-                        assert_eq!(loan, borrowed)
+                        assert_eq!(loan, borrowed);
                     }
                     (Err(expected_reason), PlacementDecision::Blocked { reason, .. }) => {
-                        assert_eq!(expected_reason, reason)
+                        assert_eq!(expected_reason, reason);
                     }
                     result => panic!("oracle/placement mismatch: {result:?}"),
                 }
@@ -1214,7 +1214,7 @@ fn check_sequence(seed: u64, sequence: &[Step]) -> [bool; 6] {
         }
         match planned {
             Some(_) if stale => {
-                assert_eq!(outcome, Applied::Rejected(ErrorCode::VersionConflict))
+                assert_eq!(outcome, Applied::Rejected(ErrorCode::VersionConflict));
             }
             Some(PlacementDecision::Place { node, borrowed, .. }) => {
                 let Mutation::Assign { workload_id, .. } = mutation else {
@@ -1230,7 +1230,7 @@ fn check_sequence(seed: u64, sequence: &[Step]) -> [bool; 6] {
                 );
             }
             Some(PlacementDecision::Blocked { reason, .. }) => {
-                assert_eq!(outcome, Applied::Rejected(reason))
+                assert_eq!(outcome, Applied::Rejected(reason));
             }
             None => {}
         }
@@ -1298,32 +1298,27 @@ fn generated_cluster_commands_preserve_capacity() {
     for seed in requested.map_or_else(|| (72_001..72_193).collect::<Vec<_>>(), |seed| vec![seed]) {
         eprintln!("scheduler ledger seed {seed}");
         let mut sequence = generate(seed);
-        match std::panic::catch_unwind(|| check_sequence(seed, &sequence)) {
-            Ok(found) => {
-                for (total, found) in observed.iter_mut().zip(found) {
-                    *total |= found;
-                }
+        if let Ok(found) = std::panic::catch_unwind(|| check_sequence(seed, &sequence)) {
+            for (total, found) in observed.iter_mut().zip(found) {
+                *total |= found;
             }
-            Err(_) => {
-                let mut keep = sequence.len() / 2;
-                while keep > 0 {
-                    let mut start = 0;
-                    while start < sequence.len() {
-                        let end = (start + keep).min(sequence.len());
-                        let mut reduced = sequence.clone();
-                        reduced.drain(start..end);
-                        if std::panic::catch_unwind(|| check_sequence(seed, &reduced)).is_err() {
-                            sequence = reduced;
-                        } else {
-                            start = end;
-                        }
+        } else {
+            let mut keep = sequence.len() / 2;
+            while keep > 0 {
+                let mut start = 0;
+                while start < sequence.len() {
+                    let end = (start + keep).min(sequence.len());
+                    let mut reduced = sequence.clone();
+                    reduced.drain(start..end);
+                    if std::panic::catch_unwind(|| check_sequence(seed, &reduced)).is_err() {
+                        sequence = reduced;
+                    } else {
+                        start = end;
                     }
-                    keep /= 2;
                 }
-                panic!(
-                    "ledger property failed with seed {seed}, minimized sequence: {sequence:#?}"
-                );
+                keep /= 2;
             }
+            panic!("ledger property failed with seed {seed}, minimized sequence: {sequence:#?}");
         }
     }
     if requested.is_none() {
@@ -2283,8 +2278,15 @@ fn http_denial(who: Who) -> ErrorCode {
 fn expected(case: AccessCase, who: Who) -> Result<(), ErrorCode> {
     match (case, who) {
         (AccessCase::Report | AccessCase::Rotate | AccessCase::ConfirmSet, Who::SelfNode)
-        | (AccessCase::Activate | AccessCase::ReplaceKey | AccessCase::PublishCa, Who::Control)
-        | (AccessCase::Assign | AccessCase::Unassign | AccessCase::Hold, Who::Control)
+        | (
+            AccessCase::Activate
+            | AccessCase::ReplaceKey
+            | AccessCase::PublishCa
+            | AccessCase::Assign
+            | AccessCase::Unassign
+            | AccessCase::Hold,
+            Who::Control,
+        )
         | (AccessCase::Enrol, Who::Join)
         | (
             AccessCase::Configure
@@ -3249,7 +3251,7 @@ impl mutation::PlacementHolds for StubHolds {
         }
     }
 
-    fn consume(&self, _: &mut mutation::Plan, _: &impl Reader, _: Uuid, _: ()) -> Decision<()> {
+    fn consume(&self, _: &mut mutation::Plan, _: &impl Reader, _: Uuid, (): ()) -> Decision<()> {
         Ok(())
     }
 
@@ -3460,13 +3462,13 @@ fn placement_at_cluster_scale() {
     // All candidates qualify so the evaluation inspects every ledger entry.
     let mut nodes = Vec::new();
     let mut ledgers = Vec::new();
-    for index in 1..=1_000u128 {
+    for index in 1..=1_000_u128 {
         let actor = NodeActor {
             node_id: id(index),
             incarnation: 1,
         };
         nodes.push(node(actor, false));
-        let reservations = (0..100u128)
+        let reservations = (0..100_u128)
             .map(|job| {
                 let workload_id = id(100_000 + 100 * index + job);
                 (
@@ -4957,7 +4959,7 @@ fn operator_cannot_commit_a_malformed_or_conflicting_mesh_endpoint() {
     let key = STANDARD.encode([96; 32]);
     let first = PublicNodeIdentity {
         endpoints: vec![format!("wg://{common}")],
-        mesh_public_key: key.clone(),
+        mesh_public_key: key,
         ..original.cluster.identity.clone()
     };
     for (serial, invalid) in [
@@ -5036,7 +5038,7 @@ fn operator_cannot_commit_a_malformed_or_conflicting_mesh_endpoint() {
     );
 
     let mut other = fixture_node(&tx, SECOND);
-    for (serial, endpoint) in [(37, format!("wg://{common}")), (38, common.to_string())] {
+    for (serial, endpoint) in [(37, format!("wg://{common}")), (38, common.to_owned())] {
         other.cluster.identity.endpoints = vec![endpoint];
         other.cluster.identity.mesh_public_key = STANDARD.encode([97; 32]);
         put_node(&mut tx, other.clone());

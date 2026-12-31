@@ -35,8 +35,11 @@ export function openList(file) {
   function change(item) {
     const body = JSON.stringify(item);
     transaction(() => {
-      if (item.deleted) drop.run(item.id);
-      else save.run(item.id, body);
+      if (item.deleted) {
+        drop.run(item.id);
+      } else {
+        save.run(item.id, body);
+      }
       enqueue.run(randomUUID(), body);
     });
   }
@@ -52,14 +55,21 @@ export function openList(file) {
     },
     update(id, watched) {
       const row = find.get(id);
-      if (!row) return false;
+      if (!row) {
+        return false;
+      }
       const item = JSON.parse(row.body);
-      if (watched === null) change({ id, deleted: true });
-      else if (item.watched !== watched) change({ ...item, watched });
+      if (watched === null) {
+        change({ id, deleted: true });
+      } else if (item.watched !== watched) {
+        change({ ...item, watched });
+      }
       return true;
     },
     async sync(remote) {
-      if (syncing) return;
+      if (syncing) {
+        return;
+      }
       syncing = true;
       try {
         for (let row; (row = next.get());) {
@@ -76,7 +86,9 @@ export function openList(file) {
         if (!pending() && differs()) {
           transaction(() => {
             db.exec('DELETE FROM items');
-            for (const item of items) save.run(item.id, JSON.stringify(item));
+            for (const item of items) {
+              save.run(item.id, JSON.stringify(item));
+            }
           });
         }
         online = true;

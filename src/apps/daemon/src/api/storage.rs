@@ -264,13 +264,10 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
-        | (Database, &Method::PUT | &Method::PATCH | &Method::DELETE)
-        | (VolumeMove, &Method::PUT | &Method::DELETE)
-        | (VolumeMoveCopy, &Method::DELETE)
-        | (VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
-        | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
-        | (SecretsKey, &Method::POST)
-        | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
+        | (Database | Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
+        | (VolumeMove | VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
+        | (VolumeMoveCopy | Secret, &Method::DELETE)
+        | (SecretsKey, &Method::POST) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
     }
 }

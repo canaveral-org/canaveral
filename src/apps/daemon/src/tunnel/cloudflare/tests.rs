@@ -404,7 +404,7 @@ async fn route_replacement_has_only_private_origins_and_a_final_404() {
         assert_eq!(
             state.routes.as_ref().unwrap()["config"]["ingress"],
             json!([{"service": "http_status:404"}])
-        )
+        );
     });
 }
 
@@ -469,7 +469,7 @@ async fn zone_owns_the_apex_and_its_subdomains_only() {
                 .calls
                 .iter()
                 .any(|call| call.starts_with(&format!("GET /zones/{ZONE}?")))
-        )
+        );
     });
     let mut tunnel = intent();
     tunnel.id = Some(provider.ensure_tunnel(&tunnel).await.unwrap());

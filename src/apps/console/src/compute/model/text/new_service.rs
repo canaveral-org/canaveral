@@ -229,7 +229,7 @@ pub fn why(verdict: Verdict, left: &[&ImageProblem]) -> Vec<String> {
 
 /// The picture of the block, for who cannot see it.
 pub fn preview(name: &str, image: Option<&str>, count: u64) -> String {
-    let image = image.map(|image| format!(", {image}")).unwrap_or_default();
+    let image = image.map_or_default(|image| format!(", {image}"));
     format!(
         "{PREVIEW}: {name}{image}, {}, not created yet",
         copies(count)

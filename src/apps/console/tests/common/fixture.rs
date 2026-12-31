@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
 /// The contract of an installation with these operations.
-pub fn contract(operations: impl IntoIterator<Item = String>) -> Value {
+pub(crate) fn contract(operations: impl IntoIterator<Item = String>) -> Value {
     let paths: Map<_, _> = operations
         .into_iter()
         .map(|id| (format!("/{id}"), json!({ "get": { "operationId": id } })))
@@ -22,7 +22,7 @@ pub fn contract(operations: impl IntoIterator<Item = String>) -> Value {
 }
 
 /// Every operation of this Console but `without`.
-pub fn known(without: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn known(without: &str) -> impl Iterator<Item = String> + '_ {
     canaveral_sdk::routes()
         .map(|route| route.operation_id.to_owned())
         .filter(move |operation| operation != without)
@@ -30,7 +30,7 @@ pub fn known(without: &str) -> impl Iterator<Item = String> + '_ {
 
 /// A fake installation and profiles in a folder of their own. `store` is the
 /// session of the profile `default`.
-pub struct Fixture {
+pub(crate) struct Fixture {
     pub api: FakeApi,
     pub profiles: ProfileStore,
     pub store: SessionStore,
@@ -39,7 +39,7 @@ pub struct Fixture {
 
 /// A folder that only its owner can change, as the profile store and the
 /// daemon require. By default, others in the group can on Ubuntu.
-pub fn private_folder() -> TempDir {
+pub(crate) fn private_folder() -> TempDir {
     tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir()
@@ -48,7 +48,7 @@ pub fn private_folder() -> TempDir {
 
 impl Fixture {
     /// Nobody has signed in.
-    pub fn signed_out() -> Self {
+    pub(crate) fn signed_out() -> Self {
         let folder = private_folder();
         let profiles = ProfileStore::new(folder.path().join("profiles"));
         let api = FakeApi::new();
@@ -66,13 +66,13 @@ impl Fixture {
     }
 
     /// The command line tool has signed in to this installation.
-    pub fn signed_in() -> Self {
+    pub(crate) fn signed_in() -> Self {
         let fixture = Self::signed_out();
         fixture.save_session_for(fixture.api.client().origin());
         fixture
     }
 
-    pub fn save_session_for(&self, origin: &ApiOrigin) {
+    pub(crate) fn save_session_for(&self, origin: &ApiOrigin) {
         let token = generate_credential(CredentialKind::Session).unwrap();
         self.store.save(origin, token.expose()).unwrap();
     }
@@ -80,7 +80,7 @@ impl Fixture {
     /// The fake installation and the profile `default`, which the Console
     /// follows. A profile that the person switches to reaches the fake
     /// installation too, whatever its address.
-    pub fn connection(&self) -> Connection {
+    pub(crate) fn connection(&self) -> Connection {
         let api = self.api.clone();
         Connection::profile(
             self.api.client(),
@@ -91,7 +91,7 @@ impl Fixture {
     }
 
     /// Saves a profile without a session.
-    pub fn save_profile(&self, name: &str, origin: &str) -> ApiOrigin {
+    pub(crate) fn save_profile(&self, name: &str, origin: &str) -> ApiOrigin {
         let origin = ApiOrigin::new(origin.parse().unwrap()).unwrap();
         self.profiles
             .save(&Profile::new(
@@ -103,7 +103,7 @@ impl Fixture {
     }
 
     /// Saves a session for the profile `name` and its address.
-    pub fn sign_in_profile(&self, name: &str, origin: &ApiOrigin) {
+    pub(crate) fn sign_in_profile(&self, name: &str, origin: &ApiOrigin) {
         let token = generate_credential(CredentialKind::Session).unwrap();
         self.profiles
             .session(&ProfileName::new(name).unwrap())
@@ -112,30 +112,30 @@ impl Fixture {
     }
 
     /// The fixture's own folder, for files of a test's own.
-    pub fn folder(&self) -> &std::path::Path {
+    pub(crate) fn folder(&self) -> &std::path::Path {
         self.folder.path()
     }
 
     /// The API knows Ada Example, a member of two organisations.
-    pub fn answer_me(&self) {
+    pub(crate) fn answer_me(&self) {
         self.api.reply("getMe", FakeResponse::new(200, me()));
         self.answer_organisations();
     }
 
     /// The organisations, once.
-    pub fn answer_organisations(&self) {
+    pub(crate) fn answer_organisations(&self) {
         self.api
             .reply("listOrganisations", FakeResponse::new(200, organisations()));
     }
 }
 
 /// The account ID of Ada Example.
-pub const ADA: &str = "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5";
+pub(crate) const ADA: &str = "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5";
 
 impl Fixture {
     /// The API accepts the next sign-in, as Ada Example, and answers with a
     /// new session, which this returns.
-    pub fn answer_sign_in(&self) -> String {
+    pub(crate) fn answer_sign_in(&self) -> String {
         let token = generate_credential(CredentialKind::Session).unwrap();
         let token = token.expose().to_owned();
         self.api.reply(
@@ -156,7 +156,7 @@ impl Fixture {
     }
 }
 
-pub fn me() -> Value {
+pub(crate) fn me() -> Value {
     json!({
         "account": {
             "id": "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5", "createdAt": 1_765_756_800,
@@ -175,7 +175,7 @@ pub fn me() -> Value {
     })
 }
 
-pub fn organisations() -> Value {
+pub(crate) fn organisations() -> Value {
     json!({
         "items": [
             { "id": "7e000000-0000-4000-8000-000000000001", "name": "Example Lab",
@@ -191,12 +191,12 @@ pub fn organisations() -> Value {
 }
 
 /// The ID of Example Lab, the first organisation of [`organisations`].
-pub const LAB: &str = "7e000000-0000-4000-8000-000000000001";
+pub(crate) const LAB: &str = "7e000000-0000-4000-8000-000000000001";
 
 impl Fixture {
     /// The API knows Ada Example as an operator, and answers each read of the
     /// Installation screen once.
-    pub fn answer_operator(&self) {
+    pub(crate) fn answer_operator(&self) {
         self.api.reply("getMe", FakeResponse::new(200, operator()));
         self.api
             .reply("listOrganisations", FakeResponse::new(200, organisations()));
@@ -204,7 +204,7 @@ impl Fixture {
     }
 
     /// The installation and its diagnostics, once each.
-    pub fn answer_installation(&self) {
+    pub(crate) fn answer_installation(&self) {
         self.api
             .reply("getInstallation", FakeResponse::new(200, installation()));
         self.api.reply(
@@ -215,20 +215,20 @@ impl Fixture {
 }
 
 /// Ada Example, as an operator of the installation.
-pub fn operator() -> Value {
+pub(crate) fn operator() -> Value {
     let mut me = me();
     me["account"]["operator"] = json!(true);
     me
 }
 
-pub fn installation() -> Value {
+pub(crate) fn installation() -> Value {
     json!({
         "id": "1a000000-0000-4000-8000-000000000001", "name": "Example Installation",
         "createdAt": 1_765_756_800, "version": 3,
     })
 }
 
-pub fn diagnostics() -> Value {
+pub(crate) fn diagnostics() -> Value {
     json!({
         "daemonVersion": "0.10.0", "nodeId": "4d000000-0000-4000-8000-000000000001",
         "roles": ["control", "host"], "uptimeSeconds": 93_784,
@@ -237,7 +237,7 @@ pub fn diagnostics() -> Value {
 }
 
 /// Example Lab, as `getOrganisation` answers.
-pub fn organisation() -> Value {
+pub(crate) fn organisation() -> Value {
     json!({
         "id": LAB, "name": "Example Lab", "state": "active", "createdAt": 1_765_756_800,
         "ownerSetup": "complete", "memberCount": 3, "projectCount": 2,
@@ -245,7 +245,7 @@ pub fn organisation() -> Value {
 }
 
 /// A setup credential, made up for this run.
-pub fn setup_credential() -> String {
+pub(crate) fn setup_credential() -> String {
     generate_credential(CredentialKind::Setup)
         .unwrap()
         .expose()
@@ -253,9 +253,9 @@ pub fn setup_credential() -> String {
 }
 
 /// The ID of Node One, the control node of [`nodes`].
-pub const NODE_ONE: &str = "4d000000-0000-4000-8000-000000000001";
+pub(crate) const NODE_ONE: &str = "4d000000-0000-4000-8000-000000000001";
 /// The ID of Node Two, a host that joined later.
-pub const NODE_TWO: &str = "4d000000-0000-4000-8000-000000000002";
+pub(crate) const NODE_TWO: &str = "4d000000-0000-4000-8000-000000000002";
 
 fn amounts(cpu: u64, memory: u64, disk: u64) -> Value {
     json!({ "cpuMillicores": cpu, "memoryBytes": memory, "diskBytes": disk, "gpuMemoryBytes": 0 })
@@ -263,7 +263,7 @@ fn amounts(cpu: u64, memory: u64, disk: u64) -> Value {
 
 /// Budgets, made up: four CPUs and 8 GB permanent, two CPUs and 4 GB
 /// ephemeral.
-pub fn budgets() -> Value {
+pub(crate) fn budgets() -> Value {
     json!({
         "permanent": amounts(4000, 8 << 30, 100 << 30),
         "ephemeral": amounts(2000, 4 << 30, 50 << 30),
@@ -272,7 +272,7 @@ pub fn budgets() -> Value {
 }
 
 /// A node as `getNode` answers, made up.
-pub fn node(id: &str, name: &str, control: bool) -> Value {
+pub(crate) fn node(id: &str, name: &str, control: bool) -> Value {
     json!({
         "id": id, "name": name, "createdAt": 1_765_756_800, "version": 5,
         "inventory": {
@@ -297,7 +297,7 @@ pub fn node(id: &str, name: &str, control: bool) -> Value {
     })
 }
 
-pub fn nodes() -> Value {
+pub(crate) fn nodes() -> Value {
     json!({
         "items": [node(NODE_ONE, "Node One", true), node(NODE_TWO, "Node Two", false)],
         "nextCursor": null,
@@ -306,7 +306,7 @@ pub fn nodes() -> Value {
 }
 
 /// What the budgets of Node One hold, made up.
-pub fn node_usage() -> Value {
+pub(crate) fn node_usage() -> Value {
     json!({
         "permanent": {
             "configured": amounts(4000, 8 << 30, 100 << 30),
@@ -323,12 +323,12 @@ pub fn node_usage() -> Value {
     })
 }
 
-pub fn node_defaults() -> Value {
+pub(crate) fn node_defaults() -> Value {
     json!({ "roles": { "control": false, "host": ["container"] }, "budgets": budgets(), "version": 2 })
 }
 
 /// The join material, with a made-up address and authority.
-pub fn join_material() -> Value {
+pub(crate) fn join_material() -> Value {
     json!({
         "installationId": "1a000000-0000-4000-8000-000000000001",
         "endpoints": ["192.0.2.10:7443"],
@@ -337,9 +337,9 @@ pub fn join_material() -> Value {
 }
 
 /// The ID of the available join token of [`join_tokens`].
-pub const RACK_TOKEN: &str = "3b000000-0000-4000-8000-000000000001";
+pub(crate) const RACK_TOKEN: &str = "3b000000-0000-4000-8000-000000000001";
 
-pub fn join_tokens() -> Value {
+pub(crate) fn join_tokens() -> Value {
     json!({
         "items": [
             { "id": RACK_TOKEN, "name": "Rack two", "createdAt": 1_765_756_800,
@@ -355,7 +355,7 @@ pub fn join_tokens() -> Value {
 }
 
 /// A control set of Node One alone, with Node Two awaiting confirmation.
-pub fn control_set(pending: Value) -> Value {
+pub(crate) fn control_set(pending: Value) -> Value {
     json!({
         "current": { "epoch": 3, "index": 412, "term": 2, "leader": NODE_ONE,
                      "voterSets": [[NODE_ONE]] },
@@ -370,16 +370,16 @@ pub fn control_set(pending: Value) -> Value {
 }
 
 /// The ID of Ada Example's membership of Example Lab, as an owner.
-pub const ADA_IN_LAB: &str = "6a1b2c3d-0000-4000-8000-000000000003";
+pub(crate) const ADA_IN_LAB: &str = "6a1b2c3d-0000-4000-8000-000000000003";
 /// Grace Example, a member of Example Lab.
-pub const GRACE: &str = "6a1b2c3d-0000-4000-8000-000000000004";
+pub(crate) const GRACE: &str = "6a1b2c3d-0000-4000-8000-000000000004";
 /// A member of Example Lab whose setup is pending.
-pub const PENDING: &str = "6a1b2c3d-0000-4000-8000-000000000005";
+pub(crate) const PENDING: &str = "6a1b2c3d-0000-4000-8000-000000000005";
 /// The setup credential of Grace Example in the audit.
-pub const GRACE_SETUP: &str = "5a000000-0000-4000-8000-000000000001";
+pub(crate) const GRACE_SETUP: &str = "5a000000-0000-4000-8000-000000000001";
 
 /// The members of Example Lab, as `listOrganisationMembers` answers.
-pub fn members() -> Value {
+pub(crate) fn members() -> Value {
     json!({
         "items": [
             { "id": ADA_IN_LAB, "createdAt": 1_765_756_800, "version": 1,
@@ -398,7 +398,7 @@ pub fn members() -> Value {
 }
 
 /// The setup audit of Example Lab, as `listSetupAudit` answers.
-pub fn setup_audit() -> Value {
+pub(crate) fn setup_audit() -> Value {
     json!({
         "items": [
             { "id": GRACE_SETUP, "createdAt": 1_765_756_800, "version": 2,
@@ -417,13 +417,13 @@ pub fn setup_audit() -> Value {
 impl Fixture {
     /// The reads of the Nodes screen, once each, with no change waiting in
     /// the control set.
-    pub fn answer_nodes(&self) {
+    pub(crate) fn answer_nodes(&self) {
         self.answer_nodes_with(Value::Null);
     }
 
     /// The reads of the Nodes screen, once each, with `pending` as the change
     /// waiting in the control set.
-    pub fn answer_nodes_with(&self, pending: Value) {
+    pub(crate) fn answer_nodes_with(&self, pending: Value) {
         self.answer_machines();
         // No project of the two organisations can be seen.
         for _ in 0..2 {
@@ -434,7 +434,7 @@ impl Fixture {
     }
 
     /// Node One, Node Two and what is reserved on each, once.
-    pub fn answer_machines(&self) {
+    pub(crate) fn answer_machines(&self) {
         self.api.reply("listNodes", FakeResponse::new(200, nodes()));
         for _ in 0..2 {
             self.api
@@ -444,7 +444,7 @@ impl Fixture {
     }
 
     /// What the machines use now, for the map.
-    pub fn answer_metrics(&self, nodes: Vec<Value>) {
+    pub(crate) fn answer_metrics(&self, nodes: Vec<Value>) {
         self.api.reply(
             "listNodeMetrics",
             FakeResponse::new(200, json!({ "nodes": nodes })),
@@ -466,7 +466,7 @@ impl Fixture {
     }
 
     /// The reads of the Node screen of Node One, once each.
-    pub fn answer_node(&self) {
+    pub(crate) fn answer_node(&self) {
         self.api.reply(
             "getNode",
             FakeResponse::new(200, node(NODE_ONE, "Node One", true)),
@@ -478,7 +478,7 @@ impl Fixture {
     }
 
     /// The last hour of Node One, which does not measure what it uses.
-    pub fn answer_unmeasured(&self) {
+    pub(crate) fn answer_unmeasured(&self) {
         let none = json!({
             "nodeId": NODE_ONE, "now": 1_798_412_345, "state": "none", "reason": "not_measured",
             "capacity": { "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30 },
@@ -489,7 +489,7 @@ impl Fixture {
 
     /// What an owner of Example Lab reads on its screen, once each: its
     /// members and its setup audit.
-    pub fn answer_owner_reads(&self) {
+    pub(crate) fn answer_owner_reads(&self) {
         self.api
             .reply("listOrganisationMembers", FakeResponse::new(200, members()));
         self.api
@@ -498,16 +498,16 @@ impl Fixture {
 }
 
 /// The ID of Example Website, a project of Example Lab.
-pub const PROJECT: &str = "9b000000-0000-4000-8000-000000000001";
+pub(crate) const PROJECT: &str = "9b000000-0000-4000-8000-000000000001";
 /// Grace Example's access to Example Website.
-pub const GRACE_IN_PROJECT: &str = "8c000000-0000-4000-8000-000000000002";
+pub(crate) const GRACE_IN_PROJECT: &str = "8c000000-0000-4000-8000-000000000002";
 /// Lin Example, a member of Example Lab without access to Example Website.
-pub const LIN: &str = "6a1b2c3d-0000-4000-8000-000000000008";
+pub(crate) const LIN: &str = "6a1b2c3d-0000-4000-8000-000000000008";
 /// The ID of the deploy key of Example Website.
-pub const KEY: &str = "4b000000-0000-4000-8000-000000000001";
+pub(crate) const KEY: &str = "4b000000-0000-4000-8000-000000000001";
 
 /// Example Website, as `getProject` answers.
-pub fn project() -> Value {
+pub(crate) fn project() -> Value {
     json!({
         "id": PROJECT, "name": "Example Website", "createdAt": 1_765_756_800, "version": 3,
         "project": { "organisationId": LAB, "projectId": PROJECT },
@@ -515,7 +515,7 @@ pub fn project() -> Value {
 }
 
 /// The projects of Example Lab, as `listProjects` answers.
-pub fn projects() -> Value {
+pub(crate) fn projects() -> Value {
     json!({
         "items": [
             project(),
@@ -530,7 +530,7 @@ pub fn projects() -> Value {
 }
 
 /// Who has access to Example Website, as `listProjectMembers` answers.
-pub fn project_members() -> Value {
+pub(crate) fn project_members() -> Value {
     let scope = json!({ "organisationId": LAB, "projectId": PROJECT });
     json!({
         "items": [
@@ -547,7 +547,7 @@ pub fn project_members() -> Value {
 }
 
 /// Who can get access to Example Website, as `listGrantCandidates` answers.
-pub fn grant_candidates() -> Value {
+pub(crate) fn grant_candidates() -> Value {
     json!({
         "items": [ { "membershipId": LIN, "displayName": "Lin Example" } ],
         "nextCursor": null,
@@ -555,7 +555,7 @@ pub fn grant_candidates() -> Value {
 }
 
 /// The keys of Example Website, as `listProjectKeys` answers.
-pub fn project_keys() -> Value {
+pub(crate) fn project_keys() -> Value {
     json!({
         "items": [
             { "id": KEY, "name": "Deploy", "createdAt": 1_765_756_800, "version": 2,
@@ -569,7 +569,7 @@ pub fn project_keys() -> Value {
 
 impl Fixture {
     /// The projects of Example Lab, once.
-    pub fn answer_projects(&self) {
+    pub(crate) fn answer_projects(&self) {
         self.api
             .reply("listProjects", FakeResponse::new(200, projects()));
     }
@@ -577,7 +577,7 @@ impl Fixture {
     /// Nothing is in the projects of [`projects`], as their cards read it once.
     /// The health overview has nothing else to look through unless a test
     /// provides an organisation list.
-    pub fn answer_empty_projects(&self) {
+    pub(crate) fn answer_empty_projects(&self) {
         self.answer_no_health_organisations();
         self.answer_empty_project_extras();
         let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
@@ -590,7 +590,7 @@ impl Fixture {
     }
 
     /// Projects with no databases or secrets in their preview.
-    pub fn answer_empty_project_extras(&self) {
+    pub(crate) fn answer_empty_project_extras(&self) {
         for operation in ["listDatabases", "listSecrets"] {
             self.api.reply_by(operation, |_| {
                 FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
@@ -601,7 +601,7 @@ impl Fixture {
     /// What Home reads for someone who runs an organisation or the cluster, in
     /// which nothing runs: its own look at everything, and the cards of the
     /// projects. Their account says that they build, so no app is read for it.
-    pub fn answer_home(&self) {
+    pub(crate) fn answer_home(&self) {
         self.answer_organisations();
         // The two reads can come in any order, so every organisation has the
         // same two projects.
@@ -615,7 +615,7 @@ impl Fixture {
 
     /// The extra overview read on Projects when a test scripts the project
     /// list itself through the queued replies.
-    pub fn answer_quiet_health(&self) {
+    pub(crate) fn answer_quiet_health(&self) {
         self.answer_empty_project_extras();
         self.answer_no_health_organisations();
         self.api.reply_by("listProjects", |request| {
@@ -646,7 +646,7 @@ impl Fixture {
     }
 
     /// What the screen of Example Website reads, once each.
-    pub fn answer_project(&self) {
+    pub(crate) fn answer_project(&self) {
         self.api
             .reply("getProject", FakeResponse::new(200, project()));
         self.api.reply(
@@ -667,7 +667,7 @@ impl Fixture {
     }
 
     /// The settings that `list` reads and who changed them, once each.
-    pub fn answer_settings(&self, list: &'static str, changes: Option<&'static str>) {
+    pub(crate) fn answer_settings(&self, list: &'static str, changes: Option<&'static str>) {
         self.api.reply(list, FakeResponse::new(200, settings()));
         if let Some(changes) = changes {
             self.api
@@ -679,7 +679,7 @@ impl Fixture {
 impl Fixture {
     /// Who has access to Example Website and who can get it, once each, as a
     /// change to its access reads them again.
-    pub fn answer_project_access(&self) {
+    pub(crate) fn answer_project_access(&self) {
         self.api.reply(
             "listProjectMembers",
             FakeResponse::new(200, project_members()),
@@ -692,7 +692,7 @@ impl Fixture {
     }
 
     /// An empty page of project role history.
-    pub fn answer_role_history(&self) {
+    pub(crate) fn answer_role_history(&self) {
         self.api.reply(
             "listProjectRoleChanges",
             FakeResponse::new(
@@ -706,12 +706,12 @@ impl Fixture {
 }
 
 /// The ID of example-builder, a virtual machine of Example Website.
-pub const BUILDER: &str = "5c000000-0000-4000-8000-000000000001";
+pub(crate) const BUILDER: &str = "5c000000-0000-4000-8000-000000000001";
 /// The ID of Example Mac, a virtual machine of Example Website that cannot be
 /// placed.
-pub const MAC: &str = "5c000000-0000-4000-8000-000000000002";
+pub(crate) const MAC: &str = "5c000000-0000-4000-8000-000000000002";
 /// The ID of the image both virtual machines boot.
-pub const IMAGE: &str = "1b000000-0000-4000-8000-000000000001";
+pub(crate) const IMAGE: &str = "1b000000-0000-4000-8000-000000000001";
 
 /// Where the permanent resources of Example Website live.
 fn scope() -> Value {
@@ -720,7 +720,7 @@ fn scope() -> Value {
 
 /// example-builder, as `getVm` answers, with a field this version does not
 /// know in its spec.
-pub fn builder() -> Value {
+pub(crate) fn builder() -> Value {
     json!({
         "id": BUILDER, "version": 4, "generation": 2, "state": "desired",
         "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
@@ -742,7 +742,7 @@ pub fn builder() -> Value {
 }
 
 /// Example Mac, which no node can take.
-pub fn mac() -> Value {
+pub(crate) fn mac() -> Value {
     json!({
         "id": MAC, "version": 1, "generation": 1, "state": "desired",
         "managedBy": { "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" },
@@ -764,21 +764,21 @@ pub fn mac() -> Value {
 }
 
 /// The virtual machines of Example Website, as `listVms` answers.
-pub fn vms() -> Value {
+pub(crate) fn vms() -> Value {
     json!({ "items": [builder(), mac()], "nextCursor": null, "watchCursor": "v1" })
 }
 
 /// The ID of example-web, an HTTPS route of Example Website.
-pub const WEB: &str = "6d000000-0000-4000-8000-000000000001";
+pub(crate) const WEB: &str = "6d000000-0000-4000-8000-000000000001";
 /// The ID of Example Database, a TCP route of Example Website.
-pub const DATABASE: &str = "6d000000-0000-4000-8000-000000000002";
+pub(crate) const DATABASE: &str = "6d000000-0000-4000-8000-000000000002";
 /// The service and the ephemeral request the routes send to.
-pub const SERVICE: &str = "2c000000-0000-4000-8000-000000000001";
-pub const WAITING: &str = "2e000000-0000-4000-8000-000000000001";
-pub const LEASED: &str = "2e000000-0000-4000-8000-000000000002";
+pub(crate) const SERVICE: &str = "2c000000-0000-4000-8000-000000000001";
+pub(crate) const WAITING: &str = "2e000000-0000-4000-8000-000000000001";
+pub(crate) const LEASED: &str = "2e000000-0000-4000-8000-000000000002";
 
 /// example-web, as `getRoute` answers.
-pub fn web() -> Value {
+pub(crate) fn web() -> Value {
     json!({
         "id": WEB, "version": 2, "generation": 3, "state": "desired",
         "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
@@ -795,7 +795,7 @@ pub fn web() -> Value {
 }
 
 /// Example Database, as `getRoute` answers.
-pub fn database() -> Value {
+pub(crate) fn database() -> Value {
     json!({
         "id": DATABASE, "version": 5, "generation": 2, "state": "desired",
         "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
@@ -816,14 +816,14 @@ pub fn database() -> Value {
 /// The routes of Example Website, as `listRoutes` answers.
 ///
 /// A list leaves out where a publication stands.
-pub fn routes() -> Value {
+pub(crate) fn routes() -> Value {
     let mut database = database();
     database["ingressRoutes"] = Value::Null;
     json!({ "items": [web(), database], "nextCursor": null, "watchCursor": "r1" })
 }
 
 /// The claim of app.example.com, waiting for its proof.
-pub fn hostname() -> Value {
+pub(crate) fn hostname() -> Value {
     json!({
         "routeId": WEB, "hostname": "app.example.com", "generation": 4, "state": "pending",
         "txtName": "_canaveral.app.example.com", "txtValue": "proof-example-1",
@@ -834,7 +834,7 @@ pub fn hostname() -> Value {
 }
 
 /// The publication of Example Database.
-pub fn publication() -> Value {
+pub(crate) fn publication() -> Value {
     json!({ "routeId": DATABASE, "state": "serving", "reason": "serving", "port": 5432,
             "claimGeneration": 6 })
 }
@@ -858,12 +858,12 @@ fn ephemeral(id: &str, state: &str, image: &str, lease: Value) -> Value {
 }
 
 /// A request of Example Website that waits.
-pub fn waiting_request() -> Value {
+pub(crate) fn waiting_request() -> Value {
     ephemeral(WAITING, "waiting", "example/ci", Value::Null)
 }
 
 /// A request of Example Website that holds a lease.
-pub fn leased_request() -> Value {
+pub(crate) fn leased_request() -> Value {
     ephemeral(
         LEASED,
         "ready",
@@ -877,7 +877,7 @@ pub fn leased_request() -> Value {
 }
 
 /// A request of Example Website that holds a simulator.
-pub fn borrowed_simulator() -> Value {
+pub(crate) fn borrowed_simulator() -> Value {
     let mut request = leased_request();
     request["spec"]["kind"] = json!("mobile_device");
     request["spec"]["workloadKind"] = json!("ios_simulator");
@@ -886,7 +886,7 @@ pub fn borrowed_simulator() -> Value {
 }
 
 /// Sends what a simulator shows to whoever watches it.
-pub fn send_picture(stream: &FakeStream, sequence: u64, picture: &image::RgbImage) {
+pub(crate) fn send_picture(stream: &FakeStream, sequence: u64, picture: &image::RgbImage) {
     let mut png = std::io::Cursor::new(Vec::new());
     picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
     let png = png.into_inner();
@@ -905,13 +905,13 @@ pub fn send_picture(stream: &FakeStream, sequence: u64, picture: &image::RgbImag
 }
 
 /// The ephemeral requests of Example Website, as `listEphemeral` answers.
-pub fn ephemeral_requests() -> Value {
+pub(crate) fn ephemeral_requests() -> Value {
     json!({ "items": [waiting_request(), leased_request()], "nextCursor": null,
             "watchCursor": null })
 }
 
 /// An ephemeral policy, as each of the policy reads answers.
-pub fn ephemeral_policy(waiting: u64) -> Value {
+pub(crate) fn ephemeral_policy(waiting: u64) -> Value {
     json!({
         "waiting": { "count": waiting, "resources": sizes(8000, 17_179_869_184) },
         "held": { "count": 2, "resources": sizes(4000, 8_589_934_592) },
@@ -924,14 +924,14 @@ pub fn ephemeral_policy(waiting: u64) -> Value {
 impl Fixture {
     /// The projects of Example Lab and the virtual machines of Example
     /// Website, once each.
-    pub fn answer_vms(&self) {
+    pub(crate) fn answer_vms(&self) {
         self.answer_projects();
         self.api.reply("listVms", FakeResponse::new(200, vms()));
     }
 
     /// The projects of Example Lab, and the routes of Example Website with
     /// the services they send to and what they publish, once each.
-    pub fn answer_routes(&self) {
+    pub(crate) fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
@@ -941,7 +941,7 @@ impl Fixture {
     }
 
     /// What the cards of the routes of Example Website ask for, once each.
-    pub fn answer_published(&self) {
+    pub(crate) fn answer_published(&self) {
         self.api
             .reply("getHostname", FakeResponse::new(200, hostname()));
         self.api.reply(
@@ -951,7 +951,7 @@ impl Fixture {
     }
 
     /// The key of the lease, which its borrower gets once.
-    pub fn answer_lease_key(&self) {
+    pub(crate) fn answer_lease_key(&self) {
         let key = generate_credential(CredentialKind::LeaseKey).unwrap();
         self.api.reply(
             "issueLeaseKey",
@@ -961,7 +961,7 @@ impl Fixture {
 
     /// What a borrowed simulator answers when its screen opens on `channel`, and to
     /// `changes` after that.
-    pub fn answer_screen(&self, channel: &str, reopened: bool, changes: usize) {
+    pub(crate) fn answer_screen(&self, channel: &str, reopened: bool, changes: usize) {
         let limits = [
             "list_entries",
             "list_bytes",
@@ -1014,7 +1014,7 @@ impl Fixture {
     /// What the Queue screen reads for Example Website, once each, for its
     /// owner Ada Example: the requests, the project's policy and the
     /// organisation's. An operator also reads the ceiling.
-    pub fn answer_queue(&self, operator: bool) {
+    pub(crate) fn answer_queue(&self, operator: bool) {
         self.answer_projects();
         if operator {
             self.api.reply(
@@ -1045,15 +1045,15 @@ impl Fixture {
 
 /// The ID of orders, a PostgreSQL database of Example Website, connected to
 /// Example API.
-pub const ORDERS: &str = "3d000000-0000-4000-8000-000000000001";
+pub(crate) const ORDERS: &str = "3d000000-0000-4000-8000-000000000001";
 /// The ID of cache, an SQLite database of Example Website, not connected.
-pub const CACHE: &str = "3d000000-0000-4000-8000-000000000002";
+pub(crate) const CACHE: &str = "3d000000-0000-4000-8000-000000000002";
 /// The services of Example Website that a database can be connected to.
 /// [`SERVICE`] is Example API.
-pub const WORKER: &str = "2c000000-0000-4000-8000-000000000002";
+pub(crate) const WORKER: &str = "2c000000-0000-4000-8000-000000000002";
 
 /// A database of Example Website, as `getDatabase` answers.
-pub fn managed_database(id: &str, name: &str, engine: &str, service: Option<&str>) -> Value {
+pub(crate) fn managed_database(id: &str, name: &str, engine: &str, service: Option<&str>) -> Value {
     json!({
         "id": id, "version": 4, "project": scope(),
         "spec": { "name": name, "engine": engine },
@@ -1061,17 +1061,17 @@ pub fn managed_database(id: &str, name: &str, engine: &str, service: Option<&str
     })
 }
 
-pub fn orders() -> Value {
+pub(crate) fn orders() -> Value {
     managed_database(ORDERS, "orders", "postgresql", Some(SERVICE))
 }
 
-pub fn cache() -> Value {
+pub(crate) fn cache() -> Value {
     managed_database(CACHE, "cache", "sqlite", None)
 }
 
 /// The orders database with a server that was last asked to be `state` and
 /// is in `phase`.
-pub fn served_orders(state: &str, phase: &str, service: Option<&str>) -> Value {
+pub(crate) fn served_orders(state: &str, phase: &str, service: Option<&str>) -> Value {
     let mut database = managed_database(ORDERS, "orders", "postgresql", service);
     database["runtime"] = json!({
         "state": state, "engineVersion": "18.7",
@@ -1083,7 +1083,7 @@ pub fn served_orders(state: &str, phase: &str, service: Option<&str>) -> Value {
 }
 
 /// What can be plugged in, as `listPlugins` answers.
-pub fn plugins() -> Value {
+pub(crate) fn plugins() -> Value {
     let room = |cpu: u64, memory: u64, disk: u64| json!({ "cpuMillicores": cpu, "memoryBytes": memory << 20, "sizeBytes": disk << 20 });
     json!({ "items": [
         { "name": "postgresql", "title": "PostgreSQL", "group": "database", "version": "18.7",
@@ -1098,20 +1098,20 @@ pub fn plugins() -> Value {
 }
 
 /// The databases of Example Website, as `listDatabases` answers.
-pub fn databases() -> Value {
+pub(crate) fn databases() -> Value {
     json!({ "items": [orders(), cache()], "nextCursor": null, "watchCursor": "d1" })
 }
 
 /// A service of Example Website, as `listServices` lists it. The Storage
 /// screen reads only its state, ID, name and volumes, so the rest of its spec is
 /// left out.
-pub fn service(id: &str, name: &str) -> Value {
+pub(crate) fn service(id: &str, name: &str) -> Value {
     json!({ "id": id, "version": 1, "state": "desired", "spec": { "name": name, "schemaVersion": 1 } })
 }
 
 /// The services of Example Website, as `listServices` answers. The API keeps
 /// its uploads on a volume.
-pub fn services() -> Value {
+pub(crate) fn services() -> Value {
     let mut api = service(SERVICE, "Example API");
     api["spec"]["workload"] = json!({ "config": { "containers": [
         { "name": "api", "volumes": [{ "id": UPLOADS, "destination": "/var/lib/uploads" }] },
@@ -1124,20 +1124,20 @@ pub fn services() -> Value {
 
 impl Fixture {
     /// The secrets of Example Website, once: there are none.
-    pub fn answer_secrets(&self) {
+    pub(crate) fn answer_secrets(&self) {
         let none = json!({ "items": [], "nextCursor": null, "watchCursor": "s1" });
         self.api.reply("listSecrets", FakeResponse::new(200, none));
     }
 
     /// The volumes of Example Website, once.
-    pub fn answer_volumes(&self) {
+    pub(crate) fn answer_volumes(&self) {
         self.api
             .reply("listVolumes", FakeResponse::new(200, volumes()));
     }
 
     /// The projects of Example Lab, and the databases, volumes and services of
     /// Example Website, once each.
-    pub fn answer_databases(&self) {
+    pub(crate) fn answer_databases(&self) {
         self.answer_projects();
         self.api
             .reply("listDatabases", FakeResponse::new(200, databases()));
@@ -1149,10 +1149,10 @@ impl Fixture {
 
 /// The ID of example-queue, a service of Example Website that no node can
 /// take.
-pub const QUEUE_SERVICE: &str = "2c000000-0000-4000-8000-000000000003";
+pub(crate) const QUEUE_SERVICE: &str = "2c000000-0000-4000-8000-000000000003";
 
 /// nginx:1.29 with these versions, as `lookupImage` answers.
-pub fn found_image(platforms: Value) -> Value {
+pub(crate) fn found_image(platforms: Value) -> Value {
     json!({
         "image": { "registry": "docker.io", "repository": "library/nginx", "tag": "1.29",
                    "digest": format!("sha256:{}", "0123456789abcdef".repeat(4)) },
@@ -1161,7 +1161,7 @@ pub fn found_image(platforms: Value) -> Value {
 }
 
 /// nginx:1.29 for two kinds of machine, which expects to run as root.
-pub fn nginx() -> Value {
+pub(crate) fn nginx() -> Value {
     let version = |architecture: &str, bytes: u64| {
         json!({ "architecture": architecture, "available": true, "downloadBytes": bytes,
                 "command": ["/docker-entrypoint.sh"], "args": ["nginx", "-g", "daemon off;"],
@@ -1177,24 +1177,24 @@ pub fn nginx() -> Value {
 }
 
 /// What a node reports of one copy of a service of generation 3.
-pub fn copy_report(replica: u64, state: &str, exits: u64, restarts: u64) -> Value {
+pub(crate) fn copy_report(replica: u64, state: &str, exits: u64, restarts: u64) -> Value {
     json!({ "replica": replica, "state": state, "exits": exits, "restarts": restarts,
             "generation": 3, "permitId": replica + 1, "sequence": 4, "stopEvidence": null })
 }
 
 /// Where one copy of a service is placed.
-pub fn placed(replica: u64, node: &str) -> Value {
+pub(crate) fn placed(replica: u64, node: &str) -> Value {
     json!({ "replica": replica, "remotePlacement": { "state": "placed", "nodeId": node } })
 }
 
 /// A copy of a service that no node can take.
-pub fn blocked(replica: u64, reason: &str) -> Value {
+pub(crate) fn blocked(replica: u64, reason: &str) -> Value {
     json!({ "replica": replica, "remotePlacement": { "state": "blocked", "reason": reason } })
 }
 
 /// A service of Example Website with one container, as `getService` answers.
 /// Without `steps` it is as `listServices` lists it.
-pub fn running_service(
+pub(crate) fn running_service(
     id: &str,
     name: &str,
     replicas: u64,
@@ -1229,7 +1229,7 @@ pub fn running_service(
 
 /// example-api with four copies: a healthy one, one that starts, one that
 /// keeps stopping and one that no node can take.
-pub fn api_service() -> Value {
+pub(crate) fn api_service() -> Value {
     running_service(
         SERVICE,
         "example-api",
@@ -1250,7 +1250,7 @@ pub fn api_service() -> Value {
 
 /// example-api with what its broken copy wrote before it stopped, as
 /// `getService` answers with `output=last_exit`.
-pub fn api_service_output() -> Value {
+pub(crate) fn api_service_output() -> Value {
     let mut service = api_service();
     let tail = |text: &str| json!({ "text": text, "truncated": false });
     service["replicaOutput"] = json!([
@@ -1266,8 +1266,8 @@ pub fn api_service_output() -> Value {
 }
 
 /// A volume of Example Website, and one that its node still prepares.
-pub const UPLOADS: &str = "7a000000-0000-4000-8000-000000000001";
-pub const INDEX: &str = "7a000000-0000-4000-8000-000000000002";
+pub(crate) const UPLOADS: &str = "7a000000-0000-4000-8000-000000000001";
+pub(crate) const INDEX: &str = "7a000000-0000-4000-8000-000000000002";
 
 fn volume_with(id: &str, bytes: u64, conditions: Value, observed: Value) -> Value {
     json!({
@@ -1279,7 +1279,7 @@ fn volume_with(id: &str, bytes: u64, conditions: Value, observed: Value) -> Valu
 }
 
 /// The volumes of Example Website, as `listVolumes` answers.
-pub fn volumes() -> Value {
+pub(crate) fn volumes() -> Value {
     let attached = json!({ "attached": true, "copyId": NODE_ONE, "sizeBytes": 10_737_418_240_u64 });
     json!({
         "items": [
@@ -1292,7 +1292,7 @@ pub fn volumes() -> Value {
 
 /// The same volumes, of which the first has `free` bytes left and the version
 /// `version`.
-pub fn filling_volumes(free: u64, version: u64) -> Value {
+pub(crate) fn filling_volumes(free: u64, version: u64) -> Value {
     let mut volumes = volumes();
     let filling = &mut volumes["items"][0];
     filling["version"] = json!(version);
@@ -1305,16 +1305,16 @@ pub fn filling_volumes(free: u64, version: u64) -> Value {
 
 /// Secrets of Example Website: the one that example-api reads, and one that
 /// Example Worker reads.
-pub const DATABASE_PASSWORD: &str = "5e000000-0000-4000-8000-000000000001";
-pub const MAIL_KEY: &str = "5e000000-0000-4000-8000-000000000002";
+pub(crate) const DATABASE_PASSWORD: &str = "5e000000-0000-4000-8000-000000000001";
+pub(crate) const MAIL_KEY: &str = "5e000000-0000-4000-8000-000000000002";
 
 /// One secret as the API answers it, which is never with its value.
-pub fn secret(id: &str, name: &str, version: u64) -> Value {
+pub(crate) fn secret(id: &str, name: &str, version: u64) -> Value {
     json!({ "id": id, "name": name, "version": version, "project": scope() })
 }
 
 /// The secrets of Example Website, as `listSecrets` answers.
-pub fn secrets(version: u64) -> Value {
+pub(crate) fn secrets(version: u64) -> Value {
     json!({
         "items": [
             secret(DATABASE_PASSWORD, "database-password", version),
@@ -1325,7 +1325,7 @@ pub fn secrets(version: u64) -> Value {
 }
 
 /// The service with these secrets in its first container.
-pub fn with_secrets(mut service: Value, secrets: &[&str]) -> Value {
+pub(crate) fn with_secrets(mut service: Value, secrets: &[&str]) -> Value {
     let secrets = secrets.iter().map(|id| json!({ "id": id }));
     service["spec"]["workload"]["config"]["containers"][0]["secrets"] = secrets.collect();
     service
@@ -1340,7 +1340,7 @@ fn with_volumes(mut service: Value) -> Value {
 }
 
 /// example-api with three healthy copies on two nodes, and two volumes.
-pub fn healthy_service() -> Value {
+pub(crate) fn healthy_service() -> Value {
     let copies = (0..3).map(|copy| copy_report(copy, "ready", 0, u64::from(copy == 1)));
     let steps = vec![
         placed(0, NODE_ONE),
@@ -1357,7 +1357,7 @@ pub fn healthy_service() -> Value {
 }
 
 /// example-api with one healthy copy on Node One, and these volumes.
-pub fn single_service(volumes: Value) -> Value {
+pub(crate) fn single_service(volumes: Value) -> Value {
     let copies = vec![copy_report(0, "ready", 0, 0)];
     let steps = Some(vec![placed(0, NODE_ONE)]);
     let mut service = running_service(SERVICE, "example-api", 1, copies, steps);
@@ -1367,7 +1367,7 @@ pub fn single_service(volumes: Value) -> Value {
 
 /// example-api after someone stopped it, with a copy on a node that does not
 /// answer.
-pub fn stopping_service() -> Value {
+pub(crate) fn stopping_service() -> Value {
     let mut service = healthy_service();
     service["spec"]["workload"]["config"]["stopped"] = json!(true);
     service.as_object_mut().unwrap().remove("replicaSteps");
@@ -1379,7 +1379,7 @@ pub fn stopping_service() -> Value {
 }
 
 /// example-api after its last copy stopped.
-pub fn stopped_service() -> Value {
+pub(crate) fn stopped_service() -> Value {
     let mut service = stopping_service();
     service["observed"] = json!([]);
     service["conditions"] = json!([{ "type": "stopped", "reason": "stopped_on_request",
@@ -1389,7 +1389,7 @@ pub fn stopped_service() -> Value {
 }
 
 /// example-api just after it was created.
-pub fn starting_service() -> Value {
+pub(crate) fn starting_service() -> Value {
     let copies = vec![copy_report(0, "starting", 0, 0)];
     let steps = vec![placed(0, NODE_ONE), placed(1, NODE_TWO)];
     with_volumes(running_service(
@@ -1402,7 +1402,7 @@ pub fn starting_service() -> Value {
 }
 
 /// example-api with one copy, that stops as soon as it starts.
-pub fn broken_service() -> Value {
+pub(crate) fn broken_service() -> Value {
     let copies = vec![copy_report(0, "not_ready", 0, 7)];
     running_service(
         SERVICE,
@@ -1413,7 +1413,7 @@ pub fn broken_service() -> Value {
     )
 }
 
-pub fn broken_service_output() -> Value {
+pub(crate) fn broken_service_output() -> Value {
     let mut service = broken_service();
     let tail = |text: &str| json!({ "text": text, "truncated": false });
     service["replicaOutput"] = json!([{ "replica": 0, "state": "exited", "members": [ {
@@ -1424,7 +1424,7 @@ pub fn broken_service_output() -> Value {
 }
 
 /// example-api with copies that no node can take, for two reasons.
-pub fn stuck_service() -> Value {
+pub(crate) fn stuck_service() -> Value {
     let steps = vec![
         blocked(0, "insufficient_budget"),
         blocked(1, "insufficient_budget"),
@@ -1435,7 +1435,7 @@ pub fn stuck_service() -> Value {
 
 /// The services of Example Website with all that `listServices` says of
 /// them.
-pub fn service_resources() -> Value {
+pub(crate) fn service_resources() -> Value {
     let mut listed = api_service();
     listed.as_object_mut().unwrap().remove("replicaSteps");
     let mut waiting = running_service(QUEUE_SERVICE, "example-queue", 1, Vec::new(), None);
@@ -1448,7 +1448,7 @@ pub fn service_resources() -> Value {
 impl Fixture {
     /// The projects of Example Lab and the services of Example Website, once
     /// each.
-    pub fn answer_services(&self) {
+    pub(crate) fn answer_services(&self) {
         self.answer_projects();
         self.api
             .reply("listServices", FakeResponse::new(200, service_resources()));
@@ -1456,13 +1456,13 @@ impl Fixture {
 }
 
 /// The ID of the machine at `index` of [`Fixture::answer_cluster`].
-pub fn machine_id(index: usize) -> String {
+pub(crate) fn machine_id(index: usize) -> String {
     format!("4d000000-0000-4000-8000-{:012}", index + 1)
 }
 
 /// Machines of every kind, with made-up names. The fourth is away, and the
 /// sixth takes no new work.
-pub fn machines(count: usize) -> Value {
+pub(crate) fn machines(count: usize) -> Value {
     const NAMES: [&str; 10] = [
         "Birch", "Cedar", "Willow", "Maple", "Rowan", "Hazel", "Aspen", "Larch", "Alder", "Olive",
     ];
@@ -1521,7 +1521,7 @@ pub fn machines(count: usize) -> Value {
 }
 
 /// A service of Example Website whose healthy copies are on `nodes`.
-pub fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
+pub(crate) fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
     let id = format!("2c000000-0000-4000-8000-{:012}", id + 100);
     let copies = 0..nodes.len() as u64;
     running_service(
@@ -1541,7 +1541,7 @@ pub fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
 }
 
 /// A volume of Example Website on the machine at `node`.
-pub fn volume(id: usize, node: usize, gib: u64) -> Value {
+pub(crate) fn volume(id: usize, node: usize, gib: u64) -> Value {
     json!({
         "id": format!("7a000000-0000-4000-8000-{:012}", id), "version": 1, "generation": 1,
         "state": "desired", "project": scope(), "conditions": [],
@@ -1598,7 +1598,7 @@ fn machine_metrics(count: usize) -> Vec<Value> {
 
 impl Fixture {
     /// One project of the two organisations: Example Website.
-    pub fn answer_one_project(&self) {
+    pub(crate) fn answer_one_project(&self) {
         for items in [vec![project()], Vec::new()] {
             let page = json!({ "items": items, "nextCursor": null });
             self.api.reply("listProjects", FakeResponse::new(200, page));
@@ -1607,7 +1607,7 @@ impl Fixture {
     }
 
     /// What the panel of the machine `id` among `count` reads, once each.
-    pub fn answer_machine(&self, count: usize, id: &str) {
+    pub(crate) fn answer_machine(&self, count: usize, id: &str) {
         let machines = machines(count);
         let mut all = machines["items"].as_array().unwrap().iter();
         if let Some(machine) = all.find(|machine| machine["id"] == id) {
@@ -1628,11 +1628,11 @@ impl Fixture {
 
     /// Everything that the map of `count` machines reads, once each: the
     /// machines and what runs on them in the one project there is.
-    pub fn answer_cluster(&self, count: usize) {
+    pub(crate) fn answer_cluster(&self, count: usize) {
         self.answer_cluster_work(count, true);
     }
 
-    pub fn answer_cluster_summary(&self, count: usize) {
+    pub(crate) fn answer_cluster_summary(&self, count: usize) {
         self.answer_cluster_work(count, false);
     }
 
@@ -1820,7 +1820,7 @@ impl Fixture {
     /// Every read of every screen, `times` over, for Ada Example as an
     /// operator who owns Example Lab. A test that goes through all the
     /// screens needs no more than this.
-    pub fn answer_every_read(&self, times: usize) {
+    pub(crate) fn answer_every_read(&self, times: usize) {
         for _ in 0..times {
             self.answer_empty_history();
             self.api.reply(
@@ -1902,7 +1902,7 @@ impl Fixture {
 }
 
 /// A budget setting with a memory amount that does not divide into GiB.
-pub fn budget_setting() -> Value {
+pub(crate) fn budget_setting() -> Value {
     let mut budget = budgets();
     budget["permanent"]["memoryBytes"] = json!(8_589_934_593_u64);
     json!({
@@ -1918,7 +1918,7 @@ pub fn budget_setting() -> Value {
 /// Two made-up settings, as the API lists them: a number that was chosen,
 /// with limits, and addresses that follow our default. The Console knows
 /// neither.
-pub fn settings() -> Value {
+pub(crate) fn settings() -> Value {
     json!({
         "version": 7,
         "items": [
@@ -1944,7 +1944,7 @@ pub fn settings() -> Value {
 }
 
 /// Ada Example chose 30 days.
-pub fn setting_changes() -> Value {
+pub(crate) fn setting_changes() -> Value {
     json!({
         "items": [{
             "id": "5e000000-0000-4000-8000-000000000001", "key": "example.days",
@@ -1959,7 +1959,7 @@ pub fn setting_changes() -> Value {
 
 /// What `getServiceMetrics` answers about a service with no copy that was
 /// measured.
-pub fn no_use() -> Value {
+pub(crate) fn no_use() -> Value {
     json!({ "now": 1_798_412_345, "copies": [] })
 }
 
@@ -2002,7 +2002,7 @@ fn both(processor: Vec<u64>, memory: Vec<u64>) -> Vec<Option<(u64, u64)>> {
 
 /// What the copies of [`healthy_service`] used. The numbers of copy 0 have a
 /// gap, and copy 2 started 20 minutes ago.
-pub fn healthy_use() -> Value {
+pub(crate) fn healthy_use() -> Value {
     let mut first = both(curve(360, 190, 60, 1), curve(360, 210, 12, 4));
     first[200..215].fill(None);
     let second = both(curve(360, 140, 50, 3), curve(360, 236, 9, 2));
@@ -2015,14 +2015,14 @@ pub fn healthy_use() -> Value {
 }
 
 /// One copy that fills its memory, for a service with one copy or several.
-pub fn full_use() -> Value {
+pub(crate) fn full_use() -> Value {
     let memory = (0..360).map(|index| 190 + index * 7 / 9).collect();
     let copy = both(curve(360, 210, 80, 2), memory);
     json!({ "now": 1_798_412_345, "copies": [copy_use(0, NODE_ONE, &copy)] })
 }
 
 /// The copy of [`full_use`], which ended a few minutes ago.
-pub fn ended_use() -> Value {
+pub(crate) fn ended_use() -> Value {
     let mut used = full_use();
     used["now"] = json!(1_798_412_645);
     let copy = &mut used["copies"][0];
@@ -2033,11 +2033,11 @@ pub fn ended_use() -> Value {
 }
 
 /// What the installation says of a copy that ended.
-pub const ENDED: &str = "This copy has not been measured lately, so it probably does not run. These are its last numbers.";
+pub(crate) const ENDED: &str = "This copy has not been measured lately, so it probably does not run. These are its last numbers.";
 
 /// A copy that started a minute ago, and one on a machine that does not
 /// measure.
-pub fn first_use() -> Value {
+pub(crate) fn first_use() -> Value {
     let copy = both(vec![480, 310, 120, 60, 45], vec![40, 96, 120, 124, 125]);
     json!({ "now": 1_798_412_345, "copies": [
         copy_use(0, NODE_ONE, &copy),
@@ -2046,14 +2046,14 @@ pub fn first_use() -> Value {
 }
 
 /// What the installation says of a machine that does not measure.
-pub const NOT_MEASURED: &str = "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";
+pub(crate) const NOT_MEASURED: &str = "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";
 
 /// The apps of [`shown_apps`] that have no public address or do not work.
-pub const BOARD: &str = "2c000000-0000-4000-8000-000000000011";
-pub const STOCK: &str = "2c000000-0000-4000-8000-000000000012";
+pub(crate) const BOARD: &str = "2c000000-0000-4000-8000-000000000011";
+pub(crate) const STOCK: &str = "2c000000-0000-4000-8000-000000000012";
 
 /// Ben Example, who is only a member of Example Lab.
-pub fn member() -> Value {
+pub(crate) fn member() -> Value {
     json!({
         "account": {
             "id": "0b7d6c1e-0000-4000-8000-000000000002", "createdAt": 1_765_756_800,
@@ -2069,14 +2069,14 @@ pub fn member() -> Value {
 }
 
 /// Example Lab alone, as `listOrganisations` answers Ben Example.
-pub fn member_organisations() -> Value {
+pub(crate) fn member_organisations() -> Value {
     let mut organisations = organisations();
     organisations["items"].as_array_mut().unwrap().truncate(1);
     organisations
 }
 
 /// An app that opens the port of its service, as `listShownApps` lists it.
-pub fn app(id: &str, name: &str, state: &str) -> Value {
+pub(crate) fn app(id: &str, name: &str, state: &str) -> Value {
     json!({
         "id": id, "name": name, "icon": "app", "description": "Made up for the tests.",
         "state": state, "since": null, "url": null, "favourite": false, "reportedAt": null,
@@ -2085,7 +2085,7 @@ pub fn app(id: &str, name: &str, state: &str) -> Value {
 
 /// The apps of Example Website, one in each state, for a member or for one of
 /// its admins.
-pub fn shown_apps(manages: bool) -> Value {
+pub(crate) fn shown_apps(manages: bool) -> Value {
     let described = |mut app: Value, icon: &str, description: &str| {
         app["icon"] = json!(icon);
         app["description"] = json!(description);
@@ -2131,7 +2131,7 @@ pub fn shown_apps(manages: bool) -> Value {
 }
 
 /// A project that shows one privately opened app.
-pub fn private_apps() -> Value {
+pub(crate) fn private_apps() -> Value {
     let mut apps = shown_apps(false);
     let mut board = apps["items"][1].clone();
     board["port"] = json!("web");
@@ -2140,7 +2140,7 @@ pub fn private_apps() -> Value {
 }
 
 /// The apps of Example Docs, for a member.
-pub fn other_apps() -> Value {
+pub(crate) fn other_apps() -> Value {
     json!({
         "items": [app("2c000000-0000-4000-8000-000000000014", "Time sheet", "starting")],
         "manages": false, "admins": ["Lin Example"], "clock": 2_000,
@@ -2148,21 +2148,21 @@ pub fn other_apps() -> Value {
 }
 
 /// A project that shows no app to its members, with the names of its admins.
-pub fn no_apps(admins: &[&str]) -> Value {
+pub(crate) fn no_apps(admins: &[&str]) -> Value {
     json!({ "items": [], "manages": false, "admins": admins, "clock": 2_000 })
 }
 
 impl Fixture {
     /// The API knows Ben Example, and answers one read of the dashboard with
     /// the apps of Example Website and of Example Docs.
-    pub fn answer_member(&self, apps: [Value; 2]) {
+    pub(crate) fn answer_member(&self, apps: [Value; 2]) {
         self.api.reply("getMe", FakeResponse::new(200, member()));
         self.answer_apps(apps);
     }
 
     /// Someone who does not choose what members see: the panel of a service
     /// then says nothing about it.
-    pub fn answer_empty_history(&self) {
+    pub(crate) fn answer_empty_history(&self) {
         self.api.reply(
             "listServiceVersions",
             FakeResponse::new(
@@ -2174,7 +2174,7 @@ impl Fixture {
         );
     }
 
-    pub fn answer_no_choice(&self) {
+    pub(crate) fn answer_no_choice(&self) {
         self.answer_empty_history();
         // A refusal is asked for again each time that its part opens.
         self.api
@@ -2182,7 +2182,7 @@ impl Fixture {
     }
 
     /// One read of the dashboard by Ben Example.
-    pub fn answer_apps(&self, apps: [Value; 2]) {
+    pub(crate) fn answer_apps(&self, apps: [Value; 2]) {
         self.api.reply(
             "listOrganisations",
             FakeResponse::new(200, member_organisations()),
@@ -2195,11 +2195,11 @@ impl Fixture {
     }
 }
 
-pub fn log_line(at: u64, container: &str, stream: &str, text: &str) -> Value {
+pub(crate) fn log_line(at: u64, container: &str, stream: &str, text: &str) -> Value {
     json!({ "atMillis": at, "container": container, "stream": stream, "text": text, "partial": false })
 }
 
-pub fn log_run(number: u64, lines: Vec<Value>) -> Value {
+pub(crate) fn log_run(number: u64, lines: Vec<Value>) -> Value {
     json!({
         "id": format!("29000000-0000-4000-8000-{number:012}"),
         "state": "running",
@@ -2207,15 +2207,15 @@ pub fn log_run(number: u64, lines: Vec<Value>) -> Value {
     })
 }
 
-pub fn log_page(cursor: &str, more: bool, replicas: Vec<Value>) -> Value {
+pub(crate) fn log_page(cursor: &str, more: bool, replicas: Vec<Value>) -> Value {
     json!({ "cursor": cursor, "more": more, "replicas": replicas })
 }
 
-pub fn log_copy(copy: u64, machine: &str, state: &str, runs: Vec<Value>) -> Value {
+pub(crate) fn log_copy(copy: u64, machine: &str, state: &str, runs: Vec<Value>) -> Value {
     json!({ "replica": copy, "nodeId": machine, "state": state, "runs": runs, "dropped": false })
 }
 
-pub fn sample_logs() -> Value {
+pub(crate) fn sample_logs() -> Value {
     let at = 1_798_500_000_000;
     let long = format!(
         "GET /status returned 200. Request details include {}.",
@@ -2271,7 +2271,7 @@ pub fn sample_logs() -> Value {
     )
 }
 
-pub fn sample_log_pages() -> [Value; 2] {
+pub(crate) fn sample_log_pages() -> [Value; 2] {
     let mut first = sample_logs();
     let long = first["replicas"][0]["runs"][1]["lines"]
         .as_array_mut()
@@ -2295,7 +2295,7 @@ pub fn sample_log_pages() -> [Value; 2] {
     [first, next]
 }
 
-pub fn offline_logs() -> Value {
+pub(crate) fn offline_logs() -> Value {
     log_page(
         "offline",
         false,

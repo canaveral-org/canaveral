@@ -17,7 +17,7 @@ const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012
 
 fn shop() -> File {
     read(&format!(
-        r#"stack: shop
+        r"stack: shop
 services:
   web:
     architecture: aarch64
@@ -28,7 +28,7 @@ services:
         ports: {{ http: 8080 }}
 routes:
   site: {{ tcp: 8443, to: web/http, audience: mesh-only }}
-"#
+"
     ))
     .unwrap()
 }
@@ -839,7 +839,7 @@ async fn watch_retries_a_store_outage_without_restarting_the_release() {
     let release = client
         .watch_stack_release(ORGANISATION, PROJECT, "shop", 7, |event| match event {
             canaveral_sdk::stack::ReleaseEvent::Step(step) => {
-                actions.push(step["action"].as_str().unwrap().to_owned())
+                actions.push(step["action"].as_str().unwrap().to_owned());
             }
             canaveral_sdk::stack::ReleaseEvent::Waiting(_) => {
                 panic!("a finished release has no pending step")

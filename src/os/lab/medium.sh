@@ -12,6 +12,7 @@ case $version in '' | .* | *[!A-Za-z0-9.-]*)
   ;;
 esac
 src=$(cd "$(dirname "$0")/.." && pwd -P)
+# shellcheck source=lib.sh
 . "$src/lab/lib.sh"
 release=$releases/$version
 image=$release/canaveral_$version.raw

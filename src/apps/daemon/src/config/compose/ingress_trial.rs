@@ -121,7 +121,7 @@ async fn revoke(store: Weak<SqliteStore>) {
     assert!(before.mesh_fences.revocations.is_empty());
     let ingress_key = enrolled(&before, trial.ingress, "cvl-lab-h1");
     let backend_key = enrolled(&before, trial.backend, "cvl-lab-h2");
-    assert!(ingress_key != backend_key);
+    assert_ne!(ingress_key, backend_key);
     assert_eq!(
         store.revoke_mesh(trial.backend).await.unwrap(),
         Applied::Empty.into()
@@ -175,7 +175,7 @@ async fn serve_one_voter_and_commit_one_backend_revocation() {
     // observed against the same voter. The unit stops us at trial end.
     tokio::select! {
         _ = &mut serve => panic!("control exited before ingress read-back"),
-        result = tokio::time::timeout(Duration::from_secs(1800), revoke(store)) => result.unwrap(),
+        result = tokio::time::timeout(Duration::from_mins(30), revoke(store)) => result.unwrap(),
     }
     serve.await.unwrap();
 }

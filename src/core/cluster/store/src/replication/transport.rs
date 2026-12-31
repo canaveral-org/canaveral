@@ -37,7 +37,7 @@ pub(super) async fn deadline<T>(
     tokio::select! {
         biased;
         result = operation => result,
-        _ = clock.sleep(duration) => Err(io::ErrorKind::TimedOut.into()),
+        () = clock.sleep(duration) => Err(io::ErrorKind::TimedOut.into()),
     }
 }
 

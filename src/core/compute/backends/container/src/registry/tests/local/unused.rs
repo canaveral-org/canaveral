@@ -5,8 +5,8 @@ use crate::registry::unused;
 use canaveral_domain_container::ProjectImage;
 use std::time::Duration;
 
-const HOUR: Duration = Duration::from_secs(60 * 60);
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const HOUR: Duration = Duration::from_hours(1);
+const DAY: Duration = Duration::from_hours(24);
 
 impl Machine {
     async fn sweep(&self, passed: Duration) -> usize {

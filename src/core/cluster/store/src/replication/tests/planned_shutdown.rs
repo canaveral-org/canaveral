@@ -390,7 +390,7 @@ fn planned_shutdown_counts_only_exact_authenticated_live_confirmations() {
         &|c| c.execution.generation = Uuid::from_u128(64_102),
         &|c| {
             c.execution.generation =
-                protected(narrow_host(), Uuid::from_u128(63_003)).execution_generation
+                protected(narrow_host(), Uuid::from_u128(63_003)).execution_generation;
         },
         &|c| c.origin.supervisor = 2,
         &|c| c.origin.boot = Uuid::from_u128(64_103),
@@ -506,7 +506,7 @@ fn planned_shutdown_accepts_only_solicited_correlated_replies() {
     );
     let echoes: [&dyn Fn(&mut ConfirmationSolicitation); 3] =
         [&|s| s.offer.index = 29, &|s| s.activation.term = 6, &|s| {
-            s.request = second
+            s.request = second;
         }];
     for change in echoes {
         let mut echo = solicit(&mut gate, wide_host(), first, 0);

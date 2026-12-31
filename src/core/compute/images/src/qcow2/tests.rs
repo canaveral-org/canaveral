@@ -82,7 +82,10 @@ fn a_disk_comes_out_exactly_as_it_was_packed() {
     let mut out = Vec::new();
     disk.read_to_end(&mut out).unwrap();
     let zero = vec![0; CLUSTER];
-    assert!(out == [&first[..], &zero, &second, &zero, &first[..1024]].concat());
+    assert_eq!(
+        out,
+        [(&*first), &zero, &second, &zero, &first[..1024]].concat()
+    );
 }
 
 #[test]

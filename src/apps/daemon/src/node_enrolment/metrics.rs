@@ -81,7 +81,7 @@ pub(crate) async fn measure_machine(
         let sample = meter
             .measure(vec![((), reading)], Instant::now(), at)
             .pop()
-            .map(|(_, sample)| sample);
+            .map(|((), sample)| sample);
         local.record(sample, Vec::new(), at);
         if let Some((hub, node)) = own {
             hub.record_local(node, local, at);

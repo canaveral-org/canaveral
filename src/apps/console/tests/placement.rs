@@ -113,7 +113,7 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
         .into_iter()
         .find(|request| request.operation == "explainPlacement")
         .unwrap();
-    let mut query = asked.query.clone();
+    let mut query = asked.query;
     query.sort();
     let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
     let mut expected = vec![
@@ -149,7 +149,6 @@ fn last_query(fixture: &Fixture) -> Vec<(String, String)> {
         .rfind(|request| request.operation == "explainPlacement")
         .expect("a question")
         .query
-        .clone()
 }
 
 fn value_of<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -255,7 +254,7 @@ async fn another_installation_starts_without_the_choices_of_the_last(cx: &mut Te
     fixture.answer_nodes();
     fixture.answer_organisations();
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx));
     });
     settle(cx);
     let screen = screen(cx, &shell);

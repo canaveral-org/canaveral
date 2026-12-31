@@ -118,7 +118,7 @@ fn places(scene: &Scene, fixed: &[bool]) -> Vec<Place> {
             Direction::Input => (line.end.node, line.start.node),
         })
         .collect();
-    let groups: Vec<_> = scene.frames.iter().map(|frame| &frame.nodes[..]).collect();
+    let groups: Vec<_> = scene.frames.iter().map(|frame| &*frame.nodes).collect();
     arrange(&areas, fixed, &joins, &groups)
 }
 
@@ -161,7 +161,9 @@ pub(super) fn arrange(
         // All of it goes below what stays.
         let top = around(comes.iter().copied()).y;
         let below = after(around(stays.iter().copied()).bottom() + APART - top);
-        placed.iter_mut().for_each(|at| at.y += below);
+        for at in &mut placed {
+            at.y += below;
+        }
     }
     let mut places: Vec<_> = areas.iter().map(|area| point(area.x, area.y)).collect();
     for (index, at) in free.into_iter().zip(placed) {
@@ -406,20 +408,17 @@ fn ranks(part: &[usize], before: &Neighbours, behind: &Neighbours) -> BTreeMap<u
             if next == 0 && (done.contains(&block) || !open.insert(block)) {
                 continue;
             }
-            match to(block).get(next) {
-                Some(&other) => {
-                    path.push((block, next + 1));
-                    if open.contains(&other) {
-                        back.insert((block, other));
-                    } else if !done.contains(&other) {
-                        path.push((other, 0));
-                    }
+            if let Some(&other) = to(block).get(next) {
+                path.push((block, next + 1));
+                if open.contains(&other) {
+                    back.insert((block, other));
+                } else if !done.contains(&other) {
+                    path.push((other, 0));
                 }
-                None => {
-                    open.remove(&block);
-                    done.insert(block);
-                    finished.push(block);
-                }
+            } else {
+                open.remove(&block);
+                done.insert(block);
+                finished.push(block);
             }
         }
     }
@@ -562,5 +561,5 @@ fn rows(sizes: &[Place], joined: usize) -> Vec<Place> {
         }
         width = width * 1.1 + 1.;
     }
-    best.map(|(_, places)| places).unwrap_or_default()
+    best.map_or_default(|(_, places)| places)
 }

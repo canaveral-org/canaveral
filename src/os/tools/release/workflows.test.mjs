@@ -8,12 +8,15 @@ const folder = new URL('../../../../.github/workflows/', import.meta.url);
 const workflows = new Map(
   readdirSync(folder)
     .filter((name) => /^os[.-]/.test(name))
-    .map((name) => [name, readFileSync(new URL(name, folder), 'utf8').replace(/^\s*#.*\n/gm, '')]),
+    .map((name) => [
+      name,
+      readFileSync(new URL(name, folder), 'utf8').replaceAll(/^\s*#.*\n/gm, ''),
+    ]),
 );
 const section = (text, name) =>
   new RegExp(`^${name}:(.*\\n(?:[ ].*\\n|\\n)*)`, 'm').exec(text)?.[1] ?? '';
 const triggers = (text) =>
-  [...section(text, 'on').matchAll(/^ {2}([a-z_]+):/gm)].map((match) => match[1]).sort();
+  [...section(text, 'on').matchAll(/^ {2}([a-z_]+):/gm)].map((match) => match[1]).toSorted();
 const jobs = (text) =>
   new Map(
     section(text, 'jobs')
@@ -37,7 +40,9 @@ test('a pull request, from a fork or not, starts no job with a key or with right
   for (const [name, text] of workflows) {
     // These two give the code of a pull request the rights of this repository.
     assert.doesNotMatch(section(text, 'on'), /pull_request_target|workflow_run/, name);
-    if (publishing.includes(name)) continue;
+    if (publishing.includes(name)) {
+      continue;
+    }
     assert.doesNotMatch(text, /\bsecrets\b|environment:|: write\b|write-all/, name);
     assert.match(text, /^permissions:\n {2}contents: read\n(?! )/m, name);
   }
@@ -66,8 +71,9 @@ test('every key comes from a protected environment, and only main gets that far'
     );
     assert.match(all.get('plan'), /node tools\/release\/plan\.mjs/, name);
     for (const [job, body] of all) {
-      if (job !== 'plan')
+      if (job !== 'plan') {
         assert.match(body, /\n {4}needs: (?:plan|\[plan, [a-z, ]+\])\n/, `${name} ${job}`);
+      }
       const keyed = /secrets\./.test(body);
       const environment = /\n {4}environment: (\S+)\n/.exec(body)?.[1];
       assert.equal(
@@ -75,7 +81,9 @@ test('every key comes from a protected environment, and only main gets that far'
         keyed ? ({ 'os-stable-build.yaml': 'os-stable' }[name] ?? 'os-dev') : undefined,
         `${name} ${job}`,
       );
-      if (/: write\n/.test(body)) assert.ok(keyed, `${name} ${job} can write without a key`);
+      if (/: write\n/.test(body)) {
+        assert.ok(keyed, `${name} ${job} can write without a key`);
+      }
       assert.doesNotMatch(body, /secrets: inherit|secrets\[/, `${name} ${job}`);
     }
   }
@@ -85,18 +93,21 @@ test('the code of others never runs next to a key', () => {
   const all = jobs(workflows.get('os-dev-build.yaml'));
   assert.match(all.get('programs'), /programs\.sh/);
   assert.doesNotMatch(all.get('programs'), /secrets\./);
-  for (const name of publishing)
+  for (const name of publishing) {
     for (const [job, body] of jobs(workflows.get(name))) {
-      if (/secrets\./.test(body))
+      if (/secrets\./.test(body)) {
         assert.doesNotMatch(body, /\bcargo\b|npm |programs\.sh/, `${name} ${job}`);
+      }
     }
+  }
   // Only the key for what starts a machine is there while an image is built.
   assert.deepEqual(
     [...all.get('build').matchAll(/secrets\.(\w+)/g)].map((match) => match[1]),
     ['BOOT_KEY'],
   );
-  for (const variable of ['DAEMON', 'CONNECTION', 'SETUP'])
+  for (const variable of ['DAEMON', 'CONNECTION', 'SETUP']) {
     assert.match(all.get('build'), new RegExp(`CANAVERAL_OS_${variable}=`));
+  }
 });
 
 test('the job that opens the stable key builds nothing', () => {
@@ -116,8 +127,11 @@ test('no text from outside becomes a part of a command', () => {
 test('every job uses the same container as the image build, and pins each action', () => {
   const image = /image: (debian@sha256:[0-9a-f]{64})\n/.exec(workflows.get('os.yaml'))[1];
   for (const [name, text] of workflows) {
-    for (const [, used] of text.matchAll(/^ +image: (\S+)$/gm)) assert.equal(used, image, name);
-    for (const [, action] of text.matchAll(/uses: (\S+)/g))
+    for (const [, used] of text.matchAll(/^ +image: (\S+)$/gm)) {
+      assert.equal(used, image, name);
+    }
+    for (const [, action] of text.matchAll(/uses: (\S+)/g)) {
       assert.match(action, /^\.\/|@[0-9a-f]{40}$/, name);
+    }
   }
 });

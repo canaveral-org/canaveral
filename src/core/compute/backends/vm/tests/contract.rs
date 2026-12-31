@@ -73,7 +73,7 @@ fn verify_apple_protocol(fixture: &str) {
                 u32::from_be_bytes(wire[..4].try_into().unwrap()) as usize,
                 wire.len() - 4
             );
-            let restored = apple_protocol::read::<_, T>(&wire[..]).unwrap();
+            let restored = apple_protocol::read::<_, T>(&*wire).unwrap();
             assert_eq!(serde_json::to_value(restored).unwrap(), *case);
         }
         assert!(missing.is_empty(), "missing fixtures: {missing:?}");
@@ -206,8 +206,7 @@ fn apple_fifo_frames_fit_pipe_buf_and_larger_frames_are_refused() {
         };
         apple_protocol::write_limited(&mut wire, &frame, FIFO_FRAME_LIMIT).unwrap();
         assert!(wire.len() <= FIFO_FRAME_LIMIT, "{} bytes", wire.len());
-        let read: Frame<Request> =
-            apple_protocol::read_limited(&wire[..], FIFO_FRAME_LIMIT).unwrap();
+        let read: Frame<Request> = apple_protocol::read_limited(&*wire, FIFO_FRAME_LIMIT).unwrap();
         assert_eq!(read, frame);
     }
     let replies = [
@@ -276,16 +275,16 @@ fn apple_fifo_frames_fit_pipe_buf_and_larger_frames_are_refused() {
     };
     let full = body(FIFO_FRAME_LIMIT - 4);
     assert_eq!(full.len(), FIFO_FRAME_LIMIT);
-    apple_protocol::read_limited::<_, Request>(&full[..], FIFO_FRAME_LIMIT).unwrap();
+    apple_protocol::read_limited::<_, Request>(&*full, FIFO_FRAME_LIMIT).unwrap();
     let over = body(FIFO_FRAME_LIMIT - 3);
     assert_eq!(
-        apple_protocol::read_limited::<_, Request>(&over[..], FIFO_FRAME_LIMIT)
+        apple_protocol::read_limited::<_, Request>(&*over, FIFO_FRAME_LIMIT)
             .unwrap_err()
             .kind(),
         std::io::ErrorKind::InvalidData
     );
     // The standard I/O channel keeps the larger cap for configure.
-    apple_protocol::read::<_, Request>(&over[..]).unwrap();
+    apple_protocol::read::<_, Request>(&*over).unwrap();
 }
 
 #[test]
@@ -356,7 +355,7 @@ fn windows_spec_roundtrips_and_rejects_unsupported_inputs() {
     let spec: VmSpec = serde_json::from_value(fixture.clone()).unwrap();
     assert_eq!(spec.validate_windows(), Ok(()));
     assert_eq!(serde_json::to_value(&spec).unwrap(), fixture);
-    let mut defaults = fixture.clone();
+    let mut defaults = fixture;
     defaults["boot"]["Windows"]["firmware"]
         .as_object_mut()
         .unwrap()

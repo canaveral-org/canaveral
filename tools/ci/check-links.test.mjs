@@ -27,7 +27,7 @@ test('repeated headings get numbered suffixes and explicit anchors count', () =>
   const found = anchors(
     '# Same\n\n## Same\n\n### Same\n\n<a id="custom"></a> <a name=\'old\'></a>\n',
   );
-  assert.deepEqual([...found].sort(), ['custom', 'old', 'same', 'same-1', 'same-2']);
+  assert.deepEqual([...found].toSorted(), ['custom', 'old', 'same', 'same-1', 'same-2']);
 });
 
 test('code fences and inline code hide headings and links', () => {
@@ -56,7 +56,7 @@ test('a destination ends where Markdown ends it', () => {
 test('a malformed link does not take cubic time', () => {
   // Cubic matching took about 25 seconds for this line, quadratic 40 milliseconds.
   const started = performance.now();
-  assert.deepEqual(links('[a'.repeat(3000) + ']](' + ' '.repeat(3000) + '!'), []);
+  assert.deepEqual(links(`${'[a'.repeat(3000)}]](${' '.repeat(3000)}!`), []);
   assert.ok(performance.now() - started < 5000);
 });
 

@@ -1072,7 +1072,7 @@ fn short_release_sequences_preserve_serving_settings_and_bound_stalls() {
         }
 
         for turn in 1..=9 {
-            let action = choose(11u64);
+            let action = choose(11_u64);
             let mut crash = false;
             let outcome = match action {
                 0..=3 => {

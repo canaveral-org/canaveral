@@ -60,7 +60,7 @@ impl Client {
 
     /// Collect the supervisor's maintenance request for the exact running
     /// execution, checked to name it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
     pub(in crate::node_enrolment) async fn maintenance_request(
         &self,
         exact: Exact,
@@ -79,7 +79,7 @@ impl Client {
     /// Durably prepare the deadline of a committed offer for the exact running
     /// execution. The offer is checked here as the supervisor checks it, so a
     /// malformed one is never sent.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
     pub(in crate::node_enrolment) async fn prepare_maintenance(
         &self,
         exact: Exact,
@@ -108,7 +108,7 @@ impl Client {
     /// before sending. After `Uncertain`, answer a new solicitation with the
     /// same activation: an installed one confirms again without moving its
     /// deadline.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
     pub(in crate::node_enrolment) async fn answer_solicitation(
         &self,
         exact: Exact,

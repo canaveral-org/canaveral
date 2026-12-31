@@ -179,7 +179,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     })
     .await;
     let new_key = load_key(&project_key);
-    assert!(old_key != new_key);
+    assert_ne!(old_key, new_key);
     let mut needles = secrets::forms(&value);
     needles.extend(secrets::byte_forms(&old_key));
     needles.extend(secrets::byte_forms(&new_key));
@@ -329,7 +329,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     assert_eq!(names, ["Before"]);
     let restored_key = state.join("service-secrets-wrapping-key");
     assert_eq!(report["wrappingKeyFiles"], json!([restored_key]));
-    assert!(load_key(&restored_key) == new_key);
+    assert_eq!(load_key(&restored_key), new_key);
     // The replacement reads and authenticates the existing revision with
     // the same custody logic used to deliver it to a starting service.
     daemon
@@ -342,7 +342,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         (status["oldKeyRetired"] == true).then_some(())
     })
     .await;
-    assert!(load_key(&restored_key) != new_key);
+    assert_ne!(load_key(&restored_key), new_key);
     let replaced = secrets::Cli::new(&fresh, &daemon, scope)
         .secret(&["replace", &secret, "--version", "1"], "another")
         .await

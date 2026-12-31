@@ -1105,8 +1105,8 @@ mod tests {
             );
         };
         tokio::select! {
-            _ = driving => panic!("ingress driver exited"),
-            _ = verify => {}
+            () = driving => panic!("ingress driver exited"),
+            () = verify => {}
         }
     }
 
@@ -1254,8 +1254,8 @@ mod tests {
             );
         };
         tokio::select! {
-            _ = driving => panic!("ingress driver exited"),
-            _ = verify => {},
+            () = driving => panic!("ingress driver exited"),
+            () = verify => {},
         }
     }
 

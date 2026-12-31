@@ -30,7 +30,9 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const stages = ['seed', 'restart', 'revision', 'reboot'];
 
 function need(ok, why) {
-  if (!ok) throw new Error(why);
+  if (!ok) {
+    throw new Error(why);
+  }
 }
 function id(value, name) {
   need(uuid.test(value), `${name} is not a lower case UUID`);
@@ -48,7 +50,9 @@ export function volumeSpec(node) {
 export function serviceSpec(stage, volume, image, architecture, run, value) {
   need(['aarch64', 'x86_64'].includes(architecture), 'ARCHITECTURE is aarch64 or x86_64');
   const args = ['-c', payload, 'managed-volume', stage, runId(run)];
-  if (stage !== 'seed') args.push(id(value, 'value'));
+  if (stage !== 'seed') {
+    args.push(id(value, 'value'));
+  }
   const container = {
     name: 'probe',
     image: { id: id(image, 'IMAGE_ID') },
@@ -81,12 +85,14 @@ function lines(capture, run, name) {
     slot?.replica === 0 &&
       slot.state === 'running' &&
       member?.member === 'probe' &&
-      !others.length &&
-      !rest.length,
+      others.length === 0 &&
+      rest.length === 0,
     `${name}: no output of one running probe`,
   );
   const text = member.stdout.text.split('\\u{a}');
-  if (member.stdout.truncated) text.shift();
+  if (member.stdout.truncated) {
+    text.shift();
+  }
   const found = text.filter(Boolean).map((line) => {
     try {
       return JSON.parse(line);
@@ -159,8 +165,12 @@ export function check(run, captures) {
 
 export function main([command, ...args]) {
   const load = (file) => JSON.parse(readFileSync(file, 'utf8'));
-  if (command === 'volume' && args.length === 1) return volumeSpec(args[0]);
-  if (command === 'seed' && args.length === 4) return serviceSpec('seed', ...args);
+  if (command === 'volume' && args.length === 1) {
+    return volumeSpec(args[0]);
+  }
+  if (command === 'seed' && args.length === 4) {
+    return serviceSpec('seed', ...args);
+  }
   if (['restart', 'revision'].includes(command) && args.length === 5) {
     const [volume, image, architecture, run, logs] = args;
     return serviceSpec(
@@ -182,8 +192,11 @@ export function main([command, ...args]) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = process.argv.slice(2);
-    if (args.length === 1 && args[0] === '--help') console.log(usage);
-    else console.log(JSON.stringify(main(args), null, 2));
+    if (args.length === 1 && args[0] === '--help') {
+      console.log(usage);
+    } else {
+      console.log(JSON.stringify(main(args), null, 2));
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

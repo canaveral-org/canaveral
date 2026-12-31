@@ -563,7 +563,7 @@ fn transition_entry(
             MembershipEffect {
                 operation_id: pending.intent.operation_id,
                 intent_position: pending.position,
-                previous: Revision::from_log_id(current.log_id().unwrap().to_owned()),
+                previous: Revision::from_log_id(current.log_id().unwrap()),
                 step,
                 seal_required: false,
                 domain_effect: None,

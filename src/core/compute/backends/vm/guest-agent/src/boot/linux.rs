@@ -35,7 +35,7 @@ static RESTING: AtomicBool = AtomicBool::new(false);
 
 /// Boot the guest and supervise its agent. Returns when the boot was refused
 /// or a sandbox's agent ended; the kernel panics once PID 1 exits.
-pub fn run() -> ExitCode {
+pub(crate) fn run() -> ExitCode {
     match boot() {
         Ok((agent, Guest::Launched)) => supervise(&agent),
         // The panic ends the machine, so the node sees it stop.
@@ -430,9 +430,7 @@ fn start_agent(target: Uuid) -> Result<Child> {
         .gid(WORKLOAD)
         .uid(WORKLOAD);
     // SAFETY: the closure makes one system call and does not allocate.
-    unsafe {
-        agent.pre_exec(|| Ok(rustix::thread::set_no_new_privs(true)?));
-    }
+    unsafe { agent.pre_exec(|| Ok(rustix::thread::set_no_new_privs(true)?)) };
     Ok(agent.spawn()?)
 }
 

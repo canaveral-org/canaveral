@@ -327,8 +327,8 @@ fn verify_restore_media(restore: &crate::MacOsRestoreImage) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+    };
     let file = options.open(&restore.path).map_err(|_| refuse())?;
     if !file.metadata().map_err(|_| refuse())?.is_file() {
         return Err(refuse());
@@ -551,8 +551,8 @@ fn read_install_outcome(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+    };
     let file = match options.open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -1292,8 +1292,8 @@ impl<B: Backend> Driver for AppleDriver<B> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
+            builder.permissions(fs::Permissions::from_mode(0o700))
+        };
         let stage = builder.tempdir_in(&self.root).map_err(|_| unknown())?;
         let record = Record {
             supervisor_verifier: self.supervisor.as_ref().map(SupervisorToken::verifier),
@@ -1617,8 +1617,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
+            builder.permissions(fs::Permissions::from_mode(0o700))
+        };
         let root = builder.tempdir().unwrap();
         let driver = AppleDriver::new(root.path().to_owned(), Uuid::new_v4(), NoHelper).unwrap();
         let now = std::time::Instant::now;
@@ -1639,8 +1639,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
+            builder.permissions(fs::Permissions::from_mode(0o700))
+        };
         let root = builder.tempdir().unwrap();
         let installation = Uuid::new_v4();
         let driver = AppleDriver::new(root.path().to_owned(), installation, NoHelper).unwrap();

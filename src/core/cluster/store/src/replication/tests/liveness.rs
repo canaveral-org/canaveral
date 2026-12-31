@@ -723,8 +723,8 @@ impl Run {
     fn authority(
         &self,
         index: usize,
-        before: &Option<(u64, Vec<BTreeSet<Uuid>>)>,
-        after: &Option<(u64, Vec<BTreeSet<Uuid>>)>,
+        before: Option<&(u64, Vec<BTreeSet<Uuid>>)>,
+        after: Option<&(u64, Vec<BTreeSet<Uuid>>)>,
         what: &str,
     ) {
         if let (Some(before), Some(after)) = (before, after) {
@@ -754,7 +754,7 @@ impl Run {
         .await;
         if matches!(result, Ok(Ok(Outcome::V1(Applied::Session(_))))) {
             let after = self.latest_committed().await;
-            self.authority(index, &before, &after, "write");
+            self.authority(index, before.as_ref(), after.as_ref(), "write");
             self.acknowledged.push(seq);
         }
     }
@@ -770,7 +770,7 @@ impl Run {
         .await;
         if matches!(result, Ok(Ok(Ok(_)))) {
             let after = self.latest_committed().await;
-            self.authority(index, &before, &after, "read");
+            self.authority(index, before.as_ref(), after.as_ref(), "read");
         }
     }
 
@@ -1228,7 +1228,7 @@ async fn a_departing_leader_keeps_leading_until_a_voter_that_stays_answers() {
     let withhold = |withhold| {
         group
             .network
-            .withhold_entries(group.id(0), group.id(2), withhold)
+            .withhold_entries(group.id(0), group.id(2), withhold);
     };
     withhold(true);
     cut_off(false);

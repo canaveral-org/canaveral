@@ -33,7 +33,7 @@ const PATIENCE: Duration = Duration::from_millis(1500);
 const PROGRAMS: [&str; 2] = ["canaveral", "cvl"];
 
 #[derive(Clone, Copy, ValueEnum)]
-pub enum Shell {
+pub(crate) enum Shell {
     Bash,
     Zsh,
     Fish,
@@ -64,7 +64,7 @@ impl Shell {
 /// Answer a shell that asks for suggestions, and end. Any other start of the
 /// program goes on. Call it before there are threads: it changes the
 /// environment.
-pub fn answer() {
+pub(crate) fn answer() {
     if std::env::var_os(VARIABLE).is_none() {
         return;
     }

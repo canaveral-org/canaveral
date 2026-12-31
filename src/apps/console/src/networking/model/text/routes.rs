@@ -382,8 +382,7 @@ pub fn publication(status: &IngressStatus) -> Vec<(&'static str, String)> {
             PORT_LABEL,
             status
                 .port
-                .map(|port| port.to_string())
-                .unwrap_or_else(|| NONE.into()),
+                .map_or_else(|| NONE.into(), |port| port.to_string()),
         ),
     ]
 }

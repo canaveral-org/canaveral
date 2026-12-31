@@ -290,8 +290,8 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Ca
         "containerdSocket": root.join("run/containerd.sock"),
         "containerdVersion": std::fs::read_to_string(root.join("version")).unwrap().trim(),
         "cgroupParent": std::fs::read_to_string(root.join("cgroup")).unwrap().trim(),
-        "cpuMillis": 1000, "memoryBytes": 268_435_456u64, "processLimit": 64,
-        "imageRoot": root.join("root"), "imageCacheBytes": 2_147_483_648u64, "imageBytes": 33_554_432u64,
+        "cpuMillis": 1000, "memoryBytes": 268_435_456_u64, "processLimit": 64,
+        "imageRoot": root.join("root"), "imageCacheBytes": 2_147_483_648_u64, "imageBytes": 33_554_432_u64,
         "range": { "base": "10.80.0.0", "prefix": 24, "project_prefix": 28 },
         "ctr": bin("ctr"), "shim": bin("containerd-shim-runc-v2"), "runc": bin("runc"),
         "ip": system("ip"), "nsenter": system("nsenter"), "nft": system("nft"),
@@ -1874,7 +1874,7 @@ async fn run(case: Case) {
             match member::contact_mesh(&state, &key, request).await {
                 Ok(_) => break,
                 Err(Failure::Network) if managed => {
-                    tokio::time::sleep(Duration::from_millis(100)).await
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
                 Err(err) => panic!("test member mesh publication failed: {err:?}"),
             }

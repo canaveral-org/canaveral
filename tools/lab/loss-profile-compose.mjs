@@ -34,7 +34,9 @@ const exitCodes = { composed: 0, refused: 1, missing_evidence: 3 };
 export const renewalWindowMs = 15_000;
 
 function need(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 async function observe(deployment, io) {
@@ -81,7 +83,9 @@ async function liveExecutions(deployment, io) {
   const observations = await observe(deployment, io);
   const recent = new Set();
   for (const [key, count] of grantCounts(deployment, observations)) {
-    if (count <= (before.get(key) ?? 0)) continue;
+    if (count <= (before.get(key) ?? 0)) {
+      continue;
+    }
     const [execution, node, boot] = JSON.parse(key);
     need(
       deployment.hosts.some((host) => host.node_id === node && host.boot_id === boot),
@@ -95,12 +99,13 @@ async function liveExecutions(deployment, io) {
     ({ execution, host }) =>
       `A granted renewal for running execution ${execution} on ${host.guest}.`,
   );
-  for (const execution of live.sort()) {
+  for (const execution of live.toSorted()) {
     const { host } = actual.get(execution);
-    if (recent.has(JSON.stringify([execution, host.node_id, host.boot_id])))
+    if (recent.has(JSON.stringify([execution, host.node_id, host.boot_id]))) {
       executions.push({ execution, host });
-    else
+    } else {
       missing.push(`A recent granted renewal for running execution ${execution} on ${host.guest}.`);
+    }
   }
   return { executions, missing };
 }
@@ -114,7 +119,9 @@ export async function composeLossProfile({ receipt, version, files, candidate },
   const all = files.map((file) => ({ ...file, ...parseMeasurement(file.bytes, deployment) }));
   need(new Set(all.map((m) => m.sha256)).size === all.length, 'A measurement is given twice.');
   const { executions, missing } = await liveExecutions(deployment, io);
-  if (missing.length) return { status: 'missing_evidence', missing };
+  if (missing.length > 0) {
+    return { status: 'missing_evidence', missing };
+  }
   need(executions.length, 'No execution is running with a recent granted renewal.');
 
   const hosts = executions.map(({ host }) => host.guest);
@@ -134,7 +141,9 @@ export async function composeLossProfile({ receipt, version, files, candidate },
       ),
     });
   } catch (error) {
-    if (!error.missing) throw error;
+    if (!error.missing) {
+      throw error;
+    }
     return { status: 'missing_evidence', missing: error.missing };
   }
   // The daemon reports the SHA-256 of its own compact serialization, so write
@@ -147,7 +156,9 @@ export async function composeLossProfile({ receipt, version, files, candidate },
   const plan = await planLossTiming({ receipt, profileBytes, version, measurementBytes }, io, {
     candidate,
   });
-  if (plan.status !== 'qualified') return { status: 'missing_evidence', missing: plan.missing };
+  if (plan.status !== 'qualified') {
+    return { status: 'missing_evidence', missing: plan.missing };
+  }
   need(
     plan.profile.executions.every((entry) => entry.live),
     'A composed execution stopped before the plan; run the composition again.',
@@ -177,10 +188,12 @@ export async function composeLossProfile({ receipt, version, files, candidate },
 function receiptFiles(paths) {
   return paths.flatMap((path) => {
     const full = resolve(path);
-    if (!lstatSync(full, { throwIfNoEntry: false })?.isDirectory()) return [full];
+    if (!lstatSync(full, { throwIfNoEntry: false })?.isDirectory()) {
+      return [full];
+    }
     const names = readdirSync(full)
       .filter((name) => name.endsWith('.json'))
-      .sort();
+      .toSorted();
     need(names.length, `${full} holds no .json measurement receipts.`);
     return names.map((name) => join(full, name));
   });
@@ -193,7 +206,10 @@ export async function main(argv, { env = process.env, io, log = console.log } = 
   const { spare, rest: args } = spareOption(argv);
   const [receiptPath, version, outputPath, ...measurements] = args;
   need(
-    receiptPath && /^[1-9][0-9]{0,14}$/.test(version ?? '') && outputPath && measurements.length,
+    receiptPath &&
+      /^[1-9][0-9]{0,14}$/.test(version ?? '') &&
+      outputPath &&
+      measurements.length > 0,
     usage,
   );
   const output = resolve(outputPath);
@@ -202,13 +218,16 @@ export async function main(argv, { env = process.env, io, log = console.log } = 
     'The output parent must exist.',
   );
   need(!lstatSync(output, { throwIfNoEntry: false }), 'The profile file must not exist.');
-  const receipt = JSON.parse(read(receiptPath, 262144));
-  const files = receiptFiles(measurements).map((path) => ({ path, bytes: read(path, 65536) }));
+  const receipt = JSON.parse(read(receiptPath, 262_144));
+  const files = receiptFiles(measurements).map((path) => ({ path, bytes: read(path, 65_536) }));
   let runIo = io;
   if (!runIo) {
     env.LIMA_HOME = labHome(env);
-    for (const key of Object.keys(env))
-      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') delete env[key];
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('LIMA_') && key !== 'LIMA_HOME') {
+        delete env[key];
+      }
+    }
     runIo = { ...defaultIo(receipt), sleep };
   }
   const candidate = spare ? await inspectCandidate(receipt, runIo) : undefined;
@@ -216,7 +235,9 @@ export async function main(argv, { env = process.env, io, log = console.log } = 
     { receipt, version: Number(version), files, candidate },
     runIo,
   );
-  if (profileBytes) writeFileSync(output, profileBytes, { flag: 'wx', mode: 0o600 });
+  if (profileBytes) {
+    writeFileSync(output, profileBytes, { flag: 'wx', mode: 0o600 });
+  }
   log(
     JSON.stringify({ label, ...result, applied: false, ...(profileBytes && { profile: output }) }),
   );

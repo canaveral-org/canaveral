@@ -29,7 +29,9 @@ export const reachesDaemon = (paths) =>
 /// The two environments hold the keys. GitHub makes a missing one by itself,
 /// open to every branch, when a job asks for it.
 export function unprotected(name, environment, branches) {
-  if (!environment) return `The environment ${name} does not exist`;
+  if (!environment) {
+    return `The environment ${name} does not exist`;
+  }
   const policy = environment.deployment_branch_policy;
   if (
     !policy?.custom_branch_policies ||
@@ -44,11 +46,13 @@ export function unprotected(name, environment, branches) {
       environment.protection_rules
         ?.filter((rule) => rule.type === 'required_reviewers')
         .flatMap((rule) => rule.reviewers ?? []) ?? [];
-    if (!reviewers.length || environment.can_admins_bypass !== false)
+    if (reviewers.length === 0 || environment.can_admins_bypass !== false) {
       return `The environment ${name} opens without an approval`;
+    }
     // Any one of several can approve, and so can everybody in a team.
-    if (reviewers.length > 1 || reviewers[0].type !== 'User')
+    if (reviewers.length > 1 || reviewers[0].type !== 'User') {
       return `More people than the owner can approve in the environment ${name}`;
+    }
   }
   return null;
 }
@@ -58,10 +62,11 @@ export function unprotected(name, environment, branches) {
 /// there is no update to try, so nothing goes to nightly.
 export function nightlyChoice(dev, nightly) {
   const [version, last] = dev;
-  if (nightly.length)
+  if (nightly.length > 0) {
     return version && compareVersions(version, nightly[0]) > 0
       ? { version, from: nightly[0], track: 'nightly', after: nightly[0] }
       : null;
+  }
   return last ? { version, from: last, track: 'dev', after: 'none' } : null;
 }
 
@@ -76,7 +81,9 @@ function optional(path) {
   try {
     return api(path);
   } catch (error) {
-    if (/HTTP 404/.test(error.stderr)) return null;
+    if (/HTTP 404/.test(error.stderr)) {
+      return null;
+    }
     throw error;
   }
 }
@@ -88,14 +95,17 @@ function guard(repository, name) {
         ?.branch_policies ?? [])
     : [];
   const problem = unprotected(name, environment, branches);
-  if (problem) throw new Error(problem);
+  if (problem) {
+    throw new Error(problem);
+  }
 }
 
 // Whether something changed since the newest dev build that can reach a machine.
 function changed({ commit }) {
   try {
-    if (run('sh', source('tools/ci/image-scope.sh'), commit).trim() !== 'image=false')
+    if (run('sh', source('tools/ci/image-scope.sh'), commit).trim() !== 'image=false') {
       return 'Canaveral OS changed';
+    }
     const paths = run(
       'git',
       '-C',
@@ -119,12 +129,17 @@ function changed({ commit }) {
 async function main([track, wanted = ''], env) {
   const say = (text) => console.error(text);
   const print = (values) => {
-    for (const [name, value] of Object.entries(values)) console.log(`${name}=${value}`);
+    for (const [name, value] of Object.entries(values)) {
+      console.log(`${name}=${value}`);
+    }
   };
   const repository = env.GITHUB_REPOSITORY;
-  if (!['dev', 'nightly', 'stable'].includes(track) || !repository)
+  if (!['dev', 'nightly', 'stable'].includes(track) || !repository) {
     throw new Error('Usage: plan.mjs dev [FROM] | nightly | stable [VERSION]');
-  if (env.GITHUB_REF !== 'refs/heads/main') throw new Error('Builds come only from main');
+  }
+  if (env.GITHUB_REF !== 'refs/heads/main') {
+    throw new Error('Builds come only from main');
+  }
   if (!existsSync(source('signing/boot.crt'))) {
     say('Nothing to do: signing/ has no public keys yet, so nobody can sign a build.');
     return print({ go: false });
@@ -136,16 +151,18 @@ async function main([track, wanted = ''], env) {
     const dev = versions(release.read('dev').releases);
     const describe = release.describe;
     if (track === 'dev') {
-      if (wanted && wanted !== 'none' && !dev.includes(wanted))
+      if (wanted && wanted !== 'none' && !dev.includes(wanted)) {
         throw new Error(`Release ${wanted} is not on dev`);
+      }
       const { sha: newest } = api(`repos/${repository}/commits/main`);
       if (newest !== env.GITHUB_SHA) {
         say(`Nothing to do: main has ${newest} now, which has a run of its own.`);
         return print({ go: false });
       }
-      const reason = dev.length
-        ? changed((await describe('dev', dev[0])).canaveral)
-        : 'There is no dev build yet';
+      const reason =
+        dev.length > 0
+          ? changed((await describe('dev', dev[0])).canaveral)
+          : 'There is no dev build yet';
       if (!reason) {
         say(`Nothing to do: nothing changed since ${dev[0]} that can reach a machine.`);
         return print({ go: false });
@@ -160,7 +177,7 @@ async function main([track, wanted = ''], env) {
       const choice = nightlyChoice(dev, nightly);
       if (!choice) {
         say(
-          nightly.length
+          nightly.length > 0
             ? 'Nothing to do: nightly already has the newest dev build.'
             : 'Nothing to do: the first nightly build needs two dev builds, to try an update.',
         );
@@ -175,8 +192,9 @@ async function main([track, wanted = ''], env) {
       });
     }
     const version = wanted || nightly[0];
-    if (!isVersion(version) || !nightly.includes(version))
+    if (!isVersion(version) || !nightly.includes(version)) {
       throw new Error(`Release ${version ?? ''} is not on nightly`);
+    }
     const { canaveral, debian } = await describe('nightly', version);
     say(`${version} waits for approval: commit ${canaveral.commit}, Debian packages of ${debian}.`);
     print({ go: true, version });

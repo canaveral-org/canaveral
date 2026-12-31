@@ -7,7 +7,7 @@
 //! holds the rules that map a schema to a type.
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
-#![allow(clippy::all)]
+#![allow(clippy::all, clippy::nursery, clippy::pedantic, clippy::restriction, reason = "A generator owns this file")]
 
 use serde::{Deserialize, Serialize};
 

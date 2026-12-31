@@ -21,8 +21,9 @@ function renewalEvidence({ observations, helper_sha256, supervisor_sha256 }) {
     !Array.isArray(observations) ||
     observations.length !== 4 ||
     !observations.every((s) => typeof s === 'string')
-  )
+  ) {
     invalid();
+  }
   const boot =
     /^QEMU run ([a-f0-9-]+) boot marker observed at boot-clock (\d+) ns \(first due (\d+) ns\)$/.exec(
       observations[0],
@@ -50,8 +51,9 @@ function renewalEvidence({ observations, helper_sha256, supervisor_sha256 }) {
     boot[3] !== arm[2] ||
     live[3] !== arm[2] ||
     live[4] !== arm[4]
-  )
+  ) {
     invalid();
+  }
   const times = {
     boot: boot[2],
     first_due: arm[2],
@@ -81,8 +83,9 @@ function renewalEvidence({ observations, helper_sha256, supervisor_sha256 }) {
     stopped < recorded ||
     stopped > bound ||
     bound > 0xffffffffffffffffn
-  )
+  ) {
     invalid();
+  }
   return { generation: boot[1], boot_clock_ns: times, helper_sha256, supervisor_sha256 };
 }
 
@@ -102,10 +105,11 @@ async function boot(
   const renewal = verb === 'renewal-probe';
   if (
     (!renewal && !maintenance && verb !== 'boot-probe') ||
-    rest.length ||
+    rest.length > 0 ||
     (maintenance ? kase === undefined : kase !== undefined)
-  )
+  ) {
     throw new Error('Invalid probe arguments.');
+  }
   // Only a fixed case name selects an ignored test.
   const chosen = maintenance ? maintenanceCase(kase) : undefined;
   const supervised = renewal || maintenance;
@@ -122,23 +126,38 @@ async function boot(
   };
   const sent = new Date().toISOString();
   const args = [id, pin, kernelPin, expected.initrd_sha256, expected.base_sha256, marker];
-  if (renewal) args.unshift('renewal', expected.commit);
-  if (maintenance) args.unshift('maintenance', kase, expected.commit);
+  if (renewal) {
+    args.unshift('renewal', expected.commit);
+  }
+  if (maintenance) {
+    args.unshift('maintenance', kase, expected.commit);
+  }
+  let timeoutMs;
+  if (maintenance) {
+    timeoutMs = chosen.timeoutMs;
+  } else if (renewal) {
+    timeoutMs = 510_000;
+  }
   const reply = await transfer(
     guest,
     'boot-guest',
     args,
     [kernel, initrd],
-    maintenance ? chosen.timeoutMs : renewal ? 510_000 : undefined,
+    timeoutMs,
     maintenance ? 8192 : undefined,
   );
   const received = new Date().toISOString();
+  let passed = 'real_qemu_kvm_boot';
+  if (maintenance) {
+    passed = chosen.test;
+  } else if (renewal) {
+    passed = supervisorTest;
+  }
   if (
     Object.entries(expected).some(([key, value]) => reply[key] !== value) ||
     typeof reply.commit !== 'string' ||
     !/^[0-9a-f]{40}$/.test(reply.commit) ||
-    reply.result !==
-      (maintenance ? chosen.test : renewal ? supervisorTest : 'real_qemu_kvm_boot') + ' passed' ||
+    reply.result !== `${passed} passed` ||
     ![reply.kernel_release, reply.qemu_package].every(
       (s) => typeof s === 'string' && /^[\w.:+~-]{1,128}$/.test(s),
     ) ||

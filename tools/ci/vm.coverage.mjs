@@ -101,9 +101,9 @@ export function derive(add, rustMembers, read) {
   ]) {
     const variants = rustMembers(source, `pub enum ${name}`, /^    ([A-Z]\w*),/gm);
     const wire = variants.map((variant) =>
-      variant.replace(/(?!^)[A-Z]/g, (letter) => `_${letter}`).toLowerCase(),
+      variant.replaceAll(/(?!^)[A-Z]/g, (letter) => `_${letter}`).toLowerCase(),
     );
-    if (JSON.stringify([...wire].sort()) !== JSON.stringify([...vocabulary[key]].sort())) {
+    if (JSON.stringify([...wire].toSorted()) !== JSON.stringify([...vocabulary[key]].toSorted())) {
       throw new Error(`The VM golden wire vocabulary does not match ${name}`);
     }
     const prefix = kind === 'error' ? 'VmErrorCode' : name;

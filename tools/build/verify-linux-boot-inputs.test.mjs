@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { run, verificationCommand } from './verify-linux-boot-inputs.mjs';
+
 const args = [
   '--recipe',
   '/local/recipe.json',
@@ -12,11 +13,11 @@ const args = [
 ];
 test('preflight uses existing Rust CLI, locked dependencies and at most two jobs', () => {
   const command = verificationCommand(args);
-  assert(command.includes('--locked'));
-  assert(command.includes('--offline'));
-  assert(command.includes('-j2'));
+  assert.ok(command.includes('--locked'));
+  assert.ok(command.includes('--offline'));
+  assert.ok(command.includes('-j2'));
   assert.deepEqual(command.slice(-7), ['verify-inputs', ...args]);
-  assert(!command.includes('assemble'));
+  assert.ok(!command.includes('assemble'));
 });
 test('argv remains literal and process failures propagate', () => {
   const literal = [...args];

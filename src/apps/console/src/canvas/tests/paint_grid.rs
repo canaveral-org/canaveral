@@ -28,9 +28,7 @@ pub(super) enum Painted {
 }
 
 #[gpui_kit::test]
-async fn a_chosen_changed_block_has_an_ink_edge_and_can_show_keyboard_focus(
-    cx: &mut TestAppContext,
-) {
+fn a_chosen_changed_block_has_an_ink_edge_and_can_show_keyboard_focus(cx: &mut TestAppContext) {
     let thing = Thing::Service(Id::from_u128(1));
     let mut block = BlockVisual {
         label: "web".into(),
@@ -99,7 +97,7 @@ pub(super) fn record(sample: Painted) {
 }
 
 #[gpui_kit::test]
-async fn the_second_line_of_a_long_block_state_ends_inside_the_card(cx: &mut TestAppContext) {
+fn the_second_line_of_a_long_block_state_ends_inside_the_card(cx: &mut TestAppContext) {
     let thing = Thing::Service(Id::from_u128(1));
     let mut block = BlockVisual {
         label: "web".into(),
@@ -139,7 +137,7 @@ async fn the_second_line_of_a_long_block_state_ends_inside_the_card(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-async fn project_blocks_paint_text_and_marks_on_the_same_grid(cx: &mut TestAppContext) {
+fn project_blocks_paint_text_and_marks_on_the_same_grid(cx: &mut TestAppContext) {
     let id = |number| {
         format!("00000000-0000-4000-8000-{number:012}")
             .parse::<Id>()
@@ -283,7 +281,7 @@ async fn project_blocks_paint_text_and_marks_on_the_same_grid(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-async fn a_block_crossing_the_free_area_edge_is_painted_whole(cx: &mut TestAppContext) {
+fn a_block_crossing_the_free_area_edge_is_painted_whole(cx: &mut TestAppContext) {
     let mut map = ProjectMap::default();
     let places: BTreeMap<_, _> = (0..7)
         .map(|index| {

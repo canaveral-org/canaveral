@@ -185,7 +185,7 @@ fn every_contract_example_round_trips() {
         match holder.get("examples") {
             Some(Value::Array(list)) => found.extend(list.iter().cloned()),
             Some(Value::Object(named)) => {
-                found.extend(named.values().filter_map(|one| one.get("value")).cloned())
+                found.extend(named.values().filter_map(|one| one.get("value")).cloned());
             }
             _ => {}
         }

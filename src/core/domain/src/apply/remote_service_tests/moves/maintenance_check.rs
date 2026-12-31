@@ -81,10 +81,7 @@ fn the_report_follows_a_machine_from_the_drain_until_it_is_back() {
     assert!(report[0].control, "control nodes come first");
     assert_eq!(report.len(), 4);
     for entry in &report {
-        assert_eq!(
-            (&entry.not_back[..], &entry.blockers[..]),
-            (&[][..], &[][..])
-        );
+        assert_eq!(((&*entry.not_back), (&*entry.blockers)), (&[][..], &[][..]));
         let program = entry.software.daemon.as_ref().unwrap();
         assert_eq!(
             (program.version.as_str(), program.state_format),
@@ -239,7 +236,7 @@ fn an_extra_copy_that_serves_lets_the_emptied_machine_go_down() {
     cluster.drain(from, true);
     cluster.settle(1);
     let emptied = cluster.of(NOW, from);
-    assert_eq!((reasons(&emptied), &emptied.leaving[..]), (vec![], &[][..]));
+    assert_eq!((reasons(&emptied), (&*emptied.leaving)), (vec![], &[][..]));
     // The machine with the extra copy is the one that has to stay.
     let missing = (MaintenanceBlockReason::AppNotReady, None);
     assert!(reasons(&cluster.of(NOW, other)).contains(&missing));

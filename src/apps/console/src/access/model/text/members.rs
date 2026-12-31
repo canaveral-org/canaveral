@@ -102,8 +102,7 @@ pub fn audit_for(record: &SetupAudit, members: Option<&[OrganisationMember]>) ->
     members
         .iter()
         .find(|member| member.id == record.member_id)
-        .map(name)
-        .unwrap_or_else(|| format!("A former member ({})", record.member_id))
+        .map_or_else(|| format!("A former member ({})", record.member_id), name)
 }
 
 /// Who issued a setup credential, by name when they are a member.
@@ -197,7 +196,7 @@ mod tests {
         let pending = member(None);
         assert_eq!(row_name(&pending), "Member not set up yet, Member");
         assert_eq!(waiting(&pending), "Invited 1 January 1970");
-        let mut unknown = ada.clone();
+        let mut unknown = ada;
         unknown.role = OrganisationRole::Unknown("auditor".into());
         assert_eq!(row_name(&unknown), "Ada Example, Other role");
     }

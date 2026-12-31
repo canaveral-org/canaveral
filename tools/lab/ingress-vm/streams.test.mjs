@@ -32,7 +32,9 @@ async function fixture(t, server) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
-    for (const socket of sockets) socket.destroy();
+    for (const socket of sockets) {
+      socket.destroy();
+    }
     server.close();
   });
   return () => {
@@ -56,7 +58,7 @@ test('ingress stream tags separate retained requests from new connections', asyn
       [13, '0', 2, 3],
     ],
   );
-  assert(BigInt(third.ns) > BigInt(first.ns));
+  assert.ok(BigInt(third.ns) > BigInt(first.ns));
   await assert.rejects(request(stream, 0), /closed/);
 });
 
@@ -67,11 +69,23 @@ test('ingress stream probes reject incomplete or mismatched replies and retain t
       socket.once('data', (data) => {
         const request = data.readBigUInt64BE();
         const frame = Buffer.alloc(56);
-        [0n, 123n, 1000000000000n, 50n, 4n, 27n, 999999999999n].forEach((value, i) =>
-          frame.writeBigUInt64BE(value, i * 8),
-        );
-        if (request === 2n) return socket.end(frame.subarray(0, 40));
-        if (request === 3n) return;
+        for (const [i, value] of [
+          0n,
+          123n,
+          1_000_000_000_000n,
+          50n,
+          4n,
+          27n,
+          999_999_999_999n,
+        ].entries()) {
+          frame.writeBigUInt64BE(value, i * 8);
+        }
+        if (request === 2n) {
+          return socket.end(frame.subarray(0, 40));
+        }
+        if (request === 3n) {
+          return;
+        }
         socket.write(frame.subarray(0, 9));
         socket.end(frame.subarray(9));
       });
@@ -88,7 +102,7 @@ test('ingress stream probes reject incomplete or mismatched replies and retain t
   });
   const mismatched = open();
   await assert.rejects(request(mismatched, 1), /wrong echo/);
-  assert(mismatched.destroyed);
+  assert.ok(mismatched.destroyed);
   await assert.rejects(request(open(), 2), /closed/);
   await assert.rejects(request(open(), 3, 100), /timeout/);
 });

@@ -14,7 +14,9 @@ const timestamp = () => {
 
 const server = createSocket('udp4');
 server.on('message', (request, from) => {
-  if (request.length < 48) return;
+  if (request.length < 48) {
+    return;
+  }
   const reply = Buffer.alloc(48);
   reply[0] = (4 << 3) | 4; // version 4, server
   reply[1] = 1; // has its own clock

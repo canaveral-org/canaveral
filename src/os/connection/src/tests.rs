@@ -82,7 +82,7 @@ fn nothing_typed_can_add_a_line_to_a_settings_file() {
         "{file}"
     );
     assert!(!quotes.network_file().contains("}c#"));
-    let mut other = quotes.clone();
+    let mut other = quotes;
     other.adapter = "02:00:00:00:00:00\nX=1".into();
     assert!(other.check().is_err());
 }
@@ -187,7 +187,9 @@ fn machine(changed: bool) -> Answer {
 }
 
 fn press(screen: &mut Screen, keys: &[Key]) {
-    keys.iter().for_each(|key| screen.key(*key));
+    for key in keys {
+        screen.key(*key);
+    }
 }
 
 fn write(screen: &mut Screen, text: &str) {
@@ -478,7 +480,7 @@ fn one_change_runs_at_a_time_and_a_repeat_starts_nothing() {
                 state,
                 ..changes.last().unwrap()
             })
-            .unwrap()
+            .unwrap();
     };
     assert_eq!(changes.known("a"), None);
     assert_eq!(changes.begin("a", "1").unwrap(), Some(()));

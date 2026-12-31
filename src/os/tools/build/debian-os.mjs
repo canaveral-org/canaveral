@@ -40,8 +40,9 @@ try {
     },
   });
   const [command, ...args] = positionals;
-  if (values.help) console.log(usage);
-  else if (
+  if (values.help) {
+    console.log(usage);
+  } else if (
     command === 'inventory' &&
     args.length === 1 &&
     !values.pack &&
@@ -53,7 +54,9 @@ try {
     const packs = new Map();
     for (const pack of values.pack ?? []) {
       const match = /^([a-z][a-z0-9-]*)=(.+)$/.exec(pack);
-      if (!match || packs.has(match[1])) throw new Error(`Invalid or duplicate pack: ${pack}`);
+      if (!match || packs.has(match[1])) {
+        throw new Error(`Invalid or duplicate pack: ${pack}`);
+      }
       packs.set(match[1], resolve(match[2]));
     }
     const inventory =
@@ -64,10 +67,16 @@ try {
     console.log(JSON.stringify(report, null, 2));
     if (values.policy) {
       const errors = validateImage(report, JSON.parse(readFileSync(values.policy, 'utf8')));
-      for (const error of errors) console.error(error);
-      if (errors.length) process.exitCode = 1;
+      for (const error of errors) {
+        console.error(error);
+      }
+      if (errors.length > 0) {
+        process.exitCode = 1;
+      }
     }
-  } else throw new Error(usage);
+  } else {
+    throw new Error(usage);
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

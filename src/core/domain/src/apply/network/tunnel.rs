@@ -390,7 +390,7 @@ pub(super) fn prepare(
                     row.delegations.remove(index);
                 }
                 Err(index) if *allowed && row.delegations.len() < MAX_TUNNEL_DELEGATIONS => {
-                    row.delegations.insert(index, delegation.clone())
+                    row.delegations.insert(index, delegation.clone());
                 }
                 Err(_) if *allowed => return Err(ErrorCode::HostnameLimit.into()),
                 _ => return Ok(plan),

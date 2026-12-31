@@ -2,7 +2,7 @@
 //! descriptor's extended ACL and the vnode of the running executable. Each
 //! call below passes only an owned descriptor or a stack buffer of the exact
 //! size the kernel fills, and every returned ACL is freed on drop.
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "talks to the system through its C interface")]
 
 use std::{
     ffi::{c_int, c_void},
@@ -75,13 +75,13 @@ pub(super) fn acl_grants_write(fd: impl AsFd) -> io::Result<bool> {
         let mut entry = ptr::null_mut();
         // SAFETY: acl is a live ACL and entry is a valid out pointer. The
         // only failure is EINVAL past the last entry.
-        if unsafe { acl_get_entry(acl.0, id, &mut entry) } != 0 {
+        if unsafe { acl_get_entry(acl.0, id, &raw mut entry) } != 0 {
             return Ok(false);
         }
         id = ACL_NEXT_ENTRY;
         let mut tag = 0;
         // SAFETY: entry belongs to acl, which outlives this iteration.
-        if unsafe { acl_get_tag_type(entry, &mut tag) } != 0 {
+        if unsafe { acl_get_tag_type(entry, &raw mut tag) } != 0 {
             return Err(io::Error::last_os_error());
         }
         if tag != ACL_EXTENDED_ALLOW {
@@ -89,7 +89,7 @@ pub(super) fn acl_grants_write(fd: impl AsFd) -> io::Result<bool> {
         }
         let mut permissions = ptr::null_mut();
         // SAFETY: as above.
-        if unsafe { acl_get_permset(entry, &mut permissions) } != 0 {
+        if unsafe { acl_get_permset(entry, &raw mut permissions) } != 0 {
             return Err(io::Error::last_os_error());
         }
         for permission in WRITE_PERMISSIONS {

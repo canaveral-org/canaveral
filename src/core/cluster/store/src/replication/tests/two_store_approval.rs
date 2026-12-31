@@ -693,7 +693,7 @@ async fn approve_one_candidate(seed: u64, approver: Approver) {
     let Ok([chosen, competing]) = <[_; 2]>::try_from(signed) else {
         panic!("one approval for each manifest");
     };
-    assert!(chosen.approval.nonce != competing.approval.nonce);
+    assert_ne!(chosen.approval.nonce, competing.approval.nonce);
     // Offline: every store's mirrored key verifies each approval exactly as
     // signed, and none verifies it with the candidate changed.
     for (signed, manifest) in [
@@ -829,7 +829,10 @@ async fn approve_one_candidate(seed: u64, approver: Approver) {
         published.seed.selected.intent.candidate,
         chosen.approval.candidate
     );
-    assert!(published.seed.selected.intent.approval_id == chosen.approval.nonce);
+    assert_eq!(
+        published.seed.selected.intent.approval_id,
+        chosen.approval.nonce
+    );
     approver.same(
         &publish(RecoveryEntry::Enabled, &lower.path, lower.local, effect()).await,
         &Ok(published.clone()),
@@ -878,7 +881,7 @@ async fn approve_one_candidate(seed: u64, approver: Approver) {
         .await
         .unwrap()
         .unwrap();
-    assert!(kept.public_key == key.verifying_key().to_bytes());
+    assert_eq!(kept.public_key, key.verifying_key().to_bytes());
     assert_old_epoch_refused(&group, 0).await;
     assert_old_epoch_refused(&group, 1).await;
     assert_no_private_material(group.directory.path(), &[&key]);
@@ -1092,7 +1095,7 @@ mod cli {
 
     impl Drop for Reaped {
         fn drop(&mut self) {
-            if let Ok(None) = self.0.try_wait() {
+            if matches!(self.0.try_wait(), Ok(None)) {
                 let _ = self.0.kill();
                 let _ = self.0.wait();
             }

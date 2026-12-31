@@ -948,9 +948,10 @@ mod native {
     fn assert_no_pending(root: &Path) {
         for entry in fs::read_dir(root).unwrap() {
             let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
             assert!(
-                !name.to_string_lossy().starts_with(".fc-pending-"),
-                "unpublished staging directory left behind: {name:?}"
+                !name.starts_with(".fc-pending-"),
+                "unpublished staging directory left behind: {name}"
             );
         }
     }
@@ -1364,60 +1365,60 @@ mod native {
     type Case = (&'static str, fn(&Fixture<'_>));
     const CASES: &[Case] = &[
         ("engine_refuses_unverified_executable", |f| {
-            engine_refusal(f.root, f.installation, f.owner)
+            engine_refusal(f.root, f.installation, f.owner);
         }),
         ("jail_identity_range_policy", |f| {
-            identity_range_policy(f.root, f.installation)
+            identity_range_policy(f.root, f.installation);
         }),
         ("failed_prepares_release_identity", |f| {
-            failed_prepares_release_identity(f.root, f.installation, f.owner)
+            failed_prepares_release_identity(f.root, f.installation, f.owner);
         }),
         ("rejects_untrusted_agent_socket", |f| {
-            rejects_untrusted_agent_socket(f.root, f.driver, f.owner)
+            rejects_untrusted_agent_socket(f.root, f.driver, f.owner);
         }),
         ("retired_agent_handle_is_refused", |f| {
-            retired_agent_handle_is_refused(f.root, f.driver, f.owner)
+            retired_agent_handle_is_refused(f.root, f.driver, f.owner);
         }),
         ("identities_are_isolated", |f| {
-            identities_are_isolated(f.root, f.installation, f.owner)
+            identities_are_isolated(f.root, f.installation, f.owner);
         }),
         ("a_kept_sandbox_outlives_its_engine", |f| {
-            a_kept_sandbox_outlives_its_engine(f.root, f.installation, f.owner)
+            a_kept_sandbox_outlives_its_engine(f.root, f.installation, f.owner);
         }),
         ("jailed_lifecycle_and_network", |f| {
-            lifecycle(f.root, f.driver, f.owner)
+            lifecycle(f.root, f.driver, f.owner);
         }),
         ("isolation_positive_control", |f| {
-            isolation_positive_control(f.root, f.driver, f.owner)
+            isolation_positive_control(f.root, f.driver, f.owner);
         }),
         ("shared_supervised_driver_conformance", |f| {
             let reopened = driver(f.root, f.installation);
             supervised_driver_conformance(f.driver, &reopened, Uuid::new_v4(), &spec(), *f.owner);
         }),
         ("crash_cut_cleanup", |f| {
-            crash_recovery(f.root, f.installation, f.driver, f.owner)
+            crash_recovery(f.root, f.installation, f.driver, f.owner);
         }),
         ("directory_transaction_recovery", |f| {
-            directory_recovery(f.root, f.installation, f.driver, f.owner)
+            directory_recovery(f.root, f.installation, f.driver, f.owner);
         }),
         ("directory_substitution_is_refused", |f| {
-            directory_substitution(f.root, f.installation, f.driver, f.owner)
+            directory_substitution(f.root, f.installation, f.driver, f.owner);
         }),
         ("jail_teardown_stays_inside_the_instance", |f| {
-            jail_teardown_stays_inside(f.root, f.installation, f.driver, f.owner)
+            jail_teardown_stays_inside(f.root, f.installation, f.driver, f.owner);
         }),
         ("watchdog_kill_contains_guest", |f| {
-            watchdog_loss(f.root, f.driver, f.owner, false)
+            watchdog_loss(f.root, f.driver, f.owner, false);
         }),
         ("watchdog_error_contains_guest", |f| {
-            watchdog_loss(f.root, f.driver, f.owner, true)
+            watchdog_loss(f.root, f.driver, f.owner, true);
         }),
         ("deadline_after_launcher_death", |f| {
-            deadline(f.root, f.installation, f.driver, f.owner)
+            deadline(f.root, f.installation, f.driver, f.owner);
         }),
     ];
 
-    pub fn main() {
+    pub(crate) fn main() {
         let args: Vec<_> = env::args_os().skip(1).collect();
         if let Some(result) = qemu::run_helper(&args) {
             process::exit(i32::from(result.is_err()));

@@ -201,7 +201,7 @@ async fn send_message(socket: &mut impl DisplayOutput, message: Message) -> Resu
     timeout(SOCKET_SEND_TIMEOUT, socket.send_image_part(message))
         .await
         .map_err(|_| ErrorCode::CapabilityDeadlineExceeded)?
-        .map_err(|_| ErrorCode::CapabilityChannelLost)
+        .map_err(|()| ErrorCode::CapabilityChannelLost)
 }
 
 #[cfg(test)]

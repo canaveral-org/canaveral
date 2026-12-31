@@ -124,7 +124,7 @@ mod tests {
         let start = std::time::Instant::now();
         let mut schedule = Schedule::default();
         let warnings = |schedule: &mut Schedule, left: Result<usize, Failure>| {
-            let (_, logged) = conditions(|| schedule.record(start, left));
+            let ((), logged) = conditions(|| schedule.record(start, left));
             logged.iter().filter(|(level, _)| level == "WARN").count()
         };
         assert_eq!(warnings(&mut schedule, Err(Failure::Network)), 1);

@@ -48,7 +48,11 @@ function options(args, required, optional = [], flags = []) {
       ...Object.fromEntries(flags.map((name) => [name, { type: 'boolean' }])),
     },
   });
-  for (const name of required) if (!values[name]) throw new Error(`Missing --${name}.\n${USAGE}`);
+  for (const name of required) {
+    if (!values[name]) {
+      throw new Error(`Missing --${name}.\n${USAGE}`);
+    }
+  }
   return values;
 }
 
@@ -60,13 +64,19 @@ const commands = {
       options: { workspace: { type: 'boolean' }, 'matches-workspace': { type: 'boolean' } },
     });
     if (values.workspace) {
-      if (positionals.length || values['matches-workspace']) throw new Error(USAGE);
+      if (positionals.length > 0 || values['matches-workspace']) {
+        throw new Error(USAGE);
+      }
       return workspaceVersion(ROOT);
     }
     const [value, ...rest] = positionals;
-    if (!value || rest.length) throw new Error(USAGE);
+    if (!value || rest.length > 0) {
+      throw new Error(USAGE);
+    }
     const version = value.startsWith('v') ? versionFromTag(value) : parseVersion(value).version;
-    if (values['matches-workspace']) checkWorkspaceVersion(version, ROOT);
+    if (values['matches-workspace']) {
+      checkWorkspaceVersion(version, ROOT);
+    }
     return version;
   },
   describe(args) {
@@ -85,8 +95,9 @@ const commands = {
       ['allow-test-data'],
     );
     // The SBOM, licences and notices come from this checkout.
-    if (cleanCommit() !== values.commit)
+    if (cleanCommit() !== values.commit) {
       throw new Error(`Check out ${values.commit} to package it.`);
+    }
     const release = packageRelease({
       builds: resolve(values.builds),
       output: resolve(values.output),
@@ -114,7 +125,9 @@ const commands = {
       ['from', 'to'],
       ['output', 'version', 'candidate'],
     );
-    if (candidate && !version) throw new Error(`--candidate needs --version.\n${USAGE}`);
+    if (candidate && !version) {
+      throw new Error(`--candidate needs --version.\n${USAGE}`);
+    }
     const messages = commitMessages({ root: ROOT, from, to });
     // With a version, the notes add the support statement and how to verify the release.
     const notes = version
@@ -124,7 +137,9 @@ const commands = {
           candidate: candidate ? JSON.parse(readFileSync(candidate, 'utf8')) : undefined,
         })
       : renderNotes(messages);
-    if (!output) return notes.trimEnd();
+    if (!output) {
+      return notes.trimEnd();
+    }
     writeFileSync(output, notes);
     return `Wrote ${output}.`;
   },
@@ -157,17 +172,22 @@ const commands = {
     );
     let destination;
     if (values.destination === 'dir') {
-      if (!values.root) throw new Error(`Missing --root.\n${USAGE}`);
+      if (!values.root) {
+        throw new Error(`Missing --root.\n${USAGE}`);
+      }
       destination = new DirectoryDestination(resolve(values.root));
     } else if (values.destination === 'github') {
       // Test data never reaches GitHub.
-      if (values['allow-test-data'])
+      if (values['allow-test-data']) {
         throw new Error('--allow-test-data works with --destination dir only.');
+      }
       destination = new GitHubDestination({
         repository: values.repository,
         token: process.env.GITHUB_TOKEN,
       });
-    } else throw new Error(`Unknown destination ${values.destination}.\n${USAGE}`);
+    } else {
+      throw new Error(`Unknown destination ${values.destination}.\n${USAGE}`);
+    }
     const notes = values.notes ? readFileSync(values.notes, 'utf8') : '';
     const { tag, state, uploaded } = await publishRelease({
       assets: resolve(values.assets),
@@ -175,15 +195,18 @@ const commands = {
       notes,
       allowTestData: values['allow-test-data'],
     });
-    if (state === 'published')
+    if (state === 'published') {
       return `Release ${tag} was published already and matches ${resolve(values.assets)}.`;
+    }
     return `Published release ${tag} after uploading ${uploaded.length} assets${state === 'draft' ? ' to the existing draft' : ''}.`;
   },
 };
 
 const [command, ...args] = process.argv.slice(2);
 try {
-  if (!Object.hasOwn(commands, command ?? '')) throw new Error(USAGE);
+  if (!Object.hasOwn(commands, command ?? '')) {
+    throw new Error(USAGE);
+  }
   console.log(await commands[command](args));
 } catch (error) {
   console.error(error.message);

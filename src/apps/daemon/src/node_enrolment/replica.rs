@@ -93,7 +93,7 @@ impl ReplicaTransport {
             tokio::select! {
                 _ = tick.tick() => {}
                 _ = trust.changed() => {}
-                _ = async {
+                () = async {
                     if let Some(changes) = &mut changes { let _ = changes.changed().await; }
                     else { std::future::pending::<()>().await; }
                 } => {}

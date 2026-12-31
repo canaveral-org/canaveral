@@ -402,7 +402,7 @@ mod tests {
         );
         let of = |conditions: &[&str], attached| {
             let read = [volume(conditions, attached)];
-            let [first, second] = &volumes(&service, Some(&read))[..] else {
+            let [first, second] = &*volumes(&service, Some(&read)) else {
                 panic!("two volumes")
             };
             assert_eq!(first.folder.as_deref(), Some("/data"));

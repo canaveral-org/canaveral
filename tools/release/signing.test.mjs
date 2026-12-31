@@ -24,9 +24,9 @@ test('the Mach-O signature is read from LC_CODE_SIGNATURE', () => {
 });
 
 test('a malformed code signature is refused', () => {
-  const bytes = macho('adhoc'),
-    end = 32 + bytes.readUInt32LE(20),
-    offset = bytes.readUInt32LE(end - 8);
+  const bytes = macho('adhoc');
+  const end = 32 + bytes.readUInt32LE(20);
+  const offset = bytes.readUInt32LE(end - 8);
   const broken = (change) => {
     const copy = Buffer.from(bytes);
     change(copy);
@@ -103,5 +103,5 @@ test('a final release needs Developer ID signed macOS binaries', () => {
     () => checkFinalSigning(release('0.10.0', 'adhoc')),
     /Release 0\.10\.0 is final, but its macos-arm64 binaries are not Developer ID signed\. A final release needs Developer ID signing/,
   );
-  assert.throws(() => checkFinalSigning(release('1.0.0', undefined)), /needs Developer ID signing/);
+  assert.throws(() => checkFinalSigning(release('1.0.0')), /needs Developer ID signing/);
 });

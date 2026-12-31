@@ -99,8 +99,8 @@ async function fixture(
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'canaveral-install-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const marker = join(directory, 'installed'),
-    files = new Map();
+  const marker = join(directory, 'installed');
+  const files = new Map();
   for (const version of versions) {
     const daemon = Buffer.from(`#!/bin/sh\nprintf '%s %s\\n' "${version}" "$*" > '${marker}'\n`);
     const client = clientBytes(version);
@@ -177,7 +177,8 @@ async function fixture(
   const install = (...args) => invoke(args, environment);
   /** Run with sudo from PATH, as a user who is not root does. */
   const installWithSudo = (...args) => {
-    const { CANAVERAL_SUDO, ...env } = environment;
+    const env = { ...environment };
+    delete env.CANAVERAL_SUDO;
     return invoke(args, env);
   };
   const installed = () => (existsSync(marker) ? readFileSync(marker, 'utf8') : null);
@@ -308,7 +309,7 @@ test('the install script checks the signature as the release workflow at the tag
   // The prefix, bin, lib and the CLI directory, each made and set to 0755;
   // the marker naming the binary; the staged binary; its rename; the links.
   assert.deepEqual(calls.slice(2), [
-    ...Array(4).fill(['sudo mkdir', 'sudo chmod']).flat(),
+    ...Array.from({ length: 4 }, () => ['sudo mkdir', 'sudo chmod']).flat(),
     'sudo cp',
     'sudo chmod',
     'sudo mv',
@@ -380,17 +381,22 @@ function cliFiles(prefix) {
   const found = {};
   const walk = (path) => {
     for (const name of readdirSync(path)) {
-      const child = join(path, name),
-        stat = lstatSync(child),
-        key = child.slice(prefix.length + 1);
-      if (stat.isSymbolicLink()) found[key] = `-> ${readlinkSync(child)}`;
-      else if (stat.isDirectory()) {
+      const child = join(path, name);
+      const stat = lstatSync(child);
+      const key = child.slice(prefix.length + 1);
+      if (stat.isSymbolicLink()) {
+        found[key] = `-> ${readlinkSync(child)}`;
+      } else if (stat.isDirectory()) {
         found[key] = `dir ${(stat.mode & 0o777).toString(8)}`;
         walk(child);
-      } else found[key] = `file ${(stat.mode & 0o777).toString(8)} ${readFileSync(child, 'utf8')}`;
+      } else {
+        found[key] = `file ${(stat.mode & 0o777).toString(8)} ${readFileSync(child, 'utf8')}`;
+      }
     }
   };
-  if (existsSync(prefix)) walk(prefix);
+  if (existsSync(prefix)) {
+    walk(prefix);
+  }
   return found;
 }
 
@@ -560,13 +566,17 @@ function layout(prefix, { files = {}, links = [], mode = 0o755 } = {}) {
   mkdirSync(join(prefix, 'bin'), { recursive: true });
   mkdirSync(home, { recursive: true });
   // Model the parent directories a previous install created, even under umask 077.
-  for (const dir of ['bin', 'lib']) chmodSync(join(prefix, dir), 0o755);
+  for (const dir of ['bin', 'lib']) {
+    chmodSync(join(prefix, dir), 0o755);
+  }
   chmodSync(home, mode);
   for (const [name, [fileMode, text]] of Object.entries(files)) {
     writeFileSync(join(home, name), text);
     chmodSync(join(home, name), fileMode);
   }
-  for (const link of links) symlinkSync(join(home, 'canaveral'), join(prefix, 'bin', link));
+  for (const link of links) {
+    symlinkSync(join(home, 'canaveral'), join(prefix, 'bin', link));
+  }
   return home;
 }
 
@@ -601,11 +611,15 @@ test('the install script refuses a CLI directory or binary without its marker, a
     const { install, installed, requests, prefix } = await fixture(t);
     const home = layout(prefix, { files, links: ['canaveral', 'cvl'] });
     arrange?.(home);
-    if (mode) chmodSync(home, mode);
+    if (mode) {
+      chmodSync(home, mode);
+    }
     const snapshot = () => {
       chmodSync(home, 0o755);
       const found = cliFiles(prefix);
-      if (mode) chmodSync(home, mode);
+      if (mode) {
+        chmodSync(home, mode);
+      }
       return found;
     };
     const before = snapshot();
@@ -663,8 +677,8 @@ test('the install script installs only into real bin and lib directories', async
 });
 
 test('the install script finishes or removes what an interrupted run left', async (t) => {
-  const rc = sha256(clientBytes('0.10.0-rc.1')),
-    final = sha256(clientBytes('0.10.0'));
+  const rc = sha256(clientBytes('0.10.0-rc.1'));
+  const final = sha256(clientBytes('0.10.0'));
   const states = {
     // Before the first run set the directory's mode.
     'an empty directory': { mode: 0o700 },
@@ -761,7 +775,7 @@ test('the install script sets its modes under a strict umask in every POSIX shel
   }
 });
 
-if (process.platform === 'darwin')
+if (process.platform === 'darwin') {
   test('the install script keeps access control lists off its macOS staging directory', async (t) => {
     const acl = (path, entry) => run('chmod', ['+a', entry, path]);
     // A lib directory whose ACL every new directory inherits still gives a private CLI directory.
@@ -787,3 +801,4 @@ if (process.platform === 'darwin')
     assert.ok(existsSync(join(home, 'canaveral')));
     await run('chmod', ['-N', home]);
   });
+}

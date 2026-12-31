@@ -119,25 +119,33 @@ function driverGroup(path) {
 const normalize = (name) => name.replaceAll('-', '_');
 
 function append(index, key, value) {
-  if (!index.has(key)) index.set(key, []);
+  if (!index.has(key)) {
+    index.set(key, []);
+  }
   index.get(key).push(value);
 }
 
 // A softdep can name a driver (r8169 requests realtek) or an alias
 // (ext4 requests crypto-crc32c). Resolve both against the staged kernel.
 function reviewSoftDependencies(drivers, hard, requests, aliases) {
-  if (!requests.length) return [];
+  if (requests.length === 0) {
+    return [];
+  }
   const names = new Map();
   const needed = new Set(hard.map(({ release, dependency }) => `${release}/${dependency}`));
   for (const { release, module, group } of drivers) {
     const name = normalize(module.split('/').at(-1).replace(moduleSuffix, ''));
     append(names, `${release}/${name}`, { module, group });
-    if (group === 'core') needed.add(`${release}/${module}`);
+    if (group === 'core') {
+      needed.add(`${release}/${module}`);
+    }
   }
   const review = [];
   for (const { release, owner, request } of requests) {
     for (const { module } of names.get(`${release}/${normalize(owner)}`) ?? []) {
-      if (!needed.has(`${release}/${module}`)) continue;
+      if (!needed.has(`${release}/${module}`)) {
+        continue;
+      }
       // Only exact aliases and module names are known here. An empty
       // provider list leaves the request visible for manual review.
       const candidates = new Set([
@@ -154,23 +162,25 @@ function reviewSoftDependencies(drivers, hard, requests, aliases) {
 export function rootEntries(root) {
   const entries = [];
   function walk(directory, relative) {
-    for (const name of readdirSync(directory).sort()) {
+    for (const name of readdirSync(directory).toSorted()) {
       const file = join(directory, name);
       const path = `${relative}/${name}`;
       const stat = lstatSync(file);
-      if (stat.isSymbolicLink())
+      if (stat.isSymbolicLink()) {
         entries.push({ path, type: 'symlink', target: readlinkSync(file) });
-      else if (stat.isFile())
+      } else if (stat.isFile()) {
         entries.push({
           path,
           type: 'file',
           executable: Boolean(stat.mode & 0o111),
           bytes: stat.size,
         });
-      else if (stat.isDirectory()) {
+      } else if (stat.isDirectory()) {
         entries.push({ path, type: 'directory' });
         walk(file, path);
-      } else throw new Error(`Unsupported filesystem entry: ${path}`);
+      } else {
+        throw new Error(`Unsupported filesystem entry: ${path}`);
+      }
     }
   }
   walk(root, '');
@@ -183,7 +193,9 @@ export function rootEntries(root) {
 function capturePackagePaths(root, entries, packages) {
   const tree = new Map(entries.map((entry) => [entry.path, entry]));
   const names = new Map();
-  for (const { name } of packages) names.set(name, (names.get(name) ?? 0) + 1);
+  for (const { name } of packages) {
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
   for (const pkg of packages) {
     const stem = `/var/lib/dpkg/info/${pkg.name}`;
     const list =
@@ -193,7 +205,9 @@ function capturePackagePaths(root, entries, packages) {
       pkg.stagedPaths = null;
       continue;
     }
-    if (list.type !== 'file') throw new Error(`Expected a regular dpkg file list: ${list.path}`);
+    if (list.type !== 'file') {
+      throw new Error(`Expected a regular dpkg file list: ${list.path}`);
+    }
     const paths = new Set();
     for (let path of readFileSync(join(root, list.path.slice(1)), 'utf8').split('\n')) {
       // Older lists still use /lib or /bin on a merged /usr tree. Only
@@ -201,12 +215,16 @@ function capturePackagePaths(root, entries, packages) {
       const prefix = /^\/(bin|sbin|lib(?:32|64|x32)?)\//.exec(path)?.[1];
       if (prefix) {
         const target = tree.get(`/${prefix}`)?.target;
-        if (target === `usr/${prefix}` || target === `/usr/${prefix}`) path = `/usr${path}`;
+        if (target === `usr/${prefix}` || target === `/usr/${prefix}`) {
+          path = `/usr${path}`;
+        }
       }
       const entry = tree.get(path);
-      if (entry && entry.type !== 'directory') paths.add(path);
+      if (entry && entry.type !== 'directory') {
+        paths.add(path);
+      }
     }
-    pkg.stagedPaths = [...paths].sort();
+    pkg.stagedPaths = [...paths].toSorted();
   }
 }
 
@@ -225,9 +243,12 @@ export function readInventory(root) {
       const fields = Object.fromEntries(
         [...paragraph.matchAll(/^(\S+): (.*)$/gm)].map(([, key, value]) => [key, value]),
       );
-      if (!fields.Status?.endsWith(' ok installed')) return [];
-      if (!fields.Package || !fields.Architecture || !fields.Version)
+      if (!fields.Status?.endsWith(' ok installed')) {
+        return [];
+      }
+      if (!fields.Package || !fields.Architecture || !fields.Version) {
         throw new Error('Incomplete installed dpkg record');
+      }
       const [need, reason] = packageReason(fields.Package);
       return [
         {
@@ -241,13 +262,18 @@ export function readInventory(root) {
         },
       ];
     })
-    .sort((a, b) => a.name.localeCompare(b.name) || a.architecture.localeCompare(b.architecture));
-  if (!packages.length) throw new Error('No installed packages in dpkg status');
+    .toSorted(
+      (a, b) => a.name.localeCompare(b.name) || a.architecture.localeCompare(b.architecture),
+    );
+  if (packages.length === 0) {
+    throw new Error('No installed packages in dpkg status');
+  }
 
   capturePackagePaths(root, entries, packages);
   const inventory = readDriverInventory(root, entries);
-  if (!inventory.drivers.length)
+  if (inventory.drivers.length === 0) {
     throw new Error('No kernel modules or built-in module index in the root');
+  }
   const firmware = entries.filter(
     ({ path, type }) => type !== 'directory' && /^\/(?:usr\/)?lib\/firmware\//.test(path),
   );
@@ -263,7 +289,9 @@ export function readInventory(root) {
 function driverSets(drivers, edges) {
   const kernels = new Map();
   for (const driver of drivers) {
-    if (!kernels.has(driver.release)) kernels.set(driver.release, new Map());
+    if (!kernels.has(driver.release)) {
+      kernels.set(driver.release, new Map());
+    }
     kernels.get(driver.release).set(driver.module, driver);
   }
   const result = [];
@@ -272,10 +300,13 @@ function driverSets(drivers, edges) {
     for (const group of ['core', 'network', 'storage', 'wifi']) {
       const selected = group === 'core' ? core : new Set();
       for (const driver of available.values()) {
-        if (driver.group === group && !driver.builtIn && !core.has(driver.module))
+        if (driver.group === group && !driver.builtIn && !core.has(driver.module)) {
           selected.add(driver.module);
+        }
       }
-      if (!selected.size) continue;
+      if (selected.size === 0) {
+        continue;
+      }
       const issues = [];
       let moduleBytes = 0;
       // Set iteration visits newly added dependencies and terminates on cycles.
@@ -289,7 +320,9 @@ function driverSets(drivers, edges) {
         }
         for (const dependency of dependencies) {
           const target = available.get(dependency);
-          if (target?.builtIn || core.has(dependency)) continue;
+          if (target?.builtIn || core.has(dependency)) {
+            continue;
+          }
           if (!target || target.group === 'excluded') {
             issues.push({ module, dependency, reason: target ? 'excluded' : 'missing' });
             continue;
@@ -297,7 +330,7 @@ function driverSets(drivers, edges) {
           selected.add(dependency);
         }
       }
-      result.push({ release, group, modules: [...selected].sort(), moduleBytes, issues });
+      result.push({ release, group, modules: [...selected].toSorted(), moduleBytes, issues });
     }
   }
   return result;
@@ -313,7 +346,9 @@ export function readDriverInventory(root, entries) {
   for (const entry of entries) {
     const { path, type } = entry;
     const match = modulePath.exec(path);
-    if (!match || type === 'directory') continue;
+    if (!match || type === 'directory') {
+      continue;
+    }
     const [, release, module] = match;
     if (moduleSuffix.test(module)) {
       drivers.push({
@@ -326,27 +361,35 @@ export function readDriverInventory(root, entries) {
     } else if (
       ['modules.builtin', 'modules.dep', 'modules.softdep', 'modules.alias'].includes(module)
     ) {
-      if (type !== 'file') throw new Error(`Expected a regular module index: ${path}`);
+      if (type !== 'file') {
+        throw new Error(`Expected a regular module index: ${path}`);
+      }
       const lines = readFileSync(join(root, path.slice(1)), 'utf8')
         .trim()
         .split('\n')
         .filter(Boolean);
       if (module === 'modules.builtin') {
-        for (const builtIn of lines)
+        for (const builtIn of lines) {
           drivers.push({ release, module: builtIn, builtIn: true, ...driverGroup(builtIn) });
+        }
       } else if (module === 'modules.softdep') {
         for (const line of lines) {
           const [kind, owner, ...tokens] = line.split('#')[0].trim().split(/\s+/);
-          if (kind !== 'softdep' || !owner) continue;
+          if (kind !== 'softdep' || !owner) {
+            continue;
+          }
           for (const request of tokens) {
-            if (request !== 'pre:' && request !== 'post:')
+            if (request !== 'pre:' && request !== 'post:') {
               requests.push({ release, owner, request });
+            }
           }
         }
       } else if (module === 'modules.alias') {
         for (const line of lines) {
           const [kind, alias, name] = line.trim().split(/\s+/);
-          if (kind !== 'alias' || !alias || !name) continue;
+          if (kind !== 'alias' || !alias || !name) {
+            continue;
+          }
           append(aliases, `${release}/${alias}`, normalize(name));
         }
       } else {
@@ -364,15 +407,23 @@ export function readDriverInventory(root, entries) {
   for (const { release, lines } of dependencies) {
     for (const line of lines) {
       const [module, list] = line.split(':');
-      if (list === undefined) throw new Error(`Malformed modules.dep entry: ${line}`);
+      if (list === undefined) {
+        throw new Error(`Malformed modules.dep entry: ${line}`);
+      }
       const key = `${release}/${module}`;
       const required = list.trim().split(/\s+/).filter(Boolean);
-      if (edges.has(key)) throw new Error(`Duplicate modules.dep entry: ${key}`);
+      if (edges.has(key)) {
+        throw new Error(`Duplicate modules.dep entry: ${key}`);
+      }
       edges.set(key, required);
-      if (groups.get(key) !== 'core') continue;
+      if (groups.get(key) !== 'core') {
+        continue;
+      }
       for (const dependency of required) {
         const group = groups.get(`${release}/${dependency}`) ?? 'missing';
-        if (group !== 'core') dependencyReview.push({ release, module, dependency, group });
+        if (group !== 'core') {
+          dependencyReview.push({ release, module, dependency, group });
+        }
       }
     }
   }
@@ -386,15 +437,16 @@ export function readDriverInventory(root, entries) {
 }
 
 export function rootAllowlist(entries) {
-  return entries.map(({ bytes, ...entry }) => entry);
+  return entries.map(({ bytes: _bytes, ...entry }) => entry);
 }
 
 // Report path matches only. Replacing a file in place does not prove which
 // package supplied its contents. Missing lists differ from zero matches.
 export function matchPackagePaths({ architecture, rootAllowlist }, inventory) {
   const packages = inventory?.packages;
-  if (!Array.isArray(packages) || !packages.length)
+  if (!Array.isArray(packages) || packages.length === 0) {
     throw new Error('Expected a staged package inventory');
+  }
   const matches = new Map();
   const owners = new Map();
   for (const { name, architecture: arch, version, need, reason, stagedPaths } of packages) {
@@ -407,7 +459,9 @@ export function matchPackagePaths({ architecture, rootAllowlist }, inventory) {
       throw new Error('Expected an inventory with staged package paths');
     }
     const key = `${name}:${arch}`;
-    if (matches.has(key)) throw new Error(`Duplicate package: ${key}`);
+    if (matches.has(key)) {
+      throw new Error(`Duplicate package: ${key}`);
+    }
     matches.set(key, {
       name,
       architecture: arch,
@@ -416,7 +470,9 @@ export function matchPackagePaths({ architecture, rootAllowlist }, inventory) {
       reason,
       paths: stagedPaths === null ? null : [],
     });
-    for (const path of new Set(stagedPaths)) append(owners, path, key);
+    for (const path of new Set(stagedPaths)) {
+      append(owners, path, key);
+    }
   }
   if (!packages.some((pkg) => pkg.architecture === architecture)) {
     throw new Error(`No staged packages for the measured architecture ${architecture}`);
@@ -424,11 +480,17 @@ export function matchPackagePaths({ architecture, rootAllowlist }, inventory) {
   const shared = [];
   const unmatched = [];
   for (const { path, type } of rootAllowlist) {
-    if (type === 'directory') continue;
+    if (type === 'directory') {
+      continue;
+    }
     const keys = owners.get(path);
-    if (!keys) unmatched.push(path);
-    else if (keys.length > 1) shared.push({ path, packages: keys });
-    else matches.get(keys[0]).paths.push(path);
+    if (!keys) {
+      unmatched.push(path);
+    } else if (keys.length > 1) {
+      shared.push({ path, packages: keys });
+    } else {
+      matches.get(keys[0]).paths.push(path);
+    }
   }
   return { packages: [...matches.values()], shared, unmatched };
 }

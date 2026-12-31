@@ -85,7 +85,7 @@ pub(crate) struct Http {
 }
 
 impl Http {
-    pub fn new(
+    pub(crate) fn new(
         origin: &ApiOrigin,
         ca_certificate: Option<&[u8]>,
         machine: Option<&crate::MachineKeys>,
@@ -153,7 +153,7 @@ impl Http {
         builder
     }
 
-    pub async fn send(
+    pub(crate) async fn send(
         &self,
         request: &Request,
         max_bytes: Option<usize>,
@@ -162,7 +162,7 @@ impl Http {
         read(response, max_bytes).await
     }
 
-    pub async fn upgrade(
+    pub(crate) async fn upgrade(
         &self,
         request: &Request,
         protocol: &'static str,
@@ -230,12 +230,11 @@ async fn read(
         let error = match response.chunk().await {
             Ok(Some(chunk)) => {
                 let size = complete.body.len() + chunk.len();
-                match max_bytes.filter(|limit| size > *limit) {
-                    Some(limit) => Error::ResponseTooLarge { limit },
-                    None => {
-                        complete.body.extend_from_slice(&chunk);
-                        continue;
-                    }
+                if let Some(limit) = max_bytes.filter(|limit| size > *limit) {
+                    Error::ResponseTooLarge { limit }
+                } else {
+                    complete.body.extend_from_slice(&chunk);
+                    continue;
                 }
             }
             Ok(None) => return Ok(complete),
@@ -256,14 +255,14 @@ pub(crate) struct HttpSocket {
 }
 
 impl HttpSocket {
-    pub async fn send(&mut self, text: String) -> Result<(), Error> {
+    pub(crate) async fn send(&mut self, text: String) -> Result<(), Error> {
         self.stream
             .send(Message::Text(text.into()))
             .await
             .map_err(|error| TransportError::new(error).into())
     }
 
-    pub async fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
+    pub(crate) async fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
         self.stream
             .send(Message::Binary(bytes.into()))
             .await
@@ -271,7 +270,7 @@ impl HttpSocket {
     }
 
     /// The next frame. Reading also answers the server's pings.
-    pub fn poll_receive(&mut self, context: &mut Context<'_>) -> Poll<Result<Frame, Error>> {
+    pub(crate) fn poll_receive(&mut self, context: &mut Context<'_>) -> Poll<Result<Frame, Error>> {
         loop {
             let next = match self.stream.poll_next_unpin(context) {
                 Poll::Ready(next) => next,

@@ -86,24 +86,23 @@ pub(super) async fn run(
 }
 
 fn choose(versions: &ServiceVersions, to: Option<u64>) -> Result<&ServiceVersion, Failure> {
-    let target = match to {
-        Some(generation) => versions
+    let target = if let Some(generation) = to {
+        versions
             .versions
             .iter()
             .find(|version| version.generation == generation)
-            .ok_or_else(|| crate::local("this version is not kept; `versions` shows which are"))?,
-        None => {
-            let previous = versions
-                .versions
-                .first()
-                .ok_or_else(|| crate::local("the service has no earlier version"))?;
-            if !previous.was_ready {
-                return Err(crate::local(
-                    "the version before this one was not ready either; choose one with --to, `versions` shows which were ready",
-                ));
-            }
-            previous
+            .ok_or_else(|| crate::local("this version is not kept; `versions` shows which are"))?
+    } else {
+        let previous = versions
+            .versions
+            .first()
+            .ok_or_else(|| crate::local("the service has no earlier version"))?;
+        if !previous.was_ready {
+            return Err(crate::local(
+                "the version before this one was not ready either; choose one with --to, `versions` shows which were ready",
+            ));
         }
+        previous
     };
     if !target.missing_volumes.is_empty() {
         return Err(crate::local(

@@ -18,7 +18,7 @@ const MIN_CUT: usize = 12;
 
 /// The form of the output, from the options and where the output goes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Format {
+pub(crate) enum Format {
     /// One line of JSON.
     Json,
     /// Indented JSON, which `--output text` has always written to a pipe.
@@ -28,14 +28,14 @@ pub enum Format {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Style {
+pub(crate) struct Style {
     /// The width of the terminal, or none when lines may be of any length.
     pub width: Option<usize>,
     pub color: bool,
 }
 
 impl Format {
-    pub fn choose(output: Output, terminal: bool, style: Style) -> Self {
+    pub(crate) fn choose(output: Output, terminal: bool, style: Style) -> Self {
         match output {
             Output::Json => Self::Json,
             Output::Table => Self::Person(style),
@@ -45,7 +45,7 @@ impl Format {
     }
 
     /// The form for this process.
-    pub fn detect(output: Output) -> Self {
+    pub(crate) fn detect(output: Output) -> Self {
         use std::io::IsTerminal;
         let terminal = std::io::stdout().is_terminal();
         let variable = |name| std::env::var(name).unwrap_or_default();
@@ -71,7 +71,7 @@ fn terminal_width() -> Option<usize> {
 /// What a state means for the reader. It only adds color, so the text of a
 /// cell must say the same.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Tone {
+pub(crate) enum Tone {
     #[default]
     Plain,
     Good,
@@ -80,17 +80,17 @@ pub enum Tone {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Cell {
+pub(crate) struct Cell {
     text: String,
     tone: Tone,
 }
 
 impl Cell {
-    pub fn new(text: impl Into<String>) -> Self {
+    pub(crate) fn new(text: impl Into<String>) -> Self {
         Self::toned(text, Tone::Plain)
     }
 
-    pub fn toned(text: impl Into<String>, tone: Tone) -> Self {
+    pub(crate) fn toned(text: impl Into<String>, tone: Tone) -> Self {
         Self {
             text: safe(&text.into()),
             tone,
@@ -98,12 +98,12 @@ impl Cell {
     }
 
     /// The text of a JSON value, or `-` when there is none.
-    pub fn of(value: &Value) -> Self {
+    pub(crate) fn of(value: &Value) -> Self {
         Self::new(scalar(value))
     }
 
     /// The text without its color.
-    pub fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         &self.text
     }
 
@@ -128,7 +128,7 @@ fn paint(text: &str, code: &str, style: Style) -> String {
 
 /// Text that cannot steer the terminal: other people choose names. A
 /// backslash stays, so output that a host escaped is not escaped twice.
-pub fn safe(text: &str) -> String {
+pub(crate) fn safe(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch != '\\' && terminal_control(ch) {
@@ -152,12 +152,12 @@ fn scalar(value: &Value) -> String {
 }
 
 /// An API word such as `not_ready` as a person writes it.
-pub fn words(value: &Value) -> String {
+pub(crate) fn words(value: &Value) -> String {
     scalar(value).replace('_', " ")
 }
 
 /// A number of bytes, rounded to a tenth of the largest unit that fits.
-pub fn bytes(value: &Value) -> String {
+pub(crate) fn bytes(value: &Value) -> String {
     let Some(bytes) = value.as_u64() else {
         return scalar(value);
     };
@@ -181,13 +181,13 @@ fn now() -> u64 {
 }
 
 /// How far a time of the API is from now, such as `3 h ago` or `in 5 min`.
-pub fn when(value: &Value) -> String {
+pub(crate) fn when(value: &Value) -> String {
     value
         .as_u64()
         .map_or_else(|| scalar(value), |time| distance(time, now()))
 }
 
-pub fn lost_environment(request: &Value) -> Option<String> {
+pub(crate) fn lost_environment(request: &Value) -> Option<String> {
     let lease = &request["lease"];
     if let Some(since) = lease["silentSince"].as_u64() {
         Some(format!(
@@ -201,7 +201,7 @@ pub fn lost_environment(request: &Value) -> Option<String> {
     }
 }
 
-pub fn waiting_because(placement: &Value) -> Option<&'static str> {
+pub(crate) fn waiting_because(placement: &Value) -> Option<&'static str> {
     if placement["fits"] != false {
         return None;
     }
@@ -219,7 +219,7 @@ pub fn waiting_because(placement: &Value) -> Option<&'static str> {
 const WIPE_WARNING_SECONDS: u64 = 3 * 86_400;
 
 /// When the files of a paused environment are wiped, and whether that is soon.
-pub fn wipe(request: &Value) -> Option<(String, bool)> {
+pub(crate) fn wipe(request: &Value) -> Option<(String, bool)> {
     // The date stays on the lease when a paused environment has ended.
     if !matches!(request["state"].as_str(), Some("paused" | "resuming")) {
         return None;
@@ -261,10 +261,10 @@ pub(crate) fn moment(time: u64) -> String {
 }
 
 /// A column of a [`Listing`]: its heading and what it shows of one item.
-pub type Column = (&'static str, fn(&Value) -> Cell);
+pub(crate) type Column = (&'static str, fn(&Value) -> Cell);
 
 /// How the items of a list command become rows.
-pub struct Listing {
+pub(crate) struct Listing {
     pub columns: &'static [Column],
     /// What to say instead of a table without rows.
     pub empty: &'static str,
@@ -295,7 +295,7 @@ impl Listing {
 
 /// How a command's result is shown to a person.
 #[derive(Clone, Copy)]
-pub enum View {
+pub(crate) enum View {
     /// Every field, aligned.
     Fields,
     Listing(&'static Listing),
@@ -308,7 +308,7 @@ pub enum View {
 }
 
 impl View {
-    pub fn render(self, value: &Value, format: Format) -> String {
+    pub(crate) fn render(self, value: &Value, format: Format) -> String {
         let style = match (format, self) {
             (Format::Json, _) => return format!("{value}\n"),
             (Format::Pretty, _) | (_, Self::Document) => {
@@ -329,26 +329,26 @@ impl View {
 /// Rows below headings. Columns are as wide as their text. When the terminal
 /// is too narrow the longest texts are cut, except IDs, which are useless in
 /// part. When that is not enough, each row becomes a block of lines.
-pub struct Table {
+pub(crate) struct Table {
     titles: Vec<&'static str>,
     rows: Vec<Vec<Cell>>,
 }
 
 impl Table {
-    pub fn new(titles: impl IntoIterator<Item = &'static str>) -> Self {
+    pub(crate) fn new(titles: impl IntoIterator<Item = &'static str>) -> Self {
         Self {
             titles: titles.into_iter().collect(),
             rows: Vec::new(),
         }
     }
 
-    pub fn row(&mut self, cells: impl IntoIterator<Item = Cell>) {
+    pub(crate) fn row(&mut self, cells: impl IntoIterator<Item = Cell>) {
         let mut cells: Vec<_> = cells.into_iter().collect();
         cells.resize_with(self.titles.len(), Cell::default);
         self.rows.push(cells);
     }
 
-    pub fn render(&self, style: Style) -> String {
+    pub(crate) fn render(&self, style: Style) -> String {
         let Some(widths) = self.widths(style.width) else {
             return self.blocks(style);
         };
@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn fields_show_every_value() {
         let value = json!({
-            "id": ID, "sizeBytes": 1610612736u64, "secret": "keep", "nothing": null,
+            "id": ID, "sizeBytes": 1_610_612_736_u64, "secret": "keep", "nothing": null,
             "tags": ["a", "b"], "none": [], "organisationId": ID,
             "spec": {"replicas": 2, "ports": [{"port": 80}, {"port": 443}]},
         });
@@ -735,7 +735,7 @@ mod tests {
             "{shown}"
         );
         assert_eq!(bytes(&json!(512)), "512 B");
-        assert_eq!(bytes(&json!(20u64 << 30)), "20 GiB");
+        assert_eq!(bytes(&json!(20_u64 << 30)), "20 GiB");
         assert_eq!(bytes(&json!(null)), "-");
     }
 }

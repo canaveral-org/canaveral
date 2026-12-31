@@ -240,12 +240,13 @@ mod linux {
         {
             return Err(Error::PrivateDirectory);
         }
-        // NS_GET_NSTYPE reads the type of this nsfs descriptor without a buffer.
         extern "C" {
             fn ioctl(fd: std::ffi::c_int, request: std::ffi::c_ulong, ...) -> std::ffi::c_int;
         }
         use std::os::fd::AsRawFd;
-        if unsafe { ioctl(namespace.as_raw_fd(), 0xb703, 0usize) } != 0x4000_0000 {
+        // SAFETY: NS_GET_NSTYPE only reads the type of this open nsfs descriptor. It ignores the
+        // zero argument and uses no buffer.
+        if unsafe { ioctl(namespace.as_raw_fd(), 0xb703, 0_usize) } != 0x4000_0000 {
             return Err(Error::PrivateDirectory);
         }
         let mut resolver = open(resolver)?;

@@ -40,7 +40,7 @@ struct Move {
 }
 
 #[derive(Debug, Default)]
-pub struct Places {
+pub(super) struct Places {
     kept: Kept,
     /// An acknowledged write can be ahead of a list read already in flight.
     accepted: At,
@@ -67,12 +67,12 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
         CanvasKind::Database => Some(Thing::Database(place.id)),
         CanvasKind::Secret => Some(Thing::Secret(place.id)),
         // Not on this canvas yet. It keeps its place in the project.
-        _ => None,
+        CanvasKind::Unknown(_) => None,
     }
 }
 
 /// Where the project keeps its blocks, for a picture of its canvas.
-pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
+pub(super) fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
     let places = places.iter().filter_map(|place| {
         let (x, y) = (place.x as f32, place.y as f32);
         Some((thing(place)?, BlockPosition { x, y }))
@@ -94,7 +94,7 @@ fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
 }
 
 impl Places {
-    pub fn draft(&self) -> Option<String> {
+    pub(super) fn draft(&self) -> Option<String> {
         if self.moved.is_empty() {
             return None;
         }
@@ -111,7 +111,7 @@ impl Places {
         Some(json!({ "moves": moves, "held": held }).to_string())
     }
 
-    pub fn restore(&mut self, draft: &str) {
+    pub(super) fn restore(&mut self, draft: &str) {
         let Ok(value) = serde_json::from_str::<Value>(draft) else {
             return;
         };
@@ -143,11 +143,11 @@ impl Places {
         }
     }
 
-    pub fn waiting_for_layout(&self) -> bool {
+    pub(super) fn waiting_for_layout(&self) -> bool {
         matches!(self.kept, Kept::Unread)
     }
 
-    pub fn saved(&self) -> impl Iterator<Item = Thing> + '_ {
+    pub(super) fn saved(&self) -> impl Iterator<Item = Thing> + '_ {
         let kept = match &self.kept {
             Kept::Here(kept) => Some(kept),
             Kept::Unread | Kept::Never => None,
@@ -157,7 +157,7 @@ impl Places {
 
     /// Takes in what the project keeps, or that this cluster keeps nothing.
     /// `shown` is where the blocks are now.
-    pub fn read(&mut self, answer: Option<&[CanvasPlace]>, shown: &At) {
+    pub(super) fn read(&mut self, answer: Option<&[CanvasPlace]>, shown: &At) {
         let first = matches!(self.kept, Kept::Unread);
         self.kept = match answer {
             None => Kept::Never,
@@ -205,7 +205,7 @@ impl Places {
     }
 
     /// Someone moved these blocks to where they are shown now.
-    pub fn moved(&mut self, things: impl IntoIterator<Item = Thing>, shown: &At) {
+    pub(super) fn moved(&mut self, things: impl IntoIterator<Item = Thing>, shown: &At) {
         for thing in things {
             let Some(at) = shown.get(&thing).copied() else {
                 continue;
@@ -251,7 +251,7 @@ impl Places {
     }
 
     /// Where each block goes that has a place.
-    pub fn all(&self) -> At {
+    pub(super) fn all(&self) -> At {
         let mut places = match &self.kept {
             Kept::Here(kept) => kept.clone(),
             Kept::Unread | Kept::Never => At::new(),
@@ -262,20 +262,20 @@ impl Places {
     }
 
     /// Whether anything is not saved yet.
-    pub fn unsaved(&self) -> bool {
+    pub(super) fn unsaved(&self) -> bool {
         !self.moved.is_empty() || !self.held.is_empty()
     }
 
     /// Whether the places are to be read again before the next save, as it
     /// could undo what someone else arranged since they were read.
-    pub fn unsure(&self) -> bool {
+    pub(super) fn unsure(&self) -> bool {
         let ready = matches!(self.kept, Kept::Here(_)) && self.sending.is_empty();
         ready && (!self.held.is_empty() || self.moved.values().any(|moved| moved.late))
     }
 
     /// What to save now, if there is anything and no save is on its way. Call
     /// [`Places::sent`] once it has settled.
-    pub fn send(&mut self) -> Option<Vec<CanvasPlace>> {
+    pub(super) fn send(&mut self) -> Option<Vec<CanvasPlace>> {
         let ready = matches!(self.kept, Kept::Here(_)) && self.sending.is_empty();
         if !ready || !self.unsaved() {
             return None;
@@ -291,7 +291,7 @@ impl Places {
     }
 
     /// The save has settled. What moved again meanwhile is still to be saved.
-    pub fn sent(&mut self, saved: bool) {
+    pub(super) fn sent(&mut self, saved: bool) {
         for (thing, at) in std::mem::take(&mut self.sending) {
             let same = self.moved.get_mut(&thing).filter(|moved| moved.at == at);
             if !saved {
@@ -312,7 +312,7 @@ impl Places {
     }
 
     /// The places could not be read, so what was moved waits.
-    pub fn delayed(&mut self) {
+    pub(super) fn delayed(&mut self) {
         // Before the first answer nobody knows what a move was made from.
         if matches!(self.kept, Kept::Here(_)) {
             let moved = self.moved.values_mut();
@@ -323,7 +323,7 @@ impl Places {
     /// Gives up following the save that is on its way, as nobody will hear how
     /// it went. What it takes along is not sent again, and neither is what
     /// could undo the work of others: the places are not read again.
-    pub fn leave(&mut self) {
+    pub(super) fn leave(&mut self) {
         let sent = std::mem::take(&mut self.sending);
         self.moved
             .retain(|thing, moved| !moved.late && sent.get(thing) != Some(&moved.at));
@@ -331,13 +331,13 @@ impl Places {
     }
 
     /// Whether a move waits for an answer of the project before it is saved.
-    pub fn waiting(&self) -> bool {
+    pub(super) fn waiting(&self) -> bool {
         let unread = matches!(self.kept, Kept::Unread) && !self.moved.is_empty();
         unread || self.unsure()
     }
 
     /// Whether blocks were moved on a cluster that does not keep places.
-    pub fn only_here(&self) -> bool {
+    pub(super) fn only_here(&self) -> bool {
         matches!(self.kept, Kept::Never) && !self.moved.is_empty()
     }
 }

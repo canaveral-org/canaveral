@@ -51,7 +51,7 @@ pub(super) fn moving(
             .child(
                 canvas(
                     |_, _, _| {},
-                    move |bounds, _, window, _| paint_ring(bounds, drawn, track, color, window),
+                    move |bounds, (), window, _| paint_ring(bounds, drawn, track, color, window),
                 )
                 .absolute()
                 .top_0()

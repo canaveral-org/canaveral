@@ -12,7 +12,10 @@
 //! composition arm that coordinates several owners on purpose.
 
 // Release builds compile the tables but only test builds check plans.
-#![cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+#![cfg_attr(
+    not(any(test, feature = "testing")),
+    allow(dead_code, reason = "only tests use it")
+)]
 
 use crate::{Collection, Cursor, Mutation, Object, PermanentKind, StorageResult, Subject};
 
@@ -98,7 +101,7 @@ impl<'a> OwnerView<'a> {
 
     /// The transaction's revision, so facts read here are bound to it. No
     /// converted port binds a fact to it yet.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
     pub(crate) fn revision(&self) -> StorageResult<Cursor> {
         Ok(self.reader.change_bounds()?.1)
     }

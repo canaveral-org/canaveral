@@ -702,12 +702,12 @@ fn said(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
         .nodes
         .iter()
         .find(|node| node.element.contains("canvas-announcement"));
-    let said = region.map(|node| node.name.clone()).unwrap_or_default();
+    let said = region.map_or_default(|node| node.name.clone());
     if !said.is_empty() {
         return said;
     }
     let marked = tree.marked.as_deref().and_then(|id| tree.node(id));
-    marked.map(|node| node.name.clone()).unwrap_or_default()
+    marked.map_or_default(|node| node.name.clone())
 }
 
 fn on_canvas(cx: &mut TestAppContext, window: AnyWindowHandle, canvas: &Node) -> bool {
@@ -736,8 +736,8 @@ fn canvas_with_a_collapsed_group() -> Canvas {
         name: "lamp",
         icon: "icons/sun.svg",
         color: BlockColor::Fixed {
-            light: Rgb(0x6b4fa0),
-            dark: Rgb(0xb9a2e8),
+            light: Rgb(0x006b_4fa0),
+            dark: Rgb(0x00b9_a2e8),
         },
         ports: &[
             Port {

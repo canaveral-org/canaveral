@@ -112,7 +112,10 @@ pub async fn initialise_durable_with_loss_policy(
     .map_err(|error| error.0)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 async fn initialise_inner(
     store: &impl Store,
     state_directory: &Path,

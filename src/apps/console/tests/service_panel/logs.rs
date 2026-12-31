@@ -592,7 +592,7 @@ async fn logs_wait_for_a_frame_before_following_again(cx: &mut TestAppContext) {
         host.update(cx, |host, cx| {
             host.shown = true;
             cx.notify();
-        })
+        });
     });
     draw(cx, window);
     settle(cx);

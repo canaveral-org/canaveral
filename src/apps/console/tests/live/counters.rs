@@ -87,7 +87,7 @@ impl Daemon {
             ($operation:literal, |$world:ident, $request:ident| $answer:expr) => {{
                 let world = world.clone();
                 api.reply_by($operation, move |$request: &FakeRequest| {
-                    #[allow(unused_mut)]
+                    #[allow(unused_mut, reason = "not every answer changes the world")]
                     let mut $world = world.lock().unwrap();
                     $answer
                 });

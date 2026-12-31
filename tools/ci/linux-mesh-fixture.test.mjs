@@ -640,7 +640,7 @@ test('mesh provisioning checks numeric route ownership and reports drift', () =>
       result.stderr,
       /expected: one main-table unicast 198\.18\.124\.1\/32, protocol 99, dev cvl-fixt-host/,
     );
-    assert.ok(result.stderr.includes('observed: ' + JSON.stringify(routes)), result.stderr);
+    assert.ok(result.stderr.includes(`observed: ${JSON.stringify(routes)}`), result.stderr);
   }
 
   const wrongGateway = verify(

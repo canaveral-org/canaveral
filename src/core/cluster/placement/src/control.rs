@@ -80,7 +80,7 @@ mod tests {
         node.cluster.incarnation = incarnation;
         node.cluster.state = NodeState::Active;
         node.cluster.roles.control = true;
-        node.cluster.identity.enrolment_public_key = Some(STANDARD.encode([7u8; 4]));
+        node.cluster.identity.enrolment_public_key = Some(STANDARD.encode([7_u8; 4]));
         node
     }
 
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn cluster_control_learner_needs_an_active_control_row_and_its_pin() {
         let id = Uuid::from_u128(8);
-        let pin = [7u8; 4];
+        let pin = [7_u8; 4];
         let mut row = node(id, 1);
         let eligible = |row: &Node, peer, ca: &PublicControlCa, pin: Option<&[u8]>| {
             eligible_control_learner(Some(row), peer, ca, pin)
@@ -149,7 +149,7 @@ mod tests {
         let mut after = before.clone();
         after.cluster.roles.control = false;
         assert!(control_authority_lost(&before, &after));
-        let mut inactive = before.clone();
+        let mut inactive = before;
         inactive.cluster.state = NodeState::Removed;
         inactive.cluster.roles.control = false;
         assert!(!control_authority_lost(&inactive, &inactive));

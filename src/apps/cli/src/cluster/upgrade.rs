@@ -1048,7 +1048,7 @@ mod tests {
             FakeResponse::new(200, json!({"id": id(99)})),
         );
         for report in reports {
-            let reply = match &report[..] {
+            let reply = match &*report {
                 [] => FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
                 nodes => {
                     let pending = nodes.iter().filter(|node| node["installerPending"] == true)
@@ -1082,7 +1082,7 @@ mod tests {
         let mut lines = Vec::new();
         let result = upgrade(arguments)
             .follow(&api, Duration::ZERO, &mut |line| {
-                lines.push(line.to_owned())
+                lines.push(line.to_owned());
             })
             .await;
         let changes = fake

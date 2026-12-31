@@ -33,7 +33,7 @@ function answerDns(query) {
   const question = query.subarray(12, at + 5);
   const type = query.readUInt16BE(at + 1);
   const row = zone[labels.join('.').toLowerCase()];
-  const values = (type === 16 ? row?.TXT : type === 1 ? row?.A : undefined) ?? [];
+  const values = { 16: row?.TXT, 1: row?.A }[type] ?? [];
   const head = Buffer.alloc(12);
   query.copy(head, 0, 0, 2);
   head.writeUInt16BE(row ? 0x8580 : 0x8583, 2);
@@ -74,10 +74,14 @@ const problem = (kind, status = 400) => ({
 function open(target, body) {
   const { protected: head, payload, signature } = JSON.parse(body);
   const fields = JSON.parse(Buffer.from(head, 'base64url'));
-  if (!nonces.delete(fields.nonce)) return problem('badNonce');
+  if (!nonces.delete(fields.nonce)) {
+    return problem('badNonce');
+  }
   const account = fields.jwk ? undefined : accounts.find((row) => row.url === fields.kid);
   const jwk = fields.jwk ?? account?.jwk;
-  if (!jwk) return problem('accountDoesNotExist');
+  if (!jwk) {
+    return problem('accountDoesNotExist');
+  }
   const key = {
     key: crypto.createPublicKey({ key: jwk, format: 'jwk' }),
     dsaEncoding: 'ieee-p1363',
@@ -91,7 +95,9 @@ function open(target, body) {
       key,
       Buffer.from(signature, 'base64url'),
     );
-  if (!valid) return problem('malformed');
+  if (!valid) {
+    return problem('malformed');
+  }
   return {
     account,
     jwk,
@@ -105,7 +111,9 @@ const thumbprint = ({ crv, kty, x, y }) =>
 /** Ask port 80 of the name for the token, as a public authority does. */
 async function validate(order) {
   const target = zone[order.name]?.A?.[0];
-  if (!target) return 'dns';
+  if (!target) {
+    return 'dns';
+  }
   const expected = `${order.token}.${thumbprint(order.account.jwk)}`;
   return new Promise((resolve) => {
     const request = http.get(
@@ -135,7 +143,7 @@ async function validate(order) {
 }
 
 const stamp = (seconds) =>
-  new Date(seconds * 1000).toISOString().replace(/[-:T]/g, '').replace(/\..*/, 'Z');
+  new Date(seconds * 1000).toISOString().replaceAll(/[-:T]/g, '').replace(/\..*/, 'Z');
 
 /** The first certificate can be short, so a test also sees its renewal. */
 function sign(name, csr) {
@@ -220,7 +228,9 @@ function challenge(order) {
 
 async function acme(target, body) {
   const request = open(target, body);
-  if (request.problem) return request;
+  if (request.problem) {
+    return request;
+  }
   if (target === '/account') {
     let account = accounts.find((row) => thumbprint(row.jwk) === thumbprint(request.jwk));
     const created = !account;
@@ -230,11 +240,15 @@ async function acme(target, body) {
     }
     return { status: created ? 201 : 200, location: account.url, json: { status: 'valid' } };
   }
-  if (!request.account) return problem('unauthorized', 403);
+  if (!request.account) {
+    return problem('unauthorized', 403);
+  }
   if (target === '/new-order') {
     const name = request.payload.identifiers[0].value;
     log({ event: 'order', name });
-    if (refused[name]) return problem(refused[name], 429);
+    if (refused[name]) {
+      return problem(refused[name], 429);
+    }
     const order = {
       id: orders.length + 1,
       name,
@@ -248,11 +262,14 @@ async function acme(target, body) {
   }
   const [, id, step] = target.match(/^\/order\/(\d+)(?:\/(\w+))?$/) ?? [];
   const order = orders[Number(id) - 1];
-  if (!order || order.account !== request.account) return problem('malformed', 404);
+  if (!order || order.account !== request.account) {
+    return problem('malformed', 404);
+  }
   switch (step) {
-    case undefined:
+    case undefined: {
       return { json: view(order), location: `${origin}/order/${order.id}` };
-    case 'authorization':
+    }
+    case 'authorization': {
       return {
         json: {
           identifier: { type: 'dns', value: order.name },
@@ -260,6 +277,7 @@ async function acme(target, body) {
           challenges: [challenge(order)],
         },
       };
+    }
     case 'challenge': {
       if (order.validation === 'pending' && request.payload) {
         const error = await validate(order);
@@ -271,22 +289,28 @@ async function acme(target, body) {
       return { json: challenge(order) };
     }
     case 'finalise': {
-      if (order.status !== 'ready') return problem('orderNotReady', 403);
+      if (order.status !== 'ready') {
+        return problem('orderNotReady', 403);
+      }
       order.chain = sign(order.name, Buffer.from(request.payload.csr, 'base64url'));
       order.status = 'valid';
       log({ event: 'issued', name: order.name });
       return { json: view(order), location: `${origin}/order/${order.id}` };
     }
-    case 'certificate':
+    case 'certificate': {
       return { text: order.chain };
-    default:
+    }
+    default: {
       return problem('malformed', 404);
+    }
   }
 }
 
 const read = async (request) => {
   const parts = [];
-  for await (const part of request) parts.push(part);
+  for await (const part of request) {
+    parts.push(part);
+  }
   return Buffer.concat(parts).toString();
 };
 
@@ -313,7 +337,9 @@ https
         response.end();
       } else {
         const reply = await acme(request.url, await read(request));
-        if (reply.location) response.setHeader('Location', reply.location);
+        if (reply.location) {
+          response.setHeader('Location', reply.location);
+        }
         response.statusCode = reply.status ?? 200;
         response.setHeader(
           'Content-Type',
@@ -327,14 +353,16 @@ https
       response.end(JSON.stringify(problem('serverInternal').problem));
     }
   })
-  .listen(14000, address);
+  .listen(14_000, address);
 
 const blobs = JSON.parse(fs.readFileSync(file('image.json')));
 https
   .createServer(tls('registry'), (request, response) => {
     const digest = request.url.split('/').at(-1);
     const blob = blobs[digest];
-    if (request.url === '/v2/') return response.end('{}');
+    if (request.url === '/v2/') {
+      return response.end('{}');
+    }
     if (!blob) {
       response.statusCode = 404;
       return response.end('{}');
@@ -351,9 +379,14 @@ https
 http
   .createServer(async (request, response) => {
     const change = JSON.parse(await read(request));
-    if (request.url === '/dns')
-      for (const [name, row] of Object.entries(change)) zone[name] = { ...zone[name], ...row };
-    if (request.url === '/refuse') Object.assign(refused, change);
+    if (request.url === '/dns') {
+      for (const [name, row] of Object.entries(change)) {
+        zone[name] = { ...zone[name], ...row };
+      }
+    }
+    if (request.url === '/refuse') {
+      Object.assign(refused, change);
+    }
     log({ event: 'change', url: request.url, change });
     response.end();
   })

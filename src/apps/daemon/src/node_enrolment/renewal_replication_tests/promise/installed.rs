@@ -251,17 +251,14 @@ async fn installed_supervisors_keep_both_kvm_guests_running_in_a_two_voter_split
         }
     })
     .await;
-    let exact = match exact {
-        Ok(exact) => exact,
-        Err(_) => {
-            for (host, client) in clients.iter().enumerate() {
-                eprintln!(
-                    "host {host} inventory: {:?}",
-                    client.call(SessionOperation::List { after: None }).await
-                );
-            }
-            panic!("both installed supervisors must launch a KVM guest");
+    let Ok(exact) = exact else {
+        for (host, client) in clients.iter().enumerate() {
+            eprintln!(
+                "host {host} inventory: {:?}",
+                client.call(SessionOperation::List { after: None }).await
+            );
         }
+        panic!("both installed supervisors must launch a KVM guest");
     };
     assert_ne!(exact[0].execution.node, exact[1].execution.node);
     assert_ne!(

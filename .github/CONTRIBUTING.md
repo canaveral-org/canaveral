@@ -8,19 +8,50 @@ a pull request and ask when you need the reasons behind something. Report a vuln
 ## Checks
 
 Run `npm run setup` once in a clone to install the checker dependencies and
-the Git hooks, or `npm run hooks` for just the hooks. The
-commit message hook checks the PR message rules. Pre-commit formats staged Rust
-sources with rustfmt, using the toolchain and edition of the workspace each file
-is in, and a missing rustfmt blocks those commits. Formatting updates the index
-and preserves local edits, so review both `git diff --cached` and `git diff`
-after formatting.
+the Git hooks, or `npm run hooks` for just the hooks.
 
-The hook checks whitespace, conflict markers, file size, Python sources,
+Tools decide the layout, so do not format by hand and do not discuss it in a
+review. Run these before you commit:
+
+| Command | What it does |
+| --- | --- |
+| `npm run format` | Formats every file |
+| `npm run lint:fix` | Applies the fixes that a tool can make, then formats |
+| `npm run lint` | Lists what is left |
+
+Each takes paths after `--`. The settings are in the root of the repository:
+
+| Files | Format | Lint |
+| --- | --- | --- |
+| Rust | rustfmt, `rustfmt.toml` | Clippy, `[workspace.lints]` in `Cargo.toml` and `clippy.toml` |
+| JavaScript | oxfmt, `.oxfmtrc.jsonc` | oxlint, `.oxlintrc.jsonc` |
+| JSON, YAML, TOML | oxfmt, `.oxfmtrc.jsonc` | |
+| Shell | shfmt, `tools/ci/style.mjs` | ShellCheck, `.shellcheckrc` |
+| Swift | SwiftFormat, `.swiftformat` | |
+
+`npm run setup` installs the npm tools. The first use of shfmt, ShellCheck or
+SwiftFormat downloads the version pinned in `tools/ci/style-tools.json`. Clippy
+has to compile, so run it for the crates you changed; see the table below.
+
+Fix a finding instead of silencing it. When the rule is wrong for one place, turn
+it off on that line and give the reason: `#[allow(…, reason = "…")]` in Rust,
+`// oxlint-disable-next-line <rule> -- <reason>` in JavaScript and
+`# shellcheck disable=<code> # <reason>` in shell. Change a rule for the whole
+repository in its own pull request, together with its fixes.
+
+The commit message hook checks the PR message rules. Pre-commit formats staged
+files with the tools above and lints the staged JavaScript and shell. A missing
+rustfmt blocks the commit; any other missing tool gives a warning. Formatting
+updates the index and preserves local edits, so review both `git diff --cached`
+and `git diff` after formatting.
+
+The hook also checks whitespace, conflict markers, file size, Python sources,
 config syntax and workflow lint. Install actionlint 1.7.12, ShellCheck and
 Mike Farah yq v4 for workflow and TOML checks. The hook passes ShellCheck to
 actionlint, so the shell in `run:` steps is checked as in CI. Missing optional
 parsers or linters produce a local warning. CI requires the tools and checks
-the committed diff without rewriting it.
+the committed diff without rewriting it. It also checks every file in the
+repository, not only the changed ones.
 
 Run focused tests as you work. Keep related commits on one integration branch
 and check the whole stack locally before pushing. Fetch the base and integrate it
@@ -43,7 +74,7 @@ The list is advisory. Only the commands printed with a result were executed.
 | How control nodes join, vote or fail over | `cargo build --locked -p canaverald -p canaveral-cli`, then `node tools/lab/local-cluster.mjs -- node tools/lab/local-cluster-failover.mjs` |
 | `tools/ci/` or `.github/workflows/` | `npm --prefix tools/ci ci`, `node --test tools/ci/*.test.mjs`, `node tools/ci/check-coverage.mjs --sources` and `actionlint -shellcheck=shellcheck` |
 | `tools/build/linux-guest-builder/` | `node --test tools/build/linux-guest-builder/*.test.mjs` |
-| Other shell tooling under `tools/` | No automated check exists; `bash -n` and `shellcheck` on the changed scripts are optional |
+| Other shell tooling under `tools/` | `npm run lint`; no other automated check exists |
 | `src/apps/console/` | In that directory: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `cargo deny check` |
 | `src/os/` | In that directory: `./dev check`, and for a Rust program there `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` |
 | `src/core/cluster/models/lease/` | `src/core/cluster/models/lease/check.sh fast` (needs Java) |

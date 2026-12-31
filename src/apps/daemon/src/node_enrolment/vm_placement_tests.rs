@@ -490,7 +490,7 @@ impl VmClient {
                     Ok(reply) => return reply,
                     Err(Failure::Api(ErrorCode::Unavailable) | Failure::Network) => {
                         claim.retry = true;
-                        wait_for_fixture_quorum(store).await
+                        wait_for_fixture_quorum(store).await;
                     }
                     Err(error) => panic!("VM placement failed: {error:?}"),
                 }
@@ -511,7 +511,7 @@ impl VmClient {
             loop {
                 match self.report(stop).await {
                     Err(Failure::Api(ErrorCode::Unavailable) | Failure::Network) => {
-                        wait_for_fixture_quorum(store).await
+                        wait_for_fixture_quorum(store).await;
                     }
                     answer => return answer,
                 }
@@ -736,7 +736,7 @@ async fn settled_authority(
             match store.leader_command_authority().await {
                 Ok(authority) => return authority,
                 Err(canaveral_domain::StoreError::Unavailable) => {
-                    wait_for_fixture_quorum(store).await
+                    wait_for_fixture_quorum(store).await;
                 }
                 Err(error) => panic!("no leader authority: {error:?}"),
             }
@@ -874,7 +874,7 @@ async fn supervise_during(
                 match contact(invalid).await.err() {
                     // No majority for a moment: Control has not judged the claim.
                     Some(Failure::Api(ErrorCode::Unavailable) | Failure::Network) => {
-                        wait_for_fixture_quorum(store).await
+                        wait_for_fixture_quorum(store).await;
                     }
                     error => return error,
                 }
@@ -2179,7 +2179,7 @@ async fn four_voter_move(cut: Cut) {
             match successor.sign_renewal(&confirmed, |_, _| ()).await {
                 Ok(()) => return,
                 Err(RenewalError::MajorityContactStale | RenewalError::Unavailable) => {
-                    wait_for_fixture_quorum(successor).await
+                    wait_for_fixture_quorum(successor).await;
                 }
                 Err(error) => panic!("successor could not sign the confirmed heartbeat: {error:?}"),
             }

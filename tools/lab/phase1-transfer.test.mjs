@@ -49,7 +49,7 @@ function drive(t, body) {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', prelude + body], {
     encoding: 'utf8',
     timeout: 60_000,
-    env: { ...process.env, PATH: bin + ':' + process.env.PATH, STUB_DIR: root },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_DIR: root },
   });
   assert.equal(result.status, 0, result.stderr || `ended by ${result.signal}`);
 }

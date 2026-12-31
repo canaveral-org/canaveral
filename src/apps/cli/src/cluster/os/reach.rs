@@ -43,7 +43,7 @@ pub(super) struct Reach {
 impl Reach {
     /// An order that is sent again gets the same key: the first one may have
     /// arrived.
-    pub fn create(directory: &Path, approval: &str) -> Result<Self, Failure> {
+    pub(super) fn create(directory: &Path, approval: &str) -> Result<Self, Failure> {
         let started = directory.join(format!("{approval}.started"));
         let unsaved = |error: io::Error| {
             problem(format!(
@@ -78,7 +78,7 @@ impl Reach {
     }
 
     /// The line that lets this key in, as the machine stores it.
-    pub fn line(&self) -> String {
+    pub(super) fn line(&self) -> String {
         let public = STANDARD.encode(self.operator.verifying_key().as_bytes());
         format!("ed25519 {public} canaveral")
     }
@@ -86,7 +86,12 @@ impl Reach {
     /// Saves what the machine said about itself together with the key. Without
     /// a name, the machine keeps the one that it had here. The key also stays
     /// where it was, for an order that is sent again, until [`Self::finish`].
-    pub fn save(&self, id: &str, machine: &str, name: Option<&str>) -> Result<PathBuf, Failure> {
+    pub(super) fn save(
+        &self,
+        id: &str,
+        machine: &str,
+        name: Option<&str>,
+    ) -> Result<PathBuf, Failure> {
         // It becomes a file name here, and comes from another computer.
         let is_id = id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
         if !is_id || super::link::from_hex(machine).is_none() {
@@ -128,7 +133,7 @@ impl Reach {
     }
 
     /// The machine was not installed, so the key before this one counts again.
-    pub fn take_back(&self, id: &str) -> Result<(), Failure> {
+    pub(super) fn take_back(&self, id: &str) -> Result<(), Failure> {
         if !self.saved(id).is_some_and(|saved| self.is_mine(&saved)) {
             return Ok(());
         }
@@ -146,7 +151,7 @@ impl Reach {
     }
 
     /// The machine is installed, so nobody sends this order again.
-    pub fn finish(&self) -> Result<(), Failure> {
+    pub(super) fn finish(&self) -> Result<(), Failure> {
         remove(&self.started)
             .map_err(|error| problem(format!("cannot remove {}: {error}", self.started.display())))
     }

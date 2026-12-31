@@ -41,10 +41,10 @@ const TOOLS = {
 function fixture(t, { notaryStatus = 'Accepted' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'canaveral-sign-macos-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const stubs = join(directory, 'stubs'),
-    tripwires = join(directory, 'path'),
-    log = join(directory, 'calls.log'),
-    real = join(directory, 'real.log');
+  const stubs = join(directory, 'stubs');
+  const tripwires = join(directory, 'path');
+  const log = join(directory, 'calls.log');
+  const real = join(directory, 'real.log');
   mkdirSync(stubs);
   mkdirSync(tripwires);
   const write = (path, text) => {
@@ -65,7 +65,9 @@ function fixture(t, { notaryStatus = 'Accepted' } = {}) {
     write(join(tripwires, name), `#!/bin/sh\necho "$0 $*" >> '${real}'\nexit 1\n`);
   }
   const binaries = ['canaverald', 'canaveral'].map((name) => join(directory, name));
-  for (const path of binaries) writeFileSync(path, 'binary');
+  for (const path of binaries) {
+    writeFileSync(path, 'binary');
+  }
   const sign = ({ unset = [], args = binaries } = {}) => {
     const env = {
       ...process.env,
@@ -77,7 +79,9 @@ function fixture(t, { notaryStatus = 'Accepted' } = {}) {
       TMPDIR: directory,
     };
     delete env.RUNNER_TEMP;
-    for (const name of unset) delete env[name];
+    for (const name of unset) {
+      delete env[name];
+    }
     return run('bash', [SCRIPT, ...args], { env });
   };
   const calls = () =>
@@ -94,11 +98,13 @@ test('signing calls security, codesign, ditto and notarytool in order', { skip }
   const { stdout, stderr } = await sign();
   assert.match(stdout, /Signed with Developer ID and notarised/);
   const made = calls();
-  for (const call of made) assert.ok(call.startsWith(stubs + '/'), call);
+  for (const call of made) {
+    assert.ok(call.startsWith(`${stubs}/`), call);
+  }
   assert.equal(reachedReal(), '');
   const order = made.map(tool);
-  const first = (name) => order.indexOf(name),
-    last = (name) => order.lastIndexOf(name);
+  const first = (name) => order.indexOf(name);
+  const last = (name) => order.lastIndexOf(name);
   assert.ok(first('security') === 0 && last('security') === order.length - 1, order.join(' '));
   assert.ok(
     first('security') < first('codesign') &&
@@ -113,7 +119,7 @@ test('signing calls security, codesign, ditto and notarytool in order', { skip }
     signing.endsWith(`--sign 0123456789ABCDEF0123456789ABCDEF01234567 ${binaries.join(' ')}`),
     signing,
   );
-  for (const binary of binaries)
+  for (const binary of binaries) {
     assert.ok(
       made.some(
         (call) =>
@@ -121,6 +127,7 @@ test('signing calls security, codesign, ditto and notarytool in order', { skip }
       ),
       binary,
     );
+  }
   assert.ok(
     made.some(
       (call) => tool(call) === 'ditto' && words(call)[0] === '-c' && words(call)[1] === '-k',
@@ -138,8 +145,9 @@ test('signing calls security, codesign, ditto and notarytool in order', { skip }
   assert.ok(!made.some((call) => call.includes('stapler')), 'bare binaries are never stapled');
   assert.match(made.at(-1), /delete-keychain .*signing\.keychain-db$/);
   // No secret reaches the output.
-  for (const value of Object.values(SECRETS))
+  for (const value of Object.values(SECRETS)) {
     assert.ok(!stdout.includes(value) && !stderr.includes(value), value);
+  }
 });
 
 test(
@@ -198,8 +206,9 @@ test(
     const { sign, calls, reachedReal } = fixture(t, { notaryStatus: 'Invalid' });
     await assert.rejects(sign(), (error) => {
       assert.match(error.stderr, /Notarisation ended with status Invalid, not Accepted/);
-      for (const value of Object.values(SECRETS))
+      for (const value of Object.values(SECRETS)) {
         assert.ok(!error.stdout.includes(value) && !error.stderr.includes(value), value);
+      }
       return true;
     });
     const made = calls();

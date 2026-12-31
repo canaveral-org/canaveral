@@ -59,11 +59,12 @@ fn host_identity_exists(id: u32) -> io::Result<bool> {
         let status = unsafe {
             let len = buffer.len();
             let bytes = buffer.as_mut_ptr().cast();
-            let status = libc::getpwuid_r(id, account.as_mut_ptr(), bytes, len, &mut user_result);
+            let status =
+                libc::getpwuid_r(id, account.as_mut_ptr(), bytes, len, &raw mut user_result);
             if status != 0 || !user_result.is_null() {
                 status
             } else {
-                libc::getgrgid_r(id, group.as_mut_ptr(), bytes, len, &mut group_result)
+                libc::getgrgid_r(id, group.as_mut_ptr(), bytes, len, &raw mut group_result)
             }
         };
         match status {
@@ -274,8 +275,8 @@ impl QemuDriver {
         // Commit removal of all owned instance paths before making this
         // identity selectable by another prepare.
         disk::sync(&self.config.root)
-            .and_then(|_| fs::remove_file(self.reservation_path(id)))
-            .and_then(|_| disk::sync(&self.config.root))
+            .and_then(|()| fs::remove_file(self.reservation_path(id)))
+            .and_then(|()| disk::sync(&self.config.root))
             .map_err(|_| uncertain())
     }
 }

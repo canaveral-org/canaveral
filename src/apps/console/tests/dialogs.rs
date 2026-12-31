@@ -256,7 +256,7 @@ async fn closing_the_dialog_while_sending_keeps_the_outcome(cx: &mut TestAppCont
     drop(dialog);
     // The submit button cannot be used twice.
     cx.update_window(window, |_, window, cx| {
-        canaveral_console::kit::close_dialog(window, cx)
+        canaveral_console::kit::close_dialog(window, cx);
     })
     .unwrap();
     assert!(!dialog_open(cx, window));
@@ -431,7 +431,7 @@ async fn a_change_with_a_secret_is_not_kept_after_its_dialog(cx: &mut TestAppCon
     let id = cx.update(|cx| dialog.read(cx).mutation()).unwrap();
     drop(dialog);
     cx.update_window(window, |_, window, cx| {
-        canaveral_console::kit::close_dialog(window, cx)
+        canaveral_console::kit::close_dialog(window, cx);
     })
     .unwrap();
     assert!(!dialog_open(cx, window));

@@ -12,16 +12,16 @@ fn op(value: u64) -> OperationId {
 
 fn gguf() -> Vec<u8> {
     let mut bytes = GGUF_V3.to_vec();
-    bytes.extend(1u64.to_le_bytes()); // tensor count
-    bytes.extend(0u64.to_le_bytes()); // metadata count
-    bytes.extend(1u64.to_le_bytes()); // tensor name length
+    bytes.extend(1_u64.to_le_bytes()); // tensor count
+    bytes.extend(0_u64.to_le_bytes()); // metadata count
+    bytes.extend(1_u64.to_le_bytes()); // tensor name length
     bytes.push(b'x');
-    bytes.extend(1u32.to_le_bytes()); // rank
-    bytes.extend(1u64.to_le_bytes()); // dimension
-    bytes.extend(0u32.to_le_bytes()); // F32
-    bytes.extend(0u64.to_le_bytes()); // data offset
+    bytes.extend(1_u32.to_le_bytes()); // rank
+    bytes.extend(1_u64.to_le_bytes()); // dimension
+    bytes.extend(0_u32.to_le_bytes()); // F32
+    bytes.extend(0_u64.to_le_bytes()); // data offset
     bytes.resize(64, 0); // 32-byte alignment
-    bytes.extend(1f32.to_le_bytes());
+    bytes.extend(1_f32.to_le_bytes());
     bytes
 }
 

@@ -21,7 +21,9 @@ export const timerPeriodMs = 5000;
 export const macSleepCheck = Object.freeze({ slew_ppm: 500, resolution_ns: 2_000_000 });
 
 function refuse(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 export function floorDiv(a, b) {
@@ -123,10 +125,14 @@ export function slowBound(rows) {
   for (const row of rows) {
     if (best !== undefined) {
       const missing = ceilDiv(a * row.r + best, million) - row.m;
-      if (missing > lost) lost = missing;
+      if (missing > lost) {
+        lost = missing;
+      }
     }
     const c = million * row.m - a * row.s;
-    if (best === undefined || c > best) best = c;
+    if (best === undefined || c > best) {
+      best = c;
+    }
   }
   return { raw_ppm: raw, ppm: a, lost_ns: lost };
 }
@@ -147,10 +153,14 @@ export function fastBound(rows) {
   for (const row of rows) {
     if (best !== undefined) {
       const excess = row.m + (row.q ?? 0n) - floorDiv(b * row.s + best, million);
-      if (excess > gain) gain = excess;
+      if (excess > gain) {
+        gain = excess;
+      }
     }
     const d = million * (row.m + (row.p ?? 0n)) - b * row.r;
-    if (best === undefined || d < best) best = d;
+    if (best === undefined || d < best) {
+      best = d;
+    }
   }
   return { raw_ppm: raw, ppm: b, gain_ns: gain };
 }
@@ -172,11 +182,14 @@ export function guestClockBounds(samples, { boot, minimumNs }) {
   const period = BigInt(timerPeriodMs) * million;
   const deviations = timers.map((elapsed) => elapsed - period);
   const wake = deviations.reduce((most, d) => (abs(d) > most ? abs(d) : most), 0n);
-  const timerReason = dropped
-    ? 'the guest dropped timer events'
-    : timers.length
-      ? null
-      : 'no guest timer events';
+  let timerReason;
+  if (dropped) {
+    timerReason = 'the guest dropped timer events';
+  } else if (timers.length > 0) {
+    timerReason = null;
+  } else {
+    timerReason = 'no guest timer events';
+  }
   const roundTrips = rows.map((row) => row.r - row.s);
   const bounds = {
     slow_ppm: String(slow.ppm),

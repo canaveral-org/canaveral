@@ -110,7 +110,16 @@ pub mod operation;
 #[path = "../../../src/server.rs"]
 pub mod server;
 
-#[allow(clippy::all, dead_code, unused_imports)]
+#[allow(
+    clippy::all,
+    clippy::nursery,
+    clippy::pedantic,
+    clippy::restriction,
+    dead_code,
+    unreachable_pub,
+    unused_imports,
+    reason = "A generator owns this code"
+)]
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 }

@@ -201,7 +201,7 @@ pub(in crate::node_enrolment) use daemon::*;
 /// The host daemon's side: build the calls from its replica's committed
 /// state and turn a confirmation into the store gate's form.
 #[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 mod daemon {
     use super::*;
     use crate::node_enrolment::supervisor::sessions::Exact;

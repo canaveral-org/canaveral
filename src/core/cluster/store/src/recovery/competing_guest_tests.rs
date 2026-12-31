@@ -181,11 +181,11 @@ async fn pair() -> Pair {
     for path in [&frozen, &workers] {
         fs::DirBuilder::new().mode(0o700).create(path).unwrap();
     }
-    let original = inputs.copy_survivors(&frozen).await.unwrap();
+    let original = inputs.copy_survivors(&frozen).unwrap();
     let mut report = Report::default();
     let cut = Cut::check(&original, &mut report).await.unwrap();
     let approvals = inputs.approvals(&cut).unwrap();
-    let exports = inputs.copy_survivors(&workers).await.unwrap();
+    let exports = inputs.copy_survivors(&workers).unwrap();
     let workers = Cut::check(&exports, &mut report).await.unwrap();
     take_in(&workers, approvals.clone(), NOW, Flow::Compete, &mut report)
         .await

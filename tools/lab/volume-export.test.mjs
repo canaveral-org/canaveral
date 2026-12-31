@@ -36,7 +36,7 @@ const scriptText = readFileSync(scriptPath, 'utf8');
 const run = '0123456789abcdef';
 const roleOf = { a: 'target', b: 'first', c: 'second' };
 const addressOf = { a: '10.77.0.1', b: '10.77.0.2', c: '10.77.0.3' };
-const sectors = 6291160; // the DRBD volume on a 3 GiB loop file, less internal metadata
+const sectors = 6_291_160; // the DRBD volume on a 3 GiB loop file, less internal metadata
 const scratch = [];
 const scratchDir = (prefix) => {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -44,7 +44,9 @@ const scratchDir = (prefix) => {
   return dir;
 };
 after(() => {
-  for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ------------------------------------------------------------ fake kernel
@@ -245,11 +247,11 @@ function makeGuest(slot, options = {}) {
   put('fake/nvme.log', '');
   put(
     'fake/ip-addr',
-    [
+    `${[
       '1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever',
       '2: eth0    inet 192.168.5.15/24 metric 100 brd 192.168.5.255 scope global dynamic eth0\\       valid_lft 86000sec',
       `5: cvlvol0    inet ${addressOf[slot]}/24 scope global cvlvol0\\       valid_lft forever preferred_lft forever`,
-    ].join('\n') + '\n',
+    ].join('\n')}\n`,
   );
   put(
     'fake/ip-link',
@@ -295,7 +297,7 @@ function makeGuest(slot, options = {}) {
     );
     put(
       'fake/drbd-show',
-      [
+      `${[
         `resource "cvl-${run}" {`,
         '    _this_host {',
         '        node-id\t\t\t0;',
@@ -309,9 +311,11 @@ function makeGuest(slot, options = {}) {
         '        }',
         '    }',
         '}',
-      ].join('\n') + '\n',
+      ].join('\n')}\n`,
     );
-    for (const d of ['hosts', 'subsystems', 'ports']) dir(`sys/kernel/config/nvmet/${d}`);
+    for (const d of ['hosts', 'subsystems', 'ports']) {
+      dir(`sys/kernel/config/nvmet/${d}`);
+    }
   }
   return {
     slot,
@@ -322,7 +326,7 @@ function makeGuest(slot, options = {}) {
     drbd: (opts) => put('fake/drbd.json', drbdJson(slot, opts)),
     extra: (bash) => put('fake/extra.sh', bash),
     log: () => readFileSync(at('fake/nvme.log'), 'utf8'),
-    ls: (p) => (existsSync(at(p)) ? readdirSync(at(p)).sort() : null),
+    ls: (p) => (existsSync(at(p)) ? readdirSync(at(p)).toSorted() : null),
     read: (p) => readFileSync(at(p), 'utf8').trim(),
   };
 }
@@ -400,7 +404,7 @@ function failed(guest, verb, owner, reason) {
 function publish(c, exported, overrides = '') {
   c.put(
     'fake/target',
-    [
+    `${[
       `want_traddr=${exported.traddr}`,
       `want_nqn=${exported.subsystem_nqn}`,
       `want_hostnqn=${exported.host_nqn}`,
@@ -408,7 +412,7 @@ function publish(c, exported, overrides = '') {
       `size=${exported.size_bytes / 512}`,
       'lbs=512',
       overrides,
-    ].join('\n') + '\n',
+    ].join('\n')}\n`,
   );
 }
 const nvmetEmpty = (g) =>
@@ -466,8 +470,9 @@ test('volume export: it has no broad, data or host-affecting operations', () => 
   ]) {
     assert.doesNotMatch(code, forbidden, String(forbidden));
   }
-  for (const line of code.split('\n').filter((l) => /nvme disconnect/.test(l)))
+  for (const line of code.split('\n').filter((l) => /nvme disconnect/.test(l))) {
     assert.match(line, /--device="\$c(trl)?"/);
+  }
   assert.match(code, /readonly work=\/var\/lib\/cvl-drbd-proof\/volume-export$/m);
   assert.match(code, /^R=$/m);
 });
@@ -555,7 +560,9 @@ test('volume export: arguments are refused before anything else', () => {
     assert.equal(json.error, 'refused');
     assert.equal(json.run, runField);
     assert.match(json.reason, reason);
-    for (const key of ['run', 'slot', 'verb', 'owner']) assert.ok(key in json, key);
+    for (const key of ['run', 'slot', 'verb', 'owner']) {
+      assert.ok(key in json, key);
+    }
   }
 });
 
@@ -661,8 +668,8 @@ test('volume export: serve from A, detach, withdraw, fail over and serve the sam
   assert.match(
     C.log(),
     new RegExp(
-      `^connect -t tcp -a 10\\.77\\.0\\.1 -s 4420 -w 10\\.77\\.0\\.3 -n ${a.nqn.replace(/\./g, '\\.')} ` +
-        `--hostnqn ${a.hostnqn.replace(/\./g, '\\.')} --hostid ${a.hostUuid} --nr-io-queues=1 `,
+      `^connect -t tcp -a 10\\.77\\.0\\.1 -s 4420 -w 10\\.77\\.0\\.3 -n ${a.nqn.replaceAll('.', '\\.')} ` +
+        `--hostnqn ${a.hostnqn.replaceAll('.', '\\.')} --hostid ${a.hostUuid} --nr-io-queues=1 `,
       'm',
     ),
   );
@@ -711,7 +718,9 @@ test('volume export: serve from A, detach, withdraw, fail over and serve the sam
   refused(A, 'check-export', 'a', /no export of this run/);
 
   // The operator demotes A and promotes B. B serves the same volume to vol-c.
-  for (const g of [A, B, C]) g.drbd({ primary: 'b' });
+  for (const g of [A, B, C]) {
+    g.drbd({ primary: 'b' });
+  }
   refused(A, 'export', 'a', /not Primary/);
   const fromB = ok(B, 'export', 'b');
   assert.deepEqual(
@@ -1026,7 +1035,9 @@ test('volume export: vol-c guards refuse before any connect', () => {
     breakIt(c);
     refused(c, 'attach', 'a', reason);
     assert.doesNotMatch(c.log(), /connect/, name);
-    if (name !== 'leftover state') assert.ok(workGone(c), name);
+    if (name !== 'leftover state') {
+      assert.ok(workGone(c), name);
+    }
   }
 });
 

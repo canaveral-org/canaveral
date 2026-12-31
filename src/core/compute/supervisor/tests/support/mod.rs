@@ -6,17 +6,17 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use uuid::Uuid;
 
-pub const SECOND: u64 = 1_000_000_000;
-pub const L: u64 = SECOND / 5;
-pub const S: u64 = SECOND;
-pub const PAD: u64 = L + S;
-pub const INSTALLATION: Uuid = Uuid::from_u128(1);
-pub const TARGET: Target = Target {
+pub(crate) const SECOND: u64 = 1_000_000_000;
+pub(crate) const L: u64 = SECOND / 5;
+pub(crate) const S: u64 = SECOND;
+pub(crate) const PAD: u64 = L + S;
+pub(crate) const INSTALLATION: Uuid = Uuid::from_u128(1);
+pub(crate) const TARGET: Target = Target {
     installation: INSTALLATION,
     host: Uuid::from_u128(2),
     workload: Uuid::from_u128(3),
 };
-pub const PLACEMENT: Placement = Placement {
+pub(crate) const PLACEMENT: Placement = Placement {
     epoch: 2,
     incarnation: 2,
     generation: 2,
@@ -24,18 +24,18 @@ pub const PLACEMENT: Placement = Placement {
 
 type Block = (mpsc::Sender<()>, mpsc::Receiver<()>);
 /// Each driver call with the durable record it found.
-pub type DispatchLog = Arc<Mutex<Vec<(&'static str, Option<Record>)>>>;
+pub(crate) type DispatchLog = Arc<Mutex<Vec<(&'static str, Option<Record>)>>>;
 type SaveWait = Box<dyn FnMut(&mpsc::Receiver<()>, Duration) -> bool + Send>;
 
 #[derive(Default)]
-pub struct ManualWait {
+pub(crate) struct ManualWait {
     expiry: Mutex<Option<(usize, mpsc::Receiver<()>)>>,
     pub elapsed: AtomicU64,
     pub blocked_save: Mutex<Option<SaveWait>>,
 }
 
 impl ManualWait {
-    pub fn expire_after(&self, calls: usize, entered: mpsc::Receiver<()>) {
+    pub(crate) fn expire_after(&self, calls: usize, entered: mpsc::Receiver<()>) {
         *self.expiry.lock().unwrap() = Some((calls, entered));
     }
 }
@@ -87,7 +87,7 @@ impl DriverWaitClock for ManualWait {
 }
 
 #[derive(Clone)]
-pub struct TestVm {
+pub(crate) struct TestVm {
     pub memory: MemoryDriver,
     /// The instance carries the fixture token's verifier.
     pub protected: bool,
@@ -117,18 +117,18 @@ pub struct TestVm {
 }
 
 impl TestVm {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_memory(MemoryDriver::new(INSTALLATION), TARGET.workload)
     }
 
     /// An instance prepared through an ordinary handle, as for a workload the
     /// supervisor does not manage: it has no verifier and accepts no token.
-    pub fn unprotected() -> Self {
+    pub(crate) fn unprotected() -> Self {
         Self::prepare(MemoryDriver::new(INSTALLATION), TARGET.workload, false)
     }
 
     /// A protected instance prepared with the fixture's supervisor token.
-    pub fn with_memory(memory: MemoryDriver, workload: Uuid) -> Self {
+    pub(crate) fn with_memory(memory: MemoryDriver, workload: Uuid) -> Self {
         Self::prepare(memory, workload, true)
     }
 
@@ -186,7 +186,7 @@ impl TestVm {
     }
 
     /// The test's own control of the instance, outside the supervisor.
-    pub fn control(&self) -> MemoryDriver {
+    pub(crate) fn control(&self) -> MemoryDriver {
         if self.protected {
             self.memory.scoped(&fixture_owner())
         } else {
@@ -194,15 +194,15 @@ impl TestVm {
         }
     }
 
-    pub fn physical(&self) -> Observation {
+    pub(crate) fn physical(&self) -> Observation {
         self.control().observe(&self.handle).unwrap()
     }
 
-    pub fn advance(&self, ns: u64) {
+    pub(crate) fn advance(&self, ns: u64) {
         self.memory.advance(Duration::from_nanos(ns));
     }
 
-    pub fn now(&self) -> Instant {
+    pub(crate) fn now(&self) -> Instant {
         Instant(
             self.memory
                 .continuous_now()
@@ -214,7 +214,7 @@ impl TestVm {
         )
     }
 
-    pub fn interlock_before_wake(&self) {
+    pub(crate) fn interlock_before_wake(&self) {
         let physical = self.physical();
         if physical.state == VmState::Running {
             self.control()
@@ -362,7 +362,7 @@ impl Driver for TestVm {
 }
 
 #[derive(Default)]
-pub struct MemoryStore {
+pub(crate) struct MemoryStore {
     pub record: Option<Record>,
     pub crash_on_request: Option<Request>,
     pub fail: bool,
@@ -430,7 +430,7 @@ impl Store for MemoryStore {
     }
 }
 
-pub fn limits() -> TimingLimits {
+pub(crate) fn limits() -> TimingLimits {
     TimingLimits {
         fast_rate_ppm: 1_000_000,
         max_duration_ns: 20 * SECOND,
@@ -441,26 +441,26 @@ pub fn limits() -> TimingLimits {
     }
 }
 
-pub fn origin(boot: u128, supervisor: u128) -> ClockOrigin {
+pub(crate) fn origin(boot: u128, supervisor: u128) -> ClockOrigin {
     ClockOrigin {
         boot: Uuid::from_u128(boot),
         supervisor: supervisor.try_into().unwrap(),
     }
 }
 
-pub enum Recovery<'a> {
+pub(crate) enum Recovery<'a> {
     Provision,
     Restored(&'a Record),
     Unavailable,
 }
 
 /// The token the fixture's protected instances were prepared with.
-pub fn fixture_owner() -> SupervisorToken {
+pub(crate) fn fixture_owner() -> SupervisorToken {
     static OWNER: std::sync::OnceLock<SupervisorToken> = std::sync::OnceLock::new();
     *OWNER.get_or_init(SupervisorToken::issue)
 }
 
-pub fn initial_record(target: Target, placement: Placement) -> Record {
+pub(crate) fn initial_record(target: Target, placement: Placement) -> Record {
     let first = FirstPlacement::from_verified_new_placement(
         AppliedPlacement { target, placement },
         fixture_owner(),
@@ -476,7 +476,7 @@ pub fn initial_record(target: Target, placement: Placement) -> Record {
     first.initial_record()
 }
 
-pub fn binding<'a>(
+pub(crate) fn binding<'a>(
     vm: &'a TestVm,
     store: &'a mut MemoryStore,
     clock: ClockOrigin,
@@ -500,7 +500,7 @@ pub fn binding<'a>(
     )
 }
 
-pub fn open<'a, T: Store>(
+pub(crate) fn open<'a, T: Store>(
     vm: &TestVm,
     store: &'a mut T,
     boot: Uuid,
@@ -530,7 +530,7 @@ pub fn open<'a, T: Store>(
     .unwrap()
 }
 
-pub fn envelope(
+pub(crate) fn envelope(
     request: Request,
     place: Placement,
     ns: u64,
@@ -559,7 +559,7 @@ pub fn envelope(
     )
 }
 
-pub fn mint<S: Store>(
+pub(crate) fn mint<S: Store>(
     binding: &mut DriverBinding<'_, TestVm, S>,
     place: Placement,
     ns: u64,
@@ -574,7 +574,7 @@ pub fn mint<S: Store>(
     )
 }
 
-pub fn launch<S: Store>(
+pub(crate) fn launch<S: Store>(
     binding: &mut DriverBinding<'_, TestVm, S>,
     duration: u64,
 ) -> PlacementAuthority {
@@ -594,7 +594,7 @@ pub fn launch<S: Store>(
     grant
 }
 
-pub fn open_manual<'a>(
+pub(crate) fn open_manual<'a>(
     vm: &TestVm,
     store: &'a mut MemoryStore,
     clock: Arc<ManualWait>,
@@ -619,7 +619,7 @@ pub fn open_manual<'a>(
 }
 
 /// The confirmed arm of a report's current run.
-pub trait ArmedRun {
+pub(crate) trait ArmedRun {
     fn armed(&self) -> Option<Deadline>;
     fn armed_generation(&self) -> Option<uuid::Uuid>;
     fn armed_request(&self) -> Option<Request>;

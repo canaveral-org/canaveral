@@ -19,14 +19,14 @@ const isId = (value) => typeof value === 'string' && uuid.test(value) && value !
 // Kept equal to desired_spec and initial_budget in phase1-workload-guest.sh.
 export const vmResources = Object.freeze({
   cpuMillicores: 1000,
-  memoryBytes: 402653184,
-  diskBytes: 1048576,
+  memoryBytes: 402_653_184,
+  diskBytes: 1_048_576,
   gpuMemoryBytes: 0,
 });
 export const initialBudget = Object.freeze({
   cpuMillicores: 1500,
-  memoryBytes: 1073741824,
-  diskBytes: 1073741824,
+  memoryBytes: 1_073_741_824,
+  diskBytes: 1_073_741_824,
   gpuMemoryBytes: 0,
 });
 const amountKeys = Object.keys(vmResources);
@@ -39,7 +39,9 @@ const covers = (budget, need) => amountKeys.every((key) => budget[key] >= need[k
 const isZero = (value) => amountKeys.every((key) => value[key] === 0);
 
 function ensure(condition, message) {
-  if (!condition) throw new Error(message);
+  if (!condition) {
+    throw new Error(message);
+  }
 }
 
 // MODE RECEIPT DESCRIPTOR VM_UUID PREPARE_HOST GUEST:ROLE...
@@ -236,7 +238,7 @@ function guestCall(plan, operation, ...args) {
     ],
     [],
     60_000,
-    262144,
+    262_144,
   );
 }
 
@@ -253,8 +255,8 @@ const identity = (plan) => ({
 
 export async function run(argv) {
   const args = parseArgs(argv);
-  const receipt = JSON.parse(read(args.receiptPath, 262144));
-  const descriptor = JSON.parse(read(args.descriptorPath, 16384));
+  const receipt = JSON.parse(read(args.receiptPath, 262_144));
+  const descriptor = JSON.parse(read(args.descriptorPath, 16_384));
   const plan = workloadPlan(receipt, descriptor, args);
   if (args.mode === 'create') {
     const { nodes } = await guestCall(plan, 'inventory');

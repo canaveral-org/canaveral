@@ -188,7 +188,7 @@ async fn scenario(cx: &mut TestAppContext, seed: u64) {
             l.iter()
                 .map(|(n, v)| json!({ "name": n, "value": v }))
                 .collect::<Vec<_>>()
-        )
+        );
     };
     set(
         &mut shop.services[0],
@@ -222,7 +222,8 @@ async fn scenario(cx: &mut TestAppContext, seed: u64) {
     )];
     let (w, shell, mut s) = on_canvas(cx, &f, &shop, admin()).await;
     cx.update(|cx| {
-        canaveral_console::api::Session::global(cx).update(cx, |session, _| session.follow_places())
+        canaveral_console::api::Session::global(cx)
+            .update(cx, |session, _| session.follow_places());
     });
     let vol = Thing::Volume(parsed(shop.volumes[0]["id"].as_str().unwrap()));
     let route = shop
@@ -716,7 +717,7 @@ async fn scenario(cx: &mut TestAppContext, seed: u64) {
             faults.push(format!("TAKE BACK ALL LEAVES {said}"));
         }
     }
-    let mut seen = deletes.clone();
+    let mut seen = deletes;
     seen.sort();
     let count = seen.len();
     seen.dedup();

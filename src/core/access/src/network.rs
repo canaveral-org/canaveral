@@ -411,9 +411,7 @@ impl Lane {
         open: &mut Open,
     ) -> wire::Result<bool> {
         let operation = request.operation;
-        let error = if !driver.advertisement().supports(operation) {
-            ErrorCode::CapabilityUnsupported
-        } else {
+        let error = if driver.advertisement().supports(operation) {
             match driver.send(Message::Request { id, request }).await {
                 Err(error) => return Err(error),
                 Ok(()) => match self.response(driver).await? {
@@ -428,6 +426,8 @@ impl Lane {
                     _ => return Err(Fault::Unexpected),
                 },
             }
+        } else {
+            ErrorCode::CapabilityUnsupported
         };
         if let Some(mailbox) = open.mailbox.take() {
             mailbox.update(|output| output.end = Some(Err(error)));
@@ -479,7 +479,7 @@ impl Lane {
                 tokio::select! {
                     command = next_command(&mut self.commands) => { work = Wake::Command(command); None }
                     _ = self.cleanup.tick(), if !no_streams => { work = Wake::Tick; None }
-                    _ = idle_alarm(timeout_at), if no_streams => { work = Wake::Idle; None }
+                    () = idle_alarm(timeout_at), if no_streams => { work = Wake::Idle; None }
                     message = &mut outbound => message,
                 }
             }).await?;
@@ -654,7 +654,7 @@ impl Lane {
                 self.finish_if_drained(driver, id)?;
             }
             Message::StreamAbort { error, .. } => {
-                self.retire(driver, id, Err(contract_error(error)))?
+                self.retire(driver, id, Err(contract_error(error)))?;
             }
             _ => return Err(Fault::Unexpected),
         }
@@ -831,7 +831,7 @@ async fn idle_alarm(at: Option<Instant>) {
     if let Some(at) = at {
         sleep_until(at).await;
     } else {
-        pending().await
+        pending::<()>().await;
     }
 }
 

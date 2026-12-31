@@ -131,13 +131,12 @@ function measurement(bound, n) {
 function measurements({ skip = [] } = {}) {
   const list = [];
   for (const [bound, rule] of Object.entries(boundRules)) {
-    const subjects =
-      rule.subjects === 'host'
-        ? [5, 6]
-        : rule.subjects === 'voters'
-          ? [1, 2, 3, 4]
-          : [1, 2, 3, 4, 5, 6];
-    for (const n of subjects) if (!skip.includes(`${bound} ${n}`)) list.push(measurement(bound, n));
+    const subjects = { host: [5, 6], voters: [1, 2, 3, 4] }[rule.subjects] ?? [1, 2, 3, 4, 5, 6];
+    for (const n of subjects) {
+      if (!skip.includes(`${bound} ${n}`)) {
+        list.push(measurement(bound, n));
+      }
+    }
   }
   return list;
 }
@@ -254,11 +253,15 @@ function cluster(scenario = {}) {
                 : []),
             ],
         conditions: host ? null : (scenario.conditions?.[slot.guest] ?? []),
-        executions: !host
-          ? null
-          : slot.guest === 'cvl-lab-h1'
-            ? [{ execution: e1, deadline: true, stopped: scenario.stopped ?? false }]
-            : [{ execution: e2, deadline: true, stopped: scenario.stopped ?? false }],
+        executions: host
+          ? [
+              {
+                execution: slot.guest === 'cvl-lab-h1' ? e1 : e2,
+                deadline: true,
+                stopped: scenario.stopped ?? false,
+              },
+            ]
+          : null,
       };
     },
     async inspect({ slot, version, envelopeSha, profileSha }) {
@@ -266,8 +269,9 @@ function cluster(scenario = {}) {
       assert.equal(version, 2);
       assert.equal(profileSha, want.sha256);
       assert.match(envelopeSha, /^[0-9a-f]{64}$/);
-      if (scenario.inspectFails === slot.guest)
+      if (scenario.inspectFails === slot.guest) {
         throw new Error('Guest transfer or verification failed.');
+      }
       const voter = sim.voters[slot.guest];
       return {
         guest: slot.guest,
@@ -293,8 +297,9 @@ function cluster(scenario = {}) {
       const voter = sim.voters[slot.guest];
       assert.equal(invocation, voter.invocation);
       assert.equal(voter.file, 'current');
-      if (scenario.restartFails === slot.guest)
+      if (scenario.restartFails === slot.guest) {
         throw new Error('Guest transfer or verification failed.');
+      }
       voter.invocation = voter.invocation.replace(/^./, 'f');
       voter.loaded = { state: 'loaded', version: String(version), digest: `sha256:${profileSha}` };
       voter.starting = 1;
@@ -302,7 +307,9 @@ function cluster(scenario = {}) {
       if (voter.node === sim.leader) {
         sim.term += 1;
         sim.leader = node(2);
-        if (!scenario.neverCommit) sim.committed = { ...want };
+        if (!scenario.neverCommit) {
+          sim.committed = { ...want };
+        }
       }
       scenario.afterRestart?.(sim, slot.guest);
       return { restarted: true, invocation: voter.invocation, loaded: voter.loaded };
@@ -350,7 +357,9 @@ test('phase1 loss timing apply restarts followers before the leader and confirms
   assert.deepEqual(result.leader.before, { nodeId: node(1), term: 4 });
   assert.deepEqual(result.leader.after, { nodeId: node(2), term: 5 });
   assert.deepEqual(Object.keys(result.confirmed), voterNames);
-  for (const summary of Object.values(result.confirmed)) assert.deepEqual(summary, expected);
+  for (const summary of Object.values(result.confirmed)) {
+    assert.deepEqual(summary, expected);
+  }
   assert.equal(result.profile.sha256, expected.sha256);
   // The envelope is the canonical profile, so its digest is what status reports.
   const envelope = lossTimingEnvelope(installation, parseLossTimingProfile(profile()));
@@ -432,7 +441,9 @@ test('phase1 loss timing apply is idempotent and continues a partial application
     files: Object.fromEntries(voterNames.map((guest) => [guest, 'current'])),
     loaded: Object.fromEntries(voterNames.map((guest) => [guest, loaded])),
     onStatus: (sim) => {
-      if (sim.clock >= 3000) sim.committed = { ...expected };
+      if (sim.clock >= 3000) {
+        sim.committed = { ...expected };
+      }
     },
   });
   const proposed = await applyLossTiming(input(), pending, limits);
@@ -498,7 +509,9 @@ test('phase1 loss timing apply refuses before any change', async () => {
       {},
       {
         onStatus: (sim, slot, state) => {
-          if (slot.guest === 'cvl-lab-h2' && sim.clock > 0) state.boot_id = boot(9);
+          if (slot.guest === 'cvl-lab-h2' && sim.clock > 0) {
+            state.boot_id = boot(9);
+          }
         },
       },
       /cvl-lab-h2 booted again/,
@@ -507,7 +520,9 @@ test('phase1 loss timing apply refuses before any change', async () => {
       {},
       {
         onStatus: (sim, slot, state) => {
-          if (sim.clock > 0 && slot.role === 'control') state.raftLeader.term = 5;
+          if (sim.clock > 0 && slot.role === 'control') {
+            state.raftLeader.term = 5;
+          }
         },
       },
       /leader changed/,
@@ -516,7 +531,9 @@ test('phase1 loss timing apply refuses before any change', async () => {
       {},
       {
         onStatus: (sim, slot, state) => {
-          if (slot.role === 'host') state.mesh.gate = 'closed';
+          if (slot.role === 'host') {
+            state.mesh.gate = 'closed';
+          }
         },
       },
       /not ready in 20 s.*open mesh gate/,
@@ -572,7 +589,9 @@ test('phase1 loss timing apply aborts at the first change and reports partial wo
 
   const stuck = cluster({
     afterRestart: (sim, guest) => {
-      if (guest === 'cvl-lab-c2') sim.voters[guest].starting = 1e6;
+      if (guest === 'cvl-lab-c2') {
+        sim.voters[guest].starting = 1e6;
+      }
     },
   });
   const slow = await applyLossTiming(input(), stuck, limits);
@@ -582,8 +601,9 @@ test('phase1 loss timing apply aborts at the first change and reports partial wo
 
   const repinned = cluster({
     onStatus: (sim, slot, state) => {
-      if (slot.guest === 'cvl-lab-c4' && sim.voters['cvl-lab-c2'].file === 'current')
+      if (slot.guest === 'cvl-lab-c4' && sim.voters['cvl-lab-c2'].file === 'current') {
         state.renewalRosterPin.membershipChanged = true;
+      }
     },
   });
   const pinned = await applyLossTiming(input(), repinned, limits);
@@ -632,7 +652,7 @@ test('phase1 loss timing apply serializes and digests a profile as the daemon do
     value !== null && typeof value === 'object'
       ? Object.fromEntries(
           Object.entries(value)
-            .reverse()
+            .toReversed()
             .map(([key, item]) => [key, reversed(item)]),
         )
       : value;
@@ -675,7 +695,9 @@ test('phase1 loss timing apply command validates its arguments and the lab home 
   assert.equal(JSON.parse(output).status, 'applied');
   const election = cluster({
     afterRestart: (sim, guest) => {
-      if (guest === 'cvl-lab-c2') sim.term = 9;
+      if (guest === 'cvl-lab-c2') {
+        sim.term = 9;
+      }
     },
   });
   assert.equal(
@@ -831,7 +853,9 @@ function guest(t, body, env = {}) {
   let log = '';
   try {
     log = readFileSync(join(directory, 'log'), 'utf8');
-  } catch {}
+  } catch {
+    // No log means that nothing was recorded.
+  }
   return { ...result, log, directory, envelope };
 }
 
@@ -1037,7 +1061,9 @@ test('phase1 loss timing apply guest refuses foreign files, unmanaged installs a
     const result = guest(t, body);
     assert.notEqual(result.status, 0, body);
     assert.match(result.stderr, message, body);
-    if (!body.includes('restart')) assert.doesNotMatch(result.log, /systemctl restart/, body);
+    if (!body.includes('restart')) {
+      assert.doesNotMatch(result.log, /systemctl restart/, body);
+    }
   }
   // A foreign file is never replaced.
   const foreign = guest(
@@ -1079,13 +1105,10 @@ const candidate = Object.freeze({
 function spareMeasurements() {
   const list = [];
   for (const [bound, rule] of Object.entries(boundRules)) {
-    const subjects =
-      rule.subjects === 'host'
-        ? [5, 6]
-        : rule.subjects === 'voters'
-          ? [1, 2, 3, 4]
-          : [1, 2, 3, 5, 6];
-    for (const n of subjects) list.push(measurement(bound, n));
+    const subjects = { host: [5, 6], voters: [1, 2, 3, 4] }[rule.subjects] ?? [1, 2, 3, 5, 6];
+    for (const n of subjects) {
+      list.push(measurement(bound, n));
+    }
   }
   return list;
 }
@@ -1132,8 +1155,9 @@ test('phase1 loss timing apply with a candidate learner confirms it before and a
     {},
     {
       learner(sim, state) {
-        if (sim.committed.status === 'applied' && lag-- > 0)
+        if (sim.committed.status === 'applied' && lag-- > 0) {
           state.lossTiming = { status: 'absent' };
+        }
       },
     },
   );
@@ -1163,7 +1187,9 @@ test('phase1 loss timing apply with a candidate learner confirms it before and a
     'cvl-lab-c3',
     'cvl-lab-c4',
   ]);
-  for (const summary of Object.values(result.confirmed)) assert.deepEqual(summary, spareExpected);
+  for (const summary of Object.values(result.confirmed)) {
+    assert.deepEqual(summary, spareExpected);
+  }
   assert.equal(lag, -1, 'the confirmation waited for the learner');
 
   // A rerun with every voter current still confirms the learner and changes nothing.
@@ -1228,7 +1254,9 @@ test('phase1 loss timing apply with a candidate learner confirms it before and a
       {},
       {
         learner(sim, state) {
-          if (sim.committed.status === 'applied') state.lastApplied = 814;
+          if (sim.committed.status === 'applied') {
+            state.lastApplied = 814;
+          }
         },
       },
     ),
@@ -1240,13 +1268,17 @@ test('phase1 loss timing apply with a candidate learner confirms it before and a
   for (const [learner, error] of [
     [
       (sim, state) => {
-        if (sim.committed.status === 'applied') state.controlJoinRole = 'voter';
+        if (sim.committed.status === 'applied') {
+          state.controlJoinRole = 'voter';
+        }
       },
       /cvl-lab-c4 became a voter/,
     ],
     [
       (sim, state) => {
-        if (sim.committed.status === 'applied') state.boot_id = boot(9);
+        if (sim.committed.status === 'applied') {
+          state.boot_id = boot(9);
+        }
       },
       /cvl-lab-c4 booted again/,
     ],

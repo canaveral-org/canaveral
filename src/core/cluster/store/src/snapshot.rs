@@ -921,7 +921,8 @@ pub(crate) async fn install(
                 handle.fault.as_ref(),
             )?;
             crate::replication::save_control_state(&tx, &header.control).map_err(io_error)?;
-            crate::replication::save_pending(&tx, &header.leader_command).map_err(io_error)?;
+            crate::replication::save_pending(&tx, header.leader_command.as_ref())
+                .map_err(io_error)?;
             save_raft_state(&tx, APPLIED, &header.meta.last_log_id.unwrap()).map_err(io_error)?;
             save_raft_state(&tx, MEMBERSHIP, &header.meta.last_membership).map_err(io_error)?;
             crate::replication::renewal::installed(
@@ -1288,26 +1289,26 @@ async fn preflight_rejects_malformed_bodies_with_valid_checksums() {
     for (record_rows, change_rows, expected) in [
         (
             &[b"broken JSON".to_vec()][..],
-            &changes[..],
+            (&*changes),
             "invalid snapshot frame data",
         ),
         (
             &[records[0].clone(), records[0].clone()][..],
-            &changes[..],
+            (&*changes),
             "invalid record ordering or type in snapshot",
         ),
         (
             &records[..1],
-            &changes[..],
+            (&*changes),
             "snapshot record count does not match header",
         ),
         (
-            &records[..],
+            (&*records),
             &changes[1..],
             "invalid change ordering in snapshot",
         ),
         (
-            &records[..],
+            (&*records),
             &changes[..changes.len() - 1],
             "snapshot changes do not cover the retained cursor window",
         ),

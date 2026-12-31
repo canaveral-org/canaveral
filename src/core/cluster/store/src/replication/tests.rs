@@ -1445,7 +1445,7 @@ impl Group {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("seed {seed}: client service did not resume"))
+        .unwrap_or_else(|_| panic!("seed {seed}: client service did not resume"));
     }
 
     async fn close(mut self) {
@@ -1907,7 +1907,7 @@ async fn hostname_address_move_commits_with_a_current_majority_and_replays_on_re
             match group.node(leader).propose(moving.clone()).await {
                 Ok(outcome) => return (leader, outcome),
                 Err(StoreError::Unavailable) => {
-                    tokio::time::sleep(Duration::from_millis(100)).await
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
                 Err(error) => panic!("address move after restoring quorum: {error:?}"),
             }
@@ -3495,11 +3495,11 @@ fn a_failed_joint_append_reports_a_committed_joint_configuration() {
         None
     );
     assert_eq!(
-        membership::committed_joint(&observed, &at(9, vec![old.clone(), old.clone()]), &voters),
+        membership::committed_joint(&observed, &at(9, vec![old.clone(), old]), &voters),
         None
     );
     assert_eq!(
-        membership::committed_joint(&observed, &at(11, vec![target.clone()]), &voters),
+        membership::committed_joint(&observed, &at(11, vec![target]), &voters),
         None
     );
 }
@@ -4888,7 +4888,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
     }
     for (new, origin) in [
         (Prepared::local(command.clone()), None),
-        (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
+        (Prepared::proposed(command, Some(peer)), Some(peer)),
     ] {
         assert!(
             matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ExecutorSlots, .. } if forwarded_by == origin)
@@ -6177,7 +6177,7 @@ async fn slow_snapshot_install_keeps_channel_live_and_rechecks_removed_peer() {
         ),
         "seed {seed}: snapshot blocked unrelated RPC"
     );
-    for _ in 0..FRAME_TIMEOUT.as_secs() + 1 {
+    for _ in 0..=FRAME_TIMEOUT.as_secs() {
         tokio::time::advance(Duration::from_secs(1)).await;
         // Check real work between clock steps so simulated heartbeats cannot
         // fill the session before the scheduler runs its SQLite tasks.
@@ -6766,7 +6766,7 @@ async fn managed_joint_snapshot_round(seed: u64) {
     assert!(!trust.configuration.peers.contains_key(&removed));
     assert!(!trust.configuration.endpoints.contains_key(&removed));
 
-    let other = if leader == 0 { 1 } else { 0 };
+    let other = usize::from(leader == 0);
     group.applied(other, receipt.position.index).await;
     let expected = vec![BTreeSet::from([group.id(0), group.id(1)])];
     for index in 0..2 {
@@ -7476,7 +7476,7 @@ async fn retained_evidence_keeps_evicted_anchor_and_receipts_remain_bounded() {
         },
         addresses: Vec::new(),
     };
-    for seq in 0..129u128 {
+    for seq in 0..129_u128 {
         let intent = MembershipIntent {
             operation_id: Uuid::from_u128(700 + seq),
             expected_revision: revision,
@@ -8125,7 +8125,7 @@ async fn aborted_receipt_and_endpoint_survive_new_leader_and_snapshot() {
 struct UnexpectedDomainEffect;
 
 impl MembershipDomainEffect for UnexpectedDomainEffect {
-    fn version(&self) -> &str {
+    fn version(&self) -> &'static str {
         "mismatched-fixture/1"
     }
 
@@ -8622,7 +8622,7 @@ async fn leader_command_can_confirm_after_an_intent_snapshot() {
 struct EligibleControlFixture;
 
 impl MembershipDomainEffect for EligibleControlFixture {
-    fn version(&self) -> &str {
+    fn version(&self) -> &'static str {
         "test-control-eligibility/1"
     }
 
@@ -12960,7 +12960,7 @@ async fn held_loss_slot_survives_compaction_with_or_without_leader_change() {
         group.stop(1).await;
         pause.resume.notify_one();
         hold_loss(group.node(2), false).await;
-        let (_, receipt) = write.await.unwrap().unwrap();
+        let ((), receipt) = write.await.unwrap().unwrap();
         assert_eq!(receipt.applied.index, slot);
         // The release worker must actually attempt to collect witnesses
         // while voter 1 is absent, even on a paused Tokio clock.

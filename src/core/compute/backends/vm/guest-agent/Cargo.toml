@@ -56,3 +56,6 @@ rustix = { version = "1", features = ["mount", "thread"] }
 canaveral-agent = { path = ".", features = ["unverified-workspace"] }
 tokio = { version = "1", features = ["process", "test-util"] }
 tempfile = "3"
+
+[lints]
+workspace = true
