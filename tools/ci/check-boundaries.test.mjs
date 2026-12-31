@@ -1027,8 +1027,8 @@ const orderMetadata = (change = {}) => {
   return { workspace_root: '/w', workspace_members: packages.map(pkg => pkg.id), packages };
 };
 const orderRegistry = () => {
-  const { ownerCrates, ownerAllowances, ownerAdapters } = committed();
-  return { ownerCrates, ownerAllowances, ownerAdapters };
+  const { ownerCrates, ownerAllowances, ownerAdapters, adapterExceptions } = committed();
+  return { ownerCrates, ownerAllowances, ownerAdapters, adapterExceptions };
 };
 
 test('the real owner crate order passes', () => {
