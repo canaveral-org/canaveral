@@ -304,7 +304,7 @@ test(
     assert.deepEqual(box.start('1'), ['a', 'b']);
     box.writable(false);
     assert.equal(box.health('1'), 0);
-    assert.equal(box.states().b, 'Its check failed.');
+    assert.match(box.states().b, /cannot write to its disk/);
     for (let time = 0; time < 4; time++) {
       const { offered, result, states } = box.boot('1');
       assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
@@ -424,6 +424,10 @@ test('a runtime that is no longer chosen does not start, also before a download'
   // A file that nobody can read takes nothing away.
   box.choose('a', 'b', 'NOT AN ID');
   assert.deepEqual(box.boot('1').offered, ['a', 'b']);
+  const file = join(box.dir, 'var/lib/canaveral-os/runtimes.conf');
+  rmSync(file);
+  mkdirSync(file);
+  assert.deepEqual(box.boot('1').offered, ['a', 'b']);
 });
 
 test('a release on trial goes when its set is gone and a runtime worked before', (t) => {
@@ -439,6 +443,58 @@ test('a release on trial goes when its set is gone and a runtime worked before',
   // One that never worked is no reason to go.
   box.choose('b');
   assert.equal(box.boot('2', 'trial').result, 0);
+});
+
+test('a release on trial goes when it lacks a chosen runtime that worked before', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.boot('1');
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  // Nothing of b came for 2, and 1 only has it in no set that is good.
+  assert.equal(box.boot('2', 'trial').result, 0);
+  box.fetch('1');
+  box.boot('1');
+  rmSync(join(box.store, '2'), { recursive: true });
+  box.choose('a');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  box.choose('a', 'b');
+  const { result, states } = box.boot('2', 'trial');
+  assert.equal(result, 1);
+  assert.match(states.b, /works on an earlier release/);
+});
+
+test('going back to an older release does not depend on what a newer one has', (t) => {
+  const box = machine(t);
+  box.publish({ 9: ['a', 'b'], 10: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('9');
+  box.boot('9');
+  box.choose('a', 'b');
+  box.fetch('10');
+  assert.equal(box.boot('10').states.b, 'active');
+  const { offered, result } = box.boot('9', 'trial');
+  assert.deepEqual([offered, result], [['a'], 0]);
+  rmSync(join(box.store, '9'), { recursive: true });
+  assert.equal(box.boot('9', 'trial').result, 0);
+});
+
+test('a release that waits has to work with what worked since', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  box.choose('a');
+  box.fetch('1');
+  assert.equal(readFileSync(join(box.set('2', 'next'), 'untested'), 'utf8'), 'a\n');
+  box.boot('1');
+  assert.equal(readFileSync(join(box.set('2', 'next'), 'untested'), 'utf8'), '');
+  breaks(box, 'a', '2');
+  assert.equal(box.boot('2', 'trial').result, 1);
 });
 
 test('only the runtime that stopped the machine is set aside', (t) => {
@@ -501,15 +557,22 @@ test('a disk that fails at any moment leaves a whole set', (t) => {
   box.write('sync-fails', 'exit 0\n');
   assert.equal(box.run('1').status, 1);
   assert.equal(box.set('1', 'next'), old);
-  // The link changed, and only then the disk failed: both sets stay.
+  // The link changed, and only then the disk failed: both sets stay. The old one
+  // here is not good yet, so that only the link names it.
+  rmSync(join(box.dir, 'sync-fails'));
+  box.fetch('1');
+  const waits = box.set('1', 'next');
+  assert.notEqual(waits, old);
   box.write('sync-fails', `[ "$(readlink ${next})" != "${readlinkSync(next)}" ]\n`);
   assert.equal(box.run('1').status, 1);
   const made = box.set('1', 'next');
-  assert.notEqual(made, old);
-  assert.ok(existsSync(join(made, 'ids')) && existsSync(join(old, 'ids')));
+  assert.notEqual(made, waits);
   // Nothing goes before the disk works again.
+  box.write('sync-fails', 'exit 0\n');
   assert.equal(box.run('1').status, 1);
-  assert.ok(existsSync(join(old, 'ids')));
+  for (const set of [old, waits, made]) {
+    assert.ok(existsSync(join(set, 'ids')), set);
+  }
   rmSync(join(box.dir, 'sync-fails'));
   box.fetch('1');
   assert.deepEqual(box.boot('1').offered, ['a', 'b']);

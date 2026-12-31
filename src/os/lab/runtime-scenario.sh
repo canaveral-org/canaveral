@@ -290,7 +290,7 @@ marker 3 late
 marker 3 bad-first --fail
 publish 3
 update
-run "test ! -e $store/2 && grep -qx bad-first $store/3/next/aside" || die "the files of release 2 stay, or bad-first is new again"
+run "test ! -e $store/2 && grep -qx bad-first $store/aside && grep -qx bad-first $store/3/next/untested" || die "the files of release 2 stay, or bad-first is new again"
 choose marker late
 run "test -e $store/1/next/$(file 1 late) && test -e $store/3/next/$(file 3 late)" || die "the choice is not there for both releases"
 run "mv /efi/EFI/Linux/canaveral_3+3-0.efi /efi/EFI/Linux/canaveral_3+1-0.efi && sync" || die "release 3 is not there"
