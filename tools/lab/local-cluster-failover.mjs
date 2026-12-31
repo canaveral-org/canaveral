@@ -4,11 +4,13 @@
 //
 //   node tools/lab/local-cluster.mjs -- node tools/lab/local-cluster-failover.mjs
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
-const { nodes, session } = JSON.parse(readFileSync(process.env.CANAVERAL_CLUSTER, 'utf8'));
+const { nodes, session, daemon } = JSON.parse(readFileSync(process.env.CANAVERAL_CLUSTER, 'utf8'));
 const { token } = JSON.parse(readFileSync(session, 'utf8'));
 const limit = 60_000;
 const log = line => process.stdout.write(`${line}\n`);
@@ -63,17 +65,22 @@ const read = (live, id) => until(`reading ${id}`, async () => {
   return last;
 });
 
-const leader = live => until('finding the leader', async () => {
-  let last;
-  for (const node of live) {
-    last = await call(node, 'GET', 'installation/control-set');
-    // `current` names the leader of the last membership change. The entry a node
-    // applied last names the leader that wrote it.
-    const leaders = last.status === 200 ? last.value.progress.map(({ applied }) => applied?.leader) : [];
-    const found = live.find(({ id }) => leaders.includes(id));
-    if (found) return { done: found };
-  }
-  return last;
+// What each node itself reports about Raft, read without the API.
+async function raftStatus(node) {
+  const { stdout } = await promisify(execFile)(daemon, ['--output', 'json', 'status', '--local', '--system',
+    '--config', node.config, '--state-dir', node.state, '--runtime-dir', node.runtime]);
+  const { raftRunning, raftLeader } = JSON.parse(stdout);
+  return { running: raftRunning, ...raftLeader };
+}
+
+// The leader that every live node names in the same term. A node that lags
+// behind an election still names the previous one.
+const leader = live => until('agreeing on the leader', async () => {
+  const seen = await Promise.all(live.map(raftStatus));
+  const [{ nodeId, term }] = seen;
+  const agreed = nodeId && seen.every(status => status.running && status.nodeId === nodeId && status.term === term);
+  const found = agreed && live.find(({ id }) => id === nodeId);
+  return found ? { done: { node: found, term } } : seen;
 });
 
 async function kill(node) {
@@ -82,27 +89,35 @@ async function kill(node) {
 }
 
 assert.ok(nodes.length >= 3, 'Failover needs at least three nodes.');
+const majority = (nodes.length + 1) / 2;
 let live = nodes;
-const before = await write(live, 'before the failure');
-while (live.length > (nodes.length + 1) / 2) {
-  const lost = await leader(live);
-  await kill(lost);
+let current = await leader(live);
+const written = [await write(live, 'before the failure')];
+while (live.length > majority) {
+  const lost = current;
+  await kill(lost.node);
   const started = Date.now();
-  live = live.filter(node => node !== lost);
-  const after = await write(live, `after losing ${lost.name}`);
-  log(`Lost leader ${lost.name}; the others accepted a write after ${Date.now() - started} ms`);
-  for (const id of [before, after]) assert.equal((await read(live, id)).id, id);
+  live = live.filter(node => node !== lost.node);
+  written.push(await write(live, `after losing ${lost.node.name}`));
+  log(`Lost leader ${lost.node.name}; the others accepted a write after ${Date.now() - started} ms`);
+  current = await leader(live);
+  assert.ok(current.term > lost.term, `Term ${current.term} does not follow ${lost.term}`);
+  for (const id of written) assert.equal((await read(live, id)).id, id);
 }
-await kill(await leader(live));
-live = live.filter(node => { try { process.kill(node.pid, 0); return true; } catch { return false; } });
-// Longer than an election, so a refusal is not only a leader still missing.
-const end = Date.now() + 10_000;
-while (Date.now() < end) {
-  for (const node of live) {
+await kill(current.node);
+live = live.filter(node => node !== current.node);
+assert.equal(live.length, majority - 1);
+await until('noticing the lost majority', async () => {
+  const seen = await Promise.all(live.map(raftStatus));
+  return seen.every(({ running, reason }) => running && reason === 'quorum_unavailable') ? { done: true } : seen;
+});
+// Every survivor has to answer: a node that is gone refuses nothing.
+for (let round = 0; round < 3; round++) {
+  await Promise.all(live.map(async node => {
     const { status, text } = await call(node, 'PUT', `organisations/${randomUUID()}`,
       { name: 'without a majority', firstOwnerId: randomUUID(), setup: null }, randomUUID());
-    assert.ok([0, 503].includes(status), `A minority accepted a write: ${status} ${text}`);
-  }
-  await delay(500);
+    assert.equal(status, 503, `${node.name} without a majority: ${status} ${text}`);
+  }));
+  await delay(1000);
 }
 log('Without a majority every write was refused');

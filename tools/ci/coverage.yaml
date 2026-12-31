@@ -491,12 +491,16 @@ coverage:
           - "lab::local cluster repeats only refusals that can pass"
           - "lab::local cluster leaves no node or file behind after SIGTERM"
           - "lab::local cluster leaves no node or file behind after SIGKILL"
+          - "lab::local cluster leaves nothing behind when it is killed while it starts"
+          - "lab::local cluster signals only children that have not ended"
       - job: core/lab-macos
         tests:
           - "lab::local cluster arguments are checked before anything starts"
           - "lab::local cluster repeats only refusals that can pass"
           - "lab::local cluster leaves no node or file behind after SIGTERM"
           - "lab::local cluster leaves no node or file behind after SIGKILL"
+          - "lab::local cluster leaves nothing behind when it is killed while it starts"
+          - "lab::local cluster signals only children that have not ended"
   # Lab harness tests drive tools/lab/lab against a stubbed limactl. They
   # prove the harness checks and the commands it dispatches, not Lima or a guest.
   - capabilities:

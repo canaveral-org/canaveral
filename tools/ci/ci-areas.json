@@ -51,6 +51,8 @@
       "src/core/storage/domain/api/",
       "tools/ci/coverage.yaml",
       "tools/ci/quarantine.yaml",
+      "tools/lab/local-cluster.mjs",
+      "tools/lab/local-cluster-failover.mjs",
       "tools/lab/mesh/test-restore-linux.sh",
       "deny.toml"
     ],
@@ -559,7 +561,7 @@
       "areas": [
         "foundation"
       ],
-      "reason": "Starts canaverald and canaveral from the target directory, the command given after --, and an inline shell watcher that ends those daemons and removes their temporary directory. It starts no Cargo command."
+      "reason": "Starts canaverald and canaveral from the target directory, the command given after --, and itself as the supervisor that ends those programs and removes their temporary directory. It starts no Cargo command."
     },
     "tools/lab/lab.test.mjs": {
       "areas": [

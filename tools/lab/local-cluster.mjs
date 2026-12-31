@@ -6,11 +6,12 @@
 // The nodes take no work: containers, the mesh, KVM, systemd, power loss and
 // separate clocks still need a Linux guest from tools/lab/lab.
 //
-// Nothing outlives this process. A watcher holds a pipe from it, so the nodes
-// and their files also go when this process is killed.
-import { spawn } from 'node:child_process';
+// Nothing outlives this process. A supervisor in a session of its own makes the
+// directory and starts every Canaveral program. It ends them and removes the
+// directory once its channel to this process closes, also when this is killed.
+import { fork, spawn } from 'node:child_process';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { constants, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -26,7 +27,8 @@ cluster until Ctrl-C. Either way it stops after --minutes (default 60).
 
 Build first: cargo build --locked -p canaverald -p canaveral-cli
 COMMAND gets CANAVERAL_CLUSTER, the path of a JSON file with each node's id,
-API address, process id, directories and log, and the CLI with its session.`;
+API address, process id, configuration, directories and log, and the paths of the
+daemon and of the CLI with its session.`;
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const stepLimit = 60_000;
@@ -51,33 +53,31 @@ export function parseArgs(args) {
   return options;
 }
 
-// The watcher reads process ids until its pipe closes, which also happens when
-// this process dies. It then ends the nodes and removes their directory.
-const watcherScript = `
-trap '' INT TERM HUP
-pids=
-while read -r pid; do pids="$pids $pid"; done
-[ -z "$pids" ] || kill -TERM $pids 2>/dev/null
-tries=0
-while [ -n "$pids" ] && kill -0 $pids 2>/dev/null && [ $tries -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
-[ -z "$pids" ] || kill -KILL $pids 2>/dev/null
-rm -rf -- "$1"`;
+// The programs that the supervisor started and has not seen end. It signals
+// only these, never a stored process id: another program can have that by now.
+export class Children {
+  #running = new Map();
+  #closed = false;
 
-export function startWatcher(directory) {
-  // Its own process group: Ctrl-C in a terminal must not end it first.
-  const child = spawn('/bin/sh', ['-c', watcherScript, 'watcher', directory],
-    { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
-  child.stdin.on('error', () => {});
-  const ended = new Promise(done => child.once('exit', done));
-  let closed = false;
-  return {
-    // A node that starts during the stop is not on the watcher's list.
-    add: pid => {
-      if (closed) process.kill(pid, 'SIGKILL');
-      else child.stdin.write(`${pid}\n`);
-    },
-    close: () => { closed = true; child.stdin.end(); return ended; },
-  };
+  async spawn(program, args, options) {
+    if (this.#closed) throw new Error('The cluster is stopping.');
+    const child = spawn(program, args, options);
+    this.#running.set(child, new Promise(done => {
+      const ended = () => { this.#running.delete(child); done(); };
+      child.once('exit', ended).once('error', () => { if (child.pid === undefined) ended(); });
+    }));
+    await new Promise((done, fail) => child.once('spawn', done).once('error', fail));
+    return child;
+  }
+
+  async stop() {
+    this.#closed = true;
+    const ended = Promise.all(this.#running.values());
+    for (const child of this.#running.keys()) child.kill('SIGTERM');
+    await Promise.race([ended, delay(5000)]);
+    for (const child of this.#running.keys()) child.kill('SIGKILL');
+    await ended;
+  }
 }
 
 async function reservePorts(count) {
@@ -113,21 +113,22 @@ export const retryable = (status, problem) => status === 503 ||
   (status === 409 && problem?.code === 'operation_conflict');
 
 export class Cluster {
-  constructor({ binDir, directory, watcher, log }) {
+  constructor({ binDir, directory, children, log }) {
     this.daemon = join(binDir, 'canaverald');
     this.client = join(binDir, 'canaveral');
     for (const file of [this.daemon, this.client]) {
       if (!existsSync(file)) throw new Error(`${file} is missing. Run: cargo build --locked -p canaverald -p canaveral-cli`);
     }
-    Object.assign(this, { directory, watcher, log, nodes: [], session: join(directory, 'session.json') });
+    Object.assign(this, { directory, children, log, nodes: [], session: join(directory, 'session.json') });
   }
 
   async run(program, args, cwd = this.directory) {
-    const child = spawn(program, ['--output', 'json', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: stepLimit });
+    const child = await this.children.spawn(program, ['--output', 'json', ...args],
+      { cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: stepLimit });
     let output = '', errors = '';
     child.stdout.on('data', data => { output += data; });
     child.stderr.on('data', data => { errors += data; });
-    const status = await new Promise((done, fail) => child.once('error', fail).once('close', done));
+    const status = await new Promise(done => child.once('close', done));
     if (status !== 0) {
       const error = new Error(`${args[0]} failed (${status}): ${errors.trim().slice(-600)}`);
       try { error.code = JSON.parse(errors).code; } catch { /* Not a problem report. */ }
@@ -156,11 +157,9 @@ export class Cluster {
   // a new installation prints one.
   async start(node, firstLine = false) {
     const { api, raft, enrolment } = node.addresses;
-    const child = spawn(this.daemon, ['--output', 'json', 'serve', '--bind', api, '--config', node.config,
+    const child = await this.children.spawn(this.daemon, ['--output', 'json', 'serve', '--bind', api, '--config', node.config,
       '--state-dir', node.state, '--runtime-dir', node.runtime, '--control', 'true', '--host', 'false',
       '--replication-bind', raft, '--enrolment-bind', enrolment], { stdio: ['ignore', 'pipe', 'pipe'] });
-    await new Promise((done, fail) => child.once('spawn', done).once('error', fail));
-    this.watcher.add(child.pid);
     node.pid = child.pid;
     const printed = new Promise(done => createInterface({ input: child.stdout }).once('line', done));
     let last = '';
@@ -304,8 +303,38 @@ export class Cluster {
   }
 
   describe() {
-    const { nodes, client, session } = this;
-    return { cli: client, session, nodes: nodes.map(({ name, id, api, pid, state, runtime, log }) => ({ name, id, api, pid, state, runtime, log })) };
+    const { nodes, client, daemon, session } = this;
+    return { cli: client, daemon, session, nodes: nodes.map(({ name, id, api, pid, config, state, runtime, log }) =>
+      ({ name, id, api, pid, config, state, runtime, log })) };
+  }
+}
+
+// The first argument of the supervisor, which only this file starts.
+const supervise = '--supervise';
+
+async function supervisor({ nodes, binDir }) {
+  // Ctrl-C and a closed terminal reach the other process, which then lets go.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {});
+  const released = new Promise(done => process.once('disconnect', done));
+  if (!process.connected) return;
+  const send = message => { if (process.connected) process.send(message, () => {}); };
+  const children = new Children();
+  let directory;
+  try {
+    directory = realpathSync(mkdtempSync(join(tmpdir(), 'cvl-local-')));
+    const cluster = new Cluster({ binDir, directory, children, log: line => send({ log: line }) });
+    const formed = cluster.form(nodes).then(() => {
+      const file = join(directory, 'cluster.json');
+      writeFileSync(file, JSON.stringify(cluster.describe(), null, 2), { mode: 0o600 });
+      send({ ready: { file, cli: cluster.client, api: cluster.nodes[0].api, session: cluster.session } });
+    });
+    await Promise.race([formed.then(() => released), released]);
+  } catch (error) {
+    send({ failed: error.message });
+    await released;
+  } finally {
+    await children.stop();
+    if (directory) rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -319,21 +348,26 @@ export async function main(args, log = line => process.stderr.write(`${line}\n`)
     log(`${error.message}\n\n${usage}`);
     return 2;
   }
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'cvl-local-')));
-  const watcher = startWatcher(directory);
   let child, stop;
   const stopped = new Promise(done => { stop = done; });
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const onSignal = signal => stop(128 + constants.signals[signal]);
   for (const signal of signals) process.on(signal, onSignal);
   const timer = setTimeout(() => { log(`Stopping after ${options.minutes} minutes`); stop(124); }, options.minutes * 60_000);
+  const keeper = fork(fileURLToPath(import.meta.url), [supervise, JSON.stringify(options)],
+    { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+  const ended = new Promise(done => keeper.once('exit', done).once('error', done));
   const work = async () => {
-    const cluster = new Cluster({ binDir: options.binDir, directory, watcher, log });
-    await cluster.form(options.nodes);
-    const file = join(directory, 'cluster.json');
-    writeFileSync(file, JSON.stringify(cluster.describe(), null, 2), { mode: 0o600 });
+    const { file, cli, api, session } = await new Promise((done, fail) => {
+      keeper.on('message', message => {
+        if (message.log) log(message.log);
+        if (message.ready) done(message.ready);
+        if (message.failed) fail(new Error(message.failed));
+      });
+      ended.then(() => fail(new Error('The supervisor ended early.')));
+    });
     if (!options.command.length) {
-      log(`Ready: ${file}\n${cluster.client} --api ${cluster.nodes[0].api} --session-file ${cluster.session} node list\nCtrl-C stops it.`);
+      log(`Ready: ${file}\n${cli} --api ${api} --session-file ${session} node list\nCtrl-C stops it.`);
       return new Promise(() => {});
     }
     const [program, ...rest] = options.command;
@@ -349,11 +383,17 @@ export async function main(args, log = line => process.stderr.write(`${line}\n`)
   } finally {
     clearTimeout(timer);
     child?.kill('SIGTERM');
-    await watcher.close();
+    if (keeper.connected) keeper.disconnect();
+    await ended;
     for (const signal of signals) process.off(signal, onSignal);
   }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exit(await main(process.argv.slice(2)));
+  const args = process.argv.slice(2);
+  if (args[0] === supervise && process.send) {
+    await supervisor(JSON.parse(args[1]));
+    process.exit(0);
+  }
+  process.exit(await main(args));
 }

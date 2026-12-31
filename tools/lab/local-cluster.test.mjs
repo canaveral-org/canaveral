@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, retryable } from './local-cluster.mjs';
+import { Children, parseArgs, retryable } from './local-cluster.mjs';
 
 const runner = fileURLToPath(new URL('local-cluster.mjs', import.meta.url));
 
@@ -72,3 +72,45 @@ for (const [signal, result] of [['SIGTERM', 143], ['SIGKILL', 'SIGKILL']]) {
     await within('the files are removed', () => readdirSync(temporary).length === 0);
   });
 }
+
+test('local cluster leaves nothing behind when it is killed while it starts', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
+  const bin = join(root, 'bin'), temporary = join(root, 'tmp'), pids = join(root, 'pids');
+  for (const directory of [bin, temporary, pids]) mkdirSync(directory);
+  writeFileSync(join(bin, 'canaverald'), `#!/bin/sh\n: >'${pids}/'$$\nexec sleep 600\n`, { mode: 0o755 });
+  writeFileSync(join(bin, 'canaveral'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const started = () => readdirSync(pids).map(Number);
+  t.after(() => {
+    for (const pid of started()) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    rmSync(root, { recursive: true, force: true });
+  });
+  await Promise.all(Array.from({ length: 12 }, async (_, step) => {
+    const child = spawn(process.execPath, [runner, `--bin-dir=${bin}`],
+      { stdio: 'ignore', env: { ...process.env, TMPDIR: temporary } });
+    const ended = new Promise(done => child.once('exit', done));
+    await delay(step * 40);
+    child.kill('SIGKILL');
+    await ended;
+  }));
+  // A supervisor that had just started may still make its directory.
+  let quiet = 0;
+  await within('every node and directory is gone', () => {
+    quiet = readdirSync(temporary).length === 0 && !started().some(alive) ? quiet + 1 : 0;
+    return quiet === 20;
+  });
+});
+
+test('local cluster signals only children that have not ended', async () => {
+  const children = new Children();
+  const options = { stdio: 'ignore' };
+  const gone = await children.spawn('/bin/sh', ['-c', 'exit 0'], options);
+  await new Promise(done => gone.once('exit', done));
+  const signals = [];
+  gone.kill = signal => signals.push(signal);
+  const running = await children.spawn('/bin/sleep', ['600'], options);
+  await children.stop();
+  assert.deepEqual(signals, []);
+  assert.equal(running.signalCode, 'SIGTERM');
+  await assert.rejects(children.spawn('/bin/sleep', ['600'], options), /stopping/);
+  await assert.rejects(new Children().spawn('/nonexistent/canaverald', [], options), /ENOENT/);
+});
