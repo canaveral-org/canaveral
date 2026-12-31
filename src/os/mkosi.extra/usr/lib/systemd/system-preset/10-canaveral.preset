@@ -1,0 +1,34 @@
+enable canaveral-health.service
+enable canaveral-driver-packs.service
+# Does nothing until the machine follows a track.
+enable canaveral-os-update.timer
+enable canaveral-os-update-status.service
+enable canaveral-root-device.service
+enable canaveral-memory.service
+enable systemd-sysext.service
+enable canaveral-connection.socket
+enable canaveral-connection-restore.service
+enable canaveral-screen.service
+# On the install medium.
+enable canaveral-setup.service
+# In images that ship canaverald.
+enable canaveral-core.service
+enable canaveral-join.service
+enable systemd-resolved.service
+enable systemd-networkd.service
+enable systemd-networkd-wait-online.service
+# Certificates and signed updates need the right time.
+enable systemd-timesyncd.service
+enable systemd-time-wait-sync.service
+# Also disabled in mkosi.finalize: the build applies presets in enable-only
+# mode, but a first boot applies them fully and would re-enable these.
+disable systemd-sysupdate.timer
+disable systemd-sysupdate-reboot.timer
+# systemd 262: the update timer behind the old name, and the unit
+# that turns on suggested update components before each automatic update.
+disable systemd-sysupdate-update.timer
+disable systemd-sysupdate-auto-enable.service
+# Enabling these services also enables the timers through Also=.
+disable systemd-sysupdate.service
+disable systemd-sysupdate-update.service
+disable systemd-sysupdate-reboot.service

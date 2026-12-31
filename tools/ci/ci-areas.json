@@ -1,5 +1,8 @@
 {
   "paths": {
+    "os": [
+      "src/os/"
+    ],
     "soak": [
       "tools/ci/repeat-tests.sh"
     ],
@@ -403,6 +406,9 @@
     ]
   },
   "sharedInputs": [
+    ".github/workflows/os-dev-build.yaml",
+    ".github/workflows/os.yaml",
+    "src/apps/daemon/install/fixtures/canaveral-core.service",
     "src/apps/daemon/tests/fixtures/lab-loss-timing.json",
     "src/core/access/api/access.yaml",
     "src/core/access/identity/api/identity.yaml",

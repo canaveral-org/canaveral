@@ -1,0 +1,46 @@
+#!/bin/sh
+# Two disks that were written from the same image also have the same ids. The
+# machine could then take its state from either one. Wait until one is gone, and
+# restart, because the system partition may have been on that one.
+set -u
+# A USB stick gets its disk a moment after the system finds the stick.
+usb_without_disk() {
+  for usb in /sys/bus/usb/drivers/usb-storage/*:* /sys/bus/usb/drivers/uas/*:*; do
+    [ -e "$usb" ] || continue
+    set -- "$usb"/host*/target*/*/block/*
+    [ -e "$1" ] || return 0
+  done
+  return 1
+}
+udevadm settle --timeout=30
+for _ in 1 2 3 4 5; do
+  usb_without_disk || break
+  sleep 1
+  udevadm settle --timeout=3
+done
+twice() { [ "$(grep -lx "S:canaveral/$1" /run/udev/data/b* 2>/dev/null | grep -c .)" -gt 1 ]; }
+several() { twice canaveral-var || twice esp; }
+several || exit 0
+while several; do
+  if twice canaveral-var; then
+    set -- 'canaveral: two disks hold the same copy of Canaveral OS, so this machine waits.' \
+      '  To use the built-in disk: remove the USB stick. The machine then restarts.' \
+      '  To use the USB stick, for example because an install was cut off and the' \
+      '  built-in disk is only half written: restart and choose the stick in the' \
+      "  firmware's boot menu. Hold the space bar until the next menu shows, press e," \
+      '  type canaveral.disk=usb and a space, and press Enter. Canaveral OS then does' \
+      '  not write to the built-in disk. Secure Boot has to be off for this.'
+  else
+    set -- 'canaveral: two disks have a boot partition named esp, so this machine waits.' \
+      '  Remove the disk without Canaveral OS, and the machine restarts. To keep that' \
+      '  disk, give its boot partition another name on another computer.'
+  fi
+  # The console may be a serial port that nobody watches, so use the screen too.
+  for screen in /dev/console /dev/tty0; do
+    printf '%s\n' '' "$@" >"$screen"
+  done 2>/dev/null
+  sleep 10
+done
+# Without the disk that is gone, no program may be left to restart the machine.
+# Nothing is mounted for writing yet.
+echo b >/proc/sysrq-trigger
