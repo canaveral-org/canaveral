@@ -543,14 +543,16 @@ mod tests {
         let broken = || Err(Failure::Startup("QEMU: no KVM".into()));
         assert!(offers.note(false, Ok(true)).unwrap());
         assert!(offers.note(true, broken()).unwrap());
-        // The same finding again is no news.
-        assert!(!offers.note(true, broken()).unwrap());
+        // A finding that nobody published yet is still due.
+        assert!(offers.note(true, broken()).unwrap());
         assert_eq!(
             offers.told.lock().unwrap().machines.as_deref(),
             Some("QEMU: no KVM")
         );
         offers.publish(None).unwrap();
         assert!(told().contains(VM_RUNTIME_BROKEN) && told().contains(SERVICE_IMAGE_FEATURE));
+        // The same finding again is no news.
+        assert!(!offers.note(true, broken()).unwrap());
 
         assert!(offers.note(true, Ok(true)).unwrap());
         assert!(offers.note(false, Ok(false)).unwrap());

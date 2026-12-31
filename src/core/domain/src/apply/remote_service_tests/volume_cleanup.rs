@@ -140,12 +140,12 @@ impl ServiceWithVolume {
                 Some(RemoteVolumeWork::Prepare { .. })
             ));
         }
-        let features: Vec<_> = features.iter().map(String::as_str).collect();
-        report_features(&mut self.tx, SECOND, &features);
         assert!(matches!(
             self.report_volume(9, VolumeEvent::Attached),
             Applied::Resource(Resource::Volume(_))
         ));
+        let features: Vec<_> = features.iter().map(String::as_str).collect();
+        report_features(&mut self.tx, SECOND, &features);
         attest(&mut self.tx, SECOND);
         assert_eq!(dispatch(&self.tx, SECOND, None).0.unwrap().work, work);
         assert_eq!(

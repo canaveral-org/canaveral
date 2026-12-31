@@ -190,11 +190,13 @@ impl Settings {
             .organisation
             .ok_or_else(|| local("host_executor_organisation_unknown"))?;
         let organisation = containers::Id::try_from(organisation).map_err(engine_unavailable)?;
-        let state = self
-            .runtime_root
-            .parent()
-            .and_then(Path::parent)
-            .ok_or_else(|| local("host_executor_container_state_unavailable"))?;
+        // Settings that name every tool can have any folder here.
+        let state = || {
+            self.runtime_root
+                .parent()
+                .and_then(Path::parent)
+                .ok_or_else(|| local("host_executor_container_state_unavailable"))
+        };
         let files = |error: std::io::Error| Failure::Startup(format!("its files: {error}"));
         let configured = (
             source,
@@ -214,6 +216,7 @@ impl Settings {
                     runc.container()?,
                 )
             } else {
+                let state = state()?;
                 let runtime = source
                     .installed_containers(state)
                     .and_then(|runtime| runtime.ok_or(std::io::ErrorKind::NotFound.into()))
@@ -231,7 +234,9 @@ impl Settings {
         // The settings are written before the runtime made its image storage
         // where that comes later than this executor.
         let (cache, image) = if self.image_cache_bytes == 0 {
-            let bytes = fs::metadata(state.join("cache.ext4")).map_err(files)?.len();
+            let bytes = fs::metadata(state()?.join("cache.ext4"))
+                .map_err(files)?
+                .len();
             (bytes, bytes / 2)
         } else {
             (self.image_cache_bytes, self.image_bytes)
@@ -1098,7 +1103,7 @@ struct Told {
     /// Why each broken runtime is broken, to log it once.
     containers: Option<String>,
     machines: Option<String>,
-    /// The last write failed, so the file is behind.
+    /// The file does not say all of this yet, also after a failed write.
     behind: bool,
     /// This executor ends, and the file is for the next one to write.
     closed: bool,
@@ -1126,7 +1131,8 @@ impl Offers {
         result
     }
 
-    /// Notes what a look at one runtime found, and whether that is news.
+    /// Notes what a look at one runtime found, and whether the file has yet to
+    /// say so. That also holds for an earlier look that nobody published.
     fn note(&self, machine: bool, found: Result<bool, Failure>) -> Result<bool, Failure> {
         let (now, reason) = match found {
             Ok(true) => (Availability::Ready, None),
@@ -1138,6 +1144,7 @@ impl Offers {
             offer,
             containers,
             machines,
+            behind,
             ..
         } = &mut *told;
         let (runtime, before, known) = if machine {
@@ -1147,6 +1154,7 @@ impl Offers {
         };
         let changed = *before != now;
         *before = now;
+        *behind |= changed;
         if *known != reason {
             if let Some(reason) = &reason {
                 tracing::warn!(
@@ -1161,7 +1169,7 @@ impl Offers {
         if changed && now != Availability::Broken {
             tracing::info!(runtime, state = ?now, "a runtime of this host changed");
         }
-        Ok(changed || told.behind)
+        Ok(told.behind)
     }
 
     fn offer(&self) -> Result<Offer, Failure> {
@@ -1199,6 +1207,8 @@ impl Drop for Open {
 
 /// How long a start waits for containerd, and virtual machines with it.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// How long it waits to read the files of QEMU.
+const MACHINE_PATIENCE: Duration = Duration::from_secs(10);
 const PROBE_PAUSE: Duration = Duration::from_secs(5);
 
 /// When to look at a runtime again. What was missing can come after the
@@ -1257,19 +1267,27 @@ impl Host {
     /// its own, and keeps looking at both.
     fn open_to_daemon(&self) -> Result<Open, Failure> {
         let offers = &self.offers;
-        // containerd can hang, and nothing else waits for that.
-        let (opened, looked) = std::sync::mpsc::channel();
-        let host = self.clone();
-        let containers = self.watch_runtime(false, move || {
-            let found = host.first_containers();
-            let _ = host.offers.note(false, found);
-            let _ = opened.send(());
-        })?;
-        if looked.recv_timeout(PATIENCE).is_err() {
-            offers.note(false, Err(Failure::Startup("containerd is slow".into())))?;
-        }
-        // The containers do not wait for a download.
-        offers.note(true, self.probe_machines(engine::installed))?;
+        // Either runtime can hang, and the other one does not wait for that.
+        let first = |machine, patience, slow: &str| {
+            let (opened, looked) = std::sync::mpsc::channel();
+            let host = self.clone();
+            let watch = self.watch_runtime(machine, move || {
+                let found = if machine {
+                    // The containers do not wait for a download.
+                    host.probe_machines(engine::installed)
+                } else {
+                    host.first_containers()
+                };
+                let _ = host.offers.note(machine, found);
+                let _ = opened.send(());
+            })?;
+            if looked.recv_timeout(patience).is_err() {
+                offers.note(machine, Err(Failure::Startup(slow.into())))?;
+            }
+            Ok::<_, Failure>(watch)
+        };
+        let containers = first(false, PATIENCE, "containerd is slow")?;
+        let machines = first(true, MACHINE_PATIENCE, "reading QEMU is slow")?;
         let offer = offers.offer()?;
         let door = offers
             .served
@@ -1285,7 +1303,7 @@ impl Host {
         Ok(Open {
             offers: Arc::clone(offers),
             _door: door,
-            _watches: [containers, self.watch_runtime(true, || {})?],
+            _watches: [containers, machines],
         })
     }
 

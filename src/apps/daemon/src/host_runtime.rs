@@ -163,6 +163,9 @@ mod linux {
                 for entry in path.read_dir()? {
                     left.push(entry?.path());
                 }
+            } else if !entry.is_file() {
+                // To read a pipe can take forever.
+                return Err(io::Error::other(format!("{} is no file", path.display())));
             }
         }
         Ok(bundle)
@@ -1216,8 +1219,15 @@ mod linux {
             mode(&links, 0o775);
             assert!(linked.bundle("containers").is_err());
             assert!(source.bundle("containers").is_ok());
-            std::os::unix::fs::symlink(&program, bundle.join("bin/runc")).unwrap();
+            let runc = bundle.join("bin/runc");
+            std::os::unix::fs::symlink(&program, &runc).unwrap();
             assert!(source.bundle("containers").is_err());
+            std::fs::remove_file(&runc).unwrap();
+            // Whoever reads a pipe or socket can wait forever.
+            let _socket = std::os::unix::net::UnixListener::bind(&runc).unwrap();
+            mode(&runc, 0o755);
+            let error = source.bundle("containers").unwrap_err().to_string();
+            assert!(error.contains("is no file"), "{error}");
         }
     }
 }
