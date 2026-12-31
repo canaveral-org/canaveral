@@ -70,7 +70,8 @@ kept() {
 }
 problem() {
   say "$1: $2"
-  echo "$1 $2" >>"$live/problems"
+  # A full /run changes nothing about what follows.
+  echo "$1 $2" >>"$live/problems" || :
 }
 
 # The set that the link "next" or "good" names.
@@ -304,9 +305,7 @@ report() { # the chosen ids
       comma=,
     done
     echo ']}'
-  } >"$run/runtimes.json.new"
-  chmod 644 "$run/runtimes.json.new"
-  mv "$run/runtimes.json.new" "$run/runtimes.json"
+  } >"$run/runtimes.json.new" && chmod 644 "$run/runtimes.json.new" && mv "$run/runtimes.json.new" "$run/runtimes.json"
 }
 
 # Each release has a list of the runtimes that worked with it once. A set only
@@ -508,18 +507,21 @@ stop() { # ID. Waits a moment, because the end of one can end another one too.
   [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$1.service" ] ||
     timeout 20 systemctl stop "canaveral-runtime-$1.service" || :
 }
-still_active() { for id in "$@"; do ! has "$id" "$live/active" || printf ' %s' "$id"; done; } # ID...
-# Who asks again until nothing falls would never end when this does not work.
+still_active() { # ID...
+  for id in "$@"; do
+    case " $working " in *" $id "*) printf ' %s' "$id" ;; esac
+  done
+}
 inactive() { # ID
-  sed -i "/^$1\$/d" "$live/active" || {
-    say "cannot note that $1 does not work"; exit 1
-  }
+  left=
+  for other in $working; do [ "$other" = "$1" ] || left="$left $other"; done
+  working=$left
 }
 # Takes out what is active and does not pass LOOK. Whether there was one: its end
 # can end another one too.
 fell() { # check|up
   fell=false
-  for id in $(ids "$live/active"); do
+  for id in $working; do
     case " $added " in *" $id "*) newcomer=true ;; *) newcomer=false ;; esac
     # It can also stop the machine only now.
     [ "$newcomer" = false ] || tries start "$id" || :
@@ -565,7 +567,7 @@ health() { # trial or working
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
   [ ! -e "$2" ] || systemctl daemon-reload
-  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0 counts=false
+  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0 counts=false working='' noted=true
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -587,7 +589,7 @@ health() { # trial or working
       tried=$((tried + 1))
       try "$id"
     then
-      echo "$id" >>"$live/active"
+      working="$working $id"
       if [ "$new_one" = true ]; then added="$added $id"; else works_on "$running" "$id" || fine="$fine $id"; fi
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
     else
@@ -632,7 +634,12 @@ health() { # trial or working
       lost=true
     fi
   done
-  report "$chosen"
+  # Only now is it known what works. An update reads this.
+  for id in $working; do echo "$id"; done >"$live/active" || {
+    noted=false
+    true >"$live/active" || true
+  }
+  report "$chosen" || noted=false
   if [ "$lost" = true ] && [ "$mode" = trial ]; then
     # The next try of this release goes without the new ones that did not work.
     # shellcheck disable=SC2086 # one word for each id
@@ -665,6 +672,9 @@ health() { # trial or working
     systemctl start --no-block canaveral-os-runtimes.service
   fi
   [ -z "$gone" ] || return 10
+  [ "$noted" = true ] || {
+    say "cannot write to /run"; return 1
+  }
   [ "$works:$whole" = true:true ] || say "release $running worked before, so it stays"
 }
 

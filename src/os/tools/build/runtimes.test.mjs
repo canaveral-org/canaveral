@@ -114,7 +114,7 @@ esac
   );
   write(
     'bin/systemd-run',
-    '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n',
+    `#!/bin/sh\necho "$*" >> ${dir}/asked-units\nwhile [ "\${1#-}" != "$1" ]; do shift; done\nexec "$@"\n`,
     0o755,
   );
   if (process.platform === 'darwin') {
@@ -986,23 +986,54 @@ test('a runtime that works has to work after an update, also without its note', 
   assert.equal(box.boot('2', 'trial').result, 1);
 });
 
-test('a check that cannot note its result ends', { skip: process.getuid() === 0 }, (t) => {
+test('a new runtime that fills /run goes too', { skip: process.getuid() === 0 }, (t) => {
   const box = machine(t);
-  box.publish({ 1: ['a', 'b'] });
-  box.choose('a', 'b');
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
   box.fetch('1');
   box.boot('1');
+  box.choose('a', 'b');
+  box.fetch('1');
   box.start('1');
-  // From the second check of b on, nothing in this folder can be replaced.
-  const [again, live] = ['again', 'run/canaveral-os/runtimes'].map((name) => join(box.dir, name));
+  // From the second check of b on, nothing can be written there.
+  const again = join(box.dir, 'again');
+  const run = join(box.dir, 'run/canaveral-os');
+  const files = ['problems', 'active'].map((name) => join(run, 'runtimes', name));
+  box.service('b');
   box.write(
     'usr/lib/canaveral-runtimes/b/check',
-    `#!/bin/sh\n[ -e ${again} ] || exec touch ${again}\nchmod 500 ${live}\nexit 1\n`,
+    `#!/bin/sh\n[ -e ${again} ] || exec touch ${again}\nchmod 400 ${files.join(' ')}\nchmod 500 ${run}/runtimes\nmkdir ${run}/runtimes.json.new\nexit 1\n`,
     0o755,
   );
   const result = box.health('1');
-  chmodSync(live, 0o700);
-  assert.equal(result, 1);
+  for (const path of [join(run, 'runtimes'), ...files]) {
+    chmodSync(path, 0o700);
+  }
+  rmSync(join(run, 'runtimes.json.new'), { recursive: true });
+  assert.equal(result, 10);
+  assert.match(box.read('asked-systemd'), /stop canaveral-runtime-b.service/);
+  // An update does not take it for one that works.
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  breaks(box, 'b', '2');
+  const { offered, result: next } = box.boot('2', 'trial');
+  assert.deepEqual([offered, next], [['a'], 0]);
+});
+
+test('only a restart for a runtime waits for the mark of a release', (t) => {
+  const box = machine(t);
+  const asked = (what) => {
+    for (const name of ['asked-units', 'asked-systemd']) {
+      rmSync(join(box.dir, name), { force: true });
+    }
+    const script = join(box.dir, 'usr/lib/canaveral-os/request-restart');
+    const env = { PATH: `${join(box.dir, 'bin')}:${process.env.PATH}` };
+    mkdirSync(join(box.dir, 'run/canaveral-os'), { recursive: true });
+    assert.equal(spawnSync(shell, [script, what], { env }).status, 0);
+    assert.match(box.read('asked-systemd'), /reboot/);
+    return existsSync(join(box.dir, 'asked-units')) ? box.read('asked-units') : '';
+  };
+  assert.match(asked('runtimes'), /After=systemd-bless-boot.service/);
+  assert.equal(asked('update'), '');
 });
 
 test('only the runtime that stops the machine in its second check is set aside', (t) => {
