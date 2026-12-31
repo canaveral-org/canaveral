@@ -127,6 +127,14 @@ $update_out"
 }
 # Follow TRACK, but only do what the trial tells the node to do.
 follow_by_hand() { follow "$1" install=approval restart=no; }
+# Put a runtime for release VERSION in $folder, for the next list.
+marker() { # VERSION ID [OPTION]
+  sh "$here/runtime.sh" "$1" "$2" "$dir/parts" ${3:+"$3"}
+  mkdir -p "$folder"
+  for part in raw json; do
+    mv "$dir/parts/runtime-$2-$lab_arch.$part" "$folder/canaveral-dev_$1.runtime-$2-$lab_arch.$part"
+  done
+}
 # The partitions under /, /var and /efi, as paths that show their disk.
 partitions() {
   run "for m in / /var /efi; do ls \$m >/dev/null; b=/sys/dev/block/\$(findmnt -rn -o MAJ:MIN -t erofs,ext4,vfat \$m); for d in \$b \$b/slaves/*; do [ ! -e \$d/partition ] || (cd \$d && pwd -P); done; done"

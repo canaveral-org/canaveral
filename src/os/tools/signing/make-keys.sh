@@ -20,7 +20,9 @@
 #   list-stable.key         signs the update list of the stable track
 #   image/                  the public parts, which go into the image
 #
-# A replaced list key stays, as list-dev-1.key, to sign the last list of its folder.
+# A replaced list key stays, as list-dev-1.key. Sign the last list of its folder
+# with list-spare.key instead: the release that it leads to no longer knows the
+# replaced key, and checks its optional runtimes by that list.
 set -eu
 umask 077
 action=${1:-}
@@ -67,7 +69,7 @@ list_key() { # NAME FILE
 }
 # Each track has a folder on the server and the keys that may sign its list. A
 # replaced key gets a new folder. The old one keeps a last list, signed with the
-# old key, that leads to a release with the new key.
+# spare key, that leads to a release with the new key.
 spare=$dir/offline/list-spare.gpg
 track() { # TRACK KEY NUMBER
   mkdir -p "$tracks/$1"

@@ -183,7 +183,11 @@ download() {
   [ -n "$expires" ] && [ "$(date -u +%Y%m%d)" -le "$(echo "$expires" | tr -d -)" ] || return 1
   for id in $(offered); do
     bad=$id why="The description of runtime $id did not arrive, or it was changed."
-    get "$(file_of "$id" json)" || return 1
+    get "$(file_of "$id" json)" && continue
+    # Nothing waits for one that is only on offer, or set aside.
+    case " $needed " in *" $id "*) return 1 ;; esac
+    say "$why"
+    rm -f "${new:?}/$(file_of "$id" json)"
   done
   bad=
   for id in $needed; do

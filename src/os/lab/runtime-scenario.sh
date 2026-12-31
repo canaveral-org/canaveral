@@ -20,13 +20,6 @@ status=/run/canaveral-os/runtimes.json
 own=/usr/lib/canaveral-runtimes
 fetch='systemctl start canaveral-os-runtimes.service'
 
-marker() { # VERSION ID [OPTION]
-  sh "$here/runtime.sh" "$1" "$2" "$dir/parts" ${3:+"$3"}
-  mkdir -p "$folder"
-  for part in raw json; do
-    mv "$dir/parts/runtime-$2-$lab_arch.$part" "$folder/canaveral-dev_$1.runtime-$2-$lab_arch.$part"
-  done
-}
 file() { echo "canaveral-dev_$1.runtime-$2-$lab_arch.raw"; } # VERSION ID
 write_choice() { run "printf '%s\n' $* > $state/runtimes.conf" >/dev/null || die "cannot write the choice"; }
 choose() {

@@ -687,6 +687,19 @@ test('a fetch that fails keeps the reason of what was set aside', (t) => {
   assert.equal(box.states().a, a);
 });
 
+test('a runtime that nobody needs holds up nothing when its description is missing', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a');
+  rmSync(join(box.dir, 'server', box.name('1', 'b', 'json')));
+  box.fetch('1');
+  assert.deepEqual(box.boot('1').states, { a: 'active' });
+  // It does when somebody chooses it.
+  box.choose('a', 'b');
+  assert.equal(box.run('1').status, 1);
+  assert.match(box.states().b, /description/);
+});
+
 test('a disk that fails at any moment leaves a whole set', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'] });

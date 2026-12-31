@@ -1,5 +1,7 @@
 [Unit]
 Description=Restart the machine
+# A release on trial first gets its mark as good, if that is on its way.
+After=systemd-bless-boot.service
 
 [Service]
 Type=oneshot
