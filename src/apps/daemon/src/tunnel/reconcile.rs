@@ -1,15 +1,15 @@
 //! One provider operation at a time, proposed by the current control leader.
-use super::{cloudflare::Cloudflare, Error, Intent, Origin, Provider, Route};
+use super::{Error, Intent, Origin, Provider, Route, cloudflare::Cloudflare};
 use crate::acme::CheckedWrappingKey;
 use canaveral_domain::{
-    tunnel::{
-        connector_needs_renewal, TunnelAccount, TunnelEffect, TunnelEffectResult, TunnelKeyKind,
-        TunnelMutation, TunnelQuery, TunnelState, TunnelWait, TUNNEL_WORKER_POLL_SECONDS,
-    },
     Actor, Applied, Command, CommandV2, Mutation, Outcome, Query, QueryKind, Store, Timestamp,
     View,
+    tunnel::{
+        TUNNEL_WORKER_POLL_SECONDS, TunnelAccount, TunnelEffect, TunnelEffectResult, TunnelKeyKind,
+        TunnelMutation, TunnelQuery, TunnelState, TunnelWait, connector_needs_renewal,
+    },
 };
-use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
+use canaveral_store::{SqliteStore, replication::LeaderCommandAuthority};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -175,7 +175,7 @@ pub(crate) async fn poll<P: Provider>(
                     worker,
                 },
             )
-            .await
+            .await;
         }
     }
     if authority(store).await? != leader {

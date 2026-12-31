@@ -6,7 +6,7 @@
 use crate::workload_host::{DriverStep, Execution};
 use canaveral_domain::Fingerprint;
 use canaveral_vm::{InstanceHandle, RunRef};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{io, path::Path};
 use uuid::Uuid;

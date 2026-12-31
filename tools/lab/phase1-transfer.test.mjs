@@ -46,13 +46,18 @@ function drive(t, body) {
   const bin = join(root, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'limactl'), limactl, { mode: 0o755 });
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', prelude + body], { encoding: 'utf8',
-    timeout: 60_000, env: { ...process.env, PATH: bin + ':' + process.env.PATH, STUB_DIR: root } });
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', prelude + body], {
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_DIR: root },
+  });
   assert.equal(result.status, 0, result.stderr || `ended by ${result.signal}`);
 }
 
-test('phase1 guest transfers share one listener per signal across more than eleven in flight', t => {
-  drive(t, `
+test('phase1 guest transfers share one listener per signal across more than eleven in flight', (t) => {
+  drive(
+    t,
+    `
 const guests = held('held');
 const all = guests.map(start);
 assert.deepEqual(listeners(), [1, 1]);
@@ -64,11 +69,14 @@ assert.deepEqual(await Promise.all(all), guests.map(() => ({ ok: true })));
 assert.deepEqual(listeners(), [0, 0]);
 await sleep(0);
 assert.deepEqual(warnings, []);
-`);
+`,
+  );
 });
 
-test('phase1 guest transfers are all cancelled by SIGTERM or SIGINT and register again afterwards', t => {
-  drive(t, `
+test('phase1 guest transfers are all cancelled by SIGTERM or SIGINT and register again afterwards', (t) => {
+  drive(
+    t,
+    `
 for (const [signal, other] of [['SIGTERM', 'SIGINT'], ['SIGINT', 'SIGTERM']]) {
   const guests = held(signal);
   const all = guests.map(start);
@@ -96,5 +104,6 @@ await assert.rejects(later, failed);
 gone('after');
 assert.deepEqual(listeners(), [1, 0]);
 assert.deepEqual(warnings, []);
-`);
+`,
+  );
 });

@@ -10,18 +10,18 @@ use gpui_kit::{
 };
 
 use super::{
+    ServicePanel, Tab,
     model::{deployments, facts::Where, text as words},
     view::said,
-    ServicePanel, Tab,
 };
 use crate::{
-    kit::{self, detail_panel, ButtonKind, ButtonState},
+    kit::{self, ButtonKind, ButtonState, detail_panel},
     model::{
         format,
         live::LiveState,
         look::Tone,
         services::{Copy, CopyState},
-        text::{services as list_words, TRY_AGAIN},
+        text::{TRY_AGAIN, services as list_words},
     },
 };
 
@@ -246,7 +246,7 @@ impl ServicePanel {
                         .is_some_and(|panel| panel.read(cx).may_change_now(cx))
                 });
                 this.service.update(cx, |service, cx| {
-                    service.roll_back(earlier.clone(), refresh, may_change, window, cx)
+                    service.roll_back(earlier.clone(), refresh, may_change, window, cx);
                 });
             }),
         );

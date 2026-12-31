@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use canaveral_api_gen::rust::operations::{emit, path_owners, IGNORED_EXTENSIONS};
-use canaveral_api_gen::{generate, load, Failure, Layout, Source};
+use canaveral_api_gen::rust::operations::{IGNORED_EXTENSIONS, emit, path_owners};
+use canaveral_api_gen::{Failure, Layout, Source, generate, load};
 use serde_json::json;
 
 /// Two operations on two paths, owned by two fragments.
@@ -151,8 +151,10 @@ fn each_operation_gets_typed_params_request_and_response() {
 fn a_contract_with_two_owners_gives_both_groups() {
     let handlers = emit(&contract(), &owners()).unwrap().handlers;
     assert!(handlers.contains("pub trait EditWidget: Send + Sync {\n    fn edit_widget(&self, cx: &Context, params: EditWidgetParams, body: EditWidgetRequest) -> impl Future<Output = Result<EditWidgetResponse, Problem>> + Send;\n}"));
-    assert!(handlers
-        .contains("fn get_health(&self, cx: &Context, params: GetHealthParams) -> impl Future"));
+    assert!(
+        handlers
+            .contains("fn get_health(&self, cx: &Context, params: GetHealthParams) -> impl Future")
+    );
     assert!(handlers.contains("pub fn register_edit_widget<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl EditWidget + 'static>)"));
     assert!(handlers.contains("pub trait RootApi: GetHealth {}"));
     assert!(handlers.contains("pub trait WidgetsApi: EditWidget {}"));
@@ -172,9 +174,11 @@ fn a_websocket_operation_gets_a_trait_but_no_register_helper() {
     health["x-websocket-subprotocols"] = json!({"canaveral.health.v1": {}});
     let outputs = emit(&contract, &owners()).unwrap();
     assert!(outputs.operations.contains("websocket: Some(WebSocket { subprotocols: &[\"canaveral.health.v1\"], message: Some(\"Widget\"), request: None, response: None, refusals: &[Refusal { close_code: 1013, codes: &[\"unavailable\", \"busy\"] }, Refusal { close_code: 4401, codes: &[\"unauthenticated\"] }] }),"));
-    assert!(outputs
-        .handlers
-        .contains("pub trait GetHealth: Send + Sync {"));
+    assert!(
+        outputs
+            .handlers
+            .contains("pub trait GetHealth: Send + Sync {")
+    );
     assert!(!outputs.handlers.contains("fn register_get_health"));
     assert!(outputs.handlers.contains("pub trait RootApi {}"));
 }

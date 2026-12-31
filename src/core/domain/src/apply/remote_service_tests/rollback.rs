@@ -2,7 +2,7 @@
 
 use super::stop::{drive, edit, report, runnable, running, start, stop, work};
 use super::*;
-use crate::{ServiceChange, ServiceChangeActor, ServiceVersions, MAX_SERVICE_VERSIONS};
+use crate::{MAX_SERVICE_VERSIONS, ServiceChange, ServiceChangeActor, ServiceVersions};
 
 fn versions(tx: &MemoryTransaction, actor: Actor, object: Object) -> ServiceVersions {
     match read_as(tx, actor, QueryKind::ServiceVersions(object)).unwrap() {
@@ -169,9 +169,11 @@ fn a_project_key_does_not_learn_who_changed_a_service() {
     let all = who(owner);
     assert_eq!(all.len(), 4);
     assert_eq!(all[1], by_key);
-    assert!([0, 2, 3]
-        .iter()
-        .all(|&index| matches!(all[index], Some(ServiceChangeActor::Person { .. }))));
+    assert!(
+        [0, 2, 3]
+            .iter()
+            .all(|&index| matches!(all[index], Some(ServiceChangeActor::Person { .. })))
+    );
     for key in [reader, writer] {
         assert_eq!(who(key), [None, by_key.clone(), None, None]);
     }
@@ -257,9 +259,11 @@ fn a_version_that_cannot_come_back_changes_nothing() {
     config.containers[0].volumes.clear();
     let patch = serde_json::to_value(config).unwrap();
     resource_reply(edit(&mut tx, owner, service, 50, patch));
-    assert!(versions(&tx, owner, service).versions[0]
-        .missing_volumes
-        .is_empty());
+    assert!(
+        versions(&tx, owner, service).versions[0]
+            .missing_volumes
+            .is_empty()
+    );
     let mut present = tx.clone();
     resource_reply(go_back(&mut present, owner, service, 51, 1));
 

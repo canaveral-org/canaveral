@@ -15,7 +15,9 @@ echo 'Enter the six digits shown in your browser here, or press Return if alread
 IFS= read -rs code
 echo
 if [[ -n $code ]]; then
-  [[ $code =~ ^[0-9]{6}$ ]] || { echo 'Expected six digits.' >&2; exit 2; }
+  [[ $code =~ ^[0-9]{6}$ ]] || {
+    echo 'Expected six digits.' >&2; exit 2
+  }
   printf '%s\n' "$code" | limactl --tty=false shell --workdir / cvl-lab-jf \
     sudo -n -- /srv/cvl-pilot/node /srv/cvl-pilot/media-playback.mjs authorize disposable-guest
 fi

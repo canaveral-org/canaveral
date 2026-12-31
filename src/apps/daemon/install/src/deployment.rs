@@ -1,6 +1,6 @@
 use crate::{
-    layout::{BIND, MESH_SOCKET},
     Error, Result,
+    layout::{BIND, MESH_SOCKET},
 };
 use serde::{Deserialize, Serialize};
 use std::{net::SocketAddr, path::PathBuf};

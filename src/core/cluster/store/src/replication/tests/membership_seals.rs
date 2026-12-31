@@ -422,7 +422,7 @@ pub(super) fn roster_digest(sets: &[BTreeSet<Uuid>], group: &Group) -> [u8; 32] 
 
 #[tokio::test(start_paused = true)]
 async fn joint_renewal_proves_its_own_roster_and_keeps_the_placement_admission() {
-    use canaveral_domain::{testing::ProtectedSequence, Applied, LeasePosition};
+    use canaveral_domain::{Applied, LeasePosition, testing::ProtectedSequence};
     let group = Group::start_config(review_seed(559), 4, 3, GateMode::Test, true).await;
     let store = group.node(0);
     let old = store.view().await.unwrap().committed;
@@ -506,10 +506,12 @@ async fn joint_renewal_proves_its_own_roster_and_keeps_the_placement_admission()
         ));
     }
     assert!(store.sign_renewal(&old_receipt, |_, _| ()).await.is_err());
-    assert!(store
-        .propose_leader_command(authority, old_request)
-        .await
-        .is_err());
+    assert!(
+        store
+            .propose_leader_command(authority, old_request)
+            .await
+            .is_err()
+    );
     sequence.renewal.roster = LeasePosition {
         term: revision.term,
         index: revision.index,
@@ -627,10 +629,12 @@ async fn joint_loss_waits_for_both_lists_after_installation() {
             group.applied(index, authority.membership.index).await;
         }
         let command = leader_test_command();
-        assert!(leader
-            .propose_leader_command(authority, command.clone())
-            .await
-            .is_err());
+        assert!(
+            leader
+                .propose_leader_command(authority, command.clone())
+                .await
+                .is_err()
+        );
         assert_eq!(leader.oldest_historical_loss_pin().await.unwrap(), None);
         loss_clock(&group.gates[0], 528, 20);
         for index in [2, 4 - one_list] {
@@ -654,11 +658,13 @@ async fn joint_loss_waits_for_both_lists_after_installation() {
             .await
             .unwrap();
             assert!(leader.health().await.unwrap().last_applied < Some(index));
-            assert!(leader
-                .lookup_loss_outcome(command.clone())
-                .await
-                .unwrap()
-                .is_none());
+            assert!(
+                leader
+                    .lookup_loss_outcome(command.clone())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
             hold_loss(group.node(2), false).await;
             index
         };

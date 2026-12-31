@@ -3,7 +3,7 @@
 
 use super::measure;
 use gpui_kit::{
-    canvas, point, px, App, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, Window,
+    App, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, Window, canvas, point, px,
 };
 
 use super::{
@@ -36,7 +36,7 @@ fn drawn(
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, cx| {
+        move |bounds, (), window, cx| {
             // Its box grows with the text, and the mark with it.
             let radius = f32::from(bounds.size.width) / 2.;
             mark(bounds.center(), radius, window, cx);

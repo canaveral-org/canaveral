@@ -303,7 +303,7 @@ pub fn spread(item: &Tile, machines: usize) -> [String; 2] {
         1 => "is on 1 machine".into(),
         machines => format!("is on {machines} machines"),
     };
-    [tile(item).to_string(), place]
+    [tile(item), place]
 }
 
 /// The button that lights up an app wherever it is, or stops that.

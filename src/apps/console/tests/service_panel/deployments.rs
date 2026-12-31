@@ -482,9 +482,10 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
             .find(|node| node.role == "MenuItem" && node.name.starts_with(name))
             .unwrap_or_else(|| panic!("secret menu did not offer {name}"));
         assert!(!item.is_enabled());
-        assert!(item
-            .name
-            .contains(errors::SERVICE_CHANGE_FOR_ADMINS.what.as_ref()));
+        assert!(
+            item.name
+                .contains(errors::SERVICE_CHANGE_FOR_ADMINS.what.as_ref())
+        );
     }
     press(cx, window, &["escape"]);
     cx.update_window(window, |_, window, cx| {

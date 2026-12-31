@@ -36,7 +36,7 @@ pub fn state(state: &NodeState) -> &str {
         NodeState::Active => "Active",
         NodeState::Removed => "Removed",
         // A state that this version does not know, as the API names it.
-        other => other.as_str(),
+        other @ NodeState::Unknown(_) => other.as_str(),
     }
 }
 
@@ -60,11 +60,7 @@ impl Names {
 /// The roles of a node, such as "control, vm, container", or "None".
 pub fn roles(roles: &NodeRoles) -> String {
     let entry = super::super::forms::roles_entry(roles);
-    if entry.is_empty() {
-        NONE.into()
-    } else {
-        entry
-    }
+    if entry.is_empty() { NONE.into() } else { entry }
 }
 
 fn yes_no(value: bool) -> String {
@@ -75,7 +71,7 @@ fn platform(platform: &NodeInventoryPlatform) -> &str {
     match platform {
         NodeInventoryPlatform::Macos => "macOS",
         NodeInventoryPlatform::Linux => "Linux",
-        other => other.as_str(),
+        other @ NodeInventoryPlatform::Unknown(_) => other.as_str(),
     }
 }
 
@@ -435,7 +431,9 @@ pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped he
 pub const EMPTY_UNAVAILABLE: Wording = Wording {
     field: None,
     what: Cow::Borrowed("The installation did not confirm this."),
-    then: Cow::Borrowed("Try again. If you use protected virtual machines, first update every machine that runs the cluster."),
+    then: Cow::Borrowed(
+        "Try again. If you use protected virtual machines, first update every machine that runs the cluster.",
+    ),
 };
 /// An earlier version empties only machines that have nothing but virtual
 /// machines.

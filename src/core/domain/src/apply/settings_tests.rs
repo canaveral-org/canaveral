@@ -5,7 +5,7 @@ use super::*;
 use crate::settings::{
     self, SettingChange, SettingChoices, SettingLimits, SettingView, SettingsPlace,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const RETENTION: &str = "paused_microvm.retention";
 const DISK: &str = "paused_microvm.disk_budget";
@@ -362,11 +362,13 @@ fn a_removed_machine_forgets_its_choices_and_keeps_its_history() {
         },
     );
     assert!(!matches!(removed, Applied::Rejected(_)), "{removed:?}");
-    assert!(cluster
-        .tx
-        .get(&RecordKey::Settings(MACHINE))
-        .unwrap()
-        .is_none());
+    assert!(
+        cluster
+            .tx
+            .get(&RecordKey::Settings(MACHINE))
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         cluster.list(Who::Operator, MACHINE),
         Err(ErrorCode::NotFound)

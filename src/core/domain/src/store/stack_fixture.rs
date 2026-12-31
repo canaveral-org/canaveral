@@ -4,11 +4,11 @@
 
 use super::{MemoryStore, MemoryTransaction};
 use crate::{
-    apply::write_fixture_health, Actor, Applied, Collection, Command, CommandRules, Mutation,
-    NodeActor, Object, Outcome, PermanentConfig, PermanentKind, PermanentObservation,
-    PermanentObservationState, PermanentProtection, PermanentRun, PermanentState, PermanentWork,
-    ProjectScope, Reader, Record, RecordKey, ReplicaReport, ReplicaState, ReportPermit, Resource,
-    ServiceImage, Subject,
+    Actor, Applied, Collection, Command, CommandRules, Mutation, NodeActor, Object, Outcome,
+    PermanentConfig, PermanentKind, PermanentObservation, PermanentObservationState,
+    PermanentProtection, PermanentRun, PermanentState, PermanentWork, ProjectScope, Reader, Record,
+    RecordKey, ReplicaReport, ReplicaState, ReportPermit, Resource, ServiceImage, Subject,
+    apply::write_fixture_health,
 };
 use uuid::Uuid;
 

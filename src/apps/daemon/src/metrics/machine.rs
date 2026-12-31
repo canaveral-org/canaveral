@@ -66,7 +66,7 @@ fn processor(text: &str) -> Option<u64> {
     let (interrupts, soft_interrupts) = (next()?, next()?);
     [user, nice, system, interrupts, soft_interrupts]
         .into_iter()
-        .try_fold(0u64, u64::checked_add)?
+        .try_fold(0_u64, u64::checked_add)?
         .checked_mul(10_000)
 }
 

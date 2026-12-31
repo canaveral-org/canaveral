@@ -1,9 +1,9 @@
 //! Versioned minority-continuation evidence shared by host and supervisor.
 use crate::{
-    renewal::{ConfigurationIdentity, Heartbeat, LeaseDuration, LogId, RenewalPolicy, Roster},
     Instant,
+    renewal::{ConfigurationIdentity, Heartbeat, LeaseDuration, LogId, RenewalPolicy, Roster},
 };
-use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_ASN1};
+use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;

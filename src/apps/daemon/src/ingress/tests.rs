@@ -117,16 +117,18 @@ fn ingress_policy_rejects_stale_or_foreign_projection_and_uses_earliest_deadline
             ..key
         }
     ));
-    assert!(Policy::validated(
-        NodeActor {
-            incarnation: 3,
-            ..node
-        },
-        clock.as_ref(),
-        horizon,
-        &projection
-    )
-    .is_err());
+    assert!(
+        Policy::validated(
+            NodeActor {
+                incarnation: 3,
+                ..node
+            },
+            clock.as_ref(),
+            horizon,
+            &projection
+        )
+        .is_err()
+    );
     clock
         .time
         .store(horizon.lease_deadline_nanos, Ordering::Relaxed);
@@ -294,21 +296,25 @@ async fn ingress_tcp_enforces_node_limit_and_joins_streams_before_withdrawal_pro
     assert_eq!(report.closed, [retirement]);
     assert!(report.bound.is_empty());
     closed_stream(&mut client).await;
-    assert!(tokio::time::timeout(LIMIT, TcpStream::connect(address))
-        .await
-        .unwrap()
-        .is_err());
-    assert!(engine
-        .reconcile(
-            horizon,
-            IngressProjection {
-                revision: 1,
-                ..projection
-            },
-            Vec::new()
-        )
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(LIMIT, TcpStream::connect(address))
+            .await
+            .unwrap()
+            .is_err()
+    );
+    assert!(
+        engine
+            .reconcile(
+                horizon,
+                IngressProjection {
+                    revision: 1,
+                    ..projection
+                },
+                Vec::new()
+            )
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

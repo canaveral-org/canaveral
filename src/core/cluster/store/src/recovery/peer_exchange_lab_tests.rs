@@ -72,11 +72,11 @@
 //! never an identity, path, key, receipt or approval.
 
 use super::deployed_copy::rejoin_stage::lab_bridge;
-use super::intake::{approval, sign, NOW};
+use super::intake::{NOW, approval, sign};
 use super::*;
 use crate::recovery::peer_exchange::{
-    enrolled_transport, leaf_key, marker, Endpoint, ExchangeError, Reply, ReplyFate, Request,
-    Served,
+    Endpoint, ExchangeError, Reply, ReplyFate, Request, Served, enrolled_transport, leaf_key,
+    marker,
 };
 use crate::replication::{Peer, PeerIdentity};
 use base64::Engine as _;
@@ -163,9 +163,7 @@ struct Manifest {
 
 /// Fail with a fixed code and nothing else, so no value reaches a log.
 fn check(ok: bool, code: &str) {
-    if !ok {
-        panic!("lab check failed: {code}");
-    }
+    assert!(ok, "lab check failed: {code}");
 }
 
 fn must<T, E>(result: Result<T, E>, code: &str) -> T {
@@ -181,10 +179,10 @@ fn log(role: Role, event: &str) {
         .ok()
         .and_then(|text| text.split_whitespace().next().map(str::to_owned))
         .unwrap_or_else(|| "na".to_owned());
-    let utc = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|time| format!("{}.{:03}", time.as_secs(), time.subsec_millis()))
-        .unwrap_or_else(|_| "na".to_owned());
+    let utc = SystemTime::now().duration_since(UNIX_EPOCH).map_or_else(
+        |_| "na".to_owned(),
+        |time| format!("{}.{:03}", time.as_secs(), time.subsec_millis()),
+    );
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "LAB {} {event} boot={boot} utc={utc}", role.name());
     let _ = out.flush();
@@ -217,8 +215,7 @@ fn environment(name: &str) -> String {
 fn seconds(name: &str, default: u64, most: u64) -> Duration {
     let value = std::env::var(name)
         .ok()
-        .map(|text| text.parse::<u64>().unwrap_or(0))
-        .unwrap_or(default);
+        .map_or(default, |text| text.parse::<u64>().unwrap_or(0));
     check(value > 0 && value <= most, "duration-out-of-range");
     Duration::from_secs(value)
 }

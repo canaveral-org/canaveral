@@ -31,8 +31,7 @@ mod linux {
     const NETWORK_CASE: &str = "containerd_joins_pinned_project_network";
     const DEADLINE_CASE: &str = "containerd_cgroup_watchdog_stops_without_engine_call";
     const FIXTURE: &str = "CNV_CONTAINER_FIXTURE";
-    const IMAGE: &str =
-        "mirror.gcr.io/library/busybox@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478";
+    const IMAGE: &str = "mirror.gcr.io/library/busybox@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478";
     const NAMESPACE: &str = "org-00000000000000000000000000000001";
 
     pub(super) fn require_started(root: &Path, outcome: Result<Outcome, Error>) {
@@ -66,19 +65,21 @@ mod linux {
     impl PinnedNamespace {
         fn create(path: PathBuf) -> Self {
             File::create(&path).unwrap();
-            assert!(Command::new("unshare")
-                .args([
-                    "--net",
-                    "--",
-                    "sh",
-                    "-ec",
-                    "exec mount --bind /proc/self/ns/net \"$1\"",
-                    "fixture",
-                ])
-                .arg(&path)
-                .status()
-                .unwrap()
-                .success());
+            assert!(
+                Command::new("unshare")
+                    .args([
+                        "--net",
+                        "--",
+                        "sh",
+                        "-ec",
+                        "exec mount --bind /proc/self/ns/net \"$1\"",
+                        "fixture",
+                    ])
+                    .arg(&path)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
             Self(path)
         }
     }
@@ -297,10 +298,12 @@ mod linux {
                 value
             );
         }
-        println!("native read-back: aggregate and per-member cgroups, swap, capability sets, OOM score and read-only mounts");
+        println!(
+            "native read-back: aggregate and per-member cgroups, swap, capability sets, OOM score and read-only mounts"
+        );
     }
 
-    pub fn run() {
+    pub(crate) fn run() {
         let arguments: Vec<_> = env::args().skip(1).collect();
         if arguments.iter().any(|arg| arg == "--list") {
             println!("{CASE}: test");
@@ -394,6 +397,7 @@ mod linux {
                     ctr: tool("ctr"),
                     shim: tool("containerd-shim-runc-v2"),
                     runc: tool("runc"),
+                    system_calls: |_| &[],
                 },
                 &floors,
             )
@@ -447,8 +451,8 @@ mod linux {
         }
         if registry_only {
             crate::native_registry::refuses_ambiguous_tar(&root, project);
-            assert!(ctr(&root, &["images", "list", "--quiet"]).is_empty());
-            assert!(ctr(&root, &["containers", "list", "--quiet"]).is_empty());
+            assert_eq!(ctr(&root, &["images", "list", "--quiet"]), "");
+            assert_eq!(ctr(&root, &["containers", "list", "--quiet"]), "");
             let pulled = crate::native_registry::loopback(&root, project, None);
             let image = pulled.image_digest().clone();
             let request = |operation| {
@@ -566,7 +570,7 @@ mod linux {
             runtime.start(request(2, 1), &floors).unwrap(),
             Outcome::Failed(Effect::Start)
         );
-        assert!(ctr(&root, &["tasks", "list", "--quiet"]).trim().is_empty());
+        assert_eq!(ctr(&root, &["tasks", "list", "--quiet"]).trim(), "");
         drop(runtime);
         let mut runtime = open();
         assert_eq!(
@@ -585,10 +589,12 @@ mod linux {
         };
         assert_eq!(running.replica, Lifecycle::Running, "{running:?}");
         assert_eq!(running.members.len(), 2);
-        assert!(running
-            .members
-            .iter()
-            .all(|member| member.lifecycle == Lifecycle::Running));
+        assert!(
+            running
+                .members
+                .iter()
+                .all(|member| member.lifecycle == Lifecycle::Running)
+        );
         check_isolation(&root, &cgroup);
         let usage = runtime.usage_reader(cgroup.clone());
         let used = usage.read(request(4, 1).execution);
@@ -718,7 +724,7 @@ mod linux {
                 .unwrap(),
             Outcome::CachePruned
         );
-        assert!(ctr(&root, &["images", "list", "--quiet"]).trim().is_empty());
+        assert_eq!(ctr(&root, &["images", "list", "--quiet"]).trim(), "");
 
         let network_dir = tempfile::tempdir_in(&root).unwrap();
         std::fs::set_permissions(network_dir.path(), std::fs::Permissions::from_mode(0o700))
@@ -770,7 +776,7 @@ mod linux {
             runtime.start(request(1201, 3), &floors).unwrap(),
             Outcome::Failed(Effect::Start)
         );
-        assert!(ctr(&root, &["tasks", "list", "--quiet"]).trim().is_empty());
+        assert_eq!(ctr(&root, &["tasks", "list", "--quiet"]).trim(), "");
         let watchdog = std::sync::Arc::new(
             runtime
                 .arm_stop_watchdog(
@@ -789,7 +795,7 @@ mod linux {
                 .unwrap(),
             Outcome::Failed(Effect::Start)
         );
-        assert!(ctr(&root, &["tasks", "list", "--quiet"]).trim().is_empty());
+        assert_eq!(ctr(&root, &["tasks", "list", "--quiet"]).trim(), "");
         std::fs::rename(&saved_resolver, &resolver).unwrap();
         require_started(
             &root,
@@ -813,12 +819,14 @@ mod linux {
         // Only the interfaces of the replica's own namespace count.
         let usage = runtime.usage_reader(cgroup.clone());
         assert_eq!(usage.read(request(1203, 3).execution).network, None);
-        assert!(Command::new("nsenter")
-            .arg(format!("--net={}", namespace.0.display()))
-            .args(["ip", "link", "add", "usage0", "type", "dummy"])
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            Command::new("nsenter")
+                .arg(format!("--net={}", namespace.0.display()))
+                .args(["ip", "link", "add", "usage0", "type", "dummy"])
+                .status()
+                .unwrap()
+                .success()
+        );
         assert_eq!(
             usage.read(request(1203, 3).execution).network,
             Some(NetworkTotals::default())
@@ -868,14 +876,18 @@ mod linux {
         let cleared = fresh.clear_foreign_namespace(previous).unwrap();
         assert!(cleared.is_ok(), "namespace clear refused: {cleared:?}");
         assert_eq!(fresh.namespace_claim().unwrap(), NamespaceClaim::Absent);
-        assert!(ctr(&root, &["namespaces", "list", "--quiet"])
-            .lines()
-            .all(|name| name != NAMESPACE));
+        assert!(
+            ctr(&root, &["namespaces", "list", "--quiet"])
+                .lines()
+                .all(|name| name != NAMESPACE)
+        );
         drop(fresh);
         std::fs::remove_dir_all(&rejoined).unwrap();
         println!("the operator clear removed the namespace another journal left behind");
         println!("native task joined its pinned namespace with its read-only resolver");
-        println!("Real containerd and runc ran the pinned OCI fixture; task, cgroup stop proof and owned cache cleanup passed");
+        println!(
+            "Real containerd and runc ran the pinned OCI fixture; task, cgroup stop proof and owned cache cleanup passed"
+        );
     }
 }
 

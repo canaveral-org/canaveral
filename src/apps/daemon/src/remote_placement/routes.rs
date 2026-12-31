@@ -526,10 +526,12 @@ pub(super) mod tests {
         assert!(matches!(created, Applied::Resource(_)), "{created:?}");
         let mut reconciler = PlacementReconciler::new(controller);
         // One that is wanted is left alone.
-        assert!(!reconciler
-            .confirm_vm_removal(&store, None, vm)
-            .await
-            .unwrap());
+        assert!(
+            !reconciler
+                .confirm_vm_removal(&store, None, vm)
+                .await
+                .unwrap()
+        );
         delete(&store, operator, vm).await;
 
         // So is one with a permission to run: a node may still have it.

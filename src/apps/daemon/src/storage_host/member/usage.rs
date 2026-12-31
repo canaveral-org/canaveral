@@ -1,5 +1,5 @@
 //! The space in a mounted volume, as its worker sees it.
-use super::{unavailable, Member, Reply, VolumeAuthority};
+use super::{Member, Reply, VolumeAuthority, unavailable};
 use canaveral_domain::{
     Applied, ErrorCode, Mutation, QueryKind, Store, Version, View, VolumeUsage,
 };

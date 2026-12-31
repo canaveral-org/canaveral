@@ -1,11 +1,11 @@
 use crate::{
-    HealthCheck, ServiceProbeReport, ServiceSpec, MAX_SERVICE_CONTAINERS,
-    SERVICE_OBSERVATION_STALE_SECONDS, SETTLE_SECONDS,
+    HealthCheck, MAX_SERVICE_CONTAINERS, SERVICE_OBSERVATION_STALE_SECONDS, SETTLE_SECONDS,
+    ServiceProbeReport, ServiceSpec,
 };
 use canaveral_domain_cluster::{
-    PermanentObservation, PermanentObservationState, PermanentRun, MAX_API_INTEGER,
+    MAX_API_INTEGER, PermanentObservation, PermanentObservationState, PermanentRun,
 };
-use canaveral_domain_foundation::{issuer_deadline, ErrorCode, Timestamp, Version};
+use canaveral_domain_foundation::{ErrorCode, Timestamp, Version, issuer_deadline};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Health {

@@ -6,9 +6,21 @@ source "$here/group-F.sh"
 source "$here/container-counts.sh"
 
 recovery_page() {
-  [[ $(curl --fail --silent --max-time 4 --cacert "$CVL_REGISTRY/ca.pem"     --resolve "recovery.example.com:443:$1" https://recovery.example.com/cgi-bin/page) == api-online ]]
+  [[ $(curl --fail --silent --max-time 4 --cacert "$CVL_REGISTRY/ca.pem" --resolve "recovery.example.com:443:$1" https://recovery.example.com/cgi-bin/page) == api-online ]]
 }
 ready_stack() { replicas_ready web 3 && replicas_ready api 2; }
+
+apply_recovery_stack() {
+  local web_program='exec httpd -f -p 8080 -h /www'
+  local api_program='mkdir -p /tmp/www; printf "api-online\n" >/tmp/www/backend; exec httpd -f -p 8080 -h /tmp/www'
+  jq -cn --arg image "$CVL_IMAGE" --arg web "$web_program" --arg api "$api_program" '
+    [{name:"web",copies:3,cpu:"0.2",script:$web},{name:"api",copies:2,cpu:"0.15",script:$api}] |
+    map({key:.name,value:{architecture:"x86_64",replicas:.copies,containers:{http:{
+      image:$image,cpu:.cpu,memory:"32MiB",command:["/bin/sh","-ec"],args:[.script],ports:{http:8080}
+    }}}}) | {stack:"https-rejoin",services:from_entries}' >"$app" || return
+  apply "$app" >/dev/null
+}
+
 hosts_serving() {
   local address
   for address in "${addresses[@]}"; do recovery_page "$address" || return; done
@@ -59,7 +71,7 @@ watch_counts() {
   while :; do
     line=
     for slot in 4 5 6; do
-      address=${addresses[slot-4]}
+      address=${addresses[slot - 4]}
       count=$(running_tasks "$address" 2>/dev/null) && [[ $count =~ ^[0-9]+$ ]] || count='?'
       line+="${line:+,}n$slot:$count"
     done
@@ -92,7 +104,7 @@ scenario() {
   : "${CVL_POWER:?}"
   local address node index slot service txt dns route generation
   local lost_slot lost_address lost_node old_boot old_copies loss_started loss_ended boot_started
-  local web_program api_program visitor cut_done lost_copies counts_file=$scratch/counts rejoined_ok=0
+  local visitor cut_done lost_copies counts_file=$scratch/counts rejoined_ok=0
   local -a addresses=() host_nodes=() claim_nodes=() ordered=()
   local logfile=$scratch/https-visits
   step='configure the local HTTPS authority on the installed control nodes'
@@ -108,14 +120,7 @@ scenario() {
   done
   step='deploy web and API together from a stack and publish HTTPS'
   grant_ingress
-  web_program='exec httpd -f -p 8080 -h /www'
-  api_program='mkdir -p /tmp/www; printf "api-online\n" >/tmp/www/backend; exec httpd -f -p 8080 -h /tmp/www'
-  jq -cn --arg image "$CVL_IMAGE" --arg web "$web_program" --arg api "$api_program" '
-    [{name:"web",copies:3,cpu:"0.2",script:$web},{name:"api",copies:2,cpu:"0.15",script:$api}] |
-    map({key:.name,value:{architecture:"x86_64",replicas:.copies,containers:{http:{
-      image:$image,cpu:.cpu,memory:"32MiB",command:["/bin/sh","-ec"],args:[.script],ports:{http:8080}
-    }}}}) | {stack:"https-rejoin",services:from_entries}' >"$app"
-  apply "$app" >/dev/null
+  apply_recovery_stack
   service=$(cli service show web | jq -er .id)
   route_spec "$service" recovery recovery.example.com >"$scratch/route"
   route=$(cat /proc/sys/kernel/random/uuid)
@@ -128,7 +133,9 @@ scenario() {
 
   publication() {
     wait_for 150 ready_stack || return
-    if ! wait_for 120 hosts_serving; then show_pages; return 1; fi
+    if ! wait_for 120 hosts_serving; then
+      show_pages; return 1
+    fi
     wait_for 30 same_task_counts || return
     printf 'services=2 ready_web=3 ready_api=2 answering_addresses=3 tasks=%s' "$(task_counts)"
   }

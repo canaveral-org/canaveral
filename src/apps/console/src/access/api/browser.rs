@@ -3,12 +3,12 @@
 use std::{future::Future, path::PathBuf};
 
 use canaveral_sdk::{
-    types::{Id, SessionPut, SessionPutDelivery},
     ApiOrigin, CanaveralClient, ConfigError, Credentials, Error, ErrorCode, Uuid,
+    types::{Id, SessionPut, SessionPutDelivery},
 };
 use gpui_kit::Context;
 
-use super::{client_options, Session};
+use super::{Session, client_options};
 /// The names of what is kept for the account in [`super::places`].
 const KEPT: [&str; 4] = [
     "console-place",

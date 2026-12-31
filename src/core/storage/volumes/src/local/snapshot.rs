@@ -11,12 +11,12 @@
 //! reason that a service finds its disk full.
 
 use super::{
-    no_space, usage, Action, CopyId, Entry, Error, Floors, Identity, Journal, Limits, LocalVolumes,
-    MarkerState, Refusal, Root, VolumeId,
+    Action, CopyId, Entry, Error, Floors, Identity, Journal, Limits, LocalVolumes, MarkerState,
+    Refusal, Root, VolumeId, no_space, usage,
 };
 use crate::disk::{
-    full_sync, marker, private, read_attribute, read_attributes, try_exclusive, write_attribute,
-    MARGIN,
+    MARGIN, full_sync, marker, private, read_attribute, read_attributes, try_exclusive,
+    write_attribute,
 };
 use rustix::{
     fs::{self, AtFlags, FlockOperation, Mode, OFlags, SeekFrom, XattrFlags},
@@ -43,7 +43,7 @@ use uuid::Uuid;
 mod changes;
 
 pub use changes::Writes;
-use changes::{copy_parts, rehash, Changes};
+use changes::{Changes, copy_parts, rehash};
 
 pub(crate) const DIRECTORY: &str = ".snapshots";
 /// The copy whose filesystem this disk holds. Absent on a disk that was
@@ -541,7 +541,7 @@ impl Snapshots {
                 if (snapshot.source.volume, snapshot.source.copy)
                     == (source.identity.volume, source.identity.copy) =>
             {
-                return Ok(snapshot)
+                return Ok(snapshot);
             }
             Err(SnapshotError::Missing) => {}
             Ok(_) => return Err(SnapshotError::Conflict),
@@ -575,7 +575,7 @@ impl Snapshots {
             })
     }
 
-    #[allow(clippy::too_many_arguments)] // Only `create` calls it.
+    #[allow(clippy::too_many_arguments, reason = "only `create` calls it")]
     fn build(
         &self,
         id: SnapshotId,
@@ -703,8 +703,8 @@ impl Snapshots {
         };
         let payload = serde_json::to_vec(&snapshot).map_err(|_| Error::Journal)?;
         for (name, parts) in [
-            (DIGESTS, [&table[..], &[], &[]]),
-            (MANIFEST, [MAGIC, &Sha256::digest(&payload)[..], &payload]),
+            (DIGESTS, [(&*table), &[], &[]]),
+            (MANIFEST, [MAGIC, (&*Sha256::digest(&payload)), &payload]),
         ] {
             let mut file = pending.file(name)?;
             for part in parts {
@@ -1092,7 +1092,7 @@ fn read_manifest(folder: &Root, id: SnapshotId) -> Result<Snapshot> {
     bytes
         .strip_prefix(MAGIC)
         .and_then(|body| body.split_at_checked(32))
-        .filter(|(checksum, payload)| *checksum == &Sha256::digest(payload)[..])
+        .filter(|(checksum, payload)| *checksum == &*Sha256::digest(payload))
         .and_then(|(_, payload)| serde_json::from_slice::<Snapshot>(payload).ok())
         .filter(|snapshot| snapshot.id == id)
         .ok_or(SnapshotError::Damaged)
@@ -1252,7 +1252,10 @@ fn clone_file(_: &File, _: &File) -> Result<()> {
 }
 
 /// Drop a flushed file from memory, so that the next read asks the disk.
-#[cfg_attr(target_os = "macos", allow(clippy::unnecessary_wraps))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(clippy::unnecessary_wraps, reason = "other platforms can fail here")
+)]
 fn forget(file: &File) -> Result<()> {
     #[cfg(target_os = "linux")]
     fs::fadvise(file, 0, None, fs::Advice::DontNeed)?;

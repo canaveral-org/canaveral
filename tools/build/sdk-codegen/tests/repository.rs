@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use canaveral_sdk_codegen::{
-    check, generate, methods, operations, CONTRACT, OUTPUT_DIR, REFERENCE_PATH,
+    CONTRACT, OUTPUT_DIR, REFERENCE_PATH, check, generate, methods, operations,
 };
 
 fn repo() -> PathBuf {
@@ -333,9 +333,11 @@ fn reference_ids(reference: &str) -> Vec<String> {
 fn the_reference_names_the_operations_of_the_routes_both_ways() {
     let files = generate(&contract()).unwrap();
     let reference = generated(&files, "api-reference.md");
-    assert!(files
-        .iter()
-        .any(|(path, _)| path == Path::new(REFERENCE_PATH)));
+    assert!(
+        files
+            .iter()
+            .any(|(path, _)| path == Path::new(REFERENCE_PATH))
+    );
     let routes = generated(&files, "routes.rs");
     let mut routed: Vec<String> = routes
         .lines()

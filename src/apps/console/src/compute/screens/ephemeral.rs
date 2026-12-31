@@ -6,15 +6,15 @@
 use std::rc::Rc;
 
 use canaveral_sdk::types::{EphemeralPlacement, EphemeralRequest, EphemeralState, Id};
-#[cfg(not(target_arch = "wasm32"))]
-use gpui_kit::{div, px, Focusable as _};
 use gpui_kit::{
     AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Subscription, WeakEntity, Window,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use gpui_kit::{Focusable as _, div, px};
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{self, ButtonKind, ButtonState, Gap},
     model::{look::Kind, specs, text::queue as words},
 };
@@ -26,7 +26,7 @@ use crate::{
 
 use super::{
     change_dialog::{self, Change, ChangeDialog},
-    permanent::{field, Reload},
+    permanent::{Reload, field},
 };
 
 /// How tall a simulator's screen is drawn at most.
@@ -219,7 +219,7 @@ impl EphemeralScreen {
                     (connection.read(cx).state().clone(), &this.screen)
                 {
                     screen.view.update(cx, |view, cx| {
-                        view.show(picture.width, picture.height, picture.pixels.clone(), cx)
+                        view.show(picture.width, picture.height, picture.pixels.clone(), cx);
                     });
                 }
                 cx.notify();

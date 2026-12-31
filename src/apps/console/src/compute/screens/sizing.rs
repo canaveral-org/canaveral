@@ -4,16 +4,16 @@
 
 use canaveral_sdk::types::ServiceSpec;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, App, Context, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Toggled, Window,
+    AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Toggled, Window, div, prelude::FluentBuilder as _, px, rgb, svg,
 };
 
 use crate::{
     kit::{self, Field},
     model::{
         errors::Wording,
-        look::{share, Kind, Tone},
+        look::{Kind, Tone, share},
         palette::Rgb,
         service_create::{self as form, Machines, Size},
         text::new_service as words,
@@ -332,7 +332,7 @@ pub(super) struct Drawing<'a, V> {
 
 impl<V: 'static> Drawing<'_, V> {
     /// How many copies, drawn, and how much each of them gets.
-    pub fn parts(&self, sizing: &Sizing, cx: &Context<V>) -> Vec<AnyElement> {
+    pub(super) fn parts(&self, sizing: &Sizing, cx: &Context<V>) -> Vec<AnyElement> {
         let several = sizing.containers.len() > 1;
         // Who may not know the machines hears nothing of them.
         let largest = self.machines.largest();

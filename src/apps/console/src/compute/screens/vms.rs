@@ -8,12 +8,12 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{Id, PermanentVmConfigArchitecture, VmResource};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window, div,
 };
 
 use crate::{
-    api::{self, live, Kind, Live, Session},
+    api::{self, Kind, Live, Session, live},
     kit::{self, MainAction, OnSelect, Symbol},
     model::{
         look,
@@ -25,10 +25,10 @@ use crate::{
 };
 
 use super::{
+    Navigate,
     change_dialog::{self, Change, ChangeDialog, ChoiceSpec, Form, Values},
     permanent::{self, field},
     scope::ProjectChoice,
-    Navigate,
 };
 
 /// The project chosen, and its virtual machines.

@@ -1,9 +1,9 @@
-use canaveral_sdk::{types::SettingPatch, ErrorCode};
-use gpui_kit::{test::TestWindowExt as _, AppContext as _};
+use canaveral_sdk::{ErrorCode, types::SettingPatch};
+use gpui_kit::{AppContext as _, test::TestWindowExt as _};
 use serde_json::json;
 
-use super::{common, errors, retype, screen, setting_action, visit, Route, TestAppContext};
-use common::daemon::{shows, wait_for_screen, Installation};
+use super::{Route, TestAppContext, common, errors, retype, screen, setting_action, visit};
+use common::daemon::{Installation, shows, wait_for_screen};
 
 #[gpui_kit::test]
 async fn cluster_settings_reject_a_value_then_follow_changes_from_both_clients(

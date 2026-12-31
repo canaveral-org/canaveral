@@ -13,11 +13,11 @@ use canaveral_console::{
     kit,
 };
 use gpui_kit::{
-    canvas, div, point, px, size, App, AppContext as _, Bounds, Context, Entity, FileDropEvent,
-    IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseEvent, MouseExitEvent,
-    MouseMoveEvent, MousePressureEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels,
-    PlatformInput, Point, Render, Result, ScrollDelta, ScrollEvent, Styled as _, TitlebarOptions,
-    TouchPhase, Window, WindowBounds, WindowOptions,
+    App, AppContext as _, Bounds, Context, Entity, FileDropEvent, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseEvent, MouseExitEvent, MouseMoveEvent, MousePressureEvent,
+    MouseUpEvent, ParentElement as _, PinchEvent, Pixels, PlatformInput, Point, Render, Result,
+    ScrollDelta, ScrollEvent, Styled as _, TitlebarOptions, TouchPhase, Window, WindowBounds,
+    WindowOptions, canvas, div, point, px, size,
 };
 
 const BLOCKS: u64 = 500;
@@ -142,7 +142,7 @@ fn failed(message: &str) -> ! {
     finish(Err(io::Error::other(message).into()));
 }
 
-pub fn run() -> ! {
+pub(crate) fn run() -> ! {
     if cfg!(debug_assertions) {
         eprintln!("Debug build. Run with --release to measure performance.");
     }
@@ -353,7 +353,9 @@ impl Script {
             .into());
         }
         println!("{BLOCKS} blocks, {LINES} lines, 1280×800 points.");
-        println!("Timing uses GPUI callbacks before drawing and cannot detect a frame drawn without being shown.");
+        println!(
+            "Timing uses GPUI callbacks before drawing and cannot detect a frame drawn without being shown."
+        );
         match self.refresh {
             Some(refresh) => println!(
                 "Maximum display refresh: {:.2} Hz",
@@ -366,7 +368,11 @@ impl Script {
         }
         println!(
             "60 frames per second in every part: {}. That is an average of at least 59, at most 1% of the frames after more than 25 ms, and none after more than 100 ms.",
-            if self.times.iter().all(|times| holds_60(times)) { "yes" } else { "no" }
+            if self.times.iter().all(|times| holds_60(times)) {
+                "yes"
+            } else {
+                "no"
+            }
         );
         Ok(())
     }
@@ -541,7 +547,7 @@ fn summary(times: &mut [Duration], refresh: Option<Duration>) -> String {
     times.sort_unstable();
     let frames = times.len();
     let ms = |index: usize| times[index].as_secs_f64() * 1_000.;
-    let median = (ms((frames - 1) / 2) + ms(frames / 2)) / 2.;
+    let median = f64::midpoint(ms((frames - 1) / 2), ms(frames / 2));
     let at = |percent: usize| ms((frames * percent).div_ceil(100) - 1);
     let late = |interval: Duration| {
         let count = times.iter().filter(|&&time| time > interval).count();
@@ -554,7 +560,11 @@ fn summary(times: &mut [Duration], refresh: Option<Duration>) -> String {
         refresh.map_or_else(|| "n/a".into(), |interval| late(interval.mul_f64(1.5)));
     format!(
         "{:.1} frames per second, {frames} frames, median {median:.2} ms, p95 {:.2} ms, p99 {:.2} ms, worst {:.2} ms, over 1.5 intervals at maximum refresh {missed_refresh}, over 25 ms {}",
-        rate(times), at(95), at(99), at(100), late(TARGET_DEADLINE),
+        rate(times),
+        at(95),
+        at(99),
+        at(100),
+        late(TARGET_DEADLINE),
     )
 }
 

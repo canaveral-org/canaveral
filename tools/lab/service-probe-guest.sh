@@ -63,9 +63,9 @@ HELP
 # clock, as JSON members.
 stamps() {
   local boot=unknown up=0 realtime
-  read -r boot < "$proc/sys/kernel/random/boot_id" || boot=unknown
+  read -r boot <"$proc/sys/kernel/random/boot_id" || boot=unknown
   [[ $boot =~ $uuid_re ]] || boot=unknown
-  read -r up _ < "$proc/uptime" || up=0
+  read -r up _ <"$proc/uptime" || up=0
   if [[ $up =~ ^([0-9]{1,10})\.([0-9]{2})$ ]]; then
     up="$((10#${BASH_REMATCH[1]}))${BASH_REMATCH[2]}0000000"
   else
@@ -848,7 +848,7 @@ guard() {
     refuse guard "missing the root-owned 0600 disposable guest marker $marker"
   virt=$(systemd-detect-virt --vm 2>/dev/null || true)
   [[ -n $virt && $virt != none ]] || refuse guard 'systemd-detect-virt reports no virtual machine'
-  read -r hostname < "$proc/sys/kernel/hostname" || hostname=
+  read -r hostname <"$proc/sys/kernel/hostname" || hostname=
   [[ $hostname == "lima-$guest" ]] || refuse guard "the hostname is not lima-$guest"
   local tool
   for tool in nsenter setpriv ip timeout readlink stat awk grep head env date; do
@@ -866,7 +866,7 @@ netns_inode() {
 
 start_ticks() {
   local line rest fields
-  read -r line < "$proc/$1/stat" || return 1
+  read -r line <"$proc/$1/stat" || return 1
   rest=${line##*) }
   read -r -a fields <<<"$rest"
   [[ ${fields[19]:-} =~ ^[0-9]{1,20}$ ]] || return 1
@@ -894,7 +894,7 @@ host_netns_inodes() {
     if [[ -e $path ]]; then stat -L -c '%i' -- "$path" 2>/dev/null || true; fi
   done
   for path in "$proc"/[0-9]*; do
-    read -r comm < "$path/comm" 2>/dev/null || continue
+    read -r comm <"$path/comm" 2>/dev/null || continue
     if [[ $comm == canaverald || $comm == containerd ]]; then
       inode=$(netns_inode "${path##*/}") && printf '%s\n' "$inode"
     fi
@@ -902,7 +902,9 @@ host_netns_inodes() {
 }
 
 main() {
-  if [[ ${1:-} == --help ]]; then usage; exit 0; fi
+  if [[ ${1:-} == --help ]]; then
+    usage; exit 0
+  fi
   guest=${1:-}
   guard
   local client fields namespace task socket ctr uid tasks row pid status inode host address addresses links routes
@@ -914,7 +916,13 @@ main() {
     env -i LC_ALL=C "$node" -e "$client" "$check_mode" "$@"); then
     refuse usage 'invalid arguments, see --help' 2
   fi
-  { read -r namespace; read -r task; read -r socket; read -r ctr; read -r uid; } <<<"$fields"
+  {
+    read -r namespace
+    read -r task
+    read -r socket
+    read -r ctr
+    read -r uid
+  } <<<"$fields"
   [[ -S $socket && ! -L $socket && $(stat -c '%u' -- "$socket") == 0 ]] ||
     refuse identity 'the private containerd socket is missing or not owned by root'
   [[ -x $ctr && -f $ctr ]] || refuse identity 'the ctr binary is missing'
@@ -951,7 +959,7 @@ main() {
   [[ $search =~ ^[a-z0-9.]{1,63}( [a-z0-9.]{1,63}){0,5}$ ]] || search=-
   cgroup=$(awk -F: '$1 == "0" {print $3; exit}' "$proc/$pid/cgroup" 2>/dev/null) || true
   [[ $cgroup =~ ^/[A-Za-z0-9._:@/-]{0,511}$ ]] || cgroup=-
-  read -r boot < "$proc/sys/kernel/random/boot_id"
+  read -r boot <"$proc/sys/kernel/random/boot_id"
 
   # Addresses of every running task of the namespace on this guest, so the
   # record shows which replica is local.
@@ -959,7 +967,7 @@ main() {
   while read -r _ other_pid other_status; do
     [[ $other_status == RUNNING && $other_pid =~ ^[1-9][0-9]{0,9}$ ]] || continue
     count=$((count + 1))
-    (( count <= max_tasks )) || break
+    ((count <= max_tasks)) || break
     other_inode=$(netns_inode "$other_pid") || continue
     [[ $other_inode != "$(netns_inode 1)" ]] || continue
     other_address=$(task_address "$other_pid" | head -n 1) || continue

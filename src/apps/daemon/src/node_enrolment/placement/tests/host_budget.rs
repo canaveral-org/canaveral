@@ -3,7 +3,7 @@
 //! container and the requests of each start. The loop and the pace of the
 //! volume worker are the real ones; control and the containers are played.
 use super::*;
-use canaverald::member_volumes::{Haste, EXTRA_PAUSE};
+use canaverald::member_volumes::{EXTRA_PAUSE, Haste};
 use std::sync::{Arc, Mutex};
 use tokio::time::Instant;
 
@@ -186,8 +186,8 @@ impl Containers {
                     let mut world = world.lock().unwrap();
                     world.send();
                     world.send();
-                    world.observed.insert(permit, RemoteResult::Accepted);
-                }
+                    world.observed.insert(permit, RemoteResult::Accepted)
+                };
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let mut world = world.lock().unwrap();
                 world.send();

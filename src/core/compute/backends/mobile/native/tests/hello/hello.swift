@@ -1,7 +1,7 @@
 import CoreLocation
+import os
 import SwiftUI
 import UserNotifications
-import os
 
 /// Shows what the device tells an app, so that a test can read it from the screen.
 @Observable final class Device: NSObject, CLLocationManagerDelegate, UNUserNotificationCenterDelegate {

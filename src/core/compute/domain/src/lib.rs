@@ -8,8 +8,8 @@ use canaveral_domain_cluster::{
     PermanentReservation, PermanentWork, ReportPermit, Resources, WorkloadKind,
 };
 use canaveral_domain_foundation::{
-    architecture, attachments, ErrorCode, ImageRef, PermanentState, ProjectScope, SecretRef,
-    Version, VolumeRef,
+    ErrorCode, ImageRef, PermanentState, ProjectScope, SecretRef, Version, VolumeRef, architecture,
+    attachments,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

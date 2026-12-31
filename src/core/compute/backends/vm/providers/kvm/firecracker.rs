@@ -2,7 +2,7 @@
 use crate::{Architecture, Boot, DriverError, ErrorCode, Network, Result, VmSpec};
 #[cfg(any(test, target_os = "linux"))]
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io;
 
 pub use crate::engine_store::verify_digest as verify_engine;

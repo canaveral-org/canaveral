@@ -1,7 +1,7 @@
-use canaveral_sdk::{types::NodePatch, ErrorCode, ListOptions};
+use canaveral_sdk::{ErrorCode, ListOptions, types::NodePatch};
 
-use super::{click, common, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use super::{Route, TestAppContext, click, common, visit};
+use common::daemon::{Installation, next_poll, shows};
 
 #[gpui_kit::test]
 async fn the_map_keeps_the_control_node_current_while_its_panel_is_open(cx: &mut TestAppContext) {

@@ -118,19 +118,21 @@ exec '{quoted_executable}' --exact {CHILD}
     assert_eq!(fs::read(dir.path().join("rotated")).unwrap(), b"+");
     connector.stop(Instant::now() + STOP_PERIOD).await.unwrap();
     assert_eq!(*status.borrow(), Status::Stopped);
-    assert!(fs::read_dir(dir.path()).unwrap().all(|file| !file
-        .unwrap()
-        .file_name()
-        .to_string_lossy()
-        .starts_with(TOKEN_PREFIX)));
+    assert!(fs::read_dir(dir.path()).unwrap().all(|file| {
+        !file
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(TOKEN_PREFIX)
+    }));
     assert!(TcpStream::connect(driver.metrics).await.is_err());
 }
 
 #[tokio::test]
 async fn occupied_metrics_port_is_reported_and_triggers_unit_cleanup() {
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     };
     let dir = tempfile::tempdir().unwrap();
     let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

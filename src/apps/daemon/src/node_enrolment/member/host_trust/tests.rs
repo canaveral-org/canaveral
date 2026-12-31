@@ -1,6 +1,6 @@
 use super::*;
 use crate::node_enrolment::control::renewal_tests::heartbeat_tls;
-use canaverald::control_proof::{attest, CheckpointEvidence, Refusal};
+use canaverald::control_proof::{CheckpointEvidence, Refusal, attest};
 
 struct Committed(Checkpoint);
 

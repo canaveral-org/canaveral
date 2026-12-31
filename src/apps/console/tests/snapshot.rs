@@ -3,17 +3,17 @@
 
 // The test draws two of the fake sessions, and the example offers all of them.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 #[path = "../examples/snapshot/render.rs"]
 mod render;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 #[path = "../examples/canvas/render.rs"]
 mod canvas;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 #[path = "../examples/canvas/samples/mod.rs"]
 mod samples;
 
@@ -30,7 +30,7 @@ fn main() {
         palette::{Appearance, Contrast, Palette, Rgb},
         route::Route,
     };
-    use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
+    use render::{FakeService, FakeSession, Snapshot, Step, render, render_pieces};
 
     let mut images = Vec::new();
     for (appearance, scale, session) in [
@@ -327,7 +327,7 @@ fn parts_picture() {
         palette::{Appearance, Contrast},
         route::Route,
     };
-    use render::{render_parts, FakeService, FakeSession, Snapshot};
+    use render::{FakeService, FakeSession, Snapshot, render_parts};
     let image = render_parts(&Snapshot {
         route: Route::Projects,
         appearance: Appearance::Light,
@@ -359,7 +359,7 @@ fn parts_picture() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn service_pictures() {
     use canaveral_console::model::palette::{Appearance, Contrast};
-    use render::{render, FakeService, FakeSession, Snapshot, Step};
+    use render::{FakeService, FakeSession, Snapshot, Step, render};
     let output = std::env::var_os("CANAVERAL_CANVAS_SNAPSHOTS").map(std::path::PathBuf::from);
     for (name, appearance, contrast, text_size, size, tab) in [
         (
@@ -456,7 +456,7 @@ fn service_pictures() {
 fn reviewed_service_pictures() {
     use canaveral_console::model::palette::{Appearance, Contrast, Palette, Rgb};
     use canaveral_console::service_panel::model::text as words;
-    use render::{render, FakeService, FakeSession, Snapshot, Step};
+    use render::{FakeService, FakeSession, Snapshot, Step, render};
 
     let press = |key: &str| Step::Press(key.into());
     let focus = |name: &str| Step::Focus(name.into());
@@ -596,7 +596,7 @@ fn reviewed_service_pictures() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn joined_panel_pictures() {
     use canaveral_console::model::palette::{Appearance, Contrast};
-    use render::{render, FakeService, FakeSession, Snapshot, Step};
+    use render::{FakeService, FakeSession, Snapshot, Step, render};
 
     let output = std::env::var_os("CANAVERAL_CANVAS_SNAPSHOTS").map(|path| {
         let path = std::path::PathBuf::from(path).join("joined");
@@ -693,7 +693,7 @@ fn joined_panel_pictures() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn project_pictures() {
     use canaveral_console::model::palette::{Appearance, Contrast};
-    use render::{render, FakeService, FakeSession, Snapshot, Step};
+    use render::{FakeService, FakeSession, Snapshot, Step, render};
 
     let output = std::env::var_os("CANAVERAL_CANVAS_SNAPSHOTS").map(std::path::PathBuf::from);
     if let Some(output) = &output {
@@ -857,8 +857,8 @@ fn canvas_pictures() {
         let palette = Palette::of(appearance, Contrast::Usual);
         let card = colour(palette.chrome);
         let readout = match appearance {
-            Appearance::Light => Rgb(0x99500f),
-            Appearance::Dark => Rgb(0xeda06a),
+            Appearance::Light => Rgb(0x0099_500f),
+            Appearance::Dark => Rgb(0x00ed_a06a),
         };
         let readout = palette.firm(Contrast::Usual, readout);
         for moment in [Moment::Rest, Moment::Fits] {
@@ -902,7 +902,7 @@ fn canvas_pictures() {
                     (columns((199, 84), blue), columns((199, 198), green), 212.),
                     (columns((619, 142), amber), columns((619, 263), amber), 632.),
                 ] {
-                    let middle = |(left, right)| (left + right) / 2.;
+                    let middle = |(left, right)| f32::midpoint(left, right);
                     let (icon, mark) = (middle(icon), middle(mark));
                     assert!(
                         (icon - expected).abs() <= 1.,
@@ -962,7 +962,7 @@ fn waiting_pictures() {
         },
     };
     use gpui_kit::test::TestWindowExt as _;
-    use render::{render, FakeService, FakeSession, Snapshot, Step};
+    use render::{FakeService, FakeSession, Snapshot, Step, render};
 
     let output = std::env::var_os("CANAVERAL_THEME_SNAPSHOTS").map(std::path::PathBuf::from);
     if let Some(output) = &output {

@@ -159,15 +159,20 @@ bad_usage() {
   exit 2
 }
 
-if [[ $# == 0 || ( $# == 1 && $1 == --help ) ]]; then
+if [[ $# == 0 || ($# == 1 && $1 == --help) ]]; then
   usage
   exit 0
 fi
 verb=$1
 case "$verb" in
-  create|start|stop|destroy|list|clean|sync|run|forward|container-runtime|networks-native|mesh-native|executor-native|fault|fault-group|fault-heal)
-    if [[ $# == 2 && $2 == --help ]]; then usage; exit 0; fi ;;
-  stage|boot-probe|renewal-probe|maintenance-probe|move-probe|proof4|soak|drain-move|deploy|reset|workload|workload-status|apply-timing|apply-pair-timing) if [[ $# == 2 && $2 == --help ]]; then usage; exit 0; fi ;;
+  create | start | stop | destroy | list | clean | sync | run | forward | container-runtime | networks-native | mesh-native | executor-native | fault | fault-group | fault-heal)
+    if [[ $# == 2 && $2 == --help ]]; then
+      usage; exit 0
+    fi
+    ;;
+  stage | boot-probe | renewal-probe | maintenance-probe | move-probe | proof4 | soak | drain-move | deploy | reset | workload | workload-status | apply-timing | apply-pair-timing) if [[ $# == 2 && $2 == --help ]]; then
+    usage; exit 0
+  fi ;;
   *) bad_usage "unknown verb: $verb" ;;
 esac
 # D125: guests named with the previous cnv-lab- prefix, their pending creates
@@ -186,10 +191,13 @@ refuse_legacy() {
 }
 legacy_args=()
 case $verb in
-  list|deploy|reset|fault-heal|workload-status|apply-timing|apply-pair-timing) ;;
+  list | deploy | reset | fault-heal | workload-status | apply-timing | apply-pair-timing) ;;
   fault) legacy_args=("${2:-}" "${3:-}") ;;
-  fault-group) IFS=, read -r -a legacy_args <<< "${2:-},${3:-}" ;;
-  workload) legacy=${5:-}; legacy_args=("${legacy#--prepare-host=}") ;;
+  fault-group) IFS=, read -r -a legacy_args <<<"${2:-},${3:-}" ;;
+  workload)
+    legacy=${5:-}
+    legacy_args=("${legacy#--prepare-host=}")
+    ;;
   *) legacy_args=("${2:-}") ;;
 esac
 for legacy in ${legacy_args[@]+"${legacy_args[@]}"}; do
@@ -207,9 +215,9 @@ case "$verb" in
     fi
     ;;
   list) [[ $# == 1 ]] || bad_usage 'list takes no arguments' ;;
-  start|stop|destroy|clean|container-runtime) [[ $# == 2 ]] || bad_usage "$verb requires NAME" ;;
+  start | stop | destroy | clean | container-runtime) [[ $# == 2 ]] || bad_usage "$verb requires NAME" ;;
   reset)
-    [[ ( $# == 2 || ( $# == 3 && $3 =~ ^--voters=[1-4]$ ) ) && $2 == --confirm ]] ||
+    [[ ($# == 2 || ($# == 3 && $3 =~ ^--voters=[1-4]$)) && $2 == --confirm ]] ||
       bad_usage 'reset requires --confirm [--voters=N] with N from 1 to 4'
     voters=4
     if [[ $# == 3 ]]; then voters=${3#--voters=}; fi
@@ -271,12 +279,12 @@ case "$verb" in
     [[ ${CANAVERAL_LAB_PROFILE:-} == phase1 ]] || bad_usage 'proof4 requires the phase1 profile'
     ;;
   soak)
-    [[ ( $# == 5 || ( ( $# == 6 || ( $# == 7 && -f $7 ) ) && $6 =~ ^[1-9][0-9]{2,3}$ && $6 -ge 300 && $6 -le 3600 ) ) &&
-       $2 == cvl-lab-h[12] && -f $3 && $4 =~ ^[0-9a-f-]{36}$ && -n $5 && $5 != -* ]] ||
+    [[ ($# == 5 || (($# == 6 || ($# == 7 && -f $7)) && $6 =~ ^[1-9][0-9]{2,3}$ && $6 -ge 300 && $6 -le 3600)) &&
+      $2 == cvl-lab-h[12] && -f $3 && $4 =~ ^[0-9a-f-]{36}$ && -n $5 && $5 != -* ]] ||
       bad_usage 'soak requires HOST DEPLOY_RECEIPT WORKLOAD_ID EVIDENCE_DIR [SECONDS [LOSS_PROFILE]], with SECONDS from 300 to 3600'
     [[ ${CANAVERAL_LAB_PROFILE:-} == phase1 ]] || bad_usage 'soak requires the phase1 profile'
     ;;
-  apply-timing|apply-pair-timing)
+  apply-timing | apply-pair-timing)
     timing_options=()
     if [[ ${2:-} == --spare* ]]; then
       [[ $verb == apply-timing && $2 == --spare=cvl-lab-c4 ]] ||
@@ -294,7 +302,7 @@ case "$verb" in
       [[ -f $measurement ]] || bad_usage "$verb requires a file for each measurement receipt"
     done
     ;;
-  workload|workload-status)
+  workload | workload-status)
     prepare_host=
     if [[ $verb == workload && $# == 5 && $5 == --prepare-host=* ]]; then
       [[ $5 =~ ^--prepare-host=cvl-lab-h[12]$ ]] || bad_usage '--prepare-host takes cvl-lab-h1 or cvl-lab-h2'
@@ -305,7 +313,7 @@ case "$verb" in
       bad_usage "$verb requires DEPLOY_RECEIPT DESCRIPTOR VM_UUID"
     [[ ${CANAVERAL_LAB_PROFILE:-} == phase1 ]] || bad_usage "$verb requires the phase1 profile"
     ;;
-  boot-probe|renewal-probe|maintenance-probe)
+  boot-probe | renewal-probe | maintenance-probe)
     if [[ $verb == maintenance-probe ]]; then
       [[ $# == 9 && -f $8 ]] || bad_usage 'maintenance-probe requires the pinned phase1.json and CASE after the media arguments'
       [[ $9 == pre-ack || $9 == extension || $9 == session ]] || bad_usage 'maintenance-probe CASE must be pre-ack, extension or session'
@@ -325,15 +333,15 @@ case "$verb" in
     [[ ${CANAVERAL_LAB_PROFILE:-} == phase1 ]] || bad_usage 'stage requires the phase1 profile'
     ;;
   sync) [[ $# == 3 || $# == 4 ]] || bad_usage 'sync requires NAME WORKTREE [REF]' ;;
-  networks-native|mesh-native|executor-native) [[ $# == 4 && -n $4 ]] || bad_usage "$verb requires NAME WORKTREE REF" ;;
+  networks-native | mesh-native | executor-native) [[ $# == 4 && -n $4 ]] || bad_usage "$verb requires NAME WORKTREE REF" ;;
   run) [[ $# -ge 4 ]] || bad_usage 'run requires NAME [--root] -- COMMAND [ARG...]' ;;
   forward) [[ $# == 4 ]] || bad_usage 'forward requires NAME HOST_PORT GUEST_PORT' ;;
   fault) [[ $# == 5 || $# == 6 ]] || bad_usage 'fault requires NAME PEER MODE EVIDENCE_DIR [SECONDS]' ;;
   fault-group)
     [[ $# == 7 && $2 =~ ^cvl-lab-[ch][1-4](,cvl-lab-[ch][1-4])*$ &&
-       $3 =~ ^cvl-lab-[ch][1-4](,cvl-lab-[ch][1-4])*$ && $6 != -* && -n $6 &&
-       $7 =~ ^[1-9][0-9]{0,2}$ && $7 -le 300 ]] || bad_usage 'invalid fault-group arguments; see --help'
-    case $4 in paths|paths-one-way|raft-requests-one-way) ;; *) bad_usage 'unknown fault-group mode' ;; esac
+      $3 =~ ^cvl-lab-[ch][1-4](,cvl-lab-[ch][1-4])*$ && $6 != -* && -n $6 &&
+      $7 =~ ^[1-9][0-9]{0,2}$ && $7 -le 300 ]] || bad_usage 'invalid fault-group arguments; see --help'
+    case $4 in paths | paths-one-way | raft-requests-one-way) ;; *) bad_usage 'unknown fault-group mode' ;; esac
     ;;
   fault-heal) [[ $# == 2 && $2 =~ ^[0-9a-f]{32}$ ]] || bad_usage 'fault-heal requires a cut ID' ;;
 esac
@@ -354,7 +362,7 @@ if [[ $verb != list && $verb != deploy && $verb != reset && $verb != fault-group
 fi
 
 guest_env=(env)
-valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
+valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (($1 <= 65535)); }
 if [[ $verb == forward ]]; then
   if ! valid_port "$1" || ! valid_port "$2"; then
     bad_usage 'ports must be decimal integers from 1 to 65535'
@@ -372,10 +380,11 @@ if [[ $verb == fault ]]; then
   valid_name "$1" && [[ $1 != "$name" ]] || bad_usage 'fault requires a different, valid peer guest name'
   [[ -n $3 && $3 != -* ]] || bad_usage 'fault requires a new evidence directory'
   case $2 in
-    partition|partition-one-way|daemon-pause|vm-pause)
+    partition | partition-one-way | daemon-pause | vm-pause)
       [[ $# == 4 && $4 =~ ^[1-9][0-9]{0,2}$ ]] || bad_usage 'duration must be 1–300 seconds'
-      (( $4 <= 300 )) || bad_usage 'duration must be 1–300 seconds' ;;
-    daemon-kill|guest-power-off) [[ $# == 3 ]] || bad_usage "$2 takes no duration" ;;
+      (($4 <= 300)) || bad_usage 'duration must be 1–300 seconds'
+      ;;
+    daemon-kill | guest-power-off) [[ $# == 3 ]] || bad_usage "$2 takes no duration" ;;
     *) bad_usage 'unknown fault mode' ;;
   esac
 fi
@@ -395,7 +404,7 @@ phase1_role() {
 # LIMA_INSTANCE, LIMA_WORKDIR). Only the lab home is passed through.
 while IFS= read -r variable; do
   case $variable in
-    LIMA_*|LIMACTL_*) unset "$variable" ;;
+    LIMA_* | LIMACTL_*) unset "$variable" ;;
   esac
 done < <(compgen -e)
 
@@ -416,7 +425,7 @@ case "$profile" in
     [[ -n ${CANAVERAL_LAB_HOME:-} ]] || die 'the phase1 profile needs an explicit dedicated CANAVERAL_LAB_HOME'
     $nested || bad_usage 'the phase1 profile requires nested virtualisation'
     case $verb in
-      networks-native|mesh-native|executor-native) die 'the phase1 profile uses prebuilt binaries; its guests are not build workers' ;;
+      networks-native | mesh-native | executor-native) die 'the phase1 profile uses prebuilt binaries; its guests are not build workers' ;;
     esac
     if [[ $verb != list && $verb != deploy && $verb != reset && $verb != fault-group && $verb != fault-heal &&
       $verb != workload && $verb != workload-status && $verb != apply-timing && $verb != apply-pair-timing ]]; then
@@ -505,10 +514,11 @@ check_home() {
     for entry in "$config_dir"/* "$config_dir"/.[!.]* "$config_dir"/..?*; do
       [[ -e $entry || -L $entry ]] || continue
       case ${entry##*/} in
-        user|user.pub) [[ -f $entry && ! -L $entry ]] && continue ;;
+        user | user.pub) [[ -f $entry && ! -L $entry ]] && continue ;;
         networks.yaml)
           private_file "$entry" && cmp -s -- "$script_dir/networks.yaml" "$entry" && continue
-          die "refusing Lima home: $entry differs from the lab's pinned user-v2 layout (tools/lab/networks.yaml) or is not a private regular file with one link; remove it to let the harness write the pinned copy" ;;
+          die "refusing Lima home: $entry differs from the lab's pinned user-v2 layout (tools/lab/networks.yaml) or is not a private regular file with one link; remove it to let the harness write the pinned copy"
+          ;;
       esac
       die "refusing Lima home with configuration that Lima would merge or that the lab does not use: $entry"
     done
@@ -532,14 +542,21 @@ pin_networks() {
 prepare_home() {
   local first_entry
   if [[ ! -e $LIMA_HOME && ! -L $LIMA_HOME ]]; then
-    (umask 077; mkdir -- "$LIMA_HOME" && {
-      if [[ $profile == phase1 ]]; then printf 'phase1\n'; fi
-    } > "$LIMA_HOME/$home_marker")
+    (
+      umask 077
+      mkdir -- "$LIMA_HOME" && {
+        if [[ $profile == phase1 ]]; then printf 'phase1\n'; fi
+      } >"$LIMA_HOME/$home_marker"
+    )
   elif [[ $profile == phase1 ]] && private_dir "$LIMA_HOME" &&
     [[ -n $(find "$LIMA_HOME" -maxdepth 0 -type d -perm 0700) &&
-       -r $LIMA_HOME ]] &&
+      -r $LIMA_HOME ]] &&
     first_entry=$(find "$LIMA_HOME" -mindepth 1 -maxdepth 1 -print -quit) && [[ -z $first_entry ]]; then
-    (umask 077; set -o noclobber; printf 'phase1\n' > "$LIMA_HOME/$home_marker")
+    (
+      umask 077
+      set -o noclobber
+      printf 'phase1\n' >"$LIMA_HOME/$home_marker"
+    )
   fi
   check_home
 }
@@ -576,7 +593,7 @@ refuse_legacy_home() {
       if [[ -e $entry || -L $entry ]]; then found+=("${journal##*/}/${entry##*/}"); fi
     done
   fi
-  if (( ${#found[@]} )); then
+  if ((${#found[@]})); then
     refuse_legacy "refusing Lima home $LIMA_HOME: it holds state of the previous cnv-lab- guest prefix: ${found[*]}."
   fi
 }
@@ -597,7 +614,7 @@ refuse_legacy_home
 case $verb in
   deploy) refuse_legacy_receipts "${deploy_after:-}" ;;
   fault-group) refuse_legacy_receipts "${3:-}" ;;
-  drain-move|proof4|soak|workload|workload-status|apply-timing|apply-pair-timing) refuse_legacy_receipts "$@" ;;
+  drain-move | proof4 | soak | workload | workload-status | apply-timing | apply-pair-timing) refuse_legacy_receipts "$@" ;;
 esac
 if [[ $verb != reset ]]; then pin_networks; fi
 export LIMA_HOME
@@ -637,12 +654,12 @@ check_owner() {
 state_of() { field state "$1/$state_name"; }
 
 write_state() {
-  printf 'state %s\n' "$1" > "$instance/$state_name.tmp"
+  printf 'state %s\n' "$1" >"$instance/$state_name.tmp"
   mv -f -- "$instance/$state_name.tmp" "$instance/$state_name"
 }
 
 case $verb in
-  create|list|deploy|reset|fault-group|fault-heal|workload|workload-status|apply-timing|apply-pair-timing) ;;
+  create | list | deploy | reset | fault-group | fault-heal | workload | workload-status | apply-timing | apply-pair-timing) ;;
   clean) [[ -e $pending || -L $pending ]] || check_owner ;;
   *) check_owner ;;
 esac
@@ -660,7 +677,7 @@ on_exit() {
   if [[ $verb == fault-group ]] && declare -F stop_group_fault >/dev/null && [[ -n $group_evidence ]]; then
     local log=$group_evidence/run.log
     stop_group_fault || true
-    if [[ -f $log ]]; then printf 'status=%s\n' "$status" >> "$log"; fi
+    if [[ -f $log ]]; then printf 'status=%s\n' "$status" >>"$log"; fi
   fi
   for path in ${cleanup[@]+"${cleanup[@]}"}; do rm -rf -- "$path"; done
   unlock_lab
@@ -676,8 +693,10 @@ supervise() {
   # A background job reads /dev/null unless its input is redirected
   # explicitly, so input reaches the step only through --stdin FILE.
   local input=/dev/null
-  if [[ $1 == --stdin ]]; then input=$2; shift 2; fi
-  "$@" < "$input" &
+  if [[ $1 == --stdin ]]; then
+    input=$2; shift 2
+  fi
+  "$@" <"$input" &
   child=$!
   local status=0
   wait "$child" || status=$?
@@ -694,7 +713,10 @@ stop_started_guest() {
 
 set_pending_state() {
   [[ -f $pending ]] || return 0
-  (umask 077; sed "s/^state .*/state $1/" "$pending" > "$pending.tmp") && mv -f -- "$pending.tmp" "$pending"
+  (
+    umask 077
+    sed "s/^state .*/state $1/" "$pending" >"$pending.tmp"
+  ) && mv -f -- "$pending.tmp" "$pending"
 }
 
 on_signal() {
@@ -705,16 +727,19 @@ on_signal() {
     wait "$child" 2>/dev/null || true
   fi
   case $phase in
-    create) set_pending_state interrupted
-      printf 'lab: create interrupted; see lab list and remove it with lab clean %s\n' "$name" >&2 ;;
-    boot|provision)
+    create)
+      set_pending_state interrupted
+      printf 'lab: create interrupted; see lab list and remove it with lab clean %s\n' "$name" >&2
+      ;;
+    boot | provision)
       if owned "$instance"; then write_state interrupted; fi
       stop_started_guest
       if $started; then
         printf 'lab: %s interrupted; the guest was stopped and marked interrupted\n' "$name" >&2
       else
         printf 'lab: %s interrupted and marked interrupted; it was already running and was left running\n' "$name" >&2
-      fi ;;
+      fi
+      ;;
   esac
   printf 'lab: received SIG%s\n' "$signal" >&2
   exit "$code"
@@ -744,8 +769,8 @@ phase1_stamp() {
   local dir=$1 expected_role=$2 stamp="$1/$owner_name"
   owned "$dir" && private_file "$stamp" &&
     [[ $(sed -n 's/^profile //p' "$stamp") == phase1 &&
-       $(sed -n 's/^role //p' "$stamp") == "$expected_role" &&
-       $(sed -n 's/^nested //p' "$stamp") == true ]]
+      $(sed -n 's/^role //p' "$stamp") == "$expected_role" &&
+      $(sed -n 's/^nested //p' "$stamp") == true ]]
 }
 
 write_create_record() {
@@ -796,16 +821,16 @@ validate_effective() {
     phase1_stamp "$instance" "$role" || die "invalid phase1 profile, role or ownership for $name"
     description=$(jq -ce -s --arg name "$name" --arg dir "$instance" '
       select(length == 1) | .[0] | select(.name == $name and .dir == $dir)
-    ' <<< "$description") || die "cannot verify the effective Lima configuration of $name"
+    ' <<<"$description") || die "cannot verify the effective Lima configuration of $name"
     if [[ $verb == stage || $verb == boot-probe || $verb == renewal-probe || $verb == maintenance-probe || $verb == move-probe || $verb == deploy || $verb == reset || $verb == proof4 || $verb == soak || $verb == drain-move ||
       $verb == workload || $verb == workload-status || $verb == apply-timing || $verb == apply-pair-timing ]]; then
-      jq -e '.status == "Running" and .sshAddress == "127.0.0.1"' <<< "$description" >/dev/null ||
+      jq -e '.status == "Running" and .sshAddress == "127.0.0.1"' <<<"$description" >/dev/null ||
         die "$verb requires a running guest with loopback SSH: $name"
     fi
   fi
   expected=$(shape_json "$(field profile "$owner")" "$(field nested "$owner")") ||
     die "cannot read the recorded shape of $name"
-  violations=$(effective_violations "$expected" <<< "$description") ||
+  violations=$(effective_violations "$expected" <<<"$description") ||
     die "cannot read the effective Lima configuration of $name"
   if [[ -n $violations ]]; then
     if [[ $verb == stage || $verb == boot-probe || $verb == renewal-probe || $verb == maintenance-probe || $verb == move-probe || $verb == deploy || $verb == reset || $verb == proof4 || $verb == soak || $verb == drain-move ||
@@ -829,7 +854,7 @@ check_phase1_capacity() {
          {cpus, memory, disk, nested: .config.nestedVirtualization} == $shape
       then {name, dir, status, cpus, memory, vmType, disk}
       else error("invalid phase1 status, path or shape for " + .name) end)
-  ' <<< "$listing") || die 'cannot verify the phase1 Lima inventory'
+  ' <<<"$listing") || die 'cannot verify the phase1 Lima inventory'
   # Lima can omit an unreadable instance. Cross-check the directory census
   # and refuse foreign or incomplete instances even when they are stopped.
   for other in "$LIMA_HOME"/*; do
@@ -837,7 +862,7 @@ check_phase1_capacity() {
     if [[ $slot != cvl-lab-* && $slot != cnv-lab-* && ! -e $other/lima.yaml && ! -L $other/lima.yaml ]]; then continue; fi
     slot_role=$(phase1_role "$slot") || die "unexpected instance in the dedicated phase1 home: $slot"
     phase1_stamp "$other" "$slot_role" || die "invalid phase1 profile, role or ownership for $slot"
-    disk_kib=$(jq -er --arg slot "$slot" '.[] | select(.name == $slot) | .disk / 1024' <<< "$listing") ||
+    disk_kib=$(jq -er --arg slot "$slot" '.[] | select(.name == $slot) | .disk / 1024' <<<"$listing") ||
       die "missing phase1 Lima inventory for $slot"
     found=$((found + 1))
     disk=
@@ -850,10 +875,10 @@ check_phase1_capacity() {
     [[ -n $disk ]] || continue
     blocks=$(du -k "$disk" | awk 'NR == 1 {print $1}') || die "cannot size the phase1 disk for $slot"
     [[ $blocks =~ ^[0-9]+$ ]] || die "cannot size the phase1 disk for $slot"
-    if (( blocks > disk_kib )); then blocks=$disk_kib; fi
+    if ((blocks > disk_kib)); then blocks=$disk_kib; fi
     allocated=$((allocated + blocks))
   done
-  [[ $found == "$(jq 'length' <<< "$listing")" ]] || die 'missing phase1 instance directories'
+  [[ $found == "$(jq 'length' <<<"$listing")" ]] || die 'missing phase1 instance directories'
   # Reserve four controls and two hosts even if only five will be used.
   # Count memory through the system's free-memory reading, which already
   # reflects running VMs. The CPU census includes VMs in other Lima homes.
@@ -865,7 +890,7 @@ check_phase1_capacity() {
        ([.[] | select(.dir | startswith($home))] | sort_by(.dir)) != $running
     then error("inconsistent active VM census")
     else ($active | map(.cpus) | add // 0) end
-  ' <<< "$inventory") || die 'cannot verify the active phase1 Lima inventory'
+  ' <<<"$inventory") || die 'cannot verify the active phase1 Lima inventory'
   total=$(sysctl -n hw.logicalcpu) || die 'cannot read the host logical CPU count'
   [[ $total =~ ^[1-9][0-9]*$ ]] || die 'cannot read the host logical CPU count'
   budget=$(jq -r --argjson shapes "$shapes" '
@@ -874,8 +899,8 @@ check_phase1_capacity() {
     [ (($all | map(.cpus) | add) - ($running | map(.cpus) | add // 0)),
       (($all | map(.memory) | add) - ($running | map(.memory) | add // 0)),
       ($all | map(.disk) | add / 1024) ] | @tsv
-  ' <<< "$listing")
-  IFS=$'\t' read -r remaining_cpus remaining_memory required_kib <<< "$budget"
+  ' <<<"$listing")
+  IFS=$'\t' read -r remaining_cpus remaining_memory required_kib <<<"$budget"
   awk -v busy="$busy_cpus" -v remaining="$remaining_cpus" -v total="$total" \
     'BEGIN { exit !(busy + remaining + 4 <= total) }' ||
     die 'phase1 plus active VMs must leave four logical CPUs for the host'
@@ -898,17 +923,17 @@ check_capacity() {
     then error("unsized instance") else . end |
     [length, (map(select(.name != $name and .status != "Stopped")) | length),
      (map(.disk) | add // 0), (map(select(.name == $name and .status == "Running")) | length)] | @tsv
-  ' <<< "$listing") || die 'cannot read the maximum disk size of every Lima instance in the lab home'
+  ' <<<"$listing") || die 'cannot read the maximum disk size of every Lima instance in the lab home'
   local count active disk_total self_running
-  IFS=$'\t' read -r count active disk_total self_running <<< "$summary"
+  IFS=$'\t' read -r count active disk_total self_running <<<"$summary"
   local other allocated=0 blocks max
   for other in "$LIMA_HOME"/*/; do
     other=${other%/}
     [[ -f $other/disk && ! -L $other/disk ]] || continue
     blocks=$(du -k "$other/disk" | awk 'NR == 1 {print $1}')
     [[ $blocks =~ ^[0-9]+$ ]] || die 'cannot size a guest disk'
-    max=$(jq -sr --arg name "${other##*/}" 'map(select(.name == $name) | .disk) | first // 0' <<< "$listing")
-    if (( blocks * 1024 > max )); then blocks=$((max / 1024)); fi
+    max=$(jq -sr --arg name "${other##*/}" 'map(select(.name == $name) | .disk) | first // 0' <<<"$listing")
+    if ((blocks * 1024 > max)); then blocks=$((max / 1024)); fi
     allocated=$((allocated + blocks))
   done
   local remaining=1
@@ -923,7 +948,7 @@ check_capacity() {
     remaining=$((3 - active - self_running))
     local inventory busy_cpus total
     inventory=$("$script_dir/apple-host" inventory) || die 'cannot account for active host virtual machines'
-    busy_cpus=$(awk -F '\t' '/^Active Lima guest/ { total += $2 } END {print total+0}' <<< "$inventory")
+    busy_cpus=$(awk -F '\t' '/^Active Lima guest/ { total += $2 } END {print total+0}' <<<"$inventory")
     total=$(sysctl -n hw.logicalcpu)
     [[ $total =~ ^[0-9]+$ && $((busy_cpus + 2 * remaining + 4)) -le $total ]] ||
       die 'cluster plus active VMs must leave four logical CPUs for the host'
@@ -944,7 +969,7 @@ check_memory_and_load() {
   [[ $memsize =~ ^[0-9]+$ && $free_percent =~ ^[0-9]+$ && $free_percent -le 100 &&
     $average =~ ^[0-9]+([.][0-9]+)?$ ]] || die 'cannot read host memory and load'
   printf 'lab: free memory %d%% of %d GiB; one-minute load %s\n' "$free_percent" $((memsize / GiB)) "$average" >&2
-  (( memsize * free_percent / 100 >= needed_memory )) ||
+  ((memsize * free_percent / 100 >= needed_memory)) ||
     die "need $(((needed_memory + GiB - 1) / GiB)) GiB of free memory: $detail"
   awk -v average="$average" 'BEGIN { exit !(average < 12) }' ||
     die 'need a one-minute load below 12'
@@ -983,7 +1008,7 @@ boot() {
       stop_started_guest
       die "provisioning failed; $name was marked provision-failed and stopped if this command started it (retry with lab start, remove with lab clean)"
     fi
-    : > "$instance/$provisioned_name"
+    : >"$instance/$provisioned_name"
   fi
   write_state ready
   phase=
@@ -1022,11 +1047,12 @@ require_ref() {
     case $path in
       *'#'*)
         grep -Eq "^${path#*#}[[:space:]]*=" < <(git -C "$worktree" show "$commit:${path%%#*}" 2>/dev/null) ||
-          missing+=("Cargo feature ${path#*#} in ${path%%#*}") ;;
+          missing+=("Cargo feature ${path#*#} in ${path%%#*}")
+        ;;
       *) git -C "$worktree" cat-file -e "$commit:$path" 2>/dev/null || missing+=("$path") ;;
     esac
   done
-  if (( ${#missing[@]} )); then
+  if ((${#missing[@]})); then
     die "REF $ref lacks: ${missing[*]}. Use a newer ref. Nothing was synced."
   fi
   printf '%s\n' "$commit"
@@ -1068,19 +1094,31 @@ case "$verb" in
     [[ ${#socket_path} -lt 104 ]] || die 'use a shorter CANAVERAL_LAB_HOME or instance name (Lima socket path limit)'
     shape=$(shape_json "$profile" "$nested")
     if [[ $profile == phase1 ]]; then
-      shape=$(jq -ce --arg name "$name" '.slots[$name]' <<< "$shape")
-      create_sizes=$(jq -r --argjson gib "$GiB" '[.cpus, (.memory / $gib), (.disk / $gib)] | @tsv' <<< "$shape")
-      read -r cpus memory disk <<< "$create_sizes"
+      shape=$(jq -ce --arg name "$name" '.slots[$name]' <<<"$shape")
+      create_sizes=$(jq -r --argjson gib "$GiB" '[.cpus, (.memory / $gib), (.disk / $gib)] | @tsv' <<<"$shape")
+      read -r cpus memory disk <<<"$create_sizes"
       create_options+=(--cpus="$cpus" --memory="$memory" --disk="$disk")
     fi
-    check_capacity "$(jq -r .disk <<< "$shape")" "$(jq -r .memory <<< "$shape")"
+    check_capacity "$(jq -r .disk <<<"$shape")" "$(jq -r .memory <<<"$shape")"
     token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
     [[ $token =~ ^[0-9a-f]{32}$ ]] || die 'cannot generate an ownership token'
-    (umask 077; mkdir -p -- "$pending_dir")
+    (
+      umask 077
+      mkdir -p -- "$pending_dir"
+    )
     private_dir "$pending_dir" || die "the pending journal is not a private directory: $pending_dir"
     template="$pending.yaml"
-    (umask 077; { cat "$script_dir/ubuntu.yaml"; printf 'message: canaveral-lab-owner-%s\n' "$token"; } > "$template")
-    (umask 077; write_create_record creating > "$pending")
+    (
+      umask 077
+      {
+        cat "$script_dir/ubuntu.yaml"
+        printf 'message: canaveral-lab-owner-%s\n' "$token"
+      } >"$template"
+    )
+    (
+      umask 077
+      write_create_record creating >"$pending"
+    )
     phase=create
     create_status=0
     # Lima writes lima.REJECTED.yaml to its working directory on a refusal.
@@ -1096,7 +1134,10 @@ case "$verb" in
       set_pending_state create-failed
       die "the new instance does not carry this create's token; leaving $name untouched"
     fi
-    (umask 077; write_create_record > "$owner.tmp")
+    (
+      umask 077
+      write_create_record >"$owner.tmp"
+    )
     mv -f -- "$owner.tmp" "$owner"
     write_state created
     rm -f -- "$pending" "$template"
@@ -1157,7 +1198,7 @@ case "$verb" in
       other_name=${other##*/}
       valid_name "$other_name" || continue
       [[ ! -e $pending_dir/$other_name ]] || continue
-      status=$(jq -sr --arg name "$other_name" 'map(select(.name == $name) | .status) | first // "unknown"' <<< "$listing" 2>/dev/null) || status=unknown
+      status=$(jq -sr --arg name "$other_name" 'map(select(.name == $name) | .status) | first // "unknown"' <<<"$listing" 2>/dev/null) || status=unknown
       if owned "$other"; then
         printf '%s\tlab\t%s\t%s\n' "$other_name" "$(state_of "$other")" "$status"
       else
@@ -1175,7 +1216,7 @@ case "$verb" in
       printf '%s\tpending\t%s\tclean with lab clean %s\n' "$other_name" "$(field state "$record")" "$other_name"
     done
     ;;
-  move-probe|deploy|reset|proof4|soak|drain-move|workload|workload-status|apply-timing|apply-pair-timing)
+  move-probe | deploy | reset | proof4 | soak | drain-move | workload | workload-status | apply-timing | apply-pair-timing)
     lock_lifecycle
     proof_host=$name
     deploy_guests=()
@@ -1248,7 +1289,7 @@ case "$verb" in
       supervise node "$script_dir/move-phase1.mjs" "$control" "$@"
     fi
     ;;
-  stage|boot-probe|renewal-probe|maintenance-probe)
+  stage | boot-probe | renewal-probe | maintenance-probe)
     lock_lifecycle
     check_owner
     [[ $(state_of "$instance") == ready && -f $instance/$provisioned_name && ! -L $instance/$provisioned_name ]] ||
@@ -1262,13 +1303,13 @@ case "$verb" in
     ;;
   sync)
     worktree=$(cd "$1" && pwd -P) || die 'cannot open worktree'
-    [[ $(git -C "$worktree" rev-parse --show-toplevel) == "$worktree" ]] \
-      || die 'WORKTREE must be the root of a Git worktree'
+    [[ $(git -C "$worktree" rev-parse --show-toplevel) == "$worktree" ]] ||
+      die 'WORKTREE must be the root of a Git worktree'
     archive=$(mktemp "$LIMA_HOME/.source.XXXXXXXX")
     cleanup+=("$archive")
     if [[ $# == 2 ]]; then
       commit=$(git -C "$worktree" rev-parse --verify --end-of-options "$2^{commit}")
-      git -C "$worktree" archive "$commit" > "$archive"
+      git -C "$worktree" archive "$commit" >"$archive"
     else
       snapshot_worktree "$worktree" "$archive"
     fi
@@ -1279,7 +1320,7 @@ case "$verb" in
       tar --no-same-owner --touch -xf - -C "$incoming"
       sudo -n rm -rf -- source
       mv -- "$incoming" source
-    ' < "$archive"
+    ' <"$archive"
     ;;
   run)
     exec limactl --tty=false shell --workdir "$guest_lab/source" "$name" "${guest_env[@]}" \
@@ -1292,7 +1333,7 @@ case "$verb" in
       select(.status == "Running" and .sshAddress == "127.0.0.1") |
       [.config.user.name, .sshLocalPort, .IdentityFile] | @tsv') ||
       die 'forward requires a running guest with loopback SSH'
-    IFS=$'\t' read -r ssh_user ssh_port identity <<< "$endpoint"
+    IFS=$'\t' read -r ssh_user ssh_port identity <<<"$endpoint"
     if [[ ! $ssh_user =~ ^[a-zA-Z_][a-zA-Z_0-9.-]*$ || $identity != /* || ! -f $identity ||
       ! -f $instance/ssh.known_hosts || -L $instance/ssh.known_hosts ]] ||
       ! valid_port "$ssh_port"; then die 'invalid Lima SSH endpoint'; fi
@@ -1303,7 +1344,7 @@ case "$verb" in
       -i "$identity" -p "$ssh_port" -L "127.0.0.1:$1:127.0.0.1:$2" "$ssh_user@127.0.0.1"
     ;;
   container-runtime)
-    limactl shell --workdir "$guest_lab/source" "$name" bash -s < "$script_dir/container-runtime.sh"
+    limactl shell --workdir "$guest_lab/source" "$name" bash -s <"$script_dir/container-runtime.sh"
     ;;
   networks-native)
     network=$(ref_directory "$1" "$2" src/core/networking/workloads crates/canaveral-network)
@@ -1344,12 +1385,12 @@ case "$verb" in
       TMPDIR="$scratch" bash "$1/host-executor-fixture.sh"
     ' -- "$ci"
     ;;
-  fault|fault-group|fault-heal)
+  fault | fault-group | fault-heal)
     # shellcheck source=tools/lab/fault.sh
     source "$script_dir/fault.sh"
     case $verb in
       fault) run_fault "$@" ;;
-      fault-group|fault-heal)
+      fault-group | fault-heal)
         [[ $profile == phase1 ]] || die "$verb requires the phase1 profile"
         # shellcheck source=tools/lab/fault-group.sh
         source "$script_dir/fault-group.sh"

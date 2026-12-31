@@ -26,16 +26,15 @@ use canaveral_sdk::{
     types::Id,
 };
 use common::{
-    blocked, click, click_far, copy_report, dialog_open, focused, open, operations, placed, press,
-    retype, running_service, settle, spoken, value, visit, walk, Fixture, LAB, NODE_ONE, NODE_TWO,
-    PROJECT, SERVICE,
+    Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT, SERVICE, blocked, click, click_far, copy_report,
+    dialog_open, focused, open, operations, placed, press, retype, running_service, settle, spoken,
+    value, visit, walk,
 };
 use gpui_kit::{
-    px, size,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn id(text: &str) -> Id {
     text.parse().unwrap()
@@ -115,7 +114,7 @@ fn settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: usize) {
 
 /// Brings a Settings control into view with a phased trackpad gesture.
 fn scroll_settings_to(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
-    use gpui_kit::{point, Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase};
+    use gpui_kit::{Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase, point};
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let before = window.find(id).bounds().top();
@@ -153,7 +152,7 @@ fn scroll_settings_to(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'st
 }
 
 fn click_technical_action(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
-    use gpui_kit::{point, InputEvent as _, ScrollDelta, ScrollEvent};
+    use gpui_kit::{InputEvent as _, ScrollDelta, ScrollEvent, point};
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let event = ScrollEvent {
@@ -926,7 +925,7 @@ async fn several_containers_are_held_against_the_machines_together(cx: &mut Test
 
 #[gpui_kit::test]
 async fn a_size_that_cannot_be_read_comes_into_view(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, VisualTestContext};
+    use gpui_kit::{VisualTestContext, px, size};
 
     let fixture = Fixture::signed_in();
     let mut service = healthy();

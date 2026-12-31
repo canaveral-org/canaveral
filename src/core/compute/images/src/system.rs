@@ -1,7 +1,7 @@
 //! System images as the VM and sandbox drivers see them: name an image, get a
 //! verified local file that many machines may read at the same time.
 
-use crate::{download::Progress, Digest, MediaKind};
+use crate::{Digest, MediaKind, download::Progress};
 use std::fs::File;
 use std::path::PathBuf;
 use uuid::Uuid;

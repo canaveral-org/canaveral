@@ -8,7 +8,7 @@
 //! prefix, fixed-width integers and length-prefixed sorted node lists, so two
 //! different approvals never produce the same message.
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -170,7 +170,7 @@ pub fn verify_approval(public_key: &[u8; 32], signed: &SignedRecoveryApproval) -
 
 mod signature_text {
     use super::*;
-    use serde::{de::Error, Deserializer, Serializer};
+    use serde::{Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(value: &[u8; 64], out: S) -> Result<S::Ok, S::Error> {
         out.serialize_str(&URL_SAFE_NO_PAD.encode(value))
@@ -251,7 +251,7 @@ mod tests {
         created.created_at += 1;
         assert_ne!(approval_message(&created), reference);
         // Moving a node between lists is not ambiguous.
-        let mut moved = base.clone();
+        let mut moved = base;
         moved.lost.remove(&Uuid::from_u128(4));
         moved.lost_hosts.insert(Uuid::from_u128(4));
         assert_ne!(approval_message(&moved), reference);
@@ -314,7 +314,7 @@ mod tests {
         };
         assert!(!verify_approval(&public, &bare));
         // A weak (small-order) key never verifies, whatever the signature.
-        let mut identity = [0u8; 32];
+        let mut identity = [0_u8; 32];
         identity[0] = 1;
         assert!(!verify_approval(&identity, &sign(&key, base)));
     }
@@ -384,7 +384,7 @@ mod tests {
             ),
             (
                 "signature as bytes",
-                Box::new(|v| v["signature"] = serde_json::json!(vec![0u8; 64])),
+                Box::new(|v| v["signature"] = serde_json::json!(vec![0_u8; 64])),
             ),
         ];
         for (name, edit) in edits {

@@ -5,9 +5,7 @@
 use crate::registry::{ImageProcessRefusal, PulledImage};
 use crate::spec::{is_launcher, is_model, is_secrets};
 use crate::{ContainerSpec, Limits, Port, Profile, Protocol, ReplicaSpec, VolumeMount};
-use canaveral_domain::{
-    service_volume_destination_valid, ServiceContainer, ServiceEngine, ServiceSpec,
-};
+use canaveral_domain_container::{ServiceContainer, ServiceSpec, service_volume_destination_valid};
 use std::{borrow::Cow, collections::BTreeMap};
 use uuid::Uuid;
 
@@ -26,7 +24,7 @@ pub enum LaunchRefusal {
     InvalidMember,
 }
 
-/// The replica for `service` from its pulled `images`, keyed by [`canaveral_domain::ServiceImage::key`].
+/// The replica for `service` from its pulled `images`, keyed by [`canaveral_domain_container::ServiceImage::key`].
 /// Members are checked in order and the first refusal is returned, so a
 /// caller can pull a missing image and translate again.
 pub fn replica_spec(
@@ -123,7 +121,7 @@ pub fn replica_spec_with_inputs(
             .collect::<Result<Vec<_>, _>>()?;
         // The storage engine chose a destination that the service left out, so
         // the whole set is checked again.
-        if !canaveral_domain::folders_valid(
+        if !canaveral_domain_container::folders_valid(
             volumes
                 .iter()
                 .map(|mount| &mount.destination)
@@ -137,7 +135,7 @@ pub fn replica_spec_with_inputs(
             .ok_or(LaunchRefusal::ImageMissing(member.image.key()))?;
         // An engine has its own command, volume and health check, so what the
         // image declares for them does not apply.
-        let process = match service.engine {
+        let process = match &service.engine {
             Some(_) => image.process_without_defaults().map(Cow::Owned),
             None => image.checked_process().map(Cow::Borrowed),
         };
@@ -152,7 +150,7 @@ pub fn replica_spec_with_inputs(
         // The Kubernetes override rule over the verified image config. The merged vector
         // is checked again with the rule the control API applies.
         let command = member.launch_arguments(&launch.entrypoint, &launch.cmd);
-        if !canaveral_domain::start_arguments_valid(&command) {
+        if !canaveral_domain_container::start_arguments_valid(&command) {
             return Err(LaunchRefusal::ProcessInvalid);
         }
         let mut environment = launch.environment.clone();
@@ -210,10 +208,10 @@ pub fn replica_spec_with_inputs(
                 .collect(),
             temporary_folders: temporary_folders.to_vec(),
             secrets: Vec::new(),
-            profile: match service.engine {
-                Some(ServiceEngine::Postgresql) => Profile::Postgresql,
-                None => Profile::Standard,
-            },
+            profile: service
+                .engine
+                .clone()
+                .map_or(Profile::Standard, Profile::Plugin),
         });
     }
     if !mounted.is_empty() || !secrets.is_empty() || !models.is_empty() {
@@ -225,11 +223,12 @@ pub fn replica_spec_with_inputs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{fixture_image_with_process, ImageProcess, RegistryProject};
-    use canaveral_domain::{
-        ImageRef, Resources, RestartPolicy, SecretRef, ServiceContainer, ServiceModelRef,
-        ServicePort, ServiceVolumeRef,
+    use crate::registry::{ImageProcess, RegistryProject, fixture_image_with_process};
+    use canaveral_domain_cluster::Resources;
+    use canaveral_domain_container::{
+        RestartPolicy, ServiceContainer, ServiceModelRef, ServicePort, ServiceVolumeRef,
     };
+    use canaveral_domain_foundation::{ImageRef, SecretRef};
 
     const IMAGE: Uuid = Uuid::from_u128(7);
 
@@ -363,10 +362,12 @@ mod tests {
         let mut member = member("web");
         member.environment = Some(
             [("MODE", "staging"), ("GREETING", "hello")]
-                .map(|(name, value)| canaveral_domain::EnvironmentVariable {
-                    name: name.into(),
-                    value: value.into(),
-                })
+                .map(
+                    |(name, value)| canaveral_domain_container::EnvironmentVariable {
+                        name: name.into(),
+                        value: value.into(),
+                    },
+                )
                 .into(),
         );
         let mut process = process();
@@ -382,12 +383,14 @@ mod tests {
 
     #[test]
     fn a_registry_image_launches_from_the_pull_under_its_key() {
-        let image = canaveral_domain::ServiceImage::Registry(canaveral_domain::RegistryImageRef {
-            registry: "registry.example".into(),
-            repository: "acme/app".into(),
-            digest: format!("sha256:{}", "a".repeat(64)),
-            tag: None,
-        });
+        let image = canaveral_domain_container::ServiceImage::Registry(
+            canaveral_domain_container::RegistryImageRef {
+                registry: "registry.example".into(),
+                repository: "acme/app".into(),
+                digest: format!("sha256:{}", "a".repeat(64)),
+                tag: None,
+            },
+        );
         let mut member = member("web");
         member.image = image.clone();
         let service = service(vec![member]);
@@ -571,10 +574,11 @@ mod tests {
         let directory = mount(8, crate::SECRETS_DIRECTORY);
         let own = mount(9, crate::LAUNCHER_DIRECTORY);
         let mut web = member("web");
-        web.secrets.push(canaveral_domain::ServiceSecretRef {
-            id: Uuid::from_u128(4),
-            environment_variable: Some("TOKEN".into()),
-        });
+        web.secrets
+            .push(canaveral_domain_container::ServiceSecretRef {
+                id: Uuid::from_u128(4),
+                environment_variable: Some("TOKEN".into()),
+            });
         let launch = |member: &ServiceContainer, launcher: Option<&VolumeMount>| {
             let mounts = SecretMounts {
                 directory: directory.clone(),
@@ -606,7 +610,7 @@ mod tests {
                     "TOKEN=/run/secrets/api-token".into(),
                     "--".into()
                 ],
-                &program[..]
+                (&*program)
             ]
             .concat()
         );
@@ -690,7 +694,7 @@ mod tests {
         ] {
             assert!(service_mounts(&spec, invalid).is_err());
         }
-        let mut legacy = spec.clone();
+        let mut legacy = spec;
         legacy.containers[0].volumes[0].destination = None;
         assert!(service_mounts(&legacy, [a, b]).is_err());
     }

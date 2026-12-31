@@ -44,7 +44,10 @@ impl Resources {
 
     /// The component-wise saturating sum. Named for what it does rather than
     /// as `std::ops::Add`, which would hide the saturation.
-    #[allow(clippy::should_implement_trait)]
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "an operator would hide the saturation"
+    )]
     pub fn add(self, rhs: Self) -> Self {
         let lhs = self.components();
         let rhs = rhs.components();
@@ -275,7 +278,7 @@ impl CapacityLedger {
     pub fn volume_bytes(&self) -> u64 {
         self.volume_copies
             .values()
-            .fold(0u64, |total, bytes| total.saturating_add(*bytes))
+            .fold(0_u64, |total, bytes| total.saturating_add(*bytes))
     }
 
     pub fn compute_capacity(&self, mut capacity: Resources) -> Resources {

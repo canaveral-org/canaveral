@@ -1,16 +1,15 @@
 //! Profiles and the shared sign-in, through the built command.
 
 use axum::{
+    Json, Router,
     http::{HeaderMap, StatusCode},
     routing::{delete, get, put},
-    Json, Router,
 };
 use canaveral_sdk::{
-    generate_credential,
+    ApiOrigin, CredentialKind, generate_credential,
     stored::{ProfileName, ProfileStore, SessionStore},
-    ApiOrigin, CredentialKind,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},

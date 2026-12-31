@@ -9,6 +9,20 @@ struct Golden {
     outcomes: Vec<Outcome>,
 }
 
+/// The recipe of a database server as an earlier version committed it. It is
+/// data: this version need not have the plugin that it names.
+fn recorded_launch() -> DatabaseLaunch {
+    let golden: serde_json::Value = serde_json::from_str(include_str!("command_v2.json")).unwrap();
+    let commands = golden["commands"].as_array().unwrap();
+    let launch = commands
+        .iter()
+        .map(|command| &command["command"]["mutation"])
+        .find(|mutation| mutation["kind"] == "create_database" && mutation["launch"].is_object())
+        .map(|mutation| mutation["launch"].clone())
+        .expect("a database with a server is on record");
+    serde_json::from_value(launch).unwrap()
+}
+
 fn samples() -> Golden {
     let id = Uuid::from_u128(1);
     let project = ProjectScope {
@@ -1888,9 +1902,10 @@ fn samples() -> Golden {
         digest: Fingerprint::of(b"volume"),
     };
     let database = database_object(project, id);
+    let launch = recorded_launch();
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
-        engine: DatabaseEngine::Postgresql,
+        engine: launch.engine.clone(),
         server: None,
     };
     let model_spec = ModelSpec {
@@ -2060,7 +2075,7 @@ fn samples() -> Golden {
                     }),
                     ..database_spec.clone()
                 },
-                launch: Some(Box::new(postgresql_launch())),
+                launch: Some(Box::new(launch.clone())),
             },
         ),
         (
@@ -2069,7 +2084,7 @@ fn samples() -> Golden {
                 object: database,
                 start: Some(Box::new(DatabaseStart {
                     server: DatabaseServer::default(),
-                    launch: postgresql_launch(),
+                    launch,
                 })),
             },
         ),
@@ -2797,14 +2812,18 @@ fn command_roundtrip() {
         .unwrap();
         return;
     }
-    assert!(serde_json::to_string(&Outcome::from(Applied::Rejected(
-        ErrorCode::LossRetentionFull
-    )))
-    .is_err());
-    assert!(serde_json::from_str::<Outcome>(
-        r#"{"version":"1","outcome":{"kind":"rejected","value":"loss_retention_full"}}"#
-    )
-    .is_err());
+    assert!(
+        serde_json::to_string(&Outcome::from(Applied::Rejected(
+            ErrorCode::LossRetentionFull
+        )))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<Outcome>(
+            r#"{"version":"1","outcome":{"kind":"rejected","value":"loss_retention_full"}}"#
+        )
+        .is_err()
+    );
     let golden = include_str!("command_v2.json");
     assert_eq!(encoded, golden);
     assert_eq!(serde_json::from_str::<Golden>(golden).unwrap(), fixture);
@@ -2874,7 +2893,10 @@ fn command_roundtrip() {
 /// refusal, so the snapshot, frame and ALPN identities change with them.
 #[derive(Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "only decoding is tested; nothing reads the fields"
+)]
 enum PredecessorResult {
     Accepted,
     Started,
@@ -2886,7 +2908,10 @@ enum PredecessorResult {
 
 #[derive(Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "only decoding is tested; nothing reads the fields"
+)]
 enum PredecessorStep {
     AttestMesh(serde_json::Map<String, serde_json::Value>),
     ResolveImages(serde_json::Map<String, serde_json::Value>),
@@ -2897,7 +2922,10 @@ enum PredecessorStep {
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "only decoding is tested; nothing reads the fields"
+)]
 enum PredecessorBinding {
     Vm,
     Container { work: serde_json::Value },

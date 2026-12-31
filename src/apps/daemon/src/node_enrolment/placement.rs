@@ -1,11 +1,11 @@
 use super::*;
 use crate::service_secrets::SecretFile;
+#[cfg(any(target_os = "linux", test))]
+use canaveral_domain::MAX_PROJECT_IMAGES;
+use canaveral_domain::ProjectImage;
 use canaveral_domain::network::{
     HostProjectNetwork, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
-use canaveral_domain::ProjectImage;
-#[cfg(any(target_os = "linux", test))]
-use canaveral_domain::MAX_PROJECT_IMAGES;
 use canaverald::control_renewal::AuthorityEpoch;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
@@ -699,7 +699,25 @@ impl Member {
     {
         let subject = self.journal.subject;
         if let Some(Stage::Report { progress }) = self.journal.active {
-            let sent = send_report(subject, progress, probe, exchange).await;
+            let mut sent = send_report(subject, progress, probe, exchange).await;
+            if matches!(sent, Err(Failure::Network))
+                && matches!(
+                    progress.result,
+                    RemoteResult::Refused {
+                        reason: RemoteRefusal::ExecutorCapacity | RemoteRefusal::ExecutorSlotHeld,
+                    }
+                )
+            {
+                // Older voters close the connection on refusal reasons they
+                // cannot decode. Keep the precise receipt in the host journal.
+                let compatible = RemoteProgress {
+                    result: RemoteResult::Refused {
+                        reason: RemoteRefusal::ExecutorRefused,
+                    },
+                    ..progress
+                };
+                sent = send_report(subject, compatible, probe, exchange).await;
+            }
             self.record_contact(sent.as_ref().err());
             match sent {
                 Ok(()) => {
@@ -959,9 +977,9 @@ impl Member {
                 ..self.journal
             })?;
             // Check the gate after the last durable step, immediately before dispatch.
-            if !mesh::probe_grant(probe, controller.node_id)
+            if mesh::probe_grant(probe, controller.node_id)
                 .await
-                .is_some_and(|remaining| remaining > 0)
+                .is_none_or(|remaining| remaining == 0)
             {
                 // This pass knows it never called start. A crash before
                 // saving this fact still recovers conservatively via observe.
@@ -1475,10 +1493,12 @@ mod tests {
                 },
             }))
         };
-        assert!(member
-            .pass(&probe, Some(&executor), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_err()
+        );
         assert_eq!(executor.acknowledgements.load(Ordering::SeqCst), 0);
         let mut exchange = |request, _| {
             let Request::Report {
@@ -1496,10 +1516,12 @@ mod tests {
             }))
         };
         executor.fail_acknowledgement.store(true, Ordering::SeqCst);
-        assert!(member
-            .pass(&probe, Some(&executor), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_err()
+        );
         drop(member);
         let mut member = Member::open(directory.path(), subject).unwrap();
         assert!(matches!(member.journal.active, Some(Stage::Report { .. })));
@@ -1639,10 +1661,12 @@ mod tests {
         let (probe, mut probes) = mesh::probe_channel();
 
         let mut member = Member::open(dir.path(), subject).unwrap();
-        assert!(member
-            .pass(&probe, Some(&executor), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_err()
+        );
         assert_eq!(executor.starts.load(Ordering::SeqCst), 0);
         let mut member = Member::open(dir.path(), subject).unwrap();
         let (result, ()) = tokio::join!(
@@ -1656,10 +1680,12 @@ mod tests {
         // result, including when the acknowledgement is lost after apply.
         lose.replace(Some(RemoteResult::Started));
         let mut member = Member::open(dir.path(), subject).unwrap();
-        assert!(member
-            .pass(&probe, Some(&executor), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_err()
+        );
         assert_eq!(current.borrow().unwrap().result, RemoteResult::Started);
         let mut member = Member::open(dir.path(), subject).unwrap();
         member
@@ -1776,10 +1802,12 @@ mod tests {
             .await
             .unwrap();
         lost.set(true);
-        assert!(member
-            .pass(&probe, Some(&exited), &mut exchange)
-            .await
-            .is_err());
+        assert!(
+            member
+                .pass(&probe, Some(&exited), &mut exchange)
+                .await
+                .is_err()
+        );
         lost.set(false);
         let mut member = Member::open(directory.path(), subject).unwrap();
         member
@@ -1983,7 +2011,7 @@ mod tests {
     async fn every_running_execution_reports_within_seven_seconds_inside_its_budget() {
         let directory = tempfile::tempdir().unwrap();
         let subject = subject();
-        let dispatches: Vec<_> = (0..8u16)
+        let dispatches: Vec<_> = (0..8_u16)
             .map(|replica| {
                 let mut next = dispatch();
                 next.work.replica = replica;
@@ -2202,6 +2230,88 @@ mod tests {
                 }))
             };
             member.pass(&probe, None, &mut poll).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn detailed_executor_refusals_are_acknowledged_by_an_earlier_control() {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum EarlierRefusal {
+            NoExecutor,
+            ExecutorRefused,
+        }
+
+        let subject = subject();
+        let (probe, _) = mesh::probe_channel();
+        for reason in [
+            RemoteRefusal::ExecutorCapacity,
+            RemoteRefusal::ExecutorSlotHeld,
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            let progress = RemoteProgress {
+                work: dispatch().work,
+                sequence: 2,
+                result: RemoteResult::Refused { reason },
+            };
+            member
+                .set(Journal {
+                    active: Some(Stage::Report { progress }),
+                    ..member.journal
+                })
+                .unwrap();
+            let mut reports = Vec::new();
+            let mut polls = 0;
+            let mut exchange = |request, _: mesh::Probe| {
+                ready(match request {
+                    Request::Report { nonce, progress } => {
+                        reports.push(progress);
+                        let wire = serde_json::to_value(progress).unwrap();
+                        match serde_json::from_value::<EarlierRefusal>(
+                            wire["result"]["reason"].clone(),
+                        ) {
+                            Ok(EarlierRefusal::ExecutorRefused) => Ok(Reply::Reported {
+                                nonce,
+                                recipient: subject,
+                                progress,
+                            }),
+                            Ok(EarlierRefusal::NoExecutor) => {
+                                panic!("a different refusal was sent")
+                            }
+                            Err(_) => Err(Failure::Network),
+                        }
+                    }
+                    Request::Poll { nonce, .. } => {
+                        polls += 1;
+                        Ok(Reply::Dispatch {
+                            nonce,
+                            controller: control(),
+                            recipient: subject,
+                            epoch: EPOCH,
+                            revision: 1,
+                            dispatch: None,
+                            next_after: None,
+                        })
+                    }
+                    _ => panic!("unexpected placement request"),
+                })
+            };
+            member.pass(&probe, None, &mut exchange).await.unwrap();
+            member.pass(&probe, None, &mut exchange).await.unwrap();
+            assert_eq!(polls, 1);
+            assert_eq!(
+                reports,
+                [
+                    progress,
+                    RemoteProgress {
+                        result: RemoteResult::Refused {
+                            reason: RemoteRefusal::ExecutorRefused
+                        },
+                        ..progress
+                    }
+                ]
+            );
         }
     }
 
@@ -2446,14 +2556,16 @@ mod tests {
         );
         assert_eq!(executor.starts.load(Ordering::SeqCst), 0);
         assert_eq!(executor.observes.load(Ordering::SeqCst), 1);
-        assert!(Member::open(
-            directory.path(),
-            SubjectId {
-                incarnation: 2,
-                ..subject
-            }
-        )
-        .is_err());
+        assert!(
+            Member::open(
+                directory.path(),
+                SubjectId {
+                    incarnation: 2,
+                    ..subject
+                }
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]
@@ -2541,7 +2653,7 @@ mod tests {
                             },
                             sequence: 1,
                             result: RemoteResult::Accepted,
-                        })
+                        });
                     }
                     _ => unreachable!(),
                 }
@@ -3093,9 +3205,7 @@ mod tests {
                             && !(lapsed.get()
                                 && matches!(progress.result, RemoteResult::Probe { .. })));
                     reports.borrow_mut().push((clock.get(), progress, accepted));
-                    if !accepted {
-                        Err(Failure::Api(ErrorCode::PermanentReportStale))
-                    } else {
+                    if accepted {
                         if progress.result == RemoteResult::Started {
                             lapsed.set(false);
                         }
@@ -3105,6 +3215,8 @@ mod tests {
                             recipient: subject,
                             progress,
                         })
+                    } else {
+                        Err(Failure::Api(ErrorCode::PermanentReportStale))
                     }
                 }
                 _ => panic!("member loop sent an executor request"),
@@ -3129,10 +3241,12 @@ mod tests {
         advance!(10);
         assert_eq!(delivered.get(), 1);
         assert!(reports.borrow().iter().all(|(_, _, accepted)| *accepted));
-        assert!(reports
-            .borrow()
-            .iter()
-            .any(|(_, progress, _)| matches!(progress.result, RemoteResult::Probe { .. })));
+        assert!(
+            reports
+                .borrow()
+                .iter()
+                .any(|(_, progress, _)| matches!(progress.result, RemoteResult::Probe { .. }))
+        );
 
         // A 40 s cut: reports fail and control's observation lapses.
         cut.set(true);
@@ -3161,9 +3275,11 @@ mod tests {
         );
         // Reporting then continues at the scan cadence, probes included.
         assert!(after[1..].iter().all(|(_, _, accepted)| *accepted));
-        assert!(after[2..]
-            .iter()
-            .any(|(_, progress, _)| matches!(progress.result, RemoteResult::Probe { .. })));
+        assert!(
+            after[2..]
+                .iter()
+                .any(|(_, progress, _)| matches!(progress.result, RemoteResult::Probe { .. }))
+        );
         let mut last = resumed_at;
         for (at, _, _) in &after[2..] {
             assert!(*at - last <= Duration::from_secs(7), "{:?}", *at - last);
@@ -3186,9 +3302,11 @@ mod tests {
         let reports = reports.borrow();
         for (index, (_, progress, accepted)) in reports.iter().enumerate() {
             if !accepted {
-                assert!(reports[index + 1..]
-                    .iter()
-                    .all(|(_, sent, _)| sent != progress));
+                assert!(
+                    reports[index + 1..]
+                        .iter()
+                        .all(|(_, sent, _)| sent != progress)
+                );
             }
         }
     }

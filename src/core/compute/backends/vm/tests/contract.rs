@@ -2,8 +2,8 @@ use canaveral_vm::{
     ContinuousInstant, DriverError, ErrorCode, InstanceHandle, Observation, Prepared, Probe,
     RunRef, StopOutcome, VmSpec, VmState,
 };
-use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Value};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 
 fn roundtrip<T: DeserializeOwned + Serialize>(golden: &Value, key: &str) {
     let value = golden.get(key).unwrap_or_else(|| panic!("missing {key}"));
@@ -51,7 +51,7 @@ fn apple_protocol_v2_frames() {
 }
 
 fn verify_apple_protocol(fixture: &str) {
-    use canaveral_vm::apple_protocol::{self, Frame, Message, Reply, Request, MAX_FRAME};
+    use canaveral_vm::apple_protocol::{self, Frame, MAX_FRAME, Message, Reply, Request};
     let cases: Value = serde_json::from_str(fixture).unwrap();
     fn verify<T: Message + Serialize>(
         cases: &Value,
@@ -73,7 +73,7 @@ fn verify_apple_protocol(fixture: &str) {
                 u32::from_be_bytes(wire[..4].try_into().unwrap()) as usize,
                 wire.len() - 4
             );
-            let restored = apple_protocol::read::<_, T>(&wire[..]).unwrap();
+            let restored = apple_protocol::read::<_, T>(&*wire).unwrap();
             assert_eq!(serde_json::to_value(restored).unwrap(), *case);
         }
         assert!(missing.is_empty(), "missing fixtures: {missing:?}");
@@ -113,11 +113,13 @@ fn verify_apple_protocol(fixture: &str) {
             Request::Observe { .. } => "observe",
             Request::Unknown => "unknown",
     });
-    assert!(cases["ordinary_requests"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|case| case.get("owner").is_none()));
+    assert!(
+        cases["ordinary_requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|case| case.get("owner").is_none())
+    );
     verify_variants!(Reply, "replies", [], {
             Reply::Hello { .. } => "hello",
             Reply::Ack => "ack",
@@ -146,8 +148,8 @@ fn verify_apple_protocol(fixture: &str) {
 
 #[test]
 fn apple_fifo_frames_fit_pipe_buf_and_larger_frames_are_refused() {
-    use canaveral_vm::apple_protocol::{self, Frame, Reply, Request, FIFO_FRAME_LIMIT, VERSION};
     use canaveral_vm::SupervisorToken;
+    use canaveral_vm::apple_protocol::{self, FIFO_FRAME_LIMIT, Frame, Reply, Request, VERSION};
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -204,8 +206,7 @@ fn apple_fifo_frames_fit_pipe_buf_and_larger_frames_are_refused() {
         };
         apple_protocol::write_limited(&mut wire, &frame, FIFO_FRAME_LIMIT).unwrap();
         assert!(wire.len() <= FIFO_FRAME_LIMIT, "{} bytes", wire.len());
-        let read: Frame<Request> =
-            apple_protocol::read_limited(&wire[..], FIFO_FRAME_LIMIT).unwrap();
+        let read: Frame<Request> = apple_protocol::read_limited(&*wire, FIFO_FRAME_LIMIT).unwrap();
         assert_eq!(read, frame);
     }
     let replies = [
@@ -274,16 +275,16 @@ fn apple_fifo_frames_fit_pipe_buf_and_larger_frames_are_refused() {
     };
     let full = body(FIFO_FRAME_LIMIT - 4);
     assert_eq!(full.len(), FIFO_FRAME_LIMIT);
-    apple_protocol::read_limited::<_, Request>(&full[..], FIFO_FRAME_LIMIT).unwrap();
+    apple_protocol::read_limited::<_, Request>(&*full, FIFO_FRAME_LIMIT).unwrap();
     let over = body(FIFO_FRAME_LIMIT - 3);
     assert_eq!(
-        apple_protocol::read_limited::<_, Request>(&over[..], FIFO_FRAME_LIMIT)
+        apple_protocol::read_limited::<_, Request>(&*over, FIFO_FRAME_LIMIT)
             .unwrap_err()
             .kind(),
         std::io::ErrorKind::InvalidData
     );
     // The standard I/O channel keeps the larger cap for configure.
-    apple_protocol::read::<_, Request>(&over[..]).unwrap();
+    apple_protocol::read::<_, Request>(&*over).unwrap();
 }
 
 #[test]
@@ -308,7 +309,7 @@ fn complete_wire_vocabulary_roundtrips() {
 
 #[test]
 fn macos_restore_spec_roundtrips_and_refuses_linux_routing() {
-    use canaveral_vm::{firecracker, Boot, DriverError, ErrorCode, VmSpec};
+    use canaveral_vm::{Boot, DriverError, ErrorCode, VmSpec, firecracker};
     let fixture: Value = serde_json::from_str(include_str!("macos-restore-spec.json")).unwrap();
     let spec: VmSpec = serde_json::from_value(fixture.clone()).unwrap();
     let Boot::MacOsRestore { restore } = &spec.boot else {
@@ -354,7 +355,7 @@ fn windows_spec_roundtrips_and_rejects_unsupported_inputs() {
     let spec: VmSpec = serde_json::from_value(fixture.clone()).unwrap();
     assert_eq!(spec.validate_windows(), Ok(()));
     assert_eq!(serde_json::to_value(&spec).unwrap(), fixture);
-    let mut defaults = fixture.clone();
+    let mut defaults = fixture;
     defaults["boot"]["Windows"]["firmware"]
         .as_object_mut()
         .unwrap()
@@ -425,7 +426,7 @@ fn windows_spec_roundtrips_and_rejects_unsupported_inputs() {
 #[test]
 fn interrupted_destroy_stays_pending_until_a_retry_finishes_it() {
     use canaveral_vm::{
-        testing::MemoryDriver, Architecture, Boot, BootDisk, Driver, Network, SupervisorToken,
+        Architecture, Boot, BootDisk, Driver, Network, SupervisorToken, testing::MemoryDriver,
     };
     let installation = uuid::Uuid::new_v4();
     let driver = MemoryDriver::new(installation);

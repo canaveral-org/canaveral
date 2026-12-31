@@ -2,10 +2,11 @@ use super::{
     super::renewal_tests::{admit_with_permit, place_host_vm_with_tenant},
     *,
 };
-use canaveral_supervisor::{renewal::RenewalGrant, Instant as LeaseInstant, Timing, TimingLimits};
+use canaveral_supervisor::{Instant as LeaseInstant, Timing, TimingLimits, renewal::RenewalGrant};
 use futures_util::future::join_all;
 
 const BURST: usize = 64;
+const EXECUTIONS_PER_HOST: usize = 8;
 const SECOND: u64 = 1_000_000_000;
 
 struct Load {
@@ -29,7 +30,15 @@ impl Load {
         let leader = elected(&voters, &stores, None).await;
         let voter = &voters[leader];
         let store = &stores[leader];
-        let hosts = enrol_vm_hosts(store, operator, &voters[0].ca, voter.directory.path(), 4).await;
+        let host_count = count.div_ceil(EXECUTIONS_PER_HOST);
+        let hosts = enrol_vm_hosts(
+            store,
+            operator,
+            &voters[0].ca,
+            voter.directory.path(),
+            host_count as u128,
+        )
+        .await;
         // Share the tenant and spread the executions across hosts. Recreating
         // the tenant per VM would exhaust the operator's setup receipts.
         let mut heartbeats = Vec::with_capacity(count);
@@ -52,10 +61,12 @@ impl Load {
             )
         }));
         let authority = store.leader_command_authority().await.unwrap();
-        assert!(store
-            .automatic_ordinary_renewal_ready(authority)
-            .await
-            .unwrap());
+        assert!(
+            store
+                .automatic_ordinary_renewal_ready(authority)
+                .await
+                .unwrap()
+        );
         Self {
             voters,
             stores,
@@ -228,15 +239,17 @@ fn two_hundred_running_executions_keep_their_leases_under_renewal_load() {
             assert!(due.iter().all(|deadline| sent < *deadline));
             let next = deadlines(fixture.round(1 + round, sent, BURST, true).await);
             assert_eq!(next.len(), 200);
-            assert!(due
-                .iter()
-                .zip(&next)
-                .all(|(previous, renewed)| renewed > previous));
+            assert!(
+                due.iter()
+                    .zip(&next)
+                    .all(|(previous, renewed)| renewed > previous)
+            );
             due = next;
         }
-        assert!(due
-            .into_iter()
-            .all(|deadline| deadline.0 > initial_due.0 + SECOND));
+        assert!(
+            due.into_iter()
+                .all(|deadline| deadline.0 > initial_due.0 + SECOND)
+        );
         fixture.close().await;
     });
 }

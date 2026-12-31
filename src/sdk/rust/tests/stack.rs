@@ -2,14 +2,14 @@
 //! project moves under it.
 
 use canaveral_sdk::{
+    Uuid,
     stack::{
-        read, resource_id, stack_id, Action, ApplyFailure, Choices, Done, File, Finish, Kind,
-        Reason, StackProject,
+        Action, ApplyFailure, Choices, Done, File, Finish, Kind, Reason, StackProject, read,
+        resource_id, stack_id,
     },
     testing::{FakeApi, FakeRequest, FakeResponse},
-    Uuid,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const ORGANISATION: Uuid = Uuid::from_u128(1);
 const PROJECT: Uuid = Uuid::from_u128(2);
@@ -17,7 +17,7 @@ const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012
 
 fn shop() -> File {
     read(&format!(
-        r#"stack: shop
+        r"stack: shop
 services:
   web:
     architecture: aarch64
@@ -28,7 +28,7 @@ services:
         ports: {{ http: 8080 }}
 routes:
   site: {{ tcp: 8443, to: web/http, audience: mesh-only }}
-"#
+"
     ))
     .unwrap()
 }
@@ -323,9 +323,11 @@ async fn a_removal_releases_waits_and_deletes() {
     let sent = fixture.sent();
     assert_eq!(sent[0].body, json!({"manager": {"kind": "direct"}}));
     assert_eq!(sent.len(), 5);
-    assert!(sent[1..]
-        .iter()
-        .all(|request| request.expected_version == Some(4)));
+    assert!(
+        sent[1..]
+            .iter()
+            .all(|request| request.expected_version == Some(4))
+    );
 }
 
 /// The next run cannot know why nobody manages it, so the error says that it
@@ -837,7 +839,7 @@ async fn watch_retries_a_store_outage_without_restarting_the_release() {
     let release = client
         .watch_stack_release(ORGANISATION, PROJECT, "shop", 7, |event| match event {
             canaveral_sdk::stack::ReleaseEvent::Step(step) => {
-                actions.push(step["action"].as_str().unwrap().to_owned())
+                actions.push(step["action"].as_str().unwrap().to_owned());
             }
             canaveral_sdk::stack::ReleaseEvent::Waiting(_) => {
                 panic!("a finished release has no pending step")

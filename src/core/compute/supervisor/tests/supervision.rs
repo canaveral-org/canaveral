@@ -6,7 +6,7 @@ use canaveral_vm::testing::{Injection, Operation, RecoveryCut};
 use canaveral_vm::{
     Driver, DriverError, ErrorCode, Observation, RunRef, StopOutcome, SupervisorToken, VmState,
 };
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering::Relaxed;
 use support::*;
 
@@ -186,10 +186,12 @@ fn planned_and_unannounced_overdue_wakes_stay_physically_fenced() {
         assert_eq!(vm.physical().state, VmState::Paused);
         supervisor.dispatch(Event::Wake);
         assert_eq!(vm.physical().state, VmState::Stopped);
-        assert!(supervisor
-            .dispatch(Event::Authority(&grant))
-            .outcome
-            .is_some());
+        assert!(
+            supervisor
+                .dispatch(Event::Authority(&grant))
+                .outcome
+                .is_some()
+        );
         assert_eq!(
             supervisor.dispatch(Event::Start).outcome,
             Some(Outcome::StartRefused)
@@ -513,9 +515,11 @@ fn maintenance_preparation_is_durable_and_leaves_the_watchdog_unchanged() {
         leader: TARGET.host,
     };
     let timing = Timing::new(production_limits).unwrap();
-    assert!(timing
-        .deadline(request.sent, MAX_MAINTENANCE_DURATION_NS)
-        .is_none());
+    assert!(
+        timing
+            .deadline(request.sent, MAX_MAINTENANCE_DURATION_NS)
+            .is_none()
+    );
     let offer = maintenance::offer(position, request, MAX_MAINTENANCE_DURATION_NS);
     vm.advance(SECOND);
     let oversized = maintenance::offer(position, request, MAX_MAINTENANCE_DURATION_NS + 1);
@@ -1002,8 +1006,8 @@ fn record_roundtrip_detects_torn_older_and_corrupt_state() {
             true,
             Recovery::Provision,
         );
-        launch(&mut supervisor, 5 * SECOND);
-    }
+        launch(&mut supervisor, 5 * SECOND)
+    };
     let record = store.record.clone().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("authority");
@@ -1087,8 +1091,8 @@ fn restored_older_record_still_yields_the_token_to_stop_a_survivor() {
             true,
             timeout,
         );
-        launch(&mut supervisor, 5 * SECOND);
-    }
+        launch(&mut supervisor, 5 * SECOND)
+    };
     assert_eq!(vm.physical().state, VmState::Running);
     // A restored older record fails the receipt check but carries the same
     // token, which the binding uses only to contain the run.
@@ -1706,7 +1710,7 @@ fn file_recovery_fences_on_every_load_failure() {
 #[test]
 fn blocked_driver_times_out_while_the_other_instance_stops() {
     use std::{
-        sync::{mpsc, Arc},
+        sync::{Arc, mpsc},
         time::Duration,
     };
 
@@ -2068,7 +2072,7 @@ fn restored_authority_cannot_lower_the_receipt_floor() {
 #[test]
 fn late_start_requires_fresh_inventory_before_a_definitive_stop() {
     use std::{
-        sync::{mpsc, Arc},
+        sync::{Arc, mpsc},
         time::Duration,
     };
 
@@ -2154,7 +2158,7 @@ fn late_start_requires_fresh_inventory_before_a_definitive_stop() {
 #[test]
 fn abandoned_worker_lease_prevents_replacement_until_it_returns() {
     use std::{
-        sync::{mpsc, Arc},
+        sync::{Arc, mpsc},
         time::Duration,
     };
     let vm = TestVm::new();
@@ -2613,8 +2617,8 @@ fn earlier_records_are_refused_and_fence() {
             true,
             Recovery::Provision,
         );
-        launch(&mut supervisor, 5 * SECOND);
-    }
+        launch(&mut supervisor, 5 * SECOND)
+    };
     let with_report = store.record.clone().unwrap();
     assert!(with_report.last_report.is_some());
     let without_report = initial_record(TARGET, PLACEMENT);
@@ -2784,8 +2788,8 @@ fn same_boot_clock_regression_cannot_date_recovered_halt() {
             Recovery::Provision,
         );
         vm.advance(4 * SECOND);
-        launch(&mut supervisor, 8 * SECOND);
-    }
+        launch(&mut supervisor, 8 * SECOND)
+    };
     let saved = store.load().unwrap();
     let prior = saved.last_report.as_ref().unwrap();
     let dispatch = prior.inventory.dispatched_at().unwrap();
@@ -2850,8 +2854,8 @@ fn inconsistent_evidence_in_checksummed_records_fences_on_recovery() {
             std::time::Duration::from_secs(2),
         );
         vm.advance(SECOND);
-        launch(&mut supervisor, 8 * SECOND);
-    }
+        launch(&mut supervisor, 8 * SECOND)
+    };
     replace_record_payload(&path, |payload| {
         payload["last_report"]["inventory"]["observed_at"] = 0.into();
     });

@@ -1,7 +1,7 @@
-use super::{resources::Page, Api, Failure};
+use super::{Api, Failure, resources::Page};
 use canaveral_sdk::{Body, LookUpModelOptions};
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 #[derive(Subcommand)]

@@ -16,11 +16,11 @@ mod path;
 mod relay;
 
 pub use journal::{FileRevisionStore, RevisionState, RevisionStore, RotationRecord};
-pub use path::{Path, PathEvidence, DIRECT_FRESHNESS, PATH_HOLD_DOWN};
+pub use path::{DIRECT_FRESHNESS, PATH_HOLD_DOWN, Path, PathEvidence};
 pub use relay::{
-    Direction, Pair, Quota, Registration, Relay, RelayAuthority, RelayDatagram, RelayError,
-    RelayLimits, RelayReceipt, MAX_DATAGRAM_BYTES, MAX_REGISTRATIONS, MAX_REGISTRATION_TTL,
-    MAX_SOURCES,
+    Direction, MAX_DATAGRAM_BYTES, MAX_REGISTRATION_TTL, MAX_REGISTRATIONS, MAX_SOURCES, Pair,
+    Quota, Registration, Relay, RelayAuthority, RelayDatagram, RelayError, RelayLimits,
+    RelayReceipt,
 };
 
 use serde::{Deserialize, Serialize};

@@ -354,7 +354,7 @@ async fn an_agent_controls_the_simulator_that_another_mac_lends_it() {
     let app = folder.path().join("Hello.app");
     std::fs::create_dir(&app).unwrap();
     // Too random to become smaller than three parts.
-    let noise: Vec<u8> = (0..2500u32)
+    let noise: Vec<u8> = (0..2500_u32)
         .flat_map(|part| cap::Manifest::of(&part.to_be_bytes()).sha256.into_bytes())
         .collect();
     std::fs::write(app.join("Hello"), noise).unwrap();
@@ -384,9 +384,11 @@ async fn an_agent_controls_the_simulator_that_another_mac_lends_it() {
         ["files.upload finish", "apps.install"]
     );
     // The Mac does not learn where the app was.
-    assert!(steps
-        .iter()
-        .all(|step| !step.2.to_string().contains("Hello")));
+    assert!(
+        steps
+            .iter()
+            .all(|step| !step.2.to_string().contains("Hello"))
+    );
 
     let launch = with(Some(next), json!({"app": APP}));
     agent.success("apps_launch", launch).await;

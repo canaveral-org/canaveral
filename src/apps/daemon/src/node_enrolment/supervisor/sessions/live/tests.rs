@@ -68,7 +68,7 @@ fn start_requires_the_pinned_roster_signature_exact_challenge_and_new_watermark(
     use canaveral_supervisor::renewal::{LeaseDuration, LogId, RenewalGrant};
     use ring::{
         rand::SystemRandom,
-        signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
+        signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
     };
     let entry = super::super::tests::fixture(8, Uuid::new_v4(), State::Prepared);
     let exact = entry.exact;
@@ -182,7 +182,7 @@ impl Lifecycle {
         key: Option<Key>,
         rehearsal: Option<(sleep_rehearsal::Guard, Arc<std::sync::atomic::AtomicBool>)>,
     ) -> Self {
-        use base64::{engine::general_purpose::STANDARD, Engine};
+        use base64::{Engine, engine::general_purpose::STANDARD};
         use canaveral_domain::PublicControlCa;
         use std::{os::unix::fs::PermissionsExt, sync::atomic::Ordering};
         let root = tempfile::Builder::new()
@@ -541,9 +541,11 @@ fn live_session_requires_durable_dispatch_and_scope_proof_before_retiring() {
     assert!(permit_dir.is_dir());
     let tombstone = fs::read(&journal_file).unwrap();
     assert!(tombstone.len() < 256);
-    assert!(serde_json::from_slice::<RetiredEntry>(&tombstone)
-        .unwrap()
-        .matches(exact));
+    assert!(
+        serde_json::from_slice::<RetiredEntry>(&tombstone)
+            .unwrap()
+            .matches(exact)
+    );
     drop(trial.live);
     let journal =
         Journal::recover(&trial.root.path().join("sessions"), FencedSlice::fixture()).unwrap();
@@ -894,11 +896,7 @@ fn continuation_evidence_names_verified_issuers_only_once_installed() {
             }
             assert!(continuations().is_empty(), "{:?}", continuations());
             assert!(matches!(
-                deliver(
-                    heartbeat,
-                    &attestations,
-                    vec![forged.clone(), valid.clone()]
-                ),
+                deliver(heartbeat, &attestations, vec![forged, valid.clone()]),
                 Reply::Delivered
             ));
             // The replay is delivered again but installs nothing new.

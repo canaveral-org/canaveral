@@ -3,9 +3,9 @@
 use super::output::{gather, read};
 use crate::api::*;
 use crate::container_output::{LogRead, Read, ReplicaOutput, Tail};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use canaveral_domain::container_output::{
-    escape_controls, LogPage, LogPosition, LogStream, LOG_PAGE_BYTES,
+    LOG_PAGE_BYTES, LogPage, LogPosition, LogStream, escape_controls,
 };
 use std::collections::BTreeMap;
 

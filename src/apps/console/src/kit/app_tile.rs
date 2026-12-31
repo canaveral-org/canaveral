@@ -2,14 +2,15 @@
 
 use super::measure;
 use gpui_kit::{
-    assets::{icon_assets, IconName as Drawing},
+    AnyElement, App, AssetSource as _, ClickEvent, ElementId, IntoElement, ParentElement as _,
+    Styled as _, Window,
+    assets::{IconName as Drawing, icon_assets},
     component::{
+        ActiveTheme as _, Disableable as _, Icon as Svg, IconName, StyledExt as _,
         button::{Button, ButtonVariants as _},
         label::Label,
-        ActiveTheme as _, Disableable as _, Icon as Svg, IconName, StyledExt as _,
     },
-    div, AnyElement, App, AssetSource as _, ClickEvent, ElementId, IntoElement, ParentElement as _,
-    Styled as _, Window,
+    div,
 };
 
 use canaveral_sdk::types::AppIcon;

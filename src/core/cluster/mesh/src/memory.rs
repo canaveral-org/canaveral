@@ -1,8 +1,8 @@
 //! Deterministic adapter for portable simulations. A handle represents its
 //! independently running data plane, including while the controller applies.
 use crate::{
-    admits, Adapter, AdapterCapabilities, AppliedRevision, ContinuousClock, Enforcement, Gate,
-    InterfaceConfig, NodeId, Pair, Path, PeerIdentity, PeerStats, PublicKey, RelayDatagram,
+    Adapter, AdapterCapabilities, AppliedRevision, ContinuousClock, Enforcement, Gate,
+    InterfaceConfig, NodeId, Pair, Path, PeerIdentity, PeerStats, PublicKey, RelayDatagram, admits,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};

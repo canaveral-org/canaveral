@@ -351,7 +351,7 @@ mod tests {
                 "{name:<16}{:<12}{:<12}{:<8}{:<10}`\n",
                 0,
                 0,
-                100644,
+                100_644,
                 content.len()
             );
             assert_eq!(header.len(), 60);
@@ -504,9 +504,10 @@ mod tests {
             let mut places: Vec<_> = set.files().map(|file| file.to.as_str()).collect();
             for file in &places {
                 let path = Path::new(file);
-                assert!(path
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_))));
+                assert!(
+                    path.components()
+                        .all(|part| matches!(part, std::path::Component::Normal(_)))
+                );
             }
             for needed in [
                 PROGRAM,
@@ -521,7 +522,7 @@ mod tests {
                 assert!(package.sha256.len() == 64 && package.bytes > 0);
             }
             let count = places.len();
-            places.sort();
+            places.sort_unstable();
             places.dedup();
             assert_eq!(places.len(), count);
             assert!(set.files().all(|file| {

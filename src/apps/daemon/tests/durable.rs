@@ -23,7 +23,7 @@ mod upgrade;
 mod voter_ports;
 
 use reqwest::{Client, Method};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::Write,
     net::SocketAddr,
@@ -422,11 +422,13 @@ impl Daemon {
             .await
             .unwrap();
         assert!(status.success());
-        assert!(timeout(TIMEOUT, self.process.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            timeout(TIMEOUT, self.process.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
         assert!(
             self.stdout.next_line().await.unwrap().is_none(),
             "setup was published on restart"
@@ -1124,11 +1126,13 @@ async fn local_status_reports_the_applied_loss_timing_profile() {
 async fn restarted_daemon_warns_about_a_conflicting_failover_setting() {
     let work = WorkingDirectory::new();
     let mut initial = Daemon::start(&work, 0).await;
-    assert!(timeout(TIMEOUT, initial.stdout.next_line())
-        .await
-        .unwrap()
-        .unwrap()
-        .is_some());
+    assert!(
+        timeout(TIMEOUT, initial.stdout.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
     initial.stop("-TERM").await;
     let mut child = Daemon::command(&work, 0)
         .args(["--protected-host-failover", "true"])
@@ -1159,17 +1163,21 @@ async fn restarted_daemon_warns_about_a_conflicting_failover_setting() {
     .await
     .unwrap();
     let pid = child.id().unwrap().to_string();
-    assert!(Command::new("/bin/kill")
-        .args(["-TERM", &pid])
-        .status()
-        .await
-        .unwrap()
-        .success());
-    assert!(timeout(TIMEOUT, child.wait())
-        .await
-        .unwrap()
-        .unwrap()
-        .success());
+    assert!(
+        Command::new("/bin/kill")
+            .args(["-TERM", &pid])
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+    assert!(
+        timeout(TIMEOUT, child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
 }
 
 #[tokio::test]
@@ -1314,8 +1322,10 @@ async fn first_voter_enrols_as_host_and_reopens_with_ordinary_renewal() {
     .unwrap()
     .unwrap();
     assert_eq!(rejected.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&rejected.stderr)
-        .contains("ordinary_renewal_requires_stable_voter"));
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("ordinary_renewal_requires_stable_voter")
+    );
     daemon.kill().await;
 
     let restarted = Daemon::from_child(
@@ -1549,9 +1559,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (102, 47));
+    assert_eq!((schema, raft), (103, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP90");
+    assert_eq!(snapshot, "CNVSNP91");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1651,8 +1661,10 @@ async fn provisioned_replica_refuses_to_bootstrap_after_database_loss() {
         .unwrap()
         .unwrap();
     assert!(!missing_provision.status.success());
-    assert!(String::from_utf8_lossy(&missing_provision.stderr)
-        .contains("replicated store provisioning is missing"));
+    assert!(
+        String::from_utf8_lossy(&missing_provision.stderr)
+            .contains("replicated store provisioning is missing")
+    );
     let ca = state.join("control-ca.json");
     let held_ca = work.path().join("held-ca");
     std::fs::rename(&ca, &held_ca).unwrap();
@@ -1662,8 +1674,10 @@ async fn provisioned_replica_refuses_to_bootstrap_after_database_loss() {
         .unwrap()
         .unwrap();
     assert!(!missing_all_provisioning.status.success());
-    assert!(String::from_utf8_lossy(&missing_all_provisioning.stderr)
-        .contains("store replication mode does not match local provisioning"));
+    assert!(
+        String::from_utf8_lossy(&missing_all_provisioning.stderr)
+            .contains("store replication mode does not match local provisioning")
+    );
     assert!(!marker.exists());
     std::fs::rename(&held_ca, &ca).unwrap();
     std::fs::rename(&held, &provision_file).unwrap();
@@ -1736,7 +1750,7 @@ async fn a_daemon_outlives_the_readers_of_its_output() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn control_ends_after_a_failed_write_and_starts_again() {
-    use rustix::process::{prlimit, Pid, Resource, Rlimit};
+    use rustix::process::{Pid, Resource, Rlimit, prlimit};
     for command in [Daemon::command, Daemon::replicated_command] {
         let work = &WorkingDirectory::new();
         // An operator session belongs to one address, so both starts share it.
@@ -3069,10 +3083,12 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                             assert_eq!(refused.status(), 503);
                             let problem: Value = refused.json().await.unwrap();
                             assert_eq!(problem["code"], "unavailable");
-                            assert!(problem["detail"]
-                                .as_str()
-                                .unwrap()
-                                .contains("local_ca_unavailable"));
+                            assert!(
+                                problem["detail"]
+                                    .as_str()
+                                    .unwrap()
+                                    .contains("local_ca_unavailable")
+                            );
                             let report = control_set(answering).await;
                             let failure = &report["pending"]["archiveFailure"];
                             assert_eq!(&failure["position"], position);
@@ -3656,11 +3672,13 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
     .await;
     let term_before = leader_before["term"].as_u64().unwrap();
     let revision_before = revision(before.clone());
-    assert!(before["awaitingConfirmation"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|host| host["nodeId"] == offline_id));
+    assert!(
+        before["awaitingConfirmation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|host| host["nodeId"] == offline_id)
+    );
     let mut returning = start_reporting_host(&offline_host).await;
     let checkpoint_file = offline_host.path().join("state/node-enrolment.json");
     let mut verified: Value =
@@ -3698,7 +3716,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         break;
                     }
                     "control_quorum_unavailable" => {
-                        tokio::time::sleep(Duration::from_millis(100)).await
+                        tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                     _ => panic!("unexpected follower response {problem}"),
                 }
@@ -3920,11 +3938,13 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
         .json()
         .await
         .unwrap();
-    assert!(status["progress"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|peer| peer["nodeId"] == retired));
+    assert!(
+        status["progress"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|peer| peer["nodeId"] == retired)
+    );
     let delete_retired = || {
         client
             .delete(format!("http://{active}/api/v1/nodes/{retired}"))
@@ -3937,10 +3957,12 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
     assert_eq!(refused.status(), 409);
     let problem: Value = refused.json().await.unwrap();
     assert_eq!(problem["code"], "control_membership_required");
-    assert!(problem["detail"]
-        .as_str()
-        .unwrap()
-        .contains("Remove the learner"));
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Remove the learner")
+    );
     let active_daemon = if active == survivor.address {
         &survivor
     } else {
@@ -4017,11 +4039,13 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
         .json()
         .await
         .unwrap();
-    assert!(status["progress"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|peer| peer["nodeId"] != retired));
+    assert!(
+        status["progress"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|peer| peer["nodeId"] != retired)
+    );
     assert_eq!(delete_retired().await.unwrap().status(), 204);
     let joined = timeout(TIMEOUT, join_replacement().output())
         .await
@@ -4161,8 +4185,8 @@ async fn open_fixture_replica(
     renewal: OrdinaryRenewal,
 ) -> canaveral_store::SqliteStore {
     use canaveral_store::{
-        replication::{MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock},
         SqliteStore, StoreMarker,
+        replication::{MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock},
     };
     let path = control.path().join("state");
     let marker: Value =
@@ -4343,8 +4367,8 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
     let state = member.path().join("state");
     let offer_path = member.path().join("offer");
     use base64::{
-        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
         Engine,
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     };
     let text = offer["joinString"].as_str().unwrap();
     let mut wrong_bundle: Value = serde_json::from_slice(
@@ -4392,11 +4416,11 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
     let pending: Value = serde_json::from_str(&pending_file).unwrap();
     assert_eq!(pending["phase"]["state"], "pending");
     let list = daemon.cli(&control, &["join-token", "list"]).await;
-    assert!(list["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| { entry["id"] == offer["joinToken"]["id"] && entry["state"] == "available" }));
+    assert!(
+        list["items"].as_array().unwrap().iter().any(|entry| {
+            entry["id"] == offer["joinToken"]["id"] && entry["state"] == "available"
+        })
+    );
     std::fs::write(&offer_path, text).unwrap();
     let joined = timeout(TIMEOUT, join().output()).await.unwrap().unwrap();
     assert!(
@@ -4576,17 +4600,21 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
         }
         assert_eq!(machines[1]["notBack"], json!(["just_started"]));
         let pid = child.id().unwrap().to_string();
-        assert!(Command::new("/bin/kill")
-            .args(["-TERM", &pid])
-            .status()
-            .await
-            .unwrap()
-            .success());
-        assert!(timeout(TIMEOUT, child.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            Command::new("/bin/kill")
+                .args(["-TERM", &pid])
+                .status()
+                .await
+                .unwrap()
+                .success()
+        );
+        assert!(
+            timeout(TIMEOUT, child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
     }
     let final_record = daemon.cli(&control, &["node", "show", node_id]).await;
     let version = final_record["version"].as_u64().unwrap().to_string();
@@ -4698,8 +4726,11 @@ async fn enrolment_advertisement_requires_a_concrete_address() {
         }
         let output = timeout(TIMEOUT, command.output()).await.unwrap().unwrap();
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr)
-            .contains("advertised enrolment requires a listener and a concrete address and port"));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(
+                "advertised enrolment requires a listener and a concrete address and port"
+            )
+        );
     }
 }
 

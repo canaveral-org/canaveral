@@ -243,7 +243,7 @@ pub(in crate::apply) fn require(
     for id in models {
         match view(reader).get(&ModelKey(id))?.flatten() {
             Some(Resource::Model(model)) if model.removing => {
-                return Err(ErrorCode::ModelRemoving.into())
+                return Err(ErrorCode::ModelRemoving.into());
             }
             Some(Resource::Model(_)) => {}
             Some(_) => return Err(StoreError::Corrupt.into()),

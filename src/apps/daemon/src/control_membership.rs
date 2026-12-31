@@ -1,21 +1,21 @@
 use crate::host::CONTROL_CHANGE_FEATURE;
 use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
-    control_relay_allows, eligible_control_learner, remove_control_authority, Actor, Collection,
-    Command, ErrorCode, HostPlatform, Node, NodeActor, PermanentKind, PermanentProtection,
-    PermanentReconcileItem, PublicControlCa, Query, QueryKind, StorageResult, Store, View,
-    CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE,
+    Ability, Actor, CONTROL_ROLE_EFFECT_VERSION, Collection, Command, DEFAULT_PAGE_SIZE, ErrorCode,
+    Node, NodeActor, PermanentKind, PermanentProtection, PermanentReconcileItem, PublicControlCa,
+    Query, QueryKind, StorageResult, Store, View, control_relay_allows, eligible_control_learner,
+    remove_control_authority,
 };
 use canaveral_store::{
+    SqliteStore,
     replication::{
         Configuration, ConsensusGate, LeaderBarrier, LeaderBarrierError, LogPosition,
         MembershipChange, MembershipDomainEffect, MembershipError, MembershipIntent, Peer,
         PeerIdentity, PeerProgress, PromotionBlocker, Revision, TrustCheckpointArchive,
     },
-    SqliteStore,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -394,7 +394,7 @@ async fn leased_work(
         .ok_or(ErrorCode::Unavailable)?;
     let linux = |id: &Uuid| {
         let node = nodes.iter().find(|node| node.id == *id);
-        node.is_some_and(|node| node.inventory.platform == HostPlatform::Linux)
+        node.is_some_and(|node| node.provides(Ability::Assignments))
     };
     let mut found = LeasedWork::default();
     let mut after = None;
@@ -532,14 +532,14 @@ async fn validate_learner(
     store: &SqliteStore,
     change: &MembershipChange,
 ) -> Result<(), MembershipRefusal> {
-    let (peer, ca, pin) = match change {
-        MembershipChange::AddLearner {
-            peer,
-            ca,
-            leaf_spki,
-            ..
-        } => (peer, ca, leaf_spki),
-        _ => return Ok(()),
+    let MembershipChange::AddLearner {
+        peer,
+        ca,
+        leaf_spki: pin,
+        ..
+    } = change
+    else {
+        return Ok(());
     };
     let pin = pin.as_deref().ok_or(ErrorCode::InvalidRequest)?;
     let snapshot = store

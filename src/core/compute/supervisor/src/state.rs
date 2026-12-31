@@ -1,7 +1,7 @@
 use crate::inventory::{Arm, Dispatched, Inventory};
 use crate::renewal::{
-    AppliedRenewalTrust, ConfigurationIdentity, Execution, Heartbeat, Journal, Message,
-    RenewalPolicy, VerifiedEnvelope, JOURNAL_LIMIT,
+    AppliedRenewalTrust, ConfigurationIdentity, Execution, Heartbeat, JOURNAL_LIMIT, Journal,
+    Message, RenewalPolicy, VerifiedEnvelope,
 };
 use crate::{Deadline, Instant, Record, Timing};
 use canaveral_vm::{DriverError, Observation, StopOutcome, VmState};

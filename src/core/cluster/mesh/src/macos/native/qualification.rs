@@ -1,6 +1,6 @@
 use super::tests::private_runtime;
 use super::*;
-use crate::macos::filter::{self, block_rules, Anchor, BLOCK_ANCHOR};
+use crate::macos::filter::{self, Anchor, BLOCK_ANCHOR, block_rules};
 use crate::{AppliedRevision, EnforcedPeer, PrivateKey};
 use gotatun::x25519;
 use std::io::{BufRead, BufReader};
@@ -807,13 +807,12 @@ fn survey() {
         after == Ok(enabled_before),
         &after,
     );
-    if !survey.0.is_empty() {
-        panic!(
-            "pfctl survey: {} mismatches: {}",
-            survey.0.len(),
-            survey.0.join("; ")
-        );
-    }
+    assert!(
+        survey.0.is_empty(),
+        "pfctl survey: {} mismatches: {}",
+        survey.0.len(),
+        survey.0.join("; ")
+    );
     println!("PFCTL_SURVEY passed");
 }
 
@@ -927,9 +926,10 @@ impl Drop for Provisioned {
             self.enabled_before,
             main == self.main_before
         );
-        if !restored && !thread::panicking() {
-            panic!("the runner's packet filter was not left as it was found");
-        }
+        assert!(
+            !(!restored && !thread::panicking()),
+            "the runner's packet filter was not left as it was found"
+        );
     }
 }
 
@@ -1098,7 +1098,7 @@ fn captured_ports(bytes: &[u8]) -> Vec<(u16, u16)> {
 }
 
 fn checksum(parts: &[&[u8]]) -> u16 {
-    let mut sum = 0u32;
+    let mut sum = 0_u32;
     for part in parts {
         for chunk in part.chunks(2) {
             sum += u32::from(u16::from_be_bytes([chunk[0], *chunk.get(1).unwrap_or(&0)]));
@@ -1123,7 +1123,7 @@ fn udp_packet(source: SocketAddr, destination: SocketAddr, payload: &[u8]) -> Ve
     .concat();
     match (source.ip(), destination.ip()) {
         (IpAddr::V4(from), IpAddr::V4(to)) => {
-            let mut header = [0u8; 20];
+            let mut header = [0_u8; 20];
             header[0] = 0x45;
             header[2..4].copy_from_slice(&((20 + length) as u16).to_be_bytes());
             header[8] = 64;
@@ -1147,7 +1147,7 @@ fn udp_packet(source: SocketAddr, destination: SocketAddr, payload: &[u8]) -> Ve
                 sum => sum,
             };
             udp[6..8].copy_from_slice(&sum.to_be_bytes());
-            let mut header = [0u8; 40];
+            let mut header = [0_u8; 40];
             header[0] = 0x60;
             header[4..6].copy_from_slice(&(length as u16).to_be_bytes());
             header[6] = 17;
@@ -1714,7 +1714,9 @@ fn macos_wire_fixture() {
             .delete(&foreign, ip(4))
             .expect("delete scoped preflight route");
     }
-    println!("PREFLIGHT macOS utun allocation, address ioctl, PF_ROUTE scoped host add/read/delete, and reject route passed");
+    println!(
+        "PREFLIGHT macOS utun allocation, address ioctl, PF_ROUTE scoped host add/read/delete, and reject route passed"
+    );
 
     let runtime = private_runtime();
     let clock = MacosClock::open().unwrap();
@@ -1742,12 +1744,13 @@ fn macos_wire_fixture() {
     a.silent(port, &source, &destination, "required-revision");
     a.command("gate 1 60000");
     delivery(&source, &destination, "granted-delivery");
-    assert!(b
-        .peer_stats(identity(1, 11))
-        .unwrap()
-        .unwrap()
-        .last_handshake
-        .is_some());
+    assert!(
+        b.peer_stats(identity(1, 11))
+            .unwrap()
+            .unwrap()
+            .last_handshake
+            .is_some()
+    );
     delivery(&destination, &source, "granted-reply");
     println!("ASSERT macOS local relay UDP release");
     check_relay(&mut b);
@@ -1783,12 +1786,13 @@ fn macos_wire_fixture() {
     a.command("gate 3 60000");
     let destination = overlay_socket(&b, 2);
     delivery(&source, &destination, "rotated-delivery");
-    assert!(b
-        .peer_stats(identity(1, 11))
-        .unwrap()
-        .unwrap()
-        .last_handshake
-        .is_some());
+    assert!(
+        b.peer_stats(identity(1, 11))
+            .unwrap()
+            .unwrap()
+            .last_handshake
+            .is_some()
+    );
 
     println!("ASSERT missing native route fails read-back");
     a.command("host-drift");
@@ -1903,7 +1907,9 @@ fn macos_wire_fixture() {
     a.command("gate 4 60000");
     delivery(&source, &destination, "restart-delivery");
 
-    println!("ASSERT the packet filter drops overlay traffic routed out of another interface: a scoped default and a scoped /16");
+    println!(
+        "ASSERT the packet filter drops overlay traffic routed out of another interface: a scoped default and a scoped /16"
+    );
     assert!(
         b.packet_filter().utun_pass,
         "node 2 holds an open grant here"
@@ -1975,10 +1981,12 @@ fn macos_wire_fixture() {
         }
         covering.delete();
         b.read_back()
-            .expect("read-back passes once the scoped route is gone");
-    }
+            .expect("read-back passes once the scoped route is gone")
+    };
 
-    println!("ASSERT a planted host route inside the prefix fails read-back, and the filter drops what it carries");
+    println!(
+        "ASSERT a planted host route inside the prefix fails read-back, and the filter drops what it carries"
+    );
     let unbound = UdpSocket::bind("0.0.0.0:0").unwrap();
     let control: IpAddr = [192, 0, 2, 2].into();
     routing
@@ -2022,13 +2030,13 @@ fn macos_wire_fixture() {
     );
     routing.verify_host(&foreign, foreign_host).unwrap();
     routing.delete(&foreign, foreign_host).unwrap();
-    assert!(
-        !std::fs::read_dir(runtime.path()).unwrap().any(|entry| entry
+    assert!(!std::fs::read_dir(runtime.path()).unwrap().any(|entry| {
+        entry
             .unwrap()
             .path()
             .extension()
-            .is_some_and(|ext| ext == "utun"))
-    );
+            .is_some_and(|ext| ext == "utun")
+    }));
 }
 
 /// Apply `drift` to pf while a grant is open and require the watcher to
@@ -2173,7 +2181,9 @@ fn macos_packet_filter_fixture() {
     grant_when_verified(&mut a, "anchor-detached");
 
     if pf.enabled_before {
-        println!("SKIP drift pf-disabled: another holder had pf enabled when the fixture started, and nothing here disables a filter someone else enabled");
+        println!(
+            "SKIP drift pf-disabled: another holder had pf enabled when the fixture started, and nothing here disables a filter someone else enabled"
+        );
     } else {
         let reference = a.shared.filter.token_for_fixture().unwrap();
         let before = a.packet_filter().restored;
@@ -2276,7 +2286,7 @@ fn foreign_listed() -> bool {
 fn earlier_refused(
     a: &mut MacosAdapter,
     label: &str,
-    refused: &Option<Result<(), filter::FilterRefusal>>,
+    refused: Option<&Result<(), filter::FilterRefusal>>,
 ) {
     println!("ASSERT {label}");
     assert!(
@@ -2290,14 +2300,18 @@ fn earlier_refused(
         || a.packet_filter().checks >= checks + 2,
     );
     let status = a.packet_filter();
-    assert_eq!(&status.last, refused, "{label}: the watcher's check");
+    assert_eq!(
+        status.last.as_ref(),
+        refused,
+        "{label}: the watcher's check"
+    );
     assert!(status.degraded.is_some(), "{label}: {status:?}");
     assert!(
         a.set_gate(Some(gate(a, 1, 60_000))).is_err(),
         "{label}: a grant committed while {EARLY_ANCHOR} is listed"
     );
     assert_eq!(
-        &a.packet_filter().last,
+        a.packet_filter().last.as_ref(),
         refused,
         "{label}: the check after the refused grant"
     );
@@ -2348,13 +2362,13 @@ fn macos_foreign_anchor_fixture() {
         assert!(pfctl(&["-a", EARLY_ANCHOR, "-f", "-"], Some(&rule)).success);
     });
     holds("earlier-anchor-pass-rule", "pass");
-    earlier_refused(&mut a, "earlier-anchor-pass-rule", &refused);
+    earlier_refused(&mut a, "earlier-anchor-pass-rule", refused.as_ref());
 
     // A block rule in its place: harmless in itself, refused all the same.
     let rule = "block drop quick inet from any to 192.0.2.99\n";
     assert!(pfctl(&["-a", EARLY_ANCHOR, "-f", "-"], Some(rule)).success);
     holds("earlier-anchor-block-rule", "block");
-    earlier_refused(&mut a, "earlier-anchor-block-rule", &refused);
+    earlier_refused(&mut a, "earlier-anchor-block-rule", refused.as_ref());
 
     // Flushed: pf keeps the anchor and lists it, so it still refuses.
     let flushed = pfctl(&["-a", EARLY_ANCHOR, "-F", "rules"], None);
@@ -2364,7 +2378,7 @@ fn macos_foreign_anchor_fixture() {
         Ok(Anchor::Rules(Vec::new())),
         "earlier-anchor-flushed-refused: the flushed anchor holds no filter rule"
     );
-    earlier_refused(&mut a, "earlier-anchor-flushed-refused", &refused);
+    earlier_refused(&mut a, "earlier-anchor-flushed-refused", refused.as_ref());
     drop(a);
 
     // Evidence only: whether flushing everything pfctl can flush in the
@@ -2572,9 +2586,10 @@ fn macos_production_route_fixture() {
         }));
     }
     a.set_gate(Some(next)).expect("renew across a stall");
-    if a.shared.test.renewal.lock().unwrap().is_some() {
-        panic!("stalled-renewal-egress: fixture failure: the stall hook did not run");
-    }
+    assert!(
+        !a.shared.test.renewal.lock().unwrap().is_some(),
+        "stalled-renewal-egress: fixture failure: the stall hook did not run"
+    );
     if a.peer_stats(identity(2, 22))
         .unwrap()
         .unwrap()
@@ -2651,9 +2666,10 @@ fn macos_production_route_fixture() {
     }
     let capture = Capture::start(Capture::port(&socket), &mut control_from(&socket));
     grant(&mut a, 1, 60_000);
-    if a.shared.test.drain.lock().unwrap().is_some() {
-        panic!("fresh-admission-backlog: fixture failure: the drain hook did not run");
-    }
+    assert!(
+        !a.shared.test.drain.lock().unwrap().is_some(),
+        "fresh-admission-backlog: fixture failure: the drain hook did not run"
+    );
     driver_pass(&a.shared);
     let seen = plaintext_seen(&mut peer, &queued);
     require_silence(
@@ -2736,7 +2752,9 @@ fn macos_production_route_fixture() {
     silent(&a, &socket, &app, &mut peer, far, "driver-panic-egress");
     assert!(a.set_gate(Some(gate(&a, 1, 60_000))).is_err());
 
-    println!("ASSERT a failed driver restarts after uninstall and configure, and the old handle stops only its own thread");
+    println!(
+        "ASSERT a failed driver restarts after uninstall and configure, and the old handle stops only its own thread"
+    );
     // The capture controls' clone of the adapter's UDP socket would keep
     // its port bound through uninstall.
     drop(socket);

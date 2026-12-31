@@ -95,7 +95,7 @@ const ARCH: Arch = if cfg!(target_arch = "aarch64") {
 
 /// A clock that runs on while the Mac sleeps, so a nap never lengthens a lease.
 pub(super) fn continuous() -> Duration {
-    use rustix::time::{clock_gettime, ClockId};
+    use rustix::time::{ClockId, clock_gettime};
     #[cfg(target_os = "linux")]
     let clock = ClockId::Boottime;
     #[cfg(not(target_os = "linux"))]

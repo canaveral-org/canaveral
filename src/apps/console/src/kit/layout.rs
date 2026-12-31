@@ -1,8 +1,8 @@
 //! Spaces for content. Callers give them children in reading order.
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Div, ElementId, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Rems, Stateful, Styled as _, Window,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Rems, Stateful, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::measure;

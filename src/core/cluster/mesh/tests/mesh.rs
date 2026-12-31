@@ -364,8 +364,8 @@ fn revision_floor_survives_reopen_including_uncertain_apply_and_epoch_change() {
                 Err(MeshError::StaleRevision)
             ));
         }
-        mesh.apply(plan(7, [])).unwrap();
-    }
+        mesh.apply(plan(7, [])).unwrap()
+    };
     let next_scope = Scope {
         epoch: 6,
         ..scope()
@@ -406,9 +406,11 @@ fn repairs_only_the_confirmed_projection_and_requires_a_fresh_gate() {
     for edit_route in [true, false] {
         mesh.set_gate(Some(gate(1, 100))).unwrap();
         let queued = wire.queue_overlay(packet).unwrap();
-        assert!(!mesh
-            .reconcile(|_| panic!("healthy state diverged"))
-            .unwrap());
+        assert!(
+            !mesh
+                .reconcile(|_| panic!("healthy state diverged"))
+                .unwrap()
+        );
         assert!(wire.release_queued(queued));
         if edit_route {
             wire.drift_routes();
@@ -564,9 +566,11 @@ fn repair_journal_uncertainty_requires_new_authority() {
                 .unwrap();
             }
             assert_eq!(mesh.enforced(), None, "cut {cut} reopen {reopen}");
-            assert!(!mesh
-                .reconcile(|_| panic!("retry after uncertain write"))
-                .unwrap());
+            assert!(
+                !mesh
+                    .reconcile(|_| panic!("retry after uncertain write"))
+                    .unwrap()
+            );
             assert!(matches!(mesh.apply(desired), Err(MeshError::StaleRevision)));
             mesh.set_gate(Some(gate(1, 100))).unwrap();
             assert!(!wire.release_overlay(packet(remote.identity, 1)));
@@ -600,11 +604,13 @@ fn an_older_writer_erasing_the_projection_leaves_the_newer_reader_closed() {
     assert!(record.starts_with(b"CMR2"));
     let mut state: serde_json::Value =
         serde_json::from_slice(&record[4..record.len() - 4]).unwrap();
-    assert!(state
-        .as_object_mut()
-        .unwrap()
-        .remove("projection")
-        .is_some());
+    assert!(
+        state
+            .as_object_mut()
+            .unwrap()
+            .remove("projection")
+            .is_some()
+    );
     let mut older = b"CMR2".to_vec();
     serde_json::to_writer(&mut older, &state).unwrap();
     older.extend(crc32fast::hash(&older).to_be_bytes());
@@ -619,9 +625,11 @@ fn an_older_writer_erasing_the_projection_leaves_the_newer_reader_closed() {
     assert!(!wire.release_overlay(first));
     // Without a recorded projection there is nothing to repair from.
     wire.edit_native(|projection| projection.peers.clear());
-    assert!(!mesh
-        .reconcile(|_| panic!("repaired without a projection"))
-        .unwrap());
+    assert!(
+        !mesh
+            .reconcile(|_| panic!("repaired without a projection"))
+            .unwrap()
+    );
     assert!(matches!(
         mesh.apply(plan(1, [remote.clone()])),
         Err(MeshError::StaleRevision)
@@ -675,7 +683,7 @@ fn gate_waits_for_required_revision_and_drops_after_simulated_suspend() {
     assert!(!wire.release_overlay(packet(peer.identity, 1)));
     mesh.set_gate(Some(gate(2, 20))).unwrap();
     assert!(!wire.release_overlay(packet(peer.identity, 1)));
-    mesh.apply(plan(2, [peer.clone()])).unwrap();
+    mesh.apply(plan(2, [peer])).unwrap();
     let queued = wire.queue_overlay(packet_for_next_revision).unwrap();
     assert!(wire.release_overlay(packet_for_next_revision));
     clock.set(seconds(20));
@@ -706,7 +714,7 @@ fn slow_install_closes_old_traffic_and_observes_elapsed_deadline() {
     mesh.apply(plan(1, [peer.clone()])).unwrap();
     mesh.set_gate(Some(gate(1, 2))).unwrap();
     let checking = wire.clone();
-    let advancing = clock.clone();
+    let advancing = clock;
     let old_packet = packet(peer.identity, 1);
     wire.inject(Fault::Slow(Box::new(move || {
         assert_eq!(checking.snapshot().unwrap().stamp.revision, 1);
@@ -779,9 +787,10 @@ impl Seed {
 }
 
 fn seeded(seed: u64, scenario: impl FnOnce(Seed)) {
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scenario(Seed(seed)))).is_err() {
-        panic!("failing mesh simulation seed: {seed:#x}");
-    }
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scenario(Seed(seed)))).is_ok(),
+        "failing mesh simulation seed: {seed:#x}"
+    );
 }
 
 #[test]

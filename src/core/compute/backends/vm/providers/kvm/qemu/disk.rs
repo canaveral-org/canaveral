@@ -1,10 +1,10 @@
 use super::wire::BootInstant;
 pub(super) use crate::qemu_owner::BaseStamp;
 use rustix::{
-    fs::{flock, FlockOperation, OFlags},
+    fs::{FlockOperation, OFlags, flock},
     process::geteuid,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},

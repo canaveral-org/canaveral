@@ -544,7 +544,9 @@ dependencies = [
 name = "canaveral-container"
 version = "0.10.0"
 dependencies = [
- "canaveral-domain",
+ "canaveral-domain-cluster",
+ "canaveral-domain-container",
+ "canaveral-domain-foundation",
  "flate2",
  "http-body-util",
  "hyper",
@@ -592,6 +594,7 @@ dependencies = [
  "canaveral-domain-identity",
  "canaveral-domain-network",
  "canaveral-domain-storage",
+ "canaveral-plugin",
  "curve25519-dalek 5.1.0",
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -662,6 +665,7 @@ version = "0.10.0"
 dependencies = [
  "canaveral-domain-cluster",
  "canaveral-domain-foundation",
+ "canaveral-plugin",
  "serde",
  "serde_json",
  "uuid",
@@ -720,6 +724,7 @@ dependencies = [
  "base64 0.22.1",
  "canaveral-domain-cluster",
  "canaveral-domain-foundation",
+ "canaveral-plugin",
  "serde",
  "serde_json",
  "uuid",
@@ -834,6 +839,37 @@ dependencies = [
  "socket2",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "canaveral-plugin"
+version = "0.10.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "canaveral-plugin-postgresql"
+version = "0.10.0"
+dependencies = [
+ "canaveral-plugin",
+]
+
+[[package]]
+name = "canaveral-plugin-sqlite"
+version = "0.10.0"
+dependencies = [
+ "canaveral-plugin",
+]
+
+[[package]]
+name = "canaveral-plugins"
+version = "0.10.0"
+dependencies = [
+ "canaveral-plugin",
+ "canaveral-plugin-postgresql",
+ "canaveral-plugin-sqlite",
 ]
 
 [[package]]
@@ -982,6 +1018,8 @@ dependencies = [
  "canaveral-mobile-control",
  "canaveral-mobile-native",
  "canaveral-network",
+ "canaveral-plugin",
+ "canaveral-plugins",
  "canaveral-store",
  "canaveral-supervisor",
  "canaveral-vm",

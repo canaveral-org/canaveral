@@ -268,7 +268,7 @@ impl Screens {
                     })
                     .clone();
                 screen.update(cx, |screen, cx| {
-                    screen.show_invitations(route == Route::Invitations, cx)
+                    screen.show_invitations(route == Route::Invitations, cx);
                 });
                 screen.into_any_element()
             }
@@ -442,7 +442,7 @@ impl Screens {
                     .get_or_insert_with(|| cx.new(|cx| QueueScreen::new(navigate, cx)))
                     .clone();
                 screen.update(cx, |screen, cx| {
-                    screen.show_limits(route == Route::Limits, cx)
+                    screen.show_limits(route == Route::Limits, cx);
                 });
                 screen.into_any_element()
             }

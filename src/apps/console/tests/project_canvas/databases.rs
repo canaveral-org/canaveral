@@ -92,12 +92,16 @@ async fn database_blocks_show_only_saved_connections_and_reuse_storage(cx: &mut 
             .collect();
         assert!(lines.contains(&(web, orders)));
         assert!(lines.contains(&(orders, storage)));
-        assert!(canvas
-            .display_nodes(Zoom::Normal)
-            .all(|node| { !matches!(node, DisplayNode::Block { id, .. } if id == storage) }));
-        assert!(lines
-            .iter()
-            .all(|(from, to)| *from != cache && *to != cache));
+        assert!(
+            canvas
+                .display_nodes(Zoom::Normal)
+                .all(|node| { !matches!(node, DisplayNode::Block { id, .. } if id == storage) })
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(from, to)| *from != cache && *to != cache)
+        );
         let from = Endpoint {
             block: web,
             port: "connects to".into(),
@@ -183,7 +187,7 @@ async fn deleting_from_database_details_stages_only_on_the_canvas(cx: &mut TestA
         details.contains("The database and its data will be removed."),
         "{details}"
     );
-    click(cx, window, ("take-back-draft", 0usize));
+    click(cx, window, ("take-back-draft", 0_usize));
     assert!(!common::dialog_open(cx, window));
 
     shop.answer_lists(&fixture);
@@ -340,7 +344,7 @@ async fn a_database_line_waits_for_deploy_and_can_be_taken_back(cx: &mut TestApp
     click(cx, window, "review");
     let tree = spoken(cx, window);
     assert!(tree.contains("Connects to cache."), "{tree}");
-    click(cx, window, ("take-back-draft", 0usize));
+    click(cx, window, ("take-back-draft", 0_usize));
     assert!(!spoken(cx, window).contains("not applied yet"));
     assert!(volume_changes(&fixture, "bindDatabase").is_empty());
 
@@ -372,11 +376,12 @@ async fn a_database_line_waits_for_deploy_and_can_be_taken_back(cx: &mut TestApp
     assert_eq!(requests[0].body["serviceId"], service);
     let view = cx.update(|cx| screen.read(cx).view().unwrap().clone());
     cx.update(|cx| {
-        assert!(view
-            .read(cx)
-            .canvas()
-            .visible_connections()
-            .all(|(_, line)| line.state == ConnectionState::Real));
+        assert!(
+            view.read(cx)
+                .canvas()
+                .visible_connections()
+                .all(|(_, line)| line.state == ConnectionState::Real)
+        );
     });
 }
 
@@ -408,11 +413,13 @@ async fn only_blocks_with_a_project_arrangement_can_be_new(cx: &mut TestAppConte
         .api
         .reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
     stop_moving(cx);
-    assert!(saves(&fixture)[0]["places"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|place| { place["id"] == json!(common::CACHE) && place["kind"] == "database" }));
+    assert!(
+        saves(&fixture)[0]["places"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|place| { place["id"] == json!(common::CACHE) && place["kind"] == "database" })
+    );
     let saved = saves(&fixture).remove(0);
     shop.places
         .extend(saved["places"].as_array().unwrap().clone());
@@ -491,7 +498,7 @@ async fn disconnecting_in_storage_applies_at_once_and_keeps_its_details_open(
         assert_eq!(
             shell.read(cx).route(),
             Route::Database(parsed(LAB), parsed(PROJECT), orders)
-        )
+        );
     });
     let before = volume_changes(&fixture, "listDatabases").len();
     common::choose(cx, window, "database-more", database_words::DISCONNECT);

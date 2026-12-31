@@ -3,7 +3,7 @@
 //! from the API contract (`canaveral_api::OPERATIONS`). The domain keeps no
 //! route table of its own.
 
-use canaveral_api::{operation, OperationId};
+use canaveral_api::{OperationId, operation};
 use canaveral_domain_identity::Action;
 use std::sync::LazyLock;
 use uuid::Uuid;

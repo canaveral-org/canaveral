@@ -1,9 +1,9 @@
 use crate::{ApiError, ApiResult};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use canaveral_domain::{
     Collection, Cursor, ErrorCode, ProjectScope, Verifier, WatchGrant, WatchScope,
 };
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

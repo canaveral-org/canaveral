@@ -8,7 +8,7 @@ mod counter;
 mod readout;
 
 /// A graph with what decides about it.
-pub struct Sample {
+pub(crate) struct Sample {
     pub canvas: Canvas,
     counters: Rc<counter::CounterState>,
     readouts: Rc<readout::ReadoutState>,
@@ -53,7 +53,7 @@ impl Sample {
 
 /// Three counters and two readouts, with a line in each state, and a block of
 /// a kind that is not registered.
-pub fn sample() -> Sample {
+pub(crate) fn sample() -> Sample {
     let mut sample = Sample::new();
     sample.readouts.warning.set(true);
     let command = |label: &str, answer| Command {
@@ -82,7 +82,7 @@ pub fn sample() -> Sample {
 }
 
 /// Half counters and half readouts, with lines spread over all of them.
-pub fn many(blocks: u64, lines: u64) -> Sample {
+pub(crate) fn many(blocks: u64, lines: u64) -> Sample {
     let mut sample = Sample::new();
     let half = blocks / 2;
     let columns = (blocks as f64).sqrt().ceil() as u64;

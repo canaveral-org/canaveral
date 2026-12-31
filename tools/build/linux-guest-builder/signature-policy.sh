@@ -23,6 +23,6 @@ require_pinned_keyring() {
 }
 export_pinned_keyring() {
   # shellcheck disable=SC2086 # one argument for each fingerprint
-  gpg --batch --no-default-keyring --keyring "$1" --export $DEBIAN_PRIMARIES > "$2"
+  gpg --batch --no-default-keyring --keyring "$1" --export $DEBIAN_PRIMARIES >"$2"
   require_pinned_keyring "$2"
 }

@@ -1,7 +1,7 @@
 use crate::acme::WrappingKey;
 use canaveral_domain::{
-    tunnel::{TunnelAccount, TunnelProvider},
     ErrorCode, Fingerprint, Version,
+    tunnel::{TunnelAccount, TunnelProvider},
 };
 use canaveral_store::SqliteStore;
 use std::{future::Future, pin::Pin};
@@ -41,7 +41,7 @@ where
         key: zeroize::Zeroizing<String>,
     ) -> Pin<Box<dyn Future<Output = Result<(), ErrorCode>> + Send + 'a>> {
         Box::pin(async move {
-            use super::{reconcile, Error};
+            use super::{Error, reconcile};
             let client = reconcile::client(&account, key)
                 .map_err(|_| ErrorCode::TunnelProviderConfigurationInvalid)?;
             client

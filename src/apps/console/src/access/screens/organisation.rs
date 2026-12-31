@@ -5,11 +5,11 @@
 use std::rc::Rc;
 
 use canaveral_sdk::{
+    Secret,
     types::{
         Id, Organisation, OrganisationMember, OrganisationRole, OrganisationState, OwnerSetup,
         SetupAudit,
     },
-    Secret,
 };
 use gpui_kit::{
     App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Subscription,
@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Live, MutationId, Session},
+    api::{self, Live, MutationId, Session, live},
     kit::{self, ButtonKind, ButtonState, Symbol},
     model::{
         errors::{self, Wording},
@@ -340,7 +340,7 @@ impl OrganisationScreen {
             |organisation| {
                 let made = text::made(organisation.created_at);
                 let mut about = vec![
-                    kit::spoken("made", made.clone(), kit::quiet(made, cx)).into_any_element()
+                    kit::spoken("made", made.clone(), kit::quiet(made, cx)).into_any_element(),
                 ];
                 let pending = organisation.owner_setup == OwnerSetup::Pending;
                 if pending {
@@ -650,13 +650,15 @@ impl Render for OrganisationScreen {
             ],
             // An owner's reads start once the organisation has been read.
             None if self.is_owner(cx) => Vec::new(),
-            None => vec![kit::wide_section(
-                "members-section",
-                words::SECTION,
-                kit::paragraphs("owners-only", vec![words::OWNERS_ONLY.into()], cx),
-                cx,
-            )
-            .into_any_element()],
+            None => vec![
+                kit::wide_section(
+                    "members-section",
+                    words::SECTION,
+                    kit::paragraphs("owners-only", vec![words::OWNERS_ONLY.into()], cx),
+                    cx,
+                )
+                .into_any_element(),
+            ],
         };
         kit::page("organisation")
             .child(overview)

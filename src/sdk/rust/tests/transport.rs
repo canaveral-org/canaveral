@@ -2,28 +2,28 @@
 //! local server.
 
 use axum::{
+    Router,
     body::{Body, Bytes},
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
         Path,
+        ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, Method, StatusCode, Uri},
     response::IntoResponse,
     routing::{any, get},
-    Router,
 };
 use canaveral_sdk::{
-    generate_credential, ApiOrigin, CanaveralClient, CapabilitySession, CertificateProblem,
-    ClientOptions, CredentialKind, Credentials, Error, ErrorCode, ListOptions, NetworkStream,
-    UncertainReason, Uuid, WatchScope, MAX_FRAME_BYTES,
+    ApiOrigin, CanaveralClient, CapabilitySession, CertificateProblem, ClientOptions,
+    CredentialKind, Credentials, Error, ErrorCode, ListOptions, MAX_FRAME_BYTES, NetworkStream,
+    UncertainReason, Uuid, WatchScope, generate_credential,
 };
-use futures_util::{future::BoxFuture, StreamExt};
-use serde_json::{json, Value};
+use futures_util::{StreamExt, future::BoxFuture};
+use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -33,8 +33,8 @@ use tokio::{
     sync::mpsc,
 };
 use tokio_rustls::{
-    rustls::{pki_types::PrivateKeyDer, ServerConfig},
     TlsAcceptor,
+    rustls::{ServerConfig, pki_types::PrivateKeyDer},
 };
 
 /// A client with a session token, and that token.
@@ -264,7 +264,7 @@ async fn a_watch_message_over_the_limit_is_final() {
         .unwrap();
     let error = watch.next().await.unwrap().unwrap_err();
     assert!(
-        matches!(error, Error::ResponseTooLarge { limit: 131072 }),
+        matches!(error, Error::ResponseTooLarge { limit: 131_072 }),
         "{error:?}"
     );
     assert!(!error.is_transient());
@@ -458,7 +458,7 @@ async fn a_tunnel_sends_only_within_its_credit() {
     let data: Vec<u8> = (b'0'..=b'6').collect();
     stream.write(&data).await.unwrap();
     assert_eq!(stream.credit(), 0);
-    let more = vec![7u8; MAX_FRAME_BYTES + 5];
+    let more = vec![7_u8; MAX_FRAME_BYTES + 5];
     stream.write(&more).await.unwrap();
     assert_eq!(stream.credit(), 5);
     assert_eq!(
@@ -742,12 +742,11 @@ async fn a_bound_device_never_falls_back_to_an_older_control_nodes_protocol() {
     .unwrap();
     let client = client.with_client_device(device);
     let [organisation, project, service] = [1, 2, 3].map(Uuid::from_u128);
-    let error = match client
+    let Err(error) = client
         .connect_service(organisation, project, service, "http")
         .await
-    {
-        Ok(_) => panic!("a device cannot fall back to the unauthenticated protocol"),
-        Err(error) => error,
+    else {
+        panic!("a device cannot fall back to the unauthenticated protocol");
     };
     assert!(matches!(error, Error::InvalidRequest { reason }
         if reason.contains("Finish updating the control nodes")));

@@ -33,11 +33,11 @@
 //! stores run in one process.
 
 use super::*;
-use crate::database::{raft_state, Database, OpenMode};
+use crate::database::{Database, OpenMode, raft_state};
 use crate::recovery::{
+    CandidateProof, Receipt, RecoveryEntry, RecoveryTiming, ReplayGate, SurrenderError,
     collected_receipts, intake, local_recovery_key, prepare_seed, publication_target, publish,
-    record_receipt, CandidateProof, Receipt, RecoveryEntry, RecoveryTiming, ReplayGate,
-    SurrenderError,
+    record_receipt,
 };
 use crate::tests::{
     command, initialise, operator,
@@ -348,8 +348,8 @@ async fn grow(seed: u64) -> Group {
 /// The node rows of a stopped store.
 fn nodes(path: &std::path::Path) -> BTreeMap<Uuid, canaveral_domain::Node> {
     use canaveral_domain::{
-        persistence::{Reader as _, Record},
         Collection, Resource,
+        persistence::{Reader as _, Record},
     };
     let db = rusqlite::Connection::open(path).unwrap();
     let rows = crate::records::Rows::new(&db, None);
@@ -693,7 +693,7 @@ async fn approve_one_candidate(seed: u64, approver: Approver) {
     let Ok([chosen, competing]) = <[_; 2]>::try_from(signed) else {
         panic!("one approval for each manifest");
     };
-    assert!(chosen.approval.nonce != competing.approval.nonce);
+    assert_ne!(chosen.approval.nonce, competing.approval.nonce);
     // Offline: every store's mirrored key verifies each approval exactly as
     // signed, and none verifies it with the candidate changed.
     for (signed, manifest) in [
@@ -829,7 +829,10 @@ async fn approve_one_candidate(seed: u64, approver: Approver) {
         published.seed.selected.intent.candidate,
         chosen.approval.candidate
     );
-    assert!(published.seed.selected.intent.approval_id == chosen.approval.nonce);
+    assert_eq!(
+        published.seed.selected.intent.approval_id,
+        chosen.approval.nonce
+    );
     approver.same(
         &publish(RecoveryEntry::Enabled, &lower.path, lower.local, effect()).await,
         &Ok(published.clone()),
@@ -878,7 +881,7 @@ async fn approve_one_candidate(seed: u64, approver: Approver) {
         .await
         .unwrap()
         .unwrap();
-    assert!(kept.public_key == key.verifying_key().to_bytes());
+    assert_eq!(kept.public_key, key.verifying_key().to_bytes());
     assert_old_epoch_refused(&group, 0).await;
     assert_old_epoch_refused(&group, 1).await;
     assert_no_private_material(group.directory.path(), &[&key]);
@@ -908,8 +911,8 @@ async fn two_of_four_stores_approve_one_candidate_signed_by_the_cli() {
 /// test fails, and nothing it prints is echoed except a refusal.
 #[cfg(unix)]
 mod cli {
-    use super::{assert_no_private_material, Manifest};
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use super::{Manifest, assert_no_private_material};
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use canaveral_domain::SignedRecoveryApproval;
     use ed25519_dalek::SigningKey;
     use std::{
@@ -1092,7 +1095,7 @@ mod cli {
 
     impl Drop for Reaped {
         fn drop(&mut self) {
-            if let Ok(None) = self.0.try_wait() {
+            if matches!(self.0.try_wait(), Ok(None)) {
                 let _ = self.0.kill();
                 let _ = self.0.wait();
             }

@@ -2,7 +2,7 @@
 
 use canaveral_console::{canvas::DisplayNode, kit};
 use gpui_kit::{
-    point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point, px,
 };
 
 use super::*;

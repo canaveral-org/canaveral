@@ -390,7 +390,7 @@ pub fn last_errors(copies: &[Copy], output: &[ServiceReplicaOutput]) -> Vec<(Las
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
 

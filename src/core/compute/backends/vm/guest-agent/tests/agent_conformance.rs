@@ -393,7 +393,7 @@ async fn managed_child_snapshots_default_ceiling_within_the_relay_deadline() {
 async fn read_managed_reply(client: &mut ChildClient) -> Message {
     let mut heartbeat = tokio::time::interval(wire::KEEPALIVE_INTERVAL);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut nonce = 1u64;
+    let mut nonce = 1_u64;
     let mut ping_pending = false;
     let mut reply = None;
     let exchange = async {
@@ -760,11 +760,13 @@ async fn file_symlink_race_and_path_types() {
             Err(Error::InvalidPath)
         );
     }
-    assert!(std::process::Command::new("mkfifo")
-        .arg(root.path().join("socket"))
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(root.path().join("socket"))
+            .status()
+            .unwrap()
+            .success()
+    );
     conformance::other_files(&mut client, ["escape", "hard", "socket"]).await;
     // The local macOS filesystem can reject invalid UTF-8 before readdir.
     let skipped = {
@@ -1254,8 +1256,8 @@ impl BrokerHarness {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
-            });
-        }
+            })
+        };
         let child = command.spawn().unwrap();
         drop(guest);
         control.set_nonblocking(true).unwrap();
@@ -1276,7 +1278,7 @@ impl BrokerHarness {
     }
 
     async fn offer(&mut self) -> tokio::net::UnixStream {
-        use rustix::net::{sendmsg, SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
         use std::io::IoSlice;
         use std::mem::MaybeUninit;
         use std::os::fd::AsFd;
@@ -1326,11 +1328,13 @@ impl BrokerHarness {
     async fn stop(mut self) {
         drop(self.client.take());
         drop(self.control);
-        assert!(tokio::time::timeout(OBSERVE, self.child.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success());
+        assert!(
+            tokio::time::timeout(OBSERVE, self.child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
     }
 }
 
@@ -1342,7 +1346,7 @@ impl Harness for BrokerHarness {
         self.client.as_mut().unwrap().call(request).await
     }
     async fn progress(&mut self) {
-        self.client.as_mut().unwrap().progress().await
+        self.client.as_mut().unwrap().progress().await;
     }
     fn stream_reserved(&self, stream: u64) -> bool {
         self.client.as_ref().unwrap().stream_reserved(stream)
@@ -2188,7 +2192,7 @@ fn shipped_binary_has_no_workspace_opt_out() {
 /// open file description, until a write of even one byte would block. The
 /// description's mode is left as it was. Returns the number of bytes.
 fn fill_pipe(filler: &std::io::PipeWriter) -> usize {
-    use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     use std::io::Write;
     let flags = fcntl_getfl(filler).unwrap();
     fcntl_setfl(filler, flags | OFlags::NONBLOCK).unwrap();
@@ -2575,9 +2579,7 @@ impl Target for Panicking {
     fn invoke(&mut self, request: Request) -> Reply {
         let mutation = request.mutation.unwrap_or(0);
         self.log.push(format!("start {mutation}"));
-        if mutation == 1 {
-            panic!("mutation 1 panics");
-        }
+        assert!(mutation != 1, "mutation 1 panics");
         Reply::Error(Error::Conflict)
     }
 }

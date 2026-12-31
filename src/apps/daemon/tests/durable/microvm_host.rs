@@ -3,7 +3,7 @@
 //! inputs and runs these tests as root in a disposable machine.
 
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 const IMAGE: &str = "small";
 
@@ -779,7 +779,7 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
     // A whole file goes there and comes back.
     let folder = tempfile::tempdir().unwrap();
     let (here, copy) = (folder.path().join("here"), folder.path().join("copy"));
-    let data: Vec<u8> = (0..3_000_000u64).map(|n| (n * n % 251) as u8).collect();
+    let data: Vec<u8> = (0..3_000_000_u64).map(|n| (n * n % 251) as u8).collect();
     std::fs::write(&here, &data).unwrap();
     let upload = json!({"file": here, "path": "data.bin", "replace": false, "mode": 0o600});
     let sent = agent.call("files_upload", on_target(Some(4), upload)).await;
@@ -801,7 +801,7 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
     let download = on_target(Some(next + 1), download);
     let saved = agent.call("files_download", download).await.unwrap();
     assert_eq!(saved["bytes"], 2 * data.len());
-    assert!(std::fs::read(&copy).unwrap() == [&data[..], &data].concat());
+    assert_eq!(std::fs::read(&copy).unwrap(), [(&*data), &data].concat());
     let next = saved["nextMutation"].as_u64().unwrap();
 
     // It opens a port of a program that keeps running.
@@ -1067,4 +1067,155 @@ async fn a_node_without_kvm_never_gets_a_microvm() {
     cluster.release(&ready).await;
     cluster.until(&id, "destroyed").await;
     cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn priority_trial_on_runner_pauses_and_reboots_the_same_lease() {
+    let cluster = Cluster::new().await;
+    let shown = cluster
+        .daemon
+        .cli(&cluster.control, &["node", "show", &cluster.node])
+        .await;
+    let mut budget = shown["cluster"]["budgets"].clone();
+    budget["ephemeral"]["diskBytes"] = json!(384 << 20);
+    let path = cluster.control.path().join("priority-budgets.json");
+    private_file(&path, budget.to_string().as_bytes());
+    cluster
+        .daemon
+        .cli(
+            &cluster.control,
+            &[
+                "node",
+                "update",
+                &cluster.node,
+                "--version",
+                &shown["version"].to_string(),
+                "--budgets-file",
+                path.to_str().unwrap(),
+            ],
+        )
+        .await;
+    let _host = cluster.host();
+    let mut agent = Agent::new(&cluster, "Priority trial").await;
+    let request = |id, level| {
+        json!({
+            "requestId":id, "operationId":Uuid::new_v4(),
+            "kind":"linux_sandbox", "workloadKind":"general", "image":IMAGE,
+            "imageSource":"installation", "architecture":std::env::consts::ARCH,
+            "resources":{"cpuMillicores":1000,"memoryBytes":256 << 20,
+                "diskBytes":128 << 20,"gpuMemoryBytes":0},
+            "durationSeconds":300,"queueTtlSeconds":120,"access":[],"level":level,"preemptible":false,
+        })
+    };
+    let change = |row: &Value| {
+        json!({
+            "requestId":row["id"], "generation":row["generation"], "operationId":Uuid::new_v4(),
+        })
+    };
+    let low = Uuid::new_v4();
+    agent
+        .call("environment_request", request(low, 3))
+        .await
+        .unwrap();
+    let low = low.to_string();
+    let first = cluster.until(&low, "ready").await;
+    let boot = agent
+        .shell(
+            &first,
+            "printf 'kept\\n' > priority-trial.txt; sync; cat /proc/sys/kernel/random/boot_id",
+        )
+        .await;
+    let first_boot = Uuid::parse_str(boot.trim()).unwrap();
+    let engines = cluster.engines();
+    assert_eq!(engines.len(), 1);
+
+    let equal = Uuid::new_v4();
+    agent
+        .call("environment_request", request(equal, 3))
+        .await
+        .unwrap();
+    let equal = equal.to_string();
+    let until = Instant::now() + Duration::from_secs(18);
+    while Instant::now() < until {
+        assert_eq!(
+            cluster.environment(&["show", &equal]).await["state"],
+            "waiting"
+        );
+        assert_eq!(cluster.environment(&["show", &low]).await["state"], "ready");
+        assert_eq!(cluster.engines(), engines);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let waiting = cluster.environment(&["show", &equal]).await;
+    agent
+        .call("environment_cancel", change(&waiting))
+        .await
+        .unwrap();
+
+    let high = Uuid::new_v4();
+    agent
+        .call("environment_request", request(high, 2))
+        .await
+        .unwrap();
+    let high = high.to_string();
+    cluster.until(&low, "preemption_notice").await;
+    let read = json!({"requestId": low});
+    let notice = agent
+        .call("environment_status", read.clone())
+        .await
+        .unwrap();
+    assert_eq!(notice["state"], "preemption_notice");
+    let deadline = notice["lease"]["noticeDeadline"].as_u64().unwrap();
+    let noticed_at = notice["logicalTime"].as_u64().unwrap();
+    assert!(noticed_at < deadline);
+    let capabilities = json!({"requestId": low, "leaseId": first["lease"]["id"]});
+    agent.call("capabilities_list", capabilities).await.unwrap();
+    assert_eq!(cluster.engines(), engines);
+
+    let paused = cluster.until(&low, "resuming").await;
+    assert!(paused["lease"]["keptUntil"].is_u64());
+    assert_eq!(paused["lease"]["id"], first["lease"]["id"]);
+    let paused = agent
+        .call("environment_status", read.clone())
+        .await
+        .unwrap();
+    let paused_at = paused["logicalTime"].as_u64().unwrap();
+    assert!(paused_at >= deadline);
+    let higher = cluster.until(&high, "ready").await;
+    let higher_at = higher["lease"]["admittedAt"].as_u64().unwrap();
+    assert!(higher_at >= deadline);
+    assert_eq!(cluster.engines().len(), 1);
+    assert_ne!(cluster.engines(), engines);
+    agent
+        .call("environment_release", change(&higher))
+        .await
+        .unwrap();
+    let resumed = cluster.until(&low, "ready").await;
+    assert_eq!(resumed["lease"]["id"], first["lease"]["id"]);
+    let resumed_at = resumed["lease"]["admittedAt"].as_u64().unwrap();
+    assert!(resumed_at >= higher_at);
+    let output = agent
+        .shell(
+            &resumed,
+            "cat priority-trial.txt /proc/sys/kernel/random/boot_id",
+        )
+        .await;
+    let second_boot = Uuid::parse_str(output.strip_prefix("kept\n").unwrap().trim()).unwrap();
+    assert_ne!(first_boot, second_boot);
+
+    agent
+        .call("environment_release", change(&resumed))
+        .await
+        .unwrap();
+    cluster.until(&low, "destroyed").await;
+    cluster.assert_nothing_left().await;
+    println!(
+        "priority-trial-runner {}",
+        json!({
+            "noticeSeenAt":noticed_at,"noticeDeadline":deadline,"pauseSeenAt":paused_at,
+            "higherAdmittedAt":higher_at,"resumedAt":resumed_at,
+            "bootBefore":first_boot,"bootAfter":second_boot,
+            "sameLease":true,"filesKept":true,"equalInterruptions":0,
+        })
+    );
 }

@@ -7,8 +7,8 @@ use std::{
 };
 
 use canaveral_sdk::{
-    types::{Id, PermanentRouteConfigBackend, ServiceResource},
     Error, ErrorCode,
+    types::{Id, PermanentRouteConfigBackend, ServiceResource},
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
@@ -42,7 +42,7 @@ use crate::{
 
 /// What waits to be applied, and what is on its way.
 #[derive(Default)]
-pub struct Waiting {
+pub(super) struct Waiting {
     changes: Changes,
     pub(super) bindings: Bindings,
     pub(super) addresses: BTreeMap<Id, AddressDraft>,
@@ -310,7 +310,7 @@ impl ProjectCanvas {
             });
             if !also_waiting {
                 self.on_blocks(cx, |blocks, canvas| {
-                    blocks.withdraw_binding(line, link.removes, canvas)
+                    blocks.withdraw_binding(line, link.removes, canvas);
                 });
             }
         }
@@ -912,8 +912,7 @@ impl ProjectCanvas {
         };
         current
             .or_else(|| self.waiting.names.get(&thing).map(String::as_str))
-            .map(str::to_owned)
-            .unwrap_or_else(|| words::what(thing).into())
+            .map_or_else(|| words::what(thing).into(), str::to_owned)
     }
 
     fn issue(&self, thing: Thing, why: &str) -> String {
@@ -1794,7 +1793,7 @@ impl ProjectCanvas {
             }
             Release::Database(id) => match self.waiting.bindings.drafts.get(&id) {
                 Some(draft) if draft.busy() || self.waiting.bindings.armed(id) => {
-                    return ReleaseState::Waiting
+                    return ReleaseState::Waiting;
                 }
                 Some(draft) => match &draft.state {
                     BindingState::Failed(why) => Some(why.as_str()),
@@ -1819,7 +1818,7 @@ impl ProjectCanvas {
                             .as_ref()
                             .is_some_and(|deploy| deploy.removals.contains_key(&thing)) =>
                 {
-                    return ReleaseState::Waiting
+                    return ReleaseState::Waiting;
                 }
                 Some(draft) => match &draft.state {
                     RemovalState::Failed(why) => Some(why.as_str()),
@@ -2521,8 +2520,7 @@ impl ProjectCanvas {
                 let conflicts = self
                     .known_things()
                     .and_then(|things| things.specs.get(&draft.edit.place.2))
-                    .map(|spec| draft.edit.review_conflicts(spec))
-                    .unwrap_or_default();
+                    .map_or_default(|spec| draft.edit.review_conflicts(spec));
                 if conflicts.is_empty() {
                     let mut row = ReviewLine::draft(summary, ReviewDraft::Settings(id));
                     row.conflict = Some(words::DRAFT_CONFLICT.into());
@@ -2747,10 +2745,10 @@ impl Review {
                                 ReviewDraft::Volume(line) => canvas.keep_my_volume(line, cx),
                                 ReviewDraft::Address(id) => canvas.keep_my_address(id, cx),
                                 ReviewDraft::Settings(id) => {
-                                    canvas.keep_my_settings(id, field.as_deref(), cx)
+                                    canvas.keep_my_settings(id, field.as_deref(), cx);
                                 }
                                 ReviewDraft::Removal(thing) => canvas.keep_my_removal(thing, cx),
-                                _ => {}
+                                ReviewDraft::New(_) => {}
                             });
                         },
                     )
@@ -2773,7 +2771,7 @@ impl Review {
                     move |_, _, cx| {
                         let _ = canvas.update(cx, |canvas, cx| match draft {
                             ReviewDraft::Settings(id) if take_theirs => {
-                                canvas.take_their_settings(id, field.as_deref(), cx)
+                                canvas.take_their_settings(id, field.as_deref(), cx);
                             }
                             _ => canvas.take_back(draft, cx),
                         });

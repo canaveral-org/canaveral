@@ -6,11 +6,11 @@ use std::{fs, os::unix::fs::PermissionsExt as _};
 
 use canaveral_console::{
     api::{Connection, Settings},
-    kit::text_size::{percent, STEPS},
+    kit::text_size::{STEPS, percent},
     model::{route::Route, text},
 };
-use common::{open, press, private_folder, settle, visit, walk, walk::Tree, Fixture, LAB, PROJECT};
-use gpui_kit::{px, AppContext as _, OwnedMenuItem, TestAppContext};
+use common::{Fixture, LAB, PROJECT, open, press, private_folder, settle, visit, walk, walk::Tree};
+use gpui_kit::{AppContext as _, OwnedMenuItem, TestAppContext, px};
 
 fn size(cx: &mut TestAppContext) -> u16 {
     cx.update(|cx| percent(cx))

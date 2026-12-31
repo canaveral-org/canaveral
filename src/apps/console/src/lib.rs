@@ -3,7 +3,10 @@
 //! The Console reaches the API only through the Rust SDK.
 
 // A page has one thread, so what is shared there need not leave it.
-#![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+#![cfg_attr(
+    target_arch = "wasm32",
+    allow(clippy::arc_with_non_send_sync, reason = "a page has one thread")
+)]
 
 #[cfg(target_arch = "wasm32")]
 mod address;
@@ -28,7 +31,7 @@ pub mod update;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process;
 
-use gpui_kit::{px, size, App, TitlebarOptions, WindowOptions};
+use gpui_kit::{App, TitlebarOptions, WindowOptions, px, size};
 #[cfg(not(target_arch = "wasm32"))]
 use gpui_kit::{AppContext as _, Empty, PromptLevel};
 

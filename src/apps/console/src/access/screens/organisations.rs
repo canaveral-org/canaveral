@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{self, MainAction, OnSelect, Symbol},
     model::{
         errors,
@@ -20,8 +20,8 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, ChoiceSpec, FieldSpec, Form},
     Navigate,
+    change_dialog::{self, Change, ChangeDialog, ChoiceSpec, FieldSpec, Form},
 };
 
 pub struct OrganisationsScreen {

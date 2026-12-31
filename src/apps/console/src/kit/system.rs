@@ -1,7 +1,7 @@
 //! What a person has asked of the whole computer: more contrast and less
 //! motion. There is no switch of our own for either.
 
-use gpui_kit::{base::apply_system_reduce_motion, App, Global};
+use gpui_kit::{App, Global, base::apply_system_reduce_motion};
 
 use super::theme;
 use crate::model::palette::Contrast;

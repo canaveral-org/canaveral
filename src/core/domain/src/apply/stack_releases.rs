@@ -272,20 +272,20 @@ pub(super) fn follow_resources(
         let Subject::Object(object) = subject else {
             continue;
         };
-        let project = match object.collection {
-            Collection::Permanent {
-                project,
-                resource_kind: PermanentKind::Service | PermanentKind::Route,
-            }
-            | Collection::Volumes { project } => project,
-            _ => continue,
+        let (Collection::Permanent {
+            project,
+            resource_kind: PermanentKind::Service | PermanentKind::Route,
+        }
+        | Collection::Volumes { project }) = object.collection
+        else {
+            continue;
         };
         let before = object_resource(reader, *object)?;
         let before = before.as_ref().and_then(managed_stack);
         let after = match event {
             Change::Upsert { resource } => managed_stack(resource),
             Change::Delete { .. } => None,
-            _ => continue,
+            Change::OwnerSetupCompleted { .. } => continue,
         };
         if before != after {
             changed.extend(
@@ -512,7 +512,9 @@ fn pending(
     let last_name = || last.map(|step| step.service.clone());
     if progress.room_since.is_some() {
         return Ok(StackReleasePending {
-            reason: ExtraCapacity,
+            reason: waiting_on_executor(reader, active.cursor.project, progress.waiting.as_ref())?
+                .or_else(|| release.pending.as_ref().map(|pending| pending.reason))
+                .unwrap_or(ExtraCapacity),
             name: last_name(),
         });
     }
@@ -528,7 +530,7 @@ fn pending(
         let reason = if !wait.installed {
             StoppingCopies
         } else if wait.room_blocked {
-            ExtraCapacity
+            waiting_on_executor(reader, project, Some(wait))?.unwrap_or(ExtraCapacity)
         } else if wait.attempted {
             Readiness
         } else if pulling_images(
@@ -539,7 +541,7 @@ fn pending(
         )? {
             PullingImages
         } else {
-            StartingCopy
+            waiting_on_executor(reader, project, Some(wait))?.unwrap_or(StartingCopy)
         };
         return Ok(StackReleasePending {
             reason,
@@ -971,51 +973,50 @@ pub(super) fn prepare(
                 .iter()
                 .rev()
                 .find(|release| release.result == StackReleaseResult::Installed);
-            let selected = match to {
-                Some(number) => book.releases.iter().find(|release| {
+            let selected = if let Some(number) = to {
+                book.releases.iter().find(|release| {
                     release.number == *number && release.result == StackReleaseResult::Installed
-                }),
-                None => {
-                    let pending = active.as_ref().and(book.releases.last());
-                    let undoing = pending.and_then(|release| release.rollback_of);
-                    let mut good = book.releases.iter().rev().filter(|release| {
-                        release.result == StackReleaseResult::Installed
-                            && release.restored_from.is_none()
-                            && !release.rolled_back
-                            && Some(release.number) != undoing
-                    });
-                    // A second rollback can replace the running rollback, but
-                    // must not select the release that it is still undoing.
-                    let continuing = pending
-                        .and_then(|release| release.restored_from)
-                        .and_then(|number| good.clone().find(|release| release.number == number));
-                    let newest = good.next();
-                    match (continuing, newest) {
-                        (Some(continuing), _) => Some(continuing),
-                        (None, Some(newest)) if active.is_none() => {
-                            let running = previous
-                                .filter(|release| release.restored_from == Some(newest.number))
-                                .unwrap_or(newest);
-                            let newer_work = book.releases.iter().any(|release| {
-                                release.number > running.number && !release.steps.is_empty()
-                            });
-                            if !newer_work
-                                || matches_release(
-                                    reader,
-                                    target.project,
-                                    target.manager(),
-                                    running,
-                                    &current,
-                                    true,
-                                )?
-                            {
-                                good.next()
-                            } else {
-                                Some(newest)
-                            }
+                })
+            } else {
+                let pending = active.as_ref().and(book.releases.last());
+                let undoing = pending.and_then(|release| release.rollback_of);
+                let mut good = book.releases.iter().rev().filter(|release| {
+                    release.result == StackReleaseResult::Installed
+                        && release.restored_from.is_none()
+                        && !release.rolled_back
+                        && Some(release.number) != undoing
+                });
+                // A second rollback can replace the running rollback, but
+                // must not select the release that it is still undoing.
+                let continuing = pending
+                    .and_then(|release| release.restored_from)
+                    .and_then(|number| good.clone().find(|release| release.number == number));
+                let newest = good.next();
+                match (continuing, newest) {
+                    (Some(continuing), _) => Some(continuing),
+                    (None, Some(newest)) if active.is_none() => {
+                        let running = previous
+                            .filter(|release| release.restored_from == Some(newest.number))
+                            .unwrap_or(newest);
+                        let newer_work = book.releases.iter().any(|release| {
+                            release.number > running.number && !release.steps.is_empty()
+                        });
+                        if !newer_work
+                            || matches_release(
+                                reader,
+                                target.project,
+                                target.manager(),
+                                running,
+                                &current,
+                                true,
+                            )?
+                        {
+                            good.next()
+                        } else {
+                            Some(newest)
                         }
-                        (None, newest) => newest,
                     }
+                    (None, newest) => newest,
                 }
             };
             let Some(selected) = selected else {
@@ -1610,13 +1611,12 @@ impl ReleaseTarget<'_> {
                 } else {
                     None
                 };
-                let version = match fallback {
-                    Some(version) => version,
-                    None => {
-                        let mut version = version_of(reader, row)?;
-                        keep_release_run_state(reader, row, &mut version.spec)?;
-                        version
-                    }
+                let version = if let Some(version) = fallback {
+                    version
+                } else {
+                    let mut version = version_of(reader, row)?;
+                    keep_release_run_state(reader, row, &mut version.spec)?;
+                    version
                 };
                 let revision = history::pin_release(plan, reader, object, version)?;
                 release.kept_services.push(name.clone());
@@ -1696,7 +1696,9 @@ impl ReleaseTarget<'_> {
                 .collect();
             match placement::release_room(&view, object, earlier, &version.spec, &returning)? {
                 ReleaseRoom::Available => {}
-                ReleaseRoom::Unavailable => release.room_risks.push(member.name.clone()),
+                ReleaseRoom::Unavailable | ReleaseRoom::ExecutorCapacity => {
+                    release.room_risks.push(member.name.clone());
+                }
                 ReleaseRoom::Unknown => release.room_unknown.push(member.name.clone()),
             }
         }
@@ -1777,10 +1779,10 @@ impl ReleaseTarget<'_> {
                         release,
                         name,
                         ErrorCode::ReleaseServiceUnready,
-                    )
+                    );
                 }
                 Err(Failure::Rejected(reason)) => {
-                    return self.stop_at_finish(reader, release, name, reason)
+                    return self.stop_at_finish(reader, release, name, reason);
                 }
                 Err(error) => return Err(error),
             }
@@ -2001,6 +2003,12 @@ impl ReleaseTarget<'_> {
                 return transfers::restore(self, plan, reader, release, book, work, &member.name);
             }
             if book.waiting.is_none() && book.recovering.is_none() {
+                if reader.executor_slots()
+                    && !transfers::has_parked_donors(work, book, &member.name)
+                    && self.wait_before_parking(reader, release, book, work, member)?
+                {
+                    return Ok(());
+                }
                 match transfers::park(self, plan, reader, release, book, work, &member.name) {
                     Ok(true) => {}
                     Ok(false) => return Ok(()),
@@ -2054,7 +2062,7 @@ impl ReleaseTarget<'_> {
                 Ok(false) | Err(Failure::Rejected(ErrorCode::PermanentBusy))
                     if self.at < deadline =>
                 {
-                    return Ok(())
+                    return Ok(());
                 }
                 Ok(false) => Some(ErrorCode::Unavailable),
                 Err(Failure::Rejected(error)) => Some(error),
@@ -2194,37 +2202,51 @@ impl ReleaseTarget<'_> {
             Ok(false) | Err(Failure::Rejected(ErrorCode::PermanentBusy))
                 if progressed || self.at < deadline =>
             {
-                return Ok(())
+                return Ok(());
             }
             Ok(false) => self.unready_reason(reader, book.waiting.as_ref())?,
             Err(Failure::Rejected(ErrorCode::PermanentBusy)) => ErrorCode::ReleaseNoProgress,
             Err(Failure::Rejected(reason)) => reason,
             Err(error) => return Err(error),
         };
-        if reason == ErrorCode::ReleaseNoProgress {
+        if matches!(
+            reason,
+            ErrorCode::ReleaseNoProgress | ErrorCode::ReleaseNoRoom
+        ) {
+            use StackReleasePendingReason::*;
             let why = if let Some(wait) = &book.waiting {
                 let object = service(self.project, wait.service);
                 if !wait.installed {
-                    StackReleasePendingReason::StoppingCopies
+                    StoppingCopies
+                } else if let Some(executor) =
+                    waiting_on_executor(reader, self.project, Some(wait))?
+                {
+                    executor
+                } else if reason == ErrorCode::ReleaseNoRoom {
+                    ExtraCapacity
                 } else if pulling_images(
                     reader,
                     object,
                     wait.generation,
                     permanent::runs(reader, object)?.values(),
                 )? {
-                    StackReleasePendingReason::PullingImages
+                    PullingImages
                 } else {
-                    StackReleasePendingReason::StartingCopy
+                    StartingCopy
                 }
+            } else if reason == ErrorCode::ReleaseNoRoom {
+                ExtraCapacity
             } else if completed == Some(StackReleaseStepAction::Removed) {
-                StackReleasePendingReason::Removal
+                Removal
             } else {
-                StackReleasePendingReason::StoppingCopies
+                StoppingCopies
             };
-            release.pending = Some(StackReleasePending {
-                reason: why,
-                name: Some(name.clone()),
-            });
+            if reader.executor_slots() || reason == ErrorCode::ReleaseNoProgress {
+                release.pending = Some(StackReleasePending {
+                    reason: why,
+                    name: Some(name.clone()),
+                });
+            }
         }
         if let Some(wait) = book.waiting.as_mut().filter(|wait| wait.fallback.is_some()) {
             if reason != ErrorCode::PermanentManagementConflict {
@@ -2451,7 +2473,7 @@ impl ReleaseTarget<'_> {
             }
             if permanent::release_requires_stop(&row.spec, &version.spec)
                 && placement::release_room(reader, object, Some(row), &version.spec, &[])?
-                    == ReleaseRoom::Unavailable
+                    .unavailable()
             {
                 return Err(ErrorCode::ReleaseNoRoom.into());
             }
@@ -2504,7 +2526,7 @@ impl ReleaseTarget<'_> {
         if !wait.installed {
             if permanent::release_requires_stop(&value.spec, &version.spec)
                 && placement::release_room(reader, object, Some(&value), &version.spec, &[])?
-                    == ReleaseRoom::Unavailable
+                    .unavailable()
             {
                 return Err(ErrorCode::ReleaseNoRoom.into());
             }
@@ -2540,7 +2562,8 @@ impl ReleaseTarget<'_> {
                     step.remote_placement,
                     RemotePlacementStep::Blocked {
                         reason: PlacementBlockReason::InsufficientBudget
-                            | PlacementBlockReason::CapacityHeld,
+                            | PlacementBlockReason::CapacityHeld
+                            | PlacementBlockReason::ExecutorCapacity,
                     }
                 )
             });
@@ -2658,6 +2681,58 @@ impl ReleaseTarget<'_> {
         Ok(complete)
     }
 
+    fn wait_before_parking(
+        self,
+        reader: &impl Reader,
+        release: &mut StackRelease,
+        book: &mut StackReleaseProgress,
+        work: &StackReleaseWork,
+        member: &StackReleaseMember,
+    ) -> Decision<bool> {
+        let returning: Vec<_> = work
+            .transfers
+            .iter()
+            .filter(|transfer| transfer.receiver == member.name)
+            .map(|transfer| service(self.project, transfer.donor.service))
+            .collect();
+        if returning.is_empty() {
+            return Ok(false);
+        }
+        let object = service(self.project, member.service);
+        let version = history::release_version(reader, object, member.revision)?;
+        if placement::transfer_room(reader, object, &version.spec, &returning)?
+            != ReleaseRoom::ExecutorCapacity
+        {
+            if book.room_since.take().is_some() {
+                release.pending = None;
+            }
+            return Ok(false);
+        }
+        book.room_since.get_or_insert(self.at);
+        let (_, stalled) = check_progress(self.at, None, None, &mut book.progress_at);
+        if release.pending.is_none() {
+            release.pending = Some(StackReleasePending {
+                reason: StackReleasePendingReason::ExecutorCapacity,
+                name: Some(member.name.clone()),
+            });
+            self.record_step(
+                reader,
+                release,
+                &member.name,
+                StackReleaseStepAction::WaitingForRoom,
+            )?;
+        }
+        if stalled {
+            self.stop_at_finish(
+                reader,
+                release,
+                member.name.clone(),
+                ErrorCode::ReleaseNoRoom,
+            )?;
+        }
+        Ok(true)
+    }
+
     fn install_settings(
         self,
         reader: &impl Reader,
@@ -2720,10 +2795,81 @@ impl ReleaseTarget<'_> {
     }
 }
 
+fn waiting_on_executor(
+    reader: &impl Reader,
+    project: ProjectScope,
+    wait: Option<&StackReleaseWait>,
+) -> Decision<Option<StackReleasePendingReason>> {
+    let Some(wait) = wait.filter(|wait| wait.installed && reader.executor_slots()) else {
+        return Ok(None);
+    };
+    let object = service(project, wait.service);
+    let Some(Resource::Permanent(value)) = object_resource(reader, object)? else {
+        return Ok(None);
+    };
+    if value.generation != wait.generation {
+        return Ok(None);
+    }
+    let steps = placement::replica_steps(
+        reader,
+        &environment::Quota,
+        &environment::Holds,
+        object,
+        &value,
+    )?;
+    if steps.iter().any(|step| {
+        step.remote_placement
+            == RemotePlacementStep::Blocked {
+                reason: PlacementBlockReason::ExecutorCapacity,
+            }
+    }) {
+        return Ok(Some(StackReleasePendingReason::ExecutorCapacity));
+    }
+    if wait.room_blocked {
+        let mut extra = value.spec.clone();
+        let PermanentConfig::Service(spec) = &mut extra.workload else {
+            return Err(StoreError::Corrupt.into());
+        };
+        spec.replicas = 1;
+        // The placed homes already have reservations. Forecast a new slot
+        // with its own assignment so they cannot count as room for it.
+        let extra_object = Object {
+            id: Uuid::new_v5(&object.id, b"release-extra-copy"),
+            ..object
+        };
+        if placement::transfer_room(reader, extra_object, &extra, &[])?
+            == ReleaseRoom::ExecutorCapacity
+        {
+            return Ok(Some(StackReleasePendingReason::ExecutorCapacity));
+        }
+    }
+    for step in steps {
+        let last = container::progress(&OwnerView::reader(reader), object, step.replica)?;
+        if let Some(last) = last.filter(|last| last.work.generation() == wait.generation) {
+            match last.result {
+                RemoteResult::Refused {
+                    reason: RemoteRefusal::ExecutorCapacity,
+                } => {
+                    return Ok(Some(StackReleasePendingReason::ExecutorCapacity));
+                }
+                RemoteResult::Refused {
+                    reason: RemoteRefusal::ExecutorSlotHeld,
+                } => {
+                    return Ok(Some(StackReleasePendingReason::ExecutorSlotHeld));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn record_room(release: &mut StackRelease, room: ReleaseRoom, name: &str) {
     match room {
         ReleaseRoom::Available => {}
-        ReleaseRoom::Unavailable => release.room_risks.push(name.to_owned()),
+        ReleaseRoom::Unavailable | ReleaseRoom::ExecutorCapacity => {
+            release.room_risks.push(name.to_owned());
+        }
         ReleaseRoom::Unknown => release.room_unknown.push(name.to_owned()),
     }
 }

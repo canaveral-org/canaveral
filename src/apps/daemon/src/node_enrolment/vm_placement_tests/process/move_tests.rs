@@ -436,11 +436,13 @@ async fn coordinate(
     source.judged_report(store, &halt).await.unwrap();
     let retired = fixture_barrier(store).await.through;
     assert!(retired.index > source_grant.index);
-    assert!(store
-        .renewal_commit_evidence(source_grant)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .renewal_commit_evidence(source_grant)
+            .await
+            .unwrap()
+            .is_none()
+    );
     for replica in &lab.stores {
         assert_eq!(admission_for_run(replica, &halt).await, None);
     }

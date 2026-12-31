@@ -310,6 +310,12 @@ crate::operations::operations! {
     explain_placement: EXPLAIN_PLACEMENT
         () query [options: ExplainPlacementOptions]
         -> crate::types::PlacementExplanation;
+    /// List what can be plugged in.
+    ///
+    /// `listPlugins`: `GET /plugins`
+    list_plugins: LIST_PLUGINS
+        ()
+        -> crate::types::PluginList;
     /// Read the priority levels.
     ///
     /// `getPriorityLevels`: `GET /priority-levels`

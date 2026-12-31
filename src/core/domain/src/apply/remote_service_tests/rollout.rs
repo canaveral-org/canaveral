@@ -88,6 +88,49 @@ fn a_change_replaces_every_copy_while_as_many_keep_serving() {
 }
 
 #[test]
+fn a_rolling_extra_copy_takes_the_last_executor_place() {
+    let mut cluster = Cluster::pending(&[HOST], 7);
+    cluster.resize(HOST, 1_000);
+    cluster.settle(0);
+    let service = cluster.service();
+    assert_eq!(cluster.reserved(HOST), 7);
+    rename(&mut cluster, "replacement");
+    for _ in 0..20 {
+        pass(
+            &mut cluster,
+            7,
+            "the replacement takes the spare executor place",
+        );
+        if cluster.reserved(HOST) == 8 {
+            break;
+        }
+    }
+    assert_eq!(cluster.reserved(HOST), 8);
+
+    let mut next = permanent::row(&cluster.tx, service).ok().unwrap().spec;
+    next.name = "another-service".into();
+    let PermanentConfig::Service(spec) = &mut next.workload else {
+        unreachable!();
+    };
+    spec.replicas = 1;
+    let another = Object {
+        id: id(77_171),
+        ..service
+    };
+    assert!(matches!(
+        container::placement::release_room(&cluster.tx, another, None, &next, &[]).ok(),
+        Some(container::placement::ReleaseRoom::ExecutorCapacity),
+    ));
+
+    cluster.settle(7);
+    assert_eq!(cluster.reserved(HOST), 7);
+    assert!(matches!(
+        container::placement::release_room(&cluster.tx, another, None, &next, &[]).ok(),
+        Some(container::placement::ReleaseRoom::Available),
+    ));
+}
+
+#[test]
 fn a_completed_change_keeps_copies_on_distinct_available_hosts() {
     for replicas in [2, 3] {
         exercises_spread_after_changes(replicas);
@@ -300,16 +343,20 @@ fn wait_for_network_before_adoption(clean_up: bool) {
         for _ in 0..4 {
             pass(&mut cluster, 2, "waiting for network cleanup");
         }
-        assert!(cluster
-            .moves()
-            .standins
-            .values()
-            .any(|copy| copy.reason == MoveReason::Drain && !copy.retiring));
+        assert!(
+            cluster
+                .moves()
+                .standins
+                .values()
+                .any(|copy| copy.reason == MoveReason::Drain && !copy.retiring)
+        );
         assert_eq!(cluster.reserved(SECOND), 0);
-        assert!(cluster
-            .serving(service)
-            .iter()
-            .all(|&(_, host)| host == HOST));
+        assert!(
+            cluster
+                .serving(service)
+                .iter()
+                .all(|&(_, host)| host == HOST)
+        );
     }
 }
 
@@ -1093,9 +1140,11 @@ fn restoring_a_trial_home_waits_for_its_network_cleanup() {
         );
         let state = container::rollout::rollout(&cluster.tx, service).unwrap();
         assert!(state.in_place_failed);
-        assert!(state
-            .home_trial
-            .is_some_and(|trial| trial.phase == HomeTrialPhase::Restoring));
+        assert!(
+            state
+                .home_trial
+                .is_some_and(|trial| trial.phase == HomeTrialPhase::Restoring)
+        );
         assert!(cluster.view(service, 0).reservation.is_none());
     }
     cluster.pending_cleanup_hosts.clear();
@@ -1327,7 +1376,7 @@ fn a_failing_drain_cover_can_give_its_room_to_the_correction() {
             node_id: Uuid::from_u128(5),
             incarnation: 1,
         };
-        let hosts = &[HOST, SECOND, THIRD, fourth][..usize::from(replicas) + 1];
+        let hosts = &[HOST, SECOND, THIRD, fourth][..=usize::from(replicas)];
         let mut cluster = Cluster::new(hosts, replicas);
         let service = cluster.service();
         for &host in hosts {
@@ -1604,8 +1653,8 @@ fn a_new_copy_that_ends_soon_after_its_start_replaces_nothing() {
 #[test]
 fn a_service_with_every_slot_in_use_waits_for_a_free_slot() {
     let replicas = crate::container::MAX_SERVICE_REPLICAS;
-    let mut cluster = Cluster::new(&HOSTS, replicas);
-    for host in HOSTS {
+    let mut cluster = Cluster::new(&MAX_REPLICA_HOSTS, replicas);
+    for host in MAX_REPLICA_HOSTS {
         cluster.resize(host, 250 * u64::from(replicas));
     }
     cluster.settle(0);
@@ -2063,11 +2112,13 @@ fn reducing_or_deleting_a_service_frees_waiting_drain_covers() {
         cluster.settle(u16::from(!delete));
         let expected = usize::from(!delete);
         assert_eq!(cluster.reserved(spare), expected);
-        assert!(cluster
-            .moves()
-            .standins
-            .values()
-            .all(|copy| copy.home < expected as u16));
+        assert!(
+            cluster
+                .moves()
+                .standins
+                .values()
+                .all(|copy| copy.home < expected as u16)
+        );
     }
 }
 
@@ -2226,10 +2277,12 @@ fn a_slow_start_keeps_the_room_it_needs_to_complete_a_change() {
         pass(&mut cluster, 1, "start takes 48 committed seconds");
     }
     assert_eq!(cluster.reserved(draining), 0);
-    assert!(cluster
-        .serving(service)
-        .into_iter()
-        .any(|(slot, _)| { cluster.view(service, slot).resource.generation == new }));
+    assert!(
+        cluster
+            .serving(service)
+            .into_iter()
+            .any(|(slot, _)| { cluster.view(service, slot).resource.generation == new })
+    );
     let spare = HOSTS.into_iter().find(|host| *host != draining).unwrap();
     cluster.resize(spare, 64);
     cluster.settle(2);
@@ -2316,10 +2369,12 @@ fn a_broken_home_gives_room_to_the_drain_that_covers_the_other_home() {
             pass(&mut cluster, 2, "drain beside a broken home");
         }
         assert_eq!(cluster.reserved(draining), 0, "crash: {crash}");
-        assert!(cluster
-            .serving(service)
-            .iter()
-            .any(|(slot, _)| { cluster.view(service, *slot).resource.generation == good }));
+        assert!(
+            cluster
+                .serving(service)
+                .iter()
+                .any(|(slot, _)| { cluster.view(service, *slot).resource.generation == good })
+        );
     }
 }
 
@@ -2473,10 +2528,12 @@ fn editing_while_the_extra_copy_is_briefly_up_keeps_the_old_permits() {
         "the transient report proves nothing"
     );
     cluster.hosts();
-    assert!(!cluster
-        .serving(cluster.service())
-        .iter()
-        .any(|(slot, _)| *slot == extra));
+    assert!(
+        !cluster
+            .serving(cluster.service())
+            .iter()
+            .any(|(slot, _)| *slot == extra)
+    );
     cluster.settle(2);
     assert_eq!(copies(&cluster, 2), before);
 }
@@ -2891,12 +2948,12 @@ fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
     let start = std::env::var("CANAVERAL_ROLLOUT_SEED_START")
         .map(|value| value.parse::<u32>().expect("a numeric rollout seed"))
         .unwrap_or_default();
-    let count = std::env::var("CANAVERAL_ROLLOUT_SEED_COUNT")
-        .map(|value| value.parse::<u32>().expect("a numeric seed count"))
-        .unwrap_or(5_000);
-    let workers = std::env::var("CANAVERAL_ROLLOUT_SEED_WORKERS")
-        .map(|value| value.parse::<usize>().expect("a numeric worker count"))
-        .unwrap_or(3);
+    let count = std::env::var("CANAVERAL_ROLLOUT_SEED_COUNT").map_or(5_000, |value| {
+        value.parse::<u32>().expect("a numeric seed count")
+    });
+    let workers = std::env::var("CANAVERAL_ROLLOUT_SEED_WORKERS").map_or(3, |value| {
+        value.parse::<usize>().expect("a numeric worker count")
+    });
     assert!(count > 0);
     assert!((1..=3).contains(&workers));
     let start = u64::from(start);
@@ -3090,7 +3147,7 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
         }
         let allowed = usize::from(desired);
         let when = format!("{case}, after {action:?} at position {event}");
-        for _ in 0..1 + random.next(10) {
+        for _ in 0..=random.next(10) {
             floor = floor.min(allowed);
             sample_pass(&mut cluster, floor, &when);
             floor = floor.max(protected_copies(&cluster, None).len().min(allowed));
@@ -3622,10 +3679,12 @@ fn surviving_copies_keep_their_permits_during_host_loss_with_a_broken_change() {
     for pass in 0..50 {
         // Outlast the lost copy's readiness before removing its host.
         if pass == 40 {
-            assert!(cluster
-                .serving(service)
-                .iter()
-                .all(|&(_, host)| host != lost));
+            assert!(
+                cluster
+                    .serving(service)
+                    .iter()
+                    .all(|&(_, host)| host != lost)
+            );
             cluster.remove(lost);
         }
         cluster.tick(4);
@@ -3793,10 +3852,12 @@ fn scaling_down_the_last_copy_using_earlier_settings_releases_its_secret() {
         "the scale-down relinquishes the earlier settings at commit"
     );
     cluster.settle(1);
-    assert!(container::rollout::rollout(&cluster.tx, service)
-        .unwrap()
-        .settings
-        .is_empty());
+    assert!(
+        container::rollout::rollout(&cluster.tx, service)
+            .unwrap()
+            .settings
+            .is_empty()
+    );
     assert_eq!(
         cluster.command(
             cluster.owner,

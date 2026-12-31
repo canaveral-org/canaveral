@@ -15,7 +15,7 @@ as_user() { setpriv --reuid="$user" --regid="$user" --clear-groups "$@"; }
 # the probe starts the agent, reads its generation, takes its advertisement,
 # asks one files.stat and sees the agent exit cleanly. Without it, the check
 # reads the generation only.
-echo agent > /root/trial/result
+echo agent >/root/trial/result
 workspace=/run/trial-workspace
 mkdir "$workspace"
 mount -t tmpfs -o "nosuid,nodev,size=16m,mode=0700,uid=$user,gid=$user" tmpfs "$workspace"
@@ -33,7 +33,7 @@ fi
 
 if [[ $kind == browser ]]; then
   for engine in chromium firefox webkit; do
-    echo "$engine" > /root/trial/result
+    echo "$engine" >/root/trial/result
     home=/run/trial-$engine
     install -d -o "$user" -g "$user" "$home"
     (cd "$home" && as_user env HOME="$home" PLAYWRIGHT_BROWSERS_PATH=/opt/browsers \
@@ -41,4 +41,4 @@ if [[ $kind == browser ]]; then
     cp "$home/page.png" "/root/trial/$engine.png"
   done
 fi
-echo passed > /root/trial/result
+echo passed >/root/trial/result

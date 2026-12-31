@@ -1,21 +1,20 @@
 use super::{
-    args, current_boot, disk,
-    process::{self, Identity, Process, PROCESS_TOKEN_ENV},
+    AGENT_SOCKET, QMP_SOCKET, QMP_TIMEOUT, RECORD, RUN, WATCH_SOCKET, args, current_boot, disk,
+    process::{self, Identity, PROCESS_TOKEN_ENV, Process},
     quiet_command, remove_socket,
     wire::{self, BootInstant, Status},
-    AGENT_SOCKET, QMP_SOCKET, QMP_TIMEOUT, RECORD, RUN, WATCH_SOCKET,
 };
 use crate::{DriverError, Result};
 use crate::{ErrorCode, StopOutcome};
 use rustix::{
-    event::{poll, PollFd, PollFlags},
+    event::{PollFd, PollFlags, poll},
     fd::OwnedFd,
     fs::Mode,
     net::sockopt::socket_peercred,
     process::{self as os_process, Signal},
     time::{
-        timerfd_create, timerfd_settime, Itimerspec, TimerfdClockId, TimerfdFlags,
-        TimerfdTimerFlags, Timespec,
+        Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create,
+        timerfd_settime,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -207,8 +206,16 @@ fn tpm_bootstrap(arguments: &[OsString]) -> io::Result<()> {
 }
 
 fn bootstrap(arguments: &[OsString]) -> io::Result<()> {
-    let [cgroup, fd, stamp, generation, startup_deadline, binary, windows, arguments @ ..] =
-        arguments
+    let [
+        cgroup,
+        fd,
+        stamp,
+        generation,
+        startup_deadline,
+        binary,
+        windows,
+        arguments @ ..,
+    ] = arguments
     else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
@@ -645,11 +652,12 @@ fn watch(dir: &Path, generation: Uuid, base: File) -> io::Result<()> {
 fn hand_over() {
     // SAFETY: descriptor 1 stays open for the life of this process.
     let output = unsafe { rustix::fd::BorrowedFd::borrow_raw(1) };
-    while let Err(rustix::io::Errno::INTR) = rustix::net::send(
+    while rustix::net::send(
         output,
         &[1],
         rustix::net::SendFlags::NOSIGNAL | rustix::net::SendFlags::DONTWAIT,
-    ) {}
+    ) == Err(rustix::io::Errno::INTR)
+    {}
     // End of file also reports the handover, even if the byte was not sent.
     let _ = rustix::net::shutdown(output, rustix::net::Shutdown::Write);
 }
@@ -1079,7 +1087,7 @@ pub(super) fn remove_watch_group(id: Uuid, run: &super::Run) -> Result<()> {
                 _ => {
                     return Err(DriverError::OutcomeUnknown(
                         ErrorCode::CannotVerifyEmptyInstanceCgroup,
-                    ))
+                    ));
                 }
             }
         }
@@ -1090,7 +1098,7 @@ pub(super) fn remove_watch_group(id: Uuid, run: &super::Run) -> Result<()> {
 
 pub(super) fn validate_cgroup(path: &Path) -> io::Result<()> {
     // CGROUP2_SUPER_MAGIC from Linux uapi/linux/magic.h.
-    if rustix::fs::statfs(path)?.f_type != 0x63677270 {
+    if rustix::fs::statfs(path)?.f_type != 0x6367_7270 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(())
@@ -1171,7 +1179,7 @@ fn cgroup_kill(path: &Path) -> io::Result<()> {
     match fs::write(path.join("cgroup.kill"), b"1") {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound && !path.try_exists()? => {
-            return Ok(())
+            return Ok(());
         }
         Err(error) => return Err(error),
     }

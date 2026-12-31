@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Live, Session},
+    api::{self, Live, Session, live},
     kit::{self, Symbol},
     model::{
         errors::Wording,

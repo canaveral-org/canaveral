@@ -11,12 +11,12 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
+    ApiOrigin, CertificateProblem, ConnectionLink, LinkError, Uuid,
     stored::{ProfileName, StoreError},
     testing::FakeResponse,
-    ApiOrigin, CertificateProblem, ConnectionLink, LinkError, Uuid,
 };
 use common::{
-    click, field, open, operations, profiles, retype, settle, spoken, state, value, Fixture,
+    Fixture, click, field, open, operations, profiles, retype, settle, spoken, state, value,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;
@@ -320,7 +320,7 @@ async fn a_saved_cluster_comes_before_the_ways_to_another(cx: &mut TestAppContex
     click(cx, window, "this-computer");
     let title = text::sign_in_to(model::THIS_COMPUTER);
     assert!(spoken(cx, window).contains(&title));
-    click(cx, window, ("use", 0usize));
+    click(cx, window, ("use", 0_usize));
     let tree = spoken(cx, window);
     assert!(tree.contains(&text::sign_in_to("lab")), "{tree}");
     // From a cluster in use the one on this computer is one step away too.

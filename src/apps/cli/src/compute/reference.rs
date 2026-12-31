@@ -1,10 +1,10 @@
 //! A VM, service or route of the chosen project by its ID or its name.
 
 use super::{
-    permanent::{list_call, Kind},
     Api, Failure,
+    permanent::{Kind, list_call},
 };
-use canaveral_sdk::{collect_pages, ListOptions};
+use canaveral_sdk::{ListOptions, collect_pages};
 use serde::Deserialize;
 use std::{convert::Infallible, str::FromStr};
 use uuid::Uuid;
@@ -174,7 +174,7 @@ mod tests {
     use super::*;
     use crate::cli::{permanent::Command, wait::Wait};
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     fn service(id: u128, name: &str, state: &str) -> Value {
         json!({"id": Uuid::from_u128(id), "state": state, "spec": {"name": name}})
@@ -452,9 +452,11 @@ mod tests {
             (failure.exit_code(), &failure.json()["code"]),
             (4, &json!("not_found"))
         );
-        assert!(failure
-            .to_string()
-            .contains("No service in this project is named \"Web\""));
+        assert!(
+            failure
+                .to_string()
+                .contains("No service in this project is named \"Web\"")
+        );
         fake.reply(
             "listServices",
             page(
@@ -468,9 +470,11 @@ mod tests {
             failure.json()["ids"],
             json!([Uuid::from_u128(4), Uuid::from_u128(5)])
         );
-        assert!(failure
-            .to_string()
-            .contains(&Uuid::from_u128(5).to_string()));
+        assert!(
+            failure
+                .to_string()
+                .contains(&Uuid::from_u128(5).to_string())
+        );
         assert!(deleted(before).is_empty());
     }
 }

@@ -1,16 +1,16 @@
 //! Controls and floating surfaces laid over a drawing.
 
 use gpui_kit::{
+    AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     assets::IconName,
     base::StyledExt as _,
     component::{Disableable as _, Sizable as _},
     div,
     prelude::FluentBuilder as _,
-    AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
-use super::{card, look::hsla, measure, palette, ButtonKind, OnSelect};
+use super::{ButtonKind, OnSelect, card, look::hsla, measure, palette};
 
 pub fn over_panel(changes: Option<AnyElement>) -> Option<impl IntoElement> {
     changes.map(|changes| {

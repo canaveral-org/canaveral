@@ -6,13 +6,14 @@
 //! protocols (allocation, reports, planning, copies and engine floors) are
 //! not part of the contract and are not served here.
 
-use super::{body, bounded_body, input::Decoded, Binding, Endpoint, Ids, Read, State};
-use crate::{diagnostics, ApiResult, SecretIntent};
-use axum::{extract::Request, http::Method, response::IntoResponse, Json};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use super::{Binding, Endpoint, Ids, Read, State, body, bounded_body, input::Decoded};
+use crate::{ApiResult, SecretIntent, diagnostics};
+use axum::{Json, extract::Request, http::Method, response::IntoResponse};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
 use canaveral_image_cache::models::hub::{Listing, LookupError, ModelName};
+use std::future::Future;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -72,9 +73,9 @@ pub(super) const BINDINGS: &[Binding] = &[
 pub(super) const HIDES_AUTHENTICATION_FAILURE: &[Endpoint] = &[Endpoint::ModelLookup];
 
 /// Endpoints served outside `query` and `mutation`: `seal` serves the writes
-/// that carry a secret's value.
+/// that carry a secret's value, and `set_running` needs the stored database.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::SealSecret];
+pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::SealSecret, Endpoint::DatabaseRunning];
 
 // Omission must not be interpreted as a request to disconnect.
 #[derive(serde::Deserialize)]
@@ -263,15 +264,201 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
-        | (Database, &Method::PUT | &Method::PATCH | &Method::DELETE)
-        | (DatabaseRunning, &Method::PUT)
-        | (VolumeMove, &Method::PUT | &Method::DELETE)
-        | (VolumeMoveCopy, &Method::DELETE)
-        | (VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
-        | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
-        | (SecretsKey, &Method::POST)
-        | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
+        | (Database | Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
+        | (VolumeMove | VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
+        | (VolumeMoveCopy | Secret, &Method::DELETE)
+        | (SecretsKey, &Method::POST) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
+    }
+}
+
+/// The group of the plugins that a database can name as its engine.
+const DATABASE: &str = "database";
+
+fn usual_server(plugin: &canaveral_plugin::Plugin) -> ApiResult<DatabaseServer> {
+    let usual = plugin.capacity.ok_or(ErrorCode::InvalidRequest)?.usual;
+    Ok(DatabaseServer {
+        size_bytes: usual.disk_bytes,
+        cpu_millicores: usual.cpu_millicores,
+        memory_bytes: usual.memory_bytes,
+        node_id: None,
+    })
+}
+
+/// Starts or stops a database. A start takes the recipe of the engine that the
+/// database has, so that is read first.
+pub(super) async fn set_running<S: Store>(
+    state: &State<S>,
+    actor: Actor,
+    ids: &Ids,
+    (id, if_match): (Uuid, Option<u64>),
+    request: Request,
+) -> ApiResult<Mutation> {
+    let object = Endpoint::DatabaseRunning.object(ids)?;
+    if !body::<DatabaseRunningInput>(request).await?.running {
+        return Ok(Mutation::SetDatabaseRunning {
+            object,
+            start: None,
+        });
+    }
+    let found = state
+        .read(actor, QueryKind::Get(Subject::Object(object)))
+        .await;
+    let engine = match found.map(|found| found.value) {
+        Ok(View::Resource(Resource::Database(database))) => Some(database.spec.engine),
+        // Not an answer about the database, so nothing may be chosen from it.
+        Err(error) if error.0.status() >= 500 => return Err(error),
+        _ => None,
+    };
+    let served = |plugin: &&canaveral_plugin::Plugin| {
+        plugin.group == DATABASE && DatabaseLaunch::of(plugin).is_some()
+    };
+    let start = |plugin| {
+        let launch = DatabaseLaunch::of(plugin).ok_or(ErrorCode::InvalidRequest)?;
+        let server = usual_server(plugin)?;
+        ApiResult::Ok(Mutation::SetDatabaseRunning {
+            object,
+            start: Some(Box::new(DatabaseStart { server, launch })),
+        })
+    };
+    let registry = canaveral_plugins::registry();
+    let known = engine.and_then(|engine| registry.get(engine.as_str()));
+    if let Some(plugin) = known.filter(served) {
+        return start(plugin);
+    }
+    // This may repeat a start whose database is gone by now. The operation then
+    // carried the recipe of one of these, and only that one is its receipt.
+    let starts = registry.iter().filter(served).map(start);
+    let starts = starts.collect::<ApiResult<Vec<_>>>()?;
+    // Apply says in its own order why a start is refused: the caller may not,
+    // the database is gone or changed, or its engine has no server. It refuses
+    // the recipe of another engine, so any one brings that answer.
+    the_one_sent_before(starts, |mutation| async move {
+        let fingerprint = super::input::fingerprint(&mutation, actor, if_match)?;
+        let command = CommandV2 {
+            actor,
+            at: super::now(),
+            operation: Some(Operation { id, fingerprint }),
+            if_match,
+            mutation,
+        };
+        state.replay(command).await.map(|_| ())
+    })
+    .await
+}
+
+/// The recipe to create a database of `plugin` with, or nothing for one that
+/// runs no server. A server without a recipe is refused, because the database
+/// would be saved and never run.
+fn launch(plugin: &canaveral_plugin::Plugin) -> ApiResult<Option<DatabaseLaunch>> {
+    let launch = DatabaseLaunch::of(plugin);
+    if plugin.server.is_some() && launch.is_none() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(launch)
+}
+
+/// The mutation that the operation carried before, or else the first one.
+/// `ask` says of one that it conflicts when the operation carried another.
+async fn the_one_sent_before<Asked: Future<Output = ApiResult<()>>>(
+    mutations: Vec<Mutation>,
+    ask: impl Fn(Mutation) -> Asked,
+) -> ApiResult<Mutation> {
+    for mutation in &mutations {
+        match ask(mutation.clone()).await {
+            Err(error) if error.0 == ErrorCode::OperationConflict => {}
+            _ => return Ok(mutation.clone()),
+        }
+    }
+    Ok(mutations
+        .into_iter()
+        .next()
+        .ok_or(ErrorCode::InvalidRequest)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What clusters already store must stay what this build makes, or a
+    /// repeated request and a restart would no longer match it.
+    #[test]
+    fn a_served_plugin_has_the_recipe_that_clusters_recorded() {
+        let golden: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../core/domain/tests/command_v2.json"
+        ))
+        .unwrap();
+        let commands = golden["commands"].as_array().unwrap();
+        let recorded = |engine: &str| {
+            let mut launches = commands.iter().map(|command| {
+                let mutation = &command["command"]["mutation"];
+                (&mutation["kind"], &mutation["launch"])
+            });
+            let found = launches
+                .find(|(kind, launch)| *kind == "create_database" && launch["engine"] == engine);
+            found.map(|(_, launch)| launch.clone())
+        };
+        let mut compared = 0;
+        for plugin in canaveral_plugins::registry().iter() {
+            let launch = DatabaseLaunch::of(plugin);
+            let served = plugin.group == DATABASE && plugin.server.is_some();
+            assert_eq!(launch.is_some(), served, "{}", plugin.name);
+            if let Some(launch) = launch {
+                let launch = serde_json::to_value(launch).unwrap();
+                assert_eq!(recorded(plugin.name), Some(launch), "{}", plugin.name);
+                compared += 1;
+            }
+        }
+        assert!(compared > 0);
+    }
+
+    #[test]
+    fn a_server_whose_needs_cannot_be_placed_makes_no_database() {
+        use canaveral_plugin::{Data, Plugin, Requirement, testing::QUEUE};
+        static MET: Plugin = Plugin {
+            data: Data::OneWriter { folder: "/data" },
+            needs: &[],
+            ..QUEUE
+        };
+        static UNMET: Plugin = Plugin {
+            needs: &[Requirement::Feature("test_feature")],
+            ..MET
+        };
+        assert!(launch(&MET).unwrap().is_some());
+        assert_eq!(launch(&UNMET).unwrap_err().0, ErrorCode::InvalidRequest);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_start_finds_the_recipe_it_carried() {
+        let start = |number: u128| Mutation::SetDatabaseRunning {
+            object: Object {
+                collection: Collection::Databases {
+                    project: ProjectScope {
+                        organisation_id: Uuid::nil(),
+                        project_id: Uuid::nil(),
+                    },
+                },
+                id: Uuid::from_u128(number),
+            },
+            start: None,
+        };
+        let all = || vec![start(1), start(2), start(3)];
+        let conflict = || Err(ErrorCode::OperationConflict.into());
+        let found = the_one_sent_before(all(), |mutation| async move {
+            if mutation == start(2) {
+                Ok(())
+            } else {
+                conflict()
+            }
+        });
+        assert_eq!(found.await.unwrap(), start(2));
+        let none = the_one_sent_before(all(), |_| async { conflict() });
+        assert_eq!(none.await.unwrap(), start(1));
+        assert!(
+            the_one_sent_before(vec![], |_| async { Ok(()) })
+                .await
+                .is_err()
+        );
     }
 }
 
@@ -351,30 +538,22 @@ async fn decode(
         }
         (Database, &Method::PUT) => {
             let mut spec: DatabaseSpec = body(request).await?;
-            let served = spec.engine == DatabaseEngine::Postgresql;
-            if served {
-                spec.server.get_or_insert_default();
+            let plugin = canaveral_plugins::registry()
+                .get(spec.engine.as_str())
+                .filter(|plugin| plugin.group == DATABASE)
+                .ok_or(ErrorCode::InvalidRequest)?;
+            let launch = launch(plugin)?.map(Box::new);
+            if launch.is_some() && spec.server.is_none() {
+                spec.server = Some(usual_server(plugin)?);
             }
             Mutation::CreateDatabase {
                 object: endpoint.object(ids)?,
                 spec,
-                launch: served.then(|| Box::new(postgresql_launch())),
+                launch,
             }
         }
         (Database, &Method::DELETE) => Mutation::DeleteDatabase {
             object: endpoint.object(ids)?,
-        },
-        (DatabaseRunning, &Method::PUT) => Mutation::SetDatabaseRunning {
-            object: endpoint.object(ids)?,
-            start: body::<DatabaseRunningInput>(request)
-                .await?
-                .running
-                .then(|| {
-                    Box::new(DatabaseStart {
-                        server: DatabaseServer::default(),
-                        launch: postgresql_launch(),
-                    })
-                }),
         },
         (Database, &Method::PATCH) => Mutation::BindDatabase {
             object: endpoint.object(ids)?,
@@ -501,7 +680,7 @@ pub(super) async fn seal<S: Store>(
     match allowed {
         Ok(_) => {}
         Err(error) if !creates && error.0 == ErrorCode::Forbidden => {
-            return Err(ErrorCode::NotFound.into())
+            return Err(ErrorCode::NotFound.into());
         }
         Err(error) => return Err(error),
     }

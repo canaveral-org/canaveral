@@ -1,0 +1,28 @@
+// The layout of every JavaScript, JSON, YAML and TOML file.
+{
+  "printWidth": 100,
+  "tabWidth": 2,
+  "useTabs": false,
+  "endOfLine": "lf",
+  "insertFinalNewline": true,
+  "singleQuote": true,
+  "semi": true,
+  "trailingComma": "all",
+  "arrowParens": "always",
+  "bracketSpacing": true,
+  "proseWrap": "preserve",
+  "sortImports": {},
+  "ignorePatterns": [
+    // Generators own these. Change the generator instead.
+    "src/core/api/openapi.json",
+    "src/core/api/openapi.yaml",
+    "tools/ci/boundaries.json",
+    "**/package-lock.json",
+    // Padded tables turn a change of one cell into a change of every row.
+    "**/*.md",
+    // Recorded or pinned data: tests compare or hash these bytes.
+    "**/fixtures/**",
+    "src/**/*.json",
+    "tools/lab/apple-*.json",
+  ],
+}

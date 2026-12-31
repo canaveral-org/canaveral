@@ -2,7 +2,7 @@
 //! a link leads there, and the browser's own Back and Forward work.
 
 use tokio::sync::mpsc;
-use wasm_bindgen::{closure::Closure, JsCast as _, JsValue};
+use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
 use crate::model::route::Route;
 

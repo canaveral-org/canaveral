@@ -1,10 +1,10 @@
 use canaveral_console::model::text::dialogs;
 use canaveral_sdk::{
-    generate_credential, types::JoinTokenState, Body, CredentialKind, ListOptions, Uuid,
+    Body, CredentialKind, ListOptions, Uuid, generate_credential, types::JoinTokenState,
 };
 
-use super::{click, click_far, common, retype, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use super::{Route, TestAppContext, click, click_far, common, retype, visit};
+use common::daemon::{Installation, next_poll, shows};
 
 #[gpui_kit::test]
 async fn an_operator_issues_and_withdraws_a_real_join_token(cx: &mut TestAppContext) {
@@ -81,8 +81,10 @@ async fn an_operator_issues_and_withdraws_a_real_join_token(cx: &mut TestAppCont
         "create another token through the SDK"
     );
     next_poll(cx);
-    assert!(tokens()
-        .iter()
-        .any(|token| token.id == id && token.state == JoinTokenState::Available));
+    assert!(
+        tokens()
+            .iter()
+            .any(|token| token.id == id && token.state == JoinTokenState::Available)
+    );
     shows(cx, window, "Token from SDK");
 }

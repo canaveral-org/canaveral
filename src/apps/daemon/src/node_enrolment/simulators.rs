@@ -12,7 +12,7 @@ pub(super) mod line;
 
 use super::{
     member::MemberState,
-    microvm::{self, LeaseOutcome, Leases, Polls, Report, MAX_IMAGE_NAME, MAX_REPORTS},
+    microvm::{self, LeaseOutcome, Leases, MAX_IMAGE_NAME, MAX_REPORTS, Polls, Report},
     *,
 };
 use canaveral_domain::{
@@ -38,7 +38,7 @@ const LISTING: Duration = Duration::from_secs(60);
 /// How long the end of this process waits for recordings to stop.
 const RECORDINGS: Duration = Duration::from_secs(5);
 /// How long the last listing counts while newer ones fail.
-const LISTED: Duration = Duration::from_secs(5 * 60);
+const LISTED: Duration = Duration::from_mins(5);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

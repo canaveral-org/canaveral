@@ -140,7 +140,7 @@ impl VolumeDriver for FakeVolumes {
                         || call.epoch < entry.epoch
                         || (call.epoch == entry.epoch && call.consumer != entry.consumer) =>
                 {
-                    return Err(VolumeFault::Diverged("stale observe".into()))
+                    return Err(VolumeFault::Diverged("stale observe".into()));
                 }
                 Some(entry) => VolumeEvent::Observed {
                     state: if entry.deleted {

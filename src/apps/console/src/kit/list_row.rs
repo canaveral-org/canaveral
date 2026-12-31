@@ -1,15 +1,15 @@
 //! The shared columns of a resource list, with its actions at the right.
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, relative, AnyElement, App, ElementId,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    prelude::FluentBuilder as _, relative,
 };
 
 use crate::model::{format, look::Tone, text};
 
 use super::{
-    look::hsla, measure, menu::RowAction, palette, Description, Identity, OnSelect, Symbol,
+    Description, Identity, OnSelect, Symbol, look::hsla, measure, menu::RowAction, palette,
 };
 
 pub struct Item {

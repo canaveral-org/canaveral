@@ -37,9 +37,9 @@ use canaveral_sdk::{
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 
 use super::{
+    Session,
     changes::{client, report},
     permanent::Place,
-    Session,
 };
 use crate::{
     bridge,

@@ -1,12 +1,12 @@
 use super::*;
 use canaveral_domain::persistence::{Reader, ReceiptKey, ReceiptPrincipal, Record, RecordKey};
 use canaveral_domain::{
-    testing::store_conformance_at_with_clock, Actor, Collection, CredentialKind, Fingerprint,
-    HostPlatform, Installation, KeyAction, NodeInventory, Object, Operation, PasswordHash,
-    PermanentKind, ProjectScope, QueryKind, Resource, SetupGrant, Subject, Verifier, RECEIPT_QUOTA,
-    RECEIPT_REPLAY_WINDOW,
+    Actor, Collection, CredentialKind, Fingerprint, HostPlatform, Installation, KeyAction,
+    NodeInventory, Object, Operation, PasswordHash, PermanentKind, ProjectScope, QueryKind,
+    RECEIPT_QUOTA, RECEIPT_REPLAY_WINDOW, Resource, SetupGrant, Subject, Verifier,
+    testing::store_conformance_at_with_clock,
 };
-use futures_util::{stream, StreamExt};
+use futures_util::{StreamExt, stream};
 use records::Rows;
 use rusqlite::Connection;
 use std::{
@@ -501,7 +501,7 @@ async fn foreign_or_newer_store_refused() {
             supported: database::SCHEMA_VERSION,
         })
     );
-    assert!(bytes == fs::read(&path).unwrap());
+    assert_eq!(bytes, fs::read(&path).unwrap());
 
     // Each prototype format must be refused before replay.
     for (schema, found) in [
@@ -594,9 +594,13 @@ async fn foreign_or_newer_store_refused() {
                 expected_format: database::RAFT_FORMAT,
             }
         );
-        assert_eq!(error.to_string(), format!(
-            "store has schema {schema} and Raft format {found}, expected schema 50 through {} and Raft format 47. Recreate the store in a fresh state directory.", database::SCHEMA_VERSION
-        ));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "store has schema {schema} and Raft format {found}, expected schema 50 through {} and Raft format 47. Recreate the store in a fresh state directory.",
+                database::SCHEMA_VERSION
+            )
+        );
         if [(22, 19), (23, 20)].contains(&(schema, found)) {
             use crate::replication::{MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock};
             let marker = StoreMarker {
@@ -619,7 +623,7 @@ async fn foreign_or_newer_store_refused() {
                 })
             );
         }
-        assert!(before == fs::read(&path).unwrap());
+        assert_eq!(before, fs::read(&path).unwrap());
     }
 
     let unrelated = directory.path().join("other.db");
@@ -825,7 +829,7 @@ async fn store_that_its_log_cannot_repair_is_refused_unchanged() {
         store.interrupt(store.page, log);
         let files = store.files();
         assert_eq!(store.open().await, Err(OpenError::CorruptDatabase));
-        assert!(files == store.files());
+        assert_eq!(files, store.files());
     }
 }
 
@@ -840,12 +844,12 @@ async fn empty_store_keeps_its_log() {
         fs::write(&lock, b"").unwrap();
         let files = store.files();
         assert_eq!(store.open().await, Err(OpenError::EmptyDatabase));
-        assert!(files == store.files());
+        assert_eq!(files, store.files());
 
         fs::remove_file(&lock).unwrap();
         let files = store.files();
         assert_eq!(store.open().await, Err(OpenError::OrphanedRecoveryFiles));
-        assert!(files == store.files());
+        assert_eq!(files, store.files());
     }
 }
 
@@ -1231,18 +1235,22 @@ async fn no_plaintext_credentials() {
         .await
         .unwrap();
     let bytes = fs::read(&path).unwrap();
-    assert!(deleted_bytes
-        .iter()
-        .all(|encoded| contains_bytes(&bytes, encoded)));
+    assert!(
+        deleted_bytes
+            .iter()
+            .all(|encoded| contains_bytes(&bytes, encoded))
+    );
 
     seed_clock(&store, AT + RECEIPT_REPLAY_WINDOW + 9).await;
     for key in &pruned_keys {
         let key = key.clone();
-        assert!(store
-            .database
-            .run(move |handle| Ok(Rows::new(&handle.connection, None).get(&key)?.is_some()))
-            .await
-            .unwrap());
+        assert!(
+            store
+                .database
+                .run(move |handle| Ok(Rows::new(&handle.connection, None).get(&key)?.is_some()))
+                .await
+                .unwrap()
+        );
     }
     seed_clock(&store, AT + RECEIPT_REPLAY_WINDOW + 10).await;
     store
@@ -1551,7 +1559,7 @@ async fn verify_crash_recovery(case: &str, jitter: Duration) {
     // Inspect SQLite before Raft gets a chance to finish replaying the
     // tail. The next edit must have left either all of its rows or none.
     let db = Connection::open(&path).unwrap();
-    let latest = Rows::new(&db, None).change_bounds().unwrap().1 .0;
+    let latest = Rows::new(&db, None).change_bounds().unwrap().1.0;
     let applied = latest - 2;
     let checkpoint = crate::raft::last_applied(&db).unwrap().unwrap().index;
     let tail: i64 = db
@@ -2428,18 +2436,20 @@ async fn snapshots_round_trip_conformance() {
     let reopened = SqliteStore::open(receiver_dir.path().join("store.db"), marker)
         .await
         .unwrap();
-    assert!(reopened
-        .raft
-        .with_raft_state(move |state| {
-            state
-                .membership_state
-                .committed()
-                .membership()
-                .non_write_voter_ids()
-                .any(|id| id == marker.node_id)
-        })
-        .await
-        .unwrap());
+    assert!(
+        reopened
+            .raft
+            .with_raft_state(move |state| {
+                state
+                    .membership_state
+                    .committed()
+                    .membership()
+                    .non_write_voter_ids()
+                    .any(|id| id == marker.node_id)
+            })
+            .await
+            .unwrap()
+    );
     let mut stored = snapshot::current(&reopened.database)
         .await
         .unwrap()
@@ -2568,18 +2578,22 @@ async fn rejects_invalid_snapshots_without_replacing_state() {
     let receiver = SqliteStore::create_empty_member(target.path().join("store.db"), foreign)
         .await
         .unwrap();
-    assert!(snapshot::install(
-        &receiver.database,
-        fresh.meta.clone(),
-        copy_snapshot(&mut fresh.snapshot)
-    )
-    .await
-    .is_err());
-    assert_eq!(receiver.health().await.unwrap().last_applied, None);
-    assert!(snapshot::current(&receiver.database)
+    assert!(
+        snapshot::install(
+            &receiver.database,
+            fresh.meta.clone(),
+            copy_snapshot(&mut fresh.snapshot)
+        )
         .await
-        .unwrap()
-        .is_none());
+        .is_err()
+    );
+    assert_eq!(receiver.health().await.unwrap().last_applied, None);
+    assert!(
+        snapshot::current(&receiver.database)
+            .await
+            .unwrap()
+            .is_none()
+    );
     receiver.shutdown().await.unwrap();
     source.shutdown().await.unwrap();
 }
@@ -2588,8 +2602,8 @@ async fn rejects_invalid_snapshots_without_replacing_state() {
 async fn snapshot_install_checks_the_ordinary_reservation_limit_by_provenance() {
     use canaveral_domain::persistence::Transaction;
     use canaveral_domain::{
-        Bucket, CapacityLedger, HostRole, ReservationRequest, Resources, WorkloadKind,
-        MAX_NODE_RESERVATIONS,
+        Bucket, CapacityLedger, HostRole, MAX_NODE_RESERVATIONS, ReservationRequest, Resources,
+        WorkloadKind,
     };
     let dir = tempdir().unwrap();
     let source = create(&dir.path().join("store.db")).await;
@@ -2673,10 +2687,12 @@ async fn snapshot_install_checks_the_ordinary_reservation_limit_by_provenance() 
         .unwrap_err();
         assert_eq!(error.to_string(), reason);
         assert_eq!(receiver.health().await.unwrap().last_applied, None);
-        assert!(snapshot::current(&receiver.database)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            snapshot::current(&receiver.database)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     // Ordinary reservations at the limit restore with failover claims past
@@ -2816,8 +2832,8 @@ pub(super) async fn placed_vm(
     number: u128,
 ) -> canaveral_domain::testing::compute::VmExecutionFixture {
     use canaveral_domain::{
-        testing::compute::{vm_object, VmExecutionPlan},
         NodeActor, NodeBudgets, Resources,
+        testing::compute::{VmExecutionPlan, vm_object},
     };
     let local = || async {
         let View::Resource(Resource::Node(node)) = store
@@ -2896,7 +2912,7 @@ pub(super) async fn placed_vm(
 #[tokio::test]
 async fn snapshot_install_preserves_renewal_identity_and_retirement() {
     use canaveral_domain::{
-        LeaseAdmission, LeasePosition, LeaseRenewal, ProtectedExecution, LEASE_DURATION_NS,
+        LEASE_DURATION_NS, LeaseAdmission, LeasePosition, LeaseRenewal, ProtectedExecution,
     };
     let dir = tempdir().unwrap();
     let source = create(&dir.path().join("source.db")).await;
@@ -3700,8 +3716,11 @@ async fn measure_snapshot_storage() {
         writes.sort_unstable();
         println!(
             "{count} synthetic organisations plus bootstrap: snapshot {size} bytes, build {:.2}ms, install {:.2}ms; concurrent n={}, p50 {:.2}ms, max {:.2}ms; two compacted (database, WAL) lengths {sizes:?}",
-            build_time.as_secs_f64() * 1_000.0, install.as_secs_f64() * 1_000.0, writes.len(),
-            writes[writes.len() / 2].as_secs_f64() * 1_000.0, writes.last().unwrap().as_secs_f64() * 1_000.0,
+            build_time.as_secs_f64() * 1_000.0,
+            install.as_secs_f64() * 1_000.0,
+            writes.len(),
+            writes[writes.len() / 2].as_secs_f64() * 1_000.0,
+            writes.last().unwrap().as_secs_f64() * 1_000.0,
         );
         store.shutdown().await.unwrap();
     }
@@ -4084,7 +4103,7 @@ async fn stopping_builder_interrupts_blocking_scan_before_publication() {
 
 #[tokio::test]
 async fn purge_beyond_durable_snapshot_preserves_log_and_boundary() {
-    use openraft::{storage::RaftLogStorage, RaftLogReader};
+    use openraft::{RaftLogReader, storage::RaftLogStorage};
     let dir = tempdir().unwrap();
     let store = create(&dir.path().join("store.db")).await;
     bootstrap(&store).await;
@@ -4107,9 +4126,9 @@ async fn purge_beyond_durable_snapshot_preserves_log_and_boundary() {
 async fn independently_applied_log_produces_identical_snapshot() {
     use crate::raft::Types;
     use openraft::{
+        RaftLogReader,
         storage::{RaftLogStorage, RaftStateMachine},
         type_config::TypeConfigExt,
-        RaftLogReader,
     };
     let dir = tempdir().unwrap();
     let source = create(&dir.path().join("store.db")).await;
@@ -4141,10 +4160,12 @@ async fn independently_applied_log_produces_identical_snapshot() {
     }).await.unwrap();
     let mut backend = crate::raft::Backend(mirror.clone());
     let (sent, received) = Types::oneshot();
-    assert!(backend
-        .append(entries.clone(), openraft::storage::IOFlushed::signal(sent))
-        .await
-        .is_err());
+    assert!(
+        backend
+            .append(entries.clone(), openraft::storage::IOFlushed::signal(sent))
+            .await
+            .is_err()
+    );
     assert!(received.await.unwrap().is_err());
     mirror
         .run(|handle| {
@@ -4289,7 +4310,7 @@ async fn plan_placement_loads_full_sqlite_snapshot() {
                 .unchecked_transaction()
                 .map_err(database::sql_error)?;
             let mut rows = Rows::new(&tx, None);
-            for index in 1..=1_000u128 {
+            for index in 1..=1_000_u128 {
                 let node_id = Uuid::from_u128(index);
                 let budget = Resources {
                     cpu_millicores: 1_000,
@@ -4327,7 +4348,7 @@ async fn plan_placement_loads_full_sqlite_snapshot() {
                     revision: 101,
                     ..CapacityLedger::default()
                 };
-                for job in 0..100u128 {
+                for job in 0..100_u128 {
                     let workload_id = Uuid::from_u128(100 * index + job);
                     ledger.reservations.insert(
                         workload_id,
@@ -4416,8 +4437,8 @@ async fn plan_placement_loads_full_sqlite_snapshot() {
 
 #[tokio::test]
 async fn fresh_store_reaches_the_scheduler_format_with_earlier_state() {
-    use canaveral_domain::persistence::Transaction;
     use canaveral_domain::NodeActor;
+    use canaveral_domain::persistence::Transaction;
 
     let directory = tempdir().unwrap();
     let path = directory.path().join("store.db");
@@ -4514,7 +4535,7 @@ async fn current_format_refuses_earlier_stores_before_replay() {
 
     // Include the ephemeral queue, lease-key draft and permanent model.
     for (schema, format) in [
-        (8u32, 5u32),
+        (8_u32, 5_u32),
         (9, 6),
         (10, 7),
         (21, 18),
@@ -4556,7 +4577,7 @@ async fn current_format_refuses_earlier_stores_before_replay() {
             "ALTER TABLE identity ADD COLUMN bootstrap_pending INTEGER NOT NULL DEFAULT 0;",
         )
         .unwrap();
-        db.pragma_update(None, "application_id", 0x434e5653)
+        db.pragma_update(None, "application_id", 0x434e_5653)
             .unwrap();
         db.pragma_update(None, "user_version", schema).unwrap();
         db.execute("INSERT INTO raft_log VALUES (0, x'00')", [])
@@ -4572,7 +4593,7 @@ async fn current_format_refuses_earlier_stores_before_replay() {
                 expected_format: database::RAFT_FORMAT,
             })
         );
-        assert!(fs::read(&path).unwrap() == before);
+        assert_eq!(fs::read(&path).unwrap(), before);
     }
 }
 
@@ -4714,8 +4735,8 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
 #[tokio::test]
 async fn service_moves_survive_snapshot_install() {
     use canaveral_domain::{
-        persistence::Transaction, Collection, MoveReason, NodeActor, Object, PermanentKind,
-        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot, YieldedCopy,
+        Collection, MoveReason, NodeActor, Object, PermanentKind, ProjectScope, ServiceMoves,
+        StandIn, WithdrawnSlot, YieldedCopy, persistence::Transaction,
     };
     let dir = tempdir().unwrap();
     let source = create(&dir.path().join("store.db")).await;
@@ -4789,7 +4810,7 @@ async fn service_moves_survive_snapshot_install() {
 #[tokio::test]
 async fn service_rollout_survives_snapshot_install() {
     use canaveral_domain::{
-        persistence::Transaction, EarlierSettings, ServiceRollout, SettlingCopy,
+        EarlierSettings, ServiceRollout, SettlingCopy, persistence::Transaction,
     };
 
     let dir = tempdir().unwrap();
@@ -5088,9 +5109,11 @@ async fn sealed_hostname_keys_survive_snapshot_without_plaintext() {
     let mut bytes = Vec::new();
     image.snapshot.read_to_end(&mut bytes).unwrap();
     let json = serde_json::to_vec(PLAINTEXT).unwrap();
-    assert!(!bytes
-        .windows(PLAINTEXT.len())
-        .any(|window| window == PLAINTEXT));
+    assert!(
+        !bytes
+            .windows(PLAINTEXT.len())
+            .any(|window| window == PLAINTEXT)
+    );
     assert!(!bytes.windows(json.len()).any(|window| window == json));
     assert_snapshot_restores(&source, [check, account, material]).await;
     source.shutdown().await.unwrap();
@@ -5099,9 +5122,9 @@ async fn sealed_hostname_keys_survive_snapshot_without_plaintext() {
 #[tokio::test]
 async fn stack_release_progress_survives_snapshot_install() {
     use canaveral_domain::{
-        persistence::Transaction, ProjectScope, StackRelease, StackReleaseActive,
-        StackReleaseCursor, StackReleaseHistory, StackReleaseMember, StackReleaseProgress,
-        StackReleaseResult, StackReleaseWait,
+        ProjectScope, StackRelease, StackReleaseActive, StackReleaseCursor, StackReleaseHistory,
+        StackReleaseMember, StackReleaseProgress, StackReleaseResult, StackReleaseWait,
+        persistence::Transaction,
     };
 
     let directory = tempdir().unwrap();

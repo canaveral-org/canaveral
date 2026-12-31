@@ -1,7 +1,7 @@
 //! Same-origin Fetch and WebSocket on the browser's main thread.
 
-use super::{invalid_frame, Failure, Frame, Request, Response, Socket, Upgrade};
-use crate::{capability::within, ApiOrigin, ConfigError, Error, MachineKeys, TransportError};
+use super::{Failure, Frame, Request, Response, Socket, Upgrade, invalid_frame};
+use crate::{ApiOrigin, ConfigError, Error, MachineKeys, TransportError, capability::within};
 use futures_util::task::AtomicWaker;
 use js_sys::{Array, ArrayBuffer, Reflect, Uint8Array};
 use std::{
@@ -12,7 +12,7 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     AbortController, BinaryType, CloseEvent, Event, MessageEvent, ReadableStreamDefaultReader,
@@ -118,8 +118,7 @@ impl Http {
         // The browser supplies Origin and the cookie; it cannot attach SDK headers.
         if !request.browser_session || !request.headers.is_empty() || request.body.is_some() {
             return Err(failed(Error::InvalidRequest {
-                reason:
-                    "browser WebSockets require a cookie session and cannot send custom headers",
+                reason: "browser WebSockets require a cookie session and cannot send custom headers",
             }));
         }
         let protocols = Array::of1(&protocol.into());

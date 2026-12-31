@@ -12,11 +12,11 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, press, retype, settle, shop::Shop, spoken, visit,
-    Fixture, ADA, GRACE_IN_PROJECT, LAB, LIN, PROJECT,
+    ADA, Fixture, GRACE_IN_PROJECT, LAB, LIN, PROJECT, click, dialog_open, open, operations, press,
+    retype, settle, shop::Shop, spoken, visit,
 };
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const WORKS: &str = "7e000000-0000-4000-8000-000000000002";
 const ADA_IN_PROJECT: &str = "8c000000-0000-4000-8000-000000000001";
@@ -240,7 +240,7 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn four_project_cards_keep_both_the_count_and_the_problem_in_view(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, test::TestWindowExt as _, VisualTestContext};
+    use gpui_kit::{VisualTestContext, px, size, test::TestWindowExt as _};
 
     let fixture = Fixture::signed_in();
     fixture.answer_quiet_health();
@@ -734,9 +734,11 @@ async fn request_counts_for_overviews(cx: &mut TestAppContext, with_stream: bool
     assert_eq!(going_back, 0);
     assert!(quiet_projects <= rounds * (40 * 4 + 12 * 3 + 8));
     assert!(quiet_cluster <= rounds * (40 * 4 + 8));
-    assert!(opened[before..]
-        .iter()
-        .all(|(operation, _)| { !matches!(operation.as_str(), "getService" | "getVm") }));
+    assert!(
+        opened[before..]
+            .iter()
+            .all(|(operation, _)| { !matches!(operation.as_str(), "getService" | "getVm") })
+    );
     if with_stream {
         let paths: BTreeSet<_> = quiet[at_cluster..].iter().collect();
         assert_eq!(
@@ -858,7 +860,9 @@ async fn requests_while_all_report(route: Route, cx: &mut TestAppContext) -> usi
     }
     let most = lists.values().max().copied().unwrap_or_default();
     let count = requests.len() - before;
-    eprintln!("{route:?} while all report: {count} requests, one list at most {most} times, {operations:?}");
+    eprintln!(
+        "{route:?} while all report: {count} requests, one list at most {most} times, {operations:?}"
+    );
     if matches!(route, Route::Home | Route::Projects | Route::ClusterSummary) {
         // A safety round of its own can come between those of the reports.
         assert!(most <= 60 / 8 + 2, "{lists:?}");
@@ -1016,9 +1020,11 @@ async fn services_refreshes_a_list_inherited_from_projects_after_five_seconds(
     settle(cx);
     let before = measured_requests(&fixture).len();
     visit(cx, window, &shell, Route::Services);
-    assert!(measured_requests(&fixture)[before..]
-        .iter()
-        .any(|(operation, _)| operation == "listServices"));
+    assert!(
+        measured_requests(&fixture)[before..]
+            .iter()
+            .any(|(operation, _)| operation == "listServices")
+    );
 }
 
 #[gpui_kit::test]
@@ -1346,9 +1352,11 @@ async fn access_is_granted_to_a_candidate(cx: &mut TestAppContext) {
     // Nobody is left to grant access to.
     assert!(tree.contains(words::CANDIDATES_EMPTY), "{tree}");
     let candidates = request(&fixture, "listGrantCandidates");
-    assert!(candidates
-        .query
-        .contains(&("organisationId".to_owned(), LAB.to_owned())));
+    assert!(
+        candidates
+            .query
+            .contains(&("organisationId".to_owned(), LAB.to_owned()))
+    );
 }
 
 #[gpui_kit::test]
@@ -1552,7 +1560,7 @@ async fn role_history_lists_changes_across_pages(cx: &mut TestAppContext) {
     let (window, _) = on_website(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        words::ROLE_HISTORY.to_string(),
+        words::ROLE_HISTORY.to_owned(),
         "Ada Example changed Grace Example from Member to Admin, 15 December 2025, 00:01 UTC"
             .into(),
         "Ada Example changed Lin Example from Admin to No access".into(),
@@ -1680,11 +1688,13 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
             .reply("listServices", FakeResponse::new(200, empty.clone()));
         visit(cx, window, &shell, route);
         // The screen can reuse the canvas read even if another card answers later.
-        assert!(fixture
-            .api
-            .requests()
-            .iter()
-            .any(|request| request.operation == operation && request.path.contains(DOCS)));
+        assert!(
+            fixture
+                .api
+                .requests()
+                .iter()
+                .any(|request| request.operation == operation && request.path.contains(DOCS))
+        );
         assert!(spoken(cx, window).contains("Project, Example Docs"));
     }
     // One choice, so the projects are not read again for each screen.

@@ -2371,9 +2371,8 @@ components:
       - nearlyFull
       type: object
     DatabaseEngine:
-      enum:
-      - postgresql
-      - sqlite
+      description: The name of a plugin in the group `database` of listPlugins.
+      pattern: ^[a-z0-9_]{1,64}$
       type: string
     DatabasePage:
       additionalProperties: false
@@ -2457,7 +2456,7 @@ components:
       type: object
     DatabaseServer:
       additionalProperties: false
-      description: What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.
+      description: What the server of a database may use, for an engine that has one. Absent in a request selects the engine's usual capacity in listPlugins, on any suitable node.
       properties:
         cpuMillicores:
           maximum: 9007199254740991
@@ -7140,9 +7139,9 @@ components:
           type: array
         engine:
           description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
-          enum:
-          - postgresql
+          pattern: ^[a-z0-9_]{1,64}$
           readOnly: true
+          type: string
         internetAccess:
           description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
           type: boolean
@@ -7307,6 +7306,7 @@ components:
       - capacity_held
       - architecture_mismatch
       - insufficient_budget
+      - executor_capacity
       - image_source_not_allowed
       - images_unresolved
       - volume_unavailable
@@ -7429,6 +7429,128 @@ components:
           status:
             const: 409
       description: Internal scheduler admission refusal. This schema is not returned by public routes.
+    Plugin:
+      additionalProperties: false
+      properties:
+        actions:
+          description: What can be asked of it, such as `stop`.
+          items:
+            type: string
+          type: array
+        cannot:
+          description: What it cannot do, with the reason for a person.
+          items:
+            additionalProperties: false
+            properties:
+              action:
+                type: string
+              reason:
+                type: string
+            required:
+            - action
+            - reason
+            type: object
+          type: array
+        capacity:
+          additionalProperties: false
+          description: The room it takes. Absent when it runs nothing of its own.
+          properties:
+            least:
+              $ref: '#/components/schemas/PluginRoom'
+            usual:
+              $ref: '#/components/schemas/PluginRoom'
+              description: What it gets when a request does not choose.
+          required:
+          - least
+          - usual
+          type: object
+        endpoints:
+          description: What others can reach on it.
+          items:
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+              port:
+                maximum: 65535
+                minimum: 1
+                type: integer
+              speaks:
+                description: What is spoken there. Whoever needs it asks for this word.
+                type: string
+            required:
+            - name
+            - speaks
+            - port
+            type: object
+          type: array
+        group:
+          description: The part of the API that offers it, such as `database`.
+          type: string
+        longestName:
+          description: The most characters that the name of something made with it may have.
+          maximum: 63
+          minimum: 1
+          type: integer
+        name:
+          $ref: '#/components/schemas/PluginName'
+        summary:
+          description: One sentence for a person who chooses.
+          minLength: 1
+          type: string
+        title:
+          description: What people call it.
+          minLength: 1
+          type: string
+        version:
+          description: The version of the server that Canaveral runs for it. Absent when it has no server.
+          type: string
+      required:
+      - name
+      - title
+      - summary
+      - group
+      - longestName
+      - endpoints
+      - actions
+      - cannot
+      type: object
+    PluginList:
+      additionalProperties: false
+      properties:
+        items:
+          description: Ordered by name.
+          items:
+            $ref: '#/components/schemas/Plugin'
+          type: array
+      required:
+      - items
+      type: object
+    PluginName:
+      description: How stored data names a plugin, for ever. A name that a client does not know is shown as it is.
+      pattern: ^[a-z0-9_]{1,64}$
+      type: string
+    PluginRoom:
+      additionalProperties: false
+      properties:
+        cpuMillicores:
+          maximum: 9007199254740991
+          minimum: 1
+          type: integer
+        memoryBytes:
+          maximum: 9007199254740991
+          minimum: 1
+          type: integer
+        sizeBytes:
+          description: Disk space for its data.
+          maximum: 9007199254740991
+          minimum: 1
+          type: integer
+      required:
+      - cpuMillicores
+      - memoryBytes
+      - sizeBytes
+      type: object
     PriorityDefaults:
       additionalProperties: false
       description: The level of each kind of work that did not choose one.
@@ -9480,6 +9602,8 @@ components:
               - starting_copy
               - readiness
               - extra_capacity
+              - executor_capacity
+              - executor_slot_held
               - removal
               - restoring
               type: string
@@ -16784,7 +16908,7 @@ paths:
         scope: project
       x-domain-binding: Mutation::BindDatabase
     put:
-      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
+      description: Creates the database without a service binding. When listPlugins gives its engine a capacity, it gets a server with its own disk space on one node and starts. Otherwise it is only recorded.
       operationId: createDatabase
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -16858,7 +16982,7 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     put:
-      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.
+      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a database that was only declared gives it a server when its engine has one.
       operationId: setDatabaseRunning
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -24206,6 +24330,50 @@ paths:
         - operator
         scope: visible
       x-domain-binding: QueryKind::ExplainPlacement
+  /plugins:
+    get:
+      description: |-
+        Everything that the answering node can plug in, such as the kinds of databases, with what each needs, offers and cannot do. The list belongs to the build: nodes that run different versions can answer differently while the cluster is updated.
+
+        A client offers what is in this list instead of a list of its own. It ignores a word that it does not know.
+      operationId: listPlugins
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PluginList'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List what can be plugged in
+      x-authorization:
+      - action: read_me
+        actors:
+        - operator
+        - organisation_owner
+        - project_admin
+        - member
+        - foreign_organisation_owner
+        scope: visible
+      x-domain-binding: Static::Plugins
   /priority-levels:
     get:
       description: Lists the levels from high to low, the default level of each kind of work, and the highest level a project may choose.

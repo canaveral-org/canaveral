@@ -3,6 +3,7 @@
 //! lands even when the dialog that started it has closed.
 
 use canaveral_sdk::{
+    Body, Call, CanaveralClient, CredentialKind, Error, ErrorCode, Secret, Uuid,
     generate_credential, setup_account_id,
     types::{
         AccountPatch, FirstOwnerSetupPut, Id, Installation, KeyAction, NamePatch,
@@ -10,13 +11,12 @@ use canaveral_sdk::{
         ProjectKeyPut, ProjectMemberPatch, ProjectMemberPut, ProjectPut, ProjectRole, SetupGrant,
         SetupIssuePut,
     },
-    Body, Call, CanaveralClient, CredentialKind, Error, ErrorCode, Secret, Uuid,
 };
 use gpui_kit::{App, Entity};
 use serde_json::json;
 
 use super::{
-    live, revisions::Recheck, Live, MutationId, MutationState, Mutations, Revision, Session,
+    Live, MutationId, MutationState, Mutations, Revision, Session, live, revisions::Recheck,
 };
 use crate::model::{
     errors::{self, Wording},
@@ -549,8 +549,8 @@ pub fn revoke_key(
 #[cfg(test)]
 mod tests {
     use canaveral_sdk::{
-        testing::{FakeApi, FakeResponse},
         ApiOrigin, ClientOptions, Credentials,
+        testing::{FakeApi, FakeResponse},
     };
 
     use super::*;

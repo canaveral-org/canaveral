@@ -8,7 +8,7 @@ pub(crate) struct Lifetime {
 }
 
 impl Lifetime {
-    pub fn new(idle_ms: u32, absolute_ms: u32) -> Self {
+    pub(crate) fn new(idle_ms: u32, absolute_ms: u32) -> Self {
         let now = Instant::now();
         let idle = Duration::from_millis(idle_ms.into());
         Self {
@@ -18,18 +18,18 @@ impl Lifetime {
         }
     }
 
-    pub fn touch(&mut self) {
+    pub(crate) fn touch(&mut self) {
         self.idle_until = Instant::now() + self.idle;
     }
 
-    pub fn check_absolute(&self) -> canaveral_capability::Result<()> {
+    pub(crate) fn check_absolute(&self) -> canaveral_capability::Result<()> {
         if Instant::now() >= self.absolute {
             return Err(canaveral_capability::Error::DeadlineExceeded);
         }
         Ok(())
     }
 
-    pub fn live(&self, now: Instant) -> bool {
+    pub(crate) fn live(&self, now: Instant) -> bool {
         now < self.idle_until && now < self.absolute
     }
 }

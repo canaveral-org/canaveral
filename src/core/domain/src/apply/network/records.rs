@@ -138,13 +138,13 @@ pub(in crate::apply) fn network_sequence_counter() -> RecordKey {
 // CVRL-100 converts it; `ingress_sources` only reads them.
 network_record!(
     /// The ingress routes a project claimed.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "ingress stages its records itself for now")]
     IngressProjectKey(project: ProjectScope) => IngressProject, Vec<Object>, IngressRoutes;
     read ingress_project_routes; stage stage_ingress_project_routes
 );
 network_record!(
     /// The ingress claim of one route.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "ingress stages its records itself for now")]
     IngressClaimKey(route: Object) => IngressClaim, Box<IngressClaim>, IngressClaim;
     read ingress_claim; stage stage_ingress_claim
 );

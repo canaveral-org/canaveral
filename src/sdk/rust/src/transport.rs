@@ -24,7 +24,7 @@ pub(crate) struct Request {
     /// Only the fake API selects its answer by it.
     #[cfg_attr(
         any(target_arch = "wasm32", not(feature = "testing")),
-        allow(dead_code)
+        allow(dead_code, reason = "only tests use it")
     )]
     pub operation_id: &'static str,
     pub method: &'static str,
@@ -63,7 +63,7 @@ pub(crate) struct Response {
 }
 
 impl Response {
-    pub fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         let matches = |(candidate, _): &&(String, String)| candidate.eq_ignore_ascii_case(name);
         self.headers
             .iter()
@@ -93,7 +93,7 @@ pub(crate) enum Transport {
 }
 
 impl Transport {
-    pub fn http(
+    pub(crate) fn http(
         origin: &ApiOrigin,
         ca_certificate: Option<&[u8]>,
         machine: Option<&MachineKeys>,
@@ -102,7 +102,7 @@ impl Transport {
         http::Http::new(origin, ca_certificate, machine, timeout).map(Self::Http)
     }
 
-    pub async fn send(
+    pub(crate) async fn send(
         &self,
         request: &Request,
         max_bytes: Option<usize>,
@@ -115,7 +115,7 @@ impl Transport {
     }
 
     /// Open a WebSocket. An API that refuses the upgrade answers in HTTP.
-    pub async fn upgrade(
+    pub(crate) async fn upgrade(
         &self,
         request: &Request,
         protocol: &'static str,
@@ -155,7 +155,7 @@ pub(crate) enum Socket {
 }
 
 impl Socket {
-    pub async fn send(&mut self, text: String) -> Result<(), Error> {
+    pub(crate) async fn send(&mut self, text: String) -> Result<(), Error> {
         match self {
             Self::Http(socket) => socket.send(text).await,
             #[cfg(all(not(target_arch = "wasm32"), feature = "testing"))]
@@ -164,7 +164,7 @@ impl Socket {
     }
 
     /// Send one binary frame.
-    pub async fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
+    pub(crate) async fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
         match self {
             Self::Http(socket) => socket.send_binary(bytes).await,
             #[cfg(all(not(target_arch = "wasm32"), feature = "testing"))]
@@ -172,12 +172,12 @@ impl Socket {
         }
     }
 
-    pub async fn receive(&mut self) -> Result<Frame, Error> {
+    pub(crate) async fn receive(&mut self) -> Result<Frame, Error> {
         std::future::poll_fn(|context| self.poll_receive(context)).await
     }
 
     /// The next frame, for a reader that is itself polled.
-    pub fn poll_receive(&mut self, context: &mut Context<'_>) -> Poll<Result<Frame, Error>> {
+    pub(crate) fn poll_receive(&mut self, context: &mut Context<'_>) -> Poll<Result<Frame, Error>> {
         match self {
             Self::Http(socket) => socket.poll_receive(context),
             #[cfg(all(not(target_arch = "wasm32"), feature = "testing"))]

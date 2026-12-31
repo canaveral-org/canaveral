@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use canaveral_sdk::types::ServiceResource;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, App, AppContext as _, Context, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{
@@ -17,7 +17,7 @@ use crate::kit::{self, Field, Pick};
 /// Hears the folder, or nothing when the dialog was closed without one.
 type Done = Box<dyn FnOnce(Option<Folder>, &mut App)>;
 
-pub struct FolderForm {
+pub(super) struct FolderForm {
     intro: String,
     /// Each container, and the folders in it that are not free.
     containers: Vec<(String, BTreeSet<String>)>,
@@ -29,7 +29,7 @@ pub struct FolderForm {
 }
 
 /// Opens the question, with a folder that is free.
-pub fn open(
+pub(super) fn open(
     service: &ServiceResource,
     changes: &Changes,
     done: impl FnOnce(Option<Folder>, &mut App) + 'static,

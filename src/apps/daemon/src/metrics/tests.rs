@@ -1,6 +1,6 @@
 use super::*;
 use canaveral_domain::{Collection, HostPlatform, Node, Object, PermanentKind, ProjectScope};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 const NOW: u64 = 1_798_400_000;
@@ -137,8 +137,8 @@ fn the_hub_keeps_one_bounded_hour_of_every_machine() {
     for from in 0..4 {
         hub.record(actor(1), batch(from * MAX_COPIES as u16), NOW);
     }
-    assert!(hub.copy(actor(1), slot(0)).0 .0.is_empty());
-    assert_eq!(hub.copy(actor(1), slot(127)).0 .0.len(), 1);
+    assert!(hub.copy(actor(1), slot(0)).0.0.is_empty());
+    assert_eq!(hub.copy(actor(1), slot(127)).0.0.len(), 1);
     let kept = hub.nodes.lock().unwrap()[&actor(1)].rings.copies.len();
     assert_eq!(kept, KEPT_COPIES);
 
@@ -218,9 +218,11 @@ fn a_machine_without_numbers_says_why() {
     let reason = |hub: &Hub, node: &Node| {
         let body = machine(hub, node, "step=60");
         assert!(body.get("points").is_none());
-        assert!(body["message"]
-            .as_str()
-            .is_some_and(|text| text.ends_with('.')));
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|text| text.ends_with('.'))
+        );
         (
             body["state"].as_str().unwrap().to_owned(),
             body["reason"].as_str().unwrap().to_owned(),

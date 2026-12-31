@@ -57,20 +57,20 @@ mod theme_store;
 pub mod tile;
 pub mod timeline;
 
-use gpui_kit::{base::actions::Cancel, App, KeyBinding, Window};
+use gpui_kit::{App, KeyBinding, Window, base::actions::Cancel};
 use std::rc::Rc;
 
+pub use button::{
+    ButtonKind, ButtonState, Pressable, Tool, add_button, button_of, detail_link, icon_button,
+    inline_button, views,
+};
 pub(crate) use button::{
     action, action_sized, button, icon_button_sized, main_action, pagination, pressable,
-};
-pub use button::{
-    add_button, button_of, detail_link, icon_button, inline_button, views, ButtonKind, ButtonState,
-    Pressable, Tool,
 };
 pub use caption::caption;
 pub(crate) use choice::check;
 pub use choice::{choice, choice_check};
-pub use clipboard::{copy, copy_button, copy_line, secret_box, SelectableCode};
+pub use clipboard::{SelectableCode, copy, copy_button, copy_line, secret_box};
 pub use description::{Description, Identity};
 pub(crate) use dialog::{change_footer, open_dialog_with_footer};
 pub use dialog::{close_dialog, has_dialog, open_dialog};
@@ -78,23 +78,23 @@ pub use field::Field;
 pub use layout::{height, is_low, is_narrow};
 pub(crate) use message::Removal;
 pub use message::{
-    badge, health_heading, live, note, note_in_card, nothing_found, page_note, paragraphs,
-    retained_read, signed_out, time_label, LiveText,
+    LiveText, badge, health_heading, live, note, note_in_card, nothing_found, page_note,
+    paragraphs, retained_read, signed_out, time_label,
 };
 pub(crate) use scroll::{
-    focus_frame, indexed_sections, scrollbar, scrolling_gestures, RevealBounds,
+    RevealBounds, focus_frame, indexed_sections, scrollbar, scrolling_gestures,
 };
 pub use scroll::{indexed_scroll, scroll_to, scrolling, scrolling_page};
 pub use section::{fields, group, section, title, wide_section};
 pub(crate) use section::{row, section_with};
 
 pub(crate) use app_tile::app_preview;
-pub use app_tile::{open_button, star, AppTile};
+pub use app_tile::{AppTile, open_button, star};
 pub use arrows::between_cards;
-pub use bars::{detail_heading, heading as page_heading, tabs, MainAction, Place};
+pub use bars::{MainAction, Place, detail_heading, heading as page_heading, tabs};
 pub use cards::{
-    card, card_head, card_title, empty, grid, most_beside, panel_width, person_head,
-    project_picture, quiet, quiet_line, setting_card, side_panel, technical, GridSize,
+    GridSize, card, card_head, card_title, empty, grid, most_beside, panel_width, person_head,
+    project_picture, quiet, quiet_line, setting_card, side_panel, technical,
 };
 pub(crate) use cards::{
     card_text, disclosure, disclosure_in, facts, named_technical, overview, quiet_name,
@@ -106,17 +106,17 @@ pub(crate) use charts::{counted, joined, waiting_for_chart};
 pub use gpui_kit::component::IconName as Icon;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use layout::form_width;
-pub use layout::{bar, column, line, page, split, Gap};
+pub use layout::{Gap, bar, column, line, page, split};
 pub(crate) use layout::{column_body, field_columns, inset, panel_slot};
 pub(crate) use list_row::leading_items;
-pub use list_row::{items, Item};
-pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
+pub use list_row::{Item, items};
+pub use look::{Assets, Symbol, kind_color, palette, status, symbol_tile};
 pub use menu::RowAction;
-pub use menu::{more, pick, Pick};
+pub use menu::{Pick, more, pick};
 pub(crate) use menu::{pick_compact, pick_field};
 pub use miniature::Picture;
-pub use said::{announce, announced, announcement, problem, Announced};
-pub use setting_row::{setting_rows, SettingRow};
+pub use said::{Announced, announce, announced, announcement, problem};
+pub use setting_row::{SettingRow, setting_rows};
 pub use tab::TabSpace;
 pub use text_size::{in_points, points};
 

@@ -4,7 +4,7 @@
 //   cargo run --locked -p canaveral-api-gen -- write
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
-#![allow(clippy::all)]
+#![allow(clippy::all, clippy::nursery, clippy::pedantic, clippy::restriction, reason = "A generator owns this file")]
 
 use std::collections::BTreeMap;
 
@@ -4047,23 +4047,39 @@ impl Validate for DatabaseDisk {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum DatabaseEngine {
-    #[serde(rename = "postgresql")]
-    Postgresql,
-    #[serde(rename = "sqlite")]
-    Sqlite,
-}
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct DatabaseEngine(String);
 
 impl DatabaseEngine {
-    pub const ALL: &'static [Self] = &[Self::Postgresql, Self::Sqlite];
+    pub const CHECKS: &'static [Check] = &[Check::Pattern("^[a-z0-9_]{1,64}$")];
 
-    /// The value on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Postgresql => "postgresql",
-            Self::Sqlite => "sqlite",
-        }
+    /// The value, once it meets the contract.
+    pub fn new(value: String) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &String {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl TryFrom<String> for DatabaseEngine {
+    type Error = Invalid;
+
+    fn try_from(value: String) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<DatabaseEngine> for String {
+    fn from(value: DatabaseEngine) -> Self {
+        value.0
     }
 }
 
@@ -12282,7 +12298,7 @@ pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     pub containers: Vec<PermanentContainer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<PermanentServiceConfigEngine>,
+    pub engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub internet_access: Option<bool>,
     pub replicas: u64,
@@ -12295,6 +12311,7 @@ impl Validate for PermanentServiceConfig {
         self.architecture.validate().map_err(|e| e.within("architecture"))?;
         validate::field(&self.containers, "containers", &[Check::MinItems(1), Check::MaxItems(8)])?;
         self.containers.validate().map_err(|e| e.within("containers"))?;
+        validate::field(&self.engine, "engine", &[Check::Pattern("^[a-z0-9_]{1,64}$")])?;
         self.engine.validate().map_err(|e| e.within("engine"))?;
         self.internet_access.validate().map_err(|e| e.within("internetAccess"))?;
         validate::field(&self.replicas, "replicas", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(32))])?;
@@ -12325,29 +12342,6 @@ impl PermanentServiceConfigArchitecture {
 }
 
 impl Validate for PermanentServiceConfigArchitecture {
-    fn validate(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum PermanentServiceConfigEngine {
-    #[serde(rename = "postgresql")]
-    Postgresql,
-}
-
-impl PermanentServiceConfigEngine {
-    pub const ALL: &'static [Self] = &[Self::Postgresql];
-
-    /// The value on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Postgresql => "postgresql",
-        }
-    }
-}
-
-impl Validate for PermanentServiceConfigEngine {
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -12678,6 +12672,8 @@ pub enum PlacementBlockReason {
     ArchitectureMismatch,
     #[serde(rename = "insufficient_budget")]
     InsufficientBudget,
+    #[serde(rename = "executor_capacity")]
+    ExecutorCapacity,
     #[serde(rename = "image_source_not_allowed")]
     ImageSourceNotAllowed,
     #[serde(rename = "images_unresolved")]
@@ -12693,7 +12689,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled, Self::OrdinaryRenewalWaitingForVoters, Self::OrdinaryRenewalRequiresReplication];
+    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ExecutorCapacity, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled, Self::OrdinaryRenewalWaitingForVoters, Self::OrdinaryRenewalRequiresReplication];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -12720,6 +12716,7 @@ impl PlacementBlockReason {
             Self::CapacityHeld => "capacity_held",
             Self::ArchitectureMismatch => "architecture_mismatch",
             Self::InsufficientBudget => "insufficient_budget",
+            Self::ExecutorCapacity => "executor_capacity",
             Self::ImageSourceNotAllowed => "image_source_not_allowed",
             Self::ImagesUnresolved => "images_unresolved",
             Self::VolumeUnavailable => "volume_unavailable",
@@ -13041,6 +13038,165 @@ impl PlacementProblemCode {
 
 impl Validate for PlacementProblemCode {
     fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Plugin {
+    pub actions: Vec<String>,
+    pub cannot: Vec<PluginCannotItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<PluginCapacity>,
+    pub endpoints: Vec<PluginEndpointsItem>,
+    pub group: String,
+    pub longest_name: u64,
+    pub name: PluginName,
+    pub summary: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl Validate for Plugin {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.actions.validate().map_err(|e| e.within("actions"))?;
+        self.cannot.validate().map_err(|e| e.within("cannot"))?;
+        self.capacity.validate().map_err(|e| e.within("capacity"))?;
+        self.endpoints.validate().map_err(|e| e.within("endpoints"))?;
+        self.group.validate().map_err(|e| e.within("group"))?;
+        validate::field(&self.longest_name, "longestName", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(63))])?;
+        self.longest_name.validate().map_err(|e| e.within("longestName"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.summary, "summary", &[Check::MinLength(1)])?;
+        self.summary.validate().map_err(|e| e.within("summary"))?;
+        validate::field(&self.title, "title", &[Check::MinLength(1)])?;
+        self.title.validate().map_err(|e| e.within("title"))?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginCannotItem {
+    pub action: String,
+    pub reason: String,
+}
+
+impl Validate for PluginCannotItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.action.validate().map_err(|e| e.within("action"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginCapacity {
+    pub least: PluginRoom,
+    pub usual: PluginRoom,
+}
+
+impl Validate for PluginCapacity {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.least.validate().map_err(|e| e.within("least"))?;
+        self.usual.validate().map_err(|e| e.within("usual"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginEndpointsItem {
+    pub name: String,
+    pub port: u64,
+    pub speaks: String,
+}
+
+impl Validate for PluginEndpointsItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.port, "port", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(65535))])?;
+        self.port.validate().map_err(|e| e.within("port"))?;
+        self.speaks.validate().map_err(|e| e.within("speaks"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginList {
+    pub items: Vec<Plugin>,
+}
+
+impl Validate for PluginList {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.items.validate().map_err(|e| e.within("items"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PluginName(String);
+
+impl PluginName {
+    pub const CHECKS: &'static [Check] = &[Check::Pattern("^[a-z0-9_]{1,64}$")];
+
+    /// The value, once it meets the contract.
+    pub fn new(value: String) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &String {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl TryFrom<String> for PluginName {
+    type Error = Invalid;
+
+    fn try_from(value: String) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<PluginName> for String {
+    fn from(value: PluginName) -> Self {
+        value.0
+    }
+}
+
+impl Validate for PluginName {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginRoom {
+    pub cpu_millicores: u64,
+    pub memory_bytes: u64,
+    pub size_bytes: u64,
+}
+
+impl Validate for PluginRoom {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        validate::field(&self.size_bytes, "sizeBytes", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
         Ok(())
     }
 }
@@ -16364,6 +16520,10 @@ pub enum StackReleasePendingReason {
     Readiness,
     #[serde(rename = "extra_capacity")]
     ExtraCapacity,
+    #[serde(rename = "executor_capacity")]
+    ExecutorCapacity,
+    #[serde(rename = "executor_slot_held")]
+    ExecutorSlotHeld,
     #[serde(rename = "removal")]
     Removal,
     #[serde(rename = "restoring")]
@@ -16371,7 +16531,7 @@ pub enum StackReleasePendingReason {
 }
 
 impl StackReleasePendingReason {
-    pub const ALL: &'static [Self] = &[Self::StartingStep, Self::StoppingCopies, Self::MovingVolume, Self::PullingImages, Self::StartingCopy, Self::Readiness, Self::ExtraCapacity, Self::Removal, Self::Restoring];
+    pub const ALL: &'static [Self] = &[Self::StartingStep, Self::StoppingCopies, Self::MovingVolume, Self::PullingImages, Self::StartingCopy, Self::Readiness, Self::ExtraCapacity, Self::ExecutorCapacity, Self::ExecutorSlotHeld, Self::Removal, Self::Restoring];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -16383,6 +16543,8 @@ impl StackReleasePendingReason {
             Self::StartingCopy => "starting_copy",
             Self::Readiness => "readiness",
             Self::ExtraCapacity => "extra_capacity",
+            Self::ExecutorCapacity => "executor_capacity",
+            Self::ExecutorSlotHeld => "executor_slot_held",
             Self::Removal => "removal",
             Self::Restoring => "restoring",
         }

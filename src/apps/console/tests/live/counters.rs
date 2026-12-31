@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use canaveral_sdk::testing::{FakeRequest, FakeStream};
-use common::{click, click_far_in_panel, dialog_open, DATABASE, NODE_ONE};
+use common::{DATABASE, NODE_ONE, click, click_far_in_panel, dialog_open};
 use gpui_kit::AnyWindowHandle;
 use serde_json::Value;
 
@@ -87,7 +87,7 @@ impl Daemon {
             ($operation:literal, |$world:ident, $request:ident| $answer:expr) => {{
                 let world = world.clone();
                 api.reply_by($operation, move |$request: &FakeRequest| {
-                    #[allow(unused_mut)]
+                    #[allow(unused_mut, reason = "not every answer changes the world")]
                     let mut $world = world.lock().unwrap();
                     $answer
                 });

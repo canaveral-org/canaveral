@@ -74,7 +74,7 @@ impl MediaRefusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compute::fake::{work, FakeMedia};
+    use crate::compute::fake::{FakeMedia, work};
     use canaveral_domain::ImageRef;
     use uuid::Uuid;
 
@@ -114,9 +114,11 @@ mod tests {
         media.insert(project(2), image);
         let boot = VmBoot::Linux { image };
         let work = work(2, 1);
-        assert!(media
-            .resolve(project(2), work, &boot, Architecture::Aarch64)
-            .is_ok());
+        assert!(
+            media
+                .resolve(project(2), work, &boot, Architecture::Aarch64)
+                .is_ok()
+        );
         assert_eq!(
             media.resolve(project(3), work, &boot, Architecture::Aarch64),
             Err(MediaRefusal::ForeignProject)

@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use canaveral_sdk::{
-    types::{Id, ImageLookup, ImagePlatform, Node},
     Error,
+    types::{Id, ImageLookup, ImagePlatform, Node},
 };
 use gpui_kit::{App, Context, Entity, Pixels, Subscription, Task, Window};
 
@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-use super::{change_dialog::Stage, permanent, sizing::Sizing, Navigate};
+use super::{Navigate, change_dialog::Stage, permanent, sizing::Sizing};
 
 #[path = "new_service_view.rs"]
 mod view;
@@ -30,7 +30,13 @@ mod view;
 enum Image {
     Unknown,
     /// The answer is on its way. Dropping it gives it up.
-    Looking(#[allow(dead_code)] Task<()>),
+    Looking(
+        #[allow(
+            dead_code,
+            reason = "held, never read: dropping the task ends the search"
+        )]
+        Task<()>,
+    ),
     Found {
         /// What the field held when it was looked up.
         asked: String,

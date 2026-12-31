@@ -8,7 +8,7 @@ use canaveral_console::{
     model::{route::Route, text::compatibility},
 };
 use canaveral_sdk::testing::FakeResponse;
-use common::{contract, known, open, operations, settle, spoken, visit, Fixture};
+use common::{Fixture, contract, known, open, operations, settle, spoken, visit};
 use gpui_kit::TestAppContext;
 use serde_json::json;
 

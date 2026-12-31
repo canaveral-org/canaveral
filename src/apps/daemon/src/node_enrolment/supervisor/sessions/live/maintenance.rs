@@ -13,9 +13,9 @@
 //! bound exists, and no channel relays a solicitation from the controller or
 //! its reply back. The gate is closed in every normal build, so nothing here
 //! writes or arms anything there.
-#![cfg_attr(not(test), allow(dead_code))]
+#![cfg_attr(not(test), allow(dead_code, reason = "only tests use it"))]
 
-use super::super::maintenance::{self as wire, installed_confirmation as installed, Decline};
+use super::super::maintenance::{self as wire, Decline, installed_confirmation as installed};
 use super::{Action, Binding, Driver, Exact, Live, Operation, Reply as SessionReply, Run, State};
 use canaveral_store::replication::{ConfirmationSolicitation, InstalledMaintenanceConfirmation};
 use canaveral_supervisor::{
@@ -134,9 +134,8 @@ impl Live {
     /// execution. A request carries no authority. `Declined` means a durable
     /// preparation for this execution can still extend its authority.
     pub(super) fn maintenance_request(&self, exact: Exact) -> Result<MaintenanceRequest, Failure> {
-        let request = match self.maintenance(exact, |_| Step::Request)? {
-            Answer::Requested(request) => request,
-            _ => return Err(Failure::Uncertain),
+        let Answer::Requested(request) = self.maintenance(exact, |_| Step::Request)? else {
+            return Err(Failure::Uncertain);
         };
         names(exact, request)?;
         Ok(request)
@@ -171,11 +170,11 @@ impl Live {
         solicitation: SolicitationId,
     ) -> Result<MaintenanceConfirmation, Failure> {
         names(exact, activation.offer().request())?;
-        let confirmation = match self.maintenance(exact, |bound| {
+        let Answer::Installed(confirmation) = self.maintenance(exact, |bound| {
             Step::Install(activation, solicitation, bound)
-        })? {
-            Answer::Installed(confirmation) => confirmation,
-            _ => return Err(Failure::Uncertain),
+        })?
+        else {
+            return Err(Failure::Uncertain);
         };
         if confirmation.execution != activation.offer().request().execution {
             return Err(Failure::WrongExecution);

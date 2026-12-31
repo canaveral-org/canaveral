@@ -14,15 +14,15 @@ use super::{
     text as words,
 };
 use crate::{
-    api::{self, live, Live, Session},
-    kit::{self, hue, Gap, Symbol},
+    api::{self, Live, Session, live},
+    kit::{self, Gap, Symbol, hue},
     model::{
         live::LiveState,
         map::{ClusterMap, Machine, Work},
         route::Route,
         text::map as map_words,
     },
-    screens::{signed_out, Navigate},
+    screens::{Navigate, signed_out},
 };
 
 /// What only an operator can read.

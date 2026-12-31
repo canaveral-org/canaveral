@@ -5,17 +5,17 @@ use std::rc::Rc;
 
 use canaveral_console::{
     kit::{self, Symbol},
-    model::look::{percent, Kind, Tone},
+    model::look::{Kind, Tone, percent},
 };
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Window, div,
 };
 
-pub struct Pieces;
+pub(super) struct Pieces;
 
 impl Pieces {
-    pub fn build(_: &mut Window, cx: &mut App) -> Entity<Self> {
+    pub(super) fn build(_: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|_| Self)
     }
 }
@@ -123,7 +123,7 @@ fn machine(
 ) -> AnyElement {
     let blue = kit::kind_color(Kind::Service, cx);
     let teal = kit::kind_color(Kind::Vm, cx);
-    let points = processor.map(load).unwrap_or_default();
+    let points = processor.map_or_default(load);
     kit::card(
         name,
         name,

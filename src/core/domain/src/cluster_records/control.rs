@@ -4,7 +4,7 @@
 //! membership change, so every replica must reach the same result from the
 //! same rows: it reads no clock, network or authorization state.
 
-use crate::persistence::{node_row, Record, RecordKey, Transaction};
+use crate::persistence::{Record, RecordKey, Transaction, node_row};
 use crate::{Change, Collection, NodeActor, Object, Resource, StorageResult, StoreError, Subject};
 
 /// Projects the loss of control authority of `peer` into its node row: the
@@ -41,7 +41,7 @@ mod tests {
     use crate::persistence::Reader;
     use crate::store::MemoryTransaction;
     use crate::{Cursor, HostPlatform, Node, NodeInventory, NodeState};
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use uuid::Uuid;
 
     fn node(id: Uuid, incarnation: u64) -> Node {
@@ -69,7 +69,7 @@ mod tests {
         node.cluster.incarnation = incarnation;
         node.cluster.state = NodeState::Active;
         node.cluster.roles.control = true;
-        node.cluster.identity.enrolment_public_key = Some(STANDARD.encode([7u8; 4]));
+        node.cluster.identity.enrolment_public_key = Some(STANDARD.encode([7_u8; 4]));
         node
     }
 

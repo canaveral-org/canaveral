@@ -1,11 +1,11 @@
 use super::{
-    bounded_command, refused, timeout, unavailable, GateEntry, LogPosition, PeerIdentity,
-    Replication, Revision,
+    GateEntry, LogPosition, PeerIdentity, Replication, Revision, bounded_command, refused, timeout,
+    unavailable,
 };
 use crate::{
-    database::{raft_state, save_raft_state},
-    raft::{LogId, Membership, Prepared, MEMBERSHIP},
     SqliteStore,
+    database::{raft_state, save_raft_state},
+    raft::{LogId, MEMBERSHIP, Membership, Prepared},
 };
 use canaveral_domain::{Actor, Applied, Command, ErrorCode, Outcome, StorageResult, StoreError};
 use futures_util::StreamExt;
@@ -51,6 +51,8 @@ pub struct LeaderCommandReceipt {
 pub(crate) struct LeaderCommand {
     pub(crate) authority: LeaderCommandAuthority,
     pub(crate) command: Command,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) executor_slots: bool,
 }
 
 impl LeaderCommand {
@@ -111,9 +113,9 @@ pub(crate) fn pending(connection: &Connection) -> StorageResult<Option<PendingLe
 
 pub(crate) fn save_pending(
     connection: &Connection,
-    pending: &Option<PendingLeaderCommand>,
+    pending: Option<&PendingLeaderCommand>,
 ) -> StorageResult<()> {
-    save_raft_state(connection, PENDING, pending)
+    save_raft_state(connection, PENDING, &pending)
 }
 
 pub(crate) fn pending_survives(pending: &PendingLeaderCommand, id: LogId) -> bool {
@@ -151,7 +153,8 @@ pub(crate) fn confirmed(
         && pending.position.index < id.index
         && pending.valid(marker, id, &membership)
         && pending.request.authority == request.authority
-        && pending.request.command == request.command)
+        && pending.request.command == request.command
+        && pending.request.executor_slots == request.executor_slots)
 }
 
 pub(crate) fn rejected() -> Outcome {
@@ -178,7 +181,7 @@ impl SqliteStore {
     ) -> StorageResult<LeaderCommandReceipt> {
         self.propose_leader_command_with_guard(authority, command, ())
             .await
-            .map(|(_, receipt)| receipt)
+            .map(|((), receipt)| receipt)
             .map_err(|_| StoreError::Unavailable)
     }
 
@@ -346,7 +349,11 @@ impl Replication {
                 return Ok(receipt);
             }
         }
-        let request = Box::new(LeaderCommand { authority, command });
+        let request = Box::new(LeaderCommand {
+            authority,
+            command,
+            executor_slots: true,
+        });
         let result = self
             .submit_leader_command(
                 &request,

@@ -1,13 +1,13 @@
 //! The installation's settings, the signed-in account and placement
 //! explanations for a hypothetical workload.
 
-use super::{operators, Api, Failure};
+use super::{Api, Failure, operators};
 use canaveral_sdk::{
-    types::HostRoleV1, Body, ExplainPlacementBucket, ExplainPlacementOptions,
-    ExplainPlacementWorkloadKind,
+    Body, ExplainPlacementBucket, ExplainPlacementOptions, ExplainPlacementWorkloadKind,
+    types::HostRoleV1,
 };
 use clap::{Args, Subcommand, ValueEnum};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use uuid::Uuid;
 

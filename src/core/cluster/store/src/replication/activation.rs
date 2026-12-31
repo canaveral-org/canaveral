@@ -1,13 +1,13 @@
 //! Automatic renewal's local, roster-bound activation witness.
 
 use super::{
+    LeaderCommandAuthority, Peer, RPC_TIMEOUT, RenewalMode, Replication, Revision, StateLock,
     unavailable,
     wire::{Request, Response},
-    LeaderCommandAuthority, Peer, RenewalMode, Replication, Revision, StateLock, RPC_TIMEOUT,
 };
 use crate::{database::Database, raft::Membership};
 use canaveral_domain::{StorageResult, StoreError};
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use openraft::vote::RaftLeaderId;
 use std::{
     collections::BTreeSet,

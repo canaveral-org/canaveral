@@ -1,9 +1,9 @@
 //! A service port on this computer: what a local program sees of it.
 
 use canaveral_sdk::{
-    testing::{FakeApi, FakeNetworkStream, FakeResponse},
     Credentials, Error, ErrorCode, LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress,
     TargetPortAddress, Uuid,
+    testing::{FakeApi, FakeNetworkStream, FakeResponse},
 };
 use serde_json::json;
 use std::{io::ErrorKind, sync::Arc, time::Duration};
@@ -133,7 +133,7 @@ async fn a_connection_waits_while_no_copy_can_take_it() {
         api.reply(
             "connectService",
             FakeResponse::problem(503, "client_no_healthy_copy"),
-        )
+        );
     };
     // Nothing runs yet. That does not keep the port from opening.
     none();

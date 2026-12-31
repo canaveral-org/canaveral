@@ -1,15 +1,14 @@
 //! The organisation and project that commands use when none is named, which
 //! `canaveral use` remembers per profile, and finding either by its name.
 
-use super::{completion, render, Api, Failure};
+use super::{Api, Failure, completion, render};
 use canaveral_sdk::{
-    collect_pages,
+    ApiOrigin, ListOptions, collect_pages,
     stored::{ProfileName, ProfileStore},
-    ApiOrigin, ListOptions,
 };
 use clap::Args;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     io::{self, Write},
@@ -21,7 +20,7 @@ use uuid::Uuid;
 
 /// An organisation or a project as a person names it: its ID or its name.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Reference {
+pub(super) enum Reference {
     Id(Uuid),
     Name(String),
 }
@@ -39,7 +38,7 @@ impl FromStr for Reference {
 // Where a command works. Both fall back to what `canaveral use` remembers. This
 // is no doc comment: clap would show it as the help of each command.
 #[derive(Args, Clone, Default)]
-pub struct Place {
+pub(super) struct Place {
     /// Organisation, by name or ID [default: the one set with `use`]
     #[arg(long, short, value_name = "ORGANISATION", add = completion::organisations())]
     pub organisation: Option<Reference>,
@@ -50,19 +49,19 @@ pub struct Place {
 
 /// The project that a command works in.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Scope {
+pub(super) struct Scope {
     pub organisation: Uuid,
     pub project: Uuid,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Named {
+pub(super) struct Named {
     pub id: Uuid,
     pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Context {
+pub(super) struct Context {
     /// The installation that the IDs belong to.
     origin: String,
     /// The account that chose it. Another one starts without a choice.
@@ -74,7 +73,7 @@ pub struct Context {
 
 /// The organisation and project that a command did not give by their ID.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Led {
+pub(crate) struct Led {
     pub organisation: Option<Uuid>,
     pub project: Option<Uuid>,
 }
@@ -109,14 +108,14 @@ impl Api {
 
 /// Where a profile keeps its context. It holds no secret.
 #[derive(Clone)]
-pub struct ContextFile {
+pub(super) struct ContextFile {
     path: PathBuf,
     /// The account that the profile is signed in to.
     account: Option<Uuid>,
 }
 
 impl ContextFile {
-    pub fn new(profiles: &ProfileStore, name: &ProfileName) -> Self {
+    pub(super) fn new(profiles: &ProfileStore, name: &ProfileName) -> Self {
         Self {
             path: profiles.root().join(name.as_str()).join("context.json"),
             account: profiles.get(name).ok().flatten().and_then(|it| it.account),
@@ -164,7 +163,7 @@ impl ContextFile {
 
 /// `canaveral use`
 #[derive(Args)]
-pub struct Use {
+pub(super) struct Use {
     /// Organisation, by name or ID. Without one, print the current choice.
     #[arg(add = completion::organisations())]
     organisation: Option<Reference>,
@@ -177,7 +176,7 @@ pub struct Use {
 }
 
 impl Use {
-    pub async fn run(self, api: &Api) -> Result<Value, Failure> {
+    pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
         let file = api.context.as_ref().ok_or(crate::local(
             "use remembers its choice in a profile, so it does not work with --session-file",
         ))?;
@@ -238,7 +237,7 @@ fn named_now(read: Result<Value, Failure>, chosen: Named, what: &str) -> Result<
 }
 
 /// The choice in one line, for a person.
-pub fn sentence(value: &Value) -> Option<String> {
+pub(super) fn sentence(value: &Value) -> Option<String> {
     let name = |what: &str| value[what]["name"].as_str();
     Some(match (name("organisation"), name("project")) {
         (Some(organisation), Some(project)) => {
@@ -254,7 +253,7 @@ pub fn sentence(value: &Value) -> Option<String> {
 
 impl Place {
     /// The organisation and project of a command, or how to choose them.
-    pub async fn resolve(&self, api: &Api) -> Result<Scope, Failure> {
+    pub(super) async fn resolve(&self, api: &Api) -> Result<Scope, Failure> {
         let organisation = organisation(api, self.organisation.as_ref()).await?;
         if let Some(project) = &self.project {
             let project = project_id(api, organisation, project).await?;
@@ -283,7 +282,7 @@ impl Place {
 }
 
 /// The organisation of a command, by its ID or name or as remembered.
-pub async fn organisation(api: &Api, named: Option<&Reference>) -> Result<Uuid, Failure> {
+pub(super) async fn organisation(api: &Api, named: Option<&Reference>) -> Result<Uuid, Failure> {
     if let Some(Reference::Id(id)) = named {
         return Ok(*id);
     }
@@ -303,7 +302,7 @@ pub async fn organisation(api: &Api, named: Option<&Reference>) -> Result<Uuid, 
 }
 
 /// A project as a person knows it, with an ID for a name that cannot be read.
-pub async fn describe(api: &Api, organisation: Uuid, project: Uuid) -> String {
+pub(super) async fn describe(api: &Api, organisation: Uuid, project: Uuid) -> String {
     let (of, name) = tokio::join!(
         api.send(api.client.get_organisation(organisation)),
         api.send(api.client.get_project(organisation, project)),
@@ -322,7 +321,7 @@ pub async fn describe(api: &Api, organisation: Uuid, project: Uuid) -> String {
 }
 
 /// The ID of a project. An ID is not looked up, so it costs no request.
-pub async fn project_id(
+pub(super) async fn project_id(
     api: &Api,
     organisation: Uuid,
     project: &Reference,
@@ -337,7 +336,7 @@ pub async fn project_id(
 }
 
 /// Every organisation that the account can see.
-pub async fn organisations(api: &Api) -> Result<Vec<Named>, Failure> {
+pub(super) async fn organisations(api: &Api) -> Result<Vec<Named>, Failure> {
     let client = api.client.with_credentials(api.session()?);
     let all = collect_pages(move |cursor| {
         client.list_organisations(ListOptions {
@@ -350,7 +349,7 @@ pub async fn organisations(api: &Api) -> Result<Vec<Named>, Failure> {
 }
 
 /// Every project of an organisation that the account can see.
-pub async fn projects(api: &Api, organisation: Uuid) -> Result<Vec<Named>, Failure> {
+pub(super) async fn projects(api: &Api, organisation: Uuid) -> Result<Vec<Named>, Failure> {
     let client = api.client.with_credentials(api.session()?);
     let all = collect_pages(move |cursor| {
         client.list_projects(

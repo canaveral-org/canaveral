@@ -1,13 +1,13 @@
-use super::{mesh_fencing, LeaderCommandAuthority, LossSubject, RenewalInstant};
-use crate::{database::sql_error, raft::LogId, records::Rows, SqliteStore};
+use super::{LeaderCommandAuthority, LossSubject, RenewalInstant, mesh_fencing};
+use crate::{SqliteStore, database::sql_error, raft::LogId, records::Rows};
 use canaveral_domain::{
+    Actor, Applied, ErrorCode, LeaseBinding, LeasePosition, LossTimingProfile, NodeActor,
+    NodeState, Outcome, Query, QueryKind, StorageResult, StoreError, View,
     persistence::{
         lab_loss_timing, loss_timing_profile, lost_vm_needs_release, mesh_fences, next_lost_vm,
         protected_host_failover, protected_host_loss, release_lost_vm, replace_stateless_vm,
         replacement_receipt,
     },
-    Actor, Applied, ErrorCode, LeaseBinding, LeasePosition, LossTimingProfile, NodeActor,
-    NodeState, Outcome, Query, QueryKind, StorageResult, StoreError, View,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -321,7 +321,7 @@ impl SqliteStore {
             return match self.write_mesh_fence(command).await? {
                 Outcome::V1(Applied::Empty) => Ok(ReplacementStep::Revoked),
                 Outcome::V1(Applied::Rejected(code)) => Ok(ReplacementStep::Refused(code)),
-                _ => Err(StoreError::Corrupt),
+                Outcome::V1(_) => Err(StoreError::Corrupt),
             };
         };
         let mesh = if mesh_fencing::all_acknowledged(
@@ -375,21 +375,20 @@ impl SqliteStore {
             }
             _ => None,
         };
-        let source = match release {
-            Some(source) => source,
-            None => {
-                let next = self
-                    .database
-                    .snapshot(move |rows| next_lost_vm(rows, &lost, recent))
-                    .await?;
-                let Some((source, level)) = next else {
-                    return Ok(ReplacementStep::Complete);
-                };
-                if !moves {
-                    return Ok(ReplacementStep::Ready(level));
-                }
-                source
+        let source = if let Some(source) = release {
+            source
+        } else {
+            let next = self
+                .database
+                .snapshot(move |rows| next_lost_vm(rows, &lost, recent))
+                .await?;
+            let Some((source, level)) = next else {
+                return Ok(ReplacementStep::Complete);
+            };
+            if !moves {
+                return Ok(ReplacementStep::Ready(level));
             }
+            source
         };
         let command = Box::new(ReplacementCommand {
             authority,
@@ -412,7 +411,7 @@ impl SqliteStore {
             Outcome::V1(Applied::Empty) if release.is_some() => Ok(ReplacementStep::Released),
             Outcome::V1(Applied::StatelessReplacement(_)) => Ok(ReplacementStep::Placed),
             Outcome::V1(Applied::Rejected(code)) => Ok(ReplacementStep::Refused(code)),
-            _ => Err(StoreError::Corrupt),
+            Outcome::V1(_) => Err(StoreError::Corrupt),
         }
     }
 }

@@ -54,33 +54,33 @@ enum Ty {
     /// Only null.
     Unit,
     Value,
-    Option(Box<Ty>),
-    Vec(Box<Ty>),
-    Map(Box<Ty>),
+    Option(Box<Self>),
+    Vec(Box<Self>),
+    Map(Box<Self>),
 }
 
 impl Ty {
     fn render(&self) -> String {
         match self {
-            Ty::Named(name) => name.clone(),
-            Ty::String => "String".into(),
-            Ty::U64 => "u64".into(),
-            Ty::I64 => "i64".into(),
-            Ty::F64 => "f64".into(),
-            Ty::Bool => "bool".into(),
-            Ty::Unit => "()".into(),
-            Ty::Value => "serde_json::Value".into(),
-            Ty::Option(inner) => format!("Option<{}>", inner.render()),
-            Ty::Vec(inner) => format!("Vec<{}>", inner.render()),
-            Ty::Map(inner) => format!("BTreeMap<String, {}>", inner.render()),
+            Self::Named(name) => name.clone(),
+            Self::String => "String".into(),
+            Self::U64 => "u64".into(),
+            Self::I64 => "i64".into(),
+            Self::F64 => "f64".into(),
+            Self::Bool => "bool".into(),
+            Self::Unit => "()".into(),
+            Self::Value => "serde_json::Value".into(),
+            Self::Option(inner) => format!("Option<{}>", inner.render()),
+            Self::Vec(inner) => format!("Vec<{}>", inner.render()),
+            Self::Map(inner) => format!("BTreeMap<String, {}>", inner.render()),
         }
     }
 
     /// Whether the type orders and hashes, so a newtype over it can too.
     fn ordered(&self) -> bool {
         match self {
-            Ty::String | Ty::U64 | Ty::I64 | Ty::Bool => true,
-            Ty::Vec(inner) => inner.ordered(),
+            Self::String | Self::U64 | Self::I64 | Self::Bool => true,
+            Self::Vec(inner) => inner.ordered(),
             _ => false,
         }
     }
@@ -433,7 +433,7 @@ impl Emitter<'_> {
         if component {
             if self.claim(name) {
                 self.items
-                    .insert(name.to_owned(), Item::Alias(name.to_owned(), ty.clone()));
+                    .insert(name.to_owned(), Item::Alias(name.to_owned(), ty));
             }
             return Ty::Named(name.to_owned());
         }
@@ -571,27 +571,24 @@ impl Emitter<'_> {
     fn field_type(&mut self, name: &str, schemas: &[Value]) -> (Ty, Vec<String>) {
         let typed = schemas.iter().rev().find(|s| is_typed(s)).cloned();
         let mut checks = Vec::new();
-        let ty = match &typed {
-            Some(schema) => {
-                if let Some(inner) = nullable_inner(schema) {
-                    let (ty, inner_checks) = self.field_type(name, &[inner]);
-                    checks.extend(inner_checks);
-                    Ty::Option(Box::new(ty))
-                } else {
-                    let declared = self.declares(schema);
-                    let ty = self.named(name, schema, false);
-                    if !declared {
-                        // The primitive's own constraints were not kept in a type.
-                        let (_, own) = self.primitive_checks(schema);
-                        checks.extend(own);
-                    }
-                    ty
+        let ty = if let Some(schema) = &typed {
+            if let Some(inner) = nullable_inner(schema) {
+                let (ty, inner_checks) = self.field_type(name, &[inner]);
+                checks.extend(inner_checks);
+                Ty::Option(Box::new(ty))
+            } else {
+                let declared = self.declares(schema);
+                let ty = self.named(name, schema, false);
+                if !declared {
+                    // The primitive's own constraints were not kept in a type.
+                    let (_, own) = self.primitive_checks(schema);
+                    checks.extend(own);
                 }
-            }
-            None => {
-                let (ty, _) = self.primitive(name, &schemas.last().cloned().unwrap_or(Value::Null));
                 ty
             }
+        } else {
+            let (ty, _) = self.primitive(name, &schemas.last().cloned().unwrap_or(Value::Null));
+            ty
         };
         for schema in schemas {
             if Some(schema) != typed.as_ref() {
@@ -681,19 +678,21 @@ impl Emitter<'_> {
         let mut members = Vec::new();
         let mut used = BTreeSet::new();
         for (index, variant) in variants.iter().enumerate() {
-            let label = ref_name(variant).map(str::to_owned).unwrap_or_else(|| {
-                variant
-                    .get("properties")
-                    .and_then(Value::as_object)
-                    .and_then(|properties| {
-                        properties
-                            .values()
-                            .find_map(|p| p.get("const").and_then(Value::as_str))
-                    })
-                    .or_else(|| variant.get("const").and_then(Value::as_str))
-                    .map(pascal)
-                    .unwrap_or_else(|| format!("Variant{}", index + 1))
-            });
+            let label = ref_name(variant).map_or_else(
+                || {
+                    variant
+                        .get("properties")
+                        .and_then(Value::as_object)
+                        .and_then(|properties| {
+                            properties
+                                .values()
+                                .find_map(|p| p.get("const").and_then(Value::as_str))
+                        })
+                        .or_else(|| variant.get("const").and_then(Value::as_str))
+                        .map_or_else(|| format!("Variant{}", index + 1), pascal)
+                },
+                str::to_owned,
+            );
             let mut label = label;
             while !used.insert(label.clone()) {
                 label.push('_');
@@ -728,7 +727,7 @@ impl Emitter<'_> {
     fn render(&self) -> String {
         let mut out = String::from(RUST_HEADER);
         out.push_str(
-            "\n#![cfg_attr(rustfmt, rustfmt::skip)]\n#![allow(clippy::all)]\n\nuse std::collections::BTreeMap;\n\nuse serde::{Deserialize, Serialize};\n\nuse crate::validate::{self, Check, Invalid, Num, Validate};\n",
+            "\n#![cfg_attr(rustfmt, rustfmt::skip)]\n#![allow(clippy::all, clippy::nursery, clippy::pedantic, clippy::restriction, reason = \"A generator owns this file\")]\n\nuse std::collections::BTreeMap;\n\nuse serde::{Deserialize, Serialize};\n\nuse crate::validate::{self, Check, Invalid, Num, Validate};\n",
         );
         self.render_items(&mut out, |_| true);
         out
@@ -792,11 +791,7 @@ fn integer(schema: &Value) -> Ty {
         .get("minimum")
         .and_then(Value::as_f64)
         .is_some_and(|minimum| minimum >= 0.0);
-    if non_negative {
-        Ty::U64
-    } else {
-        Ty::I64
-    }
+    if non_negative { Ty::U64 } else { Ty::I64 }
 }
 
 fn render_alias(out: &mut String, name: &str, ty: &Ty) {

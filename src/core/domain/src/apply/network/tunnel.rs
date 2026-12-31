@@ -1,11 +1,10 @@
 use super::*;
 use crate::tunnel::{
-    TunnelConnector, TunnelDispatch, TunnelEffect, TunnelEffectResult, TunnelHandle,
-    TunnelHostnameStatus, TunnelMutation, TunnelNodeGrant, TunnelOriginGrant, TunnelOriginReport,
-    TunnelPublication, TunnelQuery, TunnelState, TunnelStatus, TunnelWait,
     MAX_PROVIDER_RETRY_SECONDS, MAX_TUNNEL_DELEGATIONS, MAX_TUNNEL_HOSTNAMES,
     TUNNEL_CLEANUP_RECHECK, TUNNEL_CONNECTOR_LEASE_SECONDS, TUNNEL_DISPATCH_SECONDS,
-    TUNNEL_STOP_GRACE,
+    TUNNEL_STOP_GRACE, TunnelConnector, TunnelDispatch, TunnelEffect, TunnelEffectResult,
+    TunnelHandle, TunnelHostnameStatus, TunnelMutation, TunnelNodeGrant, TunnelOriginGrant,
+    TunnelOriginReport, TunnelPublication, TunnelQuery, TunnelState, TunnelStatus, TunnelWait,
 };
 
 pub(super) fn state(reader: &impl Reader) -> StorageResult<TunnelState> {
@@ -29,13 +28,13 @@ pub(super) fn access(step: &TunnelMutation) -> Decision<mutation::Access> {
             return ingress::route_access(
                 route,
                 operation::route(OperationId::PublishTunneledHostname),
-            )
+            );
         }
         Withdraw { route } => {
             return ingress::route_access(
                 route,
                 operation::route(OperationId::WithdrawTunneledHostname),
-            )
+            );
         }
         Begin { .. } | Resume { .. } | Complete { .. } | Assign { .. } => {
             return Ok(mutation::Access {
@@ -43,7 +42,7 @@ pub(super) fn access(step: &TunnelMutation) -> Decision<mutation::Access> {
                 target: Target::Public,
                 method: None,
                 path: String::new(),
-            })
+            });
         }
         Configure { .. } => (OperationId::ConfigureTunnel, Target::Installation),
         RemoveProvider | AbandonProvider => {
@@ -391,7 +390,7 @@ pub(super) fn prepare(
                     row.delegations.remove(index);
                 }
                 Err(index) if *allowed && row.delegations.len() < MAX_TUNNEL_DELEGATIONS => {
-                    row.delegations.insert(index, delegation.clone())
+                    row.delegations.insert(index, delegation.clone());
                 }
                 Err(_) if *allowed => return Err(ErrorCode::HostnameLimit.into()),
                 _ => return Ok(plan),

@@ -8,8 +8,8 @@ use std::{
     future,
     rc::Rc,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Duration,
@@ -28,16 +28,16 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
+    ApiOrigin, Body, ClientOptions, CredentialKind, Credentials, Error, ErrorCode,
     generate_credential,
     stored::{Profile, ProfileName, SessionStore},
     testing::FakeResponse,
     types::OrganisationListItem,
-    ApiOrigin, Body, ClientOptions, CredentialKind, Credentials, Error, ErrorCode,
 };
-use common::{open, settle, Fixture};
+use common::{Fixture, open, settle};
 use gpui_kit::{
-    div, test::TestWindowExt as _, AppContext as _, Context, Entity, IntoElement, Render,
-    TestAppContext, VisualTestContext, Window,
+    AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext,
+    Window, div, test::TestWindowExt as _,
 };
 use serde_json::json;
 
@@ -369,7 +369,7 @@ async fn a_named_profile_supplies_its_origin_and_its_session(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-async fn the_settings_choose_origin_and_ca_in_order(cx: &mut TestAppContext) {
+fn the_settings_choose_origin_and_ca_in_order(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
     save_profile(&fixture, "work", "http://127.0.0.1:9", None);
     save_profile(
@@ -682,7 +682,7 @@ async fn dropping_a_task_aborts_its_request(cx: &mut TestAppContext) {
     let task = cx.update(|cx| {
         bridge::run(cx, async move {
             let _guard = guard;
-            future::pending::<()>().await
+            future::pending::<()>().await;
         })
     });
     assert_eq!(cx.update(|cx| bridge::pending(cx)), 1);

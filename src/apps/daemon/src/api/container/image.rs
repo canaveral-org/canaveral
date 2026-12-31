@@ -23,11 +23,11 @@ const LOOKUPS_PER_WINDOW: usize = 60;
 const PROJECT_LOOKUPS_PER_WINDOW: usize = 20;
 const ORGANISATION_LOOKUPS_PER_WINDOW: usize = 40;
 /// How long a registry that asked for fewer requests is left alone.
-const REGISTRY_REST: Duration = Duration::from_secs(5 * 60);
+const REGISTRY_REST: Duration = Duration::from_mins(5);
 const REMEMBERED: usize = 128;
 /// A tag can move, a digest cannot.
 const TAG_FRESH: Duration = Duration::from_secs(60);
-const DIGEST_FRESH: Duration = Duration::from_secs(60 * 60);
+const DIGEST_FRESH: Duration = Duration::from_hours(1);
 
 pub type ImageInspection<'a> =
     Pin<Box<dyn Future<Output = Result<ImageSummary, PullError>> + Send + 'a>>;

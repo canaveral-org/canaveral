@@ -2,8 +2,8 @@
 //! of it.
 
 use canaveral_sdk::{
-    types::{Id, ImageLookup},
     LookupImageOptions,
+    types::{Id, ImageLookup},
 };
 use gpui_kit::{App, Task};
 

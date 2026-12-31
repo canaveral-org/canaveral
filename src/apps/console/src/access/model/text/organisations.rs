@@ -5,8 +5,7 @@ use canaveral_sdk::types::{OrganisationListItem, OrganisationState, OwnerSetup};
 pub const LIST: &str = "Organisations";
 pub const EMPTY: &str = "There is no organisation to show.";
 pub const NEW: &str = "New organisation";
-pub const NEW_INTRO: &str =
-    "The first owner manages the organisation and its members. Someone else gets a setup credential, which is shown once. Give it to them: with it they set up an account or, signed in, accept the invitation.";
+pub const NEW_INTRO: &str = "The first owner manages the organisation and its members. Someone else gets a setup credential, which is shown once. Give it to them: with it they set up an account or, signed in, accept the invitation.";
 /// Who can be the first owner, as ids and words.
 pub const FIRST_OWNERS: [(&str, &str); 2] =
     [("owner-invited", "Someone else"), ("owner-self", "You")];
@@ -27,7 +26,7 @@ pub fn state(state: &OrganisationState) -> &str {
         OrganisationState::Active => "Active",
         OrganisationState::Disabled => "Disabled",
         // A state that this version does not know, as the API names it.
-        other => other.as_str(),
+        other @ OrganisationState::Unknown(_) => other.as_str(),
     }
 }
 
@@ -35,7 +34,7 @@ pub fn owner_setup(setup: &OwnerSetup) -> &str {
     match setup {
         OwnerSetup::Complete => "Set up",
         OwnerSetup::Pending => "Not set up yet",
-        other => other.as_str(),
+        other @ OwnerSetup::Unknown(_) => other.as_str(),
     }
 }
 

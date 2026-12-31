@@ -1,20 +1,20 @@
 //! Versioned, mutually authenticated control traffic for managed file transfers.
 
 use super::{
-    contract, CapabilityCall, CapabilityFuture, CapabilityHop, CommittedState, DisplayStream,
-    FileTransferRoute, LifecycleOperation, LocalCluster, NetworkHandle, NetworkOperation,
-    TargetAdvertisement, TargetGrant, CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL,
+    CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL, CapabilityCall, CapabilityFuture,
+    CapabilityHop, CommittedState, DisplayStream, FileTransferRoute, LifecycleOperation,
+    LocalCluster, NetworkHandle, NetworkOperation, TargetAdvertisement, TargetGrant, contract,
 };
 use canaveral_domain_environment::{BulkLeaseRefusal, LeaseScope, LeaseTarget};
 use canaveral_domain_foundation::{ErrorCode, NodeActor, ProjectScope};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
     net::SocketAddr,
     num::NonZeroU64,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -23,7 +23,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::watch,
     task::JoinSet,
-    time::{interval, timeout, MissedTickBehavior},
+    time::{MissedTickBehavior, interval, timeout},
 };
 use uuid::Uuid;
 

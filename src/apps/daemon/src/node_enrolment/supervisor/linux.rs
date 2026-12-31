@@ -1,11 +1,11 @@
 use super::{fence, sessions};
 use crate::local_cli::Failure;
 use canaverald::compute::protected::service::{
-    vm_scope, SCOPE_BROKER_ENV, VM_SLICE, VM_SLICE_CGROUP,
+    SCOPE_BROKER_ENV, VM_SLICE, VM_SLICE_CGROUP, vm_scope,
 };
 use nix::{
     sys::socket::{getsockopt, sockopt::PeerPidfd},
-    unistd::{chown, Gid, Group, User},
+    unistd::{Gid, Group, User, chown},
 };
 use std::io;
 use std::os::fd::OwnedFd;
@@ -363,9 +363,10 @@ mod tests {
             use std::os::fd::AsRawFd;
             let peer = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", pid.as_raw_fd()))?;
             let expected = rustix::process::getpid().as_raw_nonzero().to_string();
-            assert!(peer
-                .lines()
-                .any(|line| line.split_ascii_whitespace().eq(["Pid:", &expected])));
+            assert!(
+                peer.lines()
+                    .any(|line| line.split_ascii_whitespace().eq(["Pid:", &expected]))
+            );
             Ok(())
         })
         .await
@@ -397,9 +398,11 @@ mod tests {
     async fn linux_fence_rejects_plain_files_as_halt_proof() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("cgroup.events"), b"populated 0\n").unwrap();
-        assert!(fence_cgroup(dir.path(), dir.path(), FENCE_BOUND)
-            .await
-            .is_err());
+        assert!(
+            fence_cgroup(dir.path(), dir.path(), FENCE_BOUND)
+                .await
+                .is_err()
+        );
     }
 
     #[cfg(feature = "native-host-fixture")]

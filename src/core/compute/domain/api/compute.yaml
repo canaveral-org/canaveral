@@ -1,11 +1,11 @@
 paths:
   /organisations/{organisationId}/projects/{projectId}/system-images:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listSystemImages
-      x-domain-binding: "QueryKind::List(Permanent)"
+      x-domain-binding: 'QueryKind::List(Permanent)'
       summary: List the systems a VM can start from
       description: >-
         Every image is one exact build with its publisher's checksum. A newer
@@ -20,31 +20,31 @@ paths:
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/SystemImageList"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/SystemImageList' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: addSystemImage
-      x-domain-binding: "Mutation::AddOwnImage"
+      x-domain-binding: 'Mutation::AddOwnImage'
       summary: Add a system image of your own
       description: >-
         Stores where the image is and its checksum. Nothing is downloaded until
@@ -61,37 +61,37 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/OwnSystemImageSpec"}
+            schema: { $ref: '#/components/schemas/OwnSystemImageSpec' }
       responses:
-        "201":
+        '201':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/OwnSystemImageResource"}
+              schema: { $ref: '#/components/schemas/OwnSystemImageResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: removeSystemImage
-      x-domain-binding: "Mutation::RemoveOwnImage"
+      x-domain-binding: 'Mutation::RemoveOwnImage'
       summary: Remove a system image of your own
       description: >-
         Returns system_image_in_use while a VM of the project starts from it. The
@@ -105,33 +105,33 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "204":
+        '204':
           description: Operation completed
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/vms:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listVms
-      x-domain-binding: "QueryKind::List(Permanent)"
+      x-domain-binding: 'QueryKind::List(Permanent)'
       summary: List VM resources
       x-authorization:
         - action: read_permanent
@@ -142,35 +142,35 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/ListCursor"}
-        - {$ref: "#/components/parameters/Limit"}
+        - { $ref: '#/components/parameters/ListCursor' }
+        - { $ref: '#/components/parameters/Limit' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VmPage"}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { $ref: '#/components/schemas/VmPage' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: getVm
-      x-domain-binding: "QueryKind::Get(Permanent)"
+      x-domain-binding: 'QueryKind::Get(Permanent)'
       summary: Read VM resource
       x-authorization:
         - action: read_permanent
@@ -181,30 +181,30 @@ paths:
         - sessionBearer: []
         - projectKey: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VmResource"}
+              schema: { $ref: '#/components/schemas/VmResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     put:
       operationId: createVm
-      x-domain-binding: "Mutation::CreatePermanent"
+      x-domain-binding: 'Mutation::CreatePermanent'
       summary: Create VM resource
       description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
@@ -216,40 +216,40 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VmWrite"}
+            schema: { $ref: '#/components/schemas/VmWrite' }
       responses:
-        "201":
+        '201':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VmResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VmResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     patch:
       operationId: editVm
-      x-domain-binding: "Mutation::EditPermanent"
+      x-domain-binding: 'Mutation::EditPermanent'
       summary: Edit desired state for VM resource
       description: Writes normally come from the direct manager. A stack assertion requires a project admin.
       x-authorization:
@@ -261,43 +261,43 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/PermanentPatch"}
+            schema: { $ref: '#/components/schemas/PermanentPatch' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VmResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VmResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: deleteVm
-      x-domain-binding: "Mutation::DeletePermanent"
+      x-domain-binding: 'Mutation::DeletePermanent'
       summary: Mark for deletion VM resource
       x-authorization:
         - action: write_permanent
@@ -308,43 +308,43 @@ paths:
         - sessionBearer: []
         - projectKey: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       responses:
-        "200":
+        '200':
           description: Deletion recorded. The resource remains visible until removal is confirmed.
           content:
             application/json:
               schema:
                 anyOf:
-                  - {$ref: "#/components/schemas/VmResource"}
-                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+                  - { $ref: '#/components/schemas/VmResource' }
+                  - { $ref: '#/components/schemas/PermanentWriteReceipt' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: openVmScreen
-      x-domain-binding: "QueryKind::VmTarget"
+      x-domain-binding: 'QueryKind::VmTarget'
       summary: Open the screen of a virtual machine over WebSocket
       description: |
         Negotiate canaveral.connect.v1, with the framing, limits and refusals of connectService.
@@ -368,42 +368,42 @@ paths:
         - name: Sec-WebSocket-Protocol
           in: header
           required: true
-          schema: {type: string}
+          schema: { type: string }
           description: Must offer canaveral.connect.v1.
       x-websocket-subprotocols:
         canaveral.connect.v1:
-          control: {$ref: "#/components/schemas/NetworkControl"}
-          event: {$ref: "#/components/schemas/NetworkEvent"}
-          problem: {$ref: "#/components/schemas/CapabilityFrame"}
+          control: { $ref: '#/components/schemas/NetworkControl' }
+          event: { $ref: '#/components/schemas/NetworkEvent' }
+          problem: { $ref: '#/components/schemas/CapabilityFrame' }
           binary: true
       x-websocket-refusals:
-        "4400": [invalid_request, limit_exceeded]
-        "4401": [unauthenticated, invalid_credentials]
-        "4403": [forbidden]
-        "4404": not_found
-        "1013": [client_copy_lost, service_clock_unavailable, unavailable]
+        '4400': [invalid_request, limit_exceeded]
+        '4401': [unauthenticated, invalid_credentials]
+        '4403': [forbidden]
+        '4404': not_found
+        '1013': [client_copy_lost, service_clock_unavailable, unavailable]
       responses:
-        "101":
+        '101':
           description: WebSocket upgrade accepted. The connection to the virtual machine is open.
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "426": {$ref: "#/components/responses/Problem426"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "502": {$ref: "#/components/responses/Problem502"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '426': { $ref: '#/components/responses/Problem426' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '502': { $ref: '#/components/responses/Problem502' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: openVmSsh
-      x-domain-binding: "QueryKind::VmTarget"
+      x-domain-binding: 'QueryKind::VmTarget'
       summary: Reach the SSH server of a virtual machine over WebSocket
       description: |
         Negotiate canaveral.connect.v1, with the framing, limits and refusals of connectService.
@@ -427,42 +427,42 @@ paths:
         - name: Sec-WebSocket-Protocol
           in: header
           required: true
-          schema: {type: string}
+          schema: { type: string }
           description: Must offer canaveral.connect.v1.
       x-websocket-subprotocols:
         canaveral.connect.v1:
-          control: {$ref: "#/components/schemas/NetworkControl"}
-          event: {$ref: "#/components/schemas/NetworkEvent"}
-          problem: {$ref: "#/components/schemas/CapabilityFrame"}
+          control: { $ref: '#/components/schemas/NetworkControl' }
+          event: { $ref: '#/components/schemas/NetworkEvent' }
+          problem: { $ref: '#/components/schemas/CapabilityFrame' }
           binary: true
       x-websocket-refusals:
-        "4400": [invalid_request, limit_exceeded]
-        "4401": [unauthenticated, invalid_credentials]
-        "4403": [forbidden]
-        "4404": not_found
-        "1013": [client_copy_lost, service_clock_unavailable, unavailable]
+        '4400': [invalid_request, limit_exceeded]
+        '4401': [unauthenticated, invalid_credentials]
+        '4403': [forbidden]
+        '4404': not_found
+        '1013': [client_copy_lost, service_clock_unavailable, unavailable]
       responses:
-        "101":
+        '101':
           description: WebSocket upgrade accepted. The connection to the virtual machine is open.
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "426": {$ref: "#/components/responses/Problem426"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "502": {$ref: "#/components/responses/Problem502"}
-        "503": {$ref: "#/components/responses/Problem503"}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '426': { $ref: '#/components/responses/Problem426' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '502': { $ref: '#/components/responses/Problem502' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/management:
     parameters:
-      - {$ref: "#/components/parameters/organisationId"}
-      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - { $ref: '#/components/parameters/organisationId' }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: manageVm
-      x-domain-binding: "Mutation::ManagePermanent"
+      x-domain-binding: 'Mutation::ManagePermanent'
       summary: Set management for VM resource
       x-authorization:
         - action: manage_permanent
@@ -472,37 +472,37 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: "#/components/parameters/OperationId"}
-        - {$ref: "#/components/parameters/IfMatch"}
+        - { $ref: '#/components/parameters/OperationId' }
+        - { $ref: '#/components/parameters/IfMatch' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/PermanentManagement"}
+            schema: { $ref: '#/components/schemas/PermanentManagement' }
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/VmResource"}
+              schema: { $ref: '#/components/schemas/VmResource' }
           headers:
             ETag:
-              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
-        "400": {$ref: "#/components/responses/Problem400"}
-        "401": {$ref: "#/components/responses/Problem401"}
-        "403": {$ref: "#/components/responses/Problem403"}
-        "404": {$ref: "#/components/responses/Problem404"}
-        "405": {$ref: "#/components/responses/Problem405"}
-        "408": {$ref: "#/components/responses/Problem408"}
-        "409": {$ref: "#/components/responses/Problem409"}
-        "410": {$ref: "#/components/responses/Problem410"}
-        "412": {$ref: "#/components/responses/Problem412"}
-        "413": {$ref: "#/components/responses/Problem413"}
-        "415": {$ref: "#/components/responses/Problem415"}
-        "428": {$ref: "#/components/responses/Problem428"}
-        "429": {$ref: "#/components/responses/Problem429"}
-        "500": {$ref: "#/components/responses/Problem500"}
-        "503": {$ref: "#/components/responses/Problem503"}
+              schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '412': { $ref: '#/components/responses/Problem412' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '428': { $ref: '#/components/responses/Problem428' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
 components:
   schemas:
     SystemImageList:
@@ -513,101 +513,135 @@ components:
         images:
           type: array
           description: The whole list, the project's own images first, then the newest build of each system.
-          items: {$ref: "#/components/schemas/SystemImage"}
+          items: { $ref: '#/components/schemas/SystemImage' }
     SystemImage:
       type: object
       description: One exact image. A VM names it by its ID.
       additionalProperties: false
-      required: [id, own, system, version, name, build, architecture, downloadBytes, source, checksum, superseded, usedBy]
+      required:
+        [
+          id,
+          own,
+          system,
+          version,
+          name,
+          build,
+          architecture,
+          downloadBytes,
+          source,
+          checksum,
+          superseded,
+          usedBy,
+        ]
       properties:
-        id: {$ref: "#/components/schemas/Id"}
-        own: {type: boolean, description: The project added it. Only such an image can be removed.}
-        system: {type: string, minLength: 1, maxLength: 64, description: other for an image the project added.}
+        id: { $ref: '#/components/schemas/Id' }
+        own:
+          { type: boolean, description: The project added it. Only such an image can be removed. }
+        system:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 64,
+            description: other for an image the project added.,
+          }
         version:
           description: The version of the system, or null when it is not known.
           anyOf:
-            - {type: string, minLength: 1, maxLength: 64}
-            - {type: "null"}
-        name: {type: string, minLength: 1, maxLength: 128}
+            - { type: string, minLength: 1, maxLength: 64 }
+            - { type: 'null' }
+        name: { type: string, minLength: 1, maxLength: 128 }
         build:
           description: The publisher's own name for this build, or null when it has none.
           anyOf:
-            - {type: string, minLength: 1, maxLength: 64}
-            - {type: "null"}
-        architecture: {enum: [aarch64, x86_64]}
+            - { type: string, minLength: 1, maxLength: 64 }
+            - { type: 'null' }
+        architecture: { enum: [aarch64, x86_64] }
         downloadBytes:
           description: The size of the download, or null when it is not known yet.
           anyOf:
-            - {type: integer, minimum: 1, maximum: 9007199254740991}
-            - {type: "null"}
+            - { type: integer, minimum: 1, maximum: 9007199254740991 }
+            - { type: 'null' }
         source:
           description: The address a node downloads it from, or null when it has none.
           anyOf:
-            - {type: string, minLength: 1, maxLength: 2048}
-            - {type: "null"}
-        checksum: {type: string, pattern: '^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$'}
-        superseded: {type: boolean, description: A newer build of the same system is listed.}
+            - { type: string, minLength: 1, maxLength: 2048 }
+            - { type: 'null' }
+        checksum: { type: string, pattern: '^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$' }
+        superseded: { type: boolean, description: A newer build of the same system is listed. }
         usedBy:
           type: array
           description: >-
             The VMs of this project that start from it. A VM whose image is not
             in the list appears nowhere here.
-          items: {$ref: "#/components/schemas/Id"}
+          items: { $ref: '#/components/schemas/Id' }
     OwnSystemImageSpec:
       type: object
       additionalProperties: false
       required: [name, architecture, source, checksum, format]
       properties:
-        name: {type: string, minLength: 1, maxLength: 128, pattern: '^[!-~]([ -~]*[!-~])?$'}
-        architecture: {enum: [aarch64, x86_64]}
-        source: {type: string, minLength: 9, maxLength: 2048, pattern: '^https://[!-~]+$', description: An https address without a user name or password.}
-        checksum: {type: string, pattern: '^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$'}
-        downloadBytes: {type: integer, minimum: 1, maximum: 9007199254740991, description: The exact size of the file. Leave it out when you don't know it.}
-        format: {enum: [raw, qcow2]}
+        name: { type: string, minLength: 1, maxLength: 128, pattern: '^[!-~]([ -~]*[!-~])?$' }
+        architecture: { enum: [aarch64, x86_64] }
+        source:
+          {
+            type: string,
+            minLength: 9,
+            maxLength: 2048,
+            pattern: '^https://[!-~]+$',
+            description: An https address without a user name or password.,
+          }
+        checksum: { type: string, pattern: '^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$' }
+        downloadBytes:
+          {
+            type: integer,
+            minimum: 1,
+            maximum: 9007199254740991,
+            description: The exact size of the file. Leave it out when you don't know it.,
+          }
+        format: { enum: [raw, qcow2] }
     OwnSystemImageResource:
       type: object
       additionalProperties: false
       required: [id, project, version, spec]
       properties:
-        id: {$ref: "#/components/schemas/Id"}
-        project: {$ref: "#/components/schemas/ProjectScope"}
-        version: {$ref: "#/components/schemas/Version"}
-        spec: {$ref: "#/components/schemas/OwnSystemImageSpec"}
+        id: { $ref: '#/components/schemas/Id' }
+        project: { $ref: '#/components/schemas/ProjectScope' }
+        version: { $ref: '#/components/schemas/Version' }
+        spec: { $ref: '#/components/schemas/OwnSystemImageSpec' }
     PermanentVmBoot:
       oneOf:
         - type: object
-          required: [ platform, image ]
+          required: [platform, image]
           properties:
             platform: { const: linux }
-            image: { $ref: "#/components/schemas/ImageRef" }
+            image: { $ref: '#/components/schemas/ImageRef' }
         - type: object
-          required: [ platform, image ]
+          required: [platform, image]
           properties:
             platform: { const: macos }
-            image: { $ref: "#/components/schemas/ImageRef" }
+            image: { $ref: '#/components/schemas/ImageRef' }
         - type: object
-          required: [ platform, installMedia, uefi, vtpm ]
+          required: [platform, installMedia, uefi, vtpm]
           properties:
             platform: { const: windows }
-            installMedia: { $ref: "#/components/schemas/ImageRef" }
+            installMedia: { $ref: '#/components/schemas/ImageRef' }
             uefi: { const: true }
             vtpm: { const: true }
     PermanentVmConfig:
       type: object
-      required: [ architecture, resources, boot, volumes, secrets ]
+      required: [architecture, resources, boot, volumes, secrets]
       properties:
         architecture:
-          enum: [ aarch64, x86_64 ]
-        resources: { $ref: "#/components/schemas/PermanentResourceAmounts" }
-        boot: { $ref: "#/components/schemas/PermanentVmBoot" }
+          enum: [aarch64, x86_64]
+        resources: { $ref: '#/components/schemas/PermanentResourceAmounts' }
+        boot: { $ref: '#/components/schemas/PermanentVmBoot' }
         volumes:
           type: array
-          items: { $ref: "#/components/schemas/VolumeRef" }
+          items: { $ref: '#/components/schemas/VolumeRef' }
           minItems: 0
           maxItems: 8
         secrets:
           type: array
-          items: { $ref: "#/components/schemas/SecretRef" }
+          items: { $ref: '#/components/schemas/SecretRef' }
           minItems: 0
           maxItems: 8
         stopped:
@@ -621,66 +655,73 @@ components:
           maxItems: 16
     VmSpec:
       type: object
-      required: [ schemaVersion, name, workload ]
+      required: [schemaVersion, name, workload]
       properties:
         schemaVersion: { const: 1 }
-        name: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }
+        name:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 63,
+            pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$',
+          }
         workload:
           type: object
-          required: [ kind, config ]
+          required: [kind, config]
           properties:
             kind: { const: vm }
-            config: { $ref: "#/components/schemas/PermanentVmConfig" }
+            config: { $ref: '#/components/schemas/PermanentVmConfig' }
     VmWrite:
       type: object
       additionalProperties: false
-      required: [ spec ]
+      required: [spec]
       properties:
-        spec: { $ref: "#/components/schemas/VmSpec" }
-        manager: { $ref: "#/components/schemas/PermanentWriteManager" }
+        spec: { $ref: '#/components/schemas/VmSpec' }
+        manager: { $ref: '#/components/schemas/PermanentWriteManager' }
     VmResource:
       type: object
-      required: [ id, project, spec, version, generation, state, managedBy, drift, observed, conditions ]
+      required:
+        [id, project, spec, version, generation, state, managedBy, drift, observed, conditions]
       properties:
-        id: { $ref: "#/components/schemas/Id" }
-        project: { $ref: "#/components/schemas/PermanentProjectScope" }
-        spec: { $ref: "#/components/schemas/VmSpec" }
-        version: { $ref: "#/components/schemas/Version" }
-        generation: { $ref: "#/components/schemas/Version" }
-        state: { $ref: "#/components/schemas/PermanentState" }
-        managedBy: { $ref: "#/components/schemas/PermanentManager" }
+        id: { $ref: '#/components/schemas/Id' }
+        project: { $ref: '#/components/schemas/PermanentProjectScope' }
+        spec: { $ref: '#/components/schemas/VmSpec' }
+        version: { $ref: '#/components/schemas/Version' }
+        generation: { $ref: '#/components/schemas/Version' }
+        state: { $ref: '#/components/schemas/PermanentState' }
+        managedBy: { $ref: '#/components/schemas/PermanentManager' }
         drift:
           anyOf:
-            - { $ref: "#/components/schemas/PermanentManager" }
-            - { type: "null" }
+            - { $ref: '#/components/schemas/PermanentManager' }
+            - { type: 'null' }
         observed:
           type: array
-          items: { $ref: "#/components/schemas/PermanentReplicaReport" }
+          items: { $ref: '#/components/schemas/PermanentReplicaReport' }
           minItems: 0
           maxItems: 32
         conditions:
           type: array
-          items: { $ref: "#/components/schemas/PermanentCondition" }
+          items: { $ref: '#/components/schemas/PermanentCondition' }
           minItems: 0
           maxItems: 7
           uniqueItems: true
         replicaSteps:
           description: The node that the virtual machine is placed on, or why it has none yet. Present on a single read while the virtual machine is desired and not stopped. A virtual machine that moves between nodes, or with a macOS guest, has it only while it is placed. Absent from pages, watch events and write responses.
           type: array
-          items: { $ref: "#/components/schemas/ServiceReplicaSteps" }
+          items: { $ref: '#/components/schemas/ServiceReplicaSteps' }
           minItems: 1
           maxItems: 1
     VmPage:
       type: object
-      required: [ items, nextCursor, watchCursor ]
+      required: [items, nextCursor, watchCursor]
       properties:
         items:
           type: array
-          items: { $ref: "#/components/schemas/VmResource" }
+          items: { $ref: '#/components/schemas/VmResource' }
           minItems: 0
           maxItems: 200
         nextCursor:
           anyOf:
-            - { $ref: "#/components/schemas/Cursor" }
-            - { type: "null" }
-        watchCursor: { $ref: "#/components/schemas/Cursor" }
+            - { $ref: '#/components/schemas/Cursor' }
+            - { type: 'null' }
+        watchCursor: { $ref: '#/components/schemas/Cursor' }

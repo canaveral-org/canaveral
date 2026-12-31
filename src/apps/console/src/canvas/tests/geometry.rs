@@ -1,8 +1,8 @@
-use gpui_kit::{point, px, test::TestWindowExt as _, TestAppContext};
+use gpui_kit::{TestAppContext, point, px, test::TestWindowExt as _};
 
 use super::super::{
-    geometry::{runs, snap, Camera, End, Guide, Rect, Route},
     BlockRow, Side,
+    geometry::{Camera, End, Guide, Rect, Route, runs, snap},
 };
 
 const BLOCK: Rect = Rect {
@@ -79,19 +79,19 @@ fn a_line_bends_around_obstacles_and_follows_a_moved_end() {
         assert!(route.places().len() >= 4);
         for leg in route.places().windows(2) {
             assert!(leg[0].x == leg[1].x || leg[0].y == leg[1].y);
-            assert!(!barriers
-                .iter()
-                .any(|block| block.meets(&Rect::between(leg[0], leg[1]))));
+            assert!(
+                !barriers
+                    .iter()
+                    .any(|block| block.meets(&Rect::between(leg[0], leg[1])))
+            );
         }
     }
 }
 
 #[gpui_kit::test]
-async fn adjacent_blocks_share_their_wire_height_even_with_different_ports(
-    cx: &mut TestAppContext,
-) {
-    use super::super::{geometry::Place, BlockPosition};
-    use super::{endpoint, readout, view::stage, COUNTER, READOUT};
+fn adjacent_blocks_share_their_wire_height_even_with_different_ports(cx: &mut TestAppContext) {
+    use super::super::{BlockPosition, geometry::Place};
+    use super::{COUNTER, READOUT, endpoint, readout, view::stage};
 
     stage(cx, |stage, window, cx| {
         let start = endpoint(COUNTER, super::counter::OUTPUT);

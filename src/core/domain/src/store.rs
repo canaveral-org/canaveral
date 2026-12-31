@@ -1,6 +1,6 @@
 use crate::{
-    read_view, scan_changes, Actor, Applied, Collection, Command, Object, Organisation, Outcome,
-    PasswordHash, ProjectScope, Reader, Record, RecordKey, Resource, Session, Timestamp, Version,
+    Actor, Applied, Collection, Command, Object, Organisation, Outcome, PasswordHash, ProjectScope,
+    Reader, Record, RecordKey, Resource, Session, Timestamp, Version, read_view, scan_changes,
 };
 pub use canaveral_domain_foundation::{Cursor, ReadResult, StorageResult, StoreError};
 use serde::{Deserialize, Serialize};
@@ -928,7 +928,7 @@ impl MemoryStore {
         &self,
         work: crate::PermanentWork,
     ) -> crate::Fingerprint {
-        use crate::apply::scope::{key_owner, Owner};
+        use crate::apply::scope::{Owner, key_owner};
 
         let index = RecordKey::Subject(Subject::Object(Object {
             collection: Collection::PermanentRuns { node: work.node() },

@@ -21,3 +21,6 @@ idna = "1.1.0"
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+
+[lints]
+workspace = true

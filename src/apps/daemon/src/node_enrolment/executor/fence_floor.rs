@@ -150,12 +150,14 @@ mod tests {
         let controller = Mutex::new(Controller::default());
         let (a, b, c) = (assignment(1), assignment(2), assignment(3));
         controller.lock().unwrap().fail = true;
-        assert!(add(
-            &dns,
-            || Ok(Locked(controller.lock().unwrap())),
-            &BTreeSet::from([a])
-        )
-        .is_err());
+        assert!(
+            add(
+                &dns,
+                || Ok(Locked(controller.lock().unwrap())),
+                &BTreeSet::from([a])
+            )
+            .is_err()
+        );
         assert_eq!(dns.fenced(), BTreeSet::from([a]), "fails closed");
 
         add(
@@ -176,12 +178,14 @@ mod tests {
 
         let full: BTreeSet<_> = (10..10 + MAX_FENCED as u128).map(assignment).collect();
         controller.lock().unwrap().floor = full.clone();
-        assert!(add(
-            &dns,
-            || Ok(Locked(controller.lock().unwrap())),
-            &BTreeSet::from([a])
-        )
-        .is_err());
+        assert!(
+            add(
+                &dns,
+                || Ok(Locked(controller.lock().unwrap())),
+                &BTreeSet::from([a])
+            )
+            .is_err()
+        );
         assert_eq!(dns.fenced(), BTreeSet::from([a]));
         remove(
             &dns,

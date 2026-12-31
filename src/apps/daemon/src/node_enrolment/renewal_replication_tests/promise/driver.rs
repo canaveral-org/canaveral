@@ -1,11 +1,11 @@
 use super::*;
 use crate::node_enrolment::supervisor::sessions::{
-    tests::fixture, Client, Entry, Operation, Reply as SessionReply, SessionView, State,
+    Client, Entry, Operation, Reply as SessionReply, SessionView, State, tests::fixture,
 };
 use canaveral_supervisor::{
+    BootClock,
     promise::{ActivationProof, Statement},
     renewal::{LeaseDuration, LogId, Refusal, RefusalReason, RenewalGrant},
-    BootClock,
 };
 use std::sync::atomic::AtomicUsize;
 use tokio::{
@@ -114,7 +114,7 @@ async fn controls(host: SubjectId, epoch: u64, voters: u128, joint: bool) -> Con
 /// them at once, also while their membership changes.
 #[tokio::test]
 async fn a_node_offers_its_output_to_every_voter() {
-    use crate::node_enrolment::member::{poll_output, MemberState, OutputPoll, OutputPolled};
+    use crate::node_enrolment::member::{MemberState, OutputPoll, OutputPolled, poll_output};
     let host = SubjectId {
         installation_id: Uuid::from_u128(77),
         node_id: Uuid::from_u128(78),
@@ -863,34 +863,33 @@ async fn exercise_withdrawal(case: Withdrawal) -> Vec<Seen> {
                                 && renewal::decode_message(&envelope)
                                     == Ok(Message::Request(target)) =>
                         {
-                            match attempt {
-                                None => Reply::RenewalReady { term: 1 },
-                                Some(_) => {
-                                    attempted.send_replace(true);
-                                    stop.wait_for(|stopped| *stopped).await.unwrap();
-                                    let envelope = Message::Grant(RenewalGrant {
-                                        heartbeat: target,
-                                        issuer,
-                                        renewal: LogId {
-                                            term: 1,
-                                            index: target.policy.roster.index + 1,
-                                            leader: issuer,
-                                        },
-                                        required_revocation: 0,
-                                    })
-                                    .encode()
+                            if attempt.is_none() {
+                                Reply::RenewalReady { term: 1 }
+                            } else {
+                                attempted.send_replace(true);
+                                stop.wait_for(|stopped| *stopped).await.unwrap();
+                                let envelope = Message::Grant(RenewalGrant {
+                                    heartbeat: target,
+                                    issuer,
+                                    renewal: LogId {
+                                        term: 1,
+                                        index: target.policy.roster.index + 1,
+                                        leader: issuer,
+                                    },
+                                    required_revocation: 0,
+                                })
+                                .encode()
+                                .unwrap();
+                                let signature = signing_key
+                                    .sign(&Message::signing_bytes(&envelope))
                                     .unwrap();
-                                    let signature = signing_key
-                                        .sign(&Message::signing_bytes(&envelope))
-                                        .unwrap();
-                                    let reply = Reply::Renewal {
-                                        envelope: STANDARD.encode(envelope),
-                                        signature: STANDARD.encode(signature),
-                                    };
-                                    write_frame(&mut stream, &reply, REPLY_LIMIT).await.unwrap();
-                                    granted.send_replace(true);
-                                    return;
-                                }
+                                let reply = Reply::Renewal {
+                                    envelope: STANDARD.encode(envelope),
+                                    signature: STANDARD.encode(signature),
+                                };
+                                write_frame(&mut stream, &reply, REPLY_LIMIT).await.unwrap();
+                                granted.send_replace(true);
+                                return;
                             }
                         }
                         // Everything else meets a deposed leader's unsigned

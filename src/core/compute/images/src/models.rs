@@ -1,8 +1,8 @@
 //! Local model files backed by a dedicated image cache root.
 
 use crate::{
-    cache::Stage, Cache, Cancellation, Classification, Digest, Error, Exposure, Floors, ImageId,
-    Limits, MediaKind, OperationId, Origin, OriginStream, Pin, Recovery, Revision,
+    Cache, Cancellation, Classification, Digest, Error, Exposure, Floors, ImageId, Limits,
+    MediaKind, OperationId, Origin, OriginStream, Pin, Recovery, Revision, cache::Stage,
 };
 use rustix::fs::{self, Mode, OFlags};
 use sha2::{Digest as _, Sha256};

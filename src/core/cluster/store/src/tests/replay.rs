@@ -8,10 +8,10 @@
 //! snapshot records the expected result of upgrading the frozen image.
 
 use super::*;
-use crate::{raft::Payload, snapshot, SnapshotLimits};
+use crate::{SnapshotLimits, raft::Payload, snapshot};
 use canaveral_domain::testing::journal::{
-    self, check_golden, first_release_journal, load_transcript, read_first_release_state,
-    record_transcript, replay_first_release_journal, Transcript,
+    self, Transcript, check_golden, first_release_journal, load_transcript,
+    read_first_release_state, record_transcript, replay_first_release_journal,
 };
 use std::io::{Read, Seek};
 
@@ -84,14 +84,14 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 52);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 53);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP90");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP91");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/78");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/79");
     assert_eq!(
         crate::format::VM_DISPATCH_ALPN,
-        b"canaveral-store/78-vm-dispatch"
+        b"canaveral-store/79-vm-dispatch"
     );
 }
 
@@ -172,11 +172,10 @@ async fn table_lines(store: &SqliteStore) -> Vec<u8> {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .map_err(database::sql_error)?;
-            let mut out =
-                vec![
-                    format!(r#"{{"table":"change_bounds","floor":{floor},"latest":{latest}}}"#)
-                        .into_bytes(),
-                ];
+            let mut out = vec![
+                format!(r#"{{"table":"change_bounds","floor":{floor},"latest":{latest}}}"#)
+                    .into_bytes(),
+            ];
             out.extend(records_lines);
             out.extend(change_lines);
             Ok(out)
@@ -211,7 +210,7 @@ async fn first_release_records_are_stable() {
 fn crc64(bytes: &[u8]) -> u64 {
     let mut crc = 0_u64;
     for byte in bytes {
-        let mut value = ((crc >> 56) as u8 ^ byte) as u64;
+        let mut value = u64::from((crc >> 56) as u8 ^ byte);
         value <<= 56;
         for _ in 0..8 {
             value = if value >> 63 != 0 {
@@ -257,7 +256,7 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// then `CNVSNP78` at schema 90,
 /// then `CNVSNP79` at schema 91, `CNVSNP80` at schema 92,
 /// `CNVSNP83` at schema 95, `CNVSNP84` at schema 96, and
-/// `CNVSNP85` at schema 97, through `CNVSNP89` at schema 101.
+/// `CNVSNP85` at schema 97, through `CNVSNP90` at schema 102.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
@@ -269,60 +268,106 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70, sealed_schema_71, sealed_schema_72, sealed_schema_73, sealed_schema_74, sealed_schema_75, sealed_schema_76, sealed_schema_77, sealed_schema_78, sealed_schema_79, sealed_schema_80, sealed_schema_81, sealed_schema_82, sealed_schema_83, sealed_schema_84, sealed_schema_85, sealed_schema_86, sealed_schema_87, sealed_schema_88, sealed_schema_89, sealed_schema_90, sealed_schema_91, sealed_schema_92, sealed_schema_95, sealed_schema_96, sealed_schema_97, sealed_schema_98, sealed_schema_99, sealed_schema_100, sealed_schema_101] =
-        [
-            "CNVSNP43",
-            "CNVSNP44",
-            crate::format::before_volume_destinations::SNAPSHOT_FORMAT,
-            crate::format::before_admins_build::SNAPSHOT_FORMAT,
-            crate::format::before_service_inputs::SNAPSHOT_FORMAT,
-            crate::format::before_service_stop::SNAPSHOT_FORMAT,
-            crate::format::before_operator_accounts::SNAPSHOT_FORMAT,
-            crate::format::before_models::SNAPSHOT_FORMAT,
-            crate::format::before_canvas_places::SNAPSHOT_FORMAT,
-            crate::format::before_hostname_backends::SNAPSHOT_FORMAT,
-            crate::format::before_client_ports::SNAPSHOT_FORMAT,
-            crate::format::before_secrets::SNAPSHOT_FORMAT,
-            crate::format::before_vm_settings::SNAPSHOT_FORMAT,
-            crate::format::before_volume_names::SNAPSHOT_FORMAT,
-            crate::format::before_service_moves::SNAPSHOT_FORMAT,
-            crate::format::before_service_internet::SNAPSHOT_FORMAT,
-            crate::format::before_volume_snapshots::SNAPSHOT_FORMAT,
-            crate::format::before_node_full::SNAPSHOT_FORMAT,
-            crate::format::before_shown_apps::SNAPSHOT_FORMAT,
-            crate::format::before_secret_files::SNAPSHOT_FORMAT,
-            crate::format::before_several_voters::SNAPSHOT_FORMAT,
-            crate::format::before_secret_variables::SNAPSHOT_FORMAT,
-            crate::format::before_shared_secrets_key::SNAPSHOT_FORMAT,
-            crate::format::before_volume_schedule::SNAPSHOT_FORMAT,
-            crate::format::before_priority_levels::SNAPSHOT_FORMAT,
-            crate::format::before_settings::SNAPSHOT_FORMAT,
-            crate::format::before_service_folders::SNAPSHOT_FORMAT,
-            crate::format::before_own_images::SNAPSHOT_FORMAT,
-            crate::format::before_paused_environments::SNAPSHOT_FORMAT,
-            crate::format::before_replaced_copies::SNAPSHOT_FORMAT,
-            crate::format::before_volume_moves::SNAPSHOT_FORMAT,
-            crate::format::before_service_models::SNAPSHOT_FORMAT,
-            crate::format::before_database_servers::SNAPSHOT_FORMAT,
-            crate::format::before_service_history::SNAPSHOT_FORMAT,
-            crate::format::before_pause_at_end::SNAPSHOT_FORMAT,
-            crate::format::before_startup::SNAPSHOT_FORMAT,
-            crate::format::before_paused_settings::SNAPSHOT_FORMAT,
-            crate::format::before_secrets_rotation::SNAPSHOT_FORMAT,
-            crate::format::before_client_devices::SNAPSHOT_FORMAT,
-            crate::format::before_service_rollouts::SNAPSHOT_FORMAT,
-            crate::format::before_tunnels::SNAPSHOT_FORMAT,
-            crate::format::before_hostname_address_move::SNAPSHOT_FORMAT,
-            crate::format::before_priority_preemption::SNAPSHOT_FORMAT,
-            crate::format::before_stack_releases::SNAPSHOT_FORMAT,
-        ]
-        .map(|magic| {
-            let mut body = prior[..prior.len() - 16].to_vec();
-            body[..8].copy_from_slice(magic.as_bytes());
-            let mut image = Vec::new();
-            sealed(&body).read_to_end(&mut image).unwrap();
-            image
-        });
+    let [
+        sealed_schema_55,
+        sealed_schema_56,
+        sealed_schema_58,
+        sealed_schema_59,
+        sealed_schema_60,
+        sealed_schema_61,
+        sealed_schema_62,
+        sealed_schema_63,
+        sealed_schema_64,
+        sealed_schema_65,
+        sealed_schema_66,
+        sealed_schema_67,
+        sealed_schema_68,
+        sealed_schema_69,
+        sealed_schema_70,
+        sealed_schema_71,
+        sealed_schema_72,
+        sealed_schema_73,
+        sealed_schema_74,
+        sealed_schema_75,
+        sealed_schema_76,
+        sealed_schema_77,
+        sealed_schema_78,
+        sealed_schema_79,
+        sealed_schema_80,
+        sealed_schema_81,
+        sealed_schema_82,
+        sealed_schema_83,
+        sealed_schema_84,
+        sealed_schema_85,
+        sealed_schema_86,
+        sealed_schema_87,
+        sealed_schema_88,
+        sealed_schema_89,
+        sealed_schema_90,
+        sealed_schema_91,
+        sealed_schema_92,
+        sealed_schema_95,
+        sealed_schema_96,
+        sealed_schema_97,
+        sealed_schema_98,
+        sealed_schema_99,
+        sealed_schema_100,
+        sealed_schema_101,
+        sealed_schema_102,
+    ] = [
+        "CNVSNP43",
+        "CNVSNP44",
+        crate::format::before_volume_destinations::SNAPSHOT_FORMAT,
+        crate::format::before_admins_build::SNAPSHOT_FORMAT,
+        crate::format::before_service_inputs::SNAPSHOT_FORMAT,
+        crate::format::before_service_stop::SNAPSHOT_FORMAT,
+        crate::format::before_operator_accounts::SNAPSHOT_FORMAT,
+        crate::format::before_models::SNAPSHOT_FORMAT,
+        crate::format::before_canvas_places::SNAPSHOT_FORMAT,
+        crate::format::before_hostname_backends::SNAPSHOT_FORMAT,
+        crate::format::before_client_ports::SNAPSHOT_FORMAT,
+        crate::format::before_secrets::SNAPSHOT_FORMAT,
+        crate::format::before_vm_settings::SNAPSHOT_FORMAT,
+        crate::format::before_volume_names::SNAPSHOT_FORMAT,
+        crate::format::before_service_moves::SNAPSHOT_FORMAT,
+        crate::format::before_service_internet::SNAPSHOT_FORMAT,
+        crate::format::before_volume_snapshots::SNAPSHOT_FORMAT,
+        crate::format::before_node_full::SNAPSHOT_FORMAT,
+        crate::format::before_shown_apps::SNAPSHOT_FORMAT,
+        crate::format::before_secret_files::SNAPSHOT_FORMAT,
+        crate::format::before_several_voters::SNAPSHOT_FORMAT,
+        crate::format::before_secret_variables::SNAPSHOT_FORMAT,
+        crate::format::before_shared_secrets_key::SNAPSHOT_FORMAT,
+        crate::format::before_volume_schedule::SNAPSHOT_FORMAT,
+        crate::format::before_priority_levels::SNAPSHOT_FORMAT,
+        crate::format::before_settings::SNAPSHOT_FORMAT,
+        crate::format::before_service_folders::SNAPSHOT_FORMAT,
+        crate::format::before_own_images::SNAPSHOT_FORMAT,
+        crate::format::before_paused_environments::SNAPSHOT_FORMAT,
+        crate::format::before_replaced_copies::SNAPSHOT_FORMAT,
+        crate::format::before_volume_moves::SNAPSHOT_FORMAT,
+        crate::format::before_service_models::SNAPSHOT_FORMAT,
+        crate::format::before_database_servers::SNAPSHOT_FORMAT,
+        crate::format::before_service_history::SNAPSHOT_FORMAT,
+        crate::format::before_pause_at_end::SNAPSHOT_FORMAT,
+        crate::format::before_startup::SNAPSHOT_FORMAT,
+        crate::format::before_paused_settings::SNAPSHOT_FORMAT,
+        crate::format::before_secrets_rotation::SNAPSHOT_FORMAT,
+        crate::format::before_client_devices::SNAPSHOT_FORMAT,
+        crate::format::before_service_rollouts::SNAPSHOT_FORMAT,
+        crate::format::before_tunnels::SNAPSHOT_FORMAT,
+        crate::format::before_hostname_address_move::SNAPSHOT_FORMAT,
+        crate::format::before_priority_preemption::SNAPSHOT_FORMAT,
+        crate::format::before_stack_releases::SNAPSHOT_FORMAT,
+        crate::format::before_executor_slots::SNAPSHOT_FORMAT,
+    ]
+    .map(|magic| {
+        let mut body = prior[..prior.len() - 16].to_vec();
+        body[..8].copy_from_slice(magic.as_bytes());
+        let mut image = Vec::new();
+        sealed(&body).read_to_end(&mut image).unwrap();
+        image
+    });
     for (schema, dropped, image) in [
         (
             52,
@@ -415,6 +460,11 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_stack_releases::SCHEMA_VERSION,
             "",
             &sealed_schema_101,
+        ),
+        (
+            crate::format::before_executor_slots::SCHEMA_VERSION,
+            "",
+            &sealed_schema_102,
         ),
     ] {
         let directory = tempdir().unwrap();
@@ -639,6 +689,7 @@ async fn first_release_snapshot_is_byte_stable() {
         b"CNVSNP87",
         b"CNVSNP88",
         b"CNVSNP89",
+        b"CNVSNP90",
         b"CNVSNP42",
         b"CNVSNP41",
         b"CNVSNP40",

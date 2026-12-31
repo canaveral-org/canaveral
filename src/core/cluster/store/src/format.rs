@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 103 gates executor slot admission and refusal reasons. New log
+//! entries carry the slot rule. Earlier entries retain their original decisions.
+//!
 //! Schema 102 records stack releases and the service versions they retain. An
 //! earlier reader cannot decode the release records or their commands.
 //!
@@ -151,13 +154,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 102;
+pub(crate) const SCHEMA_VERSION: u32 = 103;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP90";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP91";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/78";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/79";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/78-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/79-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_executor_slots {
+    pub(crate) const SCHEMA_VERSION: u32 = 102;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP90";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/78";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/78-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_stack_releases {

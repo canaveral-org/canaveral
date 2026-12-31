@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use canaveral_sdk::types::{Id, ServiceImage};
 use gpui_kit::{AnyElement, App, Entity, IntoElement as _, Subscription, Window};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::text as words;
 use crate::{
@@ -98,7 +98,7 @@ impl Planned {
 }
 
 #[derive(Default)]
-pub struct Adding {
+pub(super) struct Adding {
     planned: BTreeMap<Id, Planned>,
     /// The one whose form is beside the canvas.
     open: Option<Id>,
@@ -109,38 +109,38 @@ pub struct Adding {
 impl Adding {
     /// The form that is open, or else the one that was left before its service
     /// was added.
-    pub fn form(&self) -> Option<&Entity<NewServiceScreen>> {
+    pub(super) fn form(&self) -> Option<&Entity<NewServiceScreen>> {
         let shown = self.open.or(self.unfinished());
         shown.and_then(|id| self.planned[&id].source.form())
     }
 
     /// The service that was not added to the changes yet. What was typed for it
     /// is there again the next time.
-    pub fn unfinished(&self) -> Option<Id> {
+    pub(super) fn unfinished(&self) -> Option<Id> {
         let mut planned = self.planned.iter();
         planned.find_map(|(id, planned)| (!planned.added).then_some(*id))
     }
 
-    pub fn opened(&self) -> Option<Id> {
+    pub(super) fn opened(&self) -> Option<Id> {
         self.open
     }
 
-    pub fn has(&self, id: Id) -> bool {
+    pub(super) fn has(&self, id: Id) -> bool {
         self.planned.contains_key(&id)
     }
 
-    pub fn is_added(&self, id: Id) -> bool {
+    pub(super) fn is_added(&self, id: Id) -> bool {
         self.planned.get(&id).is_some_and(|planned| planned.added)
     }
 
     /// The services that wait with the other changes, or are on their way.
-    pub fn added(&self) -> impl Iterator<Item = Id> + '_ {
+    pub(super) fn added(&self) -> impl Iterator<Item = Id> + '_ {
         let waits = |planned: &Planned| planned.added && !planned.stage.is_made();
         let planned = self.planned.iter();
         planned.filter_map(move |(id, planned)| waits(planned).then_some(*id))
     }
 
-    pub fn expire(&mut self, cx: &mut App) {
+    pub(super) fn expire(&mut self, cx: &mut App) {
         let made: Vec<_> = self
             .planned
             .iter()
@@ -151,7 +151,7 @@ impl Adding {
         }
     }
 
-    pub fn awaiting(&self) -> Option<Id> {
+    pub(super) fn awaiting(&self) -> Option<Id> {
         self.planned
             .iter()
             .find(|(_, planned)| planned.stage.is_made())
@@ -159,18 +159,18 @@ impl Adding {
     }
 
     /// The blocks that are on the canvas and not in the project.
-    pub fn blocks(&self) -> impl Iterator<Item = (Id, &BlockVisual)> {
+    pub(super) fn blocks(&self) -> impl Iterator<Item = (Id, &BlockVisual)> {
         let shown = |id: &Id, planned: &Planned| planned.added || self.open == Some(*id);
         let planned = self.planned.iter();
         planned.filter_map(move |(id, planned)| shown(id, planned).then_some((*id, &planned.block)))
     }
 
-    pub fn name(&self, id: Id) -> Option<&str> {
+    pub(super) fn name(&self, id: Id) -> Option<&str> {
         self.planned.get(&id).map(|one| one.block.label.as_str())
     }
 
     /// The service as its form describes it, or what is in the way.
-    pub fn described(&self, id: Id, cx: &App) -> Result<ServiceEntry, Wording> {
+    pub(super) fn described(&self, id: Id, cx: &App) -> Result<ServiceEntry, Wording> {
         let planned = self.planned.get(&id).ok_or(errors::IMAGE_MISSING)?;
         match &planned.source {
             Source::Form { entity, .. } => entity.read(cx).described(cx),
@@ -195,7 +195,7 @@ impl Adding {
             })
     }
 
-    pub fn failures(&self) -> impl Iterator<Item = &str> {
+    pub(super) fn failures(&self) -> impl Iterator<Item = &str> {
         let planned = self.planned.values();
         planned.filter_map(|planned| match &planned.stage {
             Stage::Failed { why, .. } => Some(why.as_str()),
@@ -203,7 +203,7 @@ impl Adding {
         })
     }
 
-    pub fn plan(
+    pub(super) fn plan(
         &mut self,
         id: Id,
         form: Entity<NewServiceScreen>,
@@ -226,7 +226,7 @@ impl Adding {
 
     /// Opens the form of a planned service. The keyboard goes to it when
     /// `window` is given.
-    pub fn open(&mut self, id: Id, window: Option<&mut Window>, cx: &mut App) {
+    pub(super) fn open(&mut self, id: Id, window: Option<&mut Window>, cx: &mut App) {
         let Some(planned) = self.planned.get(&id) else {
             return;
         };
@@ -237,13 +237,13 @@ impl Adding {
         }
     }
 
-    pub fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         (self.open, self.at) = (None, None);
     }
 
     /// Makes each block say what its form says now, and answers whether that is
     /// something else than before.
-    pub fn follow(&mut self, cx: &App) -> bool {
+    pub(super) fn follow(&mut self, cx: &App) -> bool {
         let mut changed = false;
         for planned in self.planned.values_mut() {
             if planned.stage.is_made() {
@@ -258,7 +258,7 @@ impl Adding {
 
     /// The service of the form that is open waits with the other changes now.
     /// Why it was refused before counts no more once it is another.
-    pub fn add(&mut self, id: Id, cx: &mut App) {
+    pub(super) fn add(&mut self, id: Id, cx: &mut App) {
         let Some(planned) = self.planned.get_mut(&id) else {
             return;
         };
@@ -277,7 +277,7 @@ impl Adding {
     }
 
     /// Nobody wants the service any more. One that is on its way stays.
-    pub fn take_back(&mut self, id: Id) {
+    pub(super) fn take_back(&mut self, id: Id) {
         let planned = self.planned.get(&id);
         if planned.is_some_and(|one| matches!(one.stage, Stage::Draft | Stage::Failed { .. })) {
             self.remove(id);
@@ -291,7 +291,7 @@ impl Adding {
         }
     }
 
-    pub fn send(&mut self, id: Id, cx: &mut App) {
+    pub(super) fn send(&mut self, id: Id, cx: &mut App) {
         if let Some(planned) = self.planned.get_mut(&id) {
             let entry = planned.source.typed(cx);
             planned.sent.extend(entry);
@@ -300,13 +300,13 @@ impl Adding {
     }
 
     /// Whether an answer for this service was lost before the last one.
-    pub fn may_be_made(&self, id: Id) -> bool {
+    pub(super) fn may_be_made(&self, id: Id) -> bool {
         self.planned.get(&id).is_some_and(|one| one.sent.len() > 1)
     }
 
     /// The service was not made with what its form says, so it waits again. After
     /// a lost answer it may still be there as it was sent before.
-    pub fn refuse(&mut self, id: Id, why: Wording, cx: &mut App) {
+    pub(super) fn refuse(&mut self, id: Id, why: Wording, cx: &mut App) {
         let Some(planned) = self.planned.get_mut(&id) else {
             return;
         };
@@ -328,7 +328,7 @@ impl Adding {
 
     /// Nobody knows whether the service was made, so it waits again. Its ID was
     /// `taken` when the last way it was sent is surely not the one.
-    pub fn lose(&mut self, id: Id, taken: bool, cx: &mut App) {
+    pub(super) fn lose(&mut self, id: Id, taken: bool, cx: &mut App) {
         let Some(planned) = self.planned.get_mut(&id) else {
             return;
         };
@@ -344,7 +344,7 @@ impl Adding {
     }
 
     /// The service was made, and its block waits for the project to have it.
-    pub fn made(&mut self, id: Id, cx: &mut App) {
+    pub(super) fn made(&mut self, id: Id, cx: &mut App) {
         self.turn(id, Stage::Made { missed: false }, None, cx);
         if let Some(planned) = self.planned.get_mut(&id) {
             // This is the one that was made, whatever was sent before.
@@ -374,7 +374,7 @@ impl Adding {
     /// answer someone may have changed that. One that was made and is not there
     /// the second time was removed right away. Only an answer that was `asked`
     /// for after the last change can miss it.
-    pub fn read(
+    pub(super) fn read(
         &mut self,
         services: impl IntoIterator<Item = Id>,
         asked: bool,
@@ -402,7 +402,7 @@ impl Adding {
     }
 
     /// The panel with the form that is open.
-    pub fn panel(
+    pub(super) fn panel(
         &self,
         close: impl Fn(&mut Window, &mut App) + 'static,
         low: bool,
@@ -430,7 +430,7 @@ impl Adding {
         })
     }
 
-    pub fn restore(&mut self, saved: &str, existing: impl Fn(Id) -> bool) {
+    pub(super) fn restore(&mut self, saved: &str, existing: impl Fn(Id) -> bool) {
         for (id, entry) in saved
             .lines()
             .filter_map(read_service)
@@ -448,7 +448,7 @@ impl Adding {
         }
     }
 
-    pub fn keep(&self, out: &mut String, cx: &App) {
+    pub(super) fn keep(&self, out: &mut String, cx: &App) {
         for id in self.added() {
             if let Some(record) = self.planned[&id]
                 .source

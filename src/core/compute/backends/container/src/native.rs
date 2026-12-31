@@ -9,7 +9,7 @@ use crate::oci;
 use crate::registry::local::{self, Checks, Importer};
 use crate::registry::unused;
 use crate::registry::{Archive, LocalImage, PulledImage, RegistryProject, ResolvedImage};
-use canaveral_domain::ProjectImage;
+use canaveral_domain_container::ProjectImage;
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
 pub(crate) mod keeper;
@@ -23,12 +23,12 @@ mod wire;
 pub use stop_watchdog::StopWatchdog;
 
 use crate::runtime::{
-    retain_member_exit, without_task, Engine, EngineMember, ExclusionInventory, PrepareImages,
-    Probe, PruneResult, Target, UnusedImages,
+    Engine, EngineMember, ExclusionInventory, PrepareImages, Probe, PruneResult, Target,
+    UnusedImages, retain_member_exit, without_task,
 };
 use crate::{
-    spec, AttachedNetwork, AuthorityFloors, ContainerSpec, Effect, Error, Id, MemberName,
-    PruneFailure, Runtime,
+    AttachedNetwork, AuthorityFloors, ContainerSpec, Effect, Error, Id, MemberName, PruneFailure,
+    Runtime, spec,
 };
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -113,7 +113,12 @@ pub struct ContainerdConfig {
     pub ctr: VerifiedTool,
     pub shim: VerifiedTool,
     pub runc: VerifiedTool,
+    /// The system calls that a plugin asks for. The runtime gives only those
+    /// that [`may_give`] allows.
+    pub system_calls: fn(&canaveral_domain_container::PluginName) -> &'static [&'static str],
 }
+
+pub use oci::may_give;
 
 /// A synchronous controller for a separately supervised, private containerd.
 pub type Containerd = Runtime;
@@ -499,7 +504,7 @@ impl Engine for Native {
                         ErrorKind::ConnectionRefused | ErrorKind::NotFound
                     ) =>
                 {
-                    return Ok(ExclusionInventory::Unreachable)
+                    return Ok(ExclusionInventory::Unreachable);
                 }
                 Ok(Err(err)) => return Err(err.into()),
                 Err(_) => return Err(Error::EngineUnavailable),
@@ -591,21 +596,15 @@ impl Engine for Native {
         self.executor.block_on(async {
             self.check_version().await?;
             self.disk.check_journal()?;
-            match effect {
-                Effect::Create => {
-                    tokio::time::timeout(Duration::from_secs(180), self.create(target))
-                        .await
-                        .map_err(|_| Error::EngineUnavailable)?
-                }
-                _ => {
-                    let prior = prior.ok_or(Error::EngineUnavailable)?;
-                    tokio::time::timeout(
-                        Duration::from_secs(90),
-                        self.change(target, prior, effect),
-                    )
+            if effect == Effect::Create {
+                tokio::time::timeout(Duration::from_secs(180), self.create(target))
                     .await
                     .map_err(|_| Error::EngineUnavailable)?
-                }
+            } else {
+                let prior = prior.ok_or(Error::EngineUnavailable)?;
+                tokio::time::timeout(Duration::from_secs(90), self.change(target, prior, effect))
+                    .await
+                    .map_err(|_| Error::EngineUnavailable)?
             }
         })
     }
@@ -649,15 +648,15 @@ fn require_predecessor<T>(
 #[test]
 fn predecessor_lookup_preserves_transient_errors() {
     assert!(matches!(
-        require_predecessor::<()>(Err(Error::EngineUnavailable), |_| Ok(true)),
+        require_predecessor::<()>(Err(Error::EngineUnavailable), |()| Ok(true)),
         Err(Error::EngineUnavailable)
     ));
     assert!(matches!(
-        require_predecessor::<()>(Ok(None), |_| Ok(true)),
+        require_predecessor::<()>(Ok(None), |()| Ok(true)),
         Err(Error::EngineUnavailable)
     ));
     assert!(matches!(
-        require_predecessor(Ok(Some(())), |_| Ok(false)),
+        require_predecessor(Ok(Some(())), |()| Ok(false)),
         Err(Error::NoEffect)
     ));
 }
@@ -981,6 +980,10 @@ impl Native {
             &target.execution.owner(),
             target.network,
             &self.directory_mounts(target, member)?,
+            match &member.profile {
+                crate::Profile::Standard => &[],
+                crate::Profile::Plugin(name) => (self.config.system_calls)(name),
+            },
             rendering,
         )
     }
@@ -1189,10 +1192,10 @@ impl Native {
             if images::is_view(target.root, &snapshot) {
                 continue;
             }
-            if snapshot.kind != 3 {
-                other.push(snapshot.name);
-            } else {
+            if snapshot.kind == 3 {
                 committed.insert(snapshot.name);
+            } else {
+                other.push(snapshot.name);
             }
         }
         // A member whose digest also names an object under the other prefix

@@ -1,13 +1,13 @@
 //! The same initials beside a person and below the sidebar.
 
 use gpui_kit::{
-    component::StyledExt as _, div, prelude::FluentBuilder as _, App, Div, IntoElement,
-    ParentElement as _, Rems, Styled as _,
+    App, Div, IntoElement, ParentElement as _, Rems, Styled as _, component::StyledExt as _, div,
+    prelude::FluentBuilder as _,
 };
 
-use super::{look::hsla, measure, palette, Symbol};
+use super::{Symbol, look::hsla, measure, palette};
 
-pub fn initials(name: &str) -> String {
+pub(super) fn initials(name: &str) -> String {
     name.split_whitespace()
         .filter_map(|word| word.chars().next())
         .take(2)

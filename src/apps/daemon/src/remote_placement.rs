@@ -9,7 +9,7 @@ use canaveral_domain::*;
 use canaveral_store::SqliteStore;
 use canaverald::ChangeSignal;
 pub(crate) use images::ImageResolver;
-use images::{bounded_image_lookup, ImageLookup, ImageResolutions, ImageWork, Unresolved};
+use images::{ImageLookup, ImageResolutions, ImageWork, Unresolved, bounded_image_lookup};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
@@ -917,7 +917,7 @@ impl PlacementReconciler {
                     .await?;
                 match decision {
                     View::PlacementDecision(PlacementDecision::Place { .. }) if !first => {
-                        return Ok(Visit::HasRoom)
+                        return Ok(Visit::HasRoom);
                     }
                     View::PlacementDecision(PlacementDecision::Place {
                         node,

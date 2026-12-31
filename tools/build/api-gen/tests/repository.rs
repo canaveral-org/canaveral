@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use canaveral_api_gen::{load, Layout};
+use canaveral_api_gen::{Layout, load};
 use serde_json::Value;
 
 fn repo() -> PathBuf {

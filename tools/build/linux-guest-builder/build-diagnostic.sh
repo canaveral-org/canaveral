@@ -6,9 +6,12 @@ recipe_dir=$(cd "$(dirname "$0")" && pwd)
 mkdir "$OUTPUT"
 cc -static -no-pie -Os "$recipe_dir/diagnostic-init.c" -o "$OUTPUT/diagnostic-init"
 headers=$(readelf -l "$OUTPUT/diagnostic-init")
-if grep -q INTERP <<< "$headers"; then exit 1; fi
+if grep -q INTERP <<<"$headers"; then exit 1; fi
 mkdir -p "$OUTPUT/tree/dev" "$OUTPUT/tree/sys"
 cp "$OUTPUT/diagnostic-init" "$OUTPUT/tree/init"
 chmod 500 "$OUTPUT/tree/init"
 find "$OUTPUT/tree" -exec touch -h -d @1793491200 {} +
-(cd "$OUTPUT/tree"; printf '%s\n' dev init sys | cpio -o -H newc --reproducible --owner=0:0) > "$OUTPUT/DIAGNOSTIC-ONLY.cpio"
+(
+  cd "$OUTPUT/tree"
+  printf '%s\n' dev init sys | cpio -o -H newc --reproducible --owner=0:0
+) >"$OUTPUT/DIAGNOSTIC-ONLY.cpio"

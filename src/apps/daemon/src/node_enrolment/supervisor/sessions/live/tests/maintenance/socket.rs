@@ -7,19 +7,19 @@
 use super::*;
 use crate::node_enrolment::control::renewal_tests::{admit_heartbeat, placed_cluster_vm_store};
 use crate::node_enrolment::supervisor::sessions::{
+    Client,
     coordinator::{self, Pinned, Round},
     maintenance::{
-        log_id, Activation, CallError, Decline, Offer, Solicitation, MAX_OFFER_CHALLENGES,
+        Activation, CallError, Decline, MAX_OFFER_CHALLENGES, Offer, Solicitation, log_id,
     },
-    Client,
 };
+use canaveral_store::SqliteStore;
 use canaveral_store::replication::{
     AuthenticatedMaintenanceAcknowledgement, AuthenticatedMaintenanceConfirmation,
     CommittedMaintenanceActivation, CommittedMaintenanceOffer, ConfirmationSolicitation,
     LogPosition, MaintenanceAcknowledgement, MaintenanceAcknowledgements, MaintenanceHostRequests,
     MaintenanceProposal, PlannedShutdownBlock, PlannedShutdownConfirmations, RenewalInstant,
 };
-use canaveral_store::SqliteStore;
 use tokio::{net::UnixListener, runtime::Runtime};
 
 #[cfg(all(target_os = "linux", feature = "native-host-fixture"))]
@@ -71,9 +71,10 @@ impl Drop for SocketWorker {
     fn drop(&mut self) {
         self.listener.abort();
         if let Some(thread) = self.thread.take() {
-            if thread.join().is_err() && !std::thread::panicking() {
-                panic!("session worker failed");
-            }
+            assert!(
+                thread.join().is_ok() || std::thread::panicking(),
+                "session worker failed"
+            );
         }
     }
 }
@@ -709,9 +710,9 @@ fn the_socket_carries_each_phase_through_lost_replies_into_the_store_gate() {
             Activation {
                 offer: Offer {
                     duration_ns: 0,
-                    ..offer.clone()
+                    ..offer
                 },
-                ..activation.clone()
+                ..activation
             },
             sent,
             Decline::InvalidOffer,
@@ -763,7 +764,7 @@ fn the_socket_carries_each_phase_through_lost_replies_into_the_store_gate() {
     driver.advance(Duration::from_secs(1));
     let second = gate.solicit(host, request.id, controller(20)).unwrap();
     let answered = runtime
-        .block_on(client.answer_solicitation(exact, activation.clone(), second))
+        .block_on(client.answer_solicitation(exact, activation, second))
         .unwrap();
     let (echoed, confirmation) = answered;
     assert_eq!(echoed, second);
@@ -881,7 +882,7 @@ fn ordinary_grants_resume_on_the_same_generation_after_an_installed_maintenance_
     ));
     let mut forged = SignedRenewal {
         envelope: fresh.envelope.clone(),
-        signature: fresh.signature.clone(),
+        signature: fresh.signature,
     };
     forged.signature[7] ^= 1;
     assert!(matches!(

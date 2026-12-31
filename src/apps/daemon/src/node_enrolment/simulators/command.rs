@@ -3,7 +3,7 @@
 
 use super::{host::Host, *};
 use clap::Subcommand;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// How long `disable` waits until everything is gone.
@@ -114,7 +114,9 @@ fn joined(state: &Path) -> Result<(), Failure> {
     let worker =
         !BootstrapReplica::is_first_voter(state)? && !BootstrapReplica::has_provision(state)?;
     if !worker || MemberState::read(state)?.is_none() {
-        return Err(local("this Mac has to join a cluster as a worker first; a control node cannot lend simulators"));
+        return Err(local(
+            "this Mac has to join a cluster as a worker first; a control node cannot lend simulators",
+        ));
     }
     Ok(())
 }

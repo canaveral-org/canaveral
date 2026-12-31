@@ -228,11 +228,11 @@ pub(in crate::apply) fn cluster_guard(
         } => {
             let source = guard_node(reader, identity, *node, true)?;
             if source.id != certificate_issuer.node_id
-                || !source
+                || source
                     .cluster
                     .control_ca
                     .as_ref()
-                    .is_some_and(|ca| ca.fingerprint() == certificate_issuer.ca_fingerprint)
+                    .is_none_or(|ca| ca.fingerprint() != certificate_issuer.ca_fingerprint)
             {
                 return Err(ErrorCode::UntrustedCertificateIssuer.into());
             }
@@ -1279,7 +1279,7 @@ pub(in crate::apply) fn set_placement_hold(
         return Err(ErrorCode::IngressWithdrawalPending.into());
     }
     let mut released = Vec::new();
-    let mut held = 0u32;
+    let mut held = 0_u32;
     if hold.fenced {
         // Failover claims are exempt from the ordinary reservation limit.
         // Check the whole ledger, including reservations that stay charged.

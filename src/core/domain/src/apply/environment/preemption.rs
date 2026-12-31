@@ -51,7 +51,7 @@ pub(super) fn victims(
             )
         }
         EphemeralPreemption::PermanentPriority { .. } => {
-            return Err(ErrorCode::InvalidRequest.into())
+            return Err(ErrorCode::InvalidRequest.into());
         }
         EphemeralPreemption::Failover {
             node,

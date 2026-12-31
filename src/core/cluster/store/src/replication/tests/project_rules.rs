@@ -110,14 +110,14 @@ async fn upgraded_voters_agree_on_earlier_entries_and_never_adopt_an_uncommitted
         let path = group.path(index);
         assert!(!logged(&path, 820).unwrap().contains("owners_build"));
         assert!(logged(&path, 821).is_none(), "seed {seed}: voter {index}");
-        assert!(logged(&path, 822).unwrap().contains("priority_preemption"));
+        assert!(logged(&path, 822).unwrap().contains("executor_slots"));
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
     use crate::format::before_admins_build;
-    use crate::tests::project_roles::{role_history, schema_59_entry, MEMBER};
+    use crate::tests::project_roles::{MEMBER, role_history, schema_59_entry};
     use canaveral_domain::{Actor, Command, Mutation, Query, QueryKind, Resource, View};
 
     let mut group = Group::start(309, 3).await;
@@ -260,8 +260,8 @@ async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
 async fn voters_agree_on_settings_and_refuse_one_under_an_earlier_rule() {
     use crate::format::before_settings;
     use canaveral_domain::{
-        settings::{edit, SettingsPlace},
         CommandRules, Mutation,
+        settings::{SettingsPlace, edit},
     };
 
     let mut group = Group::start(311, 3).await;
@@ -307,7 +307,7 @@ async fn voters_agree_on_settings_and_refuse_one_under_an_earlier_rule() {
     let entry = serde_json::to_value(Prepared::local(change(8301, 1, Some(30)))).unwrap();
     assert_eq!(
         entry.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["priority_preemption"]
+        ["executor_slots"]
     );
     let mut last = 0;
     for (sequence, version, days) in [(8301, 1, Some(30)), (8302, 2, Some(7)), (8303, 3, None)] {

@@ -7,7 +7,8 @@ export const rustRuns = [
   },
   {
     job: 'core/project-network-native',
-    command: 'cargo test -p canaveral-network --features native-fixture --test project_network_native --locked',
+    command:
+      'cargo test -p canaveral-network --features native-fixture --test project_network_native --locked',
     targets: ['project_network_native'],
     customTargets: ['project_network_native'],
     requiredSetup: { project_network_native: ['CNV_NETWORK_FIXTURE'] },
@@ -28,7 +29,12 @@ export function derive(add, rustMembers) {
   ]) {
     add(kind, rustMembers(path, `pub enum ${type}\\b`, /^    ([A-Z]\w*)[ {(,]/gm));
   }
-  add('network-internet-block', rustMembers(
-    'src/core/networking/workloads/src/linux/internet_rules.rs',
-    'pub enum InternetBlock\\b', /^    ([A-Z]\w*)[ {(,]/gm));
+  add(
+    'network-internet-block',
+    rustMembers(
+      'src/core/networking/workloads/src/linux/internet_rules.rs',
+      'pub enum InternetBlock\\b',
+      /^    ([A-Z]\w*)[ {(,]/gm,
+    ),
+  );
 }

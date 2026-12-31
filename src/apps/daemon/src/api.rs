@@ -1,23 +1,24 @@
 use crate::{
+    ApiResult, ChangeSignal, Limits,
     auth::{self, RateLimit},
     cursor::{Owner, Position, Sealer},
     diagnostics::Diagnostics,
     now,
     unknown_callers::UnknownCallers,
-    watch, ApiResult, ChangeSignal, Limits,
+    watch,
 };
 use axum::{
+    Json, Router,
     body::to_bytes,
     extract::{ConnectInfo, FromRequestParts, Path, Request, State as AxumState},
-    http::{header, Extensions, HeaderValue, Method, StatusCode},
+    http::{Extensions, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{on, MethodFilter},
-    Json, Router,
+    routing::{MethodFilter, on},
 };
 use canaveral_api::OperationId;
 use canaveral_domain::*;
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -290,6 +291,7 @@ enum Endpoint {
     NodeIdentity,
     NodePlacement,
     NodeDefaults,
+    Plugins,
     Settings,
     NodeSettings,
     ProjectSettings,
@@ -1015,6 +1017,12 @@ async fn dispatch<S: Store + 'static>(
             storage::seal(&state, actor, &ids, if_match, id, request).await?;
         sealed_request = Some(fingerprint);
         (actor, mutation)
+    } else if matches!(endpoint, Endpoint::DatabaseRunning) {
+        let actor = credentials.actor;
+        (
+            actor,
+            storage::set_running(&state, actor, &ids, (id, if_match), request).await?,
+        )
     } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
         (

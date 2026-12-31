@@ -62,8 +62,7 @@ pub const PREVIEW: &str = "What members see";
 pub const SAVE: &str = "Show";
 pub const SAVE_CHANGE: &str = "Save";
 pub const PUBLIC_WARNING: &str = "This address is public. Anyone who knows it can open the app, also people outside the project.";
-pub const PORT_NOTE: &str =
-    "Members open this app through a private connection. Its port must allow connections from their computers.";
+pub const PORT_NOTE: &str = "Members open this app through a private connection. Its port must allow connections from their computers.";
 
 pub fn icon(icon: &AppIcon) -> &'static str {
     match icon {

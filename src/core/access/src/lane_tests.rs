@@ -2,7 +2,7 @@
 //! one call or stream they concern and leave the channel and its other work
 //! running.
 
-use super::heartbeat_tests::{start_session, Fixture, Started};
+use super::heartbeat_tests::{Fixture, Started, start_session};
 use super::network::NetworkOperation;
 use super::*;
 use canaveral_capability::{Bytes, NetworkLimits, TerminalRead};
@@ -58,15 +58,17 @@ fn invoke(
     args: impl Serialize,
 ) -> oneshot::Receiver<CapabilityResult<Reply>> {
     let (reply, result) = oneshot::channel();
-    assert!(calls
-        .try_send(Pending {
-            dispatched: None,
-            managed_generation: None,
-            request: Request::new(operation, mutation, args).unwrap(),
-            reply,
-            queue_slot: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
-        })
-        .is_ok());
+    assert!(
+        calls
+            .try_send(Pending {
+                dispatched: None,
+                managed_generation: None,
+                request: Request::new(operation, mutation, args).unwrap(),
+                reply,
+                queue_slot: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
+            })
+            .is_ok()
+    );
     result
 }
 

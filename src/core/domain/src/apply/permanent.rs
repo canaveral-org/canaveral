@@ -499,7 +499,7 @@ fn validate_spec(
 fn active_host(reader: &impl Reader, actor: NodeActor) -> Decision<Node> {
     let node = mutation::cluster_view::node_at(reader, actor).map_err(|err| match err {
         Failure::Rejected(_) => Failure::Rejected(ErrorCode::PermanentReportAuthority),
-        other => other,
+        other @ Failure::Store(_) => other,
     })?;
     if node.cluster.state != NodeState::Active || node.cluster.placement.fenced {
         return Err(ErrorCode::PermanentReportAuthority.into());
@@ -759,7 +759,7 @@ pub(super) fn cluster_vm_ready(reader: &impl Reader, node: &Node, at: Timestamp)
         incarnation: node.cluster.incarnation,
     };
     Ok(cluster_vm_host(node)
-        && node.inventory.platform == HostPlatform::Linux
+        && node.provides(Ability::Assignments)
         && crate::persistence::mesh_fences(reader)?
             .allows(actor, &node.cluster.identity.mesh_public_key)
         && crate::cluster_records::host_contact::vm_host_recent(
@@ -784,7 +784,7 @@ pub(super) fn cluster_vm_offer(
         offer: None,
         next_after,
     };
-    if node.inventory.platform != HostPlatform::Linux || !cluster_vm_host(&node) {
+    if !node.provides(Ability::Assignments) || !cluster_vm_host(&node) {
         return Ok(empty(None));
     }
     let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
@@ -1423,7 +1423,7 @@ pub(super) fn restart_suppressed(
 /// The restart back-off after `attempts` counted exits: it doubles per exit
 /// from one tick and is capped at 64 ticks.
 pub(super) fn restart_delay(attempts: u32) -> u64 {
-    1u64 << attempts.min(6)
+    1_u64 << attempts.min(6)
 }
 
 /// Whether a committed exit asks for an in-place restart whose back-off has
@@ -2596,7 +2596,10 @@ fn current_refusals(
         .filter(|(_, condition)| {
             matches!(
                 condition.reason.as_str(),
-                "no_executor" | "remote_executor_refused"
+                "no_executor"
+                    | "remote_executor_refused"
+                    | "host_executor_execution_capacity"
+                    | "host_executor_slot_held"
             )
         })
         .map(|(index, condition)| (index, refused_slot(condition)))
@@ -2771,7 +2774,7 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
                 .map(|_| ())
                 .map_err(|error| match error {
                     Failure::Rejected(_) => Failure::Rejected(ErrorCode::PermanentReportAuthority),
-                    other => other,
+                    other @ Failure::Store(_) => other,
                 })
         }
         _ => Ok(()),

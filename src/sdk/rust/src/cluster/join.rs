@@ -1,5 +1,5 @@
 use crate::{CredentialError, CredentialKind, Secret};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use std::{fmt, net::SocketAddr};
 use uuid::Uuid;
@@ -83,7 +83,7 @@ pub fn compose_join_string(material: JoinMaterial, token: &str) -> Result<Secret
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     #[test]
     fn join_string_matches_the_shared_wire_fixture() {

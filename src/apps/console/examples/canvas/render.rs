@@ -8,9 +8,9 @@ use canaveral_console::{
     model::palette::Appearance,
 };
 use gpui_kit::{
-    platform, point, px, size, test::TestWindowExt as _, AnyWindowHandle, App, AppContext as _,
-    Entity, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    PlatformInput, Point, Result, Window,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, PlatformInput, Point, Result, Window, platform, point,
+    px, size, test::TestWindowExt as _,
 };
 use image::RgbaImage;
 
@@ -18,7 +18,7 @@ use crate::samples::Sample;
 
 /// What the person is doing in the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Moment {
+pub(crate) enum Moment {
     Rest,
     /// One block is selected.
     Selected,
@@ -41,8 +41,8 @@ pub enum Moment {
 }
 
 impl Moment {
-    #[allow(dead_code)]
-    pub fn named(name: &str) -> Option<Self> {
+    #[allow(dead_code, reason = "each test program and example uses a part of it")]
+    pub(crate) fn named(name: &str) -> Option<Self> {
         Some(match name {
             "rest" => Self::Rest,
             "selected" => Self::Selected,
@@ -60,7 +60,7 @@ impl Moment {
 }
 
 /// A window without a display that shows only this canvas.
-pub fn open(
+pub(crate) fn open(
     sample: Sample,
     appearance: Appearance,
     (width, height): (u16, u16),
@@ -90,7 +90,7 @@ pub fn open(
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
-pub fn render(
+pub(crate) fn render(
     sample: Sample,
     moment: Moment,
     appearance: Appearance,

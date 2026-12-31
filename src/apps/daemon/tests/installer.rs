@@ -1,12 +1,12 @@
 #![cfg(all(unix, feature = "installer"))]
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "each test program and example uses a part of it")]
 #[path = "../src/install_cli.rs"]
 mod install_cli;
 
 use canaveral_install::{
+    Error, Layout, Output, Platform, Result, SETUP_FILE, StateFormat,
     testing::{self, Fake, FixtureDaemon},
-    Error, Layout, Output, Platform, Result, StateFormat, SETUP_FILE,
 };
 use clap::Parser;
 use serde_json::Value;
@@ -305,9 +305,11 @@ fn installer_commands_use_the_real_daemon_in_a_fake_root() {
         assert_eq!(metadata.uid(), rustix::process::geteuid().as_raw());
         assert_eq!(metadata.nlink(), 1);
         let token = fs::read_to_string(&setup).unwrap();
-        assert!(canaveral_domain::CredentialKind::Setup
-            .verifier(&token)
-            .is_ok());
+        assert!(
+            canaveral_domain::CredentialKind::Setup
+                .verifier(&token)
+                .is_ok()
+        );
         assert!(!report.to_string().contains(&token));
 
         let state = host.path(layout.state);
@@ -325,9 +327,11 @@ fn installer_commands_use_the_real_daemon_in_a_fake_root() {
             fs::read_to_string(&setup).unwrap() == token,
             "restart replaced the setup credential"
         );
-        assert!(dispatch(&host, &["uninstall", "--purge"])
-            .unwrap()
-            .is_none());
+        assert!(
+            dispatch(&host, &["uninstall", "--purge"])
+                .unwrap()
+                .is_none()
+        );
         for path in [
             layout.state,
             layout.runtime,

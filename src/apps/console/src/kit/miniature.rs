@@ -1,13 +1,13 @@
 //! A canvas in small, for a card that opens it. The card supplies its words.
 
 use gpui_kit::{
-    div, fill, point, size, App, Bounds, IntoElement, ParentElement as _, PathBuilder, Pixels,
-    Styled as _, TransformationMatrix, Window,
+    App, Bounds, IntoElement, ParentElement as _, PathBuilder, Pixels, Styled as _,
+    TransformationMatrix, Window, div, fill, point, size,
 };
 
 use super::{
     cards::outline,
-    look::{hsla, kind_color, palette, symbol_tile, Symbol},
+    look::{Symbol, hsla, kind_color, palette, symbol_tile},
     mark, measure, paint,
 };
 use crate::model::look::{Miniature, Tone};

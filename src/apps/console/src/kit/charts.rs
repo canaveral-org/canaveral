@@ -3,15 +3,15 @@
 //! reader reads. What is not known is drawn as unknown, never as zero.
 
 use gpui_kit::{
-    div, point, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, point,
 };
 
-use super::look::{hsla, kind_color, palette, Symbol};
-use super::{measure, Gap};
+use super::look::{Symbol, hsla, kind_color, palette};
+use super::{Gap, measure};
 use crate::model::{
-    look::{percent, Kind, Tone},
+    look::{Kind, Tone, percent},
     text,
 };
 
@@ -318,7 +318,7 @@ pub(crate) fn counted(
 
 /// What a line leads to: its name, which goes on below when there is no room, and
 /// what stays whole beside it, such as a port.
-pub struct End {
+pub(crate) struct End {
     name: String,
     detail: Option<String>,
 }

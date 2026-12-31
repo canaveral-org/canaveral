@@ -12,13 +12,13 @@ use canaveral_domain::{
     NodeActor, ProjectScope, Resources, WorkloadKind,
 };
 use canaveral_vm::{
-    firecracker, Architecture, Boot, BootDisk, ContinuousInstant, DriverError, ErrorCode, Limits,
+    Architecture, Boot, BootDisk, ContinuousInstant, DriverError, ErrorCode, Limits, firecracker,
 };
 use canaverald::compute::{
-    microvm::{InstallationImage, LeaseError, LeaseProgress, LinuxMicroVm},
     ResolvedBoot,
+    microvm::{InstallationImage, LeaseError, LeaseProgress, LinuxMicroVm},
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File},
     io::Write,
@@ -435,7 +435,7 @@ fn only_the_pinned_engine_is_installed() {
     let store = node.root.join("other");
     let mut changed = fs::read(fixture().join("engine.tgz")).unwrap();
     *changed.last_mut().unwrap() ^= 1;
-    assert!(firecracker::install(&changed[..], &store).is_err());
+    assert!(firecracker::install(&*changed, &store).is_err());
     assert!(!store.exists(), "a refused archive leaves nothing");
     assert!(firecracker::installed(&store).is_err());
 
@@ -645,11 +645,13 @@ fn a_crashed_microvm_is_cleaned_up() {
     let [engine] = node.engines()[..] else {
         panic!("one microVM runs");
     };
-    assert!(Command::new("kill")
-        .args(["-KILL", &engine.to_string()])
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", &engine.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
     ends_as_failed(&lease, &runtime);
     assert_eq!(node.leftovers(), Vec::<String>::new());
 

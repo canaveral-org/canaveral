@@ -28,20 +28,24 @@ mount -o remount,bind,ro,noexec,nodev,nosuid "$root/media"
 # Keep PostgreSQL on its own bounded filesystem. The pilot owner creates
 # the independent SQLite filesystem at config on prepare.
 mkdir -m 700 "$data"
-(umask 077; set -C; : >"$root/database.ext4")
+(
+  umask 077
+  set -C
+  : >"$root/database.ext4"
+)
 truncate -s 2G "$root/database.ext4"
 mkfs.ext4 -qm 0 "$root/database.ext4"
 mount -o loop,nodev,nosuid,noexec "$root/database.ext4" "$data"
 chown postgres:postgres "$data"
 chmod 700 "$data"
 runuser -u postgres -- "$pg/initdb" -D "$data/pg" --auth-local=peer --auth-host=reject --locale=C --encoding=UTF8
-printf '%s\n' 'local all postgres peer' 'local watchlist watchlist peer map=app' > "$data/pg/pg_hba.conf"
-echo 'app nobody watchlist' > "$data/pg/pg_ident.conf"
-cat >> "$data/pg/postgresql.conf" <<SQL
+printf '%s\n' 'local all postgres peer' 'local watchlist watchlist peer map=app' >"$data/pg/pg_hba.conf"
+echo 'app nobody watchlist' >"$data/pg/pg_ident.conf"
+cat >>"$data/pg/postgresql.conf" <<SQL
 listen_addresses = ''
 unix_socket_directories = '$app/socket'
 SQL
-cat > "$unit" <<UNIT
+cat >"$unit" <<UNIT
 [Unit]
 ConditionPathIsMountPoint=$data
 [Service]
@@ -53,11 +57,11 @@ UNIT
 systemctl daemon-reload
 systemctl start cvl-watchlist
 until "$pg/pg_isready" -h "$app/socket" -U postgres -q; do
-  (( SECONDS < 90 )) || exit 1
+  ((SECONDS < 90)) || exit 1
   sleep 0.2
 done
 admin() { runuser -u postgres -- "$pg/psql" -X -h "$app/socket" -v ON_ERROR_STOP=1 "$@"; }
 admin -c 'CREATE ROLE watchlist LOGIN'
 admin -c 'CREATE DATABASE watchlist'
-admin -d watchlist < "$src/schema.sql"
+admin -d watchlist <"$src/schema.sql"
 setpriv --reuid=65534 --regid=65534 --clear-groups "$pg/psql" -X -h "$app/socket" -U watchlist -d watchlist -c 'SELECT count(*) FROM changes'

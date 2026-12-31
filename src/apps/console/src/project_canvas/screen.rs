@@ -11,13 +11,13 @@ use std::{
 use web_time::{SystemTime, UNIX_EPOCH};
 
 use canaveral_sdk::types::{
-    CanvasPlace, DatabaseResource, Id, Node, Project, ProjectMember, ProjectRole, ShownApps,
+    CanvasPlace, DatabaseResource, Id, Node, Plugin, Project, ProjectMember, ProjectRole, ShownApps,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
-    ElementId, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, TestSupportExt as _, WeakEntity, Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::{
@@ -25,16 +25,15 @@ use super::{
     applying::Waiting,
     details::{self, Joined},
     layout::covers,
-    map::{uses_volume, Answers, Map, Thing},
+    map::{Answers, Map, Thing, uses_volume},
     places::Places,
-    provider::{ProjectBlocks, COPY},
+    provider::{COPY, ProjectBlocks},
     text as words,
 };
 use crate::{
     api::{
-        self,
+        self, Live, MutationId, MutationState, Mutations, Session,
         live::{self, ProjectThings},
-        Live, MutationId, MutationState, Mutations, Session,
     },
     canvas::{BlockPosition, BlockRow, CanvasEvent, CanvasView, Command, Refusal, Tone},
     kit::{self, bars},
@@ -50,9 +49,8 @@ use crate::{
         volumes,
     },
     screens::{
-        self,
+        self, Navigate,
         new_service::{NewServiceScreen, Plan},
-        Navigate,
     },
     service_panel::{self, ServicePanel, Tab},
 };
@@ -82,6 +80,8 @@ pub struct ProjectCanvas {
     things: Entity<Live<ProjectThings>>,
     databases: Option<(Entity<Live<Vec<DatabaseResource>>>, Subscription)>,
     known_databases: Option<Vec<DatabaseResource>>,
+    /// What can be plugged in, for the names on the blocks.
+    plugins: Option<(Entity<Live<Vec<Plugin>>>, Subscription)>,
     database_details: Option<(Entity<screens::databases::DatabasesScreen>, Subscription)>,
     close_dialogs: bool,
     /// What the project shows to its members, which tells what they report.
@@ -177,6 +177,7 @@ impl ProjectCanvas {
             things,
             databases: None,
             known_databases: None,
+            plugins: None,
             database_details: None,
             close_dialogs: false,
             apps,
@@ -232,7 +233,9 @@ impl ProjectCanvas {
                 canaveral_sdk::types::PermanentRouteConfigListener::Https(listener) => {
                     listener.hostname.clone()
                 }
-                _ => route.spec.name.clone(),
+                canaveral_sdk::types::PermanentRouteConfigListener::Tcp(_) => {
+                    route.spec.name.clone()
+                }
             };
             (Thing::Route(route.id), name)
         });
@@ -626,6 +629,9 @@ impl ProjectCanvas {
                 let databases = live::databases(organisation, project, cx);
                 let observe = cx.observe(&databases, |this, _, cx| this.read_databases(cx));
                 self.databases = Some((databases, observe));
+                let plugins = live::plugins(cx);
+                let observe = cx.observe(&plugins, |this, _, cx| this.draw(cx));
+                self.plugins = Some((plugins, observe));
                 self.read_databases(cx);
             } else if admin == Some(false) {
                 self.databases = None;
@@ -896,6 +902,10 @@ impl ProjectCanvas {
             volumes: &things.volumes,
             databases: self.databases().unwrap_or_default(),
             databases_unknown: !self.databases_current(cx),
+            plugins: self
+                .plugins
+                .as_ref()
+                .map_or(&[], |(plugins, _)| live::known_plugins(plugins.read(cx))),
             routes: &things.routes,
             secrets: &things.secrets,
             hostnames: Some(&things.hostnames),
@@ -948,7 +958,7 @@ impl ProjectCanvas {
         }
         if let Some((_, panel)) = &self.panel {
             panel.update(cx, |panel, cx| {
-                panel.set_change_unavailable(unavailable, cx)
+                panel.set_change_unavailable(unavailable, cx);
             });
         }
         if let Some(form) = self.adding.form() {
@@ -1119,7 +1129,7 @@ impl ProjectCanvas {
             CanvasEvent::Removing(_) | CanvasEvent::Withdrawn
                 if self.can_change(cx) && self.databases_current(cx) =>
             {
-                self.redrawn(cx)
+                self.redrawn(cx);
             }
             CanvasEvent::Removing(_) | CanvasEvent::Withdrawn => cx.notify(),
             CanvasEvent::Selected => {
@@ -1259,10 +1269,10 @@ impl ProjectCanvas {
         };
         let zoom = vec![
             tool("zoom-in", words::ZOOM_IN, IconName::Plus, |view, cx| {
-                view.zoom_by(1.25, cx)
+                view.zoom_by(1.25, cx);
             }),
             tool("zoom-out", words::ZOOM_OUT, IconName::Minus, |view, cx| {
-                view.zoom_by(0.8, cx)
+                view.zoom_by(0.8, cx);
             }),
             tool(
                 "show-all",
@@ -1620,9 +1630,9 @@ impl ProjectCanvas {
                 }));
                 panel.offer_takeover(Rc::new(move |window, cx| {
                     let _ = canvas.update(cx, |canvas, cx| {
-                        canvas.take_over(Thing::Service(id), window, cx)
+                        canvas.take_over(Thing::Service(id), window, cx);
                     });
-                }))
+                }));
             });
             if full {
                 let focus = first.unwrap_or_else(|| panel.read(cx).focus_handle(cx));
@@ -1951,13 +1961,13 @@ impl ProjectCanvas {
         let reload: Reload = Rc::new(move |cx| {
             match target {
                 ManagementTarget::Workload(api::Kind::Service) => {
-                    live::reload_services(organisation, project, cx)
+                    live::reload_services(organisation, project, cx);
                 }
                 ManagementTarget::Workload(api::Kind::Vm) => {
-                    live::reload_vms(organisation, project, cx)
+                    live::reload_vms(organisation, project, cx);
                 }
                 ManagementTarget::Workload(api::Kind::Route) => {
-                    live::reload_routes(organisation, project, cx)
+                    live::reload_routes(organisation, project, cx);
                 }
                 ManagementTarget::Volume => live::reload_volumes(organisation, project, cx),
             }

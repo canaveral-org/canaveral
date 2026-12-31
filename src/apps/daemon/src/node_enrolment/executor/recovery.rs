@@ -8,7 +8,7 @@ pub(super) fn dispatch_refusal(
     held: &BTreeSet<Uuid>,
     assignment: Uuid,
 ) -> Option<&'static str> {
-    if active >= ACTIVE_EXECUTIONS {
+    if active >= HOST_EXECUTION_SLOTS {
         Some("host_executor_execution_capacity")
     } else if held.contains(&assignment) {
         Some("host_executor_slot_held")
@@ -345,9 +345,11 @@ mod tests {
 
                 assert_eq!(NaturalExit::recover(&path, Uuid::new_v4()), None);
                 let mut recovered = load::<Cut<u8>>(&cut_file).unwrap().unwrap();
-                assert!(recovered
-                    .recover_exits(&path, None, || Ok(Vec::new()))
-                    .unwrap());
+                assert!(
+                    recovered
+                        .recover_exits(&path, None, || Ok(Vec::new()))
+                        .unwrap()
+                );
                 assert_eq!(recovered.natural_exit, Some(first));
                 recovered
                     .recover_exits(&path, Some((boot, Instant(99))), || Ok(vec![second]))
@@ -402,9 +404,10 @@ mod tests {
             let cut_file = dir.path().join("execution.json");
             save(&cut_file, &cut, true).unwrap();
             let mut cut = load::<Cut<u8>>(&cut_file).unwrap().unwrap();
-            assert!(cut
-                .recover_exits(&path, at, || panic!("unproven restart exit"))
-                .unwrap());
+            assert!(
+                cut.recover_exits(&path, at, || panic!("unproven restart exit"))
+                    .unwrap()
+            );
             assert_eq!(cut.natural_exit, Some((0, 0)));
         }
     }
@@ -503,13 +506,14 @@ mod tests {
         }
         for effect in [Effect::Attach, Effect::Start] {
             let mut cut = Cut::<u8>::new(Uuid::from_u128(1));
-            assert!(cut
-                .issue(
+            assert!(
+                cut.issue(
                     effect,
                     |_| Err(local("simulated flush failure")),
                     || -> Result<(), Failure> { panic!("effect reached without durable intent") },
                 )
-                .is_err());
+                .is_err()
+            );
         }
     }
 
@@ -614,8 +618,8 @@ mod tests {
             ),
         ] {
             let mut cut = Cut {
-                attach_issued,
                 attachment,
+                attach_issued,
                 may_have_started,
                 start_confirmed,
                 ..Cut::new(id)

@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 /// How far the last part may exceed its estimate before the services go
 /// back to where they were. A new leader starts to count again.
-const PATIENCE: Duration = Duration::from_secs(10 * 60);
+const PATIENCE: Duration = Duration::from_mins(10);
 
 #[derive(Default)]
 pub(crate) struct Moves {

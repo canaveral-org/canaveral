@@ -19,8 +19,10 @@ retry() {
   local count=$1 attempt errors result
   shift
   errors=$(mktemp "$CVL_TEST_TMP/retry.XXXXXXXX") || return
-  for ((attempt=1; attempt<=count; attempt++)); do
-    if "$@" 2>"$errors"; then rm -f -- "$errors"; return; else result=$?; fi
+  for ((attempt = 1; attempt <= count; attempt++)); do
+    if "$@" 2>"$errors"; then
+      rm -f -- "$errors"; return
+    else result=$?; fi
     if jq -Rse 'split("\n") | map(fromjson? | objects | .status | numbers) |
         any(. >= 400 and . < 500 and . != 409 and . != 412)' "$errors" >/dev/null; then
       break
@@ -93,7 +95,7 @@ join() {
 seed_id=$("$CVL_SSH" "$seed" sudo -n jq -er .nodeId "$state/identity.json")
 ids=("$seed_id")
 for slot in 2 3; do
-  address=${nodes[slot-1]}
+  address=${nodes[slot - 1]}
   step="enrol and activate control learner $slot"
   "$CVL_SSH" "$address" sudo -n "$base/canaverald" install --mode control-join --managed-mesh --stage --network-config "$(network "$address")" >/dev/null
   id=$(join "$address" "$slot" '{"control":false,"host":[]}')
@@ -134,7 +136,7 @@ if [[ ${CVL_CHOICE:-} != J ]]; then
   # The initial single-voter roster must never be pinned. At this point no
   # workloads exist, and two voters can keep quorum during each restart.
   for slot in 2 3 1; do
-    address=${nodes[slot-1]}
+    address=${nodes[slot - 1]}
     step="enable and verify the settled renewal roster on $address"
     "$CVL_SSH" "$address" sudo -n bash -euc '
       dir=/etc/systemd/system/service.d
@@ -152,16 +154,31 @@ step='create the acceptance organisation'
 org=$(cli org create acceptance --self-owner | jq -er .organisation.id)
 printf '%s\n' "$org" >"$CVL_TEST_TMP/org"
 tenancy=$(jq -cn --arg org "$org" '{kind:"dedicated",organisationId:$org}')
-budgets=$(jq -cn --argjson cpu "$((CVL_HOST_CPUS * 1000))" '
+default_budgets=$(jq -cn --argjson cpu "$((CVL_HOST_CPUS * 1000))" '
   {cpuMillicores:0,memoryBytes:0,diskBytes:0,gpuMemoryBytes:0} as $zero |
   {permanent:($zero + {cpuMillicores:$cpu,memoryBytes:2147483648,diskBytes:1073741824}),
    ephemeral:$zero,headroom:$zero,failoverReserve:null,volumeBytes:1073741824}')
 for slot in 4 5 6; do
-  address=${nodes[slot-1]}
+  address=${nodes[slot - 1]}
+  roles='["container","ingress","volume"]'
+  budgets=$default_budgets
+  if [[ ${CVL_CHOICE:-} == K ]]; then
+    if ((slot == 4)); then
+      roles='["container","ingress","vm","volume"]'
+      budgets=$(jq -c '
+        .permanent.cpuMillicores = 1000 |
+        .permanent.memoryBytes = 1073741824 |
+        .ephemeral += {cpuMillicores:2000,memoryBytes:536870912,diskBytes:536870912}
+      ' <<<"$budgets")
+    else
+      # In K the service and the sandboxes must need the same machine.
+      budgets=$(jq -c '.permanent = .ephemeral' <<<"$budgets")
+    fi
+  fi
   step="stage the container installer on $address"
   "$CVL_SSH" "$address" sudo -n "$base/canaverald" install --mode host-join --runtime containers --stage </dev/null >/dev/null
   step="enrol the container and volume host on $address"
-  id=$(join "$address" "$slot" '{"control":false,"host":["container","ingress","volume"]}')
+  id=$(join "$address" "$slot" "$(jq -cn --argjson host "$roles" '{control:false,host:$host}')")
   ids+=("$id")
   step="activate the installed host on $address"
   "$CVL_SSH" "$address" sudo -n "$base/canaverald" install </dev/null >/dev/null
@@ -179,9 +196,9 @@ for slot in 4 5 6; do
     local node
     node=$(cli node show "$id") || return
     jq -e --argjson budget "$budgets" '.inventory as $inventory |
-      ($budget.permanent.cpuMillicores + $budget.headroom.cpuMillicores) <= 1000 * $inventory.logicalCpus and
-      ($budget.permanent.memoryBytes + $budget.headroom.memoryBytes + 536870912) <= $inventory.memoryBytes and
-      ($budget.permanent.diskBytes + $budget.headroom.diskBytes + $budget.volumeBytes) <= $inventory.disk.availableBytes' <<<"$node" >/dev/null || {
+      ($budget.permanent.cpuMillicores + $budget.ephemeral.cpuMillicores + $budget.headroom.cpuMillicores) <= 1000 * $inventory.logicalCpus and
+      ($budget.permanent.memoryBytes + $budget.ephemeral.memoryBytes + $budget.headroom.memoryBytes + 536870912) <= $inventory.memoryBytes and
+      ($budget.permanent.diskBytes + $budget.ephemeral.diskBytes + $budget.headroom.diskBytes + $budget.volumeBytes) <= $inventory.disk.availableBytes' <<<"$node" >/dev/null || {
       jq -c '.inventory | {logicalCpus,memoryBytes,disk}' <<<"$node" >&2
       return 1
     }
@@ -190,8 +207,8 @@ for slot in 4 5 6; do
   retry 30 verify_host_capacity </dev/null
   step="dedicate the host and set its budgets on $address"
   retry 60 update_host </dev/null
-  cli node show "$id" | jq -e --arg org "$org" '.cluster |
-    (.roles.host | sort) == ["container","ingress","volume"] and
+  cli node show "$id" | jq -e --arg org "$org" --argjson roles "$roles" '.cluster |
+    (.roles.host | sort) == ($roles | sort) and
     .tenancy.organisationId == $org and .budgets.volumeBytes > 0' >/dev/null
   note "container host $slot"
 done

@@ -4,13 +4,13 @@
 //! resume from the resources and their stack managers.
 
 use crate::{
-    collect_pages, ApiResponse, Body, Call, CanaveralClient, Error, ErrorCode,
-    InvalidResponseError, ListOptions, ListStackReleasesOptions, UncertainReason,
+    ApiResponse, Body, Call, CanaveralClient, Error, ErrorCode, InvalidResponseError, ListOptions,
+    ListStackReleasesOptions, UncertainReason, collect_pages,
 };
 pub use canaveral_stack::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{fmt, time::Duration};
-use tokio::time::{sleep, timeout_at, Instant};
+use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 /// How long a change waits for hosts to let go of what it needs.
@@ -141,9 +141,8 @@ impl CanaveralClient {
     ) -> Result<StackProject, Error> {
         let contract = self.get_open_api().untyped().send().await?;
         let support = Support::of(contract.json());
-        let releases = contract.json()["paths"]
-            ["/organisations/{organisationId}/projects/{projectId}/stack-releases"]["post"]
-            ["operationId"]
+        let releases = contract.json()["paths"]["/organisations/{organisationId}/projects/{projectId}/stack-releases"]
+            ["post"]["operationId"]
             == "installStackRelease";
         let mut live = self.stack_live(organisation, project, support).await?;
         for route in &mut live.routes {
@@ -467,6 +466,26 @@ fn stopped_release(release: &Value) -> Option<ApplyError> {
                 "release_no_room" => "no room for the next copy after ten minutes".to_owned(),
                 _ => code.to_owned(),
             };
+            if matches!(code, "release_no_progress" | "release_no_room") {
+                let waiting = match release["pending"]["reason"].as_str() {
+                    Some("starting_step") => "control to start the next step",
+                    Some("stopping_copies") => "the previous copies to stop",
+                    Some("moving_volume") => "the previous writer to release its volume",
+                    Some("pulling_images") => "the container images to download",
+                    Some("starting_copy") => "the next copy to start",
+                    Some("readiness") => "copies to stay healthy",
+                    Some("extra_capacity") => "room for the next copy",
+                    Some("executor_capacity") => "a free host executor place",
+                    Some("executor_slot_held") => "the host to release the earlier execution",
+                    Some("removal") => "removal to finish",
+                    Some("restoring") => "the earlier settings to be restored",
+                    _ => "",
+                };
+                if !waiting.is_empty() {
+                    reason.push_str(" while waiting for ");
+                    reason.push_str(waiting);
+                }
+            }
             if let Some(error) = result["recoveryError"].as_str() {
                 reason.push_str(&format!(
                     ". Restoring the earlier settings failed ({error})"
@@ -563,7 +582,10 @@ impl CanaveralClient {
         .map_err(|error| release_error(name, error.into()))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     pub async fn rollback_stack_watching(
         &self,
         organisation: Uuid,

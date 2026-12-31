@@ -154,6 +154,19 @@ fn scheduled_volume_waits_for_a_consumer() {
 }
 
 #[test]
+fn scheduled_volume_waits_for_an_executor_place_for_its_consumer() {
+    let mut fixture = Fixture::new();
+    let volume = fixture.volume(1500);
+    fixture.attach(&[volume]);
+    let project = fixture.service.collection.project().unwrap();
+    assert_eq!(fixture.plan(volume).unwrap().node, HOST);
+    occupy_executor_slots(&mut fixture.tx, HOST, project);
+    assert_eq!(fixture.plan(volume).unwrap().node, SECOND);
+    occupy_executor_slots(&mut fixture.tx, SECOND, project);
+    assert!(fixture.plan(volume).is_none());
+}
+
+#[test]
 fn scheduled_volume_skips_a_host_without_live_mesh_admission() {
     let mut f = Fixture::new();
     let volume = f.volume(1500);

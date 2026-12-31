@@ -4,11 +4,11 @@ use super::measure;
 use std::ops::Range;
 
 use gpui_kit::{
-    base::A11yDisabledExt as _, component::StyledExt as _, div, list, prelude::FluentBuilder as _,
     AnyElement, App, Div, ElementId, FocusHandle, FollowMode, HighlightStyle,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
     ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, TestSupportExt as _, UnderlineStyle, Window,
+    StyledText, TestSupportExt as _, UnderlineStyle, Window, base::A11yDisabledExt as _,
+    component::StyledExt as _, div, list, prelude::FluentBuilder as _,
 };
 
 use crate::model::text::{FOLLOW_LOGS, LOG_TIME_UNAVAILABLE, PAUSE_FOLLOWING_LOGS, PAUSE_LOGS};
@@ -597,7 +597,7 @@ fn to_line_start(
 mod tests {
     use super::*;
     use gpui_kit::{
-        px, test::TestWindowExt as _, AppContext as _, Context, Render, TestAppContext,
+        AppContext as _, Context, Render, TestAppContext, px, test::TestWindowExt as _,
     };
 
     struct WrappedMessage;

@@ -5,7 +5,7 @@ use super::*;
 use canaveral_domain::ProjectImage;
 
 /// How often the images that nothing uses are counted.
-const INTERVAL: Duration = Duration::from_secs(60 * 60);
+const INTERVAL: Duration = Duration::from_hours(1);
 /// Images went before their week was over, for one that did not fit.
 const ROOM_MADE: &str = "host_executor_image_room_made";
 /// A copy cannot start because its image does not fit on this machine.

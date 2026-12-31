@@ -130,13 +130,13 @@ impl PlacementReconciler {
                 return Ok(ControlFlow::Continue(RemotePlacement::Release {
                     object,
                     replica,
-                }))
+                }));
             }
             LostAction::Replace => {
                 return Ok(ControlFlow::Continue(RemotePlacement::Replace {
                     object,
                     replica,
-                }))
+                }));
             }
             LostAction::FinishScaleDown => {
                 let finish = Mutation::FinishServiceScaleDown { object, replica };
@@ -196,11 +196,11 @@ async fn commit(store: &SqliteStore, actor: Actor, mutation: Mutation) -> Result
 #[cfg(test)]
 mod tests {
     use super::super::{
-        propose_command,
+        ImageLookup, PlacementReconciler, propose_command,
         routes::tests::{fixture, replicated_fixture},
-        submit_at, ImageLookup, PlacementReconciler,
+        submit_at,
     };
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use canaveral_domain::*;
     use canaveral_store::SqliteStore;
     use std::collections::BTreeMap;

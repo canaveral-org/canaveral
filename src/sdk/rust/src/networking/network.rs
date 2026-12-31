@@ -7,7 +7,8 @@
 //! stream is a lost connection, and the caller opens another.
 
 use crate::{
-    capability::{parse_event, within, CapabilitySession},
+    CanaveralClient, Error,
+    capability::{CapabilitySession, parse_event, within},
     client::Call,
     generated::routes::{CONNECT_SERVICE, OPEN_VM_SCREEN, OPEN_VM_SSH},
     generated::types::{
@@ -15,8 +16,7 @@ use crate::{
         NetworkEvent, NetworkOpen, NetworkOpenRequest, NetworkOpenRequestAccept,
         NetworkOpenRequestVariant1, NetworkOpenRequestVariant1Operation,
     },
-    transport::{invalid_frame, Frame, Socket},
-    CanaveralClient, Error,
+    transport::{Frame, Socket, invalid_frame},
 };
 use futures_util::Stream;
 use std::{
@@ -28,7 +28,7 @@ use std::{
 #[cfg(all(not(target_arch = "wasm32"), feature = "local-port"))]
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    time::{sleep_until, Duration, Instant},
+    time::{Duration, Instant, sleep_until},
 };
 use uuid::Uuid;
 

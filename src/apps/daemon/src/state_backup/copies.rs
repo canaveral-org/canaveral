@@ -5,8 +5,8 @@
 //! recovery key, so the machine that holds one cannot read it.
 
 use super::{
-    free, list, name, partial, prune, publish, refuse_without_room, remove_unfinished, sealed,
-    AHEAD, DIRECTORY, FETCHED,
+    AHEAD, DIRECTORY, FETCHED, free, list, name, partial, prune, publish, refuse_without_room,
+    remove_unfinished, sealed,
 };
 use crate::{local_cli::Failure, node_enrolment::now, private_file};
 use canaveral_domain::ErrorCode;
@@ -191,12 +191,11 @@ async fn fetch(
         }
         let (folder, started) = (directory.to_owned(), out.take());
         let file = on_disk(move || {
-            let mut file = match started {
-                Some(file) => file,
-                None => {
-                    refuse_without_room(part.size, free(&folder)?).map_err(io::Error::other)?;
-                    partial(&folder, FETCHED)?
-                }
+            let mut file = if let Some(file) = started {
+                file
+            } else {
+                refuse_without_room(part.size, free(&folder)?).map_err(io::Error::other)?;
+                partial(&folder, FETCHED)?
             };
             file.write_all(&bytes)?;
             Ok(file)

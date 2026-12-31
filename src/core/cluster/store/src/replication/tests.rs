@@ -18,11 +18,11 @@ mod tls_processes;
 mod two_store_approval;
 pub(super) mod vm_dispatch;
 use crate::{
-    tests::{bootstrap, edit, leader_test_command, read_installation, sign_in_command},
     CompactionOptions, OpenOptions, SqliteStore, StartupOptions,
+    tests::{bootstrap, edit, leader_test_command, read_installation, sign_in_command},
 };
 use canaveral_domain::{StorageResult, Store};
-use openraft::{async_runtime::WatchReceiver, RaftLogReader, ServerState};
+use openraft::{RaftLogReader, ServerState, async_runtime::WatchReceiver};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicBool, Ordering},
@@ -1445,7 +1445,7 @@ impl Group {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("seed {seed}: client service did not resume"))
+        .unwrap_or_else(|_| panic!("seed {seed}: client service did not resume"));
     }
 
     async fn close(mut self) {
@@ -1907,7 +1907,7 @@ async fn hostname_address_move_commits_with_a_current_majority_and_replays_on_re
             match group.node(leader).propose(moving.clone()).await {
                 Ok(outcome) => return (leader, outcome),
                 Err(StoreError::Unavailable) => {
-                    tokio::time::sleep(Duration::from_millis(100)).await
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
                 Err(error) => panic!("address move after restoring quorum: {error:?}"),
             }
@@ -2459,8 +2459,8 @@ async fn commit_joint_and_stop_the_leader(
 }
 
 #[tokio::test(start_paused = true)]
-async fn disjoint_transition_finishes_when_the_leader_stops_before_followers_learn_the_joint_commit(
-) {
+async fn disjoint_transition_finishes_when_the_leader_stops_before_followers_learn_the_joint_commit()
+ {
     let seed = 217;
     let mut group = Group::start_members(seed, 6, 3, GateMode::Test).await;
     let target = group.ids(&[3, 4, 5]);
@@ -2476,8 +2476,8 @@ async fn disjoint_transition_finishes_when_the_leader_stops_before_followers_lea
 }
 
 #[tokio::test(start_paused = true)]
-async fn manual_retry_finishes_a_disjoint_transition_after_the_leader_stops_before_followers_learn_the_joint_commit(
-) {
+async fn manual_retry_finishes_a_disjoint_transition_after_the_leader_stops_before_followers_learn_the_joint_commit()
+ {
     let seed = 218;
     let mut group = Group::start_members(seed, 6, 3, GateMode::Test).await;
     for store in group.nodes.iter().flatten() {
@@ -2560,8 +2560,8 @@ async fn restarted_leader_removed_by_its_uncommitted_final_configuration_commits
 }
 
 #[tokio::test(start_paused = true)]
-async fn joint_leader_replicates_to_a_voter_whose_uncommitted_final_configuration_removes_the_leader(
-) {
+async fn joint_leader_replicates_to_a_voter_whose_uncommitted_final_configuration_removes_the_leader()
+ {
     let seed = 220;
     let mut group = Group::start_members(seed, 6, 3, GateMode::Test).await;
     for store in group.nodes.iter().flatten() {
@@ -3495,11 +3495,11 @@ fn a_failed_joint_append_reports_a_committed_joint_configuration() {
         None
     );
     assert_eq!(
-        membership::committed_joint(&observed, &at(9, vec![old.clone(), old.clone()]), &voters),
+        membership::committed_joint(&observed, &at(9, vec![old.clone(), old]), &voters),
         None
     );
     assert_eq!(
-        membership::committed_joint(&observed, &at(11, vec![target.clone()]), &voters),
+        membership::committed_joint(&observed, &at(11, vec![target]), &voters),
         None
     );
 }
@@ -3844,8 +3844,8 @@ fn at(command: Command, at: u64) -> Command {
 
 /// The domain's durable clock on `store`.
 async fn durable_clock(store: &SqliteStore) -> canaveral_domain::Maintenance {
-    use canaveral_domain::persistence::{Reader, Record, RecordKey};
     use canaveral_domain::Maintenance;
+    use canaveral_domain::persistence::{Reader, Record, RecordKey};
     store
         .database
         .snapshot(|rows| {
@@ -4400,10 +4400,11 @@ async fn joint_leader_in_only_one_set_cannot_serve_clients() {
         Ok(Applied::Rejected(ErrorCode::VoterRequired).into())
     );
     assert_eq!(leader.barrier().await, Err(StoreError::Unavailable));
-    assert!(lane
-        .dispatch(group.identities[1], Request::Barrier, &mut None)
-        .await
-        .is_err());
+    assert!(
+        lane.dispatch(group.identities[1], Request::Barrier, &mut None)
+            .await
+            .is_err()
+    );
     let other = group.node(1).replication.as_ref().unwrap();
     assert!(matches!(
         other.dispatch(group.identities[0], Request::Barrier, &mut None).await,
@@ -4537,24 +4538,29 @@ async fn learner_has_own_node_operations() {
         .with_raft_state(|state| *state.vote_ref())
         .await
         .unwrap();
-    assert!(lane
-        .admits_learner(group.identities[2], vote)
-        .await
-        .unwrap());
-    assert!(!lane
-        .admits_learner(
-            PeerIdentity {
-                incarnation: 2,
-                ..group.identities[2]
-            },
-            vote
-        )
-        .await
-        .unwrap());
-    assert!(!lane
-        .admits_learner(group.identities[2], Vote::new_committed(900, group.id(0)))
-        .await
-        .unwrap());
+    assert!(
+        lane.admits_learner(group.identities[2], vote)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !lane
+            .admits_learner(
+                PeerIdentity {
+                    incarnation: 2,
+                    ..group.identities[2]
+                },
+                vote
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !lane
+            .admits_learner(group.identities[2], Vote::new_committed(900, group.id(0)))
+            .await
+            .unwrap()
+    );
     let revision = leader.view().await.unwrap().committed.revision.unwrap();
     let promoted = leader
         .transition(
@@ -4564,10 +4570,12 @@ async fn learner_has_own_node_operations() {
         .await
         .unwrap();
     group.applied(2, promoted.index).await;
-    assert!(!lane
-        .admits_learner(group.identities[2], vote)
-        .await
-        .unwrap());
+    assert!(
+        !lane
+            .admits_learner(group.identities[2], vote)
+            .await
+            .unwrap()
+    );
     assert!(learner.view().await.is_ok());
     group.close().await;
 }
@@ -4822,6 +4830,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::PriorityPreemption,
         ),
         (
+            serde_json::json!({"executor_slots": {"command": bare}}),
+            None,
+            CommandRules::ExecutorSlots,
+        ),
+        (
+            serde_json::json!({"executor_slots": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ExecutorSlots,
+        ),
+        (
             serde_json::json!({"service_rollouts": {"command": bare}}),
             None,
             CommandRules::ServiceRollouts,
@@ -4870,11 +4888,40 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
     }
     for (new, origin) in [
         (Prepared::local(command.clone()), None),
-        (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
+        (Prepared::proposed(command, Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::PriorityPreemption, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ExecutorSlots, .. } if forwarded_by == origin)
         );
+    }
+    let authority = LeaderCommandAuthority {
+        leader: peer,
+        term: 4,
+        membership: Revision {
+            term: 4,
+            leader: peer.node_id,
+            index: 4,
+        },
+    };
+    for (fields, executor_slots) in [
+        (
+            serde_json::json!({"authority": authority, "command": bare}),
+            false,
+        ),
+        (
+            serde_json::json!({
+                "authority": authority, "command": bare, "executor_slots": true,
+            }),
+            true,
+        ),
+    ] {
+        let encoded = serde_json::json!({"leader_intent": fields});
+        let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), encoded);
+        assert!(matches!(
+            decoded,
+            Prepared::LeaderIntent(request) if request.executor_slots == executor_slots
+        ));
     }
     // A rule this version does not know is refused, not read as an earlier one.
     for unknown in [
@@ -5353,10 +5400,12 @@ async fn durable_hold_defers_already_covered_snapshot_at_finish() {
     group.applied(1, position).await;
     let mut bytes = Vec::new();
     image.snapshot.read_to_end(&mut bytes).unwrap();
-    assert!(snapshot::current(&follower.database)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        snapshot::current(&follower.database)
+            .await
+            .unwrap()
+            .is_none()
+    );
     for held_at_finish in [true, false] {
         let mut incoming = None;
         assert!(matches!(
@@ -5408,10 +5457,12 @@ async fn durable_hold_defers_already_covered_snapshot_at_finish() {
         } else {
             assert!(matches!(result, Response::Snapshot(_)));
         }
-        assert!(snapshot::current(&follower.database)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            snapshot::current(&follower.database)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
     group.close().await;
 }
@@ -6126,7 +6177,7 @@ async fn slow_snapshot_install_keeps_channel_live_and_rechecks_removed_peer() {
         ),
         "seed {seed}: snapshot blocked unrelated RPC"
     );
-    for _ in 0..FRAME_TIMEOUT.as_secs() + 1 {
+    for _ in 0..=FRAME_TIMEOUT.as_secs() {
         tokio::time::advance(Duration::from_secs(1)).await;
         // Check real work between clock steps so simulated heartbeats cannot
         // fill the session before the scheduler runs its SQLite tasks.
@@ -6715,7 +6766,7 @@ async fn managed_joint_snapshot_round(seed: u64) {
     assert!(!trust.configuration.peers.contains_key(&removed));
     assert!(!trust.configuration.endpoints.contains_key(&removed));
 
-    let other = if leader == 0 { 1 } else { 0 };
+    let other = usize::from(leader == 0);
     group.applied(other, receipt.position.index).await;
     let expected = vec![BTreeSet::from([group.id(0), group.id(1)])];
     for index in 0..2 {
@@ -6826,10 +6877,12 @@ async fn managed_joint_snapshot_round(seed: u64) {
         })
     );
     assert_eq!(after.receipts, before.receipts);
-    assert!(after
-        .receipts
-        .values()
-        .any(|(_, _, saved)| *saved == receipt));
+    assert!(
+        after
+            .receipts
+            .values()
+            .any(|(_, _, saved)| *saved == receipt)
+    );
     let restored = receiver
         .committed_trust_evidence(receipt.position)
         .await
@@ -7080,12 +7133,14 @@ async fn membership_policy_screens_every_operation() {
         .apply_membership(grant.operation_id, revision)
         .await
         .unwrap();
-    assert!(leader
-        .committed_trust_evidence(staged.position)
-        .await
-        .unwrap()
-        .trust_bundle
-        .contains_key(&learner.identity.node_id));
+    assert!(
+        leader
+            .committed_trust_evidence(staged.position)
+            .await
+            .unwrap()
+            .trust_bundle
+            .contains_key(&learner.identity.node_id)
+    );
     let revision = leader.view().await.unwrap().committed.revision.unwrap();
     let remove = MembershipIntent {
         operation_id: Uuid::from_u128(401),
@@ -7105,12 +7160,14 @@ async fn membership_policy_screens_every_operation() {
         .apply_membership(remove.operation_id, revision)
         .await
         .unwrap();
-    assert!(!leader
-        .committed_trust_evidence(removed.position)
-        .await
-        .unwrap()
-        .trust_bundle
-        .contains_key(&learner.identity.node_id));
+    assert!(
+        !leader
+            .committed_trust_evidence(removed.position)
+            .await
+            .unwrap()
+            .trust_bundle
+            .contains_key(&learner.identity.node_id)
+    );
     managed.close().await;
 
     let managed = Group::start_group(242, 3, GateMode::Test, true).await;
@@ -7419,7 +7476,7 @@ async fn retained_evidence_keeps_evicted_anchor_and_receipts_remain_bounded() {
         },
         addresses: Vec::new(),
     };
-    for seq in 0..129u128 {
+    for seq in 0..129_u128 {
         let intent = MembershipIntent {
             operation_id: Uuid::from_u128(700 + seq),
             expected_revision: revision,
@@ -7448,21 +7505,27 @@ async fn retained_evidence_keeps_evicted_anchor_and_receipts_remain_bounded() {
         .run(|handle| {
             let state = control_state(&handle.connection)?;
             assert_eq!(state.receipts.len(), 128);
-            assert!(state
-                .receipts
-                .values()
-                .all(|(intent, ..)| intent.operation_id != Uuid::from_u128(700)));
+            assert!(
+                state
+                    .receipts
+                    .values()
+                    .all(|(intent, ..)| intent.operation_id != Uuid::from_u128(700))
+            );
             assert_eq!(state.evidence.len(), 16);
             let evidence = state.evidence.first_key_value().unwrap().1;
             let predecessor = evidence.predecessor.as_ref().unwrap();
-            assert!(!state
-                .evidence
-                .contains_key(&predecessor.revision.unwrap().index));
-            assert!(evidence
-                .predecessor_trust_bundle
-                .as_ref()
-                .unwrap()
-                .contains_key(&Uuid::from_u128(100)));
+            assert!(
+                !state
+                    .evidence
+                    .contains_key(&predecessor.revision.unwrap().index)
+            );
+            assert!(
+                evidence
+                    .predecessor_trust_bundle
+                    .as_ref()
+                    .unwrap()
+                    .contains_key(&Uuid::from_u128(100))
+            );
             Ok(())
         })
         .await
@@ -7911,10 +7974,12 @@ async fn leaf_rotation_waits_for_offline_learner_to_apply_overlap() {
         let store = group.node(index);
         let watch = store.applied_trust();
         assert_eq!(watch.borrow().leaf_pins[&group.id(0)], new);
-        assert!(!watch
-            .borrow()
-            .alternate_leaf_pins
-            .contains_key(&group.id(0)));
+        assert!(
+            !watch
+                .borrow()
+                .alternate_leaf_pins
+                .contains_key(&group.id(0))
+        );
     }
     group.close().await;
 }
@@ -8060,7 +8125,7 @@ async fn aborted_receipt_and_endpoint_survive_new_leader_and_snapshot() {
 struct UnexpectedDomainEffect;
 
 impl MembershipDomainEffect for UnexpectedDomainEffect {
-    fn version(&self) -> &str {
+    fn version(&self) -> &'static str {
         "mismatched-fixture/1"
     }
 
@@ -8321,6 +8386,7 @@ async fn inherited_intent_cannot_authorize_a_leader_command() {
     let payload = Prepared::LeaderConfirmation {
         intent,
         request: Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: command.clone(),
         }),
@@ -8421,12 +8487,14 @@ async fn leader_command_apply_rolls_back_local_cutoff() {
             .unwrap(),
         None
     );
-    assert!(store
-        .database
-        .snapshot(move |rows| rows.get(&RecordKey::Session(verifier)))
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .database
+            .snapshot(move |rows| rows.get(&RecordKey::Session(verifier)))
+            .await
+            .unwrap()
+            .is_none()
+    );
     group.close().await;
 }
 
@@ -8440,7 +8508,11 @@ async fn leader_command_can_confirm_after_an_intent_snapshot() {
     let store = group.node(0);
     let command = leader_test_command();
     let authority = store.leader_command_authority().await.unwrap();
-    let request = Box::new(LeaderCommand { authority, command });
+    let request = Box::new(LeaderCommand {
+        executor_slots: false,
+        authority,
+        command,
+    });
     let staged = store
         .raft
         .client_write(Prepared::LeaderIntent(request.clone()))
@@ -8550,7 +8622,7 @@ async fn leader_command_can_confirm_after_an_intent_snapshot() {
 struct EligibleControlFixture;
 
 impl MembershipDomainEffect for EligibleControlFixture {
-    fn version(&self) -> &str {
+    fn version(&self) -> &'static str {
         "test-control-eligibility/1"
     }
 
@@ -8575,8 +8647,8 @@ impl MembershipDomainEffect for EligibleControlFixture {
         identity: PeerIdentity,
         _: LogPosition,
     ) -> canaveral_domain::StorageResult<()> {
-        use canaveral_domain::persistence::Record;
         use canaveral_domain::Resource;
+        use canaveral_domain::persistence::Record;
         let key = test_node_key(identity.node_id);
         let Some(Record::Resource(Resource::Node(mut node))) = rows.get(&key)? else {
             return Err(StoreError::Corrupt);
@@ -8774,16 +8846,18 @@ async fn forwarded_node_actors_require_self_or_an_explicit_committed_voter_relay
         incarnation: 1,
     };
     let proposal = |actor, at| Request::Propose(report(Actor::Node(actor), actor, at));
-    assert!(lane
-        .dispatch(from, proposal(own, 4_810), &mut None)
-        .await
-        .is_ok());
-    assert!(lane
-        .dispatch(from, proposal(member, 4_811), &mut None)
-        .await
-        .is_err());
-    assert!(lane
-        .dispatch(
+    assert!(
+        lane.dispatch(from, proposal(own, 4_810), &mut None)
+            .await
+            .is_ok()
+    );
+    assert!(
+        lane.dispatch(from, proposal(member, 4_811), &mut None)
+            .await
+            .is_err()
+    );
+    assert!(
+        lane.dispatch(
             from,
             proposal(
                 NodeActor {
@@ -8795,28 +8869,33 @@ async fn forwarded_node_actors_require_self_or_an_explicit_committed_voter_relay
             &mut None
         )
         .await
-        .is_err());
+        .is_err()
+    );
     // Without a gate rule, admission alone allows a voter's relay.
-    assert!(lane
-        .dispatch(from, proposal(worker, 4_813), &mut None)
-        .await
-        .is_ok());
+    assert!(
+        lane.dispatch(from, proposal(worker, 4_813), &mut None)
+            .await
+            .is_ok()
+    );
     // A gate rule for another sender narrows the voter's relay, and a
     // learner cannot relay even when the gate names it.
     *group.gates[0].relay_node.lock().unwrap() = Some((learner_identity, worker));
-    assert!(lane
-        .dispatch(from, proposal(worker, 4_814), &mut None)
-        .await
-        .is_err());
-    assert!(lane
-        .dispatch(learner_identity, proposal(worker, 4_815), &mut None)
-        .await
-        .is_err());
+    assert!(
+        lane.dispatch(from, proposal(worker, 4_814), &mut None)
+            .await
+            .is_err()
+    );
+    assert!(
+        lane.dispatch(learner_identity, proposal(worker, 4_815), &mut None)
+            .await
+            .is_err()
+    );
     *group.gates[0].relay_node.lock().unwrap() = Some((from, worker));
-    assert!(lane
-        .dispatch(from, proposal(worker, 4_816), &mut None)
-        .await
-        .is_ok());
+    assert!(
+        lane.dispatch(from, proposal(worker, 4_816), &mut None)
+            .await
+            .is_ok()
+    );
     group.close().await;
 }
 
@@ -9228,10 +9307,11 @@ async fn successor_commits_confirmation_without_a_receipt_from_the_deposed_leade
             .unwrap();
         assert_eq!(receipt.applied, inherited);
         assert_eq!(node.renewal_commit_evidence(inherited).await.unwrap(), None);
-        assert!(node
-            .sign_renewal(&receipt, |_, _| unreachable!())
-            .await
-            .is_err());
+        assert!(
+            node.sign_renewal(&receipt, |_, _| unreachable!())
+                .await
+                .is_err()
+        );
     }
     group.close().await;
 }
@@ -9247,8 +9327,8 @@ fn renewal_test_command() -> Command {
 
 #[tokio::test]
 async fn apply_retains_identical_renewals_from_two_same_term_leaders() {
-    use crate::raft::{Backend, Entry, LogId, Member, Payload};
     use crate::OpenMode;
+    use crate::raft::{Backend, Entry, LogId, Member, Payload};
     use openraft::storage::{IOFlushed, RaftLogStorage, RaftStateMachine};
     use openraft::type_config::TypeConfigExt;
 
@@ -9309,6 +9389,7 @@ async fn apply_retains_identical_renewals_from_two_same_term_leaders() {
             membership: Revision::from_log_id(membership_id),
         };
         let request = Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: command.clone(),
         });
@@ -9631,10 +9712,12 @@ async fn renewal_roster_refusal_survives_suffix_overwrite_and_reopen() {
         },
         addresses: vec![],
     };
-    assert!(source
-        .add_learner(peer, authority.membership)
-        .await
-        .is_err());
+    assert!(
+        source
+            .add_learner(peer, authority.membership)
+            .await
+            .is_err()
+    );
     group.gates[0]
         .renewal_clock_step
         .store(1, Ordering::Release);
@@ -9755,6 +9838,7 @@ async fn leader_command_term_round(seed: u64) {
     let store = group.node(0);
     let authority = store.leader_command_authority().await.unwrap();
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: leader_test_command(),
     });
@@ -9807,6 +9891,7 @@ async fn leader_command_term_round(seed: u64) {
     store
         .raft
         .client_write(Prepared::LeaderIntent(Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: leader_test_command(),
         })))
@@ -9817,11 +9902,13 @@ async fn leader_command_term_round(seed: u64) {
     assert_eq!(group.leader(usize::MAX).await, 0);
     let restored = group.node(0);
     assert!(restored.leader_command_authority().await.unwrap().term > authority.term);
-    assert!(restored
-        .database
-        .run(|handle| { Ok(super::pending(&handle.connection)?.is_none()) })
-        .await
-        .unwrap());
+    assert!(
+        restored
+            .database
+            .run(|handle| { Ok(super::pending(&handle.connection)?.is_none()) })
+            .await
+            .unwrap()
+    );
     group.close().await;
 }
 
@@ -9838,13 +9925,15 @@ async fn archived_checkpoint_requires_a_majority_of_three_voters() {
     assert!(super::archive::valid_signatures(&evidence, &majority));
     signatures.pop_last();
     assert!(!super::archive::valid_signatures(&evidence, &signatures));
-    assert!(store
-        .archive_trust_checkpoint(TrustCheckpointArchive {
-            position: at,
-            signatures,
-        })
-        .await
-        .is_err());
+    assert!(
+        store
+            .archive_trust_checkpoint(TrustCheckpointArchive {
+                position: at,
+                signatures,
+            })
+            .await
+            .is_err()
+    );
     assert_eq!(missing, group.id(2));
     group.stop(2).await;
     let store = group.node(0);
@@ -10103,6 +10192,7 @@ async fn invalid_pending_intent_and_archived_signature_refuse_snapshot_preflight
     store
         .raft
         .client_write(Prepared::LeaderIntent(Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: leader_test_command(),
         })))
@@ -10111,10 +10201,10 @@ async fn invalid_pending_intent_and_archived_signature_refuse_snapshot_preflight
     let mut image = snapshot::build(&store.database).await.unwrap();
     let mut wrong_signature =
         snapshot::rewrite_test_header(&mut image.snapshot, store.marker(), |header| {
-            let signatures = header["control"]["evidence"][at.index.to_string()]
-                ["archived_signatures"]
-                .as_object_mut()
-                .unwrap();
+            let signatures =
+                header["control"]["evidence"][at.index.to_string()]["archived_signatures"]
+                    .as_object_mut()
+                    .unwrap();
             let signature = signatures.values_mut().next().unwrap();
             signature[12] = serde_json::json!(signature[12].as_u64().unwrap() ^ 1);
         });
@@ -10168,13 +10258,15 @@ async fn bare_classified_command_is_refused_by_apply_on_every_replica() {
     assert_eq!(response.response, Some(rejected_leader_command()));
     for index in 0..3 {
         group.applied(index, response.log_id.index).await;
-        assert!(group
-            .node(index)
-            .database
-            .snapshot(move |rows| rows.get(&RecordKey::Session(verifier)))
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            group
+                .node(index)
+                .database
+                .snapshot(move |rows| rows.get(&RecordKey::Session(verifier)))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
     group.close().await;
 }
@@ -10455,13 +10547,15 @@ async fn revoked_raft_learner_fences_domain_removal_and_reenrolment_until_depart
         .apply_membership(departure.operation_id, revision)
         .await
         .unwrap();
-    assert!(!store
-        .view()
-        .await
-        .unwrap()
-        .committed
-        .peers
-        .contains_key(&id));
+    assert!(
+        !store
+            .view()
+            .await
+            .unwrap()
+            .committed
+            .peers
+            .contains_key(&id)
+    );
     let Outcome::V1(Applied::Resource(Resource::Node(replaced))) =
         store.propose(enrol).await.unwrap()
     else {
@@ -10633,10 +10727,12 @@ async fn oversized_keyed_renewal_is_rejected_without_stalling_apply() {
         canaveral_domain::Applied::Rejected(canaveral_domain::ErrorCode::ReceiptQuotaExceeded)
             .into()
     );
-    assert!(store
-        .lookup_renewal_confirmation(authority.term, &oversized)
-        .await
-        .is_err());
+    assert!(
+        store
+            .lookup_renewal_confirmation(authority.term, &oversized)
+            .await
+            .is_err()
+    );
     let receipt = store
         .propose_leader_command(authority, valid.clone())
         .await
@@ -10671,11 +10767,13 @@ async fn batched_retirement_rolls_back_and_removes_only_matching_signing_evidenc
             .propose_leader_command(authority, command.clone())
             .await
             .unwrap();
-        assert!(store
-            .renewal_commit_evidence(receipt.applied)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            store
+                .renewal_commit_evidence(receipt.applied)
+                .await
+                .unwrap()
+                .is_some()
+        );
         receipts.push((key, command, receipt.applied));
     }
     let keys = [receipts[0].0, receipts[2].0];
@@ -10747,11 +10845,13 @@ async fn active_renewal_receipts_survive_churn_snapshot_and_restart_until_retire
             .applied,
         original.applied
     );
-    assert!(store
-        .renewal_commit_evidence(original.applied)
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        store
+            .renewal_commit_evidence(original.applied)
+            .await
+            .unwrap()
+            .is_some()
+    );
 
     let directory = tempfile::tempdir().unwrap();
     let marker = StoreMarker {
@@ -10939,11 +11039,13 @@ async fn renewal_lookup_keeps_interleaved_confirmations_and_refuses_after_prune(
     snapshot::install(&store.database, local_image.meta, local_image.snapshot)
         .await
         .unwrap();
-    assert!(store
-        .renewal_commit_evidence(a.applied)
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        store
+            .renewal_commit_evidence(a.applied)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let image = snapshot::build(&store.database).await.unwrap();
     let directory = tempfile::tempdir().unwrap();
     let marker = StoreMarker {
@@ -11190,9 +11292,11 @@ async fn pinned_three_voters_reopen_and_apply_a_current_term_entry() {
     }
     let mut backend = crate::raft::Backend(group.node(0).database.clone());
     let prefix = backend.try_get_log_entries(..).await.unwrap();
-    assert!(prefix
-        .iter()
-        .any(|entry| matches!(entry.payload, crate::raft::Payload::Control(..))));
+    assert!(
+        prefix
+            .iter()
+            .any(|entry| matches!(entry.payload, crate::raft::Payload::Control(..)))
+    );
     for follower in 1..3 {
         group
             .network
@@ -11220,9 +11324,11 @@ async fn pinned_three_voters_reopen_and_apply_a_current_term_entry() {
             .await
             .unwrap();
     }
-    assert!((1..3).all(|follower| group
-        .network
-        .prefix_was_replayed(group.id(0), group.id(follower))));
+    assert!((1..3).all(|follower| {
+        group
+            .network
+            .prefix_was_replayed(group.id(0), group.id(follower))
+    }));
     group.close().await;
 }
 
@@ -11475,27 +11581,33 @@ async fn clock_requires_the_current_leaders_proof() {
         leader.propose(tick.clone()).await.unwrap(),
         rejected_leader_command()
     );
-    assert!(leader
-        .propose_leader_command(stale, tick.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(stale, tick.clone())
+            .await
+            .is_err()
+    );
     let authority = leader.leader_command_authority().await.unwrap();
     let learner = group.node(learner_index);
     assert!(learner.leader_command_authority().await.is_err());
-    assert!(learner
-        .propose_leader_command(authority, tick.clone())
-        .await
-        .is_err());
-    assert!(learner
-        .propose_leader_command(
-            LeaderCommandAuthority {
-                leader: group.identities[learner_index],
-                ..authority
-            },
-            tick.clone(),
-        )
-        .await
-        .is_err());
+    assert!(
+        learner
+            .propose_leader_command(authority, tick.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        learner
+            .propose_leader_command(
+                LeaderCommandAuthority {
+                    leader: group.identities[learner_index],
+                    ..authority
+                },
+                tick.clone(),
+            )
+            .await
+            .is_err()
+    );
     assert_eq!(durable_clock(learner).await.at, at);
     let Command::V2(mut foreign) = tick.clone();
     foreign.actor = canaveral_domain::Actor::Anonymous;
@@ -11503,10 +11615,12 @@ async fn clock_requires_the_current_leaders_proof() {
         leader.propose(Command::V2(foreign.clone())).await.unwrap(),
         rejected_leader_command()
     );
-    assert!(leader
-        .propose_leader_command(authority, Command::V2(foreign))
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, Command::V2(foreign))
+            .await
+            .is_err()
+    );
     assert_eq!(committed_clock(leader).await, at);
     for _ in 0..2 {
         assert_eq!(
@@ -11531,22 +11645,26 @@ async fn clock_requires_the_current_leaders_proof() {
         group.node(1).propose(tick.clone()).await.unwrap(),
         rejected_leader_command()
     );
-    assert!(leader
-        .replication
-        .as_ref()
-        .unwrap()
-        .dispatch(
-            group.identities[1],
-            Request::Propose(tick.clone()),
-            &mut None
-        )
-        .await
-        .is_err());
+    assert!(
+        leader
+            .replication
+            .as_ref()
+            .unwrap()
+            .dispatch(
+                group.identities[1],
+                Request::Propose(tick.clone()),
+                &mut None
+            )
+            .await
+            .is_err()
+    );
     let follower = group.node(1);
-    assert!(follower
-        .propose_leader_command(authority, tick.clone())
-        .await
-        .is_err());
+    assert!(
+        follower
+            .propose_leader_command(authority, tick.clone())
+            .await
+            .is_err()
+    );
     assert_eq!(committed_clock(leader).await, at);
     assert_caller_time_moves_nothing(&group, at).await;
     for _ in 0..2 {
@@ -11580,18 +11698,20 @@ async fn a_deposed_leader_cannot_move_the_clock() {
     let successor = group.leader(0).await;
     assert_eq!(drive_clock_once(&group).await, [successor], "seed {seed}");
     let late = clock_tick(at + 1);
-    assert!(old
-        .propose_leader_command(deposed, late.clone())
-        .await
-        .is_err());
+    assert!(
+        old.propose_leader_command(deposed, late.clone())
+            .await
+            .is_err()
+    );
     assert_eq!(committed_clock(group.node(successor)).await, at + 2);
 
     partition(false);
     group.converge(successor).await;
-    assert!(old
-        .propose_leader_command(deposed, clock_tick(at + 2))
-        .await
-        .is_err());
+    assert!(
+        old.propose_leader_command(deposed, clock_tick(at + 2))
+            .await
+            .is_err()
+    );
     // A tick that was already counted moves nothing, whoever repeats it.
     let current = group.node(successor);
     let authority = current.leader_command_authority().await.unwrap();
@@ -11639,7 +11759,7 @@ async fn assert_caller_time_moves_nothing(group: &Group, at: u64) {
     use crate::tests::{command, initialise, operator};
     use canaveral_domain::{
         Actor, Applied, Collection, Command, CredentialKind, JoinToken, JoinTokenState, Mutation,
-        Query, QueryKind, Resource, SetupGrant, Subject, View, RECEIPT_REPLAY_WINDOW,
+        Query, QueryKind, RECEIPT_REPLAY_WINDOW, Resource, SetupGrant, Subject, View,
     };
 
     let leader = group.node(0);
@@ -11863,6 +11983,7 @@ fn loss_fixture_entries(
 ) -> [crate::raft::Entry; 3] {
     use crate::raft::{Entry, LogId, Payload};
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: leader_test_command(),
     });
@@ -11989,10 +12110,12 @@ async fn loss_deferral_keeps_prefix_probes_independent_and_requires_durable_retr
     let command = leader_test_command();
     let Command::V2(mut unidentified) = command.clone();
     unidentified.operation = None;
-    assert!(leader
-        .propose_leader_command(authority, Command::V2(unidentified))
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, Command::V2(unidentified))
+            .await
+            .is_err()
+    );
     // The local-leader path is the only one that admits this command class.
     for replica in 0..3 {
         assert_eq!(
@@ -12000,11 +12123,13 @@ async fn loss_deferral_keeps_prefix_probes_independent_and_requires_durable_retr
             rejected_leader_command()
         );
     }
-    assert!(group
-        .node(1)
-        .propose_leader_command(authority, command.clone())
-        .await
-        .is_err());
+    assert!(
+        group
+            .node(1)
+            .propose_leader_command(authority, command.clone())
+            .await
+            .is_err()
+    );
     let proposal = leader.propose_leader_command(authority, command.clone());
     let unblock = async {
         for replica in 1..3 {
@@ -12251,10 +12376,12 @@ async fn loss_admission_rechecks_applied_grant_revision_and_clock_origin() {
     *gate.loss_bounds.lock().unwrap() = Some([Some(2), Some(5), Some(100)]);
     let command = leader_test_command();
     // The first current-term quorum barrier establishes the anchor.
-    assert!(leader
-        .propose_leader_command(authority, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, command.clone())
+            .await
+            .is_err()
+    );
     loss_clock(gate, 100, 20);
     let Command::V2(mut grant) = renewal_test_command();
     let canaveral_domain::Mutation::SignIn { verifier, .. } = &mut grant.mutation else {
@@ -12277,10 +12404,12 @@ async fn loss_admission_rechecks_applied_grant_revision_and_clock_origin() {
     ));
     loss_clock(gate, 100, 24);
     let before = leader.health().await.unwrap().last_applied;
-    assert!(leader
-        .propose_leader_command(authority, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, command.clone())
+            .await
+            .is_err()
+    );
     assert_eq!(leader.health().await.unwrap().last_applied, before);
     for replica in 1..3 {
         group.applied(replica, grant.applied.index).await;
@@ -12299,10 +12428,12 @@ async fn loss_admission_rechecks_applied_grant_revision_and_clock_origin() {
 
     loss_clock(gate, 100, 25);
     *gate.loss_bounds.lock().unwrap() = Some([Some(2), None, Some(100)]);
-    assert!(leader
-        .propose_leader_command(authority, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, command.clone())
+            .await
+            .is_err()
+    );
     *gate.loss_bounds.lock().unwrap() = Some([Some(2), Some(5), Some(100)]);
     let lane = leader.replication.as_ref().unwrap();
     for change in ["revision", "origin", "uncertain"] {
@@ -12344,25 +12475,31 @@ async fn loss_admission_rechecks_applied_grant_revision_and_clock_origin() {
             None
         );
         if change == "origin" {
-            assert!(leader
-                .propose_leader_command(authority, command.clone())
-                .await
-                .is_err());
+            assert!(
+                leader
+                    .propose_leader_command(authority, command.clone())
+                    .await
+                    .is_err()
+            );
             loss_clock(gate, 200, 1_005);
         }
     }
     // The failed phase must invalidate the old anchor even if the same
     // origin reappears before another request samples the clock.
     loss_clock(gate, 200, 1_010);
-    assert!(leader
-        .propose_leader_command(authority, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, command.clone())
+            .await
+            .is_err()
+    );
     loss_clock(gate, 300, 2_000);
-    assert!(leader
-        .propose_leader_command(authority, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, command.clone())
+            .await
+            .is_err()
+    );
     loss_clock(gate, 300, 2_005);
     let receipt = leader
         .propose_leader_command(authority, command.clone())
@@ -12434,10 +12571,12 @@ async fn loss_clock_change_after_preflight_stops_before_storage_credit() {
         elapsed_nanos: 100,
     });
     let command = leader_test_command();
-    assert!(leader
-        .propose_leader_command(authority, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(authority, command.clone())
+            .await
+            .is_err()
+    );
     leader
         .raft
         .wait(Some(TEST_TIMEOUT))
@@ -12464,10 +12603,12 @@ async fn loss_clock_change_after_preflight_stops_before_storage_credit() {
         None
     );
     *group.gates[0].loss_bounds.lock().unwrap() = Some([Some(2), Some(5), None]);
-    assert!(leader
-        .propose_leader_command(next, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(next, command.clone())
+            .await
+            .is_err()
+    );
     loss_clock(&group.gates[0], 304, 105);
     assert!(leader.propose_leader_command(next, command).await.is_ok());
     group.close().await;
@@ -12482,11 +12623,13 @@ async fn fresh_loss_waits_from_each_new_leaders_installation() {
     for gate in &group.gates {
         *gate.loss_bounds.lock().unwrap() = Some([Some(2), Some(5), None]);
     }
-    assert!(group
-        .node(0)
-        .propose_leader_command(first, command.clone())
-        .await
-        .is_err());
+    assert!(
+        group
+            .node(0)
+            .propose_leader_command(first, command.clone())
+            .await
+            .is_err()
+    );
     group.gates[0]
         .postpone_campaign
         .store(true, Ordering::Release);
@@ -12498,11 +12641,13 @@ async fn fresh_loss_waits_from_each_new_leaders_installation() {
     loss_clock(&group.gates[1], 101, 100);
     let second = group.node(1).leader_command_authority().await.unwrap();
     assert!(second.term > first.term);
-    assert!(group
-        .node(1)
-        .propose_leader_command(second, command.clone())
-        .await
-        .is_err());
+    assert!(
+        group
+            .node(1)
+            .propose_leader_command(second, command.clone())
+            .await
+            .is_err()
+    );
     group.restart(0).await;
     let through = group.node(1).leader_barrier().await.unwrap().through.index;
     group.applied(0, through).await;
@@ -12515,11 +12660,13 @@ async fn fresh_loss_waits_from_each_new_leaders_installation() {
     loss_clock(&group.gates[2], 102, 500);
     let third = group.node(2).leader_command_authority().await.unwrap();
     assert!(third.term > second.term);
-    assert!(group
-        .node(2)
-        .propose_leader_command(third, command.clone())
-        .await
-        .is_err());
+    assert!(
+        group
+            .node(2)
+            .propose_leader_command(third, command.clone())
+            .await
+            .is_err()
+    );
     loss_clock(&group.gates[2], 102, 505);
     let receipt = group
         .node(2)
@@ -12605,10 +12752,12 @@ async fn fresh_loss_waits_across_renewal_catchup_restart_and_elections() {
     let installation = 100;
     for now in [installation, installation + wait - 1] {
         loss_clock(&group.gates[1], 101, now);
-        assert!(leader
-            .propose_leader_command(second, command.clone())
-            .await
-            .is_err());
+        assert!(
+            leader
+                .propose_leader_command(second, command.clone())
+                .await
+                .is_err()
+        );
     }
 
     group.restart(0).await;
@@ -12659,10 +12808,12 @@ async fn fresh_loss_waits_across_renewal_catchup_restart_and_elections() {
 
     // The later renewal moves the loss boundary past the installation's wait.
     loss_clock(&group.gates[1], 101, renewed_at + wait - 1);
-    assert!(leader
-        .propose_leader_command(second, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(second, command.clone())
+            .await
+            .is_err()
+    );
 
     let caught_up_at = 300;
     loss_clock(&group.gates[2], 102, caught_up_at);
@@ -12698,10 +12849,12 @@ async fn fresh_loss_waits_across_renewal_catchup_restart_and_elections() {
     let installation = 500;
     for now in [installation, installation + wait - 1] {
         loss_clock(&group.gates[2], 102, now);
-        assert!(leader
-            .propose_leader_command(third, command.clone())
-            .await
-            .is_err());
+        assert!(
+            leader
+                .propose_leader_command(third, command.clone())
+                .await
+                .is_err()
+        );
     }
     assert_eq!(
         leader.lookup_loss_outcome(command.clone()).await.unwrap(),
@@ -12807,19 +12960,21 @@ async fn held_loss_slot_survives_compaction_with_or_without_leader_change() {
         group.stop(1).await;
         pause.resume.notify_one();
         hold_loss(group.node(2), false).await;
-        let (_, receipt) = write.await.unwrap().unwrap();
+        let ((), receipt) = write.await.unwrap().unwrap();
         assert_eq!(receipt.applied.index, slot);
         // The release worker must actually attempt to collect witnesses
         // while voter 1 is absent, even on a paused Tokio clock.
         tokio::time::sleep(Duration::from_secs(5)).await;
-        assert!(group
-            .node(0)
-            .replication
-            .as_ref()
-            .unwrap()
-            .release_loss_prefix_once()
-            .await
-            .is_err());
+        assert!(
+            group
+                .node(0)
+                .replication
+                .as_ref()
+                .unwrap()
+                .release_loss_prefix_once()
+                .await
+                .is_err()
+        );
 
         assert_eq!(
             group.node(0).oldest_retained_loss_slot().await.unwrap(),
@@ -12893,11 +13048,13 @@ async fn held_loss_slot_survives_compaction_with_or_without_leader_change() {
             assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::WouldBlock));
             survivor.raft.trigger().snapshot().await.unwrap();
             survivor.raft.trigger().purge_log(through).await.unwrap();
-            assert!(!crate::raft::Backend(survivor.database.clone())
-                .try_get_log_entries(slot..=slot)
-                .await
-                .unwrap()
-                .is_empty());
+            assert!(
+                !crate::raft::Backend(survivor.database.clone())
+                    .try_get_log_entries(slot..=slot)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
         }
 
         let leader = if replace_leader {
@@ -12947,11 +13104,13 @@ async fn a_regaining_leader_restarts_the_loss_wait_without_a_clock_restart() {
     let (mut group, first) = make_loss_group(seed, tempfile::tempdir().unwrap()).await;
     let command = leader_test_command();
     *group.gates[0].loss_bounds.lock().unwrap() = Some([Some(2), Some(5), None]);
-    assert!(group
-        .node(0)
-        .propose_leader_command(first, command.clone())
-        .await
-        .is_err());
+    assert!(
+        group
+            .node(0)
+            .propose_leader_command(first, command.clone())
+            .await
+            .is_err()
+    );
     loss_clock(&group.gates[0], 100, 15);
     group.gates[0]
         .postpone_campaign
@@ -12978,11 +13137,13 @@ async fn a_regaining_leader_restarts_the_loss_wait_without_a_clock_restart() {
     assert_eq!(group.leader(1).await, 0);
     let regained = group.node(0).leader_command_authority().await.unwrap();
     assert!(regained.term > second.term);
-    assert!(group
-        .node(0)
-        .propose_leader_command(regained, command.clone())
-        .await
-        .is_err());
+    assert!(
+        group
+            .node(0)
+            .propose_leader_command(regained, command.clone())
+            .await
+            .is_err()
+    );
     loss_clock(&group.gates[0], 100, 20);
     assert!(matches!(
         group
@@ -13336,11 +13497,13 @@ async fn the_loss_byte_budget_blocks_local_and_forwarded_writes_but_preserves_re
             Err(StoreError::LossRetentionFull)
         );
     }
-    assert!(crate::raft::Backend(leader.database.clone())
-        .try_get_log_entries(receipt.applied.index + 1..)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        crate::raft::Backend(leader.database.clone())
+            .try_get_log_entries(receipt.applied.index + 1..)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     group.restart(2).await;
     group.applied(2, receipt.applied.index).await;
     wait_loss_release(&group).await;
@@ -13912,11 +14075,13 @@ async fn loss_history_binds_both_assigned_phases_and_refuses_overwritten_evidenc
     let result = snapshot::build(&follower.database).await;
     assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::WouldBlock));
     assert!(backend.purge(intent.log_id).await.is_err());
-    assert!(follower
-        .assigned_configuration(loss_entry_identity(&intent))
-        .await
-        .unwrap()
-        .is_some());
+    assert!(
+        follower
+            .assigned_configuration(loss_entry_identity(&intent))
+            .await
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
         follower
             .historical_loss_pins(id.position.index)
@@ -14192,11 +14357,13 @@ async fn loss_history_retires_only_committed_slot_and_rolls_back_on_apply_error(
         ))
         .await
         .unwrap();
-    assert!(follower
-        .historical_loss_pins(first.index)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        follower
+            .historical_loss_pins(first.index)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let neighbor_only = pin_summary(1, &[(neighbor.index, subject)]);
     assert_eq!(follower.loss_pin_summary().await.unwrap(), neighbor_only);
     assert_eq!(
@@ -14210,13 +14377,15 @@ async fn loss_history_retires_only_committed_slot_and_rolls_back_on_apply_error(
     // Failing after resolving the neighbor's slot rolls back its retirement.
     let mut invalid = conflicts[2].clone();
     invalid.log_id.index += 2;
-    assert!(backend
-        .apply(futures_util::stream::iter([
-            Ok((conflicts[2].clone(), None)),
-            Ok((invalid, None))
-        ]))
-        .await
-        .is_err());
+    assert!(
+        backend
+            .apply(futures_util::stream::iter([
+                Ok((conflicts[2].clone(), None)),
+                Ok((invalid, None))
+            ]))
+            .await
+            .is_err()
+    );
     assert_eq!(
         follower
             .historical_loss_pins(neighbor.index)
@@ -14238,11 +14407,13 @@ async fn loss_history_retires_only_committed_slot_and_rolls_back_on_apply_error(
         ))]))
         .await
         .unwrap();
-    assert!(follower
-        .historical_loss_pins(neighbor.index)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        follower
+            .historical_loss_pins(neighbor.index)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         follower.loss_pin_summary().await.unwrap(),
         pin_summary(0, &[])
@@ -14342,15 +14513,17 @@ async fn loss_history_crash_child() {
         .await
         .unwrap();
     let vote = backend.read_vote().await.unwrap().unwrap();
-    assert!(super::persistence::admit_local(
-        &store.database,
-        local,
-        vote,
-        vec![staged[0].payload.clone()]
-    )
-    .await
-    .unwrap()
-    .is_some());
+    assert!(
+        super::persistence::admit_local(
+            &store.database,
+            local,
+            vote,
+            vec![staged[0].payload.clone()]
+        )
+        .await
+        .unwrap()
+        .is_some()
+    );
     backend
         .append(vec![staged[0].clone()], IOFlushed::noop())
         .await
@@ -14378,15 +14551,17 @@ async fn loss_history_crash_child() {
             .await
             .unwrap();
     }
-    assert!(super::persistence::admit_local(
-        &store.database,
-        local,
-        vote,
-        vec![staged[1].payload.clone()]
-    )
-    .await
-    .unwrap()
-    .is_some());
+    assert!(
+        super::persistence::admit_local(
+            &store.database,
+            local,
+            vote,
+            vec![staged[1].payload.clone()]
+        )
+        .await
+        .unwrap()
+        .is_some()
+    );
     backend
         .append(vec![staged[1].clone()], IOFlushed::noop())
         .await
@@ -14531,7 +14706,7 @@ async fn loss_history_survives_sigkill_on_either_side_of_durable_boundaries() {
 
 #[test]
 fn a_startup_timeout_is_named_apart_from_a_refusal() {
-    use crate::{Startup, STARTUP_REFUSED, STARTUP_TIMED_OUT, TASK_OUTLIVED_SHUTDOWN};
+    use crate::{STARTUP_REFUSED, STARTUP_TIMED_OUT, Startup, TASK_OUTLIVED_SHUTDOWN};
     assert_eq!(super::startup_outcome(Ok(())), Startup::Ready);
     assert_eq!(
         super::startup_outcome(Err(std::io::ErrorKind::TimedOut.into())),
@@ -14646,7 +14821,7 @@ async fn protected_ledger_last(store: &SqliteStore) -> serde_json::Value {
 
 #[tokio::test(start_paused = true)]
 async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
-    use canaveral_domain::{testing::ProtectedSequence, Applied, LeasePosition};
+    use canaveral_domain::{Applied, LeasePosition, testing::ProtectedSequence};
     const AT: u64 = 10;
     let seed = review_seed(290);
     println!("seed {seed}: a protected renewal whose leader changes before confirmation");
@@ -14677,6 +14852,7 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
     let renew = sequence.renew(AT, Uuid::from_u128(0x5c0e_2001));
     let authority = store.leader_command_authority().await.unwrap();
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: renew.clone(),
     });
@@ -14710,6 +14886,7 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
 
     // The retry under the new leader applies once.
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: renew,
     });
@@ -14744,8 +14921,8 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
 #[tokio::test(start_paused = true)]
 async fn tunnel_effect_commands_require_the_current_consensus_leader() {
     use canaveral_domain::{
-        tunnel::{TunnelEffect, TunnelMutation},
         Actor, Applied, CommandV2, ErrorCode, Mutation,
+        tunnel::{TunnelEffect, TunnelMutation},
     };
     let mut group = Group::start(review_seed(621), 3).await;
     let stale = group.node(0).leader_command_authority().await.unwrap();
@@ -14778,10 +14955,12 @@ async fn tunnel_effect_commands_require_the_current_consensus_leader() {
     );
     group.stop(0).await;
     let leader = group.node(group.leader(0).await);
-    assert!(leader
-        .propose_leader_command(stale, command.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .propose_leader_command(stale, command.clone())
+            .await
+            .is_err()
+    );
     let current = leader.leader_command_authority().await.unwrap();
     assert_eq!(
         leader

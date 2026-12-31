@@ -1,9 +1,9 @@
 use super::{
-    wire::{BootInstant, Qmp},
     QMP_SOCKET,
+    wire::{BootInstant, Qmp},
 };
 use rustix::{
-    event::{poll, PollFd, PollFlags, Timespec},
+    event::{PollFd, PollFlags, Timespec, poll},
     fd::OwnedFd,
     process::{self, Pid, PidfdFlags, Signal},
 };
@@ -262,8 +262,8 @@ impl Process {
         }
         // Linux 6.9 PIDFD_SIGNAL_PROCESS_GROUP. Unlike kill(-pgid),
         // this cannot target a recycled process group.
-        // SAFETY: fd is live, siInfo is null, and all other arguments are scalars.
         const PIDFD_SIGNAL_PROCESS_GROUP: u32 = 1 << 2;
+        // SAFETY: fd is live, siginfo is null, and all other arguments are scalars.
         unsafe {
             libc::syscall(
                 libc::SYS_pidfd_send_signal,
@@ -341,8 +341,8 @@ pub(super) fn enter_network(command: &mut Command, path: &Path) -> io::Result<()
                 return Err(io::Error::last_os_error());
             }
             Ok(())
-        });
-    }
+        })
+    };
     Ok(())
 }
 
@@ -473,7 +473,7 @@ pub(super) fn spawn_executable(
             // exec error pipe and our ELF fd. Both are needed until exec.
             const CLOSE_RANGE_CLOEXEC: u32 = 1 << 2;
             if fail_close_range
-                || libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, CLOSE_RANGE_CLOEXEC) != 0
+                || libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, CLOSE_RANGE_CLOEXEC) != 0
             {
                 return Err(io::Error::from_raw_os_error(CLOSE_RANGE_FAILURE));
             }
@@ -501,10 +501,10 @@ fn foreign_group_member(
 fn group_empty(group: i32, exit: Option<(&Identity, Option<u64>)>) -> io::Result<bool> {
     for entry in fs::read_dir("/proc")? {
         let entry = entry?;
-        if !entry
+        if entry
             .file_name()
             .to_str()
-            .is_some_and(|name| name.parse::<i32>().is_ok())
+            .is_none_or(|name| name.parse::<i32>().is_err())
         {
             continue;
         }

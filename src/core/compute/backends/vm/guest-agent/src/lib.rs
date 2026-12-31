@@ -18,8 +18,8 @@ mod processes;
 mod unix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use processes::{
-    establish_child_reaping, sigchld_leaves_children_waitable, Resource, UnresolvedCleanup,
-    MAX_UNRESOLVED,
+    MAX_UNRESOLVED, Resource, UnresolvedCleanup, establish_child_reaping,
+    sigchld_leaves_children_waitable,
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use unix::Agent;
@@ -43,9 +43,9 @@ mod transport;
 #[cfg(unix)]
 pub use broker::{broker_from_fd, serve_broker};
 #[cfg(target_os = "linux")]
-pub use listener::{serve_listener, Listener};
+pub use listener::{Listener, serve_listener};
 pub use server::{
-    serve, serve_with_tick, DeferredReply, ServedTarget, Shared, Transport, MAX_WRITE_BYTES, TICK,
+    DeferredReply, MAX_WRITE_BYTES, ServedTarget, Shared, TICK, Transport, serve, serve_with_tick,
 };
 
 /// Why an agent refused to start.

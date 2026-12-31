@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use canaveral_sdk::types::{
     CanvasPlace, PermanentRouteConfigListener, ProjectCanvas, VolumeResource,
 };
-use futures_util::{stream, StreamExt as _, TryStreamExt as _};
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 
 use super::*;
 use crate::api::pacing::OVERVIEW_REPORT_INTERVAL;
@@ -326,10 +326,12 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            assert!(read_one::<_, Value>(reads(), read())
-                .await
-                .unwrap()
-                .is_none());
+            assert!(
+                read_one::<_, Value>(reads(), read())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
             let refusal = read_one::<_, Value>(reads(), read()).await.unwrap_err();
             assert_eq!(refusal.code(), Some(&ErrorCode::Forbidden));
         });

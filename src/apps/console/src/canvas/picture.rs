@@ -1,8 +1,8 @@
 //! One block as a still picture, for a place that is not a canvas.
 
-use gpui_kit::{px, IntoElement, Styled as _};
+use gpui_kit::{IntoElement, Styled as _, px};
 
-use super::{paint::paint_alone, scene::alone, BlockKind, BlockVisual};
+use super::{BlockKind, BlockVisual, paint::paint_alone, scene::alone};
 use crate::model::palette::Appearance;
 
 /// Draws a block of `kind` as a canvas shows it at 100%, at its natural size

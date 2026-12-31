@@ -1,11 +1,11 @@
 //! The sample and choice tile for a Console theme.
 
 use gpui_kit::{
-    div, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    App, ClickEvent, Div, ElementId, FontWeight, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 
-use super::{look::hsla, measure, Gap};
+use super::{Gap, look::hsla, measure};
 use crate::model::{look::Tone, palette::Palette, text::appearance as words, themes::Theme};
 
 pub(crate) fn tile(

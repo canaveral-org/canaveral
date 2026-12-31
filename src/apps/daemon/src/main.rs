@@ -46,6 +46,8 @@ use std::process::ExitCode;
 #[cfg(unix)]
 #[allow(clippy::print_stdout, reason = "The probe prints and exits")]
 fn main() -> ExitCode {
+    // A wrong list of plugins stops every program here, not halfway its work.
+    canaveral_plugins::registry();
     #[cfg(target_os = "linux")]
     {
         let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
@@ -157,7 +159,7 @@ where
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 async fn serve_direct() -> std::io::Result<()> {
-    use canaverald::node_system::{direct::Door, SOCKET};
+    use canaverald::node_system::{SOCKET, direct::Door};
     use std::os::fd::AsFd;
     let _ = tracing::subscriber::set_global_default(supervisor_logger(std::io::stderr));
     let folder = std::env::var_os("CREDENTIALS_DIRECTORY")
@@ -517,15 +519,12 @@ mod tests {
             // Standard input ends once the other side has closed the log pipe.
             std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
             let log = || tracing::warn!("nobody reads this line");
-            match logger.as_str() {
-                "daemon" => {
-                    let logger = super::daemon_logger(std::io::stderr, None);
-                    tracing::subscriber::with_default(logger, log);
-                }
-                _ => {
-                    let logger = super::supervisor_logger(std::io::stderr);
-                    tracing::subscriber::with_default(logger, log);
-                }
+            if logger.as_str() == "daemon" {
+                let logger = super::daemon_logger(std::io::stderr, None);
+                tracing::subscriber::with_default(logger, log);
+            } else {
+                let logger = super::supervisor_logger(std::io::stderr);
+                tracing::subscriber::with_default(logger, log);
             }
             println!("still running after the log line");
             return;

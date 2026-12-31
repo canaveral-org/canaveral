@@ -15,18 +15,18 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
-    testing::{FakeRequest, FakeResponse},
     ErrorCode,
+    testing::{FakeRequest, FakeResponse},
 };
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, CACHE, LAB,
-    ORDERS, PROJECT, SERVICE, UPLOADS, WORKER,
+    CACHE, Fixture, LAB, ORDERS, PROJECT, SERVICE, UPLOADS, WORKER, click, dialog_open, open,
+    operations, retype, settle, spoken, visit,
 };
 use gpui_kit::{
-    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
-    VisualTestContext,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
+    test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Ada Example, signed in, on the Databases screen of Example Website, which
 /// reads what `answer` queues.
@@ -558,10 +558,11 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
     // Disconnecting needs no service list.
     common::open_row_menu(cx, window, &format!("database-{ORDERS}"));
     let menu = common::walk::Tree::read(cx, window);
-    assert!(menu
-        .nodes
-        .iter()
-        .any(|node| node.name == "Disconnect orders" && node.is_enabled()));
+    assert!(
+        menu.nodes
+            .iter()
+            .any(|node| node.name == "Disconnect orders" && node.is_enabled())
+    );
 }
 
 #[gpui_kit::test]
@@ -599,6 +600,10 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
     // Before anything is created, the dialog says what it takes.
     let tree = spoken(cx, window);
     assert!(tree.contains(words::NEW_INTRO), "{tree}");
+    assert!(
+        tree.contains("A PostgreSQL database gets 10 GB of disk space"),
+        "{tree}"
+    );
     let name = cx.update(|cx| new.read(cx).fields()[0].clone());
 
     // A name that is not a DNS label is refused before anything is sent.
@@ -904,6 +909,7 @@ async fn a_database_from_before_servers_is_started_for_the_first_time(cx: &mut T
     );
     let tree = spoken(cx, window);
     assert!(tree.contains(words::START_FIRST), "{tree}");
+    assert!(tree.contains("It takes 10 GB of disk space."), "{tree}");
     let starting = common::served_orders("running", "starting", Some(SERVICE));
     fixture.api.reply(
         "setDatabaseRunning",
@@ -996,7 +1002,7 @@ async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) 
     let fixture = Fixture::signed_in();
     let mut running = common::served_orders("running", "running", Some(SERVICE));
     running["status"]["disk"] =
-        json!({ "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true });
+        json!({ "usedBytes": 19_u64 << 30, "availableBytes": 1_u64 << 30, "nearlyFull": true });
     let (window, shell) = on_database(cx, &fixture, running).await;
     let tree = spoken(cx, window);
     let shown = "Connected to Example API, 19 GB of disk used, 1 GB free. ";
@@ -1021,7 +1027,7 @@ async fn a_full_disk_does_not_hide_why_a_database_cannot_be_used(cx: &mut TestAp
     let fixture = Fixture::signed_in();
     let mut database = common::served_orders("stopped", "stopped", Some(SERVICE));
     database["status"]["disk"] = json!({
-        "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true
+        "usedBytes": 19_u64 << 30, "availableBytes": 1_u64 << 30, "nearlyFull": true
     });
     let (window, _) = on_database(cx, &fixture, database.clone()).await;
     let check = |cx: &mut TestAppContext, state| {

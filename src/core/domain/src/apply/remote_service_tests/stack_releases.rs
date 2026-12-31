@@ -309,7 +309,7 @@ fn a_release_preflights_every_service_before_changing_any() {
         preview: false,
         resources: Vec::new(),
     };
-    let mut missing_volume = second.clone().with_replica_count(1);
+    let mut missing_volume = second.with_replica_count(1);
     let PermanentConfig::Service(service) = &mut missing_volume.workload else {
         unreachable!()
     };
@@ -332,14 +332,16 @@ fn a_release_preflights_every_service_before_changing_any() {
         Applied::StackReleaseRefused { reason: ErrorCode::SecretUnresolved, detail }
             if detail.contains(&id(12312).to_string())));
     assert!(history(&cluster).is_empty());
-    assert!(permanent::row(
-        &cluster.tx,
-        Object {
-            id: first_id,
-            ..object
-        }
-    )
-    .is_err());
+    assert!(
+        permanent::row(
+            &cluster.tx,
+            Object {
+                id: first_id,
+                ..object
+            }
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -413,9 +415,11 @@ fn a_missing_image_stops_a_new_service_and_records_why() {
         permanent::row(&cluster.tx, object).ok().unwrap().state,
         PermanentState::Deleting
     );
-    assert!(!serde_json::to_string(&stopped)
-        .unwrap()
-        .contains("fixture registry"));
+    assert!(
+        !serde_json::to_string(&stopped)
+            .unwrap()
+            .contains("fixture registry")
+    );
 }
 
 #[test]
@@ -481,10 +485,12 @@ fn install_and_rollback_wait_for_spare_room_then_roll_one_copy_at_a_time() {
                 );
             }
             let shown = shown(&cluster.tx, cluster.owner, object);
-            assert!(shown
-                .conditions
-                .iter()
-                .any(|condition| condition.reason == "waiting_for_room"));
+            assert!(
+                shown
+                    .conditions
+                    .iter()
+                    .any(|condition| condition.reason == "waiting_for_room")
+            );
             cluster.resize(HOST, 32 * (cluster.reserved(HOST) as u64 + 1));
         }
         roll(&mut cluster, waiting);
@@ -672,10 +678,12 @@ fn releases_keep_their_service_settings_after_the_ordinary_history_ages_out() {
         unreachable!()
     };
     assert_eq!(service.versions.len(), MAX_SERVICE_VERSIONS);
-    assert!(service
-        .versions
-        .iter()
-        .all(|version| version.spec != original));
+    assert!(
+        service
+            .versions
+            .iter()
+            .all(|version| version.spec != original)
+    );
     let removing = release(send(
         &mut cluster,
         StackReleaseAction::Apply {
@@ -779,7 +787,7 @@ fn default_rollback_skips_rolled_back_releases_and_preserves_run_state() {
     for (number, version) in [(1, first.clone()), (2, bad)] {
         let began = release(send(
             &mut cluster,
-            apply_target(object.id, version, 13330 + number as u128),
+            apply_target(object.id, version, 13330 + u128::from(number)),
         ));
         assert_eq!(finish(&mut cluster, began).number, number);
     }
@@ -820,9 +828,11 @@ fn default_rollback_skips_rolled_back_releases_and_preserves_run_state() {
     assert!(after.stopped);
     assert_eq!(after.replicas, 1);
     assert!(!after.containers[0].ports[0].open_to_clients());
-    assert!(history(&cluster)
-        .iter()
-        .any(|release| release.number == 2 && release.rolled_back));
+    assert!(
+        history(&cluster)
+            .iter()
+            .any(|release| release.number == 2 && release.rolled_back)
+    );
 
     let repeat = release(send(
         &mut cluster,
@@ -835,13 +845,15 @@ fn default_rollback_skips_rolled_back_releases_and_preserves_run_state() {
     ));
     assert_eq!(repeat.restored_from, Some(0));
     assert_ne!(repeat.restored_from, Some(2));
-    assert!(read_as(
-        &cluster.tx,
-        Actor::Internal,
-        QueryKind::ActiveStackReleases { after: None }
-    )
-    .is_ok());
-    assert!(object.collection.project() == Some(project));
+    assert!(
+        read_as(
+            &cluster.tx,
+            Actor::Internal,
+            QueryKind::ActiveStackReleases { after: None }
+        )
+        .is_ok()
+    );
+    assert_eq!(object.collection.project(), Some(project));
 }
 
 #[test]
@@ -887,16 +899,20 @@ fn deleting_an_empty_project_removes_release_history_and_pinned_settings() {
         Applied::Empty
     );
     assert!(cluster.tx.get(&key).unwrap().is_none());
-    assert!(cluster
-        .tx
-        .get(&RecordKey::ServiceHistory(object))
-        .unwrap()
-        .is_none());
-    assert!(cluster
-        .tx
-        .objects(Collection::ProjectStackReleases { project }, None, 1)
-        .unwrap()
-        .is_empty());
+    assert!(
+        cluster
+            .tx
+            .get(&RecordKey::ServiceHistory(object))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        cluster
+            .tx
+            .objects(Collection::ProjectStackReleases { project }, None, 1)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -1234,6 +1250,90 @@ fn ten_minutes_without_room_ends_a_release_without_stopping_the_current_copies()
 }
 
 #[test]
+fn an_update_and_rollback_record_executor_capacity_while_waiting_and_on_stop() {
+    use crate::StackReleasePendingReason::ExecutorCapacity;
+
+    for rollback in [false, true] {
+        let (mut cluster, _, next, images) = without_spare_room();
+        let object = cluster.service();
+        let project = object.collection.project().unwrap();
+        for host in [HOST, SECOND, THIRD] {
+            cluster.resize(host, 1_000);
+        }
+        if rollback {
+            let update = request_room(&mut cluster, next.clone(), images.clone());
+            assert_eq!(
+                finish(&mut cluster, update).result,
+                StackReleaseResult::Installed
+            );
+            cluster.settle(3);
+        }
+        for host in [HOST, SECOND, THIRD] {
+            occupy_executor_slots(&mut cluster.tx, host, project);
+        }
+        let before = [0, 1, 2].map(|slot| cluster.view(object, slot).permit);
+        let mut waiting = if rollback {
+            let back = release(send(
+                &mut cluster,
+                StackReleaseAction::RollBack {
+                    to: Some(1),
+                    remove: false,
+                    preview: false,
+                    confirm: true,
+                },
+            ));
+            assert_eq!(back.restored_from, Some(1));
+            step(&mut cluster, &back)
+        } else {
+            request_room(&mut cluster, next, images)
+        };
+        for _ in 0..4 {
+            if waiting
+                .steps
+                .iter()
+                .any(|step| step.action == crate::StackReleaseStepAction::WaitingForRoom)
+            {
+                break;
+            }
+            cluster.tick(1);
+            cluster.control();
+            cluster.hosts();
+            waiting = step(&mut cluster, &waiting);
+        }
+        assert!(matches!(
+            waiting.result,
+            StackReleaseResult::Installing { .. }
+        ));
+        let pending = history(&cluster)[0].pending.clone().unwrap();
+        assert_eq!(pending.reason, ExecutorCapacity, "rollback: {rollback}");
+        assert_eq!(pending.name.as_deref(), Some("fixture"));
+        for _ in 0..120 {
+            cluster.tick(5);
+            cluster.control();
+            cluster.hosts();
+        }
+        waiting = step(&mut cluster, &waiting);
+        let ended = finish(&mut cluster, waiting);
+        assert!(matches!(
+            ended.result,
+            StackReleaseResult::Stopped {
+                reason: ErrorCode::ReleaseNoRoom,
+                recovery_error: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            history(&cluster)[0].pending.as_ref().unwrap().reason,
+            ExecutorCapacity
+        );
+        assert_eq!(
+            [0, 1, 2].map(|slot| cluster.view(object, slot).permit),
+            before
+        );
+    }
+}
+
+#[test]
 fn availability_changes_do_not_reset_the_progress_limit() {
     let (mut cluster, _, next, images) = without_spare_room();
     let object = cluster.service();
@@ -1393,6 +1493,43 @@ pub(super) fn drive_release_with(
 }
 
 #[test]
+fn a_release_installs_when_two_hosts_refuse_new_copies() {
+    let hosts = [HOST, SECOND, THIRD];
+    for replicas in [2, 3] {
+        let mut cluster = Cluster::pending(&hosts, replicas);
+        for host in hosts {
+            cluster.resize(host, 1_000);
+            report_features(&mut cluster.tx, host, &[SERVICE_IMAGE_FEATURE]);
+        }
+        cluster.settle(0);
+        let object = cluster.service();
+        assert_eq!(cluster.serving(object).len(), usize::from(replicas));
+        cluster.refusing_launches.extend([HOST, THIRD]);
+        let before = permanent::row(&cluster.tx, object).ok().unwrap();
+        let (next, _) = release_spec(before.spec, "v2", false);
+        let began = release(send(
+            &mut cluster,
+            apply_target(object.id, next.clone(), 20203),
+        ));
+        let installed = drive_pinned_release(&mut cluster, began);
+        assert_eq!(
+            installed.result,
+            StackReleaseResult::Installed,
+            "{installed:?}"
+        );
+        assert_eq!(permanent::row(&cluster.tx, object).ok().unwrap().spec, next);
+        assert_eq!(
+            cluster
+                .serving(object)
+                .iter()
+                .map(|(_, node)| *node)
+                .collect::<Vec<_>>(),
+            vec![SECOND; usize::from(replicas)]
+        );
+    }
+}
+
+#[test]
 fn rollback_undoes_a_stop_that_the_running_release_requested() {
     let hosts = [HOST, SECOND];
     let mut cluster = Cluster::new(&hosts, 1);
@@ -1421,11 +1558,13 @@ fn rollback_undoes_a_stop_that_the_running_release_requested() {
     service.containers[0].resources.cpu_millicores *= 2;
     let began = release(send(&mut cluster, apply_target(object.id, next, 20202)));
     step(&mut cluster, &began);
-    assert!(permanent::row(&cluster.tx, object)
-        .ok()
-        .unwrap()
-        .spec
-        .stopped());
+    assert!(
+        permanent::row(&cluster.tx, object)
+            .ok()
+            .unwrap()
+            .spec
+            .stopped()
+    );
     let back = release(send(
         &mut cluster,
         StackReleaseAction::RollBack {
@@ -1614,11 +1753,13 @@ fn an_offline_volume_deletion_is_reported_as_pending_after_installing_the_stack(
     cluster.silent_hosts.insert(SECOND);
     let ended = drive_pinned_release(&mut cluster, began);
     assert_eq!(ended.result, StackReleaseResult::Installed);
-    assert!(ended
-        .steps
-        .iter()
-        .any(|entry| entry.service == row.spec.name
-            && entry.action == crate::StackReleaseStepAction::DeletionPending));
+    assert!(
+        ended
+            .steps
+            .iter()
+            .any(|entry| entry.service == row.spec.name
+                && entry.action == crate::StackReleaseStepAction::DeletionPending)
+    );
     let Some(Record::Resource(Resource::Volume(row))) = cluster
         .tx
         .get(&RecordKey::Subject(Subject::Object(volume)))
@@ -1826,14 +1967,16 @@ fn rollback_can_recreate_a_service_that_the_stack_adopted_then_removed() {
         project,
         resource_kind: PermanentKind::Service,
     };
-    assert!(cluster
-        .tx
-        .objects(live, None, 10)
-        .unwrap()
-        .iter()
-        .any(|(_, record)| {
-            matches!(record, Record::Resource(Resource::Permanent(row)) if row.spec == spec)
-        }));
+    assert!(
+        cluster
+            .tx
+            .objects(live, None, 10)
+            .unwrap()
+            .iter()
+            .any(|(_, record)| {
+                matches!(record, Record::Resource(Resource::Permanent(row)) if row.spec == spec)
+            })
+    );
 }
 
 #[test]
@@ -2361,7 +2504,7 @@ fn the_previous_writer_stops_before_a_receiver_that_comes_first_in_the_file() {
         ),
         Applied::Resource(_)
     ));
-    let (fresh_donor, _) = release_spec(current.spec.clone(), "without-volume", false);
+    let (fresh_donor, _) = release_spec(current.spec, "without-volume", false);
     let mut mounted = fresh_donor.clone();
     let PermanentConfig::Service(service) = &mut mounted.workload else {
         unreachable!()
@@ -2414,10 +2557,12 @@ fn the_previous_writer_stops_before_a_receiver_that_comes_first_in_the_file() {
     let parking = step(&mut cluster, &began);
     assert!(parking.steps.iter().any(|entry| entry.service == "fixture"
         && entry.action == crate::StackReleaseStepAction::Parking));
-    assert!(permanent::row(&cluster.tx, donor)
-        .ok()
-        .unwrap()
-        .spec
-        .stopped());
+    assert!(
+        permanent::row(&cluster.tx, donor)
+            .ok()
+            .unwrap()
+            .spec
+            .stopped()
+    );
     assert!(permanent::row(&cluster.tx, receiver).is_err());
 }

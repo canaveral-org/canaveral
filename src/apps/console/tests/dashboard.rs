@@ -21,14 +21,14 @@ use canaveral_sdk::{
     types::Id,
 };
 use common::{
-    api_service, app, click, contract, dialog_open, known, member, member_organisations, no_apps,
-    operations, other_apps, press, private_apps, routes, said_aloud, settle, shown_apps, spoken,
-    type_into, visit, walk::Tree, Fixture, BOARD, LAB, PROJECT, SERVICE, STOCK,
+    BOARD, Fixture, LAB, PROJECT, SERVICE, STOCK, api_service, app, click, contract, dialog_open,
+    known, member, member_organisations, no_apps, operations, other_apps, press, private_apps,
+    routes, said_aloud, settle, shown_apps, spoken, type_into, visit, walk::Tree,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext,
+    AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext, test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn id(text: &str) -> Id {
     text.parse().unwrap()
@@ -265,9 +265,11 @@ async fn a_private_app_connects_retries_reuses_and_closes_by_keyboard(cx: &mut T
     assert!(requests[bind].body.get("token").is_none());
     assert!(requests[connect].has_client_device);
     expect(&spoken(cx, window), &[words::CONNECTING]);
-    assert!(said_aloud(cx, window)
-        .iter()
-        .any(|said| said.contains(words::CONNECTING)));
+    assert!(
+        said_aloud(cx, window)
+            .iter()
+            .any(|said| said.contains(words::CONNECTING))
+    );
     assert!(cx.opened_url().is_none());
     failed.send(FakeResponse::problem(503, "client_no_healthy_copy"));
     settle(cx);
@@ -281,9 +283,11 @@ async fn a_private_app_connects_retries_reuses_and_closes_by_keyboard(cx: &mut T
     );
     lacks(&failed, &["client_no_healthy_copy", "tunnel"]);
     assert!(cx.opened_url().is_none());
-    assert!(said_aloud(cx, window)
-        .iter()
-        .any(|said| said.contains("could not connect")));
+    assert!(
+        said_aloud(cx, window)
+            .iter()
+            .any(|said| said.contains("could not connect"))
+    );
 
     let mut updating = private_apps();
     updating["items"][0]["state"] = json!("updating");
@@ -297,27 +301,33 @@ async fn a_private_app_connects_retries_reuses_and_closes_by_keyboard(cx: &mut T
     let said = spoken(cx, window);
     expect(&said, &["Open: Board games"]);
     lacks(&said, &["Try again", "could not connect"]);
-    assert!(!said_aloud(cx, window)
-        .iter()
-        .any(|said| said.contains("could not connect")));
+    assert!(
+        !said_aloud(cx, window)
+            .iter()
+            .any(|said| said.contains("could not connect"))
+    );
 
     let accepted = fixture.api.accept_service_connection();
     accepted.open();
     tab_to(cx, window, "Open: Board games");
     press(cx, window, &["enter"]);
     let address = opened_address(cx);
-    assert!(said_aloud(cx, window)
-        .iter()
-        .any(|said| said.contains(words::CONNECTED)));
+    assert!(
+        said_aloud(cx, window)
+            .iter()
+            .any(|said| said.contains(words::CONNECTED))
+    );
     let requests = fixture.api.requests();
     let connections: Vec<_> = requests
         .iter()
         .filter(|request| request.operation == "connectService")
         .collect();
     assert_eq!(connections.len(), 2);
-    assert!(connections.iter().all(|request| request
-        .path
-        .contains(&format!("/{BOARD}/ports/web/connect"))));
+    assert!(connections.iter().all(|request| {
+        request
+            .path
+            .contains(&format!("/{BOARD}/ports/web/connect"))
+    }));
 
     click(cx, window, format!("open-{BOARD}"));
     assert_eq!(opened_address(cx), address);
@@ -326,9 +336,11 @@ async fn a_private_app_connects_retries_reuses_and_closes_by_keyboard(cx: &mut T
     press(cx, window, &["enter"]);
     assert!(private_connection(cx).is_none());
     assert_listener_closed(cx, address);
-    assert!(said_aloud(cx, window)
-        .iter()
-        .any(|said| said.contains(words::DISCONNECTED)));
+    assert!(
+        said_aloud(cx, window)
+            .iter()
+            .any(|said| said.contains(words::DISCONNECTED))
+    );
 }
 
 #[gpui_kit::test]
@@ -916,11 +928,13 @@ async fn a_cluster_from_before_the_dashboard_keeps_every_screen(cx: &mut TestApp
     let (window, shell) = launch(cx, &fixture).await;
     assert_eq!(route(cx, &shell), Route::Projects);
     expect(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
-    assert!(cx.update(|cx| Session::global(cx)
-        .read(cx)
-        .compatibility()
-        .unwrap()
-        .older()));
+    assert!(cx.update(|cx| {
+        Session::global(cx)
+            .read(cx)
+            .compatibility()
+            .unwrap()
+            .older()
+    }));
 
     for _ in 0..5 {
         fixture.answer_member([private_apps(), no_apps(&[])]);

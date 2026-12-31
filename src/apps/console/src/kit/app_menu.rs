@@ -3,11 +3,11 @@
 
 use super::measure;
 use gpui_kit::{
+    App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement, Menu,
+    ParentElement as _, Pixels, Render, Styled as _, Subscription, TestSupportExt as _, Window,
     base::actions::Cancel,
-    component::{menu::AppMenuBar, ActiveTheme as _, GlobalState, TitleBar, TITLE_BAR_HEIGHT},
-    div, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    Menu, ParentElement as _, Pixels, Render, Styled as _, Subscription, TestSupportExt as _,
-    Window,
+    component::{ActiveTheme as _, GlobalState, TITLE_BAR_HEIGHT, TitleBar, menu::AppMenuBar},
+    div,
 };
 
 /// The bar with the menus. Without decorations by the desktop, as in GNOME on

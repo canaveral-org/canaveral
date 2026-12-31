@@ -1,9 +1,9 @@
 use crate::{
-    backoff::{retry_delay, wait_until, Instant},
+    ApiError, CanaveralClient, Error, ErrorCode, EventStream,
+    backoff::{Instant, retry_delay, wait_until},
     client::Call,
     generated::routes::WATCH_RESOURCES,
-    transport::{invalid_frame, Frame, Socket},
-    ApiError, CanaveralClient, Error, ErrorCode, EventStream,
+    transport::{Frame, Socket, invalid_frame},
 };
 use futures_util::stream;
 use serde::Deserialize;

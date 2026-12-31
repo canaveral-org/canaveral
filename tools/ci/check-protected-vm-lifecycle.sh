@@ -18,7 +18,7 @@ peer_service=canaveral-supervisor-peer.service
 peer_unit=/run/systemd/system/$peer_service
 peer_state=/var/lib/canaveral-supervisor-peer
 mode=lifecycle
-if (( $# == 4 )); then mode=$4; fi
+if (($# == 4)); then mode=$4; fi
 [[ $mode == lifecycle || $mode == split ]]
 [[ ! -e $installed && ! -e $unit && ! -e $state && ! -e $peer_unit && ! -e $peer_state ]]
 root=$(mktemp -d)
@@ -69,9 +69,17 @@ cleanup() {
 trap cleanup EXIT
 arch=$(uname -m)
 case "$arch" in
-  x86_64) qemu_package=qemu-system-x86; serial=ttyS0 ;;
-  aarch64) qemu_package=qemu-system-arm; serial=ttyAMA0 ;;
-  *) echo "Unsupported test architecture $arch" >&2; exit 1 ;;
+  x86_64)
+    qemu_package=qemu-system-x86
+    serial=ttyS0
+    ;;
+  aarch64)
+    qemu_package=qemu-system-arm
+    serial=ttyAMA0
+    ;;
+  *)
+    echo "Unsupported test architecture $arch" >&2; exit 1
+    ;;
 esac
 if ! command -v "qemu-system-$arch" >/dev/null || ! command -v qemu-img >/dev/null || ! command -v cpio >/dev/null || ! command -v sqlite3 >/dev/null; then
   sudo apt-get update -qq
@@ -85,7 +93,7 @@ sudo chgrp kvm /dev/kvm
 sudo chmod 660 /dev/kvm
 chmod 755 "$root"
 mkdir -p "$root/initramfs/dev"
-cat > "$root/init.c" <<'INIT'
+cat >"$root/init.c" <<'INIT'
 #include <unistd.h>
 
 int main(void) {
@@ -94,7 +102,7 @@ int main(void) {
 INIT
 cc -static -O2 -Wall -Wextra -Werror -o "$root/initramfs/init" "$root/init.c"
 sudo mknod -m 0600 "$root/initramfs/dev/console" c 5 1
-(cd "$root/initramfs" && find . -print0 | cpio --null -o -H newc --quiet) > "$root/initrd"
+(cd "$root/initramfs" && find . -print0 | cpio --null -o -H newc --quiet) >"$root/initrd"
 sudo install -o root -g root -m 0444 "/boot/vmlinuz-$(uname -r)" "$root/kernel"
 truncate -s 16M "$root/disk"
 sudo chown root:root "$root/disk" "$root/initrd"
@@ -109,14 +117,14 @@ if [[ $mode == split ]]; then
   sudo install -d -o canaveral-supervisor -g canaveral-supervisor -m 0700 "$peer_state"
   # Mount the peer's state and socket directories at its own canonical paths.
   sed -e 's/^StateDirectory=canaveral-supervisor$/StateDirectory=canaveral-supervisor-peer/' \
-      -e 's/^RuntimeDirectory=canaveral-supervisor$/RuntimeDirectory=canaveral-supervisor-peer/' \
-      -e 's|^ExecStart=.*|ExecStart=+/usr/bin/unshare --mount /bin/sh -ec "mount --bind /var/lib/canaveral-supervisor-peer /var/lib/canaveral-supervisor; mount --bind /run/canaveral-supervisor-peer /run/canaveral-supervisor; exec /usr/lib/canaveral-core/canaveral-supervisor --vm-supervisor-service"|' \
-      "$fixture_unit" > "$root/peer.service"
+    -e 's/^RuntimeDirectory=canaveral-supervisor$/RuntimeDirectory=canaveral-supervisor-peer/' \
+    -e 's|^ExecStart=.*|ExecStart=+/usr/bin/unshare --mount /bin/sh -ec "mount --bind /var/lib/canaveral-supervisor-peer /var/lib/canaveral-supervisor; mount --bind /run/canaveral-supervisor-peer /run/canaveral-supervisor; exec /usr/lib/canaveral-core/canaveral-supervisor --vm-supervisor-service"|' \
+    "$fixture_unit" >"$root/peer.service"
   sudo install -m 644 "$root/peer.service" "$peer_unit"
   sudo systemctl daemon-reload
   # shellcheck disable=SC2024
   sudo -n -u canaveral-core env CANAVERAL_CI_VM_PROMISES="$root" CANAVERAL_CI_VM_CONSOLE="$serial" \
-    timeout 430s "$root/vm-lifecycle-test" installed_supervisors_keep_both_kvm_guests_running_in_a_two_voter_split --ignored --nocapture > "$root/test.log" 2>&1 &
+    timeout 430s "$root/vm-lifecycle-test" installed_supervisors_keep_both_kvm_guests_running_in_a_two_voter_split --ignored --nocapture >"$root/test.log" 2>&1 &
   child=$!
   for _ in {1..650}; do
     if [[ -f $root/fixture/placement-0.json && -f $root/fixture/placement-1.json ]]; then break; fi
@@ -137,14 +145,14 @@ sudo systemctl daemon-reload
 # The outer runner owns the log outside the isolated daemon account.
 # shellcheck disable=SC2024
 sudo -n -u canaveral-core env CANAVERAL_CI_VM_LIFECYCLE="$root" CANAVERAL_CI_VM_CONSOLE="$serial" \
-  timeout 210s "$root/vm-lifecycle-test" installed_supervisor_creates_and_deletes_one_kvm_guest --nocapture > "$root/test.log" 2>&1 &
+  timeout 210s "$root/vm-lifecycle-test" installed_supervisor_creates_and_deletes_one_kvm_guest --nocapture >"$root/test.log" 2>&1 &
 child=$!
 for _ in {1..300}; do
   if [[ -f $root/fixture/placement.json ]]; then break; fi
   kill -0 "$child"
   sleep 0.1
 done
-sudo install -o canaveral-supervisor -g canaveral-supervisor -m 0600   "$root/fixture/placement.json" "$state/placement.json"
+sudo install -o canaveral-supervisor -g canaveral-supervisor -m 0600 "$root/fixture/placement.json" "$state/placement.json"
 sudo systemctl start "$service"
 inspect_service
 wait "$child"

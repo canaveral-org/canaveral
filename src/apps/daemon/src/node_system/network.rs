@@ -146,7 +146,7 @@ impl Network {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     #[test]
     fn network_settings_have_one_form() {

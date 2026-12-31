@@ -8,22 +8,22 @@ use std::{
 use web_time::Instant;
 
 use gpui_kit::{
-    base::A11yDisabledExt as _, canvas as drawing, div, point, prelude::FluentBuilder as _, px,
-    rgb, size, App, Bounds, BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window,
+    App, Bounds, BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window, base::A11yDisabledExt as _, canvas as drawing, div, point,
+    prelude::FluentBuilder as _, px, rgb, size,
 };
 
 use super::{
-    geometry::{snap, step_up, Camera, End, Guide, Place, Rect, Route},
+    Action, BlockId, BlockPosition, Canvas, Command, ConnectionId, ConnectionState, Endpoint,
+    GroupId, Refusal, RemovalDraftId, RemovalState, Side, Undone,
+    geometry::{Camera, End, Guide, Place, Rect, Route, snap, step_up},
     map::Map,
     menu::Subject,
     paint,
-    scene::{count, Item, Node, Scene, Tip},
+    scene::{Item, Node, Scene, Tip, count},
     search::Search,
-    Action, BlockId, BlockPosition, Canvas, Command, ConnectionId, ConnectionState, Endpoint,
-    GroupId, Refusal, RemovalDraftId, RemovalState, Side, Undone,
 };
 use crate::{
     kit::{self, menu::Menu},
@@ -184,7 +184,7 @@ pub(super) struct Connect {
 }
 
 impl Connect {
-    pub fn fits(&self, tip: Tip) -> bool {
+    pub(super) fn fits(&self, tip: Tip) -> bool {
         matches!(self.answers.get(&tip), Some(Ok(())))
     }
 
@@ -193,7 +193,7 @@ impl Connect {
     }
 
     /// The line as it would be now.
-    pub fn route(&self, scene: &Scene) -> Option<Route> {
+    pub(super) fn route(&self, scene: &Scene) -> Option<Route> {
         let still = |_| Place::default();
         let start = scene.end(self.from, still);
         let target = self

@@ -4,9 +4,9 @@
 //! renewing a copy waits for, and a copy that it cannot read has a gap.
 
 use super::output::HostOutput;
-use crate::node_enrolment::{member::host_trust::Identity, SubjectId};
+use crate::node_enrolment::{SubjectId, member::host_trust::Identity};
 use canaveral_container::{NetworkTotals, UsageReader};
-use canaverald::metrics::{next_round, Local, Meter, Part, Reading};
+use canaverald::metrics::{Local, Meter, Part, Reading, next_round};
 use std::{sync::Arc, time::Instant};
 
 pub(super) async fn run(

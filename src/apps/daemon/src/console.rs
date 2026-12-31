@@ -5,11 +5,11 @@
 //! page cannot read and that no other site can use.
 
 use axum::{
-    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
+    Router,
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     middleware::map_response,
     response::{Html, IntoResponse, Response},
     routing::get,
-    Router,
 };
 use std::sync::Arc;
 
@@ -135,7 +135,7 @@ fn content_type(path: &str) -> &'static str {
 mod tests {
     use super::*;
     use axum::{
-        body::{to_bytes, Body},
+        body::{Body, to_bytes},
         http::{Method, Request},
     };
     use hyper_util::service::TowerToHyperService;

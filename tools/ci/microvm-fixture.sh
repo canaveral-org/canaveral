@@ -2,16 +2,24 @@
 # Runs the microVM tests of the daemon on real KVM. Use a disposable Linux
 # machine with /dev/kvm and sudo. It removes what it installs.
 set -euo pipefail
+case "${1:-}" in "" | --priority-only) ;; *) exit 2 ;; esac
 
-[[ $(uname -s) == Linux ]] || { echo 'Requires Linux' >&2; exit 1; }
-sudo -n test -c /dev/kvm || { echo 'Required /dev/kvm is absent' >&2; exit 1; }
-[[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]] || { echo 'Requires cgroup v2' >&2; exit 1; }
+[[ $(uname -s) == Linux ]] || {
+  echo 'Requires Linux' >&2; exit 1
+}
+sudo -n test -c /dev/kvm || {
+  echo 'Required /dev/kvm is absent' >&2; exit 1
+}
+[[ $(stat -fc %T /sys/fs/cgroup) == cgroup2fs ]] || {
+  echo 'Requires cgroup v2' >&2; exit 1
+}
 arch=$(uname -m)
 work=$(mktemp -d)
 fixture=$(sudo -n mktemp -d /var/lib/canaveral-microvm-fixture.XXXXXXXX)
 trap 'rm -rf -- "$work"; sudo -n rm -rf -- "$fixture"' EXIT
 sudo -n chmod 0755 "$fixture"
 
+# shellcheck disable=SC2016 # The JavaScript template uses its own interpolation.
 read -r url digest < <(node -e '
   const source = require("node:fs").readFileSync("src/core/compute/backends/vm/providers/kvm/firecracker.rs", "utf8");
   const pin = source.match(new RegExp(`"(https://[^"]+-${process.argv[1]}\\.tgz)",\\s*"([0-9a-f]{64})"`));
@@ -31,10 +39,9 @@ sudo -n bash tools/build/microvm-image/build.sh "$fixture/image" \
 
 # The worker test drives control with the client program.
 cargo build -p canaveral-cli --locked
-cargo test -p canaverald --test microvm_native --test durable --locked --no-run
 test_binary() {
   # Through a file: Node can crash while it reads a pipe that Cargo still writes to.
-  cargo test -p canaverald --test "$1" --locked --no-run --message-format=json 2>/dev/null > "$work/messages.json"
+  cargo test -p canaverald --test "$1" --locked --no-run --message-format=json 2>/dev/null >"$work/messages.json"
   node -e '
     const lines = require("node:fs").readFileSync(process.argv[2], "utf8").trim().split("\n").map(line => JSON.parse(line));
     const target = lines.find(line => line.reason === "compiler-artifact" &&
@@ -43,8 +50,12 @@ test_binary() {
     console.log(target.executable);
   ' "$1" "$work/messages.json"
 }
-runner=$(test_binary microvm_native)
-worker=$(test_binary durable)
 run() { sudo -n env "CNV_MICROVM_FIXTURE=$fixture" "$@" --ignored --nocapture --test-threads=1; }
-run "$runner"
-run "$worker" microvm_host::
+worker=$(test_binary durable)
+if [[ ${1:-} == --priority-only ]]; then
+  run "$worker" microvm_host::priority_trial_on_runner_pauses_and_reboots_the_same_lease
+else
+  runner=$(test_binary microvm_native)
+  run "$runner"
+  run "$worker" microvm_host::
+fi

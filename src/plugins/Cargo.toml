@@ -1,0 +1,20 @@
+[package]
+name = "canaveral-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The plugins that are built into Canaveral"
+
+[dependencies]
+canaveral-plugin = { path = "../core/plugins" }
+canaveral-plugin-postgresql = { path = "postgresql" }
+canaveral-plugin-sqlite = { path = "sqlite" }
+
+[dev-dependencies]
+canaveral-plugin = { path = "../core/plugins", features = ["testing"] }
+
+[lints]
+workspace = true

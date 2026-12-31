@@ -1,23 +1,23 @@
 //! Keep the executor's live writers across independent control exchanges.
 //! The launch path receives attachment identities, never a worker-supplied path.
 use super::{
-    bindings::destinations, pause::Pauses, ServiceVolumeAction, ServiceVolumeSlot, WriterJob,
-    WriterState,
+    ServiceVolumeAction, ServiceVolumeSlot, WriterJob, WriterState, bindings::destinations,
+    pause::Pauses,
 };
 use crate::storage_host::{
-    local::{unpin, LocalVolumeDriver, ServiceMount, ServiceVolume},
-    member::{UsageReport, WriterReceipt},
     VolumeFault, VolumeHold,
+    local::{LocalVolumeDriver, ServiceMount, ServiceVolume, unpin},
+    member::{UsageReport, WriterReceipt},
 };
 use canaveral_container::{Runtime, VerifiedTool};
 use canaveral_domain::{
-    volume_engine_id, volume_object, ErrorCode, NodeActor, PermanentWork, ServiceSpec, Version,
-    VolumeEngineFloor, VolumeOperation, VolumeUsage,
+    ErrorCode, NodeActor, PermanentWork, ServiceSpec, Version, VolumeEngineFloor, VolumeOperation,
+    VolumeUsage, volume_engine_id, volume_object,
 };
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -407,7 +407,7 @@ impl ServiceWriters {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_news, Measured, UsageReport, VolumeUsage, MEASURE_EVERY};
+    use super::{MEASURE_EVERY, Measured, UsageReport, VolumeUsage, is_news};
     use std::time::{Duration, Instant};
     use uuid::Uuid;
 

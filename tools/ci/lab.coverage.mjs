@@ -6,7 +6,7 @@ export const runners = {
   'core/lab-macos': ['macos-15'],
 };
 
-export const nodeRuns = Object.keys(runners).map(job => ({
+export const nodeRuns = Object.keys(runners).map((job) => ({
   job,
   files: ['tools/lab/lab.test.mjs', 'tools/lab/acceptance/results.test.mjs'],
   target: 'lab',

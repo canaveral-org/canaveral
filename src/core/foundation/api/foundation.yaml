@@ -2,7 +2,7 @@ paths:
   /watch:
     get:
       operationId: watchResources
-      x-domain-binding: "QueryKind::WatchCheckpoint / Store::changes"
+      x-domain-binding: 'QueryKind::WatchCheckpoint / Store::changes'
       summary: Watch resources over WebSocket
       description: |-
         Upgrade with subprotocol canaveral.watch.v1. Origin must match the configured origin when present and is required for browser cookie authentication.
@@ -52,13 +52,13 @@ paths:
               - project
         - name: organisationId
           in: query
-          schema: {$ref: '#/components/schemas/Id'}
+          schema: { $ref: '#/components/schemas/Id' }
         - name: projectId
           in: query
-          schema: {$ref: '#/components/schemas/Id'}
+          schema: { $ref: '#/components/schemas/Id' }
         - name: cursor
           in: query
-          schema: {$ref: '#/components/schemas/Cursor'}
+          schema: { $ref: '#/components/schemas/Cursor' }
         - name: Sec-WebSocket-Protocol
           in: header
           required: true
@@ -66,30 +66,30 @@ paths:
             type: string
           description: Must offer canaveral.watch.v1.
       x-websocket-refusals:
-        "4401": unauthenticated
-        "4403": forbidden
-        "4409": cursor_expired
-        "1013": unavailable
-      x-websocket-message: {$ref: '#/components/schemas/WatchMessage'}
+        '4401': unauthenticated
+        '4403': forbidden
+        '4409': cursor_expired
+        '1013': unavailable
+      x-websocket-message: { $ref: '#/components/schemas/WatchMessage' }
       responses:
-        "101":
+        '101':
           description: Switching Protocols
           headers:
             Sec-WebSocket-Protocol:
               schema:
                 const: canaveral.watch.v1
-        "400": {$ref: '#/components/responses/Problem400'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "426": {$ref: '#/components/responses/Problem426'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '426': { $ref: '#/components/responses/Problem426' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /openapi.json:
     get:
       operationId: getOpenApi
-      x-domain-binding: "Static::OpenApi"
+      x-domain-binding: 'Static::OpenApi'
       summary: Read the API contract of this build
       description: |-
         Returns this document: the OpenAPI contract that the answering daemon was built with, byte for byte as `canaverald --openapi` prints it. The document describes the build, not the node: it is the same on every node that runs the same build, whatever that node's configuration, roles or state.
@@ -108,21 +108,21 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       responses:
-        "200":
+        '200':
           description: The OpenAPI 3.1 document of this build.
           content:
             application/json:
               schema:
                 type: object
-        "400": {$ref: '#/components/responses/Problem400'}
-        "401": {$ref: '#/components/responses/Problem401'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
 components:
   schemas:
     WatchSubject:
@@ -152,9 +152,9 @@ components:
             - database
             - secret
             - system_image
-        id: {$ref: '#/components/schemas/Id'}
-        organisationId: {$ref: '#/components/schemas/Id'}
-        projectId: {$ref: '#/components/schemas/Id'}
+        id: { $ref: '#/components/schemas/Id' }
+        organisationId: { $ref: '#/components/schemas/Id' }
+        projectId: { $ref: '#/components/schemas/Id' }
     WatchUpsert:
       type: object
       additionalProperties: false
@@ -171,27 +171,27 @@ components:
           const: 1
         type:
           const: upsert
-        cursor: {$ref: '#/components/schemas/Cursor'}
-        subject: {$ref: '#/components/schemas/WatchSubject'}
+        cursor: { $ref: '#/components/schemas/Cursor' }
+        subject: { $ref: '#/components/schemas/WatchSubject' }
         resource:
           oneOf:
-            - {$ref: '#/components/schemas/Installation'}
-            - {$ref: '#/components/schemas/Node'}
-            - {$ref: '#/components/schemas/Organisation'}
-            - {$ref: '#/components/schemas/OrganisationMember'}
-            - {$ref: '#/components/schemas/Project'}
-            - {$ref: '#/components/schemas/ProjectMember'}
-            - {$ref: '#/components/schemas/ProjectKey'}
-            - {$ref: '#/components/schemas/SetupAudit'}
-            - {$ref: '#/components/schemas/EphemeralRequest'}
-            - {$ref: '#/components/schemas/VmResource'}
-            - {$ref: '#/components/schemas/ServiceResource'}
-            - {$ref: '#/components/schemas/RouteResource'}
-            - {$ref: '#/components/schemas/VolumeResource'}
-            - {$ref: '#/components/schemas/VolumeSnapshotResource'}
-            - {$ref: '#/components/schemas/DatabaseResource'}
-            - {$ref: '#/components/schemas/SecretResource'}
-            - {$ref: '#/components/schemas/OwnSystemImageResource'}
+            - { $ref: '#/components/schemas/Installation' }
+            - { $ref: '#/components/schemas/Node' }
+            - { $ref: '#/components/schemas/Organisation' }
+            - { $ref: '#/components/schemas/OrganisationMember' }
+            - { $ref: '#/components/schemas/Project' }
+            - { $ref: '#/components/schemas/ProjectMember' }
+            - { $ref: '#/components/schemas/ProjectKey' }
+            - { $ref: '#/components/schemas/SetupAudit' }
+            - { $ref: '#/components/schemas/EphemeralRequest' }
+            - { $ref: '#/components/schemas/VmResource' }
+            - { $ref: '#/components/schemas/ServiceResource' }
+            - { $ref: '#/components/schemas/RouteResource' }
+            - { $ref: '#/components/schemas/VolumeResource' }
+            - { $ref: '#/components/schemas/VolumeSnapshotResource' }
+            - { $ref: '#/components/schemas/DatabaseResource' }
+            - { $ref: '#/components/schemas/SecretResource' }
+            - { $ref: '#/components/schemas/OwnSystemImageResource' }
         resourceVersion:
           $ref: '#/components/schemas/Version'
     WatchDelete:
@@ -209,8 +209,8 @@ components:
           const: 1
         type:
           const: delete
-        cursor: {$ref: '#/components/schemas/Cursor'}
-        subject: {$ref: '#/components/schemas/WatchSubject'}
+        cursor: { $ref: '#/components/schemas/Cursor' }
+        subject: { $ref: '#/components/schemas/WatchSubject' }
         resourceVersion:
           $ref: '#/components/schemas/Version'
     WatchCheckpoint:
@@ -226,7 +226,7 @@ components:
           const: 1
         type:
           const: checkpoint
-        cursor: {$ref: '#/components/schemas/Cursor'}
+        cursor: { $ref: '#/components/schemas/Cursor' }
     WatchProblem:
       type: object
       additionalProperties: false
@@ -243,28 +243,28 @@ components:
         problem:
           oneOf:
             - allOf:
-                - {$ref: '#/components/schemas/Problem'}
+                - { $ref: '#/components/schemas/Problem' }
                 - properties:
-                    code: {const: unauthenticated}
-                    status: {const: 401}
+                    code: { const: unauthenticated }
+                    status: { const: 401 }
             - allOf:
-                - {$ref: '#/components/schemas/Problem'}
+                - { $ref: '#/components/schemas/Problem' }
                 - properties:
-                    code: {const: forbidden}
-                    status: {const: 403}
+                    code: { const: forbidden }
+                    status: { const: 403 }
             - allOf:
-                - {$ref: '#/components/schemas/Problem'}
+                - { $ref: '#/components/schemas/Problem' }
                 - properties:
-                    code: {const: cursor_expired}
-                    status: {const: 410}
+                    code: { const: cursor_expired }
+                    status: { const: 410 }
             - allOf:
-                - {$ref: '#/components/schemas/Problem'}
+                - { $ref: '#/components/schemas/Problem' }
                 - properties:
-                    code: {const: unavailable}
-                    status: {const: 503}
+                    code: { const: unavailable }
+                    status: { const: 503 }
     WatchMessage:
       oneOf:
-        - {$ref: '#/components/schemas/WatchUpsert'}
-        - {$ref: '#/components/schemas/WatchDelete'}
-        - {$ref: '#/components/schemas/WatchCheckpoint'}
-        - {$ref: '#/components/schemas/WatchProblem'}
+        - { $ref: '#/components/schemas/WatchUpsert' }
+        - { $ref: '#/components/schemas/WatchDelete' }
+        - { $ref: '#/components/schemas/WatchCheckpoint' }
+        - { $ref: '#/components/schemas/WatchProblem' }

@@ -1,4 +1,4 @@
-use crate::registry::{document::Layer, PullError, UnpackRefusal};
+use crate::registry::{PullError, UnpackRefusal, document::Layer};
 use flate2::write::MultiGzDecoder;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -535,7 +535,7 @@ mod tar_framing;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flate2::{write::GzEncoder, Compression};
+    use flate2::{Compression, write::GzEncoder};
 
     fn archive(kind: u8, size: usize) -> Vec<u8> {
         let mut bytes = vec![0; TAR_BLOCK * (size.div_ceil(TAR_BLOCK) + 3)];
@@ -858,8 +858,11 @@ mod tests {
         let path = format!("bad\n\x1b{}", "x".repeat(145));
         let error = UnpackRefusal::at("entry-block-budget", &path);
         let message = error.to_string();
-        assert!(message
-            .starts_with("registry pull: UnpackBudget (entry-block-budget, entry \"bad\\n\\u{1b}"));
+        assert!(
+            message.starts_with(
+                "registry pull: UnpackBudget (entry-block-budget, entry \"bad\\n\\u{1b}"
+            )
+        );
         assert!(!message.contains('\n') && !message.contains('\x1b'));
         assert!(message.ends_with("...\")") && message.len() < 170);
     }

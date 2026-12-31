@@ -118,7 +118,7 @@ impl Render for ConnectionScreen {
                 ButtonKind::Usual,
                 busy(sending),
                 cx.listener(|this, _, _, cx| {
-                    this.session.update(cx, |session, cx| session.sign_out(cx))
+                    this.session.update(cx, |session, cx| session.sign_out(cx));
                 }),
             ))
         } else if state.can_retry() {
@@ -129,7 +129,7 @@ impl Render for ConnectionScreen {
                 busy(sending),
                 cx.listener(|this, _, _, cx| {
                     this.session
-                        .update(cx, |session, cx| session.retry_connection(cx))
+                        .update(cx, |session, cx| session.retry_connection(cx));
                 }),
             ))
         } else {

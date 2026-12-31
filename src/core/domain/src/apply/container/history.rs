@@ -1,6 +1,6 @@
 //! Keeps the earlier settings of a service and finds one to go back to.
 
-use super::{rollout, ServiceView};
+use super::{ServiceView, rollout};
 use crate::{
     apply::*,
     service_history::{PinnedServiceVersion, PinnedSettings, StackServiceProof},

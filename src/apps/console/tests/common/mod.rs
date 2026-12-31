@@ -2,7 +2,7 @@
 //! own and a way to wait for the SDK's runtime. The fake API uses no network
 //! or session file in the home folder.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test program and example uses a part of it")]
 
 use std::{
     thread,
@@ -10,25 +10,25 @@ use std::{
 };
 
 #[cfg(feature = "daemon-integration")]
-pub mod daemon;
+pub(crate) mod daemon;
 mod fixture;
-pub mod shop;
-pub mod walk;
+pub(crate) mod shop;
+pub(crate) mod walk;
 
-pub use canaveral_console::window_options;
+pub(crate) use canaveral_console::window_options;
 use canaveral_console::{
     api::Connection, bridge, init, kit::Field, screens::connection::ConnectionScreen, shell::Shell,
 };
 use gpui_kit::{
-    test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, AppContext as _, Entity, Modifiers, Role, TestAppContext, VisualTestContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
 };
 
-pub use fixture::*;
+pub(crate) use fixture::*;
 
 /// Opens the window on this connection. It stays on the Connection screen, so
 /// that a test decides which screen reads from the fake API.
-pub async fn open(
+pub(crate) async fn open(
     cx: &mut TestAppContext,
     connection: Connection,
 ) -> (AnyWindowHandle, Entity<Shell>) {
@@ -47,7 +47,7 @@ pub async fn open(
 /// and the window has taken it in. A list that was read a moment ago waits for
 /// its turn on the clock of the test, which stands still by itself. So when no
 /// answer comes for a while that clock moves, by two seconds at most.
-pub fn settle(cx: &mut TestAppContext) {
+pub(crate) fn settle(cx: &mut TestAppContext) {
     let mut turns = 0;
     let mut waiting = Instant::now();
     for _ in 0..5_000 {
@@ -69,7 +69,7 @@ pub fn settle(cx: &mut TestAppContext) {
 }
 
 /// The session's state.
-pub fn state(cx: &mut TestAppContext) -> canaveral_console::model::session::Session {
+pub(crate) fn state(cx: &mut TestAppContext) -> canaveral_console::model::session::Session {
     cx.update(|cx| {
         canaveral_console::api::Session::global(cx)
             .read(cx)
@@ -79,7 +79,7 @@ pub fn state(cx: &mut TestAppContext) -> canaveral_console::model::session::Sess
 }
 
 /// The text a screen reader gets for the whole window.
-pub fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+pub(crate) fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     gpui_kit::VisualTestContext::from_window(window, cx).simulate_accessibility_activation();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -89,7 +89,7 @@ pub fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
 }
 
 /// The texts of the regions that are read out when they change.
-pub fn said_aloud(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+pub(crate) fn said_aloud(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
     let nodes = walk::Tree::read(cx, window).nodes.into_iter();
     nodes
         .filter(|node| node.role == "Status")
@@ -98,7 +98,7 @@ pub fn said_aloud(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Strin
 }
 
 /// The title that the bar at the top of the window shows.
-pub fn screen_title(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+pub(crate) fn screen_title(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     spoken(cx, window);
     cx.update_window(window, |_, window, _| {
         let title = window.find("screen-title");
@@ -108,7 +108,7 @@ pub fn screen_title(cx: &mut TestAppContext, window: AnyWindowHandle) -> String 
 }
 
 /// A field of the Connection screen, chosen by `pick`.
-pub fn field(
+pub(crate) fn field(
     cx: &mut TestAppContext,
     shell: &Entity<Shell>,
     pick: impl FnOnce(&ConnectionScreen) -> Field,
@@ -117,7 +117,12 @@ pub fn field(
 }
 
 /// Types `text` into a field, as a person would after clicking it.
-pub fn type_into(cx: &mut TestAppContext, window: AnyWindowHandle, field: &Field, text: &str) {
+pub(crate) fn type_into(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    field: &Field,
+    text: &str,
+) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         field.focus(window, cx);
@@ -128,7 +133,11 @@ pub fn type_into(cx: &mut TestAppContext, window: AnyWindowHandle, field: &Field
 }
 
 /// Clicks the control with this id, then waits for the SDK.
-pub fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {
+pub(crate) fn click(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) {
     let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -138,7 +147,12 @@ pub fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpu
     settle(cx);
 }
 
-pub fn row_action(cx: &mut TestAppContext, window: AnyWindowHandle, row: &str, action: &str) {
+pub(crate) fn row_action(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    row: &str,
+    action: &str,
+) {
     open_row_menu(cx, window, row);
     click(
         cx,
@@ -147,7 +161,7 @@ pub fn row_action(cx: &mut TestAppContext, window: AnyWindowHandle, row: &str, a
     );
 }
 
-pub fn choose_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
+pub(crate) fn choose_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
     let menu = walk::Tree::read(cx, window);
     let items = menu
         .nodes
@@ -168,24 +182,26 @@ pub fn choose_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, name: 
     panic!("menu did not offer {name}");
 }
 
-pub fn open_row_menu(cx: &mut TestAppContext, window: AnyWindowHandle, row: &str) {
+pub(crate) fn open_row_menu(cx: &mut TestAppContext, window: AnyWindowHandle, row: &str) {
     click(cx, window, format!("actions-{row}"));
 }
 
 /// Empties a field, then types `text` into it.
-pub fn retype(cx: &mut TestAppContext, window: AnyWindowHandle, field: &Field, text: &str) {
+pub(crate) fn retype(cx: &mut TestAppContext, window: AnyWindowHandle, field: &Field, text: &str) {
     cx.update_window(window, |_, window, cx| field.clear(window, cx))
         .unwrap();
     type_into(cx, window, field, text);
 }
 
 /// The value of a field.
-pub fn value(cx: &mut TestAppContext, field: &Field) -> String {
+pub(crate) fn value(cx: &mut TestAppContext, field: &Field) -> String {
     cx.update(|cx| field.value(cx))
 }
 
 /// The profiles that the Connection screen lists.
-pub fn profiles(cx: &mut TestAppContext) -> Vec<canaveral_console::model::session::ProfileRow> {
+pub(crate) fn profiles(
+    cx: &mut TestAppContext,
+) -> Vec<canaveral_console::model::session::ProfileRow> {
     cx.update(|cx| {
         canaveral_console::api::Session::global(cx)
             .read(cx)
@@ -195,7 +211,7 @@ pub fn profiles(cx: &mut TestAppContext) -> Vec<canaveral_console::model::sessio
 }
 
 /// The operations the fake installation was asked for, in order.
-pub fn operations(fixture: &Fixture) -> Vec<String> {
+pub(crate) fn operations(fixture: &Fixture) -> Vec<String> {
     fixture
         .api
         .requests()
@@ -207,7 +223,7 @@ pub fn operations(fixture: &Fixture) -> Vec<String> {
 
 /// Chooses `option` in the picker or the menu `id`, as a person does: open it,
 /// then click the option.
-pub fn choose(
+pub(crate) fn choose(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
@@ -230,7 +246,7 @@ pub fn choose(
 }
 
 /// Goes to a screen, draws it and waits for what it reads.
-pub fn visit(
+pub(crate) fn visit(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     shell: &Entity<Shell>,
@@ -247,7 +263,7 @@ pub fn visit(
 }
 
 /// The organisations that the screens share.
-pub fn organisations_state(
+pub(crate) fn organisations_state(
     cx: &mut TestAppContext,
 ) -> canaveral_console::model::live::LiveState<Vec<canaveral_sdk::types::OrganisationListItem>> {
     cx.update(|cx| {
@@ -259,7 +275,7 @@ pub fn organisations_state(
 }
 
 /// Presses keys in the window, then waits for the SDK.
-pub fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &[&str]) {
+pub(crate) fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &[&str]) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         for key in keys {
@@ -272,7 +288,7 @@ pub fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &[&str]) {
 }
 
 /// Clicks the control `id` inside the element `scope`, then waits for the SDK.
-pub fn click_within(
+pub(crate) fn click_within(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     scope: impl Into<gpui_kit::ElementId>,
@@ -288,7 +304,7 @@ pub fn click_within(
 }
 
 /// What the bar above the screen says about the session, if anything.
-pub fn notice(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+pub(crate) fn notice(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let id = gpui_kit::ElementId::from("session");
@@ -296,13 +312,13 @@ pub fn notice(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String
         let notice = elements
             .iter()
             .find(|element| element.path().last() == Some(&id));
-        notice.map(|notice| notice.label().expect("it has words").to_string())
+        notice.map(|notice| notice.label().expect("it has words").to_owned())
     })
     .unwrap()
 }
 
 /// Whether a dialog is open, after its frames are drawn.
-pub fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+pub(crate) fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
@@ -312,7 +328,7 @@ pub fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
 }
 
 /// The name of what has the focus, or its role when it has no name.
-pub fn focused(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+pub(crate) fn focused(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let element = window
@@ -324,8 +340,7 @@ pub fn focused(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
             None => String::new(),
             Some(element) => element
                 .label()
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("{:?}", element.role())),
+                .map_or_else(|| format!("{:?}", element.role()), str::to_owned),
         }
     })
     .unwrap()
@@ -333,7 +348,7 @@ pub fn focused(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
 
 /// Scrolls to the control with this id, clicks it and waits for the SDK, for a
 /// control below the fold.
-pub fn click_far(
+pub(crate) fn click_far(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
@@ -343,7 +358,7 @@ pub fn click_far(
 }
 
 /// Clicks a control below the fold, without waiting for what follows.
-pub fn press_far(
+pub(crate) fn press_far(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
@@ -382,7 +397,7 @@ fn bring_into_view(cx: &mut TestAppContext, window: AnyWindowHandle, id: &gpui_k
 }
 
 /// Like `click_far`, in the panel at the right edge of the window.
-pub fn click_far_in_panel(
+pub(crate) fn click_far_in_panel(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
@@ -392,12 +407,12 @@ pub fn click_far_in_panel(
 }
 
 /// Scrolls the screen to its end.
-pub fn scroll_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
+pub(crate) fn scroll_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
     scroll_at(cx, window, -100_000., over_the_screen);
 }
 
 /// Finds the first complete line and its offset within the visible list.
-pub fn first_visible_log_line(
+pub(crate) fn first_visible_log_line(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     list: &'static str,
@@ -417,7 +432,7 @@ pub fn first_visible_log_line(
             .min_by_key(|item| item.bounds().top())
             .expect("one complete log line is visible");
         (
-            row.label().unwrap().to_string(),
+            row.label().unwrap().to_owned(),
             row.bounds().top() - viewport.top(),
         )
     })
@@ -425,7 +440,7 @@ pub fn first_visible_log_line(
 }
 
 /// A wrapped notice stays inside the same column as the output.
-pub fn assert_log_notice_fits(
+pub(crate) fn assert_log_notice_fits(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     list: &'static str,
@@ -469,8 +484,12 @@ pub fn assert_log_notice_fits(
 }
 
 /// Reads earlier lines with phased trackpad gestures that begin over the log list.
-pub fn swipe_back_in_logs(cx: &mut TestAppContext, window: AnyWindowHandle, list: &'static str) {
-    use gpui_kit::{point, px, Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase};
+pub(crate) fn swipe_back_in_logs(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    list: &'static str,
+) {
+    use gpui_kit::{Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase, point, px};
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -504,7 +523,7 @@ pub fn swipe_back_in_logs(cx: &mut TestAppContext, window: AnyWindowHandle, list
 }
 
 /// Scrolls the panel beside the canvas to its end.
-pub fn scroll_panel_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
+pub(crate) fn scroll_panel_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
     scroll_at(cx, window, -100_000., |width| width - gpui_kit::px(100.));
 }
 
@@ -539,7 +558,7 @@ fn scroll_at(
 }
 
 /// Audits every disabled button, including controls below the fold.
-pub fn panel_disabled_reasons(
+pub(crate) fn panel_disabled_reasons(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     reasons: &[&str],
@@ -578,7 +597,7 @@ pub fn panel_disabled_reasons(
     count
 }
 
-pub fn disabled_panel_tab(
+pub(crate) fn disabled_panel_tab(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     tab: &str,

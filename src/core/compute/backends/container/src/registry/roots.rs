@@ -21,7 +21,7 @@ fn load() -> Result<Vec<Certificate>, PullError> {
             Ok(pem) => {
                 return checked(
                     Certificate::from_pem_bundle(&pem).map_err(|_| PullError::Transport)?,
-                )
+                );
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(PullError::Transport),
@@ -45,8 +45,7 @@ fn load() -> Result<Vec<Certificate>, PullError> {
                 anchors.entry(cert.to_der()).or_insert_with(|| {
                     settings
                         .tls_trust_settings_for_certificate(&cert)
-                        .ok()
-                        .is_some_and(|trust| {
+                        .is_ok_and(|trust| {
                             matches!(trust, None | Some(Trust::TrustRoot | Trust::TrustAsRoot))
                         })
                 });

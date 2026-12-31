@@ -679,7 +679,7 @@ pub const NO_CHECKPOINT_REQUIRED: Wording = w(
 /// that could not be read. `of` names which amount, where a form has several.
 pub fn invalid_amount(index: usize, of: Option<&str>) -> Wording {
     let field = ["CPU count", "memory", "disk", "GPU memory"][index];
-    let of = of.map(|of| format!(" for {of}")).unwrap_or_default();
+    let of = of.map_or_default(|of| format!(" for {of}"));
     let example = match index {
         0 => "as a number, such as 2 or 0.5",
         _ => "as a size, such as 8 GB",
@@ -755,11 +755,15 @@ pub const DATABASE_NAME_INVALID: Wording = w(
     "Enter a name such as orders or app-cache.",
 );
 
-/// A PostgreSQL name that leaves no room for the name of its server.
-pub const DATABASE_NAME_LONG: Wording = w(
-    "The name of a PostgreSQL database is at most 60 characters.",
-    "Enter a shorter name.",
-);
+/// A name that is longer than an engine can take, such as one that leaves no
+/// room for the name of its server.
+pub fn database_name_long(engine: &str, longest: u64) -> Wording {
+    Wording {
+        field: None,
+        what: format!("The name of a {engine} database is at most {longest} characters.").into(),
+        then: "Enter a shorter name.".into(),
+    }
+}
 
 /// An irreversible deletion without the name of the thing being deleted.
 pub const REMOVAL_NAME_DIFFERS: Wording = w(
@@ -798,10 +802,7 @@ pub const READER_MISSING: Wording = w(
 );
 
 /// A new database without an engine.
-pub const ENGINE_MISSING: Wording = w(
-    "A database needs an engine.",
-    "Choose PostgreSQL or SQLite.",
-);
+pub const ENGINE_MISSING: Wording = w("A database needs an engine.", "Choose one of the list.");
 
 /// A connection without a service chosen.
 pub const SERVICE_MISSING: Wording = w(
@@ -1075,18 +1076,16 @@ pub fn describe(error: &Error) -> Wording {
             "The answer was larger than the Console accepts.",
             ASK_OPERATOR,
         ),
-        Error::IntegrityMismatch => w(
-            "An image from the machine arrived damaged.",
-            TRY_AGAIN,
-        ),
-        Error::Closed { .. } => w(
-            "The installation closed the connection.",
-            TRY_AGAIN,
-        ),
+        Error::IntegrityMismatch => w("An image from the machine arrived damaged.", TRY_AGAIN),
+        Error::Closed { .. } => w("The installation closed the connection.", TRY_AGAIN),
         // The SDK refused to send it, so the Console asked for something wrong.
         Error::InvalidRequest {
-            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
-        } => w("This control node does not support client devices yet.", "Finish updating the control nodes, then connect again."),
+            reason:
+                "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+        } => w(
+            "This control node does not support client devices yet.",
+            "Finish updating the control nodes, then connect again.",
+        ),
         Error::InvalidRequest { .. } => w(
             "The Console could not send this request.",
             "This is a fault in the Console. Report it with what you were doing.",
@@ -1145,10 +1144,7 @@ pub fn link(error: LinkError) -> Wording {
             "The link has an address that cannot be used.",
             "Ask for a link with an https address that other computers can reach.",
         ),
-        LinkError::InvalidValidity => w(
-            "The link would work too long.",
-            "Choose at most 30 days.",
-        ),
+        LinkError::InvalidValidity => w("The link would work too long.", "Choose at most 30 days."),
         LinkError::Certificate(problem) => certificate(problem),
         LinkError::NotCanaveral => w(
             "Something answers at this address, but it is not a Canaveral cluster.",
@@ -2026,11 +2022,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
-        ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
-        ClientDeviceLimit => w("This account has reached its client device limit.", "Remove a device first."),
-        ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
-        ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
-        ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),
+        ClientDeviceRequired => w(
+            "This connection requires a client device.",
+            "Update the Console and try again.",
+        ),
+        ClientDeviceLimit => w(
+            "This account has reached its client device limit.",
+            "Remove a device first.",
+        ),
+        ClientDeviceSignIn => w(
+            "This device needs a fresh sign-in.",
+            "Sign in again before connecting.",
+        ),
+        ClientDeviceRevoked => w(
+            "This device can no longer connect.",
+            "Sign in again to enrol this device.",
+        ),
+        ClientHistoryUnavailable => w(
+            "The control node cannot record this connection.",
+            "Try again or ask an operator to check the connection journal.",
+        ),
         ClientPortClosed => w(
             "This port is not open to computers outside the cluster.",
             "Ask an admin of the project to open it in the service's ports.",

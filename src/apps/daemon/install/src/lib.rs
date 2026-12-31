@@ -29,20 +29,20 @@ mod ledger;
 mod service;
 mod state_format;
 
-pub use adopt::{Takeover, KEPT_SETTINGS};
+pub use adopt::{KEPT_SETTINGS, Takeover};
 pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network, Runtime};
 #[cfg(unix)]
 pub use host::NativeHost;
 pub use host::{Entry, Host, Kind, Output};
-pub use layout::{Layout, Platform, SETUP_FILE};
 use layout::{KEEPER_UNIT, NETWORK_UNIT};
+pub use layout::{Layout, Platform, SETUP_FILE};
 #[cfg(unix)]
 pub use ledger::installation_pending;
 pub use semver::Version;
 pub use state_format::StateFormat;
 
 use account::Account;
-use host::{command, parent, MAX_BINARY, ROOT};
+use host::{MAX_BINARY, ROOT, command, parent};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, io, path::PathBuf};
@@ -70,9 +70,9 @@ pub enum Error {
     ConfirmationRequired,
     Unhealthy,
     JoinProbe(String),
-    JoinActivation(Box<Error>),
+    JoinActivation(Box<Self>),
     /// With what stopped the upgrade, unless an earlier run saw it.
-    RolledBack(Option<Box<Error>>),
+    RolledBack(Option<Box<Self>>),
     /// A file system of its own in the directory for containers.
     Mounted(String),
 }
@@ -591,37 +591,36 @@ impl<'a, H: Host> Installer<'a, H> {
                 );
             }
         }
-        let mut manifest = match manifest {
-            Some(manifest) => manifest,
-            None => {
-                let adoption = options
-                    .takeover
-                    .as_ref()
-                    .map(|takeover| self.plan_takeover(takeover, deployment.runtime.is_some()))
-                    .transpose()?;
-                let account = account::plan(self.host, self.layout)?;
-                let manifest = Manifest {
-                    schema: SCHEMA,
-                    installer_version: env!("CARGO_PKG_VERSION").into(),
-                    paths: self.layout.into(),
-                    config_sha256: hash(&config),
-                    deployment: deployment.clone(),
-                    account_sha256: account_hash(&account)?,
-                    account,
-                    supervisor_account: None,
-                    adoption,
-                    release: None,
-                    active: false,
-                    enable_parent_owned: self.layout.platform == Platform::Linux
-                        && self.host.entry(parent(layout::ENABLED))?.is_none(),
-                    blobs: Vec::new(),
-                    cleanup: false,
-                    operation: None,
-                };
-                self.claim_scratch()?;
-                self.save(&manifest)?;
-                manifest
-            }
+        let mut manifest = if let Some(manifest) = manifest {
+            manifest
+        } else {
+            let adoption = options
+                .takeover
+                .as_ref()
+                .map(|takeover| self.plan_takeover(takeover, deployment.runtime.is_some()))
+                .transpose()?;
+            let account = account::plan(self.host, self.layout)?;
+            let manifest = Manifest {
+                schema: SCHEMA,
+                installer_version: env!("CARGO_PKG_VERSION").into(),
+                paths: self.layout.into(),
+                config_sha256: hash(&config),
+                deployment: deployment.clone(),
+                account_sha256: account_hash(&account)?,
+                account,
+                supervisor_account: None,
+                adoption,
+                release: None,
+                active: false,
+                enable_parent_owned: self.layout.platform == Platform::Linux
+                    && self.host.entry(parent(layout::ENABLED))?.is_none(),
+                blobs: Vec::new(),
+                cleanup: false,
+                operation: None,
+            };
+            self.claim_scratch()?;
+            self.save(&manifest)?;
+            manifest
         };
 
         self.ensure_dir(self.layout.assets, 0o700, ROOT)?;
@@ -1390,7 +1389,7 @@ impl<'a, H: Host> Installer<'a, H> {
         self.check_managed_directories(manifest.supervisor_account.is_some())?;
         self.check_dir(self.layout.assets, 0o700, ROOT, false)?;
         self.check_assets(manifest)?;
-        self.check_file(self.layout.config, 0o644, [&manifest.config_sha256[..]])?;
+        self.check_file(self.layout.config, 0o644, [(&*manifest.config_sha256)])?;
         self.check_file(
             self.layout.binary,
             0o755,

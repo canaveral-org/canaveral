@@ -1,10 +1,10 @@
 mod filesystem;
 
-use super::{diverged, fault, nonzero, LocalVolumeDriver};
-use crate::storage_host::{service::WriterJob, VolumeFault};
+use super::{LocalVolumeDriver, diverged, fault, nonzero};
+use crate::storage_host::{VolumeFault, service::WriterJob};
 use canaveral_domain::{
-    volume_consumer_id, volume_detach_proof_id, Collection, NodeActor, Object, PermanentKind,
-    PermanentWork, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeExposure, VolumeOperation,
+    Collection, NodeActor, Object, PermanentKind, PermanentWork, VolumeCopy, VolumeDispatch,
+    VolumeEngineFloor, VolumeExposure, VolumeOperation, volume_consumer_id, volume_detach_proof_id,
 };
 use canaveral_volume::{
     AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Floors, Identity, LocalVolumes,
@@ -16,11 +16,11 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use filesystem::not_held;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::unpin;
-#[cfg(target_os = "linux")]
 pub(crate) use linux::MountedAt;
 #[cfg(target_os = "linux")]
-pub use linux::{release_mount, ServiceMount, ServiceVolume};
+pub(crate) use linux::unpin;
+#[cfg(target_os = "linux")]
+pub use linux::{ServiceMount, ServiceVolume, release_mount};
 
 /// Match a node-scoped committed floor and dispatch before handing a service
 /// or a virtual machine any disk capability. The operation must belong to this exact execution.
@@ -126,7 +126,10 @@ fn detach_request(
     ))
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 fn grow_request(
     node: NodeActor,
     work: PermanentWork,
@@ -271,7 +274,7 @@ pub(super) mod tests {
     use super::*;
     use crate::storage_host::local::floors;
     use canaveral_domain::{
-        volume_engine_id, Object, PermanentProtection, ProjectScope, ReportPermit,
+        Object, PermanentProtection, ProjectScope, ReportPermit, volume_engine_id,
     };
     use canaveral_volume::Limits;
     use std::{num::NonZeroU64, os::unix::fs::PermissionsExt};
@@ -530,17 +533,21 @@ pub(super) mod tests {
         // A loop mount retains the same locked file description.
         // It stays held while the old execution may still run, and while
         // anything has the disk after the unmount.
-        assert!(driver
-            .recover_service_writer(node, &job, || Err(VolumeFault::Busy), no_mount)
-            .is_err());
+        assert!(
+            driver
+                .recover_service_writer(node, &job, || Err(VolumeFault::Busy), no_mount)
+                .is_err()
+        );
         assert_eq!(
             driver.recover_service_writer(node, &job, || Ok(()), |_| Ok(())),
             Err(VolumeFault::Busy)
         );
         drop(inherited);
-        assert!(driver
-            .recover_service_writer(node, &job, || Err(VolumeFault::Busy), no_mount)
-            .is_err());
+        assert!(
+            driver
+                .recover_service_writer(node, &job, || Err(VolumeFault::Busy), no_mount)
+                .is_err()
+        );
         let target = Request {
             operation: nonzero(3).unwrap(),
             identity,
@@ -575,9 +582,11 @@ pub(super) mod tests {
         assert_eq!(&buf, b"persist");
         drop(file);
         drop(new_writer);
-        assert!(driver
-            .recover_service_writer(node, &job, || panic!("newer epoch"), no_mount)
-            .is_err());
+        assert!(
+            driver
+                .recover_service_writer(node, &job, || panic!("newer epoch"), no_mount)
+                .is_err()
+        );
     }
 
     #[test]
@@ -639,9 +648,11 @@ pub(super) mod tests {
         drop(writer);
         let node = job.copy.node;
         let blocked = |changed: WriterJob| {
-            assert!(driver
-                .recover_service_writer(node, &changed, || panic!("invalid dispatch"), no_mount)
-                .is_err());
+            assert!(
+                driver
+                    .recover_service_writer(node, &changed, || panic!("invalid dispatch"), no_mount)
+                    .is_err()
+            );
         };
         let mut changed = job;
         changed.copy.dispatch.as_mut().unwrap().proof_id = None;
@@ -697,9 +708,11 @@ pub(super) mod tests {
             .unwrap();
         let mut other = job;
         other.copy.dispatch.as_mut().unwrap().operation_id += 1;
-        assert!(driver
-            .recover_service_writer(node, &other, || Ok(()), no_mount)
-            .is_err());
+        assert!(
+            driver
+                .recover_service_writer(node, &other, || Ok(()), no_mount)
+                .is_err()
+        );
     }
 
     #[test]

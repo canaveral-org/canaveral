@@ -104,7 +104,7 @@ impl ServicePanel {
         let mut offers = around.offers(service);
         match &self.database_volumes {
             Some(Some(database_volumes)) => {
-                offers.retain(|offer| !database_volumes.contains(&offer.id))
+                offers.retain(|offer| !database_volumes.contains(&offer.id));
             }
             Some(None) => offers.clear(),
             None => (),

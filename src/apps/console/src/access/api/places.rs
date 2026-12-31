@@ -64,7 +64,6 @@ impl Session {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    #[allow(clippy::unused_self)]
     fn put(&self, file: &Path, text: &str) -> bool {
         replace(file, text)
     }

@@ -2,7 +2,7 @@
 //! contract types, validate, and encode to the same JSON.
 
 use canaveral_api::*;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 fn fixture(name: &str) -> Value {

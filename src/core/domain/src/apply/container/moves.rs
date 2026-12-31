@@ -445,10 +445,10 @@ pub(in crate::apply) fn end_unneeded(
     for (&slot, copy) in &mut moves.standins {
         let waiting = earlier.generation != value.generation
             && !reported_ready(earlier, slot, copy.generation)
-            && !rollout
+            && rollout
                 .settings
                 .get(&copy.generation)
-                .is_some_and(|settings| !settings.unproven);
+                .is_none_or(|settings| settings.unproven);
         if !copy.retiring && (waiting || over(value, rollout, copy)) {
             copy.retiring = true;
             changed = true;

@@ -2,7 +2,7 @@
 
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{Context, Window};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
     map::{Line, Thing},
@@ -92,7 +92,7 @@ impl LinkSetting {
             .find(|(_, container)| container["name"] == self.container)
     }
 
-    pub fn same(&self, spec: &Value) -> bool {
+    pub(super) fn same(&self, spec: &Value) -> bool {
         self.current(spec) == self.wanted()
     }
 
@@ -100,15 +100,15 @@ impl LinkSetting {
         (!self.removes).then_some(self.host.as_str())
     }
 
-    pub fn conflicts(&self, spec: &Value) -> bool {
+    pub(super) fn conflicts(&self, spec: &Value) -> bool {
         self.container(spec).is_none() || self.current(spec) != self.before.as_deref()
     }
 
-    pub fn keep_mine(&mut self, spec: &Value) {
+    pub(super) fn keep_mine(&mut self, spec: &Value) {
         self.before = self.current(spec).map(str::to_owned);
     }
 
-    pub fn apply(&self, spec: &mut Value) -> Option<()> {
+    pub(super) fn apply(&self, spec: &mut Value) -> Option<()> {
         let (index, _) = self.container(spec)?;
         let container = spec.pointer_mut(&format!("/workload/config/containers/{index}"))?;
         let mut variables = container["environment"]
@@ -123,22 +123,22 @@ impl LinkSetting {
         Some(())
     }
 
-    pub fn line(&self, source: Id) -> Line {
+    pub(super) fn line(&self, source: Id) -> Line {
         Line {
             from: Thing::Service(source),
             to: Thing::Service(self.to),
         }
     }
 
-    pub fn same_setting(&self, other: &Self) -> bool {
+    pub(super) fn same_setting(&self, other: &Self) -> bool {
         self.container == other.container && self.variable == other.variable
     }
 
-    pub fn target_is(&self, service: &ServiceResource) -> bool {
+    pub(super) fn target_is(&self, service: &ServiceResource) -> bool {
         service.id == self.to && service_name(&self.host) == Some(&service.spec.name)
     }
 
-    pub fn write(&self) -> Option<Value> {
+    pub(super) fn write(&self) -> Option<Value> {
         // A recovered draft must compare against an empty setting. If a
         // previous value was accepted in conflict review, keep the draft in
         // memory until it is deployed or withdrawn.
@@ -151,7 +151,7 @@ impl LinkSetting {
         })
     }
 
-    pub fn read(value: &Value) -> Option<Self> {
+    pub(super) fn read(value: &Value) -> Option<Self> {
         let host = value["host"].as_str()?;
         service_name(host).filter(|name| service_forms::label(name))?;
         let variable = value["variable"].as_str()?.to_owned();
@@ -236,7 +236,7 @@ impl ProjectCanvas {
             return false;
         };
         self.on_blocks(cx, |blocks, canvas| {
-            blocks.withdraw_binding(line, false, canvas)
+            blocks.withdraw_binding(line, false, canvas);
         });
         let Some((source, target)) = self.service_of(from).zip(self.service_of(to)) else {
             crate::kit::announce(text::CREATE_SERVICES_FIRST, cx);

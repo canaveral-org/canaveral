@@ -22,12 +22,12 @@ paths:
             minimum: 1
             maximum: 10
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/ContractProbe'}
-        "400": {$ref: '#/components/responses/Problem400'}
+              schema: { $ref: '#/components/schemas/ContractProbe' }
+        '400': { $ref: '#/components/responses/Problem400' }
 components:
   schemas:
     ContractProbe:

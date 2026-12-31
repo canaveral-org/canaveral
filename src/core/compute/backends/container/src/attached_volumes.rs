@@ -1,13 +1,13 @@
 use crate::{
-    spec::{is_launcher, is_own},
     ContainerSpec, VolumeMount,
+    spec::{is_launcher, is_own},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Join the complete writer set by volume ID. Two members may each use
 /// the same guest path, so a destination alone never identifies a writer.
 pub(crate) fn service_mounts<'a>(
-    service: &canaveral_domain::ServiceSpec,
+    service: &canaveral_domain_container::ServiceSpec,
     bindings: impl IntoIterator<Item = (Option<Uuid>, &'a str, &'a VolumeMount)>,
 ) -> Result<BTreeMap<Uuid, VolumeMount>, Error> {
     let mut requested = BTreeMap::new();
@@ -60,7 +60,7 @@ pub(crate) fn matches(member: &ContainerSpec, bindings: &[DirectoryMount<'_>]) -
         && member.volumes.iter().zip(bindings).all(|(mount, binding)| {
             mount == binding.mount && attachments.insert(mount.attachment.0)
         })
-        && canaveral_domain::folders_valid(
+        && canaveral_domain_container::folders_valid(
             volumes
                 .iter()
                 .map(|binding| &binding.mount.destination)
@@ -85,7 +85,7 @@ fn exact_task_mount(info: &str, mount_id: u64, mount: &VolumeMount) -> bool {
 }
 
 #[cfg(any(test, target_os = "linux"))]
-use crate::{registry::RegistryProject, AttachmentId, Error, Execution, Id, MemberName};
+use crate::{AttachmentId, Error, Execution, Id, MemberName, registry::RegistryProject};
 #[cfg(any(test, target_os = "linux"))]
 use uuid::Uuid;
 
@@ -273,7 +273,7 @@ mod tests {
             (vec![secrets.clone(), launcher], &["/run/canaveral"]),
             (vec![secrets.clone()], &["/run/secrets"]),
             (vec![secrets.clone()], &["/run/secrets/more"]),
-            (vec![data.clone(), secrets.clone()], &["/var/lib/data/x"]),
+            (vec![data.clone(), secrets], &["/var/lib/data/x"]),
             (vec![data, mount(8, crate::SECRETS_DIRECTORY, true)], &[]),
         ] {
             assert!(
@@ -323,8 +323,8 @@ pub use linux::{GUEST_UID, RAMFS_MAGIC};
 mod linux {
     use super::*;
     use crate::{
-        spec::{is_model, is_secrets},
         ReplicaSpec,
+        spec::{is_model, is_secrets},
     };
     use rustix::fd::OwnedFd;
     use rustix::fs::{self, AtFlags, Mode, OFlags, StatVfsMountFlags, StatxAttributes, StatxFlags};
@@ -381,7 +381,7 @@ mod linux {
                     crate::MODEL_DIRECTORY,
                 ]
                 .contains(&destination);
-            if !own && !canaveral_domain::service_volume_destination_valid(destination) {
+            if !own && !canaveral_domain_container::service_volume_destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
             let source = source_path(source)?;
@@ -471,7 +471,7 @@ mod linux {
             &self,
             project: RegistryProject,
             execution: Execution,
-            service: &canaveral_domain::ServiceSpec,
+            service: &canaveral_domain_container::ServiceSpec,
         ) -> Result<BTreeMap<Uuid, VolumeMount>, Error> {
             let pins = self
                 .entries
@@ -717,9 +717,11 @@ mod linux {
 
         #[test]
         fn service_pin_lookup_is_scoped_to_the_live_permit_and_project() {
-            use canaveral_domain::{
-                ImageRef, Resources, RestartPolicy, ServiceContainer, ServiceSpec, ServiceVolumeRef,
+            use canaveral_domain_cluster::Resources;
+            use canaveral_domain_container::{
+                RestartPolicy, ServiceContainer, ServiceSpec, ServiceVolumeRef,
             };
+            use canaveral_domain_foundation::ImageRef;
 
             let id = |n| Id::try_from(Uuid::from_u128(n)).unwrap();
             let project = RegistryProject {
@@ -831,12 +833,14 @@ mod linux {
                 source_path(Path::new("/run/pilot/config")).unwrap(),
                 "/run/pilot/config"
             );
-            assert!(source_identity(
-                "/run/canaveral-nonexistent-directory/volume",
-                true,
-                Uuid::nil()
-            )
-            .is_err());
+            assert!(
+                source_identity(
+                    "/run/canaveral-nonexistent-directory/volume",
+                    true,
+                    Uuid::nil()
+                )
+                .is_err()
+            );
         }
     }
 }

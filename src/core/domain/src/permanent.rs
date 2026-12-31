@@ -1,5 +1,5 @@
 use crate::{
-    Bucket, EphemeralCapacity, ErrorCode, HostPlatform, HostRole, Node, NodeTenancy, Object,
+    Ability, Bucket, EphemeralCapacity, ErrorCode, HostRole, Node, NodeTenancy, Object,
     PlacementRequest, ProjectScope, Resources, ServiceSpec, Timestamp, Version, VmSpec,
     WorkloadKind,
 };
@@ -227,13 +227,14 @@ pub enum PlacementBlockReason {
     CapacityHeld,
     ArchitectureMismatch,
     InsufficientBudget,
+    ExecutorCapacity,
     ImageSourceNotAllowed,
     ImagesUnresolved,
     VolumeUnavailable,
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -256,6 +257,7 @@ impl PlacementBlockReason {
         Self::CapacityHeld,
         Self::ArchitectureMismatch,
         Self::InsufficientBudget,
+        Self::ExecutorCapacity,
         Self::ImageSourceNotAllowed,
         Self::ImagesUnresolved,
         Self::VolumeUnavailable,
@@ -285,6 +287,7 @@ impl PlacementBlockReason {
             Self::ProjectNetworkCleanupPending => "project_network_cleanup_pending",
             Self::ArchitectureMismatch => "architecture_mismatch",
             Self::InsufficientBudget => "insufficient_budget",
+            Self::ExecutorCapacity => "executor_capacity",
             Self::ImageSourceNotAllowed => "image_source_not_allowed",
             Self::ImagesUnresolved => "images_unresolved",
             Self::VolumeUnavailable => "volume_unavailable",
@@ -568,7 +571,7 @@ impl PermanentSpec {
                 canaveral_domain_compute::vm_workload_kind(&vm.boot),
             ),
             PermanentConfig::Service(service) => {
-                if node.inventory.platform == HostPlatform::Macos
+                if !node.provides(Ability::Containers)
                     || node.cluster.tenancy == NodeTenancy::Shared
                 {
                     // Provisional node-ledger overhead. Tenant quota uses declared resources.

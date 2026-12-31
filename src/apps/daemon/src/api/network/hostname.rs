@@ -1,5 +1,5 @@
 use super::super::*;
-use hickory_resolver::{lookup::Lookup, proto::rr::RData, TokioResolver};
+use hickory_resolver::{TokioResolver, lookup::Lookup, proto::rr::RData};
 use std::{collections::BTreeSet, future::Future, pin::Pin, time::Duration};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -293,8 +293,8 @@ mod tests {
         use hickory_resolver::proto::{
             op::Query,
             rr::{
-                rdata::{CNAME, TXT},
                 Name, Record, RecordType,
+                rdata::{CNAME, TXT},
             },
         };
 

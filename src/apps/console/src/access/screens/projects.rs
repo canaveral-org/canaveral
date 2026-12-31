@@ -12,17 +12,17 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::{self, live, Session},
+    api::{self, Session, live},
     home::screen::{HealthScreen, Summary},
     kit::{self, ButtonKind, ButtonState, Gap, MainAction, Symbol},
     model::{live::LiveState, text, text::projects as words},
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, FieldSpec},
-    project_cards::{ProjectCards, MOST_READ},
-    scope::ProjectChoice,
     Navigate,
+    change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    project_cards::{MOST_READ, ProjectCards},
+    scope::ProjectChoice,
 };
 
 pub struct ProjectsScreen {
@@ -72,7 +72,7 @@ impl Sort {
             }),
             Self::New => projects.sort_by_key(|project| (Reverse(project.created_at), project.id)),
             Self::Name => {
-                projects.sort_by_cached_key(|project| (project.name.to_lowercase(), project.id))
+                projects.sort_by_cached_key(|project| (project.name.to_lowercase(), project.id));
             }
         }
     }
@@ -246,7 +246,7 @@ impl ProjectsScreen {
         let shown = &ordered[start..end];
         let ids = shown.iter().map(|project| project.id);
         self.cards.update(cx, |cards, cx| {
-            cards.look_into(organisation, ids.collect(), cx)
+            cards.look_into(organisation, ids.collect(), cx);
         });
         let cards = self.cards.read(cx);
         let unread = cards.unread(shown.iter().map(|project| project.id));

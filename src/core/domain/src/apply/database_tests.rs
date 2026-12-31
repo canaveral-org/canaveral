@@ -1,4 +1,5 @@
 use super::*;
+use crate::testing::engines::{served, serverless};
 
 pub(super) struct Fixture {
     pub tx: MemoryTransaction,
@@ -52,7 +53,12 @@ impl Fixture {
         }
     }
 
-    pub fn send(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
+    pub(super) fn send(
+        &mut self,
+        actor: Actor,
+        version: Option<Version>,
+        mutation: Mutation,
+    ) -> Applied {
         self.sequence += 1;
         run(
             &mut self.tx,
@@ -61,7 +67,7 @@ impl Fixture {
     }
 }
 
-fn create(object: Object, name: &str, engine: DatabaseEngine) -> Mutation {
+fn create(object: Object, name: &str, engine: PluginName) -> Mutation {
     Mutation::CreateDatabase {
         object,
         spec: DatabaseSpec {
@@ -84,9 +90,9 @@ fn database_reply(reply: Applied) -> Database {
 fn database_roles_scope_and_watch() {
     let mut f = Fixture::new();
     let object = database_object(f.project, id(770));
-    let put = create(object, "watchlist", DatabaseEngine::Postgresql);
+    let put = create(object, "watchlist", served());
     let second = database_object(f.project, id(771));
-    let second_put = create(second, "cache", DatabaseEngine::Sqlite);
+    let second_put = create(second, "cache", serverless());
     let verifier = verifier(5);
     let key_put = Mutation::CreateProjectKey {
         project: f.project,
@@ -194,12 +200,12 @@ fn database_roles_scope_and_watch() {
     }
     for (scope, cursor) in scopes {
         let batch = scan_changes(&f.tx, scope, cursor).unwrap().unwrap();
-        if scope.actor != f.owner {
-            assert!(batch.records.is_empty());
-        } else {
+        if scope.actor == f.owner {
             assert_eq!(batch.records.len(), 2);
             assert_eq!(batch.records[0].subject, Subject::Object(object));
             assert_eq!(batch.records[1].subject, Subject::Object(second));
+        } else {
+            assert!(batch.records.is_empty());
         }
     }
 }
@@ -218,12 +224,12 @@ fn database_intent_validates_scoped_names_and_replays_committed_operations() {
         &"a".repeat(64),
     ] {
         assert_eq!(
-            f.send(f.owner, None, create(object, name, DatabaseEngine::Sqlite)),
+            f.send(f.owner, None, create(object, name, serverless())),
             Applied::Rejected(ErrorCode::InvalidRequest),
             "{name:?}"
         );
     }
-    let spec = create(object, &"a".repeat(63), DatabaseEngine::Sqlite);
+    let spec = create(object, &"a".repeat(63), serverless());
     let command = command(f.owner, 11_000, None, spec.clone());
     let created = run(&mut f.tx, command.clone());
     assert_eq!(database_reply(created.clone()).version, 1);
@@ -235,13 +241,7 @@ fn database_intent_validates_scoped_names_and_replays_committed_operations() {
         Applied::Rejected(ErrorCode::AlreadyExists)
     );
 
-    let same_name = |project| {
-        create(
-            database_object(project, id(781)),
-            &"a".repeat(63),
-            DatabaseEngine::Postgresql,
-        )
-    };
+    let same_name = |project| create(database_object(project, id(781)), &"a".repeat(63), served());
     assert_eq!(
         f.send(f.owner, None, same_name(f.project)),
         Applied::Rejected(ErrorCode::AlreadyExists)
@@ -263,11 +263,7 @@ fn database_intent_validates_scoped_names_and_replays_committed_operations() {
 fn database_binding_requires_current_version_and_live_service_in_project() {
     let mut f = Fixture::new();
     let object = database_object(f.project, id(790));
-    database_reply(f.send(
-        f.owner,
-        None,
-        create(object, "app-db", DatabaseEngine::Postgresql),
-    ));
+    database_reply(f.send(f.owner, None, create(object, "app-db", served())));
     let app = |project, number| {
         obj(
             Collection::Permanent {
@@ -364,7 +360,7 @@ fn a_project_can_go_once_its_databases_are_deleted() {
     };
     let databases = [795, 796].map(|value| database_object(f.foreign_project, id(value)));
     for (object, name) in databases.into_iter().zip(["orders", "cache"]) {
-        let create = create(object, name, DatabaseEngine::Postgresql);
+        let create = create(object, name, served());
         database_reply(f.send(f.other, None, create));
     }
     for object in databases {

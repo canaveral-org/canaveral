@@ -6,15 +6,15 @@ use super::{
 use crate::{
     raft::{self, Backend, Payload},
     records::Rows,
-    replication::maintenance::{activate, apply, unresolved_loss, ActivationRequest, OfferRequest},
-};
-use canaveral_domain::testing::ProtectedSequence;
-use canaveral_domain::{
-    persistence::{Record, RecordKey, Transaction},
-    Actor, Applied, Collection, CommandV2, ErrorCode, Mutation, NodeActor, NodeState, Object,
-    Resource, Subject, LEASE_DURATION_NS, MAX_MAINTENANCE_DURATION_NS,
+    replication::maintenance::{ActivationRequest, OfferRequest, activate, apply, unresolved_loss},
 };
 use MaintenanceAcknowledgementError as AckError;
+use canaveral_domain::testing::ProtectedSequence;
+use canaveral_domain::{
+    Actor, Applied, Collection, CommandV2, ErrorCode, LEASE_DURATION_NS,
+    MAX_MAINTENANCE_DURATION_NS, Mutation, NodeActor, NodeState, Object, Resource, Subject,
+    persistence::{Record, RecordKey, Transaction},
+};
 
 pub(super) async fn fixture() -> (
     Group,
@@ -97,10 +97,12 @@ async fn legacy_voter_blocks_offer_submission_before_append() {
     group.network.set_legacy_vm_peer(group.id(2), true);
     assert!(!leader.enable_vm_dispatch().await.unwrap());
     let before = leader.raft.metrics().borrow_watched().last_log_index;
-    assert!(leader
-        .commit_maintenance_offer(authority, proposal.clone())
-        .await
-        .is_err());
+    assert!(
+        leader
+            .commit_maintenance_offer(authority, proposal.clone())
+            .await
+            .is_err()
+    );
     assert_eq!(
         leader.raft.metrics().borrow_watched().last_log_index,
         before
@@ -369,10 +371,12 @@ async fn committed_offer_survives_restart_and_snapshot_without_changing_grants()
     assert_eq!(group.leader(1).await, 0);
     let reelect = reopened.leader_command_authority().await.unwrap();
     assert!(reelect.term > authority.term);
-    assert!(reopened
-        .commit_maintenance_offer(authority, proposal.clone())
-        .await
-        .is_err());
+    assert!(
+        reopened
+            .commit_maintenance_offer(authority, proposal.clone())
+            .await
+            .is_err()
+    );
     let replacement = reopened
         .commit_maintenance_offer(reelect, proposal)
         .await
@@ -534,11 +538,13 @@ async fn activation_counts_only_exact_authenticated_acknowledgements() {
         None
     );
     assert_eq!(last_index(leader), appended);
-    assert!(leader
-        .applied_maintenance_activations()
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        leader
+            .applied_maintenance_activations()
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     assert_eq!(acks.record(from_host(second)), Ok(true));
     assert!(acks.complete());
@@ -635,7 +641,7 @@ async fn activation_apply_rejects_stale_authority_offer_hosts_and_unresolved_los
                 ActivationRequest {
                     offer: prior.position,
                     acknowledgements: exact(&prior),
-                    ..valid.clone()
+                    ..valid
                 },
                 false,
             )?;
@@ -767,7 +773,7 @@ async fn activation_apply_rejects_stale_authority_offer_hosts_and_unresolved_los
 
             assert_eq!(attempt(next, valid.clone(), false)?, Applied::Empty.into());
             let after = raft::LogId::new(*last.committed_leader_id(), last.index + 2);
-            assert_eq!(attempt(after, valid.clone(), false)?, rejected);
+            assert_eq!(attempt(after, valid, false)?, rejected);
             let activations = control_state(&tx)?.maintenance_activations;
             assert_eq!(activations.len(), 1);
             assert_eq!(activations[0].position, LogPosition::from_log_id(&next));
@@ -826,6 +832,7 @@ async fn staged_loss_intent_blocks_activation() {
                 at,
                 marker,
                 LeaderCommand {
+                    executor_slots: false,
                     authority,
                     command: loss,
                 },
@@ -870,11 +877,13 @@ async fn uncommitted_activation_disappears_and_a_new_leader_retries_it() {
                 )
                 .await
                 .unwrap();
-            assert!(leader
-                .applied_maintenance_activations()
-                .await
-                .unwrap()
-                .is_empty());
+            assert!(
+                leader
+                    .applied_maintenance_activations()
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
         }
     );
     assert!(result.is_err());
@@ -884,17 +893,21 @@ async fn uncommitted_activation_disappears_and_a_new_leader_retries_it() {
         .store(false, Ordering::Release);
     assert_eq!(group.leader(0).await, 1);
     let successor = group.node(1);
-    assert!(successor
-        .applied_maintenance_activations()
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        successor
+            .applied_maintenance_activations()
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(grants(successor, &generations).await, before);
     // The old leadership cannot activate under the new term.
-    assert!(successor
-        .commit_maintenance_activation(authority, &acks)
-        .await
-        .is_err());
+    assert!(
+        successor
+            .commit_maintenance_activation(authority, &acks)
+            .await
+            .is_err()
+    );
     group.gates[0]
         .postpone_campaign
         .store(true, Ordering::Release);
@@ -911,12 +924,14 @@ async fn uncommitted_activation_disappears_and_a_new_leader_retries_it() {
         panic!("missing replacement entry at {index}")
     };
     assert!(matches!(entry.payload, Payload::Blank));
-    assert!(group
-        .node(0)
-        .applied_maintenance_activations()
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        group
+            .node(0)
+            .applied_maintenance_activations()
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     // The inherited offer activates under the successor with the same set.
     let successor = group.node(1);
@@ -1060,11 +1075,13 @@ async fn activation_survives_replacement_restart_and_snapshot() {
         SqliteStore::create_replicated_learner(directory.path().join("state.db"), marker, options)
             .await
             .unwrap();
-    assert!(receiver
-        .applied_maintenance_activations()
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        receiver
+            .applied_maintenance_activations()
+            .await
+            .unwrap()
+            .is_empty()
+    );
     snapshot::install(&receiver.database, image.meta, image.snapshot)
         .await
         .unwrap();
@@ -1115,11 +1132,13 @@ async fn loss_waits_through_the_activated_hold_despite_renewals_and_a_successor(
         .unwrap()
         .unwrap();
     // The inert offer alone holds nothing beyond the ordinary drain.
-    assert!(leader
-        .applied_maintenance_activations()
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        leader
+            .applied_maintenance_activations()
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let activated = 1_000;
     loss_clock(gate, 100, activated);
     leader

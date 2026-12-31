@@ -1,6 +1,7 @@
-import XCTest
 import Foundation
+import XCTest
 @testable import CanaveralVMCore
+
 @MainActor final class GuestTLSTests: XCTestCase {
     func testMACAndInterfaceSelection() throws {
         let vectors = try JSONSerialization.jsonObject(with: guestFixture("guest-mac.json")) as! [[String: String]]
@@ -11,6 +12,9 @@ import Foundation
         let row = GuestInterfaceAddress(name: "en9", mac: mac, address: "192.168.64.3")
         XCTAssertEqual(try GuestInterface.select([row], mac: mac), row.address)
         XCTAssertThrowsError(try GuestInterface.select([row, row], mac: mac))
-        XCTAssertThrowsError(try GuestInterface.select([.init(name: "en0", mac: mac, address: "169.254.1.1")], mac: mac))
+        XCTAssertThrowsError(try GuestInterface.select(
+            [.init(name: "en0", mac: mac, address: "169.254.1.1")],
+            mac: mac
+        ))
     }
 }

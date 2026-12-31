@@ -1,8 +1,8 @@
 use super::*;
-use crate::{renewal::Execution, ClockOrigin, Placement, Target};
+use crate::{ClockOrigin, Placement, Target, renewal::Execution};
 use ring::{
     rand::SystemRandom,
-    signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
+    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
 };
 
 struct Fixture {
@@ -127,22 +127,25 @@ fn stable_pair_requires_applied_activations_and_original_send_time() {
     assert!(pair.verify(&attestations[..1]).is_none());
     let mut stale = pair.active.clone();
     stale.policy.roster.leader = Uuid::from_u128(2);
-    assert!(pair
-        .verify(&[
+    assert!(
+        pair.verify(&[
             pair.sign(0, Statement::Roster(stale.clone())),
             pair.sign(1, Statement::Roster(stale)),
         ])
-        .is_none());
+        .is_none()
+    );
     let triple = Fixture::new(&[&[1, 2, 3]]);
     assert!(triple.verify(&triple.attestations()).is_none());
     let mut invalid_pair = triple.roster.clone();
     invalid_pair.voter_sets[0].remove(&Uuid::from_u128(3));
-    assert!(VerifiedRoster::verify(
-        &invalid_pair,
-        triple.heartbeat.policy.duration,
-        &triple.attestations()
-    )
-    .is_none());
+    assert!(
+        VerifiedRoster::verify(
+            &invalid_pair,
+            triple.heartbeat.policy.duration,
+            &triple.attestations()
+        )
+        .is_none()
+    );
 
     let roster = pair.verify(&attestations).unwrap();
     let heartbeat = pair.heartbeat;

@@ -1,9 +1,9 @@
 use super::*;
 use canaverald::ingress::{
-    bind_public, same_backend, BoundAddress, BoundPort, Connector, GateWindow, Horizon, Platform,
-    PreparedPorts, MAX_SNAPSHOT_AGE,
+    BoundAddress, BoundPort, Connector, GateWindow, Horizon, MAX_SNAPSHOT_AGE, Platform,
+    PreparedPorts, bind_public, same_backend,
 };
-use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
+use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{SocketAddr, SocketAddrV4, TcpStream};
@@ -49,7 +49,7 @@ pub(super) fn start(host: &Host) -> Result<Option<Task>, Failure> {
         runtime.block_on(async {
             tokio::select! {
                 _ = closed => {},
-                _ = async {
+                () = async {
                     let platform = retry_start(|| LinuxPlatform::open(Arc::new(host.clone()))).await;
                     crate::node_enrolment::ingress::drive(
                     &host.queue.root,
@@ -64,7 +64,7 @@ pub(super) fn start(host: &Host) -> Result<Option<Task>, Failure> {
                         }
                         member::contact_ingress(&state, &key, request).await
                     },
-                ).await
+                ).await;
                 } => {},
             }
         });
@@ -345,7 +345,7 @@ impl IngressHost for Host {
     }
 
     fn networks(&self) -> io::Result<std::sync::MutexGuard<'_, Networks>> {
-        Host::networks(self).map_err(|_| unavailable())
+        Self::networks(self).map_err(|_| unavailable())
     }
 
     fn installed_prefixes(&self) -> &routed::Installed {
@@ -599,7 +599,7 @@ impl LinuxPlatform {
                 }) {
                     Ok(()) => live.closing = false,
                     Err(error) => {
-                        tracing::debug!(kind = ?error.kind(), "ingress packet gate closure unconfirmed")
+                        tracing::debug!(kind = ?error.kind(), "ingress packet gate closure unconfirmed");
                     }
                 }
             }
@@ -705,7 +705,7 @@ impl LinuxPlatform {
                         address_in_use.insert(row_key);
                     }
                     Err(error) => {
-                        tracing::debug!(kind = ?error.kind(), "ingress listener bind refused")
+                        tracing::debug!(kind = ?error.kind(), "ingress listener bind refused");
                     }
                 }
             }
@@ -721,7 +721,10 @@ impl LinuxPlatform {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every argument is a separate fact"
+    )]
     fn refresh_gate(
         &self,
         state: &mut State,

@@ -9,7 +9,7 @@ rust-version.workspace = true
 description = "Canaveral domain coordinator: the transaction state machine and the record encoding"
 
 [features]
-testing = ["canaveral-domain-cluster/testing"]
+testing = ["canaveral-domain-cluster/testing", "canaveral-plugin/testing"]
 
 [dependencies]
 base64 = "0.22.1"
@@ -24,6 +24,7 @@ canaveral-domain-foundation = { path = "../foundation" }
 canaveral-domain-identity = { path = "../access/identity" }
 canaveral-domain-network = { path = "../networking/domain" }
 canaveral-domain-storage = { path = "../storage/domain" }
+canaveral-plugin = { path = "../plugins" }
 getrandom = "0.4"
 serde.workspace = true
 serde_json.workspace = true
@@ -34,5 +35,9 @@ x509-parser = "0.18.1"
 [dev-dependencies]
 # The domain's own tests use Cluster's test-only helpers.
 canaveral-domain-cluster = { path = "../cluster/placement", features = ["testing"] }
+canaveral-plugin = { path = "../plugins", features = ["testing"] }
 serde_yaml_ng = "0.10"
 uuid = { workspace = true, features = ["v4"] }
+
+[lints]
+workspace = true

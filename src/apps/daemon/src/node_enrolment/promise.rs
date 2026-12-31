@@ -1,8 +1,8 @@
 use super::control::Authority;
 use super::*;
 use canaveral_store::{
-    replication::{PromiseRequest, PromiseScope, RenewalInstant, Revision},
     SqliteStore,
+    replication::{PromiseRequest, PromiseScope, RenewalInstant, Revision},
 };
 use canaveral_supervisor::{
     promise::{ActivationProof, Signed, Statement},

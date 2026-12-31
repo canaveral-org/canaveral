@@ -1,8 +1,8 @@
 use argon2::{
-    password_hash::{PasswordHash as Phc, SaltString},
     Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version,
+    password_hash::{PasswordHash as Phc, SaltString},
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -166,13 +166,16 @@ mod tests {
             let verifier = kind.verifier(&token).unwrap();
             assert!(verifier.matches(kind.verifier(&token).unwrap()));
             assert!(kind.verifier(&format!("{token}=")).is_err());
-            assert!(kind
-                .verifier(&format!("{}{}", kind.prefix(), "A".repeat(43)))
-                .is_err());
+            assert!(
+                kind.verifier(&format!("{}{}", kind.prefix(), "A".repeat(43)))
+                    .is_err()
+            );
         }
-        assert!(CredentialKind::Session
-            .verifier(&CredentialKind::ProjectKey.generate().unwrap())
-            .is_err());
+        assert!(
+            CredentialKind::Session
+                .verifier(&CredentialKind::ProjectKey.generate().unwrap())
+                .is_err()
+        );
     }
 
     #[test]

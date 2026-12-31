@@ -11,7 +11,7 @@
 
 use super::super::super::held_return;
 use super::*;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -294,7 +294,7 @@ async fn run_guest(
     let digest = std::env::var(SUMS_DIGEST).map_err(|_| Refusal("missing input digest".into()))?;
     let inputs = Inputs::open(root, private_directory(work, Some(owner))?, &digest)?;
     let mut report = Report::default();
-    let survivors = inputs.copy_survivors(work).await?;
+    let survivors = inputs.copy_survivors(work)?;
     let mut cut = Cut::check(&survivors, &mut report).await?;
     let count = if workers.is_some() { 2 } else { 1 };
     if cut.survivors.len() != count
@@ -344,7 +344,7 @@ async fn run_guest(
                 .mode(0o700)
                 .create(&directory)
                 .or_else(|_| refuse("could not create the worker copy directory"))?;
-            let copies = trial.exports.copy_survivors(&directory).await?;
+            let copies = trial.exports.copy_survivors(&directory)?;
             trial.check(&copies)?;
             competing::accept_exports(&mut cut, approvals, now, copies, &mut report).await?
         }
@@ -456,10 +456,12 @@ async fn a_guest_never_replaces_a_missing_boot_clock_with_fixture_time() {
     assert!(std::panic::catch_unwind(|| gate.set(1)).is_err());
     let missing = SeedWait::Guest(|| None);
     assert!(missing.first().is_err());
-    assert!(missing
-        .last(clock_sample(1, 0).unwrap(), 1, &mut Report::default())
-        .await
-        .is_err());
+    assert!(
+        missing
+            .last(clock_sample(1, 0).unwrap(), 1, &mut Report::default())
+            .await
+            .is_err()
+    );
     assert!(GuestWindow::begin(gate.renewal_clock()).is_err());
     let mut window = GuestWindow::begin(clock_sample(1, 0)).unwrap();
     assert!(window.observe(gate.renewal_clock()).is_err());
@@ -563,10 +565,12 @@ async fn the_return_companion_refuses_partial_or_oversized_frames_and_a_missing_
             let mut socket = source;
             let _ = socket.write_all(&frame).await;
         });
-        assert!(Companion(BufReader::new(target))
-            .read::<Confirmed>()
-            .await
-            .is_err());
+        assert!(
+            Companion(BufReader::new(target))
+                .read::<Confirmed>()
+                .await
+                .is_err()
+        );
         writer.await.unwrap();
     }
     let (source, target) = UnixStream::pair().unwrap();
@@ -587,7 +591,7 @@ enum Fault {
 
 async fn simulated(mut peer: Companion, fault: Fault) -> Result<(), Refusal> {
     let context: Context = peer.read().await?;
-    let mesh_public_key = "fresh-guest-mesh".to_string();
+    let mesh_public_key = "fresh-guest-mesh".to_owned();
     let mut offer = RejoinRequest {
         node: context.previous,
         epoch: Some(context.epoch - 1),

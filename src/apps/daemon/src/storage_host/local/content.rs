@@ -3,7 +3,7 @@
 //! A filesystem is made with the ID of the copy it is made on. A copy that was
 //! moved or restored carries the filesystem of another one. The engine's record
 //! of its origin names that copy, also for later snapshots and moves.
-use canaveral_volume::{snapshot, CopyId, Error};
+use canaveral_volume::{CopyId, Error, snapshot};
 use rustix::{
     fs::{self, XattrFlags},
     io::Errno,

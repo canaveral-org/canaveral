@@ -214,7 +214,7 @@ pub fn parse_bytes(text: &str) -> Option<u64> {
     let (part, scale) = if part.is_empty() {
         (0, 1)
     } else {
-        (part.parse::<u128>().ok()?, 10u128.pow(part.len() as u32))
+        (part.parse::<u128>().ok()?, 10_u128.pow(part.len() as u32))
     };
     let size = u128::from(size);
     // Only a whole number of bytes.

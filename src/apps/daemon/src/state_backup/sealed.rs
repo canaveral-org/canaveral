@@ -12,7 +12,7 @@
 //! changed does not open.
 
 use canaveral_domain::BackupKeyRequest;
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use zeroize::Zeroizing;
@@ -35,7 +35,7 @@ pub(crate) struct Header {
 
 mod request {
     use super::*;
-    use serde::{de::Error, Deserializer, Serializer};
+    use serde::{Deserializer, Serializer, de::Error};
 
     pub(super) fn serialize<S: Serializer>(
         value: &BackupKeyRequest,

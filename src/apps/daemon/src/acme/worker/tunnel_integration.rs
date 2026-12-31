@@ -5,22 +5,22 @@ use crate::{
         TunnelDirectory, TunnelGrant,
     },
     tunnel::{
-        cloudflare::tests::{Fixture as ProviderFixture, ACCOUNT, KEY, ZONE},
+        Origin,
+        cloudflare::tests::{ACCOUNT, Fixture as ProviderFixture, KEY, ZONE},
         credentials::{Custody, Installation, Seal},
         reconcile::poll,
-        Origin,
     },
 };
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use canaveral_domain::{
+    IngressObservations, IngressRuntimeState, NodeBudgets, NodeTenancy, PermanentObservation,
+    PermanentObservationState, PermanentRunUpdate, PermanentWork, PlacementTime, PublicControlCa,
+    RegistryBlob, RegistryImageDescriptor, RegistryPlatform, RegistryRepository, RemotePlacement,
+    ReplicaReport, ReplicaState, Resources, SERVICE_FEATURES, Version,
     tunnel::{
         TunnelAccount, TunnelDelegation, TunnelEffect, TunnelEffectResult, TunnelKeyKind,
         TunnelMutation, TunnelProvider, TunnelQuery, TunnelState,
     },
-    IngressObservations, IngressRuntimeState, NodeBudgets, NodeTenancy, PermanentObservation,
-    PermanentObservationState, PermanentRunUpdate, PermanentWork, PlacementTime, PublicControlCa,
-    RegistryBlob, RegistryImageDescriptor, RegistryPlatform, RegistryRepository, RemotePlacement,
-    ReplicaReport, ReplicaState, Resources, Version, SERVICE_FEATURES,
 };
 use std::{io, net::Ipv4Addr, pin::Pin};
 use tokio::{
@@ -164,10 +164,12 @@ async fn configure_tunnel_through_http_seals_the_provider_key() {
     let restored = checked
         .open_tunnel_secret(operation, false, &provider.key)
         .unwrap();
-    assert!(restored.as_slice() == KEY.as_bytes());
-    assert!(checked
-        .open_tunnel_secret(operation, true, &provider.key)
-        .is_err());
+    assert_eq!(restored.as_slice(), KEY.as_bytes());
+    assert!(
+        checked
+            .open_tunnel_secret(operation, true, &provider.key)
+            .is_err()
+    );
     let status = client
         .get(&path)
         .bearer_auth(operator_token.as_str())
@@ -581,10 +583,12 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         );
         let worker = Uuid::new_v4();
         let wrapping = || Ok(WrappingKey::from_bytes(&Zeroizing::new([2; 32])));
-        assert!(project(&fixture, identity_revision, None)
-            .await
-            .tunnel
-            .is_none());
+        assert!(
+            project(&fixture, identity_revision, None)
+                .await
+                .tunnel
+                .is_none()
+        );
         for _ in 0..7 {
             poll(&fixture.store, worker, &wrapping, |account, key| {
                 provider.client(account, key)
@@ -665,10 +669,10 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         upstream.backends[0].port = port;
         let server = tokio::spawn(async move {
             use hyper::{
+                Request, Response,
                 body::{Bytes, Incoming},
                 server::conn::http1,
                 service::service_fn,
-                Request, Response,
             };
             use std::convert::Infallible;
             let (stream, _) = listener.accept().await.unwrap();
@@ -777,10 +781,12 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
             Applied::Empty
         );
         let withdrawn = project(&fixture, identity_revision, None).await;
-        assert!(withdrawn
-            .withdrawals
-            .iter()
-            .any(|listener| listener.route == route));
+        assert!(
+            withdrawn
+                .withdrawals
+                .iter()
+                .any(|listener| listener.route == route)
+        );
         reconcile(withdrawn).await;
         assert!(UnixStream::connect(path).await.is_err());
         server.abort();
@@ -827,13 +833,15 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         );
         let fixture = fixture.restart().await;
         leader(&fixture.store).await;
-        assert!(tunnel_state(&fixture.store)
-            .await
-            .tunnel
-            .as_ref()
-            .unwrap()
-            .token
-            .is_none());
+        assert!(
+            tunnel_state(&fixture.store)
+                .await
+                .tunnel
+                .as_ref()
+                .unwrap()
+                .token
+                .is_none()
+        );
         fixture.store.shutdown().await.unwrap();
     })
     .await

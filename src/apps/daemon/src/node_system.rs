@@ -14,7 +14,7 @@ mod hub;
 
 #[cfg(target_os = "linux")]
 pub use boundary::serve as serve_boundary;
-pub use hub::{Hub, Job, Outcome, CURRENT};
+pub use hub::{CURRENT, Hub, Job, Outcome};
 
 pub mod details;
 #[cfg(any(target_os = "linux", test))]

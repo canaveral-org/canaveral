@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use canaveral_sdk::{types::ServiceLogs, Error, GetServiceLogsOptions};
+use canaveral_sdk::{Error, GetServiceLogsOptions, types::ServiceLogs};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 
 use crate::{

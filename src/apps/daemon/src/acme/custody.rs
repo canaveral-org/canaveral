@@ -3,11 +3,11 @@ use canaveral_domain::{
     AcmeEnvironment, Actor, Applied, Command, CommandV2, ErrorCode, HostnameAcmeAccountUpdate,
     HostnameCertificateLifetime, HostnameCertificateMaterial, HostnameClaim, HostnameOrderUpdate,
     HostnameQuery, HostnameWrappingKeyCheck, HostnameWrappingKeyIssue, HostnameWrappingKeyStatus,
-    Mutation, Outcome, Query, QueryKind, Store, View, WrappedHostnameKey, MAX_HOSTNAME_CHAIN_BYTES,
-    MAX_HOSTNAME_PRIVATE_KEY_BYTES,
+    MAX_HOSTNAME_CHAIN_BYTES, MAX_HOSTNAME_PRIVATE_KEY_BYTES, Mutation, Outcome, Query, QueryKind,
+    Store, View, WrappedHostnameKey,
 };
-use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+use canaveral_store::{SqliteStore, replication::LeaderCommandAuthority};
+use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use uuid::Uuid;
 
 /// Kept outside the control database and its snapshots.
@@ -370,7 +370,7 @@ impl CheckedWrappingKey<'_> {
                 Outcome::V1(Applied::Rejected(ErrorCode::VersionConflict)) => {
                     Err(AuthorityError::Uncertain)
                 }
-                _ => Err(unavailable),
+                Outcome::V1(_) => Err(unavailable),
             }
         };
         let (key, revision) = match read_account(store, environment).await? {
@@ -472,7 +472,7 @@ async fn commit_key_check(
         .map_err(|_| AuthorityError::Unavailable)?;
     match receipt.outcome {
         Outcome::V1(Applied::Empty) => Ok(()),
-        _ => Err(AuthorityError::Unavailable),
+        Outcome::V1(_) => Err(AuthorityError::Unavailable),
     }
 }
 
@@ -536,7 +536,7 @@ fn certificate_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use canaveral_domain::{Collection, HostnameCertificate, Object, PermanentKind, ProjectScope};
 
     #[test]
@@ -595,7 +595,7 @@ mod tests {
             installation,
         };
         let opened = checked.open_certificate(route, host, 1, &material).unwrap();
-        assert!(opened.as_slice() == private.as_slice());
+        assert_eq!(opened.as_slice(), private.as_slice());
         for (wrapping, installation, route, host, generation) in [
             (&wrapping, installation, other_route, host, 1),
             (&wrapping, installation, route, "other.example.com", 1),

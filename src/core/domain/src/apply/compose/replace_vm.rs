@@ -1,6 +1,6 @@
 use super::*;
-use crate::{persistence::mesh_fences, LeaseBinding};
-use canaveral_domain_cluster::{explain_node, summarize, PlacementDecision, PlacementNode};
+use crate::{LeaseBinding, persistence::mesh_fences};
+use canaveral_domain_cluster::{PlacementDecision, PlacementNode, explain_node, summarize};
 
 /// A durable receipt for one exact source execution. Its operation binds the
 /// installation, source, loss confirmation and mesh revocation.
@@ -203,7 +203,7 @@ fn destination(
                 node_id: node.id,
                 incarnation: node.cluster.incarnation,
             };
-            if node.inventory.platform != HostPlatform::Linux
+            if !node.provides(Ability::Assignments)
                 || !crate::cluster_records::host_contact::vm_host_recent(
                     &scope::OwnerView::reader(reader),
                     actor,

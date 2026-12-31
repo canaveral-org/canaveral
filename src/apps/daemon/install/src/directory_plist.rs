@@ -108,9 +108,11 @@ mod tests {
         }
         let record = parse(captured.as_bytes()).unwrap();
         assert_eq!(record["dsAttrTypeNative:accountPolicyData"], json!([null]));
-        assert!(record
-            .get("dsAttrTypeStandard:AuthenticationAuthority")
-            .is_none());
+        assert!(
+            record
+                .get("dsAttrTypeStandard:AuthenticationAuthority")
+                .is_none()
+        );
         let record = parse(opaque_auth.as_bytes()).unwrap();
         assert_eq!(
             record["dsAttrTypeStandard:AuthenticationAuthority"],

@@ -8,8 +8,8 @@ use crate::{
     },
 };
 use canaveral_domain::{
-    persistence::{Record, RecordKey},
     Command, Outcome,
+    persistence::{Record, RecordKey},
 };
 use openraft::storage::RaftStateMachine;
 use std::io;

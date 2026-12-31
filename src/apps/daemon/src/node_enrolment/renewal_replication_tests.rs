@@ -7,16 +7,16 @@ use super::{
 };
 use crate::node_enrolment::member::connect;
 use canaveral_store::{
+    CompactionOptions, OpenOptions, StartupOptions, StoreMarker,
     replication::{
         Clock, ConsensusGate, ControlEndpoints, DepartingVoter, DurableChange, FaultAction,
         LeaderBarrier, LeaderBarrierError, LogPosition, MembershipChange, MembershipError,
         MembershipIntent, MemoryNetwork, Peer, ReplicationOptions, Task, TokioClock,
         TrustCheckpointArchive,
     },
-    CompactionOptions, OpenOptions, StartupOptions, StoreMarker,
 };
 use canaveral_supervisor::renewal::{Heartbeat, Message};
-use canaverald::{control_renewal::ControlRenewalGate, ControlDomainEffect};
+use canaverald::{ControlDomainEffect, control_renewal::ControlRenewalGate};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -607,8 +607,8 @@ pub(super) async fn four_vm_voters() -> (Vec<TestVoter>, Vec<Arc<SqliteStore>>, 
 
 /// Four voters whose installation bootstrap commits protected host
 /// failover, so cluster VMs can be created and dispatched.
-pub(super) async fn four_failover_vm_voters(
-) -> (Vec<TestVoter>, Vec<Arc<SqliteStore>>, MemoryNetwork, Actor) {
+pub(super) async fn four_failover_vm_voters()
+-> (Vec<TestVoter>, Vec<Arc<SqliteStore>>, MemoryNetwork, Actor) {
     four_vm_voters_with(true).await
 }
 
@@ -1008,11 +1008,13 @@ async fn joining_control_keeps_its_ca_before_applying_its_admission() {
     // trust, its committed evidence nor a fresh read confirms that it is a
     // control or that it departed.
     assert!(store.applied_departure().await.unwrap().is_none());
-    assert!(!store
-        .applied_trust()
-        .borrow()
-        .issuers
-        .contains_key(&learner.subject.node_id));
+    assert!(
+        !store
+            .applied_trust()
+            .borrow()
+            .issuers
+            .contains_key(&learner.subject.node_id)
+    );
     let directory = learner.directory.path();
     let ca_file = directory.join(CA_FILE);
     assert!(ca_file.is_file());
@@ -1203,13 +1205,12 @@ async fn wait_snapshot(store: &SqliteStore, index: u64) {
         }
     })
     .await;
-    if result.is_err() {
-        panic!(
-            "seed {SEED}: node {} has no snapshot through {index}: {:?}",
-            store.identity().node_id,
-            store.health().await.unwrap()
-        );
-    }
+    assert!(
+        result.is_ok(),
+        "seed {SEED}: node {} has no snapshot through {index}: {:?}",
+        store.identity().node_id,
+        store.health().await.unwrap()
+    );
 }
 
 async fn wait_applied(stores: &[impl std::borrow::Borrow<SqliteStore>], index: u64) {
@@ -1347,24 +1348,28 @@ async fn follower_and_deposed_leader_refuse_and_successor_keeps_send_stamp() {
             network.cut(voter.subject.node_id, old_id, true);
         }
     }
-    assert!(stores[old]
-        .sign_renewal(&old_receipt, |_, _| panic!(
-            "leader signed without incoming acks"
-        ))
-        .await
-        .is_err());
+    assert!(
+        stores[old]
+            .sign_renewal(&old_receipt, |_, _| panic!(
+                "leader signed without incoming acks"
+            ))
+            .await
+            .is_err()
+    );
     for (index, voter) in voters.iter().enumerate() {
         if index != old {
             network.cut(old_id, voter.subject.node_id, true);
         }
     }
     let new = elected(&voters, &stores, Some(old)).await;
-    assert!(stores[old]
-        .sign_renewal(&old_receipt, |_, _| {
-            panic!("seed {SEED}: deposed replica reached the signer");
-        })
-        .await
-        .is_err());
+    assert!(
+        stores[old]
+            .sign_renewal(&old_receipt, |_, _| {
+                panic!("seed {SEED}: deposed replica reached the signer");
+            })
+            .await
+            .is_err()
+    );
     let former = &voters[old].ca;
     let request = STANDARD.encode(Message::Request(heartbeat).encode().unwrap());
     let previous = Some(renewal::Attempt::new(before.renewal.term, true));
@@ -2177,7 +2182,7 @@ pub(super) async fn elected(
 async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() {
     use super::renewal_tests::{fixture_node, settle};
     use crate::node_enrolment::member::{
-        client_poll_trust, poll_clients, ClientPollTrust, MemberState,
+        ClientPollTrust, MemberState, client_poll_trust, poll_clients,
     };
     use canaverald::client_stream::{Answer, Offer, Relay};
     use futures_util::StreamExt;

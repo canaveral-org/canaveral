@@ -34,11 +34,11 @@ create_project_member() {
   jq -er .setupCredential "$invitation" >"$setup" || return
   bash "${CVL_MASK:?}" <"$setup" || return
   openssl rand -hex 32 >"$password" && bash "$CVL_MASK" <"$password" || return
-  account=$(CVL_SESSION="$session" api --output json setup --credential-file "$setup"     --password-file "$password" --display-name "$name" | jq -er .id) || return
+  account=$(CVL_SESSION="$session" api --output json setup --credential-file "$setup" --password-file "$password" --display-name "$name" | jq -er .id) || return
   CVL_SESSION="$session" api login "$account" --password-file "$password" >/dev/null || return
   jq -er .token "$session" | bash "$CVL_MASK" || return
   rm -f -- "$invitation" "$setup" "$password"
-  api --output json member --organisation "$org" --project "$assignment" create member     --organisation-member "$member" >/dev/null || return
+  api --output json member --organisation "$org" --project "$assignment" create member --organisation-member "$member" >/dev/null || return
   printf '%s\n' "$account" >"$session.account"
 }
 
@@ -49,7 +49,10 @@ device_checks() (
   local -a pids=() voters=("$CVL_PORT")
   device_cleanup() {
     local pid
-    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
+    for pid in "${pids[@]}"; do
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    done
   }
   trap device_cleanup EXIT
 

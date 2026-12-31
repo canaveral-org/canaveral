@@ -728,7 +728,7 @@ impl InProcess {
         op: Uuid,
     ) -> Reply {
         use axum::{
-            body::{to_bytes, Body},
+            body::{Body, to_bytes},
             http::Request,
         };
         let mut builder = Request::builder()

@@ -15,91 +15,96 @@ paths:
       security:
         - leaseKey: []
       parameters:
-        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: requestId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: leaseId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {
+            in: path,
+            name: organisationId,
+            required: true,
+            schema: { $ref: '#/components/schemas/Id' },
+          }
+        - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { in: path, name: requestId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { in: path, name: leaseId, required: true, schema: { $ref: '#/components/schemas/Id' } }
       responses:
-        "200":
+        '200':
           description: Agent contract version, supported operations and limits.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/TargetCapabilities'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "410": {$ref: '#/components/responses/Problem410'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+              schema: { $ref: '#/components/schemas/TargetCapabilities' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities/{capabilityOperation}:
     put:
       operationId: invokeCapability
       x-domain-binding: CapabilityHop::invoke
       x-capability-results:
-        files.list: {$ref: '#/components/schemas/FilePage'}
-        files.stat: {$ref: '#/components/schemas/FileInfo'}
-        files.read: {$ref: '#/components/schemas/CapabilityByteRange'}
-        files.write: {$ref: '#/components/schemas/CapabilityWritten'}
+        files.list: { $ref: '#/components/schemas/FilePage' }
+        files.stat: { $ref: '#/components/schemas/FileInfo' }
+        files.read: { $ref: '#/components/schemas/CapabilityByteRange' }
+        files.write: { $ref: '#/components/schemas/CapabilityWritten' }
         files.upload:
           steps:
-            begin: {$ref: '#/components/schemas/TransferPosition'}
-            chunk: {$ref: '#/components/schemas/TransferPosition'}
-            status: {$ref: '#/components/schemas/TransferPosition'}
-            finish: {$ref: '#/components/schemas/TransferPosition'}
-            abort: {$ref: '#/components/schemas/CapabilityEmpty'}
+            begin: { $ref: '#/components/schemas/TransferPosition' }
+            chunk: { $ref: '#/components/schemas/TransferPosition' }
+            status: { $ref: '#/components/schemas/TransferPosition' }
+            finish: { $ref: '#/components/schemas/TransferPosition' }
+            abort: { $ref: '#/components/schemas/CapabilityEmpty' }
         files.download:
           steps:
-            open: {$ref: '#/components/schemas/TransferReady'}
-            read: {$ref: '#/components/schemas/CapabilityByteRange'}
-            close: {$ref: '#/components/schemas/CapabilityEmpty'}
-        files.delete: {$ref: '#/components/schemas/CapabilityEmpty'}
-        files.mkdir: {$ref: '#/components/schemas/CapabilityEmpty'}
-        terminal.open: {$ref: '#/components/schemas/TerminalId'}
-        terminal.attach: {$ref: '#/components/schemas/TerminalOutput'}
-        terminal.resize: {$ref: '#/components/schemas/CapabilityEmpty'}
-        terminal.write: {$ref: '#/components/schemas/CapabilityWritten'}
-        terminal.reconnect: {$ref: '#/components/schemas/TerminalOutput'}
-        terminal.close: {$ref: '#/components/schemas/CapabilityEmpty'}
-        commands.run: {$ref: '#/components/schemas/CommandId'}
-        commands.inspect: {$ref: '#/components/schemas/CommandStatus'}
-        commands.cancel: {$ref: '#/components/schemas/CapabilityEmpty'}
-        display.open: {$ref: '#/components/schemas/DisplayViewId'}
-        display.frames: {$ref: '#/components/schemas/CapabilityEmpty'}
-        display.close: {$ref: '#/components/schemas/CapabilityEmpty'}
+            open: { $ref: '#/components/schemas/TransferReady' }
+            read: { $ref: '#/components/schemas/CapabilityByteRange' }
+            close: { $ref: '#/components/schemas/CapabilityEmpty' }
+        files.delete: { $ref: '#/components/schemas/CapabilityEmpty' }
+        files.mkdir: { $ref: '#/components/schemas/CapabilityEmpty' }
+        terminal.open: { $ref: '#/components/schemas/TerminalId' }
+        terminal.attach: { $ref: '#/components/schemas/TerminalOutput' }
+        terminal.resize: { $ref: '#/components/schemas/CapabilityEmpty' }
+        terminal.write: { $ref: '#/components/schemas/CapabilityWritten' }
+        terminal.reconnect: { $ref: '#/components/schemas/TerminalOutput' }
+        terminal.close: { $ref: '#/components/schemas/CapabilityEmpty' }
+        commands.run: { $ref: '#/components/schemas/CommandId' }
+        commands.inspect: { $ref: '#/components/schemas/CommandStatus' }
+        commands.cancel: { $ref: '#/components/schemas/CapabilityEmpty' }
+        display.open: { $ref: '#/components/schemas/DisplayViewId' }
+        display.frames: { $ref: '#/components/schemas/CapabilityEmpty' }
+        display.close: { $ref: '#/components/schemas/CapabilityEmpty' }
         display.record:
           steps:
-            start: {$ref: '#/components/schemas/DisplayRecordingId'}
-            stop: {$ref: '#/components/schemas/DisplayRecordingReady'}
-            read: {$ref: '#/components/schemas/CapabilityByteRange'}
-        input.pointer: {$ref: '#/components/schemas/CapabilityEmpty'}
-        input.keys: {$ref: '#/components/schemas/CapabilityEmpty'}
-        input.text: {$ref: '#/components/schemas/CapabilityEmpty'}
-        input.gestures: {$ref: '#/components/schemas/CapabilityEmpty'}
-        accessibility.tree: {$ref: '#/components/schemas/AccessibilityPage'}
-        accessibility.query: {$ref: '#/components/schemas/AccessibilityPage'}
-        accessibility.act: {$ref: '#/components/schemas/CapabilityEmpty'}
-        apps.install: {$ref: '#/components/schemas/AppId'}
-        apps.launch: {$ref: '#/components/schemas/CapabilityEmpty'}
-        apps.terminate: {$ref: '#/components/schemas/CapabilityEmpty'}
-        apps.list: {$ref: '#/components/schemas/AppPage'}
-        apps.remove: {$ref: '#/components/schemas/CapabilityEmpty'}
-        apps.open: {$ref: '#/components/schemas/CapabilityEmpty'}
-        apps.notify: {$ref: '#/components/schemas/CapabilityEmpty'}
-        apps.log: {$ref: '#/components/schemas/AppLogPage'}
-        apps.crashes: {$ref: '#/components/schemas/AppCrashPage'}
-        apps.crash: {$ref: '#/components/schemas/CapabilityByteRange'}
-        network.tunnel: {$ref: '#/components/schemas/CapabilityEmpty'}
-        network.forward: {$ref: '#/components/schemas/CapabilityEmpty'}
-        lifecycle.start: {$ref: '#/components/schemas/CapabilityEmpty'}
-        lifecycle.stop: {$ref: '#/components/schemas/CapabilityEmpty'}
-        lifecycle.restart: {$ref: '#/components/schemas/CapabilityEmpty'}
-        lifecycle.snapshot: {$ref: '#/components/schemas/LifecycleSnapshotId'}
-        lifecycle.restore: {$ref: '#/components/schemas/CapabilityEmpty'}
-        device.controls: {$ref: '#/components/schemas/DeviceControls'}
-        device.press: {$ref: '#/components/schemas/CapabilityEmpty'}
-        device.set: {$ref: '#/components/schemas/CapabilityEmpty'}
+            start: { $ref: '#/components/schemas/DisplayRecordingId' }
+            stop: { $ref: '#/components/schemas/DisplayRecordingReady' }
+            read: { $ref: '#/components/schemas/CapabilityByteRange' }
+        input.pointer: { $ref: '#/components/schemas/CapabilityEmpty' }
+        input.keys: { $ref: '#/components/schemas/CapabilityEmpty' }
+        input.text: { $ref: '#/components/schemas/CapabilityEmpty' }
+        input.gestures: { $ref: '#/components/schemas/CapabilityEmpty' }
+        accessibility.tree: { $ref: '#/components/schemas/AccessibilityPage' }
+        accessibility.query: { $ref: '#/components/schemas/AccessibilityPage' }
+        accessibility.act: { $ref: '#/components/schemas/CapabilityEmpty' }
+        apps.install: { $ref: '#/components/schemas/AppId' }
+        apps.launch: { $ref: '#/components/schemas/CapabilityEmpty' }
+        apps.terminate: { $ref: '#/components/schemas/CapabilityEmpty' }
+        apps.list: { $ref: '#/components/schemas/AppPage' }
+        apps.remove: { $ref: '#/components/schemas/CapabilityEmpty' }
+        apps.open: { $ref: '#/components/schemas/CapabilityEmpty' }
+        apps.notify: { $ref: '#/components/schemas/CapabilityEmpty' }
+        apps.log: { $ref: '#/components/schemas/AppLogPage' }
+        apps.crashes: { $ref: '#/components/schemas/AppCrashPage' }
+        apps.crash: { $ref: '#/components/schemas/CapabilityByteRange' }
+        network.tunnel: { $ref: '#/components/schemas/CapabilityEmpty' }
+        network.forward: { $ref: '#/components/schemas/CapabilityEmpty' }
+        lifecycle.start: { $ref: '#/components/schemas/CapabilityEmpty' }
+        lifecycle.stop: { $ref: '#/components/schemas/CapabilityEmpty' }
+        lifecycle.restart: { $ref: '#/components/schemas/CapabilityEmpty' }
+        lifecycle.snapshot: { $ref: '#/components/schemas/LifecycleSnapshotId' }
+        lifecycle.restore: { $ref: '#/components/schemas/CapabilityEmpty' }
+        device.controls: { $ref: '#/components/schemas/DeviceControls' }
+        device.press: { $ref: '#/components/schemas/CapabilityEmpty' }
+        device.set: { $ref: '#/components/schemas/CapabilityEmpty' }
       summary: Invoke a target operation
       description: |
         CapabilityRequest defines the typed arguments of each operation and x-capability-results its
@@ -121,48 +126,102 @@ paths:
       security:
         - leaseKey: []
       parameters:
-        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: requestId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: leaseId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {
+            in: path,
+            name: organisationId,
+            required: true,
+            schema: { $ref: '#/components/schemas/Id' },
+          }
+        - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { in: path, name: requestId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { in: path, name: leaseId, required: true, schema: { $ref: '#/components/schemas/Id' } }
         - in: path
           name: capabilityOperation
           required: true
           schema:
             type: string
-            enum: [files.list, files.stat, files.read, files.write, files.upload, files.download, files.delete, terminal.open, terminal.attach, terminal.resize, terminal.write, terminal.reconnect, terminal.close, commands.run, commands.inspect, commands.cancel, display.open, display.frames, display.close, display.record, input.pointer, input.keys, input.text, input.gestures, accessibility.tree, accessibility.query, accessibility.act, apps.install, apps.launch, apps.terminate, apps.list, apps.remove, apps.open, apps.notify, apps.log, apps.crashes, apps.crash, network.tunnel, network.forward, lifecycle.start, lifecycle.stop, lifecycle.restart, lifecycle.snapshot, lifecycle.restore, device.controls, device.press, device.set]
+            enum:
+              [
+                files.list,
+                files.stat,
+                files.read,
+                files.write,
+                files.upload,
+                files.download,
+                files.delete,
+                terminal.open,
+                terminal.attach,
+                terminal.resize,
+                terminal.write,
+                terminal.reconnect,
+                terminal.close,
+                commands.run,
+                commands.inspect,
+                commands.cancel,
+                display.open,
+                display.frames,
+                display.close,
+                display.record,
+                input.pointer,
+                input.keys,
+                input.text,
+                input.gestures,
+                accessibility.tree,
+                accessibility.query,
+                accessibility.act,
+                apps.install,
+                apps.launch,
+                apps.terminate,
+                apps.list,
+                apps.remove,
+                apps.open,
+                apps.notify,
+                apps.log,
+                apps.crashes,
+                apps.crash,
+                network.tunnel,
+                network.forward,
+                lifecycle.start,
+                lifecycle.stop,
+                lifecycle.restart,
+                lifecycle.snapshot,
+                lifecycle.restore,
+                device.controls,
+                device.press,
+                device.set,
+              ]
         - in: header
           name: Operation-Id
           required: false
           description: Required for Lifecycle start, stop and restart.
-          schema: {$ref: '#/components/schemas/Id'}
+          schema: { $ref: '#/components/schemas/Id' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/CapabilityCall'}
+            schema: { $ref: '#/components/schemas/CapabilityCall' }
       responses:
-        "200":
+        '200':
           description: The operation's result, as x-capability-results defines it.
           content:
             application/json:
               schema: {}
-        "400": {$ref: '#/components/responses/Problem400'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "409": {$ref: '#/components/responses/Problem409'}
-        "410": {$ref: '#/components/responses/Problem410'}
-        "413": {$ref: '#/components/responses/Problem413'}
-        "415": {$ref: '#/components/responses/Problem415'}
-        "422": {$ref: '#/components/responses/Problem422'}
-        "426": {$ref: '#/components/responses/Problem426'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "502": {$ref: '#/components/responses/Problem502'}
-        "503": {$ref: '#/components/responses/Problem503'}
-        "504": {$ref: '#/components/responses/Problem504'}
+        '400': { $ref: '#/components/responses/Problem400' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '410': { $ref: '#/components/responses/Problem410' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '422': { $ref: '#/components/responses/Problem422' }
+        '426': { $ref: '#/components/responses/Problem426' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '502': { $ref: '#/components/responses/Problem502' }
+        '503': { $ref: '#/components/responses/Problem503' }
+        '504': { $ref: '#/components/responses/Problem504' }
   /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capability-stream:
     get:
       operationId: streamCapabilities
@@ -206,53 +265,63 @@ paths:
       security:
         - leaseKey: []
       parameters:
-        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: requestId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-        - {in: path, name: leaseId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-      x-websocket-request: {$ref: '#/components/schemas/CapabilityCall'}
-      x-websocket-response: {$ref: '#/components/schemas/CapabilityFrame'}
+        - {
+            in: path,
+            name: organisationId,
+            required: true,
+            schema: { $ref: '#/components/schemas/Id' },
+          }
+        - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { in: path, name: requestId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+        - { in: path, name: leaseId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      x-websocket-request: { $ref: '#/components/schemas/CapabilityCall' }
+      x-websocket-response: { $ref: '#/components/schemas/CapabilityFrame' }
       x-websocket-subprotocols:
         canaveral.capability.v1:
-          request: {$ref: '#/components/schemas/CapabilityCall'}
-          response: {$ref: '#/components/schemas/CapabilityFrame'}
+          request: { $ref: '#/components/schemas/CapabilityCall' }
+          response: { $ref: '#/components/schemas/CapabilityFrame' }
         canaveral.network.v1:
-          firstRequest: {$ref: '#/components/schemas/NetworkOpen'}
-          control: {$ref: '#/components/schemas/NetworkControl'}
-          event: {$ref: '#/components/schemas/NetworkEvent'}
-          problem: {$ref: '#/components/schemas/CapabilityFrame'}
+          firstRequest: { $ref: '#/components/schemas/NetworkOpen' }
+          control: { $ref: '#/components/schemas/NetworkControl' }
+          event: { $ref: '#/components/schemas/NetworkEvent' }
+          problem: { $ref: '#/components/schemas/CapabilityFrame' }
           binary: true
         canaveral.display.v1:
-          firstRequest: {$ref: "#/components/schemas/DisplaySubscribe"}
-          control: {$ref: "#/components/schemas/DisplayControl"}
-          event: {$ref: "#/components/schemas/DisplayEvent"}
-          problem: {$ref: "#/components/schemas/CapabilityFrame"}
+          firstRequest: { $ref: '#/components/schemas/DisplaySubscribe' }
+          control: { $ref: '#/components/schemas/DisplayControl' }
+          event: { $ref: '#/components/schemas/DisplayEvent' }
+          problem: { $ref: '#/components/schemas/CapabilityFrame' }
           binary: true
       x-websocket-refusals:
-        "4400": [invalid_request, limit_exceeded, display_size_exceeded]
-        "4404": [not_found, capability_not_found]
-        "4408": deadline_exceeded
-        "4410": capability_lease_ended
-        "4412": capability_channel_lost
-        "1013": [ephemeral_clock_unavailable, unavailable]
+        '4400': [invalid_request, limit_exceeded, display_size_exceeded]
+        '4404': [not_found, capability_not_found]
+        '4408': deadline_exceeded
+        '4410': capability_lease_ended
+        '4412': capability_channel_lost
+        '1013': [ephemeral_clock_unavailable, unavailable]
       responses:
-        "101":
+        '101':
           description: WebSocket upgrade accepted.
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "426": {$ref: '#/components/responses/Problem426'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '426': { $ref: '#/components/responses/Problem426' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/apps:
     parameters:
-      - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-      - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {
+          in: path,
+          name: organisationId,
+          required: true,
+          schema: { $ref: '#/components/schemas/Id' },
+        }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     get:
       operationId: listShownApps
-      x-domain-binding: "QueryKind::ShownApps"
+      x-domain-binding: 'QueryKind::ShownApps'
       summary: List the apps a project shows to its members
       description: >-
         Returns every shown app with its current state, public address or client port
@@ -266,27 +335,32 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       responses:
-        "200":
+        '200':
           description: Success
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/ShownApps'}
-        "400": {$ref: '#/components/responses/Problem400'}
-        "401": {$ref: '#/components/responses/Problem401'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+              schema: { $ref: '#/components/schemas/ShownApps' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}:
     parameters:
-      - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-      - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {
+          in: path,
+          name: organisationId,
+          required: true,
+          schema: { $ref: '#/components/schemas/Id' },
+        }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: showApp
-      x-domain-binding: "Mutation::ShowApp"
+      x-domain-binding: 'Mutation::ShowApp'
       summary: Show a service to the project's members
       description: >-
         Creates or replaces the tile of the service with this ID. Favourites and a
@@ -300,29 +374,29 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: '#/components/parameters/OperationId'}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/AppTile'}
+            schema: { $ref: '#/components/schemas/AppTile' }
       responses:
-        "204": {description: Members see the app}
-        "400": {$ref: '#/components/responses/Problem400'}
-        "401": {$ref: '#/components/responses/Problem401'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "409": {$ref: '#/components/responses/Problem409'}
-        "413": {$ref: '#/components/responses/Problem413'}
-        "415": {$ref: '#/components/responses/Problem415'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+        '204': { description: Members see the app }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: hideApp
-      x-domain-binding: "Mutation::HideApp"
+      x-domain-binding: 'Mutation::HideApp'
       summary: Stop showing a service to the project's members
       description: >-
         Forgets the tile, its favourites and its report. The service keeps running,
@@ -335,27 +409,32 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: '#/components/parameters/OperationId'}
+        - { $ref: '#/components/parameters/OperationId' }
       responses:
-        "204": {description: Members no longer see the app}
-        "400": {$ref: '#/components/responses/Problem400'}
-        "401": {$ref: '#/components/responses/Problem401'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "409": {$ref: '#/components/responses/Problem409'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+        '204': { description: Members no longer see the app }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite:
     parameters:
-      - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-      - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {
+          in: path,
+          name: organisationId,
+          required: true,
+          schema: { $ref: '#/components/schemas/Id' },
+        }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: setAppFavourite
-      x-domain-binding: "Mutation::SetAppFavourite"
+      x-domain-binding: 'Mutation::SetAppFavourite'
       summary: Choose whether an app is one of your favourites
       description: Changes the caller's own choice only.
       x-authorization:
@@ -366,34 +445,39 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: '#/components/parameters/OperationId'}
+        - { $ref: '#/components/parameters/OperationId' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/AppFavourite'}
+            schema: { $ref: '#/components/schemas/AppFavourite' }
       responses:
-        "204": {description: Accepted}
-        "400": {$ref: '#/components/responses/Problem400'}
-        "401": {$ref: '#/components/responses/Problem401'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "409": {$ref: '#/components/responses/Problem409'}
-        "413": {$ref: '#/components/responses/Problem413'}
-        "415": {$ref: '#/components/responses/Problem415'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+        '204': { description: Accepted }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '415': { $ref: '#/components/responses/Problem415' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report:
     parameters:
-      - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-      - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
-      - {in: path, name: resourceId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {
+          in: path,
+          name: organisationId,
+          required: true,
+          schema: { $ref: '#/components/schemas/Id' },
+        }
+      - { in: path, name: projectId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      - { in: path, name: resourceId, required: true, schema: { $ref: '#/components/schemas/Id' } }
     put:
       operationId: reportApp
-      x-domain-binding: "Mutation::ReportApp"
+      x-domain-binding: 'Mutation::ReportApp'
       summary: Tell the project's admins that an app does not work
       description: >-
         One report stands for an hour, whoever made it. Another report within that hour
@@ -406,22 +490,22 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: '#/components/parameters/OperationId'}
+        - { $ref: '#/components/parameters/OperationId' }
       responses:
-        "204": {description: The admins see the report}
-        "400": {$ref: '#/components/responses/Problem400'}
-        "401": {$ref: '#/components/responses/Problem401'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "409": {$ref: '#/components/responses/Problem409'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+        '204': { description: The admins see the report }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
     delete:
       operationId: clearAppReport
-      x-domain-binding: "Mutation::ClearAppReport"
+      x-domain-binding: 'Mutation::ClearAppReport'
       summary: Clear the report about an app
       x-authorization:
         - action: manage_apps
@@ -431,19 +515,19 @@ paths:
         - sessionCookie: []
         - sessionBearer: []
       parameters:
-        - {$ref: '#/components/parameters/OperationId'}
+        - { $ref: '#/components/parameters/OperationId' }
       responses:
-        "204": {description: The report is gone}
-        "400": {$ref: '#/components/responses/Problem400'}
-        "401": {$ref: '#/components/responses/Problem401'}
-        "403": {$ref: '#/components/responses/Problem403'}
-        "404": {$ref: '#/components/responses/Problem404'}
-        "405": {$ref: '#/components/responses/Problem405'}
-        "408": {$ref: '#/components/responses/Problem408'}
-        "409": {$ref: '#/components/responses/Problem409'}
-        "429": {$ref: '#/components/responses/Problem429'}
-        "500": {$ref: '#/components/responses/Problem500'}
-        "503": {$ref: '#/components/responses/Problem503'}
+        '204': { description: The report is gone }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '409': { $ref: '#/components/responses/Problem409' }
+        '429': { $ref: '#/components/responses/Problem429' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
 components:
   responses:
     Problem426:
@@ -452,7 +536,7 @@ components:
         application/problem+json:
           schema:
             allOf:
-              - {$ref: '#/components/schemas/Problem'}
+              - { $ref: '#/components/schemas/Problem' }
               - properties:
                   status:
                     const: 426
@@ -464,25 +548,43 @@ components:
         application/problem+json:
           schema:
             allOf:
-              - {$ref: '#/components/schemas/Problem'}
+              - { $ref: '#/components/schemas/Problem' }
               - properties:
-                  status: {const: 502}
-                  code: {enum: [io, ssh_host_key_changed, client_connection_refused]}
+                  status: { const: 502 }
+                  code: { enum: [io, ssh_host_key_changed, client_connection_refused] }
     Problem504:
       description: Capability deadline exceeded
       content:
         application/problem+json:
           schema:
             allOf:
-              - {$ref: '#/components/schemas/Problem'}
+              - { $ref: '#/components/schemas/Problem' }
               - properties:
-                  status: {const: 504}
-                  code: {enum: [deadline_exceeded]}
+                  status: { const: 504 }
+                  code: { enum: [deadline_exceeded] }
   schemas:
     AppIcon:
       type: string
       description: A drawing from Canaveral's own set.
-      enum: [app, book, calendar, camera, chart, chat, checklist, code, document, folder, game, home, mail, music, shop, video]
+      enum:
+        [
+          app,
+          book,
+          calendar,
+          camera,
+          chart,
+          chat,
+          checklist,
+          code,
+          document,
+          folder,
+          game,
+          home,
+          mail,
+          music,
+          shop,
+          video,
+        ]
     AppTarget:
       description: What opens. A port opens through Canaveral; an address is a public route of the project.
       oneOf:
@@ -490,34 +592,40 @@ components:
           additionalProperties: false
           required: [kind, port]
           properties:
-            kind: {const: port}
-            port: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$'}
+            kind: { const: port }
+            port:
+              {
+                type: string,
+                minLength: 1,
+                maxLength: 63,
+                pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$',
+              }
         - type: object
           additionalProperties: false
           required: [kind, routeId]
           properties:
-            kind: {const: address}
-            routeId: {$ref: '#/components/schemas/Id'}
+            kind: { const: address }
+            routeId: { $ref: '#/components/schemas/Id' }
     AppTile:
       type: object
       additionalProperties: false
       required: [name, icon, description, opens]
       properties:
-        name: {type: string, minLength: 1, maxLength: 64, pattern: '[^\s]'}
-        icon: {$ref: '#/components/schemas/AppIcon'}
+        name: { type: string, minLength: 1, maxLength: 64, pattern: '[^\s]' }
+        icon: { $ref: '#/components/schemas/AppIcon' }
         description:
           type: string
           minLength: 1
           maxLength: 160
           pattern: '[^\s]'
           description: One sentence that says what the app is for.
-        opens: {$ref: '#/components/schemas/AppTarget'}
+        opens: { $ref: '#/components/schemas/AppTarget' }
     AppFavourite:
       type: object
       additionalProperties: false
       required: [favourite]
       properties:
-        favourite: {type: boolean}
+        favourite: { type: boolean }
     AppState:
       type: string
       description: >-
@@ -529,29 +637,29 @@ components:
       additionalProperties: false
       required: [id, name, icon, description, state, since, url, favourite, reportedAt]
       properties:
-        id: {$ref: '#/components/schemas/Id'}
-        name: {type: string}
-        icon: {$ref: '#/components/schemas/AppIcon'}
-        description: {type: string}
-        state: {$ref: '#/components/schemas/AppState'}
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        icon: { $ref: '#/components/schemas/AppIcon' }
+        description: { type: string }
+        state: { $ref: '#/components/schemas/AppState' }
         since:
-          anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: "null"}]
+          anyOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
           description: Since when a broken app does not work, when that is known.
         url:
-          anyOf: [{type: string, format: uri}, {type: "null"}]
+          anyOf: [{ type: string, format: uri }, { type: 'null' }]
           description: The public address that opens the app. An app that opens a port has none.
         port:
           type: string
           description: The name of the service port the app opens, while it accepts client connections.
           minLength: 1
           maxLength: 63
-          pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
-        favourite: {type: boolean, description: Whether the caller chose it.}
+          pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$'
+        favourite: { type: boolean, description: Whether the caller chose it. }
         reportedAt:
-          anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: "null"}]
+          anyOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
           description: When the admins were told that the app does not work.
-        opens: {$ref: '#/components/schemas/AppTarget'}
-        reportedBy: {type: string, description: Who told the admins. Only for an admin.}
+        opens: { $ref: '#/components/schemas/AppTarget' }
+        reportedBy: { type: string, description: Who told the admins. Only for an admin. }
     ShownApps:
       type: object
       description: >-
@@ -560,18 +668,68 @@ components:
       additionalProperties: false
       required: [items, manages, admins, clock]
       properties:
-        items: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/ShownApp'}}
+        items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/ShownApp' } }
         manages:
           type: boolean
           description: Whether the caller chooses what the project shows. Only its admins do.
         admins:
           type: array
           description: The names of the project's admins.
-          items: {type: string}
-        clock: {$ref: '#/components/schemas/Timestamp'}
+          items: { type: string }
+        clock: { $ref: '#/components/schemas/Timestamp' }
     CapabilityOperation:
       type: string
-      enum: [files.list, files.stat, files.read, files.write, files.upload, files.download, files.delete, files.mkdir, terminal.open, terminal.attach, terminal.resize, terminal.write, terminal.reconnect, terminal.close, commands.run, commands.inspect, commands.cancel, display.open, display.frames, display.close, display.record, input.pointer, input.keys, input.text, input.gestures, accessibility.tree, accessibility.query, accessibility.act, apps.install, apps.launch, apps.terminate, apps.list, apps.remove, apps.open, apps.notify, apps.log, apps.crashes, apps.crash, network.tunnel, network.forward, lifecycle.start, lifecycle.stop, lifecycle.restart, lifecycle.snapshot, lifecycle.restore, device.controls, device.press, device.set]
+      enum:
+        [
+          files.list,
+          files.stat,
+          files.read,
+          files.write,
+          files.upload,
+          files.download,
+          files.delete,
+          files.mkdir,
+          terminal.open,
+          terminal.attach,
+          terminal.resize,
+          terminal.write,
+          terminal.reconnect,
+          terminal.close,
+          commands.run,
+          commands.inspect,
+          commands.cancel,
+          display.open,
+          display.frames,
+          display.close,
+          display.record,
+          input.pointer,
+          input.keys,
+          input.text,
+          input.gestures,
+          accessibility.tree,
+          accessibility.query,
+          accessibility.act,
+          apps.install,
+          apps.launch,
+          apps.terminate,
+          apps.list,
+          apps.remove,
+          apps.open,
+          apps.notify,
+          apps.log,
+          apps.crashes,
+          apps.crash,
+          network.tunnel,
+          network.forward,
+          lifecycle.start,
+          lifecycle.stop,
+          lifecycle.restart,
+          lifecycle.snapshot,
+          lifecycle.restore,
+          device.controls,
+          device.press,
+          device.set,
+        ]
     CapabilityRequest:
       description: |
         One call of the version 1 capability contract, identical for every kind of target. The
@@ -580,8 +738,8 @@ components:
         operation the target does not advertise returns capability_unsupported before dispatch.
         Advertised and adapter limits can be lower than the bounds here.
       oneOf:
-        - {$ref: '#/components/schemas/CapabilityNumberedRequest'}
-        - {$ref: '#/components/schemas/CapabilityUnnumberedRequest'}
+        - { $ref: '#/components/schemas/CapabilityNumberedRequest' }
+        - { $ref: '#/components/schemas/CapabilityUnnumberedRequest' }
     CapabilityNumberedRequest:
       description: A call the target records under its mutation number, so that a retry returns the first reply.
       allOf:
@@ -589,8 +747,8 @@ components:
           additionalProperties: false
           required: [version, operation, mutation, arguments]
           properties:
-            version: {const: 1}
-            operation: {$ref: '#/components/schemas/CapabilityOperation'}
+            version: { const: 1 }
+            operation: { $ref: '#/components/schemas/CapabilityOperation' }
             mutation:
               description: Increases with each new numbered call on the channel. A retry reuses it.
               type: integer
@@ -598,34 +756,230 @@ components:
               maximum: 18446744073709551615
             arguments: {}
         - oneOf:
-            - {required: [arguments], properties: {operation: {const: files.write}, arguments: {$ref: '#/components/schemas/FileWrite'}}}
-            - {required: [arguments], properties: {operation: {const: files.upload}, arguments: {$ref: '#/components/schemas/FileUpload'}}}
-            - {required: [arguments], properties: {operation: {const: files.download}, arguments: {$ref: '#/components/schemas/FileDownload'}}}
-            - {required: [arguments], properties: {operation: {const: files.delete}, arguments: {$ref: '#/components/schemas/FilePath'}}}
-            - {required: [arguments], properties: {operation: {const: files.mkdir}, arguments: {$ref: '#/components/schemas/FileMkdir'}}}
-            - {required: [arguments], properties: {operation: {const: terminal.open}, arguments: {$ref: '#/components/schemas/TerminalOpen'}}}
-            - {required: [arguments], properties: {operation: {const: terminal.resize}, arguments: {$ref: '#/components/schemas/TerminalResize'}}}
-            - {required: [arguments], properties: {operation: {const: terminal.write}, arguments: {$ref: '#/components/schemas/TerminalWrite'}}}
-            - {required: [arguments], properties: {operation: {const: terminal.reconnect}, arguments: {$ref: '#/components/schemas/TerminalRead'}}}
-            - {required: [arguments], properties: {operation: {const: terminal.close}, arguments: {$ref: '#/components/schemas/TerminalId'}}}
-            - {required: [arguments], properties: {operation: {const: commands.run}, arguments: {$ref: '#/components/schemas/CommandProcess'}}}
-            - {required: [arguments], properties: {operation: {const: commands.cancel}, arguments: {$ref: '#/components/schemas/CommandId'}}}
-            - {required: [arguments], properties: {operation: {const: display.open}, arguments: {$ref: '#/components/schemas/DisplayOpen'}}}
-            - {required: [arguments], properties: {operation: {const: display.close}, arguments: {$ref: '#/components/schemas/DisplayViewId'}}}
-            - {required: [arguments], properties: {operation: {const: display.record}, arguments: {$ref: '#/components/schemas/DisplayRecordingChange'}}}
-            - {required: [arguments], properties: {operation: {const: input.pointer}, arguments: {$ref: '#/components/schemas/InputPointer'}}}
-            - {required: [arguments], properties: {operation: {const: input.keys}, arguments: {$ref: '#/components/schemas/InputKeys'}}}
-            - {required: [arguments], properties: {operation: {const: input.text}, arguments: {$ref: '#/components/schemas/InputText'}}}
-            - {required: [arguments], properties: {operation: {const: input.gestures}, arguments: {$ref: '#/components/schemas/InputGestures'}}}
-            - {required: [arguments], properties: {operation: {const: accessibility.act}, arguments: {$ref: '#/components/schemas/AccessibilityAct'}}}
-            - {required: [arguments], properties: {operation: {const: apps.install}, arguments: {$ref: '#/components/schemas/AppInstall'}}}
-            - {required: [arguments], properties: {operation: {const: apps.launch}, arguments: {$ref: '#/components/schemas/AppId'}}}
-            - {required: [arguments], properties: {operation: {const: apps.terminate}, arguments: {$ref: '#/components/schemas/AppId'}}}
-            - {required: [arguments], properties: {operation: {const: apps.remove}, arguments: {$ref: '#/components/schemas/AppId'}}}
-            - {required: [arguments], properties: {operation: {const: apps.open}, arguments: {$ref: '#/components/schemas/AppLink'}}}
-            - {required: [arguments], properties: {operation: {const: apps.notify}, arguments: {$ref: '#/components/schemas/AppMessage'}}}
-            - {required: [arguments], properties: {operation: {const: device.press}, arguments: {$ref: '#/components/schemas/DevicePress'}}}
-            - {required: [arguments], properties: {operation: {const: device.set}, arguments: {$ref: '#/components/schemas/DeviceSetting'}}}
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.write },
+                    arguments: { $ref: '#/components/schemas/FileWrite' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.upload },
+                    arguments: { $ref: '#/components/schemas/FileUpload' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.download },
+                    arguments: { $ref: '#/components/schemas/FileDownload' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.delete },
+                    arguments: { $ref: '#/components/schemas/FilePath' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.mkdir },
+                    arguments: { $ref: '#/components/schemas/FileMkdir' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: terminal.open },
+                    arguments: { $ref: '#/components/schemas/TerminalOpen' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: terminal.resize },
+                    arguments: { $ref: '#/components/schemas/TerminalResize' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: terminal.write },
+                    arguments: { $ref: '#/components/schemas/TerminalWrite' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: terminal.reconnect },
+                    arguments: { $ref: '#/components/schemas/TerminalRead' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: terminal.close },
+                    arguments: { $ref: '#/components/schemas/TerminalId' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: commands.run },
+                    arguments: { $ref: '#/components/schemas/CommandProcess' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: commands.cancel },
+                    arguments: { $ref: '#/components/schemas/CommandId' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: display.open },
+                    arguments: { $ref: '#/components/schemas/DisplayOpen' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: display.close },
+                    arguments: { $ref: '#/components/schemas/DisplayViewId' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: display.record },
+                    arguments: { $ref: '#/components/schemas/DisplayRecordingChange' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: input.pointer },
+                    arguments: { $ref: '#/components/schemas/InputPointer' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: input.keys },
+                    arguments: { $ref: '#/components/schemas/InputKeys' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: input.text },
+                    arguments: { $ref: '#/components/schemas/InputText' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: input.gestures },
+                    arguments: { $ref: '#/components/schemas/InputGestures' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: accessibility.act },
+                    arguments: { $ref: '#/components/schemas/AccessibilityAct' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.install },
+                    arguments: { $ref: '#/components/schemas/AppInstall' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.launch },
+                    arguments: { $ref: '#/components/schemas/AppId' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.terminate },
+                    arguments: { $ref: '#/components/schemas/AppId' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.remove },
+                    arguments: { $ref: '#/components/schemas/AppId' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.open },
+                    arguments: { $ref: '#/components/schemas/AppLink' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.notify },
+                    arguments: { $ref: '#/components/schemas/AppMessage' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: device.press },
+                    arguments: { $ref: '#/components/schemas/DevicePress' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: device.set },
+                    arguments: { $ref: '#/components/schemas/DeviceSetting' },
+                  },
+              }
     CapabilityUnnumberedRequest:
       description: A call that refuses a mutation number. Omit mutation or send null. Lifecycle changes use Operation-Id, and Network uses its stream.
       allOf:
@@ -633,41 +987,216 @@ components:
           additionalProperties: false
           required: [version, operation, arguments]
           properties:
-            version: {const: 1}
-            operation: {$ref: '#/components/schemas/CapabilityOperation'}
-            mutation: {type: "null"}
+            version: { const: 1 }
+            operation: { $ref: '#/components/schemas/CapabilityOperation' }
+            mutation: { type: 'null' }
             arguments: {}
         - oneOf:
-            - {required: [arguments], properties: {operation: {const: files.list}, arguments: {$ref: '#/components/schemas/FileList'}}}
-            - {required: [arguments], properties: {operation: {const: files.stat}, arguments: {$ref: '#/components/schemas/FilePath'}}}
-            - {required: [arguments], properties: {operation: {const: files.read}, arguments: {$ref: '#/components/schemas/FileRead'}}}
-            - {required: [arguments], properties: {operation: {const: files.upload}, arguments: {$ref: '#/components/schemas/FileUploadStatus'}}}
-            - {required: [arguments], properties: {operation: {const: files.download}, arguments: {$ref: '#/components/schemas/FileDownloadRead'}}}
-            - {required: [arguments], properties: {operation: {const: terminal.attach}, arguments: {$ref: '#/components/schemas/TerminalRead'}}}
-            - {required: [arguments], properties: {operation: {const: commands.inspect}, arguments: {$ref: '#/components/schemas/CommandInspect'}}}
-            - {required: [arguments], properties: {operation: {const: display.frames}, arguments: {$ref: '#/components/schemas/DisplayFrames'}}}
-            - {required: [arguments], properties: {operation: {const: display.record}, arguments: {$ref: '#/components/schemas/DisplayRecordingRead'}}}
-            - {required: [arguments], properties: {operation: {const: accessibility.tree}, arguments: {$ref: '#/components/schemas/AccessibilityTree'}}}
-            - {required: [arguments], properties: {operation: {const: accessibility.query}, arguments: {$ref: '#/components/schemas/AccessibilityQuery'}}}
-            - {required: [arguments], properties: {operation: {const: apps.list}, arguments: {$ref: '#/components/schemas/AppList'}}}
-            - {required: [arguments], properties: {operation: {const: apps.log}, arguments: {$ref: '#/components/schemas/AppLog'}}}
-            - {required: [arguments], properties: {operation: {const: apps.crashes}, arguments: {$ref: '#/components/schemas/AppList'}}}
-            - {required: [arguments], properties: {operation: {const: apps.crash}, arguments: {$ref: '#/components/schemas/AppCrashRead'}}}
-            - {required: [arguments], properties: {operation: {const: network.tunnel}, arguments: {$ref: '#/components/schemas/NetworkTunnel'}}}
-            - {required: [arguments], properties: {operation: {const: network.forward}, arguments: {$ref: '#/components/schemas/NetworkForward'}}}
-            - {required: [arguments], properties: {operation: {const: lifecycle.start}, arguments: {$ref: '#/components/schemas/CapabilityEmpty'}}}
-            - {required: [arguments], properties: {operation: {const: lifecycle.stop}, arguments: {$ref: '#/components/schemas/CapabilityEmpty'}}}
-            - {required: [arguments], properties: {operation: {const: lifecycle.restart}, arguments: {$ref: '#/components/schemas/CapabilityEmpty'}}}
-            - {required: [arguments], properties: {operation: {const: lifecycle.snapshot}, arguments: {$ref: '#/components/schemas/LifecycleSnapshot'}}}
-            - {required: [arguments], properties: {operation: {const: lifecycle.restore}, arguments: {$ref: '#/components/schemas/LifecycleSnapshotId'}}}
-            - {required: [arguments], properties: {operation: {const: device.controls}, arguments: {$ref: '#/components/schemas/CapabilityEmpty'}}}
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.list },
+                    arguments: { $ref: '#/components/schemas/FileList' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.stat },
+                    arguments: { $ref: '#/components/schemas/FilePath' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.read },
+                    arguments: { $ref: '#/components/schemas/FileRead' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.upload },
+                    arguments: { $ref: '#/components/schemas/FileUploadStatus' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: files.download },
+                    arguments: { $ref: '#/components/schemas/FileDownloadRead' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: terminal.attach },
+                    arguments: { $ref: '#/components/schemas/TerminalRead' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: commands.inspect },
+                    arguments: { $ref: '#/components/schemas/CommandInspect' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: display.frames },
+                    arguments: { $ref: '#/components/schemas/DisplayFrames' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: display.record },
+                    arguments: { $ref: '#/components/schemas/DisplayRecordingRead' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: accessibility.tree },
+                    arguments: { $ref: '#/components/schemas/AccessibilityTree' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: accessibility.query },
+                    arguments: { $ref: '#/components/schemas/AccessibilityQuery' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.list },
+                    arguments: { $ref: '#/components/schemas/AppList' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.log },
+                    arguments: { $ref: '#/components/schemas/AppLog' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.crashes },
+                    arguments: { $ref: '#/components/schemas/AppList' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: apps.crash },
+                    arguments: { $ref: '#/components/schemas/AppCrashRead' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: network.tunnel },
+                    arguments: { $ref: '#/components/schemas/NetworkTunnel' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: network.forward },
+                    arguments: { $ref: '#/components/schemas/NetworkForward' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: lifecycle.start },
+                    arguments: { $ref: '#/components/schemas/CapabilityEmpty' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: lifecycle.stop },
+                    arguments: { $ref: '#/components/schemas/CapabilityEmpty' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: lifecycle.restart },
+                    arguments: { $ref: '#/components/schemas/CapabilityEmpty' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: lifecycle.snapshot },
+                    arguments: { $ref: '#/components/schemas/LifecycleSnapshot' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: lifecycle.restore },
+                    arguments: { $ref: '#/components/schemas/LifecycleSnapshotId' },
+                  },
+              }
+            - {
+                required: [arguments],
+                properties:
+                  {
+                    operation: { const: device.controls },
+                    arguments: { $ref: '#/components/schemas/CapabilityEmpty' },
+                  },
+              }
     CapabilityError:
       description: |
         Stable errors of the capability contract. A refused call returns the matching problem
         code. not_found becomes capability_not_found, and the other codes keep their name.
         Treat an unrecognized code as a failed target.
       type: string
-      enum: [capability_unsupported, invalid_request, invalid_path, not_found, permission_denied, conflict, limit_exceeded, integrity_mismatch, cursor_expired, cancelled, deadline_exceeded, io]
+      enum:
+        [
+          capability_unsupported,
+          invalid_request,
+          invalid_path,
+          not_found,
+          permission_denied,
+          conflict,
+          limit_exceeded,
+          integrity_mismatch,
+          cursor_expired,
+          cancelled,
+          deadline_exceeded,
+          io,
+        ]
     CapabilityEmpty:
       type: object
       additionalProperties: false
@@ -687,8 +1216,8 @@ components:
       contentEncoding: base64
       maxLength: 43692
       anyOf:
-        - {type: string, maxLength: 43688}
-        - {type: string, pattern: '=$'}
+        - { type: string, maxLength: 43688 }
+        - { type: string, pattern: '=$' }
       pattern: '^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$'
     CapabilityPath:
       description: |
@@ -711,7 +1240,7 @@ components:
       pattern: '^(?:(?!\.\.?(?:/|$)|\.canaveral-)[^/\x00]{1,255}(?:/(?!\.\.?(?:/|$)|\.canaveral-)[^/\x00]{1,255})*)?$'
     CapabilityPageCursor:
       description: Cursor of the previous page. Null or omitted for the first page.
-      type: [string, "null"]
+      type: [string, 'null']
     CapabilityPageLimit:
       description: Maximum entries in the page, up to the advertised list_entries.
       type: integer
@@ -722,43 +1251,43 @@ components:
       additionalProperties: false
       required: [bytes]
       properties:
-        bytes: {type: integer, minimum: 0, maximum: 4294967295}
+        bytes: { type: integer, minimum: 0, maximum: 4294967295 }
     CapabilityByteRange:
       type: object
       additionalProperties: false
       required: [offset, data, eof]
       properties:
-        offset: {$ref: '#/components/schemas/CapabilityOffset'}
-        data: {$ref: '#/components/schemas/CapabilityBytes'}
-        eof: {type: boolean}
+        offset: { $ref: '#/components/schemas/CapabilityOffset' }
+        data: { $ref: '#/components/schemas/CapabilityBytes' }
+        eof: { type: boolean }
     TransferManifest:
       description: Length and lowercase SHA-256 digest of the complete content.
       type: object
       additionalProperties: false
       required: [bytes, sha256]
       properties:
-        bytes: {type: integer, minimum: 0, maximum: 18446744073709551615}
-        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        bytes: { type: integer, minimum: 0, maximum: 18446744073709551615 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
     TransferId:
       type: object
       additionalProperties: false
       required: [transfer]
       properties:
-        transfer: {$ref: '#/components/schemas/CapabilityHandle'}
+        transfer: { $ref: '#/components/schemas/CapabilityHandle' }
     TransferPosition:
       type: object
       additionalProperties: false
       required: [transfer, offset]
       properties:
-        transfer: {$ref: '#/components/schemas/CapabilityHandle'}
-        offset: {$ref: '#/components/schemas/CapabilityOffset'}
+        transfer: { $ref: '#/components/schemas/CapabilityHandle' }
+        offset: { $ref: '#/components/schemas/CapabilityOffset' }
     TransferReady:
       type: object
       additionalProperties: false
       required: [transfer, manifest]
       properties:
-        transfer: {$ref: '#/components/schemas/CapabilityHandle'}
-        manifest: {$ref: '#/components/schemas/TransferManifest'}
+        transfer: { $ref: '#/components/schemas/CapabilityHandle' }
+        manifest: { $ref: '#/components/schemas/TransferManifest' }
     FileMode:
       description: POSIX permission bits, up to octal 0777.
       type: integer
@@ -769,26 +1298,26 @@ components:
       additionalProperties: false
       required: [path]
       properties:
-        path: {$ref: '#/components/schemas/CapabilityPath'}
+        path: { $ref: '#/components/schemas/CapabilityPath' }
     FileList:
       type: object
       additionalProperties: false
       required: [path, limit]
       properties:
-        path: {$ref: '#/components/schemas/CapabilityDirectory'}
-        cursor: {$ref: '#/components/schemas/CapabilityPageCursor'}
-        limit: {$ref: '#/components/schemas/CapabilityPageLimit'}
+        path: { $ref: '#/components/schemas/CapabilityDirectory' }
+        cursor: { $ref: '#/components/schemas/CapabilityPageCursor' }
+        limit: { $ref: '#/components/schemas/CapabilityPageLimit' }
     FileInfo:
       type: object
       additionalProperties: false
       required: [name, kind, bytes]
       properties:
-        name: {type: string}
+        name: { type: string }
         kind:
           description: Symlinks, special files and multiply-linked regular files are other. Treat an unrecognized kind as other.
           type: string
           enum: [file, directory, other]
-        bytes: {type: integer, minimum: 0, maximum: 18446744073709551615}
+        bytes: { type: integer, minimum: 0, maximum: 18446744073709551615 }
     FilePage:
       type: object
       additionalProperties: false
@@ -797,33 +1326,45 @@ components:
         entries:
           description: Sorted by the UTF-8 bytes of the name.
           type: array
-          items: {$ref: '#/components/schemas/FileInfo'}
-        cursor: {type: [string, "null"], description: Null on the last page.}
-        skipped: {type: integer, minimum: 0, maximum: 4294967295, description: Names without a wire representation.}
+          items: { $ref: '#/components/schemas/FileInfo' }
+        cursor: { type: [string, 'null'], description: Null on the last page. }
+        skipped:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 4294967295,
+            description: Names without a wire representation.,
+          }
     FileRead:
       type: object
       additionalProperties: false
       required: [path, offset, limit]
       properties:
-        path: {$ref: '#/components/schemas/CapabilityPath'}
-        offset: {$ref: '#/components/schemas/CapabilityOffset'}
-        limit: {type: integer, minimum: 1, maximum: 4294967295, description: 'Maximum bytes to return, up to the advertised chunk_bytes.'}
+        path: { $ref: '#/components/schemas/CapabilityPath' }
+        offset: { $ref: '#/components/schemas/CapabilityOffset' }
+        limit:
+          {
+            type: integer,
+            minimum: 1,
+            maximum: 4294967295,
+            description: 'Maximum bytes to return, up to the advertised chunk_bytes.',
+          }
     FileWrite:
       type: object
       additionalProperties: false
       required: [path, data, replace, mode]
       properties:
-        path: {$ref: '#/components/schemas/CapabilityPath'}
-        data: {$ref: '#/components/schemas/CapabilityBytes'}
-        replace: {type: boolean, description: False returns conflict when the destination exists.}
-        mode: {$ref: '#/components/schemas/FileMode'}
+        path: { $ref: '#/components/schemas/CapabilityPath' }
+        data: { $ref: '#/components/schemas/CapabilityBytes' }
+        replace: { type: boolean, description: False returns conflict when the destination exists. }
+        mode: { $ref: '#/components/schemas/FileMode' }
     FileMkdir:
       type: object
       additionalProperties: false
       required: [path, mode]
       properties:
-        path: {$ref: '#/components/schemas/CapabilityPath'}
-        mode: {$ref: '#/components/schemas/FileMode'}
+        path: { $ref: '#/components/schemas/CapabilityPath' }
+        mode: { $ref: '#/components/schemas/FileMode' }
     FileUpload:
       description: |
         One numbered step of a resumable upload. Finish verifies the manifest and publishes the
@@ -833,32 +1374,33 @@ components:
           additionalProperties: false
           required: [step, path, manifest, replace, mode]
           properties:
-            step: {const: begin}
-            path: {$ref: '#/components/schemas/CapabilityPath'}
-            manifest: {$ref: '#/components/schemas/TransferManifest'}
-            replace: {type: boolean, description: False returns conflict when the destination exists.}
-            mode: {$ref: '#/components/schemas/FileMode'}
+            step: { const: begin }
+            path: { $ref: '#/components/schemas/CapabilityPath' }
+            manifest: { $ref: '#/components/schemas/TransferManifest' }
+            replace:
+              { type: boolean, description: False returns conflict when the destination exists. }
+            mode: { $ref: '#/components/schemas/FileMode' }
         - type: object
           additionalProperties: false
           required: [step, transfer, offset, data]
           properties:
-            step: {const: chunk}
-            transfer: {$ref: '#/components/schemas/CapabilityHandle'}
-            offset: {$ref: '#/components/schemas/CapabilityOffset'}
-            data: {$ref: '#/components/schemas/CapabilityBytes'}
+            step: { const: chunk }
+            transfer: { $ref: '#/components/schemas/CapabilityHandle' }
+            offset: { $ref: '#/components/schemas/CapabilityOffset' }
+            data: { $ref: '#/components/schemas/CapabilityBytes' }
         - type: object
           additionalProperties: false
           required: [step, transfer]
           properties:
-            step: {enum: [finish, abort]}
-            transfer: {$ref: '#/components/schemas/CapabilityHandle'}
+            step: { enum: [finish, abort] }
+            transfer: { $ref: '#/components/schemas/CapabilityHandle' }
     FileUploadStatus:
       type: object
       additionalProperties: false
       required: [step, transfer]
       properties:
-        step: {const: status}
-        transfer: {$ref: '#/components/schemas/CapabilityHandle'}
+        step: { const: status }
+        transfer: { $ref: '#/components/schemas/CapabilityHandle' }
     FileDownload:
       description: |
         One numbered step of a resumable download. Open pins the content and returns its
@@ -868,23 +1410,29 @@ components:
           additionalProperties: false
           required: [step, path]
           properties:
-            step: {const: open}
-            path: {$ref: '#/components/schemas/CapabilityPath'}
+            step: { const: open }
+            path: { $ref: '#/components/schemas/CapabilityPath' }
         - type: object
           additionalProperties: false
           required: [step, transfer]
           properties:
-            step: {const: close}
-            transfer: {$ref: '#/components/schemas/CapabilityHandle'}
+            step: { const: close }
+            transfer: { $ref: '#/components/schemas/CapabilityHandle' }
     FileDownloadRead:
       type: object
       additionalProperties: false
       required: [step, transfer, offset, limit]
       properties:
-        step: {const: read}
-        transfer: {$ref: '#/components/schemas/CapabilityHandle'}
-        offset: {$ref: '#/components/schemas/CapabilityOffset'}
-        limit: {type: integer, minimum: 1, maximum: 4294967295, description: 'Maximum bytes to return, up to the advertised chunk_bytes.'}
+        step: { const: read }
+        transfer: { $ref: '#/components/schemas/CapabilityHandle' }
+        offset: { $ref: '#/components/schemas/CapabilityOffset' }
+        limit:
+          {
+            type: integer,
+            minimum: 1,
+            maximum: 4294967295,
+            description: 'Maximum bytes to return, up to the advertised chunk_bytes.',
+          }
     CommandProcess:
       description: |
         Literal program start. No shell is added. Program and arguments together are at most
@@ -894,78 +1442,95 @@ components:
       additionalProperties: false
       required: [program, args, env, cwd, stdin, timeout_ms]
       properties:
-        program: {type: string, description: Absolute path in the target.}
-        args: {type: array, maxItems: 128, items: {type: string}}
-        env: {type: object, additionalProperties: {type: string}}
-        cwd: {$ref: '#/components/schemas/CapabilityDirectory'}
-        stdin: {$ref: '#/components/schemas/CapabilityBytes'}
-        timeout_ms: {type: integer, minimum: 1, maximum: 4294967295}
+        program: { type: string, description: Absolute path in the target. }
+        args: { type: array, maxItems: 128, items: { type: string } }
+        env: { type: object, additionalProperties: { type: string } }
+        cwd: { $ref: '#/components/schemas/CapabilityDirectory' }
+        stdin: { $ref: '#/components/schemas/CapabilityBytes' }
+        timeout_ms: { type: integer, minimum: 1, maximum: 4294967295 }
     CommandId:
       type: object
       additionalProperties: false
       required: [command]
       properties:
-        command: {$ref: '#/components/schemas/CapabilityHandle'}
+        command: { $ref: '#/components/schemas/CapabilityHandle' }
     CommandInspect:
       description: Read status and output from independent stdout and stderr cursors.
       type: object
       additionalProperties: false
       required: [command, stdout, stderr]
       properties:
-        command: {$ref: '#/components/schemas/CapabilityHandle'}
-        stdout: {$ref: '#/components/schemas/CapabilityOffset'}
-        stderr: {$ref: '#/components/schemas/CapabilityOffset'}
+        command: { $ref: '#/components/schemas/CapabilityHandle' }
+        stdout: { $ref: '#/components/schemas/CapabilityOffset' }
+        stderr: { $ref: '#/components/schemas/CapabilityOffset' }
     CommandStatus:
       type: object
       additionalProperties: false
       required: [state, code, signal, failure, stdout, stderr]
       properties:
-        state: {type: string, enum: [running, exited, cancelled, timed_out, failed], description: Treat an unrecognized state as unknown.}
-        code: {type: [integer, "null"], minimum: -2147483648, maximum: 2147483647, description: Exit code of a normal exit.}
-        signal: {type: [integer, "null"], minimum: -2147483648, maximum: 2147483647, description: Signal that ended the process.}
+        state:
+          {
+            type: string,
+            enum: [running, exited, cancelled, timed_out, failed],
+            description: Treat an unrecognized state as unknown.,
+          }
+        code:
+          {
+            type: [integer, 'null'],
+            minimum: -2147483648,
+            maximum: 2147483647,
+            description: Exit code of a normal exit.,
+          }
+        signal:
+          {
+            type: [integer, 'null'],
+            minimum: -2147483648,
+            maximum: 2147483647,
+            description: Signal that ended the process.,
+          }
         failure:
           anyOf:
-            - {$ref: '#/components/schemas/CapabilityError'}
-            - {type: "null"}
-        stdout: {$ref: '#/components/schemas/CapabilityByteRange'}
-        stderr: {$ref: '#/components/schemas/CapabilityByteRange'}
+            - { $ref: '#/components/schemas/CapabilityError' }
+            - { type: 'null' }
+        stdout: { $ref: '#/components/schemas/CapabilityByteRange' }
+        stderr: { $ref: '#/components/schemas/CapabilityByteRange' }
     TerminalOpen:
       description: The process stdin must be empty. Use terminal.write for input.
       type: object
       additionalProperties: false
       required: [process, rows, cols]
       properties:
-        process: {$ref: '#/components/schemas/CommandProcess'}
-        rows: {type: integer, minimum: 1, maximum: 65535}
-        cols: {type: integer, minimum: 1, maximum: 65535}
+        process: { $ref: '#/components/schemas/CommandProcess' }
+        rows: { type: integer, minimum: 1, maximum: 65535 }
+        cols: { type: integer, minimum: 1, maximum: 65535 }
     TerminalId:
       type: object
       additionalProperties: false
       required: [session]
       properties:
-        session: {$ref: '#/components/schemas/CapabilityHandle'}
+        session: { $ref: '#/components/schemas/CapabilityHandle' }
     TerminalRead:
       type: object
       additionalProperties: false
       required: [session, cursor]
       properties:
-        session: {$ref: '#/components/schemas/CapabilityHandle'}
-        cursor: {$ref: '#/components/schemas/CapabilityOffset'}
+        session: { $ref: '#/components/schemas/CapabilityHandle' }
+        cursor: { $ref: '#/components/schemas/CapabilityOffset' }
     TerminalResize:
       type: object
       additionalProperties: false
       required: [session, rows, cols]
       properties:
-        session: {$ref: '#/components/schemas/CapabilityHandle'}
-        rows: {type: integer, minimum: 1, maximum: 65535}
-        cols: {type: integer, minimum: 1, maximum: 65535}
+        session: { $ref: '#/components/schemas/CapabilityHandle' }
+        rows: { type: integer, minimum: 1, maximum: 65535 }
+        cols: { type: integer, minimum: 1, maximum: 65535 }
     TerminalWrite:
       type: object
       additionalProperties: false
       required: [session, data]
       properties:
-        session: {$ref: '#/components/schemas/CapabilityHandle'}
-        data: {$ref: '#/components/schemas/CapabilityBytes'}
+        session: { $ref: '#/components/schemas/CapabilityHandle' }
+        data: { $ref: '#/components/schemas/CapabilityBytes' }
     TerminalOutput:
       type: object
       additionalProperties: false
@@ -976,47 +1541,47 @@ components:
           type: integer
           minimum: 0
           maximum: 18446744073709551615
-        output: {$ref: '#/components/schemas/CapabilityByteRange'}
+        output: { $ref: '#/components/schemas/CapabilityByteRange' }
     DisplayOpen:
       description: A display larger than the requested size returns limit_exceeded. The RFB adapter refuses a request above 1280 by 1024.
       type: object
       additionalProperties: false
       required: [max_width, max_height]
       properties:
-        max_width: {type: integer, minimum: 1, maximum: 4294967295}
-        max_height: {type: integer, minimum: 1, maximum: 4294967295}
+        max_width: { type: integer, minimum: 1, maximum: 4294967295 }
+        max_height: { type: integer, minimum: 1, maximum: 4294967295 }
     DisplayViewId:
       type: object
       additionalProperties: false
       required: [view]
       properties:
-        view: {$ref: '#/components/schemas/CapabilityHandle'}
+        view: { $ref: '#/components/schemas/CapabilityHandle' }
     DisplayFrames:
       description: The cursor is the last completed frame sequence, or zero for a fresh view. Control identifies this subscription.
       type: object
       additionalProperties: false
       required: [view, cursor, control]
       properties:
-        view: {$ref: '#/components/schemas/CapabilityHandle'}
-        cursor: {type: integer, minimum: 0, maximum: 18446744073709551615}
-        control: {$ref: '#/components/schemas/CapabilityHandle'}
+        view: { $ref: '#/components/schemas/CapabilityHandle' }
+        cursor: { type: integer, minimum: 0, maximum: 18446744073709551615 }
+        control: { $ref: '#/components/schemas/CapabilityHandle' }
     DisplayFrame:
       description: Metadata of one complete image. Verify its bytes against the manifest before presenting it.
       type: object
       additionalProperties: false
       required: [sequence, width, height, mime, manifest]
       properties:
-        sequence: {type: integer, minimum: 1, maximum: 18446744073709551615}
-        width: {type: integer, minimum: 1, maximum: 1280}
-        height: {type: integer, minimum: 1, maximum: 1024}
-        mime: {const: image/png}
+        sequence: { type: integer, minimum: 1, maximum: 18446744073709551615 }
+        width: { type: integer, minimum: 1, maximum: 1280 }
+        height: { type: integer, minimum: 1, maximum: 1024 }
+        mime: { const: image/png }
         manifest:
           type: object
           additionalProperties: false
           required: [bytes, sha256]
           properties:
-            bytes: {type: integer, minimum: 1, maximum: 4194304}
-            sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+            bytes: { type: integer, minimum: 1, maximum: 4194304 }
+            sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
     DisplayRecordingChange:
       description: Start a recording of the screen, or stop it. A device keeps one, until the next starts.
       oneOf:
@@ -1024,36 +1589,42 @@ components:
           additionalProperties: false
           required: [step]
           properties:
-            step: {const: start}
+            step: { const: start }
         - type: object
           additionalProperties: false
           required: [step, recording]
           properties:
-            step: {const: stop}
-            recording: {$ref: '#/components/schemas/CapabilityHandle'}
+            step: { const: stop }
+            recording: { $ref: '#/components/schemas/CapabilityHandle' }
     DisplayRecordingRead:
       type: object
       additionalProperties: false
       required: [step, recording, offset, limit]
       properties:
-        step: {const: read}
-        recording: {$ref: '#/components/schemas/CapabilityHandle'}
-        offset: {$ref: '#/components/schemas/CapabilityOffset'}
-        limit: {type: integer, minimum: 1, maximum: 4294967295, description: 'Maximum bytes to return, up to the advertised chunk_bytes.'}
+        step: { const: read }
+        recording: { $ref: '#/components/schemas/CapabilityHandle' }
+        offset: { $ref: '#/components/schemas/CapabilityOffset' }
+        limit:
+          {
+            type: integer,
+            minimum: 1,
+            maximum: 4294967295,
+            description: 'Maximum bytes to return, up to the advertised chunk_bytes.',
+          }
     DisplayRecordingId:
       type: object
       additionalProperties: false
       required: [recording]
       properties:
-        recording: {$ref: '#/components/schemas/CapabilityHandle'}
+        recording: { $ref: '#/components/schemas/CapabilityHandle' }
     DisplayRecordingReady:
       description: A finished recording, as an MP4 file with H.264 video.
       type: object
       additionalProperties: false
       required: [recording, manifest]
       properties:
-        recording: {$ref: '#/components/schemas/CapabilityHandle'}
-        manifest: {$ref: '#/components/schemas/TransferManifest'}
+        recording: { $ref: '#/components/schemas/CapabilityHandle' }
+        manifest: { $ref: '#/components/schemas/TransferManifest' }
     InputPointer:
       description: |
         Position in display pixels. A position outside the display is refused. Button bits 0 to 2
@@ -1063,24 +1634,29 @@ components:
       additionalProperties: false
       required: [x, y, buttons]
       properties:
-        x: {type: integer, minimum: -2147483648, maximum: 2147483647}
-        y: {type: integer, minimum: -2147483648, maximum: 2147483647}
-        buttons: {type: integer, minimum: 0, maximum: 4294967295}
+        x: { type: integer, minimum: -2147483648, maximum: 2147483647 }
+        y: { type: integer, minimum: -2147483648, maximum: 2147483647 }
+        buttons: { type: integer, minimum: 0, maximum: 4294967295 }
     InputKeys:
       description: Press or release keys. The adapter limits the number of codes and which it maps. The RFB adapter takes 32.
       type: object
       additionalProperties: false
       required: [codes, pressed]
       properties:
-        codes: {type: array, items: {type: string}, description: 'DOM physical key codes, such as KeyA or Enter.'}
-        pressed: {type: boolean}
+        codes:
+          {
+            type: array,
+            items: { type: string },
+            description: 'DOM physical key codes, such as KeyA or Enter.',
+          }
+        pressed: { type: boolean }
     InputText:
       description: Type text. The adapter limits its length and characters. The RFB adapter takes 64 printable ASCII characters.
       type: object
       additionalProperties: false
       required: [text]
       properties:
-        text: {type: string}
+        text: { type: string }
     InputGestures:
       type: object
       additionalProperties: false
@@ -1093,141 +1669,167 @@ components:
             additionalProperties: false
             required: [touch, x, y, time_ms]
             properties:
-              touch: {type: integer, minimum: 0, maximum: 4294967295, description: Identifies one finger across points.}
-              x: {type: integer, minimum: -2147483648, maximum: 2147483647}
-              y: {type: integer, minimum: -2147483648, maximum: 2147483647}
-              time_ms: {type: integer, minimum: 0, maximum: 4294967295}
+              touch:
+                {
+                  type: integer,
+                  minimum: 0,
+                  maximum: 4294967295,
+                  description: Identifies one finger across points.,
+                }
+              x: { type: integer, minimum: -2147483648, maximum: 2147483647 }
+              y: { type: integer, minimum: -2147483648, maximum: 2147483647 }
+              time_ms: { type: integer, minimum: 0, maximum: 4294967295 }
     AccessibilityTree:
       type: object
       additionalProperties: false
       required: [limit]
       properties:
-        cursor: {$ref: '#/components/schemas/CapabilityPageCursor'}
-        limit: {$ref: '#/components/schemas/CapabilityPageLimit'}
+        cursor: { $ref: '#/components/schemas/CapabilityPageCursor' }
+        limit: { $ref: '#/components/schemas/CapabilityPageLimit' }
     AccessibilityQuery:
       type: object
       additionalProperties: false
       required: [selector, limit]
       properties:
-        selector: {type: string}
-        cursor: {$ref: '#/components/schemas/CapabilityPageCursor'}
-        limit: {$ref: '#/components/schemas/CapabilityPageLimit'}
+        selector: { type: string }
+        cursor: { $ref: '#/components/schemas/CapabilityPageCursor' }
+        limit: { $ref: '#/components/schemas/CapabilityPageLimit' }
     AccessibilityAct:
       type: object
       additionalProperties: false
       required: [node, action]
       properties:
-        node: {type: string}
-        action: {type: string}
+        node: { type: string }
+        action: { type: string }
     AccessibilityNode:
       type: object
       additionalProperties: false
       required: [id, parent, role, name]
       properties:
-        id: {type: string}
-        parent: {type: [string, "null"]}
-        role: {type: string}
-        name: {type: string}
+        id: { type: string }
+        parent: { type: [string, 'null'] }
+        role: { type: string }
+        name: { type: string }
     AccessibilityPage:
       type: object
       additionalProperties: false
       required: [entries, cursor, skipped]
       properties:
-        entries: {type: array, items: {$ref: '#/components/schemas/AccessibilityNode'}}
-        cursor: {type: [string, "null"], description: Null on the last page.}
-        skipped: {type: integer, minimum: 0, maximum: 4294967295}
+        entries: { type: array, items: { $ref: '#/components/schemas/AccessibilityNode' } }
+        cursor: { type: [string, 'null'], description: Null on the last page. }
+        skipped: { type: integer, minimum: 0, maximum: 4294967295 }
     AppInstall:
       description: Install the package at a workspace path. Put it there with files.upload first.
       type: object
       additionalProperties: false
       required: [path]
       properties:
-        path: {$ref: '#/components/schemas/CapabilityPath'}
+        path: { $ref: '#/components/schemas/CapabilityPath' }
     AppId:
       type: object
       additionalProperties: false
       required: [app]
       properties:
-        app: {type: string}
+        app: { type: string }
     AppList:
       type: object
       additionalProperties: false
       required: [limit]
       properties:
-        cursor: {$ref: '#/components/schemas/CapabilityPageCursor'}
-        limit: {$ref: '#/components/schemas/CapabilityPageLimit'}
+        cursor: { $ref: '#/components/schemas/CapabilityPageCursor' }
+        limit: { $ref: '#/components/schemas/CapabilityPageLimit' }
     AppPage:
       type: object
       additionalProperties: false
       required: [entries, cursor, skipped]
       properties:
-        entries: {type: array, items: {$ref: '#/components/schemas/AppId'}}
-        cursor: {type: [string, "null"], description: Null on the last page.}
-        skipped: {type: integer, minimum: 0, maximum: 4294967295}
+        entries: { type: array, items: { $ref: '#/components/schemas/AppId' } }
+        cursor: { type: [string, 'null'], description: Null on the last page. }
+        skipped: { type: integer, minimum: 0, maximum: 4294967295 }
     AppLink:
       type: object
       additionalProperties: false
       required: [link]
       properties:
-        link: {type: string, description: 'A web address or a link of an installed app, with its scheme.'}
+        link:
+          {
+            type: string,
+            description: 'A web address or a link of an installed app, with its scheme.',
+          }
     AppMessage:
       description: Deliver a push message to an app, as Apple's service would.
       type: object
       additionalProperties: false
       required: [app, payload]
       properties:
-        app: {type: string}
-        payload: {type: string, description: The message as JSON text with an aps object.}
+        app: { type: string }
+        payload: { type: string, description: The message as JSON text with an aps object. }
     AppLog:
       description: Read what an app wrote to the system's log, from the oldest line to the newest. Without a cursor, the newest lines are read.
       type: object
       additionalProperties: false
       required: [app, limit]
       properties:
-        app: {type: string}
-        cursor: {$ref: '#/components/schemas/CapabilityPageCursor'}
-        limit: {$ref: '#/components/schemas/CapabilityPageLimit'}
+        app: { type: string }
+        cursor: { $ref: '#/components/schemas/CapabilityPageCursor' }
+        limit: { $ref: '#/components/schemas/CapabilityPageLimit' }
     AppLogLine:
       type: object
       additionalProperties: false
       required: [at, level, text]
       properties:
-        at: {type: string}
-        level: {type: string}
-        text: {type: string}
+        at: { type: string }
+        level: { type: string }
+        text: { type: string }
     AppLogPage:
       type: object
       additionalProperties: false
       required: [entries, cursor, skipped]
       properties:
-        entries: {type: array, items: {$ref: '#/components/schemas/AppLogLine'}}
-        cursor: {type: [string, "null"], description: Reads the lines that come after these. Null before the first line.}
-        skipped: {type: integer, minimum: 0, maximum: 4294967295, description: Lines between the cursor and the first line here that no longer fit.}
+        entries: { type: array, items: { $ref: '#/components/schemas/AppLogLine' } }
+        cursor:
+          {
+            type: [string, 'null'],
+            description: Reads the lines that come after these. Null before the first line.,
+          }
+        skipped:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 4294967295,
+            description: Lines between the cursor and the first line here that no longer fit.,
+          }
     AppCrash:
       type: object
       additionalProperties: false
       required: [crash, app, at]
       properties:
-        crash: {type: string}
-        app: {type: string}
-        at: {type: string}
+        crash: { type: string }
+        app: { type: string }
+        at: { type: string }
     AppCrashPage:
       type: object
       additionalProperties: false
       required: [entries, cursor, skipped]
       properties:
-        entries: {type: array, items: {$ref: '#/components/schemas/AppCrash'}}
-        cursor: {type: [string, "null"], description: Null on the last page.}
-        skipped: {type: integer, minimum: 0, maximum: 4294967295}
+        entries: { type: array, items: { $ref: '#/components/schemas/AppCrash' } }
+        cursor: { type: [string, 'null'], description: Null on the last page. }
+        skipped: { type: integer, minimum: 0, maximum: 4294967295 }
     AppCrashRead:
       description: Read a part of a crash report, which is JSON text without anything about the machine that ran the device.
       type: object
       additionalProperties: false
       required: [crash, offset, limit]
       properties:
-        crash: {type: string}
-        offset: {$ref: '#/components/schemas/CapabilityOffset'}
-        limit: {type: integer, minimum: 1, maximum: 4294967295, description: 'Maximum bytes to return, up to the advertised chunk_bytes.'}
+        crash: { type: string }
+        offset: { $ref: '#/components/schemas/CapabilityOffset' }
+        limit:
+          {
+            type: integer,
+            minimum: 1,
+            maximum: 4294967295,
+            description: 'Maximum bytes to return, up to the advertised chunk_bytes.',
+          }
     DeviceButton:
       type: string
       enum: [home, lock, siri, volume_up, volume_down]
@@ -1240,122 +1842,133 @@ components:
       additionalProperties: false
       required: [buttons, settings, permissions]
       properties:
-        buttons: {type: array, items: {$ref: '#/components/schemas/DeviceButton'}}
-        settings: {type: array, items: {type: string, enum: [rotation, appearance, language, location, permission]}}
-        permissions: {type: array, items: {$ref: '#/components/schemas/DevicePermission'}}
+        buttons: { type: array, items: { $ref: '#/components/schemas/DeviceButton' } }
+        settings:
+          {
+            type: array,
+            items: { type: string, enum: [rotation, appearance, language, location, permission] },
+          }
+        permissions: { type: array, items: { $ref: '#/components/schemas/DevicePermission' } }
     DevicePress:
       type: object
       additionalProperties: false
       required: [button, hold_ms]
       properties:
-        button: {$ref: '#/components/schemas/DeviceButton'}
-        hold_ms: {type: integer, minimum: 0, maximum: 4294967295, description: How long to hold it. The adapter limits this.}
+        button: { $ref: '#/components/schemas/DeviceButton' }
+        hold_ms:
+          {
+            type: integer,
+            minimum: 0,
+            maximum: 4294967295,
+            description: How long to hold it. The adapter limits this.,
+          }
     DeviceSetting:
       description: |
         Set up the device for a test. A language counts for apps that are opened after it, as a
         BCP 47 tag such as nl and a region such as NL.
       oneOf:
-        - {$ref: '#/components/schemas/DeviceRotation'}
-        - {$ref: '#/components/schemas/DeviceAppearance'}
-        - {$ref: '#/components/schemas/DeviceLanguage'}
-        - {$ref: '#/components/schemas/DeviceLocation'}
-        - {$ref: '#/components/schemas/DevicePermit'}
+        - { $ref: '#/components/schemas/DeviceRotation' }
+        - { $ref: '#/components/schemas/DeviceAppearance' }
+        - { $ref: '#/components/schemas/DeviceLanguage' }
+        - { $ref: '#/components/schemas/DeviceLocation' }
+        - { $ref: '#/components/schemas/DevicePermit' }
     DeviceRotation:
       type: object
       additionalProperties: false
       required: [setting, value]
       properties:
-        setting: {const: rotation}
-        value: {type: string, enum: [portrait, portrait_upside_down, landscape_left, landscape_right]}
+        setting: { const: rotation }
+        value:
+          { type: string, enum: [portrait, portrait_upside_down, landscape_left, landscape_right] }
     DeviceAppearance:
       type: object
       additionalProperties: false
       required: [setting, value]
       properties:
-        setting: {const: appearance}
-        value: {type: string, enum: [light, dark]}
+        setting: { const: appearance }
+        value: { type: string, enum: [light, dark] }
     DeviceLanguage:
       type: object
       additionalProperties: false
       required: [setting, language]
       properties:
-        setting: {const: language}
-        language: {type: string}
-        region: {type: [string, "null"]}
+        setting: { const: language }
+        language: { type: string }
+        region: { type: [string, 'null'] }
     DeviceLocation:
       type: object
       additionalProperties: false
       required: [setting, latitude, longitude]
       properties:
-        setting: {const: location}
-        latitude: {type: number, minimum: -90, maximum: 90}
-        longitude: {type: number, minimum: -180, maximum: 180}
+        setting: { const: location }
+        latitude: { type: number, minimum: -90, maximum: 90 }
+        longitude: { type: number, minimum: -180, maximum: 180 }
     DevicePermit:
       type: object
       additionalProperties: false
       required: [setting, app, permission, allowed]
       properties:
-        setting: {const: permission}
-        app: {type: string}
-        permission: {$ref: '#/components/schemas/DevicePermission'}
-        allowed: {type: boolean}
+        setting: { const: permission }
+        app: { type: string }
+        permission: { $ref: '#/components/schemas/DevicePermission' }
+        allowed: { type: boolean }
     NetworkTunnel:
       description: The node allocates stream on the target channel. API clients send NetworkOpen instead.
       type: object
       additionalProperties: false
       required: [port, stream]
       properties:
-        port: {type: integer, minimum: 1, maximum: 65535}
-        stream: {$ref: '#/components/schemas/CapabilityHandle'}
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        stream: { $ref: '#/components/schemas/CapabilityHandle' }
     NetworkForward:
       description: The node allocates control on the target channel. API clients send NetworkOpen instead.
       type: object
       additionalProperties: false
       required: [port, control]
       properties:
-        port: {type: integer, minimum: 1, maximum: 65535}
-        control: {$ref: '#/components/schemas/CapabilityHandle'}
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        control: { $ref: '#/components/schemas/CapabilityHandle' }
     LifecycleSnapshot:
       description: Reserved. lifecycle.snapshot returns capability_unsupported.
       type: object
       additionalProperties: false
       required: [name]
       properties:
-        name: {type: string}
+        name: { type: string }
     LifecycleSnapshotId:
       description: Reserved. lifecycle.restore returns capability_unsupported.
       type: object
       additionalProperties: false
       required: [snapshot]
       properties:
-        snapshot: {type: string}
+        snapshot: { type: string }
     CapabilityCall:
       type: object
       additionalProperties: false
       required: [channel, request]
       properties:
-        channel: {$ref: '#/components/schemas/Id'}
-        request: {$ref: '#/components/schemas/CapabilityRequest'}
+        channel: { $ref: '#/components/schemas/Id' }
+        request: { $ref: '#/components/schemas/CapabilityRequest' }
     CapabilityFrame:
       oneOf:
         - type: object
           additionalProperties: false
           required: [type, value]
           properties:
-            type: {const: result}
+            type: { const: result }
             value: {}
         - type: object
           additionalProperties: false
           required: [type, problem]
           properties:
-            type: {const: problem}
-            problem: {$ref: '#/components/schemas/Problem'}
+            type: { const: problem }
+            problem: { $ref: '#/components/schemas/Problem' }
     TargetCapabilities:
       type: object
       additionalProperties: false
       required: [channel, advertisement]
       properties:
-        channel: {$ref: '#/components/schemas/Id'}
+        channel: { $ref: '#/components/schemas/Id' }
         fileTransferRoute:
           type: string
           enum: [managed_agent, ssh]
@@ -1365,153 +1978,175 @@ components:
           additionalProperties: false
           required: [version, operations, limits]
           properties:
-            version: {const: 1}
+            version: { const: 1 }
             operations:
               type: array
               uniqueItems: true
-              items: {$ref: '#/components/schemas/CapabilityOperation'}
+              items: { $ref: '#/components/schemas/CapabilityOperation' }
             limits:
               type: object
               description: Readers may ignore additional advertised limit fields.
               additionalProperties: true
               properties:
-                list_entries: {type: integer, minimum: 0}
-                list_bytes: {type: integer, minimum: 0}
-                directory_scan_entries: {type: integer, minimum: 0}
-                file_bytes: {type: integer, minimum: 0}
-                transfer_bytes: {type: integer, minimum: 0}
-                chunk_bytes: {type: integer, minimum: 0}
-                concurrent_transfers: {type: integer, minimum: 0}
-                concurrent_commands: {type: integer, minimum: 0}
-                concurrent_terminals: {type: integer, minimum: 0}
-                process_output_bytes: {type: integer, minimum: 0}
-                terminal_replay_bytes: {type: integer, minimum: 0}
-                timeout_ms: {type: integer, minimum: 0}
-                idle_ms: {type: integer, minimum: 0}
-                absolute_ms: {type: integer, minimum: 0}
-                env_entries: {type: integer, minimum: 0}
-                env_bytes: {type: integer, minimum: 0}
-                stdin_bytes: {type: integer, minimum: 0}
-                reconnect_ms: {type: integer, minimum: 0}
-                receipts: {type: integer, minimum: 0}
-                network: {$ref: '#/components/schemas/NetworkLimits'}
-              required: [list_entries, list_bytes, directory_scan_entries, file_bytes, transfer_bytes, chunk_bytes, concurrent_transfers, concurrent_commands, concurrent_terminals, process_output_bytes, terminal_replay_bytes, timeout_ms, idle_ms, absolute_ms, env_entries, env_bytes, stdin_bytes, reconnect_ms, receipts]
+                list_entries: { type: integer, minimum: 0 }
+                list_bytes: { type: integer, minimum: 0 }
+                directory_scan_entries: { type: integer, minimum: 0 }
+                file_bytes: { type: integer, minimum: 0 }
+                transfer_bytes: { type: integer, minimum: 0 }
+                chunk_bytes: { type: integer, minimum: 0 }
+                concurrent_transfers: { type: integer, minimum: 0 }
+                concurrent_commands: { type: integer, minimum: 0 }
+                concurrent_terminals: { type: integer, minimum: 0 }
+                process_output_bytes: { type: integer, minimum: 0 }
+                terminal_replay_bytes: { type: integer, minimum: 0 }
+                timeout_ms: { type: integer, minimum: 0 }
+                idle_ms: { type: integer, minimum: 0 }
+                absolute_ms: { type: integer, minimum: 0 }
+                env_entries: { type: integer, minimum: 0 }
+                env_bytes: { type: integer, minimum: 0 }
+                stdin_bytes: { type: integer, minimum: 0 }
+                reconnect_ms: { type: integer, minimum: 0 }
+                receipts: { type: integer, minimum: 0 }
+                network: { $ref: '#/components/schemas/NetworkLimits' }
+              required:
+                [
+                  list_entries,
+                  list_bytes,
+                  directory_scan_entries,
+                  file_bytes,
+                  transfer_bytes,
+                  chunk_bytes,
+                  concurrent_transfers,
+                  concurrent_commands,
+                  concurrent_terminals,
+                  process_output_bytes,
+                  terminal_replay_bytes,
+                  timeout_ms,
+                  idle_ms,
+                  absolute_ms,
+                  env_entries,
+                  env_bytes,
+                  stdin_bytes,
+                  reconnect_ms,
+                  receipts,
+                ]
     NetworkLimits:
       type: object
       description: Listener count cannot exceed stream count. Connect, accept and idle deadlines cannot exceed the absolute lifetime.
       additionalProperties: false
-      required: [endpoint, listeners, streams, window_bytes, connect_ms, accept_ms, idle_ms, lifetime_ms]
+      required:
+        [endpoint, listeners, streams, window_bytes, connect_ms, accept_ms, idle_ms, lifetime_ms]
       properties:
-        endpoint: {const: ipv4_loopback}
-        listeners: {type: integer, minimum: 1, maximum: 4}
-        streams: {type: integer, minimum: 1, maximum: 16}
-        window_bytes: {type: integer, minimum: 1, maximum: 32768}
-        connect_ms: {type: integer, minimum: 1, maximum: 5000}
-        accept_ms: {type: integer, minimum: 1, maximum: 10000}
-        idle_ms: {type: integer, minimum: 1, maximum: 900000}
-        lifetime_ms: {type: integer, minimum: 1, maximum: 3600000}
+        endpoint: { const: ipv4_loopback }
+        listeners: { type: integer, minimum: 1, maximum: 4 }
+        streams: { type: integer, minimum: 1, maximum: 16 }
+        window_bytes: { type: integer, minimum: 1, maximum: 32768 }
+        connect_ms: { type: integer, minimum: 1, maximum: 5000 }
+        accept_ms: { type: integer, minimum: 1, maximum: 10000 }
+        idle_ms: { type: integer, minimum: 1, maximum: 900000 }
+        lifetime_ms: { type: integer, minimum: 1, maximum: 3600000 }
     DisplaySubscribe:
       type: object
       additionalProperties: false
       required: [channel, request]
       properties:
-        channel: {$ref: '#/components/schemas/Id'}
+        channel: { $ref: '#/components/schemas/Id' }
         request:
           type: object
           additionalProperties: false
           required: [version, operation, arguments]
           properties:
-            version: {const: 1}
-            operation: {const: display.frames}
-            arguments: {$ref: '#/components/schemas/DisplayFrames'}
+            version: { const: 1 }
+            operation: { const: display.frames }
+            arguments: { $ref: '#/components/schemas/DisplayFrames' }
     DisplayControl:
       oneOf:
         - type: object
           additionalProperties: false
           required: [type]
           properties:
-            type: {const: close}
+            type: { const: close }
         - type: object
           additionalProperties: false
           required: [type, bytes]
           properties:
-            type: {const: credit}
-            bytes: {const: 4194304}
+            type: { const: credit }
+            bytes: { const: 4194304 }
     DisplayEvent:
       oneOf:
         - type: object
           additionalProperties: false
           required: [type]
           properties:
-            type: {const: open}
+            type: { const: open }
         - type: object
           additionalProperties: false
           required: [type, sequence]
           properties:
-            type: {const: frame_end}
-            sequence: {type: integer, minimum: 1, maximum: 18446744073709551615}
+            type: { const: frame_end }
+            sequence: { type: integer, minimum: 1, maximum: 18446744073709551615 }
         - type: object
           additionalProperties: false
           required: [type, width, height]
           properties:
-            type: {const: resize}
-            width: {type: integer, minimum: 1, maximum: 1280}
-            height: {type: integer, minimum: 1, maximum: 1024}
+            type: { const: resize }
+            width: { type: integer, minimum: 1, maximum: 1280 }
+            height: { type: integer, minimum: 1, maximum: 1024 }
         - type: object
           additionalProperties: false
           required: [type, frame]
           properties:
-            type: {const: frame}
-            frame: {$ref: '#/components/schemas/DisplayFrame'}
+            type: { const: frame }
+            frame: { $ref: '#/components/schemas/DisplayFrame' }
     NetworkOpen:
       type: object
       additionalProperties: false
       required: [channel, request]
       properties:
-        channel: {$ref: '#/components/schemas/Id'}
+        channel: { $ref: '#/components/schemas/Id' }
         request:
           oneOf:
             - type: object
               additionalProperties: false
               required: [operation, port]
               properties:
-                operation: {enum: [network.tunnel, network.forward]}
-                port: {type: integer, minimum: 1, maximum: 65535}
+                operation: { enum: [network.tunnel, network.forward] }
+                port: { type: integer, minimum: 1, maximum: 65535 }
             - type: object
               additionalProperties: false
               required: [operation, ticket]
               properties:
-                operation: {const: accept}
-                ticket: {$ref: '#/components/schemas/Id'}
+                operation: { const: accept }
+                ticket: { $ref: '#/components/schemas/Id' }
     NetworkControl:
       oneOf:
         - type: object
           additionalProperties: false
           required: [type]
           properties:
-            type: {enum: [half_close, close]}
+            type: { enum: [half_close, close] }
         - type: object
           additionalProperties: false
           required: [type, ticket]
           properties:
-            type: {const: reject}
-            ticket: {$ref: '#/components/schemas/Id'}
+            type: { const: reject }
+            ticket: { $ref: '#/components/schemas/Id' }
     NetworkEvent:
       oneOf:
         - type: object
           additionalProperties: false
           required: [type]
           properties:
-            type: {enum: [open, half_close, close]}
+            type: { enum: [open, half_close, close] }
         - type: object
           additionalProperties: false
           required: [type, bytes]
           properties:
-            type: {const: credit}
-            bytes: {type: integer, minimum: 1, maximum: 32768}
+            type: { const: credit }
+            bytes: { type: integer, minimum: 1, maximum: 32768 }
         - type: object
           additionalProperties: false
           required: [type, ticket]
           properties:
-            type: {const: incoming}
-            ticket: {$ref: '#/components/schemas/Id'}
+            type: { const: incoming }
+            ticket: { $ref: '#/components/schemas/Id' }

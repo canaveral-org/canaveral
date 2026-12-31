@@ -5,10 +5,13 @@
 # It installs only the helper app and its LaunchAgent. It adds no account, key,
 # credential or network service; each VM's credential arrives on its launch media.
 set -eu
-PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 here=$(cd "$(dirname "$0")" && pwd)
 app="Canaveral Assigned Guest.app"
-[ "$(id -u)" = 0 ] || { echo "Run with sudo." >&2; exit 1; }
+[ "$(id -u)" = 0 ] || {
+  echo "Run with sudo." >&2; exit 1
+}
 # The manual helper keeps a reusable credential in the login Keychain; a clone would copy it.
 if [ -e "/Applications/Canaveral Guest.app" ]; then
   echo "Remove /Applications/Canaveral Guest.app and its Keychain item before preparing an image." >&2; exit 1

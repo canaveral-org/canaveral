@@ -232,7 +232,7 @@ pub(super) fn record(
 fn prune(tx: &mut impl Transaction, target: PruneTarget) -> StorageResult<()> {
     match target {
         PruneTarget::Budget { .. } | PruneTarget::ClientHistory { .. } => {
-            return Err(StoreError::Corrupt)
+            return Err(StoreError::Corrupt);
         }
         PruneTarget::HostnameEpoch {
             hostname,

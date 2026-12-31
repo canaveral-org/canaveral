@@ -3,7 +3,7 @@
 //! `node tools/build/update-system-images.mjs`.
 
 use super::node::{Packing, Source};
-use crate::{download::Checksum, MediaKind};
+use crate::{MediaKind, download::Checksum};
 use serde::{Deserialize, Deserializer};
 use std::sync::LazyLock;
 use uuid::Uuid;
@@ -85,9 +85,11 @@ mod tests {
         }
         for system in ["ubuntu", "debian", "fedora"] {
             for architecture in ["x86_64", "aarch64"] {
-                assert!(current
-                    .iter()
-                    .any(|(name, _, arch)| *name == system && *arch == architecture));
+                assert!(
+                    current
+                        .iter()
+                        .any(|(name, _, arch)| *name == system && *arch == architecture)
+                );
             }
         }
     }

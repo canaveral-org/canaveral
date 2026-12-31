@@ -1,14 +1,14 @@
 //! The keeper's process, and the executor's way to reach it.
 use super::{cgroup, stop_watchdog::now};
-use crate::keeper::{
-    decode, Answer, Call, Containment, Entry, Group, Refusal, Registration, Registry, Request,
-    VERSION,
-};
 use crate::Error;
+use crate::keeper::{
+    Answer, Call, Containment, Entry, Group, Refusal, Registration, Registry, Request, VERSION,
+    decode,
+};
 use rustix::fs::Dir;
 use rustix::time::{
-    timerfd_create, timerfd_settime, Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags,
-    Timespec,
+    Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create,
+    timerfd_settime,
 };
 use std::fs::{File, Permissions};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};

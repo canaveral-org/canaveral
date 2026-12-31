@@ -1,8 +1,7 @@
-use canaveral_api::{Operation, OPERATIONS};
+use canaveral_api::{OPERATIONS, Operation};
 use canaveral_domain::{
-    authorise, Action, ErrorCode, Organisation, OrganisationProjection, OrganisationRole,
-    OrganisationState, OwnerSetup, Principal, ProjectRole, Visibility,
-    OPERATOR_ORGANISATION_FIELDS,
+    Action, ErrorCode, OPERATOR_ORGANISATION_FIELDS, Organisation, OrganisationProjection,
+    OrganisationRole, OrganisationState, OwnerSetup, Principal, ProjectRole, Visibility, authorise,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -222,8 +221,8 @@ fn contract_lint() {
         if internal_problem(*code).is_some() || *code == ErrorCode::EnrolmentUnavailable {
             continue;
         }
-        let schema = &contract["components"]["responses"][format!("Problem{}", code.status())]
-            ["content"]["application/problem+json"]["schema"];
+        let schema = &contract["components"]["responses"][format!("Problem{}", code.status())]["content"]
+            ["application/problem+json"]["schema"];
         assert_eq!(schema["allOf"][0]["$ref"], "#/components/schemas/Problem");
         assert_eq!(
             schema["allOf"][1]["properties"]["status"]["const"],
@@ -293,8 +292,8 @@ fn contract_lint() {
                     "#/components/responses/Problem429"
                 );
                 assert_eq!(
-                    contract["components"]["responses"]["Problem429"]["headers"]["Retry-After"]
-                        ["schema"]["type"],
+                    contract["components"]["responses"]["Problem429"]["headers"]["Retry-After"]["schema"]
+                        ["type"],
                     "integer"
                 );
             }
@@ -665,6 +664,9 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                     .is_some_and(|s| {
                         !s.is_empty() && s.bytes().all(|ch| ch.is_ascii_lowercase() || ch == b'_')
                     }),
+                "^[a-z0-9_]{1,64}$" => value
+                    .as_str()
+                    .is_some_and(|name| canaveral_plugin::PluginName::new(name).is_ok()),
                 "^[a-z0-9_.]{1,64}$" => value
                     .as_str()
                     .is_some_and(canaveral_domain::settings::is_key),
@@ -966,11 +968,11 @@ fn resource_event_and_problem_samples_match_the_contract() {
         let response = if let Some(schema) = internal_problem(*code) {
             &schemas[schema]
         } else if *code == ErrorCode::EnrolmentUnavailable {
-            &root["components"]["responses"]["JoinMaterialUnavailable"]["content"]
-                ["application/problem+json"]["schema"]
+            &root["components"]["responses"]["JoinMaterialUnavailable"]["content"]["application/problem+json"]
+                ["schema"]
         } else {
-            &root["components"]["responses"][format!("Problem{}", code.status())]["content"]
-                ["application/problem+json"]["schema"]
+            &root["components"]["responses"][format!("Problem{}", code.status())]["content"]["application/problem+json"]
+                ["schema"]
         };
         assert!(conforms(&root, response, &value), "{}", code.code());
     }

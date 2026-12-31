@@ -17,7 +17,7 @@ impl FileLock {
     /// Guards a file this process has already locked.
     #[cfg_attr(
         not(all(target_os = "macos", target_arch = "aarch64")),
-        allow(dead_code)
+        allow(dead_code, reason = "only the macOS adapter uses it")
     )]
     pub(crate) fn held(file: File) -> Self {
         Self(file)

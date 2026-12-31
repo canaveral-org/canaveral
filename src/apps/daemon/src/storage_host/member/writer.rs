@@ -1,11 +1,11 @@
 //! Control decides which service, grant and copy to advance. The worker
 //! can only acknowledge that same outstanding operation on a fresh scan.
-use super::{unavailable, Member, Reply, VolumeAuthority, WriterJob};
+use super::{Member, Reply, VolumeAuthority, WriterJob, unavailable};
 use crate::storage_host::ServiceVolumeStep;
 use canaveral_domain::{
-    volume_object, Applied, ErrorCode, Mutation, Object, PermanentWork, PlacementTime, QueryKind,
+    Applied, ErrorCode, Mutation, Object, PermanentWork, PlacementTime, QueryKind,
     RemoteVolumeWork, Store, Version, View, Volume, VolumeCopy, VolumeDispatch, VolumeEvent,
-    VolumeExposure, VolumeOperation, VolumeState,
+    VolumeExposure, VolumeOperation, VolumeState, volume_object,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

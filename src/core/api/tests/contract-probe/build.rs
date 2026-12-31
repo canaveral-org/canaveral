@@ -5,7 +5,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use canaveral_api_gen::{write, Layout};
+use canaveral_api_gen::{Layout, write};
 
 const ROOT: &str = "src/core/api/tests/contract-probe/root.yaml";
 const FRAGMENT: &str = "src/core/api/tests/contract-probe/api.yaml";

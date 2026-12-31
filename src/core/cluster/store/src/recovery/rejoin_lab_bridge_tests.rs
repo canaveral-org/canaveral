@@ -296,7 +296,7 @@ impl Authority {
                 return Ok(Verdict::Refused(format!("{code:?}")));
             }
             Outcome::V1(Applied::Empty) => {}
-            _ => return refuse("the store answered the join with something else"),
+            Outcome::V1(_) => return refuse("the store answered the join with something else"),
         }
         if sender != self.node.previous || self.stage != Standing::Published {
             return refuse("a join was accepted from the wrong sender or stage");
@@ -538,7 +538,7 @@ impl Authority {
                 self.report_applied = true;
                 Ok(Verdict::Applied)
             }
-            _ => refuse("the store answered the report with something else"),
+            Outcome::V1(_) => refuse("the store answered the report with something else"),
         }
     }
 

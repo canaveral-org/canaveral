@@ -18,8 +18,7 @@ use crate::model::{
 pub const LIST: &str = "Services";
 pub const LOADING: &str = "Loading services…";
 pub const EMPTY: &str = "This project has no service.";
-pub const EMPTY_THEN: &str =
-    "A service runs a container and keeps it running. Choose New service, and name the image to run.";
+pub const EMPTY_THEN: &str = "A service runs a container and keeps it running. Choose New service, and name the image to run.";
 pub const NEW: &str = "New service";
 pub const NEW_JSON_TITLE: &str = "New service from JSON";
 
@@ -87,11 +86,7 @@ pub const LAST_ERROR_LOADING: &str = "Asking the machines what the service wrote
 const HEALTHY: fn(&CopyState) -> bool = |state| *state == CopyState::Healthy;
 
 fn copies_word(count: usize) -> &'static str {
-    if count == 1 {
-        "copy"
-    } else {
-        "copies"
-    }
+    if count == 1 { "copy" } else { "copies" }
 }
 
 /// Copies by their number, such as "2 copies".
@@ -630,19 +625,21 @@ fn restart_policy(policy: &PermanentRestartPolicy) -> String {
 
 /// A condition of a node that is not sure of a copy, in a sentence.
 fn uncertain(condition: &PermanentCondition) -> String {
-    let refused = matches!(
-        condition.reason.as_str(),
-        "no_executor" | "remote_executor_refused"
-    );
-    match services::subject(condition) {
-        Some((replica, _)) if refused => {
-            format!(
-                "A machine refused to start copy {}. The log of canaverald on that machine says why.",
-                number(replica)
-            )
-        }
+    match (services::subject(condition), condition.reason.as_str()) {
+        (Some((replica, _)), "host_executor_execution_capacity") => format!(
+            "The host executor had no free place for copy {}.",
+            number(replica)
+        ),
+        (Some((replica, _)), "host_executor_slot_held") => format!(
+            "The host executor still held the earlier execution of copy {}.",
+            number(replica),
+        ),
+        (Some((replica, _)), "no_executor" | "remote_executor_refused") => format!(
+            "A machine refused to start copy {}. The log of canaverald on that machine says why.",
+            number(replica)
+        ),
         // Its message has the number that the API gives the copy.
-        Some((replica, _)) => format!(
+        (Some((replica, _)), _) => format!(
             "Its machine is not sure of copy {} ({}).",
             number(replica),
             condition.reason
@@ -685,10 +682,10 @@ pub fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<St
         .conditions
         .iter()
         .filter(|condition| {
-            !matches!(
+            !(matches!(
                 condition.r#type,
                 PlacementBlocked | ReadinessPending | NotReady | DeletionPending
-            ) && !(condition.r#type == HostUncertain && said(condition))
+            ) || condition.r#type == HostUncertain && said(condition))
         })
         .map(|condition| match condition.r#type {
             HostUncertain => uncertain(condition),
@@ -769,7 +766,7 @@ pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
 

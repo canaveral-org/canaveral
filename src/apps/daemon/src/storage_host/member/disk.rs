@@ -1,12 +1,12 @@
 //! The worker owns the root and never opens a store. A partial or mixed
 //! floor snapshot cannot authorize a disk call.
 use super::super::{
-    local::{LocalVolumeDriver, LIMITS},
-    VolumeCall, VolumeDriver, VolumeEffect, VolumeFault, FLOOR_PAGE,
+    FLOOR_PAGE, VolumeCall, VolumeDriver, VolumeEffect, VolumeFault,
+    local::{LIMITS, LocalVolumeDriver},
 };
 use super::{
-    copies::{Copies, Filling},
     Moves, Reply, Request, Work,
+    copies::{Copies, Filling},
 };
 #[cfg(target_os = "linux")]
 use super::{WriterJob, WriterReceipt};
@@ -299,12 +299,12 @@ impl MemberDisk {
             return Ok(());
         } else if self.haste.disk_turn(now) {
             let disk = self.step(&mut exchange).await;
-            if !self.haste.active(Instant::now()) {
+            if self.haste.active(Instant::now()) {
+                disk?;
+            } else {
                 let pause = |floor: &_, stop: &_| writers.pause(floor, stop);
                 let copies = self.copies.step(&self.driver, pause, &mut exchange);
                 copies.await.and(disk)?;
-            } else {
-                disk?;
             }
             if !self.haste.spend(Instant::now()) {
                 return Ok(());

@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window, div,
 };
 
 use crate::{
-    api::{live, Kind, Live, Session},
+    api::{Kind, Live, Session, live},
     kit::{self, MainAction, OnSelect},
     model::{
         errors,
@@ -21,10 +21,10 @@ use crate::{
 };
 
 use super::{
+    Navigate,
     change_dialog::{self, ChangeDialog},
     permanent,
     scope::ProjectChoice,
-    Navigate,
 };
 
 /// The project chosen, and its services.

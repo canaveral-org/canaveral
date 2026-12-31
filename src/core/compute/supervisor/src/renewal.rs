@@ -1,6 +1,6 @@
 //! Shared authenticated ordinary-renewal wire format.
 use crate::{Instant, Placement, Request, Target};
-use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_ASN1};
+use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -316,7 +316,7 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
-    pub fn prune(&mut self, now: Instant) {
+    pub(crate) fn prune(&mut self, now: Instant) {
         for entry in &mut self.entries {
             if entry.is_some_and(|h| {
                 h.request

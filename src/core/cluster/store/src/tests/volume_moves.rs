@@ -3,8 +3,8 @@
 use super::*;
 use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
-    volume_engine_id, volume_object, NodeActor, VolumeCopy, VolumeMove, VolumeMoveFirstCopy,
-    VolumeMovePhase, VolumeMoveProof, VolumeMoveStatus,
+    NodeActor, VolumeCopy, VolumeMove, VolumeMoveFirstCopy, VolumeMovePhase, VolumeMoveProof,
+    VolumeMoveStatus, volume_engine_id, volume_object,
 };
 
 /// The record is all that knows of the second copy and of the pause in which

@@ -1,4 +1,4 @@
-use super::ssh_fixture::{private, FixtureSsh, Mode};
+use super::ssh_fixture::{FixtureSsh, Mode, private};
 use super::*;
 use canaverald::{
     ProviderBindings, SshBinding, SshCredential, SshHostKey, SshKey, SshProjectSecret, SshProvider,
@@ -1066,8 +1066,10 @@ async fn ssh_unresolved_records_are_read_before_removal_and_removal_waits_for_pr
         SshProvider::unresolved_execution(&private, execution).unwrap(),
         unresolved
     );
-    let [SshUnresolved::Command { mutation: 1 }, SshUnresolved::Publication { record }] =
-        unresolved.as_slice()
+    let [
+        SshUnresolved::Command { mutation: 1 },
+        SshUnresolved::Publication { record },
+    ] = unresolved.as_slice()
     else {
         panic!("unexpected unresolved records: {unresolved:?}");
     };

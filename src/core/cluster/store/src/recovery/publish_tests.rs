@@ -2,14 +2,14 @@
 //! its own node ID as the sole voter of the new epoch, and the frozen
 //! stores stay exactly as they were.
 
-use super::intake::{approval, dump, operator_key, sign, NOW};
+use super::intake::{NOW, approval, dump, operator_key, sign};
 use super::*;
 use crate::recovery::publish::witness;
-use crate::replication::{control_state, save_control_state, ControlState, MembershipDomainEffect};
+use crate::replication::{ControlState, MembershipDomainEffect, control_state, save_control_state};
 use canaveral_domain::{
-    persistence::{mesh_fences, Reader as _, Record, RecordKey, Transaction as _},
     Collection, MeshFences, MeshReadBack, MeshRevision, MeshRevocation, Node, NodeActor, Object,
     PublicControlCa, Resource, Store as _, Subject,
+    persistence::{Reader as _, Record, RecordKey, Transaction as _, mesh_fences},
 };
 use std::path::Path;
 
@@ -710,9 +710,11 @@ async fn the_candidate_boots_another_survivors_image_under_its_own_id_as_sole_vo
     let applied = raft::last_applied(&db).unwrap().unwrap();
     assert_eq!(LogPosition::from_log_id(&applied), receipt.membership);
     assert_eq!(membership.log_id(), &Some(applied));
-    assert!(control_state(&db)
-        .unwrap()
-        .valid_snapshot(marker, applied, &membership));
+    assert!(
+        control_state(&db)
+            .unwrap()
+            .valid_snapshot(marker, applied, &membership)
+    );
     drop(db);
 
     let (_network, store) = start(&path, marker).await;
@@ -1115,7 +1117,7 @@ async fn a_trusted_roster_starts_a_trust_chain_of_its_own_epoch() {
     let ca = canaveral_domain::PublicControlCa::from_der(params.self_signed(&key).unwrap().der())
         .unwrap();
     let mut member = raft::Member::new(marker.node_id);
-    member.ca = Some(ca.clone());
+    member.ca = Some(ca);
     let id = position(3, 1, 9);
     let membership = Membership::new(
         Some(id),
@@ -1770,7 +1772,7 @@ async fn a_witness_binds_one_candidate_file_publication_and_epoch() {
     let receipt = publish_to(&candidate).await.unwrap();
     let directory = candidate.path.parent().unwrap().to_owned();
     let witness_path = witness::path(&directory);
-    assert!(witness_path.parent() == Some(directory.as_path()));
+    assert_eq!(witness_path.parent(), Some(directory.as_path()));
     assert!(!witness_path.starts_with(path.parent().unwrap()));
     let sealed = std::fs::read(&witness_path).unwrap();
     let published = read_witness(&candidate);
@@ -2900,13 +2902,15 @@ async fn an_empty_learner_takes_the_recovery_epoch_only_from_its_snapshot() {
         );
     }
     for transport in [initial_marker, learner_marker] {
-        assert!(SqliteStore::create_replicated(
-            &learner_path,
-            OpenOptions::default(),
-            lone_options(PeerIdentity::from_marker(transport, 1), Vec::new()),
-        )
-        .await
-        .is_err());
+        assert!(
+            SqliteStore::create_replicated(
+                &learner_path,
+                OpenOptions::default(),
+                lone_options(PeerIdentity::from_marker(transport, 1), Vec::new()),
+            )
+            .await
+            .is_err()
+        );
     }
     assert_eq!(
         Database::open(
@@ -2970,14 +2974,18 @@ async fn an_empty_learner_takes_the_recovery_epoch_only_from_its_snapshot() {
         payload: Payload::Blank,
     };
     let mut backend = Backend(replay.clone());
-    assert!(backend
-        .append(vec![entry()], IOFlushed::noop())
-        .await
-        .is_err());
-    assert!(backend
-        .apply(futures_util::stream::iter([Ok((entry(), None))]))
-        .await
-        .is_err());
+    assert!(
+        backend
+            .append(vec![entry()], IOFlushed::noop())
+            .await
+            .is_err()
+    );
+    assert!(
+        backend
+            .apply(futures_util::stream::iter([Ok((entry(), None))]))
+            .await
+            .is_err()
+    );
     assert!(replay.recovery_learner_pending().await.unwrap());
     assert_eq!(
         replay
@@ -3136,14 +3144,16 @@ async fn an_empty_learner_takes_the_recovery_epoch_only_from_its_snapshot() {
     assert_eq!(learner.health().await.unwrap().last_applied, Some(through));
     crate::replication::assert_old_epoch_vote_and_append(&learner, stale_seed.identity).await;
     assert!(!learner.is_sole_voter().await.unwrap());
-    assert!(learner
-        .read(canaveral_domain::Query {
-            actor: crate::tests::operator(),
-            at: 10,
-            kind: canaveral_domain::QueryKind::Get(Subject::Installation),
-        })
-        .await
-        .is_err());
+    assert!(
+        learner
+            .read(canaveral_domain::Query {
+                actor: crate::tests::operator(),
+                at: 10,
+                kind: canaveral_domain::QueryKind::Get(Subject::Installation),
+            })
+            .await
+            .is_err()
+    );
     assert!(!learner.ephemeral_clock_available().await.unwrap());
     // The image records failover, so the learner looks for a leader it
     // does not have and serves no protected dispatch either way.
@@ -3160,22 +3170,26 @@ async fn an_empty_learner_takes_the_recovery_epoch_only_from_its_snapshot() {
     assert_eq!(after.3.map(|id| id.index), Some(through));
     let before = std::fs::read(&learner_path).unwrap();
     for transport in [initial_marker, learner_marker] {
-        assert!(SqliteStore::create_replicated(
+        assert!(
+            SqliteStore::create_replicated(
+                &learner_path,
+                OpenOptions::default(),
+                lone_options(PeerIdentity::from_marker(transport, 1), Vec::new()),
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert!(
+        publish(
+            RecoveryEntry::Enabled,
             &learner_path,
-            OpenOptions::default(),
-            lone_options(PeerIdentity::from_marker(transport, 1), Vec::new()),
+            learner_marker,
+            effect()
         )
         .await
-        .is_err());
-    }
-    assert!(publish(
-        RecoveryEntry::Enabled,
-        &learner_path,
-        learner_marker,
-        effect()
-    )
-    .await
-    .is_err());
+        .is_err()
+    );
     assert_eq!(std::fs::read(&learner_path).unwrap(), before);
     let _ = (source, network);
 }
@@ -3273,14 +3287,16 @@ async fn an_empty_learner_joins_the_recovery_epoch_through_raft_and_restarts() {
     leader.shutdown().await.unwrap();
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     assert_eq!(learner.local_raft_role_term().unwrap().0, "learner");
-    assert!(learner
-        .read(canaveral_domain::Query {
-            actor: crate::tests::operator(),
-            at: 10,
-            kind: canaveral_domain::QueryKind::Get(Subject::Installation),
-        })
-        .await
-        .is_err());
+    assert!(
+        learner
+            .read(canaveral_domain::Query {
+                actor: crate::tests::operator(),
+                at: 10,
+                kind: canaveral_domain::QueryKind::Get(Subject::Installation),
+            })
+            .await
+            .is_err()
+    );
     learner.shutdown().await.unwrap();
 }
 

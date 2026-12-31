@@ -11,6 +11,8 @@ use std::{
 };
 fn at(dir: &File, name: &str, flags: i32, mode: u32) -> Result<File> {
     let name = CString::new(name)?;
+    // SAFETY: `name` is NUL-terminated and outlives the call, `dir` is open, and the mode that
+    // O_CREAT needs is passed.
     let fd = unsafe {
         libc::openat(
             dir.as_raw_fd(),
@@ -22,9 +24,10 @@ fn at(dir: &File, name: &str, flags: i32, mode: u32) -> Result<File> {
     if fd < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    // SAFETY: openat just returned this descriptor, and nothing else owns it.
     Ok(unsafe { File::from_raw_fd(fd) })
 }
-pub fn directory(path: &Path) -> Result<File> {
+pub(crate) fn directory(path: &Path) -> Result<File> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -41,7 +44,7 @@ pub fn directory(path: &Path) -> Result<File> {
                     n.to_str().ok_or("non-UTF8 path")?,
                     libc::O_RDONLY | libc::O_DIRECTORY,
                     0,
-                )?
+                )?;
             }
             _ => return Err("unsafe directory ancestry".into()),
         }
@@ -51,6 +54,7 @@ pub fn directory(path: &Path) -> Result<File> {
 }
 fn trusted_directory(d: &File) -> Result<()> {
     let m = d.metadata()?;
+    // SAFETY: geteuid takes no arguments and cannot fail.
     let uid = unsafe { libc::geteuid() };
     if (m.uid() != 0 && m.uid() != uid)
         || (m.mode() & 0o022 != 0 && !(m.uid() == 0 && m.mode() & 0o1000 != 0))
@@ -59,7 +63,7 @@ fn trusted_directory(d: &File) -> Result<()> {
     }
     Ok(())
 }
-pub fn relative(root: &File, path: &str) -> Result<File> {
+pub(crate) fn relative(root: &File, path: &str) -> Result<File> {
     let mut d = root.try_clone()?;
     let parts: Vec<_> = path.split('/').collect();
     for (i, c) in parts.iter().enumerate() {
@@ -83,13 +87,13 @@ pub fn relative(root: &File, path: &str) -> Result<File> {
     }
     Ok(d)
 }
-pub fn regular(m: &Metadata, size: u64) -> Result<()> {
+pub(crate) fn regular(m: &Metadata, size: u64) -> Result<()> {
     if !m.is_file() || m.nlink() != 1 || m.len() != size {
         return Err("single-link regular artifact of exact size required".into());
     }
     Ok(())
 }
-pub fn unchanged(a: &Metadata, b: &Metadata) -> Result<()> {
+pub(crate) fn unchanged(a: &Metadata, b: &Metadata) -> Result<()> {
     if (
         a.dev(),
         a.ino(),
@@ -113,7 +117,7 @@ pub fn unchanged(a: &Metadata, b: &Metadata) -> Result<()> {
     }
     Ok(())
 }
-pub struct Stage {
+pub(crate) struct Stage {
     parent: File,
     dir: File,
     name: CString,
@@ -122,7 +126,7 @@ pub struct Stage {
     published: bool,
 }
 impl Stage {
-    pub fn new(output: &Path) -> Result<Self> {
+    pub(crate) fn new(output: &Path) -> Result<Self> {
         let parent = directory(
             output
                 .parent()
@@ -140,6 +144,7 @@ impl Stage {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
         let name = CString::new(format!(".canaveral-stage-{}-{nonce}", std::process::id()))?;
+        // SAFETY: `name` is NUL-terminated and live, and `parent` is an open directory.
         if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -159,7 +164,7 @@ impl Stage {
             published: false,
         })
     }
-    pub fn create(&mut self, name: &str) -> Result<File> {
+    pub(crate) fn create(&mut self, name: &str) -> Result<File> {
         let f = at(
             &self.dir,
             name,
@@ -170,23 +175,24 @@ impl Stage {
         f.set_permissions(std::fs::Permissions::from_mode(0o400))?;
         Ok(f)
     }
-    pub fn open(&self, name: &str) -> Result<File> {
+    pub(crate) fn open(&self, name: &str) -> Result<File> {
         at(&self.dir, name, libc::O_RDONLY, 0)
     }
-    pub fn write(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn write(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
         let mut f = self.create(name)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         Ok(())
     }
-    pub fn remove(&self, name: &str) -> Result<()> {
+    pub(crate) fn remove(&self, name: &str) -> Result<()> {
         let n = CString::new(name)?;
+        // SAFETY: `n` is NUL-terminated and live, and `self.dir` is an open directory.
         if unsafe { libc::unlinkat(self.dir.as_raw_fd(), n.as_ptr(), 0) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
         Ok(())
     }
-    pub fn publish(&mut self) -> Result<()> {
+    pub(crate) fn publish(&mut self) -> Result<()> {
         let current = at(
             &self.parent,
             self.name.to_str()?,
@@ -200,6 +206,8 @@ impl Stage {
         }
         self.dir.sync_all()?;
         #[cfg(target_os = "linux")]
+        // SAFETY: renameat2 takes these five arguments; both names are NUL-terminated strings owned
+        // by `self`, and `self.parent` is an open directory.
         let rc = unsafe {
             libc::syscall(
                 libc::SYS_renameat2,
@@ -211,6 +219,8 @@ impl Stage {
             )
         };
         #[cfg(target_os = "macos")]
+        // SAFETY: both names are NUL-terminated strings owned by `self`, and `self.parent` is an
+        // open directory.
         let rc = unsafe {
             libc::renameatx_np(
                 self.parent.as_raw_fd(),
@@ -247,6 +257,8 @@ impl Drop for Stage {
         if let Ok(d) = current {
             if let (Ok(a), Ok(b)) = (d.metadata(), self.dir.metadata()) {
                 if a.dev() == b.dev() && a.ino() == b.ino() {
+                    // SAFETY: `self.name` is NUL-terminated, and `self.parent` is an open
+                    // directory.
                     unsafe {
                         libc::unlinkat(
                             self.parent.as_raw_fd(),

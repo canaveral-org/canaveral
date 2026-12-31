@@ -3,9 +3,8 @@
 
 use super::rfb::{DisplayStream, View};
 use super::{
-    AgentConnection, CapabilityFuture, CapabilityProvider, CapabilityResult,
-    HostCapabilityProvider, LifecycleProvider, ProviderBindings, TargetConnector,
-    CAPABILITY_QUEUE_DEPTH,
+    AgentConnection, CAPABILITY_QUEUE_DEPTH, CapabilityFuture, CapabilityProvider,
+    CapabilityResult, HostCapabilityProvider, LifecycleProvider, ProviderBindings, TargetConnector,
 };
 use canaveral_capability::{
     Advertisement, DisplayFrames, DisplayOpen, Empty, Operation, Reply, Request, ViewId,

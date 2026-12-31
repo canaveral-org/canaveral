@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::apply::scope::OwnerView;
-use crate::container::{plan_visit, VisitAction, VisitPlacement};
+use crate::container::{VisitAction, VisitPlacement, plan_visit};
 use std::{cell::Cell, collections::BTreeSet};
 
 const MOVE: Uuid = Uuid::from_u128(7_001);

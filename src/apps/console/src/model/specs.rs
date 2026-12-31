@@ -40,18 +40,18 @@ impl Platform {
     /// The contract's name of the platform.
     pub fn as_str(self) -> &'static str {
         match self {
-            Platform::Linux => "linux",
-            Platform::Macos => "macos",
-            Platform::Windows => "windows",
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Windows => "windows",
         }
     }
 
     /// The platform of a boot that was read, and the image it boots.
-    pub fn of(boot: &PermanentVmBoot) -> (Platform, Id) {
+    pub fn of(boot: &PermanentVmBoot) -> (Self, Id) {
         match boot {
-            PermanentVmBoot::Linux(linux) => (Platform::Linux, linux.image.id),
-            PermanentVmBoot::Macos(macos) => (Platform::Macos, macos.image.id),
-            PermanentVmBoot::Windows(windows) => (Platform::Windows, windows.install_media.id),
+            PermanentVmBoot::Linux(linux) => (Self::Linux, linux.image.id),
+            PermanentVmBoot::Macos(macos) => (Self::Macos, macos.image.id),
+            PermanentVmBoot::Windows(windows) => (Self::Windows, windows.install_media.id),
         }
     }
 }

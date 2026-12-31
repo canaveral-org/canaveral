@@ -173,43 +173,6 @@ fn report_window_ns(check: &HealthCheck) -> u64 {
         .saturating_mul(1_000_000_000)
 }
 
-/// PostgreSQL's startup packet for a user that must give a password. The
-/// server answers with its request for one, and logs nothing when the
-/// connection ends there.
-#[cfg(any(target_os = "linux", test))]
-fn postgresql_hello() -> Vec<u8> {
-    let mut body = 196_608_u32.to_be_bytes().to_vec();
-    body.extend(b"user\0health\0database\0postgres\0\0");
-    let length = u32::try_from(body.len() + 4).expect("short packet");
-    [length.to_be_bytes().to_vec(), body].concat()
-}
-
-/// Whether a server takes connections, by `pg_isready`'s rule: any answer
-/// but "starting up", "shutting down" or "recovering" counts, also a refusal
-/// of this user. `None` asks for more bytes.
-#[cfg(any(target_os = "linux", test))]
-fn postgresql_ready(reply: &[u8]) -> Option<bool> {
-    const MAX_REPLY: usize = 4096;
-    let (kind, rest) = reply.split_first()?;
-    match kind {
-        b'R' => Some(true),
-        b'E' => {
-            let length = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?) as usize;
-            if !(4..=MAX_REPLY).contains(&length) {
-                return Some(false);
-            }
-            let fields = rest.get(4..length)?;
-            Some(
-                fields
-                    .split(|byte| *byte == 0)
-                    .find_map(|field| field.strip_prefix(b"C"))
-                    .is_some_and(|code| code != b"57P03"),
-            )
-        }
-        _ => Some(false),
-    }
-}
-
 /// One HTTP request for a health path. The path was checked when the service
 /// was accepted, so it cannot end the request line.
 #[cfg(any(target_os = "linux", test))]
@@ -237,7 +200,7 @@ fn http_healthy(reply: &[u8]) -> Option<bool> {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
+    use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
     use std::{
         fs::File,
         net::{Ipv4Addr, SocketAddr},
@@ -245,13 +208,10 @@ mod linux {
         thread::JoinHandle,
     };
 
-    /// Whether an answer says that it serves. `None` asks for more bytes.
-    type Serves = fn(&[u8]) -> Option<bool>;
-
     struct Check {
         ordinal: u16,
         port: u16,
-        engine: Option<ServiceEngine>,
+        engine: Option<PluginName>,
         path: Option<String>,
         interval: Duration,
         timeout: Duration,
@@ -281,11 +241,13 @@ mod linux {
         ) -> Result<Self, Failure> {
             let (members, engine) = match &intent.dispatch.spec.workload {
                 PermanentConfig::Service(service) => {
-                    (service.containers.as_slice(), service.engine)
+                    (service.containers.as_slice(), service.engine.clone())
                 }
                 // A machine has no checks. It answers while it runs.
                 PermanentConfig::Vm(_) => (&[][..], None),
-                _ => return Err(local("host_executor_workload_unsupported")),
+                PermanentConfig::Route(_) => {
+                    return Err(local("host_executor_workload_unsupported"));
+                }
             };
             let mut checks = Vec::new();
             for (index, member) in members.iter().enumerate() {
@@ -300,7 +262,7 @@ mod linux {
                 checks.push(Check {
                     ordinal: u16::try_from(index).expect("replica member ordinal"),
                     port: port.port,
-                    engine,
+                    engine: engine.clone(),
                     path: check.path.clone(),
                     interval: Duration::from_secs(check.interval_seconds.into()),
                     timeout: Duration::from_secs(check.timeout_seconds.into()),
@@ -401,7 +363,7 @@ mod linux {
                 let timeout = check.timeout;
                 let path = check.path.clone();
                 let container = check.ordinal;
-                let engine = check.engine;
+                let engine = check.engine.clone();
                 check.next = Instant(now.0.saturating_add(check.interval.as_nanos() as u64));
                 let clock = queue.clock.clone().ok_or_else(crypto_error)?;
                 let (cancel, cancelled) = tokio::sync::oneshot::channel();
@@ -419,7 +381,7 @@ mod linux {
                             runtime.block_on(async {
                                 tokio::select! {
                                     _ = cancelled => Err(("cancelled", None)),
-                                    answered = tokio::time::timeout(timeout, answers(target, engine, path.as_deref())) => {
+                                    answered = tokio::time::timeout(timeout, answers(target, engine.as_ref(), path.as_deref())) => {
                                         answered.map_err(|_| ("answer_timeout", None))?
                                             .map_err(|error| ("no_answer", error.raw_os_error()))
                                     }
@@ -427,7 +389,7 @@ mod linux {
                             })
                         };
                         let passed = match connect() {
-                            Ok(_) => true,
+                            Ok(()) => true,
                             Err((stage, errno)) => {
                                 tracing::debug!(container, stage, errno, "service health check failed");
                                 false
@@ -449,24 +411,40 @@ mod linux {
     /// answer says that it serves.
     async fn answers(
         target: SocketAddr,
-        engine: Option<ServiceEngine>,
+        engine: Option<&PluginName>,
         path: Option<&str>,
     ) -> std::io::Result<()> {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut stream = tokio::net::TcpStream::connect(target).await?;
-        let (question, serves): (_, Serves) = match (engine, path) {
-            (Some(ServiceEngine::Postgresql), _) => (postgresql_hello(), postgresql_ready),
-            (None, Some(path)) => (http_question(target, path).into_bytes(), http_healthy),
+        let stream = tokio::net::TcpStream::connect(target).await?;
+        let path = match (engine, path) {
+            (Some(engine), _) => {
+                let ready = &server(engine).ok_or(std::io::ErrorKind::Unsupported)?.ready;
+                let serves = |reply: &[u8]| {
+                    (ready.answer)(reply).map(|state| state == canaveral_plugin::State::Healthy)
+                };
+                return ask(stream, &(ready.question)(), serves).await;
+            }
+            (None, Some(path)) => path,
             (None, None) => return Ok(()),
         };
-        stream.write_all(&question).await?;
+        ask(stream, http_question(target, path).as_bytes(), http_healthy).await
+    }
+
+    /// Sends `question` and reads until the answer says whether it serves.
+    /// `None` asks for more bytes.
+    async fn ask(
+        mut stream: tokio::net::TcpStream,
+        question: &[u8],
+        serves: impl Fn(&[u8]) -> Option<bool>,
+    ) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        stream.write_all(question).await?;
         let mut reply = Vec::new();
         loop {
             match serves(&reply) {
                 Some(true) => return Ok(()),
                 Some(false) => return Err(std::io::ErrorKind::InvalidData.into()),
                 None if stream.read_buf(&mut reply).await? == 0 => {
-                    return Err(std::io::ErrorKind::UnexpectedEof.into())
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
                 None => {}
             }
@@ -507,31 +485,6 @@ pub(super) fn record_test_sample(
 mod tests {
 
     use super::*;
-
-    #[test]
-    fn a_database_is_ready_only_when_it_takes_connections() {
-        let error = |code: &str| {
-            let fields = format!("SFATAL\0VFATAL\0C{code}\0Mtext\0\0");
-            let length = u32::try_from(fields.len() + 4).unwrap().to_be_bytes();
-            [b"E".as_slice(), &length, fields.as_bytes()].concat()
-        };
-        assert_eq!(postgresql_ready(b"R\0\0\0\x17"), Some(true));
-        // Starting, stopping and recovering share one code.
-        assert_eq!(postgresql_ready(&error("57P03")), Some(false));
-        assert_eq!(postgresql_ready(&error("28000")), Some(true));
-        assert_eq!(postgresql_ready(b"HTTP/1.1 400"), Some(false));
-        assert_eq!(postgresql_ready(b"E\xff\xff\xff\xff"), Some(false));
-        let whole = error("57P03");
-        for cut in 0..whole.len() {
-            assert_eq!(postgresql_ready(&whole[..cut]), None, "{cut}");
-        }
-        let hello = postgresql_hello();
-        assert_eq!(
-            hello[..4],
-            u32::try_from(hello.len()).unwrap().to_be_bytes()
-        );
-        assert!(hello.ends_with(b"\0\0"));
-    }
 
     #[test]
     fn an_http_check_asks_for_its_path_and_wants_a_success() {

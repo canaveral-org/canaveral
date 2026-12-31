@@ -9,7 +9,7 @@
 use super::*;
 use canaverald::{
     container_output::Slot,
-    metrics::{Batch, Hub, Local, Machine, Meter, Part, BATCH_BYTES, EVERY, IDLE, MAX_COPIES},
+    metrics::{BATCH_BYTES, Batch, EVERY, Hub, IDLE, Local, MAX_COPIES, Machine, Meter, Part},
 };
 use std::time::Instant;
 
@@ -81,7 +81,7 @@ pub(crate) async fn measure_machine(
         let sample = meter
             .measure(vec![((), reading)], Instant::now(), at)
             .pop()
-            .map(|(_, sample)| sample);
+            .map(|((), sample)| sample);
         local.record(sample, Vec::new(), at);
         if let Some((hub, node)) = own {
             hub.record_local(node, local, at);
@@ -238,10 +238,12 @@ mod tests {
         );
         for organisation in [Some(Uuid::from_u128(2)), None] {
             let hub = Hub::default();
-            assert!(round(&hub, &local, Part::Copies, organisation)
-                .await
-                .0
-                .is_err());
+            assert!(
+                round(&hub, &local, Part::Copies, organisation)
+                    .await
+                    .0
+                    .is_err()
+            );
             assert_eq!(hub.wanted(node, Part::Copies, now(), now()).0, 0);
         }
     }

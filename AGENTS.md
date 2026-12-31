@@ -9,7 +9,7 @@ put the question to the owner. Its sibling pages cover the cluster, containers,
 databases and storage, virtual machines and agent sandboxes, device simulators,
 Canaveral OS, access and the API, testing, and releases. If you cannot open
 Linear, say so and ask; the [last version published
-here](https://github.com/canaveralorg/canaveral/tree/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs) is a snapshot that no
+here](https://github.com/canaveralhq/canaveral/tree/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs) is a snapshot that no
 longer changes.
 
 Do not write documentation in this repository (the owner, 23 December 2026).
@@ -24,6 +24,12 @@ any other. The repository is public: do not copy private details from Linear
 into code, commits or pull requests.
 
 Before your first commit in a clone, run `npm run setup` (or `npm run hooks` for just the hooks), and follow [commits and pull requests](.github/CONTRIBUTING.md#commits-and-pull-requests) so every pull request stays one clean, conventional change.
+
+Tools own the layout and most of the style, and CI checks the whole repository. Run
+`npm run lint:fix` before every commit, and Clippy for the crates you changed. Fix
+what is left; do not silence a rule without a reason on the same line, and do not
+loosen a shared rule as part of other work. [Checks](.github/CONTRIBUTING.md#checks)
+lists the tools and their settings.
 
 Every core functional change extends the tests and the coverage map. See
 [Testing](https://linear.app/seventwo/document/testing-11247e2282e3).
@@ -52,6 +58,12 @@ changes into separate pull requests.
 3. Push the verified branch once and open one pull request for the stack.
    Review its complete diff. Use a draft if unfinished work must be saved.
    Keep issue status, evidence and remaining acceptance checks in Linear.
+
+Test how control nodes join, vote and fail over with
+`tools/lab/local-cluster.mjs`. It runs three daemon processes on the machine
+itself and removes them when it ends. Start a lab VM only for what needs one,
+such as containers, the mesh, KVM or systemd, and destroy that VM before you
+end the task (the owner, 31 December 2026).
 
 Run ordinary test suites locally during development. Since 28 December 2026 (the
 owner) the full suites may also run on GitHub's standard hosted machines, which

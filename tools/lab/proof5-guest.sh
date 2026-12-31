@@ -11,7 +11,9 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-die() { printf 'lab proof5: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'lab proof5: %s\n' "$1" >&2; exit 1
+}
 base=/opt/canaveral-lab-managed
 state=/var/lib/canaveral-core
 operator="$state/lab-operator"
@@ -91,17 +93,17 @@ marker_write() (
   }
   scratch=$(mktemp -d /tmp/.canaveral-lab-proof5.XXXXXXXX)
   trap 'rm -rf -- "${scratch:?}"' EXIT
-  if cli org create 'Phase 1 proof 5 write' --id "$id" --self-owner > "$scratch/out" 2> "$scratch/err"; then
+  if cli org create 'Phase 1 proof 5 write' --id "$id" --self-owner >"$scratch/out" 2>"$scratch/err"; then
     jq -cn --arg id "$id" '{status:"created", id:$id}'
     return
   fi
-  code=$(api_code < "$scratch/err") || code=
+  code=$(api_code <"$scratch/err") || code=
   case $code in
     control_leader_required)
       jq -Rsc --arg id "$id" 'split("\n") | map(fromjson? | objects | select(.code == "control_leader_required") |
-        .leader | strings) | {status:"not_leader", id:$id, leader:(last // null)}' < "$scratch/err"
+        .leader | strings) | {status:"not_leader", id:$id, leader:(last // null)}' <"$scratch/err"
       ;;
-    outcome_unknown|network_error|unavailable)
+    outcome_unknown | network_error | unavailable)
       # The ID is fresh, so its existence shows that this write committed.
       if cli org show "$id" >/dev/null 2>&1; then
         jq -cn --arg id "$id" '{status:"created", id:$id, uncertain_response:true}'
@@ -114,8 +116,17 @@ marker_write() (
 )
 
 case $operation in
-  raft-events) [[ $# == 1 ]] || die 'raft-events takes a journal lower bound'; raft_events "$1" ;;
-  status) [[ $# == 0 ]] || die 'status takes no arguments'; local_status ;;
-  write) [[ $# == 1 ]] || die 'write takes one marker organisation ID'; marker_write "$1" ;;
+  raft-events)
+    [[ $# == 1 ]] || die 'raft-events takes a journal lower bound'
+    raft_events "$1"
+    ;;
+  status)
+    [[ $# == 0 ]] || die 'status takes no arguments'
+    local_status
+    ;;
+  write)
+    [[ $# == 1 ]] || die 'write takes one marker organisation ID'
+    marker_write "$1"
+    ;;
   *) die 'unknown proof 5 operation' ;;
 esac

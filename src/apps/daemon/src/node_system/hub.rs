@@ -8,7 +8,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tokio::sync::{oneshot, Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, oneshot};
 use uuid::Uuid;
 
 /// How long a call of a machine waits for a request.
@@ -196,7 +196,7 @@ impl Hub {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{tests::system, Order};
+    use super::super::{Order, tests::system};
     use super::*;
 
     const NODE: NodeActor = NodeActor {

@@ -4,13 +4,13 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    base::ElementExt as _, div, AnyElement, App, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window, base::ElementExt as _, div,
 };
 
 use crate::{
-    api::{live, Live, Session},
-    kit::{self, hue, timeline::Line, Description, Gap},
+    api::{Live, Session, live},
+    kit::{self, Description, Gap, hue, timeline::Line},
     model::{
         live::LiveState,
         look::Tone,
@@ -25,7 +25,7 @@ use super::project_services::ProjectServices;
 
 type Project = (Id, Id);
 
-pub struct ProjectCharts {
+pub(super) struct ProjectCharts {
     project: Project,
     session: Entity<Session>,
     services: Entity<Live<Vec<ServiceResource>>>,
@@ -42,7 +42,7 @@ struct Read {
 }
 
 impl ProjectCharts {
-    pub fn new(project: Project, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(project: Project, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let services = live::service_resources(project.0, project.1, cx);
         let mut last_services = ProjectServices::default();

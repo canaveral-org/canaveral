@@ -4,21 +4,22 @@
 const LEADER_COMMAND_RULES: CommandRules = CommandRules::OwnersBuild;
 
 use crate::{
-    database::{decode, encode, raft_state, save_raft_state, sql_error, Database},
+    database::{Database, decode, encode, raft_state, save_raft_state, sql_error},
     records::Rows,
     snapshot::{self, SNAPSHOT_META},
 };
 use canaveral_domain::{
-    apply_under, Applied, Command, CommandRules, ErrorCode, Outcome, StorageResult, StoreError,
+    Applied, Command, CommandRules, ErrorCode, Outcome, StorageResult, StoreError,
+    apply_under_with_executor_slots,
 };
 use futures_util::{Stream, TryStreamExt};
 use openraft::{
+    Config, Instant, Raft, RaftLogReader, RaftSnapshotBuilder, SnapshotPolicy,
     async_runtime::WatchReceiver,
     storage::{EntryResponder, IOFlushed, LogState, RaftLogStorage, RaftStateMachine},
     type_config::alias::{EntryOf, LogIdOf, SnapshotMetaOf, StoredMembershipOf, VoteOf},
-    Config, Instant, Raft, RaftLogReader, RaftSnapshotBuilder, SnapshotPolicy,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::BTreeMap,
     fmt::Debug,
@@ -320,10 +321,10 @@ fn unmatched_in(
         targets
             .iter()
             .filter(|id| {
-                !matched
+                matched
                     .get(id)
                     .and_then(Option::as_ref)
-                    .is_some_and(|log| log.index >= index)
+                    .is_none_or(|log| log.index < index)
             })
             .copied()
             .collect(),
@@ -457,19 +458,16 @@ impl SizeMonitor {
                     continue;
                 }
                 let ready = db.snapshot_build().ready_for_trigger();
-                let sized = if !ready {
-                    if let Some(threshold) = threshold {
-                        match db.unsnapshotted_log_bytes().await {
-                            Ok(bytes) => bytes > 0 && bytes >= threshold,
-                            Err(_) => {
-                                #[cfg(test)]
-                                db.size_probe_failures()
-                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                tracing::warn!("Raft snapshot size probe failed; retrying");
-                                false
-                            }
-                        }
+                let sized = if ready {
+                    false
+                } else if let Some(threshold) = threshold {
+                    if let Ok(bytes) = db.unsnapshotted_log_bytes().await {
+                        bytes > 0 && bytes >= threshold
                     } else {
+                        #[cfg(test)]
+                        db.size_probe_failures()
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        tracing::warn!("Raft snapshot size probe failed; retrying");
                         false
                     }
                 } else {
@@ -969,13 +967,14 @@ fn apply_domain_command(
     mut rows: Rows<'_>,
     command: Command,
     rules: CommandRules,
+    executor_slots: bool,
     loss: Option<(
         &dyn crate::replication::ConsensusGate,
         &crate::replication::LossApplyEvidence,
     )>,
 ) -> StorageResult<Outcome> {
     if !database.is_replicated() {
-        return apply_under(&mut rows, command, rules);
+        return apply_under_with_executor_slots(&mut rows, command, rules, executor_slots);
     }
     let effect = database.membership_domain_effect();
     let retirement = database
@@ -996,7 +995,7 @@ fn apply_domain_command(
     }
     let outcome = match custom {
         Some(outcome) => outcome,
-        None => apply_under(&mut rows, command, rules)?,
+        None => apply_under_with_executor_slots(&mut rows, command, rules, executor_slots)?,
     };
     if let Some(code) =
         crate::replication::node_write_rejection(tx, database.marker(), &rows, effect)?
@@ -1154,7 +1153,7 @@ impl RaftStateMachine<Types> for Backend {
                                 // only through its confirmation entry.
                                 crate::replication::rejected_leader_command()
                             } else if admitted {
-                                let outcome = apply_domain_command(&database, &tx, Rows::new(&tx, #[cfg(test)] handle.fault.as_ref()), *command, rules, None)?;
+                                let outcome = apply_domain_command(&database, &tx, Rows::new(&tx, #[cfg(test)] handle.fault.as_ref()), *command, rules, rules == CommandRules::ExecutorSlots, None)?;
                                 // Every test checks the whole ephemeral state
                                 // after each command, as the domain does.
                                 #[cfg(test)]
@@ -1178,12 +1177,7 @@ impl RaftStateMachine<Types> for Backend {
                         Payload::Normal(Prepared::LeaderConfirmation { intent, request }) => {
                             let matches = crate::replication::confirmed(&tx, entry.log_id, marker, intent, &request, pending.as_ref())?;
                             let position = crate::replication::LogPosition::from_log_id(&entry.log_id);
-                            if !matches {
-                                if database.gate().is_some_and(|(_, gate)| gate.is_renewal(&request.command)) {
-                                    crate::replication::renewal::discard_evidence(&tx, position)?;
-                                }
-                                Some(crate::replication::rejected_leader_command())
-                            } else {
+                            if matches {
                                 let (_, gate) = database.gate().ok_or(StoreError::Unavailable)?;
                                 let renewal = gate.is_renewal(&request.command);
                                 let loss = gate.loss_subject(&request.command);
@@ -1239,7 +1233,7 @@ impl RaftStateMachine<Types> for Backend {
                                         let evidence = crate::replication::loss_history::apply_evidence(
                                             &tx, &database, entry.log_id, intent, &request, subject,
                                         )?;
-                                        apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, Some((gate.as_ref(), &evidence)))?
+                                        apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, request.executor_slots, Some((gate.as_ref(), &evidence)))?
                                     }
                                 } else if let Some(code) = crate::replication::renewal::retention_refusal(&tx, renewal_key)? {
                                     Applied::Rejected(code).into()
@@ -1249,7 +1243,7 @@ impl RaftStateMachine<Types> for Backend {
                                         tx.execute_batch("SAVEPOINT keyed_renewal").map_err(sql_error)?;
                                     }
                                     let mut quota_refused = false;
-                                    let mut outcome = apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, None)?;
+                                    let mut outcome = apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, request.executor_slots, None)?;
                                     if renewal && !matches!(outcome, Outcome::V1(Applied::Rejected(_))) {
                                         retained = crate::replication::renewal::applied(
                                             &tx, &database, &request,
@@ -1287,6 +1281,11 @@ impl RaftStateMachine<Types> for Backend {
                                 pending = None;
                                 changed_pending = true;
                                 Some(outcome)
+                            } else {
+                                if database.gate().is_some_and(|(_, gate)| gate.is_renewal(&request.command)) {
+                                    crate::replication::renewal::discard_evidence(&tx, position)?;
+                                }
+                                Some(crate::replication::rejected_leader_command())
                             }
                         }
                         Payload::Normal(Prepared::ReleaseLossRetention(release)) => {
@@ -1396,7 +1395,7 @@ impl RaftStateMachine<Types> for Backend {
                     responses.push((outcome, responder));
                 }
                 if changed_pending {
-                    crate::replication::save_pending(&tx, &pending)?;
+                    crate::replication::save_pending(&tx, pending.as_ref())?;
                 }
                 save_raft_state(&tx, APPLIED, &previous.ok_or(StoreError::Corrupt)?)?;
                 #[cfg(test)]
@@ -1587,6 +1586,9 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    ExecutorSlots {
+        executor_slots: RuleCommand,
+    },
     PriorityPreemption {
         priority_preemption: RuleCommand,
     },
@@ -1748,6 +1750,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::ExecutorSlots { executor_slots } => Self::Command {
+                command: Box::new(executor_slots.command),
+                forwarded_by: executor_slots.forwarded_by,
+                rules: CommandRules::ExecutorSlots,
             },
             EncodedCommand::PriorityPreemption {
                 priority_preemption,
@@ -1944,6 +1951,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ExecutorSlots,
+            } => Self::ExecutorSlots {
+                executor_slots: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

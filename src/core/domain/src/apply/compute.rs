@@ -1,9 +1,8 @@
 //! Transaction adapter for Compute's VM lease facts and by-kind records.
 
 use super::{
-    permanent,
+    Decision, Failure, Identity, Reader, Record, RecordKey, permanent,
     scope::{OwnedKey, Owner, Staged},
-    Decision, Failure, Identity, Reader, Record, RecordKey,
 };
 use crate::store::{StorageResult, StoreError};
 use canaveral_domain_cluster::{

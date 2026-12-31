@@ -59,7 +59,7 @@ fn canonical(value: &Value, out: &mut String) {
     }
 }
 
-pub fn digest(value: &Value) -> String {
+pub(crate) fn digest(value: &Value) -> String {
     let mut text = String::new();
     canonical(value, &mut text);
     Sha256::digest(text)
@@ -81,13 +81,16 @@ fn bounded_record(file: File, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 /// A record that exists but cannot be read is an error, never an absent record.
-pub fn read_at<T: DeserializeOwned>(directory: &File, name: &str) -> Result<Option<T>> {
+pub(crate) fn read_at<T: DeserializeOwned>(directory: &File, name: &str) -> Result<Option<T>> {
     decode_record(read_regular_at(directory, name, RECORD_LIMIT))
 }
 
 /// Like [`read_at`], for a record that something else may have put there: one that this
 /// account does not own is refused as foreign.
-pub fn read_owned_at<T: DeserializeOwned>(directory: &File, name: &str) -> Result<Option<T>> {
+pub(crate) fn read_owned_at<T: DeserializeOwned>(
+    directory: &File,
+    name: &str,
+) -> Result<Option<T>> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let file = match open_at(directory, name, flags, Mode::empty()) {
         Ok(file) => file,
@@ -106,13 +109,13 @@ pub fn read_owned_at<T: DeserializeOwned>(directory: &File, name: &str) -> Resul
 }
 
 /// Reads a bounded regular file in a held directory without following a final link.
-pub fn read_regular_at(directory: &File, name: &str, limit: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_regular_at(directory: &File, name: &str, limit: u64) -> io::Result<Vec<u8>> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     bounded_record(open_at(directory, name, flags, Mode::empty())?, limit)
 }
 
 /// Like [`read_regular_at`], with the `dev/ino` identity of the file that was read.
-pub fn read_identified_at(
+pub(crate) fn read_identified_at(
     directory: &File,
     name: &str,
     limit: u64,
@@ -135,7 +138,7 @@ fn decode_record<T: DeserializeOwned>(data: io::Result<Vec<u8>>) -> Result<Optio
 }
 
 /// Publishes a record by rename, durable before this returns.
-pub fn save_at<T: Serialize>(directory: &File, name: &OsStr, value: &T) -> Result<()> {
+pub(crate) fn save_at<T: Serialize>(directory: &File, name: &OsStr, value: &T) -> Result<()> {
     let publish = || -> io::Result<()> {
         let mut temporary = name.to_owned();
         temporary.push(format!(".{}.tmp", Uuid::new_v4()));
@@ -155,7 +158,7 @@ pub fn save_at<T: Serialize>(directory: &File, name: &OsStr, value: &T) -> Resul
     publish().map_err(|error| io_error("A device record cannot be written", error))
 }
 
-pub fn remove_file_at(directory: &File, name: &str) -> Result<()> {
+pub(crate) fn remove_file_at(directory: &File, name: &str) -> Result<()> {
     match fd::unlinkat(directory, name, AtFlags::empty()) {
         Ok(()) | Err(Errno::NOENT) => Ok(()),
         Err(error) => Err(io_error("A device record cannot be removed", error.into())),
@@ -169,15 +172,15 @@ pub fn remove_file_at(directory: &File, name: &str) -> Result<()> {
 /// object. realpath(3) is not used: macOS answers it from a name cache that can still
 /// hold the old name of a directory that was renamed away, for a directory that never
 /// moved.
-pub fn confirm_private(path: &Path) -> Result<File> {
+pub(crate) fn confirm_private(path: &Path) -> Result<File> {
     checked_private(open_unlinked(path))
 }
 
-pub fn confirm_private_child(parent: &File, name: &str) -> Result<File> {
+pub(crate) fn confirm_private_child(parent: &File, name: &str) -> Result<File> {
     checked_private(open_directory_at(parent, name))
 }
 
-pub fn checked_private(directory: io::Result<File>) -> Result<File> {
+pub(crate) fn checked_private(directory: io::Result<File>) -> Result<File> {
     let directory = match directory {
         Ok(directory) => directory,
         Err(error) if not_a_directory(&error) => return private_directory_required(),
@@ -209,11 +212,12 @@ fn owned_by_us(uid: u32) -> bool {
     if let Some(account) = tests::ACCOUNT.get() {
         return uid == account;
     }
+    // SAFETY: geteuid takes no arguments and cannot fail.
     uid == unsafe { libc::geteuid() }
 }
 
 /// Path-only tools still need a name. Check that it still names the checked directory.
-pub fn recheck_private(path: &Path, held: &File) -> Result<()> {
+pub(crate) fn recheck_private(path: &Path, held: &File) -> Result<()> {
     let inspected = |error| io_error("Device storage cannot be inspected", error);
     let original = held.metadata().map_err(inspected)?;
     let current = confirm_private(path)?.metadata().map_err(inspected)?;
@@ -257,7 +261,10 @@ const DIRECTORY: OFlags = OFlags::DIRECTORY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
-pub fn open_directory_at(parent: impl AsFd, name: impl rustix::path::Arg) -> io::Result<File> {
+pub(crate) fn open_directory_at(
+    parent: impl AsFd,
+    name: impl rustix::path::Arg,
+) -> io::Result<File> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     const SEARCH: OFlags = OFlags::PATH;
     #[cfg(target_vendor = "apple")]
@@ -267,32 +274,34 @@ pub fn open_directory_at(parent: impl AsFd, name: impl rustix::path::Arg) -> io:
     open_at(parent, name, DIRECTORY | SEARCH, Mode::empty())
 }
 
-pub fn open_at(
+pub(crate) fn open_at(
     parent: impl AsFd,
     name: impl rustix::path::Arg,
     flags: OFlags,
     mode: Mode,
 ) -> io::Result<File> {
-    name.into_with_c_str(|name| loop {
-        match fd::openat(&parent, name, flags, mode) {
-            Ok(file) => return Ok(File::from(file)),
-            Err(error) if error == Errno::INTR => continue,
-            Err(error) => return Err(error),
+    name.into_with_c_str(|name| {
+        loop {
+            match fd::openat(&parent, name, flags, mode) {
+                Ok(file) => return Ok(File::from(file)),
+                Err(error) if error == Errno::INTR => continue,
+                Err(error) => return Err(error),
+            }
         }
     })
     .map_err(Into::into)
 }
 
 /// A `dev/ino` identity, as removal journals record it.
-pub fn identity_of(found: &fs::Metadata) -> String {
+pub(crate) fn identity_of(found: &fs::Metadata) -> String {
     format!("{}/{}", found.dev(), found.ino())
 }
 
-pub fn same_identity(left: &fs::Metadata, right: &fs::Metadata) -> bool {
+pub(crate) fn same_identity(left: &fs::Metadata, right: &fs::Metadata) -> bool {
     (left.dev(), left.ino()) == (right.dev(), right.ino())
 }
 
-pub fn private_dir(path: &Path) -> Result<File> {
+pub(crate) fn private_dir(path: &Path) -> Result<File> {
     if !path.is_absolute() {
         return refuse(Code::InvalidSpec, "Device storage paths must be absolute.");
     }
@@ -300,7 +309,7 @@ pub fn private_dir(path: &Path) -> Result<File> {
         .ok_or_else(|| MobileError::new(Code::Storage, "Device storage cannot be created."))
 }
 
-pub fn private_child(parent: &File, name: &str) -> Result<File> {
+pub(crate) fn private_child(parent: &File, name: &str) -> Result<File> {
     match fd::mkdirat(parent, name, Mode::RWXU) {
         Ok(()) | Err(Errno::EXIST) => {}
         Err(error) => return Err(io_error("Device storage cannot be created", error.into())),
@@ -321,7 +330,7 @@ fn make_private_at(parent: &File, name: &OsStr) -> Result<File> {
         Ok(directory) => directory,
         Err(error) if not_a_directory(&error) => return private_directory_required(),
         Err(error) if error.raw_os_error() == Some(libc::EACCES) => {
-            return private_directory_required()
+            return private_directory_required();
         }
         Err(error) => return Err(inspected(error)),
     };
@@ -380,7 +389,7 @@ fn chmod_held(directory: &File) -> io::Result<()> {
 /// way refers to. The root itself is made private through a descriptor held on it, the
 /// same repair whether it was just created or found at startup. `None` when the root does
 /// not exist and `create` is false; with `create`, missing directories are made `0700`.
-pub fn root_directory(path: &Path, create: bool) -> Result<Option<File>> {
+pub(crate) fn root_directory(path: &Path, create: bool) -> Result<Option<File>> {
     let inspected = |error| io_error("Device storage cannot be inspected", error);
     let created = |error: Errno| io_error("Device storage cannot be created", error.into());
     let mut parts = path.components().peekable();
@@ -465,7 +474,7 @@ mod acl {
     use std::fs::File;
 
     #[derive(Clone, Copy, PartialEq)]
-    pub enum Rights {
+    pub(super) enum Rights {
         /// Anything beyond reading, which could change the entries a directory holds or
         /// who may change it.
         Changes,
@@ -504,7 +513,7 @@ mod acl {
                 };
             }
             let size = acl_size(acl);
-            let mut record = vec![0u8; usize::try_from(size).unwrap_or(0)];
+            let mut record = vec![0_u8; usize::try_from(size).unwrap_or(0)];
             let copied = match record.is_empty() {
                 true => -1,
                 false => acl_copy_ext_native(record.as_mut_ptr().cast(), acl, size),
@@ -554,12 +563,12 @@ mod acl {
     }
 
     #[cfg(not(target_vendor = "apple"))]
-    pub fn allows(_: &File, _: Rights) -> Result<bool> {
+    pub(super) fn allows(_: &File, _: Rights) -> Result<bool> {
         Ok(false)
     }
 }
 
-pub fn inspect_at(parent: &File, name: impl rustix::path::Arg) -> Result<Option<fd::Stat>> {
+pub(crate) fn inspect_at(parent: &File, name: impl rustix::path::Arg) -> Result<Option<fd::Stat>> {
     match fd::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => Ok(Some(stat)),
         Err(Errno::NOENT) => Ok(None),
@@ -567,21 +576,21 @@ pub fn inspect_at(parent: &File, name: impl rustix::path::Arg) -> Result<Option<
     }
 }
 
-pub fn exists_at(parent: &File, name: &str) -> Result<bool> {
+pub(crate) fn exists_at(parent: &File, name: &str) -> Result<bool> {
     Ok(inspect_at(parent, name)?.is_some())
 }
 
-pub fn remove_empty_child(parent: &File, name: &str, held: &File) -> io::Result<()> {
+pub(crate) fn remove_empty_child(parent: &File, name: &str, held: &File) -> io::Result<()> {
     still_named(parent, name.as_ref(), held)?;
     fd::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
     Ok(())
 }
 
-pub fn sync_at(directory: &File) -> io::Result<()> {
+pub(crate) fn sync_at(directory: &File) -> io::Result<()> {
     open_at(directory, ".", OFlags::RDONLY | DIRECTORY, Mode::empty())?.sync_all()
 }
 
-pub fn entries(directory: &File) -> io::Result<Dir> {
+pub(crate) fn entries(directory: &File) -> io::Result<Dir> {
     Ok(Dir::new(open_at(
         directory,
         ".",
@@ -592,8 +601,8 @@ pub fn entries(directory: &File) -> io::Result<Dir> {
 
 /// The same `dev/ino` form as [`identity_of`], for an entry inspected without following it.
 // `st_dev` and `st_ino` are `u64` on Linux but not on macOS; std casts the same way.
-#[allow(clippy::unnecessary_cast)]
-pub fn stat_identity(found: &fd::Stat) -> String {
+#[allow(clippy::unnecessary_cast, reason = "the type differs by platform")]
+pub(crate) fn stat_identity(found: &fd::Stat) -> String {
     format!("{}/{}", found.st_dev as u64, found.st_ino as u64)
 }
 
@@ -617,7 +626,7 @@ fn still_named(parent: &File, name: &OsStr, held: &File) -> io::Result<()> {
 /// put another directory at the old name in between, and that one would be renamed. It is
 /// still never deleted: [`remove_tree_at`] compares the new name with the held directory
 /// first and refuses.
-pub fn rename_held_at(parent: &File, from: &str, to: &str, held: &File) -> io::Result<()> {
+pub(crate) fn rename_held_at(parent: &File, from: &str, to: &str, held: &File) -> io::Result<()> {
     still_named(parent, from.as_ref(), held)?;
     fd::renameat_with(parent, from, parent, to, fd::RenameFlags::NOREPLACE)?;
     Ok(())
@@ -628,7 +637,7 @@ pub fn rename_held_at(parent: &File, from: &str, to: &str, held: &File) -> io::R
 /// directory, never through a name. The last step, removing the name, cannot be bound to
 /// the descriptor: if the name is swapped just before it, `rmdir` takes away only a
 /// directory that is empty, and the held one stays behind empty.
-pub fn remove_tree_at(parent: &File, name: &OsStr, directory: &File) -> io::Result<()> {
+pub(crate) fn remove_tree_at(parent: &File, name: &OsStr, directory: &File) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     still_named(parent, name, directory)?;
     // Listed first, because some file systems skip entries that go during a listing.
@@ -661,17 +670,17 @@ pub fn remove_tree_at(parent: &File, name: &OsStr, directory: &File) -> io::Resu
 /// A kernel lock that a crashed holder releases. Work it left half done is recovered from
 /// its own intent records, so the lock never has to be cleared by hand.
 #[derive(Debug)]
-pub struct FileLock(File);
+pub(crate) struct FileLock(File);
 
 impl FileLock {
-    pub fn now_at(directory: &File, name: &str, what: &str) -> Result<Self> {
+    pub(crate) fn now_at(directory: &File, name: &str, what: &str) -> Result<Self> {
         Self::take_at(directory, name, false)
             .map_err(|error| io_error("A device lock cannot be opened", error))?
             .ok_or_else(|| MobileError::new(Code::Busy, what))
     }
 
     /// `None` when another holder has the lock and `wait` is false.
-    pub fn take_at(directory: &File, name: &str, wait: bool) -> io::Result<Option<Self>> {
+    pub(crate) fn take_at(directory: &File, name: &str, wait: bool) -> io::Result<Option<Self>> {
         let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let file = open_at(directory, name, flags, Mode::RUSR | Mode::WUSR)?;
         Self::acquire(file, wait)
@@ -680,6 +689,8 @@ impl FileLock {
     fn acquire(file: File, wait: bool) -> io::Result<Option<Self>> {
         let operation = libc::LOCK_EX | if wait { 0 } else { libc::LOCK_NB };
         loop {
+            // SAFETY: flock takes only integers, and `file` keeps its descriptor open during the
+            // call.
             if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 {
                 return Ok(Some(Self(file)));
             }
@@ -714,19 +725,20 @@ impl Drop for FileLock {
     /// the descriptor until it execs, and the lock lasts as long as any copy. Unlocking
     /// releases it for all of them.
     fn drop(&mut self) {
+        // SAFETY: flock takes only integers, and `self.0` is closed only after this drop returns.
         unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
     }
 }
 
 /// The immutable assignment a storage directory belongs to.
-pub struct Binding {
+pub(crate) struct Binding {
     pub machine_id: Uuid,
     pub value: Value,
     pub fingerprint: String,
 }
 
 impl Binding {
-    pub fn new(machine_id: Uuid, value: Value) -> Self {
+    pub(crate) fn new(machine_id: Uuid, value: Value) -> Self {
         Self {
             machine_id,
             fingerprint: digest(&value),
@@ -741,7 +753,7 @@ struct OwnerReceipt {
     binding: Value,
 }
 
-pub enum Stored {
+pub(crate) enum Stored {
     Present(Directory),
     /// This host never created storage for the assignment, or finished removing it.
     Never(Option<Directory>),
@@ -750,38 +762,38 @@ pub enum Stored {
 }
 
 #[derive(Debug)]
-pub struct Directory {
+pub(crate) struct Directory {
     pub file: File,
     pub path: PathBuf,
 }
 
 impl Directory {
-    pub fn read<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+    pub(crate) fn read<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
         read_at(&self.file, name)
     }
 
-    pub fn save<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
+    pub(crate) fn save<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
         save_at(&self.file, name.as_ref(), value)
     }
 
-    pub fn exists(&self, name: &str) -> Result<bool> {
+    pub(crate) fn exists(&self, name: &str) -> Result<bool> {
         exists_at(&self.file, name)
     }
 
-    pub fn remove(&self, name: &str) -> Result<()> {
+    pub(crate) fn remove(&self, name: &str) -> Result<()> {
         remove_file_at(&self.file, name)
     }
 
     /// The path of the held directory, for a tool that only takes a path, after checking
     /// that the path still names the held directory. Ask again at every handoff.
-    pub fn checked_path(&self) -> Result<&Path> {
+    pub(crate) fn checked_path(&self) -> Result<&Path> {
         recheck_private(&self.path, &self.file)?;
         Ok(&self.path)
     }
 
     /// A private directory inside this one, held and checked.
-    pub fn child(&self, name: &str) -> Result<Directory> {
-        Ok(Directory {
+    pub(crate) fn child(&self, name: &str) -> Result<Self> {
+        Ok(Self {
             file: confirm_private_child(&self.file, name)?,
             path: self.path.join(name),
         })
@@ -790,13 +802,13 @@ impl Directory {
 
 /// Two private roots: device storage, which is deleted with its device, and journals,
 /// which outlive it so an interrupted removal can resume.
-pub struct Layout {
+pub(crate) struct Layout {
     pub storage: PathBuf,
     pub journals: PathBuf,
 }
 
 impl Layout {
-    pub fn new(storage: PathBuf, journals: PathBuf) -> Result<Self> {
+    pub(crate) fn new(storage: PathBuf, journals: PathBuf) -> Result<Self> {
         let bad = |path: &Path| {
             !path.is_absolute()
                 || path.components().any(|part| {
@@ -821,7 +833,7 @@ impl Layout {
         Ok(Self { storage, journals })
     }
 
-    pub fn device(&self, machine_id: Uuid) -> PathBuf {
+    pub(crate) fn device(&self, machine_id: Uuid) -> PathBuf {
         self.storage.join(machine_id.to_string())
     }
 
@@ -831,12 +843,12 @@ impl Layout {
     }
 
     /// The assignment's checked journal directory, `None` when it does not exist.
-    pub fn journal_directory(&self, machine_id: Uuid) -> Result<Option<File>> {
+    pub(crate) fn journal_directory(&self, machine_id: Uuid) -> Result<Option<File>> {
         Ok(self.journal_held(machine_id)?.map(|(_, journal)| journal))
     }
 
     /// The checked journals root and the assignment's checked journal directory in it.
-    pub fn journal_held(&self, machine_id: Uuid) -> Result<Option<(File, File)>> {
+    pub(crate) fn journal_held(&self, machine_id: Uuid) -> Result<Option<(File, File)>> {
         let Some(journals) = root_directory(&self.journals, false)? else {
             return Ok(None);
         };
@@ -845,7 +857,7 @@ impl Layout {
     }
 
     /// The assignment's checked journal directory, made private when it does not exist.
-    pub fn journal_created(&self, machine_id: Uuid) -> Result<File> {
+    pub(crate) fn journal_created(&self, machine_id: Uuid) -> Result<File> {
         let journals = private_dir(&self.journals)?;
         private_child(&journals, &machine_id.to_string())
     }
@@ -856,7 +868,7 @@ impl Layout {
         format!("fenced-{}.json", binding.fingerprint)
     }
 
-    pub fn fenced(&self, binding: &Binding) -> Result<bool> {
+    pub(crate) fn fenced(&self, binding: &Binding) -> Result<bool> {
         self.journal_directory(binding.machine_id)?
             .map_or(Ok(false), |journal| {
                 exists_at(&journal, &Self::fence_name(binding))
@@ -864,7 +876,7 @@ impl Layout {
     }
 
     /// Needs no storage, so it also holds for a device that was never created.
-    pub fn record_fence(&self, binding: &Binding) -> Result<()> {
+    pub(crate) fn record_fence(&self, binding: &Binding) -> Result<()> {
         let journals = private_dir(&self.journals)?;
         let journal = private_child(&journals, &binding.machine_id.to_string())?;
         let name = Self::fence_name(binding);
@@ -879,7 +891,7 @@ impl Layout {
     }
 
     /// Serializes every change to one assignment, across processes.
-    pub fn lock(&self, machine_id: Uuid) -> Result<FileLock> {
+    pub(crate) fn lock(&self, machine_id: Uuid) -> Result<FileLock> {
         self.lock_by(machine_id, &|directory| {
             let busy =
                 || MobileError::new(Code::Busy, "Another operation is working on this device.");
@@ -972,7 +984,12 @@ impl Layout {
     /// checked, in the journals root it opened. The caller holds the assignment's lock. The
     /// directory leaves its name in one step, so whoever comes next starts with a new
     /// directory and a new lock that nothing here touches any more.
-    pub fn forget_held(&self, machine_id: Uuid, journals: &File, journal: &File) -> Result<()> {
+    pub(crate) fn forget_held(
+        &self,
+        machine_id: Uuid,
+        journals: &File,
+        journal: &File,
+    ) -> Result<()> {
         let failed = |error| io_error("Removal journals cannot be deleted", error);
         let name = machine_id.to_string();
         let dropped = format!("{FORGOTTEN}{machine_id}-{}", Uuid::new_v4());
@@ -996,7 +1013,7 @@ impl Layout {
     }
 
     /// Finds storage without creating it and confirms that it is this assignment's.
-    pub fn find(&self, binding: &Binding) -> Result<Stored> {
+    pub(crate) fn find(&self, binding: &Binding) -> Result<Stored> {
         let directory = match root_directory(&self.storage, false)? {
             Some(root) => optional_private_child(&root, &binding.machine_id.to_string())?,
             None => None,
@@ -1032,7 +1049,7 @@ impl Layout {
     }
 
     /// Opens this assignment's storage, creating it only when it never existed.
-    pub fn open(&self, binding: &Binding) -> Result<Directory> {
+    pub(crate) fn open(&self, binding: &Binding) -> Result<Directory> {
         let storage = private_dir(&self.storage)?;
         let name = binding.machine_id.to_string();
         // Checked once and used for both the look and the record below.
@@ -1083,12 +1100,12 @@ impl Layout {
 
     /// Records that a finished removal left nothing, so absence is expected again, in the
     /// journal directory the caller holds.
-    pub fn clear_materialized_in(journal: &File) -> Result<()> {
+    pub(crate) fn clear_materialized_in(journal: &File) -> Result<()> {
         remove_file_at(journal, MATERIALIZED)
     }
 }
 
-pub fn optional_private_child(parent: &File, name: &str) -> Result<Option<File>> {
+pub(crate) fn optional_private_child(parent: &File, name: &str) -> Result<Option<File>> {
     match open_directory_at(parent, name) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         directory => checked_private(directory).map(Some),
@@ -1121,9 +1138,7 @@ fn empty(directory: &File) -> Result<bool> {
         for entry in Dir::new(readable)? {
             let entry = entry?;
             let name = entry.file_name();
-            if !matches!(name.to_bytes(), b"." | b"..")
-                && !name.to_str().ok().is_some_and(unfinished)
-            {
+            if !matches!(name.to_bytes(), b"." | b"..") && !name.to_str().is_ok_and(unfinished) {
                 return Ok(false);
             }
         }
@@ -1241,7 +1256,7 @@ mod tests {
         };
         assert!(same_directory(&found, &storage));
         assert_eq!(layout.open(&other).unwrap_err().code, Code::Ownership);
-        let path = storage.path.clone();
+        let path = storage.path;
 
         // Storage copied from another assignment carries that assignment's receipt.
         let copy = Uuid::new_v4();
@@ -1383,6 +1398,7 @@ mod tests {
             read_owned_at::<Value>(&directory, "absent.json").unwrap(),
             None
         );
+        // SAFETY: geteuid takes no arguments and cannot fail.
         ACCOUNT.set(Some(unsafe { libc::geteuid() } + 1));
         let foreign = read();
         ACCOUNT.set(None);
@@ -1476,12 +1492,14 @@ mod tests {
             Code::Ownership
         );
         // The deny entry also keeps this test from deleting its own directory.
-        assert!(std::process::Command::new("/bin/chmod")
-            .args(["-R", "-N"])
-            .arg(&root)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("/bin/chmod")
+                .args(["-R", "-N"])
+                .arg(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1498,15 +1516,17 @@ mod tests {
         let everyone = [
             0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
         ];
-        let mut record = 0x012c_c16du32.to_ne_bytes().to_vec();
+        let mut record = 0x012c_c16d_u32.to_ne_bytes().to_vec();
         record.extend([0; 32]);
-        record.extend(1u32.to_ne_bytes());
-        record.extend(0u32.to_ne_bytes());
+        record.extend(1_u32.to_ne_bytes());
+        record.extend(0_u32.to_ne_bytes());
         record.extend(everyone);
         record.extend([0, 0, 0, 0x0c]);
         record.extend(flags.to_ne_bytes());
         record.extend(rights.to_ne_bytes());
         let directory = File::open(path).unwrap();
+        // SAFETY: `record` is a complete native ACL with the one entry its count states. `acl` is
+        // checked for null, passed to an open directory and freed once.
         unsafe {
             let acl = acl_copy_int_native(record.as_ptr().cast());
             assert!(!acl.is_null(), "{}", io::Error::last_os_error());
@@ -1545,12 +1565,14 @@ mod tests {
                 assert_eq!(found.err().unwrap().code, Code::Ownership);
             }
         }
-        assert!(std::process::Command::new("/bin/chmod")
-            .args(["-R", "-N"])
-            .arg(&root)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("/bin/chmod")
+                .args(["-R", "-N"])
+                .arg(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1559,10 +1581,11 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     fn set_named_user_acl(path: &Path, perm: u16, mask: u16) {
         use std::os::unix::ffi::OsStrExt;
+        // SAFETY: geteuid takes no arguments and cannot fail.
         let uid = unsafe { libc::geteuid() } + 1;
-        let mut value = 2u32.to_le_bytes().to_vec();
+        let mut value = 2_u32.to_le_bytes().to_vec();
         for (tag, perm, id) in [
-            (0x01u16, 7u16, u32::MAX),
+            (0x01_u16, 7_u16, u32::MAX),
             (0x02, perm, uid),
             (0x04, 5, u32::MAX),
             (0x10, mask, u32::MAX),
@@ -1574,6 +1597,8 @@ mod tests {
         }
         let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
         let name = c"system.posix_acl_access";
+        // SAFETY: `path` and `name` are NUL-terminated, and setxattr reads exactly the
+        // `value.len()` bytes of `value`; all three outlive the call.
         let set = unsafe {
             libc::setxattr(
                 path.as_ptr(),

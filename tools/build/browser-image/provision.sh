@@ -8,14 +8,17 @@ rm -f /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list
 echo 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261002T000000Z/ trixie main' >/etc/apt/sources.list
 policy=/usr/sbin/policy-rc.d
 if [ -e "$policy" ] || [ -L "$policy" ]; then mv "$policy" "$policy.browser-build"; fi
-printf '#!/bin/sh\nexit 101\n' > "$policy"
+printf '#!/bin/sh\nexit 101\n' >"$policy"
 chmod 0755 "$policy"
 apt-get update
 apt-get install -y xz-utils curl unzip
 # The agent must load against this image's libraries. Without arguments it
 # refuses to start and exits with 1; a loader failure exits with 127.
-status=0; /usr/sbin/canaveral-agent </dev/null >/dev/null 2>&1 || status=$?
-[ "$status" -eq 1 ] || { echo "canaveral-agent does not run in this image: exit $status" >&2; exit 1; }
+status=0
+/usr/sbin/canaveral-agent </dev/null >/dev/null 2>&1 || status=$?
+[ "$status" -eq 1 ] || {
+  echo "canaveral-agent does not run in this image: exit $status" >&2; exit 1
+}
 tar xJf /opt/playwright/node.tar.xz --strip-components=1 -C /usr/local
 rm /opt/playwright/node.tar.xz
 cd /opt/playwright
@@ -29,7 +32,7 @@ while read -r digest directory url; do
   unzip -q /tmp/browser.zip -d "$PLAYWRIGHT_BROWSERS_PATH/$directory"
   touch "$PLAYWRIGHT_BROWSERS_PATH/$directory/INSTALLATION_COMPLETE"
   rm /tmp/browser.zip
-done < browsers.lock
+done <browsers.lock
 node --input-type=module -e "import {chromium,firefox,webkit} from 'playwright-core'; import {accessSync,constants} from 'node:fs'; for(const b of [chromium,firefox,webkit]) accessSync(b.executablePath(),constants.X_OK)"
 apt-get clean
 rm "$policy"

@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use wasm_bindgen::{closure::Closure, JsCast as _};
+use wasm_bindgen::{JsCast as _, closure::Closure};
 
 /// Other programs may one day use the same address.
 const PREFIX: &str = "canaveral/";

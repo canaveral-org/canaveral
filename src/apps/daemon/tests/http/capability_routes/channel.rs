@@ -5,11 +5,11 @@
 
 use super::*;
 use canaveral_capability as contract;
-use canaveral_domain_access::remote::testing::{large_transfer_actions, Loopback, CONTROL};
+use canaveral_domain_access::remote::testing::{CONTROL, Loopback, large_transfer_actions};
 use canaveral_domain_access::remote::{
     AdmissionLimits, Client as ControlClient, LocalCapabilityHop, Refusal,
 };
-use canaveral_domain_access::{RefusingConnector, CAPABILITY_CONNECT_TIMEOUT};
+use canaveral_domain_access::{CAPABILITY_CONNECT_TIMEOUT, RefusingConnector};
 use canaverald::{CapabilityCall, FileTransferRoute};
 use std::sync::atomic::Ordering::SeqCst;
 
@@ -82,8 +82,10 @@ async fn control_api_discovers_remote_guest_and_prepares_only_file_operations() 
             .await
     });
     let job = lab.caller.target.scope;
-    let url = format!("http://{address}/api/v1/organisations/{}/projects/{}/ephemeral-requests/{}/leases/{}/capabilities",
-        job.project.organisation_id, job.project.project_id, job.request_id, job.lease_id);
+    let url = format!(
+        "http://{address}/api/v1/organisations/{}/projects/{}/ephemeral-requests/{}/leases/{}/capabilities",
+        job.project.organisation_id, job.project.project_id, job.request_id, job.lease_id
+    );
     let response = reqwest::Client::builder()
         .no_proxy()
         .timeout(CAPABILITY_CONNECT_TIMEOUT)
@@ -115,7 +117,7 @@ async fn control_api_discovers_remote_guest_and_prepares_only_file_operations() 
 async fn public_websocket_transfers_large_files_and_reports_uncertain_publish() {
     use contract::{Operation, Reply, Request, TransferId, Upload};
     use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
     let mut lab = Loopback::start(AdmissionLimits::default()).await;
     lab.store.deadline.store(100_000, SeqCst);
@@ -230,7 +232,7 @@ async fn public_websocket_transfers_large_files_and_reports_uncertain_publish() 
             let reply = loop {
                 match socket.next().await.unwrap().unwrap() {
                     Message::Text(text) => {
-                        break serde_json::from_str::<serde_json::Value>(&text).unwrap()
+                        break serde_json::from_str::<serde_json::Value>(&text).unwrap();
                     }
                     Message::Ping(_) | Message::Pong(_) => {}
                     other => panic!("unexpected public response: {other:?}"),
@@ -238,7 +240,7 @@ async fn public_websocket_transfers_large_files_and_reports_uncertain_publish() 
             };
             match expected {
                 Reply::Ok(value) => {
-                    assert_eq!(reply, serde_json::json!({"type": "result", "value": value}))
+                    assert_eq!(reply, serde_json::json!({"type": "result", "value": value}));
                 }
                 Reply::Error(contract::Error::Io) => {
                     assert_eq!(reply["type"], "problem");

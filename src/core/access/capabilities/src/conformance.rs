@@ -787,10 +787,11 @@ pub async fn other_files(h: &mut impl Harness, names: [&str; 3]) {
     .await
     .unwrap();
     for path in names {
-        assert!(list
-            .entries
-            .iter()
-            .any(|entry| entry.name == path && entry.kind == FileKind::Other));
+        assert!(
+            list.entries
+                .iter()
+                .any(|entry| entry.name == path && entry.kind == FileKind::Other)
+        );
         let info: FileInfo = call(h, Operation::FilesStat, None, Path { path: path.into() })
             .await
             .unwrap();

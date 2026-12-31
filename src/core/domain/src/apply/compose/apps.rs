@@ -2,11 +2,11 @@
 //! Container knows whether a service works, Network its public address and
 //! Identity the people.
 
+use crate::RouteBackend;
 use crate::apply::container::ServiceView;
-use crate::apply::endpoint_projection::{client_port, ComposedEndpoints};
+use crate::apply::endpoint_projection::{ComposedEndpoints, client_port};
 use crate::apply::*;
 use crate::apps::{AppHealth, AppTurn};
-use crate::RouteBackend;
 use network::EndpointGrants as _;
 
 /// How often the current version of a service may exit before it counts as

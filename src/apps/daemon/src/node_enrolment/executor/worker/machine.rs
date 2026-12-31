@@ -6,12 +6,12 @@
 use super::*;
 use canaveral_domain::{OwnImageFormat, OwnImageSpec, VmBoot, VmSpec};
 use canaveral_image_cache::{
-    system::{
-        listed::listed,
-        node::{project_scope, NodeImages, Packing, Source, Sources},
-        ImageFiles, ImageProblem, ImageState,
-    },
     Limits, MediaKind, ProjectLimits,
+    system::{
+        ImageFiles, ImageProblem, ImageState,
+        listed::listed,
+        node::{NodeImages, Packing, Source, Sources, project_scope},
+    },
 };
 use canaverald::compute::engine::Engine;
 use canaverald::compute::linux_vm::{self, Guest, Hypervisor, Link, Machine, Refusal};
@@ -186,7 +186,7 @@ pub(super) async fn until_open(open: impl Fn() -> Result<(), Failure> + Send + S
         std::thread::spawn(move || {
             let _ = done.send(open());
         });
-        if let Ok(Ok(())) = opened.await {
+        if matches!(opened.await, Ok(Ok(()))) {
             tracing::info!("this host can run virtual machines now");
             return;
         }
@@ -287,7 +287,7 @@ impl Machines {
         });
         self.let_go_of(scope, image, user);
         match (result, refusal) {
-            (Ok(_), _) => Ok(true),
+            (Ok(()), _) => Ok(true),
             _ if gone => Ok(false),
             (Err(_), Some(condition)) => Err(local(condition)),
             (Err(error), None) => Err(disk_unavailable(error)),

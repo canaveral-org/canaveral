@@ -569,7 +569,7 @@ impl Client {
                             .map_err(Into::into)
                     }
                     DataResponse::Refused { reason } => Err(transfer_refusal(reason)),
-                    _ => Err(Refusal::Protocol.into()),
+                    DataResponse::Ready { .. } => Err(Refusal::Protocol.into()),
                 }
             })
             .await

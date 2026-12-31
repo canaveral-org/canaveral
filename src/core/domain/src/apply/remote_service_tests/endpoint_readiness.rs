@@ -517,16 +517,20 @@ fn first_empty_report_keeps_listeners_pending() {
         first.status,
         (IngressState::Pending, IngressReason::ListenerPending)
     );
-    assert!(published
-        .tx
-        .get(&RecordKey::IngressReportedStates(HOST))
-        .unwrap()
-        .is_some());
-    assert!(published
-        .tx
-        .get(&RecordKey::IngressReportUntil(HOST))
-        .unwrap()
-        .is_some());
+    assert!(
+        published
+            .tx
+            .get(&RecordKey::IngressReportedStates(HOST))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        published
+            .tx
+            .get(&RecordKey::IngressReportUntil(HOST))
+            .unwrap()
+            .is_some()
+    );
     // Repeating the empty report changes nothing a route can see.
     assert_eq!(published.seen().status, first.status);
 }
@@ -846,9 +850,9 @@ fn the_ready_set_is_in_replica_order_and_marks_an_ineligible_host() {
 
 #[test]
 fn the_ready_set_is_bounded_by_the_service_replica_limit() {
-    let (mut tx, service, _) = status_fixture(&[HOST, SECOND], MAX_SERVICE_REPLICAS);
-    // Room for every replica on the two hosts.
-    for host in [HOST, SECOND] {
+    let hosts = &MAX_REPLICA_HOSTS[..4];
+    let (mut tx, service, _) = status_fixture(hosts, MAX_SERVICE_REPLICAS);
+    for &host in hosts {
         let mut node = fixture_node(&tx, host);
         node.cluster.budgets.permanent.cpu_millicores = 1_000;
         put_node(&mut tx, node);
@@ -871,10 +875,11 @@ fn the_ready_set_is_bounded_by_the_service_replica_limit() {
     }
     let set = ready_set(&tx, service);
     assert_eq!(set.len(), usize::from(MAX_SERVICE_REPLICAS));
-    assert!(set
-        .iter()
-        .map(|ready| ready.replica)
-        .eq(0..MAX_SERVICE_REPLICAS));
+    assert!(
+        set.iter()
+            .map(|ready| ready.replica)
+            .eq(0..MAX_SERVICE_REPLICAS)
+    );
     assert_eq!(
         set.iter().map(|ready| ready.work).collect::<Vec<_>>(),
         works

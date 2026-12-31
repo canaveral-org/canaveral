@@ -1,3 +1,4 @@
+# shellcheck shell=busybox disable=SC2292 # Plain sh, so that any BusyBox runs it.
 # Service payload of tools/lab/managed-volume.mjs, run by BusyBox sh.
 # Arguments: stage, run, and after the seed stage the value the seed wrote.
 # Only the seed stage writes that value, and only on an empty volume.
@@ -19,7 +20,10 @@ say() {
     "$run" "$stage" "$1" "$boot" "$instance" "$device" "${2-}"
 }
 hold() {
-  while sleep 3600 & wait $!; do :; done
+  while
+    sleep 3600 &
+    wait $!
+  do :; done
   exit "$1"
 }
 refuse() {

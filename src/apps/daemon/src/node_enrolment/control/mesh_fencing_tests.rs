@@ -1,6 +1,6 @@
 use super::*;
 use canaveral_domain::MeshRevocation;
-use mesh::tests::{plan_node, Machine};
+use mesh::tests::{Machine, plan_node};
 use std::cell::Cell;
 
 #[test]

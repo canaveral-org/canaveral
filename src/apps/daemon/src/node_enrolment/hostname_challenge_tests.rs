@@ -448,7 +448,10 @@ async fn hostname_challenge_is_acknowledged_by_both_advertised_nodes_over_mtls()
     assert_eq!(first_key.certificate.attempt_id, attempt_id);
     assert_eq!(first_key.chain_pem, leaf.pem());
     assert_eq!(second_key.chain_pem, first_key.chain_pem);
-    assert!(second_key.private_key.as_slice() == first_key.private_key.as_slice());
+    assert_eq!(
+        second_key.private_key.as_slice(),
+        first_key.private_key.as_slice()
+    );
     assert!(KeyPair::try_from(first_key.private_key.as_slice()).is_ok());
     let status = store
         .read(Query {

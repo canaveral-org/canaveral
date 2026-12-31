@@ -1,8 +1,8 @@
-use super::routed::{attach, connect_transit, controller, host, LINK, TRANSIT};
+use super::routed::{LINK, TRANSIT, attach, connect_transit, controller, host};
 use super::*;
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A home: this fixture's namespace is the machine, `card0` its network
 /// card, and `ROUTER` both the home router and everything behind it.
@@ -327,7 +327,9 @@ fn changes_trigger_the_check(path: &mut InternetPath, resolvers: &[Ipv4Addr], de
                 after(Internet::Open, &|| vpn_rule("del", priority));
             }
             after(Internet::Closed(InternetBlock::Firewall), &|| {
-                super::nft(&["add table inet strict; add chain inet strict forward { type filter hook forward priority 0; policy drop; }"]);
+                super::nft(&[
+                    "add table inet strict; add chain inet strict forward { type filter hook forward priority 0; policy drop; }",
+                ]);
             });
             after(Internet::Open, &|| {
                 super::nft(&["delete", "table", "inet", "strict"]);
@@ -340,7 +342,10 @@ fn changes_trigger_the_check(path: &mut InternetPath, resolvers: &[Ipv4Addr], de
         stop.store(true, Ordering::Relaxed);
         assert!(quiet, "the check triggers itself");
     });
-    println!("native packet proof: 40 routing and firewall changes were each checked by themselves, the slowest within {} ms", slowest.as_millis());
+    println!(
+        "native packet proof: 40 routing and firewall changes were each checked by themselves, the slowest within {} ms",
+        slowest.as_millis()
+    );
     assert!(slowest < Duration::from_secs(1), "{slowest:?}");
 }
 
@@ -354,7 +359,9 @@ fn public_names(
     let _resolvers = Server::start_as(&["--resolvers"], Some(router));
     routed::nft(
         router,
-        &["add chain inet seen queries { type filter hook input priority 300; policy accept; }; add rule inet seen queries udp dport 53 counter; add rule inet seen queries tcp dport 53 tcp flags syn counter"],
+        &[
+            "add chain inet seen queries { type filter hook input priority 300; policy accept; }; add rule inet seen queries udp dport 53 counter; add rule inet seen queries tcp dport 53 tcp flags syn counter",
+        ],
     );
     let queries = || counted(Some(router), "seen", "queries", "counter");
     let query = |guest: &Guest, mode: &str, name: &str| {
@@ -397,7 +404,9 @@ fn public_names(
         assert_eq!(query(ask, mode, "www.example"), "rcode 2");
     }
     assert_eq!(queries(), asked, "a query left that had to stay");
-    println!("native packet proof: public names go to the configured resolvers over the link, only for the workload that asked, and fail when the link is closed");
+    println!(
+        "native packet proof: public names go to the configured resolvers over the link, only for the workload that asked, and fail when the link is closed"
+    );
 }
 
 pub(super) fn run() {
@@ -592,7 +601,9 @@ pub(super) fn run() {
     }
     path.remove().unwrap();
     set("net.ipv4.ip_forward", &forwarded);
-    println!("native packet proof: a prepared link tracks no connections, forwards nothing and is no way out for a workload");
+    println!(
+        "native packet proof: a prepared link tracks no connections, forwards nothing and is no way out for a workload"
+    );
 
     // The link opens on a machine where Docker drops forwarded traffic.
     iptables(&["-N", DOCKER_USER]);
@@ -639,7 +650,9 @@ pub(super) fn run() {
         "opening the link changed a project's rules"
     );
     assert!(mesh_gate_accepts(&mesh));
-    println!("native packet proof: the link opens beside Docker's drop policy, passes the mesh gate and leaves every project's rules alone");
+    println!(
+        "native packet proof: the link opens beside Docker's drop policy, passes the mesh gate and leaves every project's rules alone"
+    );
 
     let ask_handle = attach(&mut lab, asking, &ask, 301, ask_address, Egress::Outbound);
     let _servers = [
@@ -768,7 +781,9 @@ pub(super) fn run() {
     );
     args[3] = "del";
     ip(&args);
-    println!("native packet proof: only the workload that asked reaches the internet, and none reaches the machine, its networks, the mesh, metadata, control or another project");
+    println!(
+        "native packet proof: only the workload that asked reaches the internet, and none reaches the machine, its networks, the mesh, metadata, control or another project"
+    );
 
     // Many distributions drop an answer that has no route back.
     let strict = mesh
@@ -915,7 +930,9 @@ pub(super) fn run() {
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(link_index(), index, "a restart built the link again");
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
-    println!("native packet proof: the host's side alone refuses every target, and a restart keeps the link");
+    println!(
+        "native packet proof: the host's side alone refuses every target, and a restart keeps the link"
+    );
 
     // An incomplete link is built again.
     ip(&["-n", mesh.0, "addr", "flush", "dev", "cvl-wan"]);
@@ -1178,7 +1195,9 @@ pub(super) fn run() {
     default_route("192.168.7.1", CARD);
     iptables(&["-P", "FORWARD", "DROP"]);
     twin("del");
-    println!("native packet proof: a changed default route, gateway or VPN stops the traffic until the way out is decided again, and a VPN never is");
+    println!(
+        "native packet proof: a changed default route, gateway or VPN stops the traffic until the way out is decided again, and a VPN never is"
+    );
 
     // The mesh gate still refuses every other way out.
     for (add, delete) in [
@@ -1213,7 +1232,9 @@ pub(super) fn run() {
     }
 
     // Another firewall that drops, and the machine's own reload.
-    super::nft(&["add table inet strict; add chain inet strict forward { type filter hook forward priority 0; policy drop; }"]);
+    super::nft(&[
+        "add table inet strict; add chain inet strict forward { type filter hook forward priority 0; policy drop; }",
+    ]);
     assert_eq!(
         path.open(&resolvers, &denied).unwrap(),
         Internet::Closed(InternetBlock::Firewall)
@@ -1332,7 +1353,9 @@ pub(super) fn run() {
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
     drop(flood);
     super::nft(&["delete", "table", "inet", "left"]);
-    println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
+    println!(
+        "native packet proof: another firewall is reported, and a reload of the machine's rules is repaired"
+    );
 
     changes_trigger_the_check(&mut path, &resolvers, &denied);
 
@@ -1350,7 +1373,9 @@ pub(super) fn run() {
     drop(taken);
 
     // Probes that never arrive prove nothing: the link closes.
-    super::nft(&["add table inet early; add chain inet early arrive { type filter hook prerouting priority -400; policy accept; }; add rule inet early arrive iifname cvl-wan-host ip daddr 10.0.0.0/8 drop"]);
+    super::nft(&[
+        "add table inet early; add chain inet early arrive { type filter hook prerouting priority -400; policy accept; }; add rule inet early arrive iifname cvl-wan-host ip daddr 10.0.0.0/8 drop",
+    ]);
     assert!(matches!(
         path.open(&resolvers, &denied),
         Err(Error::InternetNotIsolated { .. })
@@ -1366,7 +1391,9 @@ pub(super) fn run() {
     ));
     super::nft(&["delete", "table", "inet", "early"]);
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
-    println!("native packet proof: the link opens only after every probe to a denied address was seen and refused");
+    println!(
+        "native packet proof: the link opens only after every probe to a denied address was seen and refused"
+    );
 
     // Closing affects only the workload that asked. The mesh side refuses by
     // itself, also when the link comes up again.
@@ -1414,5 +1441,7 @@ pub(super) fn run() {
     for link in [TRANSIT, CARD, OTHER_CARD, "vpn0", "docker0"] {
         ip(&["link", "del", link]);
     }
-    println!("native packet proof: closing touches only the workload that asked, and removal leaves the machine as it was");
+    println!(
+        "native packet proof: closing touches only the workload that asked, and removal leaves the machine as it was"
+    );
 }

@@ -34,8 +34,7 @@ pub const FULL: &str = "Full";
 pub const NEARLY_FULL: &str = "Nearly full";
 pub const MACHINE_FULL: &str = "Its machine is full";
 /// What a machine without room means for a volume on it.
-pub const MACHINE_FULL_THEN: &str =
-    "The machine has no room for this size. Canaveral tries again until there is. The data already in the volume is safe.";
+pub const MACHINE_FULL_THEN: &str = "The machine has no room for this size. Canaveral tries again until there is. The data already in the volume is safe.";
 
 /// The name of the button that makes one volume larger.
 pub fn grow_name(name: &str) -> String {

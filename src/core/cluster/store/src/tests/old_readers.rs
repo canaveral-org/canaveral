@@ -3,9 +3,10 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_service_inputs, before_service_rollouts,
-    before_service_stop, before_stack_releases, before_startup, before_volume_destinations,
-    before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN, before_client_ports,
+    before_executor_slots, before_hostname_backends, before_service_inputs,
+    before_service_rollouts, before_service_stop, before_startup, before_volume_destinations,
+    before_volume_names,
 };
 use std::io::{Read, Seek};
 
@@ -17,27 +18,27 @@ const PROJECT: ProjectScope = ProjectScope {
 /// What a binary from before the gate does with a store's schema: the same
 /// check as this build's, against its own newest schema.
 fn earlier_binary_opens(version: u32) -> Result<(), OpenError> {
-    database::require_supported_schema(version, before_stack_releases::SCHEMA_VERSION)
+    database::require_supported_schema(version, before_executor_slots::SCHEMA_VERSION)
 }
 
 /// What a binary from before the gate does with a snapshot or an offered
 /// protocol: it accepts only its exact marker and its own ALPNs.
 fn earlier_binary_installs(image: &[u8]) -> bool {
-    image.starts_with(before_stack_releases::SNAPSHOT_FORMAT.as_bytes())
+    image.starts_with(before_executor_slots::SNAPSHOT_FORMAT.as_bytes())
 }
 
 fn earlier_binary_negotiates(offered: &[u8]) -> bool {
-    offered == before_stack_releases::ALPN || offered == before_stack_releases::VM_DISPATCH_ALPN
+    offered == before_executor_slots::ALPN || offered == before_executor_slots::VM_DISPATCH_ALPN
 }
 
 #[test]
 fn the_formats_change_together_at_the_old_reader_gate() {
-    assert_eq!(SCHEMA_VERSION, 102);
-    const { assert!(SCHEMA_VERSION > before_stack_releases::SCHEMA_VERSION) };
-    assert_ne!(SNAPSHOT_FORMAT, before_stack_releases::SNAPSHOT_FORMAT);
+    assert_eq!(SCHEMA_VERSION, 103);
+    const { assert!(SCHEMA_VERSION > before_executor_slots::SCHEMA_VERSION) };
+    assert_ne!(SNAPSHOT_FORMAT, before_executor_slots::SNAPSHOT_FORMAT);
     assert_eq!(
         SNAPSHOT_FORMAT.len(),
-        before_stack_releases::SNAPSHOT_FORMAT.len()
+        before_executor_slots::SNAPSHOT_FORMAT.len()
     );
     for offered in [ALPN, VM_DISPATCH_ALPN] {
         assert!(!earlier_binary_negotiates(offered));
@@ -48,7 +49,7 @@ fn the_formats_change_together_at_the_old_reader_gate() {
         earlier_binary_opens(SCHEMA_VERSION),
         Err(OpenError::NewerSchema {
             found: SCHEMA_VERSION,
-            supported: before_stack_releases::SCHEMA_VERSION,
+            supported: before_executor_slots::SCHEMA_VERSION,
         })
     );
 }
@@ -400,7 +401,7 @@ async fn raw_edit_replays(
 async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
     use super::project_roles::{copy_closed, keep_only_the_log, logged, seed_project, set_schema};
     use canaveral_domain::{
-        default_volume_name, volume_object, PermanentManager, VolumePlacement, VolumeSpec,
+        PermanentManager, VolumePlacement, VolumeSpec, default_volume_name, volume_object,
     };
 
     const VOLUME: u128 = 851;
@@ -426,7 +427,7 @@ async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
     };
     let volume = |outcome| match outcome {
         Outcome::V1(Applied::Resource(Resource::Volume(volume))) => volume,
-        other => panic!("volume was refused: {other:?}"),
+        other @ Outcome::V1(_) => panic!("volume was refused: {other:?}"),
     };
     let store = SqliteStore::open(&source, marker).await.unwrap();
     let earlier = command(operator(), 8200, None, create(object, ""));

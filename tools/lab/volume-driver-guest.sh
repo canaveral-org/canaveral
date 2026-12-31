@@ -11,7 +11,7 @@ kernel=$(uname -r)
 [[ $kernel == 6.8.0-147-generic && $(uname -m) == aarch64 ]] || exit 2
 grep -qx 'VERSION_CODENAME=noble' /etc/os-release
 [[ ! -e /sys/module/drbd && ! -e /sys/class/net/cvlvol0 && ! -e /var/lib/cvl-drbd-proof &&
-   ! -e /var/lib/canaveral-lab-volume && ! -e /srv/cvl-pilot && -z $(ls -A /sys/class/nvme) ]] || exit 2
+  ! -e /var/lib/canaveral-lab-volume && ! -e /srv/cvl-pilot && -z $(ls -A /sys/class/nvme) ]] || exit 2
 if compgen -G '/etc/drbd.d/*.res' >/dev/null || compgen -G '/dev/drbd*' >/dev/null; then exit 2; fi
 # Use only the freshly provisioned guest account as build user.
 builder=${SUDO_USER:?run through lab run --root}

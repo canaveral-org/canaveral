@@ -2,23 +2,24 @@
 //! Canaveral OS on one disk of one of them.
 
 use super::{
-    link::{find, networks, Link, PORT, SILENCE},
+    Failure, Track,
+    link::{Link, PORT, SILENCE, find, networks},
     medium::Record,
     problem,
     reach::Reach,
-    recovery, Failure, Track,
+    recovery,
 };
 use crate::cli::render::safe;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -233,11 +234,7 @@ fn ask(record: &Record, address: SocketAddr, limit: Duration) -> io::Result<(Lin
 }
 
 fn patience(named: bool) -> Duration {
-    if named {
-        DESCRIBING_ALONE
-    } else {
-        DESCRIBING
-    }
+    if named { DESCRIBING_ALONE } else { DESCRIBING }
 }
 
 /// Every machine that proves that it started from one of these media, and what
@@ -252,18 +249,20 @@ fn look(
     let (next, answers) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|scope| {
         for _ in 0..places.len().min(AT_ONCE) {
-            scope.spawn(|| loop {
-                let number = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&(which, address)) = places.get(number) else {
-                    break;
-                };
-                let answer = if Instant::now() < end {
-                    ask(&records[which], address, limit)
-                } else {
-                    Err(io::Error::other("too many others answered before it"))
-                };
-                let mut answers = answers.lock().expect("no thread panics");
-                answers.push((number, answer));
+            scope.spawn(|| {
+                loop {
+                    let number = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(which, address)) = places.get(number) else {
+                        break;
+                    };
+                    let answer = if Instant::now() < end {
+                        ask(&records[which], address, limit)
+                    } else {
+                        Err(io::Error::other("too many others answered before it"))
+                    };
+                    let mut answers = answers.lock().expect("no thread panics");
+                    answers.push((number, answer));
+                }
             });
         }
     });
@@ -601,9 +600,9 @@ mod tests {
             "medium": "aa", "start": start, "release": "7", "identity": "machine-1",
             "machine": { "product": "Example" },
             "disks": [
-                { "id": "SN1", "name": "sda", "model": "Example Disk", "bytes": 64_000_000_000u64,
+                { "id": "SN1", "name": "sda", "model": "Example Disk", "bytes": 64_000_000_000_u64,
                   "connection": "SATA", "contents": { "blank": blank, "digest": "d1", "partitions": [] } },
-                { "id": "SN2", "name": "sdb", "model": "Stick", "bytes": 16_000_000_000u64,
+                { "id": "SN2", "name": "sdb", "model": "Stick", "bytes": 16_000_000_000_u64,
                   "connection": "USB", "refused": "this machine started from it",
                   "contents": { "blank": false, "digest": "d2", "partitions": [] } },
             ],
@@ -678,9 +677,11 @@ mod tests {
         assert_eq!(access["name"], "node-1");
         assert_eq!(access["machine"], "cd".repeat(32));
         let line = &told[1]["plan"]["data"]["new"]["operatorKeys"][0];
-        assert!(!told[1]
-            .to_string()
-            .contains(access["operator"].as_str().unwrap()));
+        assert!(
+            !told[1]
+                .to_string()
+                .contains(access["operator"].as_str().unwrap())
+        );
         assert_eq!(
             told,
             [
@@ -689,7 +690,7 @@ mod tests {
                     "start": "start-1", "machine": "machine-1", "release": "7",
                     "data": { "new": { "name": "node-1", "join": "cnv1.abc", "track": "stable",
                         "operatorKeys": [line] } },
-                    "disk": { "id": "SN1", "bytes": 64_000_000_000u64, "contents": "d1", "erase": true },
+                    "disk": { "id": "SN1", "bytes": 64_000_000_000_u64, "contents": "d1", "erase": true },
                 }}),
             ]
         );
@@ -769,9 +770,10 @@ mod tests {
         let seen = approval_of(&about("start-1", false));
         let order = |erase| order(folder.path(), &seen, erase);
         let (said, told) = run(vec![about("start-2", false)], &order(true));
-        assert!(said
-            .unwrap_err()
-            .contains("no machine has a disk with the approval"));
+        assert!(
+            said.unwrap_err()
+                .contains("no machine has a disk with the approval")
+        );
         assert_eq!(told, [json!({ "do": "describe" })]);
 
         let (said, told) = run(vec![about("start-1", false)], &order(false));
@@ -823,10 +825,12 @@ mod tests {
         assert!(said.contains("lost the machine") && said.contains("cannot save the key"));
         let (said, _) = run(vec![seen, named("restarting")], &order);
         let said = said.unwrap();
-        assert!(said["warning"]
-            .as_str()
-            .unwrap()
-            .contains("cannot save the key"));
+        assert!(
+            said["warning"]
+                .as_str()
+                .unwrap()
+                .contains("cannot save the key")
+        );
         assert_eq!(said["directAccessFile"], json!(null));
     }
 

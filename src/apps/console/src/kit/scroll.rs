@@ -2,17 +2,17 @@
 
 use super::{in_points, measure};
 use gpui_kit::{
-    base::{InteractiveElementExt as _, ScrollBounce},
-    canvas,
-    component::{
-        scroll::{ScrollableElement, Scrollbar, ScrollbarHandle, ScrollbarMode},
-        ActiveTheme as _,
-    },
-    div,
-    prelude::FluentBuilder as _,
     AnyElement, App, Bounds, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, RenderOnce, ScrollHandle, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
+    base::{InteractiveElementExt as _, ScrollBounce},
+    canvas,
+    component::{
+        ActiveTheme as _,
+        scroll::{ScrollableElement, Scrollbar, ScrollbarHandle, ScrollbarMode},
+    },
+    div,
+    prelude::FluentBuilder as _,
 };
 
 /// Makes `area` scroll when there is no room for all of it, and brings the

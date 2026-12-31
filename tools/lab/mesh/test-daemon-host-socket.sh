@@ -141,7 +141,8 @@ ip -n "$host_b" addr del 10.130.4.1/24 dev lan0
 no_member_network
 : >"/run/netns/$mesh_b"
 # Of two setups at once, one creates the namespace and both succeed.
-member_network prepare >"$scratch/first" & first=$!
+member_network prepare >"$scratch/first" &
+first=$!
 member_network prepare >"$scratch/second"
 wait "$first"
 [[ $(jq -s 'map(.created) | sort' -c "$scratch/first" "$scratch/second") == '[false,true]' ]]

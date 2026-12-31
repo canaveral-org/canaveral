@@ -1,19 +1,19 @@
 use super::*;
 use canaveral_domain::ProjectScope;
 use canaveral_domain::{
-    testing::{
-        advance_memory_fixture_clock,
-        journal::{first_release_journal, operator_session, INSTALLATION_ID, NODE_ID, START},
-        tick_to,
-    },
     Collection, DiskInventory, EphemeralAdmission, EphemeralImage, EphemeralKind, EphemeralLease,
     EphemeralRequest, EphemeralSpec, HostPlatform, HostRole, ImageSource, MemoryStore, NodeBudgets,
-    NodeRoles, NodeTenancy, Object, Resources, Store, Subject, WorkloadKind, SIMULATOR_RESOURCES,
+    NodeRoles, NodeTenancy, Object, Resources, SIMULATOR_RESOURCES, Store, Subject, WorkloadKind,
+    testing::{
+        advance_memory_fixture_clock,
+        journal::{INSTALLATION_ID, NODE_ID, START, first_release_journal, operator_session},
+        tick_to,
+    },
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
 const NODE: NodeActor = NodeActor {
@@ -621,7 +621,7 @@ async fn expiry_pages_resume_and_rescan_committed_leases_after_restart() {
 
 #[tokio::test]
 async fn extending_retention_counts_as_a_change_and_wakes_watchers() {
-    use canaveral_domain::settings::{edit, SettingsPlace, PAUSED_MICROVM_RETENTION};
+    use canaveral_domain::settings::{PAUSED_MICROVM_RETENTION, SettingsPlace, edit};
 
     let mut scheduler = Scheduler::default();
     let mut fixture = Fixture::new(1).await;
@@ -814,9 +814,11 @@ async fn expired_ios_lease_holds_capacity_until_native_removal_is_confirmed() {
         },
     };
     let untouched = |_: &Assignment<IosDevice>, _, _| panic!("the driver must stay untouched");
-    assert!(remove_with(NODE, &admitted, &assignment, untouched)
-        .unwrap()
-        .is_none());
+    assert!(
+        remove_with(NODE, &admitted, &assignment, untouched)
+            .unwrap()
+            .is_none()
+    );
     tick_to(&fixture.store, lease.deadline).await;
     assert_eq!(scheduler.step(&fixture).await.unwrap().expired, 1);
     let expired = fixture.committed_request(first).await;
@@ -889,9 +891,11 @@ async fn expired_ios_lease_holds_capacity_until_native_removal_is_confirmed() {
     ));
     let destroyed = fixture.committed_request(first).await;
     assert_eq!(destroyed.state, EphemeralState::Destroyed);
-    assert!(remove_with(NODE, &destroyed, &assignment, untouched)
-        .unwrap()
-        .is_none());
+    assert!(
+        remove_with(NODE, &destroyed, &assignment, untouched)
+            .unwrap()
+            .is_none()
+    );
     fixture.offer_for(next).await;
     assert_eq!(
         scheduler.step(&fixture).await.unwrap().admission,

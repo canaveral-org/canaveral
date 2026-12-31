@@ -6,9 +6,9 @@
 //! retry, a reconnecting watch, and the time limit of a capability request.
 
 use crate::{
-    transport::{Failure, Frame, Request, Response, Upgrade},
     ApiOrigin, CanaveralClient, CertificateProblem, ClientOptions, Credentials, Error,
     TransportError,
+    transport::{Failure, Frame, Request, Response, Upgrade},
 };
 use serde_json::Value;
 use std::{
@@ -18,7 +18,7 @@ use std::{
     task::{Context, Poll},
 };
 use tokio::sync::{
-    mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
+    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     oneshot,
 };
 use uuid::Uuid;
@@ -503,20 +503,20 @@ pub(crate) struct FakeSocket {
 }
 
 impl FakeSocket {
-    pub fn send(&mut self, text: String) -> Result<(), Error> {
+    pub(crate) fn send(&mut self, text: String) -> Result<(), Error> {
         let frame = serde_json::from_str(&text).expect("the SDK sends JSON");
         self.to_api
             .send(Sent::Text(frame))
             .map_err(|_| TransportError::ended().into())
     }
 
-    pub fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
+    pub(crate) fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
         self.to_api
             .send(Sent::Binary(bytes))
             .map_err(|_| TransportError::ended().into())
     }
 
-    pub fn poll_receive(&mut self, context: &mut Context<'_>) -> Poll<Result<Frame, Error>> {
+    pub(crate) fn poll_receive(&mut self, context: &mut Context<'_>) -> Poll<Result<Frame, Error>> {
         let frame = match self.from_api.poll_recv(context) {
             Poll::Pending => return Poll::Pending,
             Poll::Ready(None) => return Poll::Ready(Err(TransportError::ended().into())),

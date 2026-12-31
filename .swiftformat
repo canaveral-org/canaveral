@@ -1,0 +1,14 @@
+# The layout of every Swift file. `npm run format` applies it.
+--swift-version 6.0
+--language-mode 6
+--indent 4
+--max-width 120
+--wrap-arguments before-first
+--wrap-parameters before-first
+--wrap-collections before-first
+--self remove
+--import-grouping testable-last
+# Swift Testing is not in use, and these change what a test does.
+--disable noForceTryInTests, noForceUnwrapInTests, swiftTestingTestCaseNames
+# These change signatures or calls, which a formatter should leave alone.
+--disable hoistAwait, hoistTry, redundantAsync, redundantThrows, unusedArguments, enumNamespaces, opaqueGenericParameters, preferKeyPath, redundantEquatable, redundantMemberwiseInit, redundantPublic

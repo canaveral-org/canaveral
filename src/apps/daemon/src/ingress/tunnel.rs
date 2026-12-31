@@ -1,13 +1,13 @@
 //! Private origins for the system connector. The engine admits these sockets
 //! against the same node and project limits as the other ingress fronts.
 
-use super::{https, project, reactor, Rotation, Upstream};
+use super::{Rotation, Upstream, https, project, reactor};
 use crate::tunnel::Origin;
 use canaveral_domain::{
-    projected_hostname, IngressPublication, IngressRetirement, IngressRuntimeState, ProjectScope,
+    IngressPublication, IngressRetirement, IngressRuntimeState, ProjectScope, projected_hostname,
 };
 #[cfg(any(target_os = "linux", test))]
-use rustix::fs::{flock, FlockOperation};
+use rustix::fs::{FlockOperation, flock};
 #[cfg(any(target_os = "linux", test))]
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::{
@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{
     net::{UnixListener, UnixStream},
-    sync::{mpsc, OwnedSemaphorePermit, Semaphore},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
     task::JoinHandle,
 };
 

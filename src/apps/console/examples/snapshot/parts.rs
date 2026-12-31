@@ -11,8 +11,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::types::AppIcon;
 use gpui_kit::{
-    px, App, AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Render, Styled as _, Window,
+    App, AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState,
+    ParentElement as _, Render, Styled as _, Window, px,
 };
 
 #[derive(Clone, Copy)]
@@ -104,7 +104,7 @@ const PARTS: &[(Part, &str)] = &[
     (Part::RetainedRead, "Last read"),
 ];
 
-pub struct Parts {
+pub(super) struct Parts {
     field: kit::Field,
     invalid: kit::Field,
     focus: gpui_kit::FocusHandle,
@@ -114,7 +114,7 @@ pub struct Parts {
 }
 
 impl Parts {
-    pub fn build(window: &mut Window, cx: &mut App) -> Entity<Self> {
+    pub(super) fn build(window: &mut Window, cx: &mut App) -> Entity<Self> {
         let field = kit::Field::new("project-name", "Project name", false, window, cx);
         field.set("Example Website", window, cx);
         cx.new(|cx| Self {
@@ -168,13 +168,15 @@ impl Parts {
                 group = group.child(
                     app.with(
                         "app",
-                        vec![kit::open_button(
-                            "open-app",
-                            "Open",
-                            "Open Library".into(),
-                            |_, _, _| {},
-                        )
-                        .into_any_element()],
+                        vec![
+                            kit::open_button(
+                                "open-app",
+                                "Open",
+                                "Open Library".into(),
+                                |_, _, _| {},
+                            )
+                            .into_any_element(),
+                        ],
                         Some(
                             kit::star(
                                 "favourite",
@@ -293,8 +295,10 @@ impl Parts {
                         "project-preview",
                         "Example Website",
                         None,
-                        vec![kit::project_picture(kit::Picture::Locked, false, None, cx)
-                            .into_any_element()],
+                        vec![
+                            kit::project_picture(kit::Picture::Locked, false, None, cx)
+                                .into_any_element(),
+                        ],
                     )
                     .project_preview("Example Website"),
                 );
@@ -312,7 +316,7 @@ impl Parts {
                         "Projects",
                         vec![card("one", "Website"), card("two", "Shop")],
                         kit::GridSize::Standard,
-                    ))
+                    ));
             }
             Part::Rows => {
                 group = group.child(kit::items(
@@ -351,7 +355,7 @@ impl Parts {
                         .badge("Does not work yet"),
                     ],
                     cx,
-                ))
+                ));
             }
             Part::Details => {
                 group = group.child(kit::fields(
@@ -398,7 +402,7 @@ impl Parts {
                         cx,
                     )),
                     true,
-                ))
+                ));
             }
             Part::Canvas => {
                 let noop: kit::OnSelect = Rc::new(|_, _| {});
@@ -459,14 +463,16 @@ impl Parts {
                     0,
                     vec!["Changes the image.".into()],
                     None,
-                    vec![kit::review::quiet_button(
-                        "sample-take-back",
-                        "Take back",
-                        None,
-                        true,
-                        |_, _, _| {},
-                    )
-                    .into_any_element()],
+                    vec![
+                        kit::review::quiet_button(
+                            "sample-take-back",
+                            "Take back",
+                            None,
+                            true,
+                            |_, _, _| {},
+                        )
+                        .into_any_element(),
+                    ],
                     cx,
                 );
                 group = group
@@ -533,21 +539,21 @@ impl Parts {
                                 cx,
                             );
                         },
-                    ))
+                    ));
             }
             Part::Line => {
                 group = group.child(
                     kit::line("line", Gap::Group)
                         .child(detail("first", "First"))
                         .child(detail("second", "Second")),
-                )
+                );
             }
             Part::Column => {
                 group = group.child(
                     kit::column("column", Gap::Group)
                         .child(detail("first", "First"))
                         .child(detail("second", "Second")),
-                )
+                );
             }
             Part::Button => {
                 for (id, label, kind, state) in [
@@ -673,7 +679,7 @@ impl Parts {
                     .child(
                         self.invalid
                             .render_with_error(false, Some("Type a project name."), cx),
-                    )
+                    );
             }
             Part::Choice => {
                 group = group.child(kit::choice(
@@ -775,7 +781,7 @@ impl Parts {
                     ["Rows", "Text"],
                     0,
                     |_, _, _| {},
-                ))
+                ));
             }
             Part::Meter => {
                 group = group
@@ -864,7 +870,7 @@ impl Parts {
                         "web",
                         "example/web",
                         cx,
-                    ))
+                    ));
             }
             Part::Copy => {
                 group = group
@@ -891,7 +897,7 @@ impl Parts {
                         "Member not set up yet",
                         "Invitation sent",
                         cx,
-                    ))
+                    ));
             }
             Part::Machine => {
                 group = group.child(
@@ -905,18 +911,20 @@ impl Parts {
                 group = group
                     .child(kit::machine::rollup(
                         kit::ring::ring(Some(0.42), 42., meter_colour, cx),
-                        vec![kit::machine::summary(
-                            "machine",
-                            canaveral_console::model::map::Shape::SmallPc,
-                            Description::machine(
-                                "Birch",
-                                "8 CPUs · 16 GB",
-                                (Tone::Active, "Healthy".into()),
-                            ),
-                            false,
-                            cx,
-                        )
-                        .into_any_element()],
+                        vec![
+                            kit::machine::summary(
+                                "machine",
+                                canaveral_console::model::map::Shape::SmallPc,
+                                Description::machine(
+                                    "Birch",
+                                    "8 CPUs · 16 GB",
+                                    (Tone::Active, "Healthy".into()),
+                                ),
+                                false,
+                                cx,
+                            )
+                            .into_any_element(),
+                        ],
                     ))
                     .child(kit::machine::machine(
                         canaveral_console::model::map::Shape::Server,
@@ -928,7 +936,7 @@ impl Parts {
                 group = group.child(
                     Description::resource(Kind::Address, "app.example.com", "HTTPS", None)
                         .head("address", cx),
-                )
+                );
             }
             Part::Time => {
                 let now = 1_798_761_600;
@@ -942,14 +950,16 @@ impl Parts {
                     Kind::Vm,
                     "Builder",
                     Some((Tone::Active, "Running".into())),
-                    vec![kit::button_of(
-                        "edit-builder",
-                        "Edit",
-                        ButtonKind::Usual,
-                        ButtonState::Ready,
-                        |_, _, _| {},
-                    )
-                    .into_any_element()],
+                    vec![
+                        kit::button_of(
+                            "edit-builder",
+                            "Edit",
+                            ButtonKind::Usual,
+                            ButtonState::Ready,
+                            |_, _, _| {},
+                        )
+                        .into_any_element(),
+                    ],
                     cx,
                 ));
             }
@@ -959,7 +969,7 @@ impl Parts {
                     "Name",
                     detail("name", "Example Website"),
                     cx,
-                ))
+                ));
             }
             Part::Note => {
                 group = group
@@ -972,12 +982,14 @@ impl Parts {
                         "note-card",
                         "Volume details",
                         None,
-                        vec![kit::note_in_card(
-                            "note",
-                            vec!["The files stay in the volume.".into()],
-                            cx,
-                        )
-                        .into_any_element()],
+                        vec![
+                            kit::note_in_card(
+                                "note",
+                                vec!["The files stay in the volume.".into()],
+                                cx,
+                            )
+                            .into_any_element(),
+                        ],
                     ));
                 group = group
                     .child(kit::quiet_line(
@@ -1009,7 +1021,7 @@ impl Parts {
                             empty: vec!["No projects yet.".into()],
                         },
                         |_, _, _| {},
-                        |_| detail("ready", "Ready"),
+                        |()| detail("ready", "Ready"),
                         cx,
                     )
                 };

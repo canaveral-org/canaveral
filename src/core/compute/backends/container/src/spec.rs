@@ -1,3 +1,4 @@
+use canaveral_domain_container::PluginName;
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_os = "linux", test))]
 use sha2::{Digest, Sha256};
@@ -310,14 +311,35 @@ pub struct SecretReference {
 
 /// What a container may do beyond an ordinary application. The recorded
 /// form of an ordinary container does not change.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum Profile {
     #[default]
     Standard,
-    /// PostgreSQL's own process model: System V shared memory to guard its
-    /// data directory, timers, and file modes and flushes on its volume.
-    Postgresql,
+    /// What this plugin asks for, as far as the runtime may give it. Recorded
+    /// as the plugin's name.
+    Plugin(PluginName),
+}
+
+const STANDARD: &str = "standard";
+
+impl Serialize for Profile {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.serialize_str(match self {
+            Self::Standard => STANDARD,
+            Self::Plugin(name) => name.as_str(),
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Profile {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        let name = PluginName::deserialize(input)?;
+        Ok(if name.as_str() == STANDARD {
+            Self::Standard
+        } else {
+            Self::Plugin(name)
+        })
+    }
 }
 
 impl Profile {
@@ -359,7 +381,7 @@ impl ContainerSpec {
             && (self.secret_variables.is_empty() || self.volumes.iter().any(is_secrets))
             && self.secret_variables.len() <= 8
             && self.secret_variables.iter().all(|(name, file)| {
-                canaveral_domain::environment_name_valid(name) && file_name_valid(file)
+                canaveral_domain_container::environment_name_valid(name) && file_name_valid(file)
             })
     }
 
@@ -397,10 +419,10 @@ pub struct ReplicaSpec {
     pub containers: Vec<ContainerSpec>,
 }
 
-use canaveral_domain::absolute_guest_path;
+use canaveral_domain_container::absolute_guest_path;
 
 pub(crate) fn command_valid(command: &[String]) -> bool {
-    canaveral_domain::start_arguments_valid(command)
+    canaveral_domain_container::start_arguments_valid(command)
 }
 
 /// Where a program without a path is looked for when the image does not say.
@@ -420,10 +442,10 @@ pub(crate) fn working_directory_valid(directory: &str) -> bool {
 
 /// An image's variables and a service's own, each within the service bound.
 pub(crate) fn environment_valid(environment: &BTreeMap<String, String>) -> bool {
-    environment.len() <= 2 * canaveral_domain::MAX_ENVIRONMENT_VARIABLES
+    environment.len() <= 2 * canaveral_domain_container::MAX_ENVIRONMENT_VARIABLES
         && environment.iter().all(|(name, value)| {
-            canaveral_domain::environment_name_valid(name)
-                && canaveral_domain::environment_value_valid(value)
+            canaveral_domain_container::environment_name_valid(name)
+                && canaveral_domain_container::environment_value_valid(value)
         })
 }
 
@@ -450,8 +472,9 @@ impl ReplicaSpec {
                         .volumes
                         .iter()
                         .all(|item| absolute_guest_path(&item.destination))
-                    && spec.temporary_folders.len() <= canaveral_domain::MAX_TEMPORARY_FOLDERS
-                    && canaveral_domain::folders_valid(
+                    && spec.temporary_folders.len()
+                        <= canaveral_domain_container::MAX_TEMPORARY_FOLDERS
+                    && canaveral_domain_container::folders_valid(
                         spec.temporary_folders.iter().map(String::as_str),
                     )
                     && spec.secrets.len() <= 32

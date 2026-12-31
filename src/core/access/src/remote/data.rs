@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::{OwnedSemaphorePermit, Semaphore},
-    time::{timeout_at, Instant},
+    time::{Instant, timeout_at},
 };
 
 /// ALPN for the data connection. The control protocol retains its own ALPN.
@@ -221,7 +221,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> DataLane<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote::{read_frame, write_frame, Control};
+    use crate::remote::{Control, read_frame, write_frame};
     use std::time::Duration;
     use tokio::io::duplex;
 

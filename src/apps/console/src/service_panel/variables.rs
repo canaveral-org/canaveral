@@ -8,12 +8,11 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _,
 };
 
-use super::{model::text as words, view::said, ServicePanel};
+use super::{ServicePanel, model::text as words, view::said};
 use crate::{
     kit::{
-        self,
+        self, ButtonKind, ButtonState, Symbol,
         detail_panel::{self, VariableValue},
-        ButtonKind, ButtonState, Symbol,
     },
     model::{live::LiveState, look::Kind},
 };

@@ -1,16 +1,16 @@
-use super::{control_ca, fresh_leaf_pin, test_node_key, EligibleControlFixture, Group};
+use super::{EligibleControlFixture, Group, control_ca, fresh_leaf_pin, test_node_key};
 use crate::{
+    SqliteStore,
     replication::{
-        control::eligible_admission, MembershipChange, MembershipIntent, MeshDrainBounds, Peer,
-        PeerIdentity, RenewalInstant, MESH_LEASE_DURATION,
+        MESH_LEASE_DURATION, MembershipChange, MembershipIntent, MeshDrainBounds, Peer,
+        PeerIdentity, RenewalInstant, control::eligible_admission,
     },
     tests::{command, initialise, operator},
-    SqliteStore,
 };
 use canaveral_domain::{
-    persistence::{Record, RecordKey, Transaction},
     Actor, Applied, Command, ControlCaIssuer, ErrorCode, HostRole, MeshFences, MeshReadBack,
     MeshRevocation, Mutation, NodeActor, NodeRoles, Resource, Store,
+    persistence::{Record, RecordKey, Transaction},
 };
 use uuid::Uuid;
 
@@ -232,22 +232,26 @@ async fn read_back_of_old_incarnation_leaves_successor_pending() {
         store.acknowledge_mesh(old, revision).await.unwrap(),
         Applied::Empty.into()
     );
-    assert!(!store
-        .mesh_exclusion(target, || None)
-        .await
-        .unwrap()
-        .unwrap()
-        .pending
-        .contains(&old));
+    assert!(
+        !store
+            .mesh_exclusion(target, || None)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+            .contains(&old)
+    );
     remove_host(store, old).await;
     let successor = enrol_host(store, 77, 2, "new-survivor-key").await;
-    assert!(store
-        .mesh_exclusion(target, || None)
-        .await
-        .unwrap()
-        .unwrap()
-        .pending
-        .contains(&successor));
+    assert!(
+        store
+            .mesh_exclusion(target, || None)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+            .contains(&successor)
+    );
     group.close().await;
 }
 
@@ -432,11 +436,13 @@ async fn mesh_fence_survives_election_and_waits_for_ack_or_deadline() {
         leader.revoke_mesh(voter).await.unwrap(),
         Applied::Rejected(ErrorCode::Forbidden).into()
     );
-    assert!(leader
-        .mesh_exclusion(voter, || sample(1))
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        leader
+            .mesh_exclusion(voter, || sample(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         leader.revoke_mesh(target).await.unwrap(),
         Applied::Empty.into()
@@ -509,13 +515,15 @@ async fn mesh_fence_survives_election_and_waits_for_ack_or_deadline() {
             .unwrap(),
         Applied::Empty.into()
     );
-    assert!(group
-        .node(successor)
-        .mesh_exclusion(target, || None)
-        .await
-        .unwrap()
-        .unwrap()
-        .all_acknowledged());
+    assert!(
+        group
+            .node(successor)
+            .mesh_exclusion(target, || None)
+            .await
+            .unwrap()
+            .unwrap()
+            .all_acknowledged()
+    );
     group.close().await;
 }
 
@@ -625,18 +633,22 @@ async fn mesh_revocation_refuses_a_raft_learner() {
         .unwrap();
     let membership = store.view().await.unwrap().committed;
     assert!(membership.peers.contains_key(&learner.node_id));
-    assert!(membership
-        .voter_sets
-        .iter()
-        .all(|voters| !voters.contains(&learner.node_id)));
+    assert!(
+        membership
+            .voter_sets
+            .iter()
+            .all(|voters| !voters.contains(&learner.node_id))
+    );
     assert_eq!(
         store.revoke_mesh(learner).await.unwrap(),
         Applied::Rejected(ErrorCode::Forbidden).into()
     );
-    assert!(store
-        .mesh_exclusion(learner, || None)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .mesh_exclusion(learner, || None)
+            .await
+            .unwrap()
+            .is_none()
+    );
     group.close().await;
 }

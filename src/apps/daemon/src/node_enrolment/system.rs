@@ -7,8 +7,8 @@
 //! the connection; the machine then tries again later.
 
 use super::*;
-use canaverald::node_system::{ask, Answer, AskFailure, Hub, System, ANSWER_BYTES, LONGEST_CALL};
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use canaverald::node_system::{ANSWER_BYTES, Answer, AskFailure, Hub, LONGEST_CALL, System, ask};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::{collections::BTreeSet, future::Future};
 
 type Asked = canaverald::node_system::Request;

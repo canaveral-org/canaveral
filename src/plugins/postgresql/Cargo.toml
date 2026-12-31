@@ -1,0 +1,20 @@
+[package]
+name = "canaveral-plugin-postgresql"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "PostgreSQL for Canaveral"
+
+[package.metadata.canaveral]
+component = "plugin"
+# What no other part of Canaveral may name. See tools/ci/check-boundaries.mjs.
+words = ["postgres"]
+
+[dependencies]
+canaveral-plugin = { path = "../../core/plugins" }
+
+[lints]
+workspace = true

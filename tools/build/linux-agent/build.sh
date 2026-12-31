@@ -7,11 +7,17 @@
 set -euo pipefail
 out=${1:?usage: build.sh OUTPUT [PROBE]}
 probe=${2:-}
-[[ $(uname -sm) == 'Linux aarch64' ]] || { echo 'Requires ARM64 Linux' >&2; exit 1; }
-[[ ! -e $out ]] || { echo 'Choose a new output path' >&2; exit 1; }
+[[ $(uname -sm) == 'Linux aarch64' ]] || {
+  echo 'Requires ARM64 Linux' >&2; exit 1
+}
+[[ ! -e $out ]] || {
+  echo 'Choose a new output path' >&2; exit 1
+}
 out=$(realpath -m "$out")
 if [[ -n $probe ]]; then
-  [[ ! -e $probe ]] || { echo 'Choose a new probe path' >&2; exit 1; }
+  [[ ! -e $probe ]] || {
+    echo 'Choose a new probe path' >&2; exit 1
+  }
   probe=$(realpath -m "$probe")
 fi
 # Cargo reads rust-toolchain.toml from the working directory.

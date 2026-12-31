@@ -3,19 +3,19 @@ mod common;
 
 use canaveral_domain::*;
 use canaveral_store::{
+    OpenOptions, SqliteStore, StoreHealth, StoreMarker,
     replication::{
         ConsensusGate, FaultAction, MemoryNetwork, Peer, PeerIdentity, ReplicationOptions,
         TokioClock,
     },
-    OpenOptions, SqliteStore, StoreHealth, StoreMarker,
 };
 use canaverald::{
-    initialise, serve_ports, ApiPorts, BoundListener, CapabilityPorts, ControlSetReport,
-    Diagnostics, Limits, ListenConfig,
+    ApiPorts, BoundListener, CapabilityPorts, ControlSetReport, Diagnostics, Limits, ListenConfig,
+    initialise, serve_ports,
 };
 use futures_util::StreamExt;
-use reqwest::{header::HeaderMap, Client, Method};
-use serde_json::{json, Value};
+use reqwest::{Client, Method, header::HeaderMap};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
@@ -24,9 +24,8 @@ use std::{
 };
 use tokio::{net::TcpStream, sync::oneshot, task::JoinHandle};
 use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-    MaybeTlsStream, WebSocketStream,
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
 };
 use uuid::Uuid;
 
@@ -786,9 +785,11 @@ async fn forwarded_write_replays_after_lost_raft_reply() {
         .unwrap();
     leader
         .transition(
-            vec![[leader_identity.node_id, identity.node_id]
-                .into_iter()
-                .collect()],
+            vec![
+                [leader_identity.node_id, identity.node_id]
+                    .into_iter()
+                    .collect(),
+            ],
             added,
         )
         .await
@@ -899,7 +900,7 @@ async fn forwarded_write_replays_after_lost_raft_reply() {
 
 #[tokio::test]
 async fn production_relay_gate_refuses_ephemeral_submission() {
-    use canaverald::control_features::{require_ephemeral_clock, ControlFeatureRefusal};
+    use canaverald::control_features::{ControlFeatureRefusal, require_ephemeral_clock};
     use canaverald::control_membership::ControlRelayGate;
 
     let (path, _, store) = replicated_leader(Arc::new(ControlRelayGate)).await;
@@ -927,7 +928,7 @@ async fn production_relay_gate_refuses_ephemeral_submission() {
 
 #[tokio::test]
 async fn ephemeral_permit_requires_the_same_membership_at_submission() {
-    use canaverald::control_features::{require_ephemeral_clock, ControlFeatureRefusal};
+    use canaverald::control_features::{ControlFeatureRefusal, require_ephemeral_clock};
 
     struct ClockBoundSignIn;
     impl ConsensusGate for ClockBoundSignIn {
@@ -2847,7 +2848,7 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                             object: database_object(f.project, id(number)),
                             spec: DatabaseSpec {
                                 name: format!("database-{number}"),
-                                engine: DatabaseEngine::Sqlite,
+                                engine: PluginName::new("sqlite").unwrap(),
                                 server: None,
                             },
                             launch: None,
@@ -3515,14 +3516,7 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                         reply.code(ErrorCode::NotFound);
                     }
                 }
-                if !is_allowed(actor) {
-                    assert!(
-                        matches!(reply.status, 401 | 403 | 404),
-                        "{name} {} for {actor} failed outside authorization: {}",
-                        policy["scope"],
-                        reply.status
-                    );
-                } else {
+                if is_allowed(actor) {
                     match name {
                         "getOrganisationMember"
                         | "editOrganisationMember"
@@ -3549,6 +3543,13 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                         }
                         _ => {}
                     }
+                } else {
+                    assert!(
+                        matches!(reply.status, 401 | 403 | 404),
+                        "{name} {} for {actor} failed outside authorization: {}",
+                        policy["scope"],
+                        reply.status
+                    );
                 }
                 if reply.status == 404 && case.path.contains(&format!("/organisations/{}", f.org)) {
                     let missing = case.path.replace(
@@ -3943,10 +3944,12 @@ async fn origin_checks() {
         )
         .await;
     logged_out.assert_status(204);
-    assert!(logged_out.headers["set-cookie"]
-        .to_str()
-        .unwrap()
-        .contains("Max-Age=0"));
+    assert!(
+        logged_out.headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
     server.stop().await;
 }
 
@@ -4059,11 +4062,13 @@ async fn a_request_that_names_an_account_is_only_for_its_session() {
 async fn setup_credential_once() {
     let f = Fixture::build().await;
     let work = tempfile::tempdir().unwrap();
-    assert!(initialise(&*f.s, work.path(), "Again", "Again", false)
-        .await
-        .unwrap()
-        .setup_credential
-        .is_none());
+    assert!(
+        initialise(&*f.s, work.path(), "Again", "Again", false)
+            .await
+            .unwrap()
+            .setup_credential
+            .is_none()
+    );
     let server = f.serve().await;
     let path = "/auth/setup";
     let operation = Uuid::new_v4();
@@ -4294,15 +4299,17 @@ async fn non_loopback_requires_tls() {
     let Err(error) = result else {
         panic!("non-loopback plaintext listener was allowed")
     };
-    assert!(error
-        .to_string()
-        .contains("non-loopback listener requires TLS"));
+    assert!(
+        error
+            .to_string()
+            .contains("non-loopback listener requires TLS")
+    );
 }
 
 #[tokio::test]
 async fn api_does_not_serve_dashboard_assets() {
     use axum::{
-        body::{to_bytes, Body},
+        body::{Body, to_bytes},
         http::Request,
     };
     use hyper::service::Service;
@@ -4785,11 +4792,13 @@ async fn cli_edits_and_reads_resources() {
         call(&server, owner, &member_args, &["show", member]).await["role"],
         "member"
     );
-    assert!(call(&server, owner, &member_args, &["list"]).await["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["id"] == member));
+    assert!(
+        call(&server, owner, &member_args, &["list"]).await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == member)
+    );
     assert!(
         call(&server, owner, &member_args, &["audit"]).await["items"]
             .as_array()
@@ -4966,10 +4975,12 @@ async fn tls_sets_secure_cookie() {
         );
     let login = server.checked(request, Method::PUT, &path).await;
     login.assert_status(201);
-    assert!(login.headers["set-cookie"]
-        .to_str()
-        .unwrap()
-        .ends_with("; Secure"));
+    assert!(
+        login.headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .ends_with("; Secure")
+    );
     server.stop().await;
 }
 
@@ -5370,7 +5381,7 @@ async fn unanswered_watch_pings_release_the_stream_without_store_reads() {
         tokio::time::sleep(interval / 2).await;
     };
     assert_eq!(frame(&mut replacement).await["type"], "checkpoint");
-    for sequence in [1u64, 2] {
+    for sequence in [1_u64, 2] {
         let next = tokio::time::timeout(interval * 5, idle.next())
             .await
             .unwrap();
@@ -5779,9 +5790,11 @@ async fn edit_node_budget_refusal_matches_contract() {
         before.json()["cluster"]["reservationLimit"],
         MAX_NODE_RESERVATIONS
     );
-    assert!(before.json()["cluster"]
-        .get("failoverReservationSlots")
-        .is_none());
+    assert!(
+        before.json()["cluster"]
+            .get("failoverReservationSlots")
+            .is_none()
+    );
     let version = before.json()["version"].as_u64().unwrap();
     let zero = Resources::default();
     let cases = [
@@ -5826,8 +5839,8 @@ async fn edit_node_budget_refusal_matches_contract() {
             ErrorCode::InvalidFailoverReserve,
         ),
     ];
-    let problem = &contract()["components"]["responses"]["Problem422"]["content"]
-        ["application/problem+json"]["schema"];
+    let problem = &contract()["components"]["responses"]["Problem422"]["content"]["application/problem+json"]
+        ["schema"];
     for (permanent, failover_reserve, reason) in cases {
         let budgets = NodeBudgets {
             permanent,
@@ -6313,9 +6326,10 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     };
     let own = read(path.clone(), f.auth("project_key").clone()).await;
     assert_eq!(own.len(), 5);
-    assert!(own
-        .iter()
-        .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
+    assert!(
+        own.iter()
+            .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none())
+    );
     assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
     // What stops a machine from going down is for operators only.
     let maintenance = |auth: Auth| {
@@ -6337,9 +6351,11 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     assert_eq!(node["nodeId"], f.node.to_string());
     let leaving = node["leaving"].as_array().unwrap();
     assert_eq!(leaving.len(), 5);
-    assert!(leaving
-        .iter()
-        .all(|item| item["how"] == "ends" && item["work"].get("id").is_none()));
+    assert!(
+        leaving
+            .iter()
+            .all(|item| item["how"] == "ends" && item["work"].get("id").is_none())
+    );
     maintenance(f.auth("project_key").clone())
         .await
         .assert_status(404);
@@ -7020,7 +7036,7 @@ async fn the_cli_gives_a_service_internet_access_and_takes_it_away() {
         (vec!["internet-access", &object, "off", "--version=2"], None),
     ] {
         let scope = ["--organisation", &org, "--project", &project, "service"];
-        let args = [&["permanent"], &scope[..], &tail[..]].concat();
+        let args = [&["permanent"], &scope[..], (&*tail)].concat();
         let service = cli(&server, &session, &args).await;
         assert_eq!(
             service["spec"]["workload"]["config"].get("internetAccess"),
@@ -7080,12 +7096,16 @@ async fn permanent_partial_writes_require_versions_and_redact_write_only_receipt
         "web"
     );
     let conditions = current["conditions"].as_array().unwrap();
-    assert!(!conditions
-        .iter()
-        .any(|condition| condition["type"] == "reference_unresolved"));
-    assert!(!conditions
-        .iter()
-        .any(|condition| condition["type"] == "placement_blocked"));
+    assert!(
+        !conditions
+            .iter()
+            .any(|condition| condition["type"] == "reference_unresolved")
+    );
+    assert!(
+        !conditions
+            .iter()
+            .any(|condition| condition["type"] == "placement_blocked")
+    );
     assert_eq!(
         current["replicaSteps"],
         json!([
@@ -7112,9 +7132,11 @@ async fn permanent_partial_writes_require_versions_and_redact_write_only_receipt
     })), Some(1)).await;
     win.assert_status(200);
     let intent = win.json();
-    assert!(intent["spec"]["workload"]["config"]["boot"]
-        .get("image")
-        .is_none());
+    assert!(
+        intent["spec"]["workload"]["config"]["boot"]
+            .get("image")
+            .is_none()
+    );
     assert_eq!(
         intent["spec"]["workload"]["config"]["resources"]["cpuMillicores"],
         100
@@ -7324,9 +7346,11 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
             assert_eq!(shown["replicaSteps"], json!(expected), "{actor}");
             let conditions = shown["conditions"].as_array().unwrap();
             assert_eq!(conditions.contains(&blocked_condition), step == &blocked);
-            assert!(!conditions
-                .iter()
-                .any(|condition| condition["reason"] == "resolver_pending"));
+            assert!(
+                !conditions
+                    .iter()
+                    .any(|condition| condition["reason"] == "resolver_pending")
+            );
         }
     }
     // Pages carry the stored record, without the derived steps.
@@ -7341,11 +7365,13 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
         .await
         .json();
     assert!(page["items"][0].get("replicaSteps").is_none());
-    assert!(!page["items"][0]["conditions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|condition| condition["type"] == "placement_blocked"));
+    assert!(
+        !page["items"][0]["conditions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|condition| condition["type"] == "placement_blocked")
+    );
     server
         .send(
             Method::GET,
@@ -8757,6 +8783,8 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
+    let plugins = invoke(vec!["plugins".into()]).await;
+    assert_eq!(plugins["items"][0]["group"], "database");
 
     // A PostgreSQL database gets a server on a node that can hold it.
     let host = seed_database_host(&f).await.node_id.to_string();
@@ -8836,7 +8864,11 @@ async fn seed_database_host(f: &Fixture) -> NodeActor {
                     total_bytes: 64 << 30,
                     available_bytes: 64 << 30,
                 }),
-                features: SERVICE_FEATURES.map(String::from).into(),
+                features: SERVICE_FEATURES
+                    .into_iter()
+                    .chain(["postgresql"])
+                    .map(String::from)
+                    .collect(),
                 ..local.inventory
             },
             mesh_public_key: "database-fixture-key".into(),
@@ -8891,6 +8923,49 @@ async fn seed_database_host(f: &Fixture) -> NodeActor {
     )
     .await;
     host
+}
+
+#[tokio::test]
+async fn plugins_are_listed_and_only_a_listed_engine_makes_a_database() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let reply = server
+        .send(Method::GET, "/plugins", owner, None, None)
+        .await;
+    reply.assert_status(200);
+    let list = reply.json();
+    let listed: Vec<_> = list["items"].as_array().unwrap().iter().collect();
+    let built: Vec<_> = canaveral_plugins::registry().iter().collect();
+    assert_eq!(listed.len(), built.len());
+    for (index, (item, plugin)) in listed.iter().zip(built).enumerate() {
+        assert_eq!(item["name"], plugin.name);
+        assert_eq!(item["title"], plugin.title);
+        let served = item["capacity"].is_object();
+        assert_eq!(served, plugin.server.is_some());
+        // Without a machine, only one that needs a server is refused.
+        let path = format!(
+            "{}/databases/{}",
+            f.project_path(),
+            id(6090 + index as u128)
+        );
+        let body = json!({"name": format!("db-{index}"), "engine": plugin.name});
+        let made = server
+            .send(Method::PUT, &path, owner, Some(body), None)
+            .await;
+        if served {
+            made.code(ErrorCode::NoEligibleNode);
+        } else {
+            made.assert_status(201);
+        }
+    }
+    let path = format!("{}/databases/{}", f.project_path(), id(6099));
+    let unknown = json!({"name": "other", "engine": "not_plugged_in"});
+    server
+        .send(Method::PUT, &path, owner, Some(unknown), None)
+        .await
+        .code(ErrorCode::InvalidRequest);
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -8965,15 +9040,24 @@ async fn database_http_creates_starts_stops_and_deletes_a_server() {
     stopped.assert_status(200);
     assert_eq!(stopped.json()["runtime"]["state"], "stopped");
     assert_eq!(read().await["status"]["phase"], "stopping");
-    let started = set(true, Some(2)).await;
+    let start = || {
+        let body = json!({"running": true});
+        server.send_id(Method::PUT, &running, owner, Some(body), Some(2), id(6071))
+    };
+    let started = start().await;
     started.assert_status(200);
-    assert_eq!(started.json()["runtime"], created["runtime"]);
+    let started = started.json();
+    assert_eq!(started["runtime"], created["runtime"]);
     let deleting = server
         .send(Method::DELETE, &path, owner, None, Some(3))
         .await;
     deleting.assert_status(200);
     assert_eq!(deleting.json()["runtime"]["state"], "deleting");
     assert_eq!(read().await["status"]["phase"], "deleting");
+    // The same start again is a receipt, whatever became of the database.
+    let again = start().await;
+    again.assert_status(200);
+    assert_eq!(again.json(), started);
     server.stop().await;
 }
 
@@ -9192,11 +9276,13 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     let generation = submitted["generation"].as_u64().unwrap().to_string();
     assert_eq!(run(&owner, env(&["show", &request])).await["id"], request);
     let listed = run(&owner, env(&["list"])).await;
-    assert!(listed["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["id"] == request));
+    assert!(
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == request)
+    );
     assert!(run(&owner, env(&["explain", &request])).await.is_object());
     assert!(run(&operator, words(&["queue"])).await["waiting"].is_u64());
     let mut own = words(&["work", "--organisation", &org, "--project", &project]);

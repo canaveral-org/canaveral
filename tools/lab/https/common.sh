@@ -44,25 +44,39 @@ cleanup() {
     if ! compgen -G "$cgroup*" >/dev/null; then break; fi
     sleep .5
   done
-  if compgen -G "$cgroup*" >&2; then echo 'these cgroups remain' >&2; result=1; fi
+  if compgen -G "$cgroup*" >&2; then
+    echo 'these cgroups remain' >&2
+    result=1
+  fi
   awk -v root="$scratch/" 'index($2, root) == 1 {print $2}' /proc/self/mounts | sort -r | xargs -r -n1 umount -l || result=1
   for left in ${made[@]+"${made[@]}"}; do umount -l "$left" && rmdir "$left" || result=1; done
   rm -rf --one-file-system "$scratch" || result=1
   exit "$result"
 }
 trap cleanup EXIT
-fail() { printf 'https: %s\n' "$*" >&2; exit 1; }
-say() { step=$1; printf 'ASSERT %s (%ss)\n' "$1" "$SECONDS"; }
+fail() {
+  printf 'https: %s\n' "$*" >&2; exit 1
+}
+say() {
+  step=$1
+  printf 'ASSERT %s (%ss)\n' "$1" "$SECONDS"
+}
 wait_for() {
   local name=$1 limit=$((SECONDS + $2))
   shift 2
   until "$@" >/dev/null 2>"$scratch/wait.err"; do
-    if ((SECONDS >= limit)); then cat "$scratch/wait.err" >&2; fail "timed out: $name"; fi
+    if ((SECONDS >= limit)); then
+      cat "$scratch/wait.err" >&2
+      fail "timed out: $name"
+    fi
     sleep .5
   done
 }
 uuid() { cat /proc/sys/kernel/random/uuid; }
-in_ns() { local ns=$1; shift; nsenter --net="/run/netns/$ns" -- "$@"; }
+in_ns() {
+  local ns=$1; shift
+  nsenter --net="/run/netns/$ns" -- "$@"
+}
 
 for program in node go openssl jq nft conntrack ip nsenter curl mkfs.ext4; do
   command -v "$program" >/dev/null || fail "missing $program"

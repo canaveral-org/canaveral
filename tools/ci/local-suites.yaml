@@ -15,6 +15,8 @@ core/foundation:
     - run: cargo build -p canaveral-agent --features unverified-workspace --bin canaveral-agent-unverified-test --locked
     - run: cargo build -p canaveral-cli --locked
     - run: cargo test -p canaverald -p canaveral-domain-access -p canaveral-cli --locked
+    - run: cargo build -p canaverald --locked
+    - run: node tools/lab/local-cluster.mjs -- node tools/lab/local-cluster-failover.mjs
     - platform: Linux
       run: |-
         (
@@ -35,7 +37,7 @@ core/foundation:
     - run: cargo test -p canaverald --locked --lib seeded_hostile_frames -- --nocapture
     - platform: Linux
       env:
-        CANAVERAL_RFB_QEMU_REQUIRED: "1"
+        CANAVERAL_RFB_QEMU_REQUIRED: '1'
       run: cargo test -p canaverald --locked --test http display_qemu_software_smoke -- --nocapture
     - run: |-
         # The directory is there only while a socket or service of the system runs sshd.
@@ -48,7 +50,7 @@ core/foundation:
 core/foundation-store:
   platforms: [ubuntu-24.04, macos-15]
   steps:
-    - run: cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-store --all-features --locked
+    - run: cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-plugin -p canaveral-plugins -p canaveral-plugin-postgresql -p canaveral-plugin-sqlite -p canaveral-store --all-features --locked
     - run: node tools/ci/check-coverage.mjs --job core/foundation-store
 
 core/vm-driver:
@@ -62,7 +64,7 @@ core/vm-linux:
   requires: Requires swtpm.
   steps:
     - env:
-        CANAVERAL_REQUIRE_SWTPM: "1"
+        CANAVERAL_REQUIRE_SWTPM: '1'
       run: cargo test -p canaveral-vm --features testing --lib --test linux_driver --test native --locked
     - run: node tools/ci/check-coverage.mjs --job core/vm-linux
 
@@ -226,14 +228,14 @@ core/capability-agent:
   platforms: [ubuntu-24.04, macos-15]
   steps:
     - env:
-        RUST_TEST_NOCAPTURE: "1"
+        RUST_TEST_NOCAPTURE: '1'
       run: cargo test -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --locked
 
 core/capability-windows:
   platforms: [windows-2025]
   steps:
     - env:
-        RUST_TEST_NOCAPTURE: "1"
+        RUST_TEST_NOCAPTURE: '1'
       run: cargo test -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --locked
 
 core/storage-local:
@@ -282,7 +284,7 @@ core/project-network:
   platforms: [ubuntu-24.04, macos-15, windows-2025]
   steps:
     - env:
-        RUST_TEST_NOCAPTURE: "1"
+        RUST_TEST_NOCAPTURE: '1'
       run: cargo test -p canaveral-network --lib --locked
     - run: node tools/ci/check-coverage.mjs --job core/project-network
 
@@ -291,7 +293,7 @@ core/project-network-native:
   requires: Disposable Linux guest with iproute2, nftables, iptables, iputils-ping, iputils-arping, tcpdump and conntrack.
   steps:
     - env:
-        CNV_NETWORK_FIXTURE: "1"
+        CNV_NETWORK_FIXTURE: '1'
       run: cargo test -p canaveral-network --features native-fixture --test project_network_native --locked
     - run: node tools/ci/check-coverage.mjs --job core/project-network-native
 

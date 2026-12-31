@@ -12,14 +12,14 @@ use canaveral_console::{
     },
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, Secret};
+use canaveral_sdk::{Secret, testing::FakeResponse};
 use common::{
-    click, dialog_open, focused, open, operations, press, retype, settle, spoken, visit, Fixture,
+    Fixture, click, dialog_open, focused, open, operations, press, retype, settle, spoken, visit,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, test::TestWindowExt as _,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Ada Example, signed in, on the Account screen.
 async fn on_account(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
@@ -256,7 +256,7 @@ async fn closing_the_dialog_while_sending_keeps_the_outcome(cx: &mut TestAppCont
     drop(dialog);
     // The submit button cannot be used twice.
     cx.update_window(window, |_, window, cx| {
-        canaveral_console::kit::close_dialog(window, cx)
+        canaveral_console::kit::close_dialog(window, cx);
     })
     .unwrap();
     assert!(!dialog_open(cx, window));
@@ -431,7 +431,7 @@ async fn a_change_with_a_secret_is_not_kept_after_its_dialog(cx: &mut TestAppCon
     let id = cx.update(|cx| dialog.read(cx).mutation()).unwrap();
     drop(dialog);
     cx.update_window(window, |_, window, cx| {
-        canaveral_console::kit::close_dialog(window, cx)
+        canaveral_console::kit::close_dialog(window, cx);
     })
     .unwrap();
     assert!(!dialog_open(cx, window));
@@ -458,7 +458,7 @@ async fn a_change_with_a_secret_is_not_kept_after_its_dialog(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 async fn a_long_one_time_credential_keeps_the_saved_button_in_view(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, test::TestWindowExt as _, VisualTestContext};
+    use gpui_kit::{VisualTestContext, px, size, test::TestWindowExt as _};
 
     let (_, window, _) = on_account(cx).await;
     cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));

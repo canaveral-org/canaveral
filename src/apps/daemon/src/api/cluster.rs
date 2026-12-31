@@ -10,12 +10,13 @@
 
 mod direct;
 mod metrics;
+mod plugins;
 pub(super) mod system;
 
 pub use direct::machine_router;
 
-use super::{body, input::name, input::Decoded, required, Binding, Endpoint, Ids, Read, State};
-use crate::{auth::token_verifier, diagnostics, ApiResult};
+use super::{Binding, Endpoint, Ids, Read, State, body, input::Decoded, input::name, required};
+use crate::{ApiResult, auth::token_verifier, diagnostics};
 use axum::{extract::Request, http::Method, response::Response};
 use canaveral_api::OperationId;
 use canaveral_domain::{
@@ -78,6 +79,7 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::RemoveNode, Endpoint::RemoveNode),
     (OperationId::GetNodeDefaults, Endpoint::NodeDefaults),
     (OperationId::SetNodeDefaults, Endpoint::NodeDefaults),
+    (OperationId::ListPlugins, Endpoint::Plugins),
     (OperationId::ListSettings, Endpoint::Settings),
     (OperationId::ChangeSetting, Endpoint::Settings),
     (OperationId::ListNodeSettings, Endpoint::NodeSettings),
@@ -188,6 +190,11 @@ pub(super) async fn query<S: Store>(
         | Endpoint::NodeHardware
         | Endpoint::NodeNetwork => {
             Read::Response(system::look(state, endpoint, actor, ids, query).await?)
+        }
+        Endpoint::Plugins => {
+            // For whoever may read their own account, as getOpenApi.
+            state.read(actor, QueryKind::Me).await?;
+            Read::Response(plugins::list())
         }
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),
         Endpoint::Diagnostics => Read::Response(diagnostics::get(state, actor).await?),
@@ -399,15 +406,14 @@ pub(super) async fn mutation(
         (RemoveNode | JoinToken, &Method::DELETE)
         | (
             Installation | Node | NodeDefaults | NodeIdentity | Settings | NodeSettings
-            | ProjectSettings,
+            | ProjectSettings | RecoveryKey,
             &Method::PATCH,
         )
         | (
             JoinToken | RecoveryKey | NodePlacement | PriorityLevels | PriorityMaximum
             | WorkPriority,
             &Method::PUT,
-        )
-        | (RecoveryKey, &Method::PATCH) => Ok(decode(endpoint, method, ids, node, request).await),
+        ) => Ok(decode(endpoint, method, ids, node, request).await),
         _ => Err(Box::new(request)),
     }
 }

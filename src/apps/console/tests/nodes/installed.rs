@@ -1,7 +1,7 @@
-use canaveral_sdk::{types::NodeDefaultsPatch, ErrorCode, ListOptions};
+use canaveral_sdk::{ErrorCode, ListOptions, types::NodeDefaultsPatch};
 
-use super::{click, common, retype, visit, Route, TestAppContext};
-use common::daemon::{shows, wait_for_screen, Installation};
+use super::{Route, TestAppContext, click, common, retype, visit};
+use common::daemon::{Installation, shows, wait_for_screen};
 
 #[gpui_kit::test]
 async fn the_control_node_can_be_renamed_and_join_defaults_changed(cx: &mut TestAppContext) {

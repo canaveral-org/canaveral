@@ -1,12 +1,12 @@
-use super::capabilities::{decode_call, receive_text, send, SOCKET_SEND_TIMEOUT};
 use super::State;
-use crate::{access, access::TargetGrant, DisplayImage};
+use super::capabilities::{SOCKET_SEND_TIMEOUT, decode_call, receive_text, send};
+use crate::{DisplayImage, access, access::TargetGrant};
 use axum::extract::ws::{Message, WebSocket};
-use canaveral_capability::{DisplayFrame, DisplayFrames, Operation, CHUNK_BYTES};
+use canaveral_capability::{CHUNK_BYTES, DisplayFrame, DisplayFrames, Operation};
 use canaveral_domain::{ErrorCode, Store};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
-use tokio::time::{timeout, Duration, Instant};
+use tokio::time::{Duration, Instant, timeout};
 
 pub(super) const SUBPROTOCOL: &str = "canaveral.display.v1";
 const FRAME_WINDOW: u32 = access::DISPLAY_FRAME_BYTES as u32;
@@ -128,10 +128,10 @@ async fn wait_for_viewer_close(socket: &mut WebSocket) -> Result<(), ErrorCode> 
             Some(Ok(Message::Text(text)))
                 if matches!(serde_json::from_str(&text), Ok(Control::Close)) =>
             {
-                return Ok(())
+                return Ok(());
             }
             Some(Ok(Message::Text(_) | Message::Binary(_))) => {
-                return Err(ErrorCode::InvalidRequest)
+                return Err(ErrorCode::InvalidRequest);
             }
             _ => return Ok(()),
         }
@@ -201,7 +201,7 @@ async fn send_message(socket: &mut impl DisplayOutput, message: Message) -> Resu
     timeout(SOCKET_SEND_TIMEOUT, socket.send_image_part(message))
         .await
         .map_err(|_| ErrorCode::CapabilityDeadlineExceeded)?
-        .map_err(|_| ErrorCode::CapabilityChannelLost)
+        .map_err(|()| ErrorCode::CapabilityChannelLost)
 }
 
 #[cfg(test)]

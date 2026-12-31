@@ -3,12 +3,12 @@ mod common;
 
 use canaveral_mobile::*;
 use common::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use uuid::Uuid;
 
 type Machine = Assignment<IosDevice>;
@@ -348,9 +348,11 @@ fn unavailable_selection_lists_usable_pairs_before_provisioning() {
         .unwrap_err();
     assert_eq!(error.code, Code::NotOffered);
     assert!(error.message.contains("does not list support"));
-    assert!(error
-        .message
-        .contains(&format!("Available pairs: {PHONE} / {RUNTIME}")));
+    assert!(
+        error
+            .message
+            .contains(&format!("Available pairs: {PHONE} / {RUNTIME}"))
+    );
     assert!(!world.storage(mine.machine_id).exists());
     assert_eq!(world.calls(" create "), 0);
     assert_eq!(world.boots(), 0);
@@ -718,7 +720,7 @@ fn every_open_question_keeps_a_lost_simulator() {
         |lab, mine| lab.world.set_simulator_state(mine.machine_id, "Booted"),
         |lab, mine| {
             lab.world
-                .set_simulator_state(mine.machine_id, "Shutting Down")
+                .set_simulator_state(mine.machine_id, "Shutting Down");
         },
         |lab, mine| lab.world.kill_supervisor(mine.machine_id, true),
         |lab, mine| lab.world.set_simulator_state(mine.machine_id, "Booting"),
@@ -991,7 +993,7 @@ fn a_removal_is_on_record_before_anything_is_deleted() {
     let (mine, lab) = lab_stopped();
     let journal = lab.world.journal(mine.machine_id, "deletion.json");
     assert_eq!(lab.phase(&mine), Phase::Stopped);
-    let on_record = journal.clone();
+    let on_record = journal;
     lab.world.during(" delete ", move || {
         assert_eq!(read(&on_record)["request"], json!(Uuid::nil()));
     });

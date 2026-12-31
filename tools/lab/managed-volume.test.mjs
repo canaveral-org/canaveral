@@ -1,17 +1,28 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import test from 'node:test';
+
 import { check, main, serviceSpec, volumeSpec } from './managed-volume.mjs';
 
 const run = '0123456789abcdef';
 const node = '10000000-0000-4000-8000-000000000001';
 const volume = '10000000-0000-4000-8000-000000000002';
 const image = '10000000-0000-4000-8000-000000000003';
-const uuid = n => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const payload = serviceSpec('seed', volume, image, 'aarch64', run).workload.config.containers[0].args[1];
+const uuid = (n) => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const payload = serviceSpec('seed', volume, image, 'aarch64', run).workload.config.containers[0]
+  .args[1];
 const shells = ['/bin/sh', '/bin/dash'].filter(existsSync);
 const volumeMount = '40 30 7:3 / /data rw,nosuid,nodev,noexec,relatime - ext4 /proc/self/fd/9 rw';
 
@@ -21,28 +32,39 @@ function guest(t, shell = '/bin/sh') {
   const root = mkdtempSync(join(tmpdir(), 'managed-volume-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const data = join(root, 'data');
-  for (const name of ['data', 'kernel', 'bin']) mkdirSync(join(root, name));
+  for (const name of ['data', 'kernel', 'bin']) {
+    mkdirSync(join(root, name));
+  }
   writeFileSync(join(root, 'bin', 'sleep'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(root, 'bin', 'sleep'), 0o755);
   const flushed = join(root, 'flushed');
-  const flush = status => {
-    writeFileSync(join(root, 'bin', 'fsync'), `#!/bin/sh\necho "$1" >>'${flushed}'\nexit ${status}\n`);
+  const flush = (status) => {
+    writeFileSync(
+      join(root, 'bin', 'fsync'),
+      `#!/bin/sh\necho "$1" >>'${flushed}'\nexit ${status}\n`,
+    );
     chmodSync(join(root, 'bin', 'fsync'), 0o755);
   };
   flush(0);
   let script = payload;
-  for (const [line, path] of [['data=/data', data], ['mounts=/proc/self/mountinfo', join(root, 'mountinfo')],
-    ['kernel=/proc/sys/kernel/random', join(root, 'kernel')]]) {
+  for (const [line, path] of [
+    ['data=/data', data],
+    ['mounts=/proc/self/mountinfo', join(root, 'mountinfo')],
+    ['kernel=/proc/sys/kernel/random', join(root, 'kernel')],
+  ]) {
     assert.ok(script.includes(`\n${line}\n`), line);
     script = script.replace(line, `${line.split('=')[0]}='${path}'`);
   }
   let instances = 0;
   const start = (stage, { boot = uuid(900), value, owner = run, mount = volumeMount } = {}) => {
     writeFileSync(join(root, 'mountinfo'), `30 1 254:1 / / ro - erofs root ro\n${mount}\n`);
-    writeFileSync(join(root, 'kernel', 'boot_id'), boot + '\n');
-    writeFileSync(join(root, 'kernel', 'uuid'), uuid(++instances) + '\n');
-    const out = spawnSync(shell, ['-c', script, 'managed-volume', stage, owner, ...(value ? [value] : [])],
-      { encoding: 'utf8', env: { PATH: `${join(root, 'bin')}:/usr/bin:/bin` }, timeout: 30_000 });
+    writeFileSync(join(root, 'kernel', 'boot_id'), `${boot}\n`);
+    writeFileSync(join(root, 'kernel', 'uuid'), `${uuid(++instances)}\n`);
+    const out = spawnSync(
+      shell,
+      ['-c', script, 'managed-volume', stage, owner, ...(value ? [value] : [])],
+      { encoding: 'utf8', env: { PATH: `${join(root, 'bin')}:/usr/bin:/bin` }, timeout: 30_000 },
+    );
     assert.equal(out.stderr, '');
     return { code: out.status, stdout: out.stdout, line: JSON.parse(out.stdout) };
   };
@@ -50,10 +72,20 @@ function guest(t, shell = '/bin/sh') {
   return { data, start, flush, flushes, file: join(data, 'value') };
 }
 
-const capture = (stdout, extra) => [{
-  replica: 0, state: 'running', ...extra,
-  members: [{ member: 'probe', stdout: { text: stdout.replaceAll('\n', '\\u{a}'), truncated: false }, stderr: { text: '', truncated: false } }],
-}];
+const capture = (stdout, extra) => [
+  {
+    replica: 0,
+    state: 'running',
+    ...extra,
+    members: [
+      {
+        member: 'probe',
+        stdout: { text: stdout.replaceAll('\n', '\\u{a}'), truncated: false },
+        stderr: { text: '', truncated: false },
+      },
+    ],
+  },
+];
 
 function lifecycle(t, shell) {
   const g = guest(t, shell);
@@ -67,12 +99,17 @@ function lifecycle(t, shell) {
   const restart = g.start('restart', { value });
   const revision = g.start('revision', { value });
   const reboot = g.start('revision', { value, boot: uuid(901) });
-  for (const later of [restart, revision, reboot])
+  for (const later of [restart, revision, reboot]) {
     assert.deepEqual([later.code, later.line.status, later.line.value], [0, 'read', value]);
+  }
   assert.equal(restart.line.previous, exit.line.instance);
   assert.equal(readFileSync(g.file, 'utf8'), written);
-  return { seed: capture(seed.stdout), restart: capture(restart.stdout), revision: capture(revision.stdout),
-    reboot: capture(reboot.stdout) };
+  return {
+    seed: capture(seed.stdout),
+    restart: capture(restart.stdout),
+    revision: capture(revision.stdout),
+    reboot: capture(reboot.stdout),
+  };
 }
 
 test('managed volume help scopes the volume and uses permanent service commands', () => {
@@ -80,7 +117,10 @@ test('managed volume help scopes the volume and uses permanent service commands'
   const help = spawnSync(process.execPath, [tool, '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0, help.stderr);
   assert.equal(help.stderr, '');
-  const commands = help.stdout.split('\n').map(line => line.trim()).filter(line => line.startsWith('cvl '));
+  const commands = help.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('cvl '));
   const scope = '--organisation ORG_ID --project PROJECT_ID';
   assert.deepEqual(commands, [
     `cvl volume ${scope} create VOLUME_ID --spec VOLUME_SPEC`,
@@ -90,7 +130,7 @@ test('managed volume help scopes the volume and uses permanent service commands'
   ]);
 });
 
-test('managed volume probe writes once and rereads through restart, revision and reboot', t => {
+test('managed volume probe writes once and rereads through restart, revision and reboot', (t) => {
   for (const shell of shells) {
     const result = check(run, lifecycle(t, shell));
     assert.equal(result.payload, 'consistent');
@@ -100,17 +140,31 @@ test('managed volume probe writes once and rereads through restart, revision and
 });
 
 test('managed volume specs declare one volume at /data within the command limits', () => {
-  assert.deepEqual(volumeSpec(node), { sizeBytes: 16777216, placement: { kind: 'local', nodeId: node } });
-  for (const [stage, policy] of [['seed', 'never'], ['restart', 'always'], ['revision', 'always']]) {
-    const spec = serviceSpec(stage, volume, image, 'aarch64', run, stage === 'seed' ? undefined : uuid(1));
+  assert.deepEqual(volumeSpec(node), {
+    sizeBytes: 16_777_216,
+    placement: { kind: 'local', nodeId: node },
+  });
+  for (const [stage, policy] of [
+    ['seed', 'never'],
+    ['restart', 'always'],
+    ['revision', 'always'],
+  ]) {
+    const spec = serviceSpec(
+      stage,
+      volume,
+      image,
+      'aarch64',
+      run,
+      stage === 'seed' ? undefined : uuid(1),
+    );
     const [container, ...more] = spec.workload.config.containers;
     assert.equal(more.length, 0);
     assert.deepEqual(container.volumes, [{ id: volume, destination: '/data' }]);
     assert.equal(container.restartPolicy, policy);
     const words = [...container.command, ...container.args];
-    assert.ok(words.every(word => Buffer.byteLength(word) <= 4096));
-    assert.ok(Buffer.byteLength(words.join('')) <= 16384);
-    assert.ok(Buffer.byteLength(JSON.stringify(spec, null, 2)) <= 16384);
+    assert.ok(words.every((word) => Buffer.byteLength(word) <= 4096));
+    assert.ok(Buffer.byteLength(words.join('')) <= 16_384);
+    assert.ok(Buffer.byteLength(JSON.stringify(spec, null, 2)) <= 16_384);
   }
   assert.throws(() => serviceSpec('revision', volume, image, 'aarch64', run), /value/);
   assert.throws(() => serviceSpec('seed', volume, image, 'arm64', run), /ARCHITECTURE/);
@@ -118,7 +172,7 @@ test('managed volume specs declare one volume at /data within the command limits
   assert.throws(() => main(['seed', volume]), /Usage/);
 });
 
-test('a first write or restart mark that cannot be flushed is refused', t => {
+test('a first write or restart mark that cannot be flushed is refused', (t) => {
   const g = guest(t);
   const seed = g.start('seed');
   assert.deepEqual(g.flushes(), [`${g.file}.new`, g.data]);
@@ -133,10 +187,10 @@ test('a first write or restart mark that cannot be flushed is refused', t => {
   failing.flush(0);
   assert.equal(failing.start('seed').line.reason, 'not-fresh');
   // The container's seccomp rules refuse sync(2).
-  assert.doesNotMatch(payload.replace(/^#.*$/gm, ''), /\bsync\b/);
+  assert.doesNotMatch(payload.replaceAll(/^#.*$/gm, ''), /\bsync\b/);
 });
 
-test('later stages refuse missing, corrupt, wrong-run or replaced data and never recreate it', t => {
+test('later stages refuse missing, corrupt, wrong-run or replaced data and never recreate it', (t) => {
   const g = guest(t);
   const value = g.start('seed').line.value;
   const good = readFileSync(g.file, 'utf8');
@@ -144,19 +198,24 @@ test('later stages refuse missing, corrupt, wrong-run or replaced data and never
     ['missing', null],
     ['corrupt', ''],
     ['corrupt', good.slice(0, -10)],
-    ['corrupt', good + 'tail'],
+    ['corrupt', `${good}tail`],
     ['corrupt', good.replace('managed-volume-1', 'other')],
     ['wrong-run', good.replace(run, 'fedcba9876543210')],
     ['changed', good.replace(value, uuid(77))],
   ];
   for (const [reason, content] of cases) {
-    if (content === null) rmSync(g.file);
-    else writeFileSync(g.file, content);
+    if (content === null) {
+      rmSync(g.file);
+    } else {
+      writeFileSync(g.file, content);
+    }
     for (const stage of ['restart', 'revision']) {
       const out = g.start(stage, { value });
       assert.deepEqual([out.code, out.line.status, out.line.reason], [3, 'refused', reason]);
       assert.deepEqual(readdirSync(g.data), content === null ? [] : ['value']);
-      if (content !== null) assert.equal(readFileSync(g.file, 'utf8'), content);
+      if (content !== null) {
+        assert.equal(readFileSync(g.file, 'utf8'), content);
+      }
     }
   }
   const again = g.start('seed');
@@ -164,7 +223,7 @@ test('later stages refuse missing, corrupt, wrong-run or replaced data and never
   assert.equal(readFileSync(g.file, 'utf8'), good.replace(value, uuid(77)));
 });
 
-test('a plain or fixed directory, another filesystem or data in the image is not a volume', t => {
+test('a plain or fixed directory, another filesystem or data in the image is not a volume', (t) => {
   const empty = guest(t);
   const refused = empty.start('seed', { mount: '' });
   assert.deepEqual([refused.code, refused.line.reason], [3, 'not-a-volume']);
@@ -192,34 +251,82 @@ test('a plain or fixed directory, another filesystem or data in the image is not
   }
 });
 
-test('managed volume check rejects incomplete or inconsistent stages', t => {
+test('managed volume check rejects incomplete or inconsistent stages', (t) => {
   const good = lifecycle(t);
   const edit = (stage, change) => {
     const copy = structuredClone(good);
     const stream = copy[stage][0].members[0].stdout;
     const line = JSON.parse(stream.text.split('\\u{a}')[0]);
     change(line);
-    stream.text = JSON.stringify(line) + '\\u{a}';
+    stream.text = `${JSON.stringify(line)}\\u{a}`;
     return copy;
   };
   const seedLine = good.seed[0].members[0].stdout.text;
   const cases = [
-    [edit('seed', line => { line.status = 'read'; }), /first write/],
+    [
+      edit('seed', (line) => {
+        line.status = 'read';
+      }),
+      /first write/,
+    ],
     [{ ...good, seed: capture((seedLine + seedLine).replaceAll('\\u{a}', '\n')) }, /first write/],
     [{ ...good, restart: good.revision }, /another run or stage/],
-    [edit('restart', line => { line.status = 'restarting'; }), /no reread/],
-    [edit('restart', line => { delete line.previous; }), /earlier instance/],
-    [edit('restart', line => { line.previousBoot = uuid(5); }), /earlier instance/],
-    [edit('revision', line => { line.value = uuid(6); }), /value the seed wrote/],
-    [edit('revision', line => { line.run = 'fedcba9876543210'; }), /another run/],
-    [edit('revision', line => { line.status = 'refused'; line.reason = 'missing'; }), /refused, missing/],
-    [edit('revision', line => { line.device = '254:2'; }), /incomplete/],
+    [
+      edit('restart', (line) => {
+        line.status = 'restarting';
+      }),
+      /no reread/,
+    ],
+    [
+      edit('restart', (line) => {
+        delete line.previous;
+      }),
+      /earlier instance/,
+    ],
+    [
+      edit('restart', (line) => {
+        line.previousBoot = uuid(5);
+      }),
+      /earlier instance/,
+    ],
+    [
+      edit('revision', (line) => {
+        line.value = uuid(6);
+      }),
+      /value the seed wrote/,
+    ],
+    [
+      edit('revision', (line) => {
+        line.run = 'fedcba9876543210';
+      }),
+      /another run/,
+    ],
+    [
+      edit('revision', (line) => {
+        line.status = 'refused';
+        line.reason = 'missing';
+      }),
+      /refused, missing/,
+    ],
+    [
+      edit('revision', (line) => {
+        line.device = '254:2';
+      }),
+      /incomplete/,
+    ],
     [{ ...good, reboot: good.revision }, /did not boot again/],
-    [edit('reboot', line => { line.instance = JSON.parse(seedLine.split('\\u{a}')[0]).instance; }), /same instance/],
+    [
+      edit('reboot', (line) => {
+        line.instance = JSON.parse(seedLine.split('\\u{a}')[0]).instance;
+      }),
+      /same instance/,
+    ],
     [{ ...good, reboot: [{ replica: 0, state: 'tail_gone' }] }, /no output/],
     [{ ...good, reboot: capture('not json\n') }, /unreadable/],
     [{ ...good, reboot: capture('') }, /nothing printed/],
   ];
-  for (const [captures, why] of cases) assert.throws(() => check(run, captures), why);
+  for (const [captures, why] of cases) {
+    assert.throws(() => check(run, captures), why);
+  }
   assert.throws(() => check('fedcba9876543210', good), /another run/);
 });

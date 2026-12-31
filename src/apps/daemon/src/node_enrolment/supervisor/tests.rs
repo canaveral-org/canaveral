@@ -1,9 +1,9 @@
 use super::*;
 use canaveral_vm::{
-    testing::MemoryDriver, Architecture, Boot, BootDisk, ContinuousInstant, Driver, Network,
-    SupervisorToken, VmSpec, VmState,
+    Architecture, Boot, BootDisk, ContinuousInstant, Driver, Network, SupervisorToken, VmSpec,
+    VmState, testing::MemoryDriver,
 };
-use rustix::process::{kill_process, waitpid, Pid, Signal, WaitOptions};
+use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
 use std::fs;
 use std::process::{Child, Command};
 use std::thread;

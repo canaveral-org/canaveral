@@ -2,13 +2,13 @@
 //! connection is one connection to a healthy copy, through the API.
 
 use super::{
-    completion,
-    context::{describe, Place, Scope},
-    read_credential, Api, Failure, Output,
+    Api, Failure, Output, completion,
+    context::{Place, Scope, describe},
+    read_credential,
 };
 use canaveral_sdk::{
-    collect_pages, types::ServiceResource, CanaveralClient, Credentials, ListOptions, LocalPort,
-    LocalPortError, LocalPortEvent, ServicePortAddress,
+    CanaveralClient, Credentials, ListOptions, LocalPort, LocalPortError, LocalPortEvent,
+    ServicePortAddress, collect_pages, types::ServiceResource,
 };
 use clap::Args;
 use serde_json::json;
@@ -87,28 +87,27 @@ impl Connect {
         }
         let mut local = opened?;
         let (address, name) = (local.address(), &target.name);
-        match output {
-            Output::Json => println!(
+        if matches!(output, Output::Json) {
+            println!(
                 "{}",
                 json!({ "address": address, "url": format!("http://{address}") })
-            ),
+            );
+        } else {
             // For a person, whatever other formats lists have.
-            _ => {
-                // The same name can be in another project, and nothing on the
-                // command line says for certain which one this is.
-                let place = match api.led().project {
-                    Some(_) => format!(
-                        " in {}",
-                        describe(api, scope.organisation, scope.project).await
-                    ),
-                    None => String::new(),
-                };
-                println!(
-                    "{address} now reaches port {} of {name}{place}. Press Ctrl+C to stop.\n\
-                     For a website, open http://{address}",
-                    target.address.port_name
-                );
-            }
+            // The same name can be in another project, and nothing on the
+            // command line says for certain which one this is.
+            let place = match api.led().project {
+                Some(_) => format!(
+                    " in {}",
+                    describe(api, scope.organisation, scope.project).await
+                ),
+                None => String::new(),
+            };
+            println!(
+                "{address} now reaches port {} of {name}{place}. Press Ctrl+C to stop.\n\
+                 For a website, open http://{address}",
+                target.address.port_name
+            );
         }
         while let Some(event) = local.event().await {
             match (event, output) {
@@ -122,7 +121,7 @@ impl Connect {
                     Failure::from(error)
                 ),
                 (LocalPortEvent::Connected, Output::Json) => {
-                    eprintln!("{}", json!({ "event": "connected" }))
+                    eprintln!("{}", json!({ "event": "connected" }));
                 }
                 (LocalPortEvent::Connected, _) => eprintln!("Connected to {name} again."),
             }
@@ -198,27 +197,26 @@ impl Connect {
             .containers
             .iter()
             .flat_map(|one| &one.ports);
-        let port = match &self.port {
-            Some(name) => ports
+        let port = if let Some(name) = &self.port {
+            ports
                 .find(|port| port.name == *name)
-                .ok_or(crate::local("the service has no port with that name"))?,
-            None => {
-                let mut open = ports.filter(|port| port.clients == Some(true));
-                match (open.next(), open.next()) {
-                    (Some(port), None) => port,
-                    (None, _) => {
-                        return Err(crate::local(
-                            "no port of this service is open to clients; set \"clients\": true \
-                             on a port in the service's spec, or list it under clients in its \
-                             stack file",
-                        ));
-                    }
-                    (Some(_), Some(_)) => {
-                        return Err(crate::local(
-                            "several ports of this service are open to clients; name the one \
-                             you want after the service",
-                        ));
-                    }
+                .ok_or(crate::local("the service has no port with that name"))?
+        } else {
+            let mut open = ports.filter(|port| port.clients == Some(true));
+            match (open.next(), open.next()) {
+                (Some(port), None) => port,
+                (None, _) => {
+                    return Err(crate::local(
+                        "no port of this service is open to clients; set \"clients\": true \
+                         on a port in the service's spec, or list it under clients in its \
+                         stack file",
+                    ));
+                }
+                (Some(_), Some(_)) => {
+                    return Err(crate::local(
+                        "several ports of this service are open to clients; name the one \
+                         you want after the service",
+                    ));
                 }
             }
         };

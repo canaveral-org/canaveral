@@ -5,10 +5,11 @@
 //! surrender needs a fresh journal or a journal keyed by epoch.
 
 use crate::{
-    database::{decode, encode, raft_state, sql_error, sql_index, Database, OpenMode},
+    OpenError, StoreMarker,
+    database::{Database, OpenMode, decode, encode, raft_state, sql_error, sql_index},
     raft::{self, Entry, LogId, Membership, Payload},
-    replication::{clock_rates, CommittedMaintenanceOffer, LogPosition, RenewalInstant},
-    snapshot, OpenError, StoreMarker,
+    replication::{CommittedMaintenanceOffer, LogPosition, RenewalInstant, clock_rates},
+    snapshot,
 };
 use canaveral_domain::{StorageResult, StoreError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
@@ -315,8 +316,8 @@ mod publish;
 mod seed;
 pub(crate) use clock::forget_copied_clocks;
 pub use learner::create_learner;
-pub use publish::{publication_target, publish, PublishReceipt, TARGET_DIRECTORY, TARGET_NAME};
-pub use seed::{prepare_seed, PreparedSeed, ReplayGate, SeedReceipt};
+pub use publish::{PublishReceipt, TARGET_DIRECTORY, TARGET_NAME, publication_target, publish};
+pub use seed::{PreparedSeed, ReplayGate, SeedReceipt, prepare_seed};
 
 fn log_key(position: LogPosition) -> (u64, Uuid, u64) {
     (position.term, position.leader, position.index)

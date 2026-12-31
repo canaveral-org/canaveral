@@ -1,11 +1,11 @@
 use super::{
-    invalid, refused, unavailable, AppliedTrust, Channel, Peer, PeerIdentity, ReceiveFrames,
-    SendFrames, Task, Transport, DIAL_TIMEOUT, MAX_FRAME_BYTES,
+    AppliedTrust, Channel, DIAL_TIMEOUT, MAX_FRAME_BYTES, Peer, PeerIdentity, ReceiveFrames,
+    SendFrames, Task, Transport, invalid, refused, unavailable,
 };
 use rustls::{
+    ClientConfig, RootCertStore, ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime},
     server::WebPkiClientVerifier,
-    ClientConfig, RootCertStore, ServerConfig,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},

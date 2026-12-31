@@ -1,4 +1,4 @@
-use crate::{backoff::retry_after_delay, ErrorCode, UncertainMutationError};
+use crate::{ErrorCode, UncertainMutationError, backoff::retry_after_delay};
 use serde_json::Value;
 use std::{fmt, net::SocketAddr, sync::Arc, time::Duration};
 

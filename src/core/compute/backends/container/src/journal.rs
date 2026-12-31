@@ -1,7 +1,7 @@
 use crate::Error;
 use rustix::fs::{self, FlockOperation, Mode, OFlags, XattrFlags};
 use rustix::io::Errno;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -80,7 +80,7 @@ fn extended_acl(file: &File) -> Result<bool, Error> {
     }
 
     // Darwin extended ACLs can grant access despite 0700 or 0600 mode.
-    // The File owns the live descriptor and acl_free releases the result.
+    // SAFETY: the File owns the live descriptor and the call takes only integers.
     let acl = unsafe { acl_get_fd_np(file.as_raw_fd(), ACL_TYPE_EXTENDED) };
     if acl.is_null() {
         let error = std::io::Error::last_os_error();
@@ -89,6 +89,7 @@ fn extended_acl(file: &File) -> Result<bool, Error> {
         } else {
             Err(error.into())
         }
+    // SAFETY: `acl` is the non-null ACL returned above, and it is freed only here.
     } else if unsafe { acl_free(acl) } == 0 {
         Ok(true)
     } else {

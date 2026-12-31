@@ -1,11 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use canaveral_vm::{
-    first_boot::FirstBoot,
-    qemu::{Config, Firmware, LastingDisk, QemuDriver},
     Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle, LastingBoot,
     Limits, NamespaceLink, Network, Observation, ReservedRun, RunRef, StopOutcome, SupervisorToken,
     VmSpec, VmState,
+    first_boot::FirstBoot,
+    qemu::{Config, Firmware, LastingDisk, QemuDriver},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -480,7 +480,7 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
             network(&format!("/run/netns/{}", link.workload))
         );
 
-        let limit = Instant::now() + Duration::from_secs(900);
+        let limit = Instant::now() + Duration::from_mins(15);
         while link.ssh(&key, address, "true").is_none() {
             assert!(
                 Instant::now() < limit,

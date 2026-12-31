@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime},
@@ -20,12 +20,12 @@ use std::{
 
 use rustix::{
     buffer::spare_capacity,
-    fs::{getxattr, renameat_with, setxattr, RenameFlags, XattrFlags, CWD},
+    fs::{CWD, RenameFlags, XattrFlags, getxattr, renameat_with, setxattr},
 };
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::{source, Offer, Problem, Refusal, Source, Track};
+use super::{Offer, Problem, Refusal, Source, Track, source};
 
 const IDENTIFIER: &str = "com.canaveral.console";
 const EXECUTABLE: &str = "Contents/MacOS/canaveral-console";
@@ -129,7 +129,7 @@ impl Installed {
             .map_err(|_| changed())?
             .filter_map(|entry| Some(entry.ok()?.path()))
             .collect();
-        let [app] = &entries[..] else {
+        let [app] = &*entries else {
             return Err(changed());
         };
         let staged = self.staged(work.path());
@@ -202,18 +202,18 @@ impl Quitting {
     /// Stops a download or an installation. When this returns, the new app has
     /// started or the older one is in its place, and no exchange follows.
     pub fn stop(&self) {
-        self.0 .0.store(true, Ordering::SeqCst);
+        self.0.0.store(true, Ordering::SeqCst);
         drop(self.hold());
     }
 
     pub(super) fn asked(&self) -> bool {
-        self.0 .0.load(Ordering::SeqCst)
+        self.0.0.load(Ordering::SeqCst)
     }
 
     /// Held during what quitting has to wait for: a download, which it stops,
     /// and an exchange of the apps until that is final.
     pub(super) fn hold(&self) -> MutexGuard<'_, ()> {
-        self.0 .1.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.1.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -328,7 +328,7 @@ fn is_work(path: &Path) -> bool {
 /// Removes what an update left behind when the Mac stopped in the middle of it.
 /// A day is longer than any update takes.
 fn remove_abandoned(directory: &Path) {
-    let day = Duration::from_secs(24 * 60 * 60);
+    let day = Duration::from_hours(24);
     let old = |path: &Path| {
         let metadata = fs::symlink_metadata(path).ok()?;
         let age = SystemTime::now().duration_since(metadata.modified().ok()?);

@@ -1,6 +1,6 @@
 use super::Failure;
 use canaveral_sdk::CanaveralClient;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::Arc;

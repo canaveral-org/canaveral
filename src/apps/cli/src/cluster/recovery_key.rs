@@ -4,11 +4,11 @@
 
 use super::{Api, Failure};
 use crate::local;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use canaveral_sdk::{Body, Credentials};
 use clap::Subcommand;
 use ed25519_dalek::{Signer, SigningKey};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     io::Write,
@@ -379,7 +379,7 @@ fn open_key_text(path: &Path, take_ownership: bool) -> Result<String, Failure> {
 #[cfg(unix)]
 fn claim(file: &std::fs::File) -> Result<(), Failure> {
     use rustix::{
-        fs::{fchmod, fchown, Mode},
+        fs::{Mode, fchmod, fchown},
         process::{getegid, geteuid},
     };
     fchown(file, Some(geteuid()), Some(getegid()))
@@ -950,11 +950,13 @@ mod request_tests {
         let new = NewKey::File(Some(path.clone()));
         assert!(create(&api, &session, new).await.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);
-        assert!(!fake
-            .requests()
-            .iter()
-            .skip(2)
-            .any(|request| request.operation == "registerRecoveryKey"));
+        assert!(
+            !fake
+                .requests()
+                .iter()
+                .skip(2)
+                .any(|request| request.operation == "registerRecoveryKey")
+        );
 
         // A refused registration keeps the complete key file it wrote: the
         // CLI reports its path and never deletes it.

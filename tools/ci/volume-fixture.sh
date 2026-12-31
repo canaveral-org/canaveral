@@ -28,7 +28,7 @@ cleanup() {
   done
   # One whose mount failed. The others left with their mount.
   for device in "${devices[@]}"; do
-    if sudo -n losetup --noheadings --output BACK-FILE "$device" 2>/dev/null | grep -qF "${images:?}/"; then
+    if sudo -n losetup --noheadings --output BACK-FILE "$device" 2>/dev/null | grep -F "${images:?}/" >/dev/null; then
       sudo -n losetup --detach "$device"
     fi
   done

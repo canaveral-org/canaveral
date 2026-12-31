@@ -8,7 +8,7 @@ mod counters;
 use std::time::{Duration, SystemTime};
 
 use canaveral_console::{
-    api::{live, Live, Session},
+    api::{Live, Session, live},
     bridge,
     model::{
         errors,
@@ -17,10 +17,10 @@ use canaveral_console::{
         session::{self as model, SignedOut},
     },
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
+use canaveral_sdk::{ErrorCode, testing::FakeResponse, types::Id};
 use common::{
-    click_within, open, operations, organisations_state, press, retype, screen_title, settle,
-    spoken, state, visit, Fixture, BUILDER, LAB, PROJECT, SERVICE, WEB,
+    BUILDER, Fixture, LAB, PROJECT, SERVICE, WEB, click_within, open, operations,
+    organisations_state, press, retype, screen_title, settle, spoken, state, visit,
 };
 use gpui_kit::TestAppContext;
 use serde_json::json;
@@ -638,7 +638,7 @@ async fn a_lost_connection_makes_what_was_read_due(cx: &mut TestAppContext) {
             fixture.api.disconnect("getMe");
             for _ in 0..2 {
                 cx.update(|cx| {
-                    Session::global(cx).update(cx, |session, cx| session.refresh_me(cx))
+                    Session::global(cx).update(cx, |session, cx| session.refresh_me(cx));
                 });
                 settle(cx);
             }
@@ -774,7 +774,7 @@ async fn a_profile_switch_drops_the_old_result(cx: &mut TestAppContext) {
     // The other profile's installation has not answered yet.
     let answer = fixture.api.reply_later("getMe");
     cx.update(|cx| {
-        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx))
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx));
     });
     cx.run_until_parked();
     assert_eq!(organisations_state(cx), LiveState::SignedOut);
@@ -972,7 +972,7 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
         }
         let sign_in = fixture.api.reply_later("getMe");
         cx.update(|cx| {
-            Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx))
+            Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx));
         });
         assert_eq!(
             cx.update(|cx| shell.read(cx).screens().name(route, cx)),

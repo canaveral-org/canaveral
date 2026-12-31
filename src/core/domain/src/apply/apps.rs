@@ -128,21 +128,20 @@ pub(in crate::apply) fn show(
     if !offer.opens {
         return Err(ErrorCode::AppTargetInvalid.into());
     }
-    let app = match get(&OwnerView::reader(reader), project, service_id)? {
-        Some(app) => ShownApp {
+    let app = if let Some(app) = get(&OwnerView::reader(reader), project, service_id)? {
+        ShownApp {
             tile: tile.clone(),
             ..app
-        },
-        None => {
-            if list(reader, project)?.len() >= MAX_SHOWN_APPS {
-                return Err(ErrorCode::AppLimit.into());
-            }
-            ShownApp {
-                tile: tile.clone(),
-                favourites: BTreeSet::new(),
-                report: None,
-                history: AppHistory::begin(&offer.health, now),
-            }
+        }
+    } else {
+        if list(reader, project)?.len() >= MAX_SHOWN_APPS {
+            return Err(ErrorCode::AppLimit.into());
+        }
+        ShownApp {
+            tile: tile.clone(),
+            favourites: BTreeSet::new(),
+            report: None,
+            history: AppHistory::begin(&offer.health, now),
         }
     };
     Ok(written(project, service_id, Some(app)))

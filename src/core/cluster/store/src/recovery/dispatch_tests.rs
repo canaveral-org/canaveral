@@ -5,7 +5,7 @@
 //! support afresh and commits a capability of its own.
 
 use super::*;
-use crate::replication::{control_state, MembershipError, Peer};
+use crate::replication::{MembershipError, Peer, control_state};
 use std::time::Duration;
 
 /// The renewal policy with lease-aware membership, as the daemon can run

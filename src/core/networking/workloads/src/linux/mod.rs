@@ -117,7 +117,7 @@ impl Tool {
             }
             None => Stdio::null(),
         };
-        let tool = self.path.file_name().unwrap_or_default();
+        let tool = self.path.display();
         let mut child = Process::new(&self.path)
             .env_clear()
             .args(args)
@@ -130,7 +130,7 @@ impl Tool {
             })
             .spawn()
             .inspect_err(|error| {
-                fixture_note(format_args!("{tool:?} spawn failed: {:?}", error.kind()))
+                fixture_note(format_args!("{tool} spawn failed: {:?}", error.kind()));
             })?;
         let until = Instant::now() + TOOL_BUDGET;
         let status = loop {
@@ -140,7 +140,7 @@ impl Tool {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 result => {
-                    fixture_note(format_args!("{tool:?} wait failed or expired: {result:?}"));
+                    fixture_note(format_args!("{tool} wait failed or expired: {result:?}"));
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(Error::Engine);
@@ -148,11 +148,11 @@ impl Tool {
             }
         };
         if !status.success() {
-            fixture_note(format_args!("{tool:?} exited with {status}"));
+            fixture_note(format_args!("{tool} exited with {status}"));
             return Err(Error::Engine);
         }
         if output.metadata()?.len() > MAX_CAPTURES {
-            fixture_note(format_args!("{tool:?} output exceeded capture bound"));
+            fixture_note(format_args!("{tool} output exceeded capture bound"));
             return Err(Error::Engine);
         }
         output.rewind()?;
@@ -188,8 +188,8 @@ impl NetNamespace {
         {
             return Err(Error::Engine);
         }
-        // NS_GET_NSTYPE operates on nsfs descriptors and returns the clone
-        // type directly. The request has no argument or userspace buffer.
+        // SAFETY: NS_GET_NSTYPE operates on nsfs descriptors and returns the clone type directly.
+        // The request has no argument or userspace buffer.
         if unsafe { ioctl(self.0.as_raw_fd(), NS_GET_NSTYPE) } != CLONE_NEWNET {
             return Err(Error::Engine);
         }
@@ -493,7 +493,11 @@ impl Linux {
         if link.ifalias.as_deref() != Some(&names.label) || !link.is_kind("bridge") {
             fixture_note(format_args!(
                 "bridge {} read-back: expected bridge with matching alias; kind matches={}, alias present={}, alias matches={}",
-                names.bridge, link.is_kind("bridge"), link.ifalias.is_some(), link.ifalias.as_deref() == Some(&names.label)));
+                names.bridge,
+                link.is_kind("bridge"),
+                link.ifalias.is_some(),
+                link.ifalias.as_deref() == Some(&names.label)
+            ));
             return Err(Error::Engine);
         }
         Ok(true)
@@ -515,8 +519,13 @@ impl Linux {
         {
             fixture_note(format_args!(
                 "port {} read-back: expected owned veth on {}; kind matches={}, alias present={}, alias matches={}, master matches={}",
-                port.name, names.bridge, link.is_kind("veth"), link.ifalias.is_some(),
-                link.ifalias.as_deref() == Some(&names.port_label(port)), link.master.as_deref() == Some(&names.bridge)));
+                port.name,
+                names.bridge,
+                link.is_kind("veth"),
+                link.ifalias.is_some(),
+                link.ifalias.as_deref() == Some(&names.port_label(port)),
+                link.master.as_deref() == Some(&names.bridge)
+            ));
             return Err(Error::Engine);
         }
         Ok(true)
@@ -686,7 +695,11 @@ impl Linux {
         if !matches!(verified, Ok(true)) && fixture_diagnostics() {
             // Generated syntax only. Never dump a foreign ruleset or the tool environment.
             let prefix = String::from_utf8_lossy(&content.as_bytes()[..content.len().min(8192)]);
-            fixture_note(format_args!("nft apply or verification failed for {}; rendered ({} bytes, up to 8192 shown):\n{prefix}", names.bridge, content.len()));
+            fixture_note(format_args!(
+                "nft apply or verification failed for {}; rendered ({} bytes, up to 8192 shown):\n{prefix}",
+                names.bridge,
+                content.len()
+            ));
         }
         if verified? {
             Ok(())
@@ -733,7 +746,10 @@ impl Linux {
                     (family, value)
                 })
                 .collect();
-            fixture_note(format_args!("nft {} read-back: expected bridge and inet signature {signature}; read family and digest {observed:?}", names.bridge));
+            fixture_note(format_args!(
+                "nft {} read-back: expected bridge and inet signature {signature}; read family and digest {observed:?}",
+                names.bridge
+            ));
         }
         Ok(verified)
     }
@@ -752,7 +768,7 @@ impl Linux {
             let address = SocketAddrV4::new(inventory.subnet.gateway(), self.config.dns_port);
             let bind = move || {
                 let socket = UdpSocket::bind(address).inspect_err(|error| {
-                    fixture_note(format_args!("resolver bind failed: {:?}", error.kind()))
+                    fixture_note(format_args!("resolver bind failed: {:?}", error.kind()));
                 })?;
                 socket.set_nonblocking(true)?;
                 Ok(Listener {
@@ -1265,7 +1281,11 @@ impl Engine for Linux {
             _ => self.verified(&names, after, PortReadBack::All)?,
         };
         if !verified {
-            fixture_note(format_args!("{} held: expected an up, owned bridge, the intended nft tables, and {} up, owned ports", names.bridge, after.endpoints.len()));
+            fixture_note(format_args!(
+                "{} held: expected an up, owned bridge, the intended nft tables, and {} up, owned ports",
+                names.bridge,
+                after.endpoints.len()
+            ));
             return Ok(Confirmation::Unknown);
         }
         self.bind_resolver(after)?;
@@ -1770,9 +1790,7 @@ fn tool_output_stays_in_memory() {
     );
     file.write_all(b"table").unwrap();
     file.rewind().unwrap();
-    let mut read = String::new();
-    file.read_to_string(&mut read).unwrap();
-    assert_eq!(read, "table");
+    assert_eq!(std::io::read_to_string(file).unwrap(), "table");
 }
 
 #[test]
@@ -1803,8 +1821,10 @@ fn routed_dns_listeners_share_a_changed_public_resolver_list() {
                 .collect::<Vec<_>>()
         );
     }
-    assert!(server
-        .use_public_resolvers(&[[127, 0, 0, 1].into()])
-        .is_err());
+    assert!(
+        server
+            .use_public_resolvers(&[[127, 0, 0, 1].into()])
+            .is_err()
+    );
     assert_eq!(listener.upstream.resolvers.read().unwrap().len(), 2);
 }

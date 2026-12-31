@@ -1,16 +1,16 @@
 use crate::local;
 use canaveral_sdk::{
-    generate_credential, setup_account_id,
-    stored::{
-        read_ca_certificate, read_credential, ProfileName, ProfileStore, SessionStore, StoreError,
-    },
     ApiOrigin, Body, Call, CanaveralClient, CertificateProblem, ClientOptions, ConfigError,
     CredentialKind, Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
+    generate_credential, setup_account_id,
+    stored::{
+        ProfileName, ProfileStore, SessionStore, StoreError, read_ca_certificate, read_credential,
+    },
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use context::{ContextFile, Led, Place, Reference};
 use render::{Format, View};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fmt,
     io::{ErrorKind, IsTerminal},
@@ -27,7 +27,7 @@ mod backup;
 mod client_connect;
 #[path = "cluster/cluster.rs"]
 mod cluster;
-pub mod completion;
+pub(crate) mod completion;
 #[path = "access/context.rs"]
 mod context;
 #[path = "storage/database.rs"]
@@ -59,13 +59,15 @@ mod output;
 mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
+#[path = "cluster/plugins.rs"]
+mod plugins;
 #[path = "cluster/priority.rs"]
 mod priority;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
 #[path = "compute/reference.rs"]
 mod reference;
-pub mod render;
+pub(crate) mod render;
 #[path = "access/resources.rs"]
 mod resources;
 #[path = "compute/rollback.rs"]
@@ -100,7 +102,7 @@ mod wait;
 mod work;
 
 #[derive(Clone, Copy, ValueEnum)]
-pub enum Output {
+pub(crate) enum Output {
     /// Tables on a terminal, and indented JSON in a pipe or a file
     Text,
     /// Tables, also in a pipe or a file
@@ -111,7 +113,7 @@ pub enum Output {
 
 #[derive(Parser)]
 #[command(name = "canaveral", version, about, arg_required_else_help = true)]
-pub struct Args {
+pub(crate) struct Args {
     #[arg(long, global = true, value_enum, default_value = "text")]
     pub output: Output,
     #[arg(
@@ -193,6 +195,8 @@ enum Operation {
         #[command(subcommand)]
         command: settings::Settings,
     },
+    /// List what can be plugged in, such as the kinds of databases.
+    Plugins,
     /// Install Canaveral OS on a machine.
     Os {
         #[command(subcommand)]
@@ -451,14 +455,14 @@ enum Operation {
 
 impl Args {
     /// How a person sees the result of the command.
-    pub fn view(&self) -> View {
+    pub(crate) fn view(&self) -> View {
         let listing = match &self.command {
             Operation::Openapi => return View::Document,
             Operation::Use(_) => return View::Sentence(context::sentence),
             Operation::Status => return View::Text(overview::show),
             Operation::Work { .. } => return View::Text(work::show),
             Operation::RecoveryKey { command } if command.prints_document() => {
-                return View::Document
+                return View::Document;
             }
             Operation::Node { command, .. } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
@@ -470,6 +474,7 @@ impl Args {
             } => command.listing(project.is_some()),
             Operation::Project { command, .. } => command.listing(),
             Operation::App { command, .. } => command.listing(),
+            Operation::Plugins => Some(&plugins::PLUGINS),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => return command.view(),
             Operation::Secret { command, .. } => command.listing(),
@@ -492,7 +497,7 @@ impl Args {
 /// A refusal as the API reported it, or as the CLI reports one that it found
 /// before it sent the request.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Refusal {
+pub(crate) struct Refusal {
     pub code: ErrorCode,
     /// The HTTP status of the refusal.
     pub status: u16,
@@ -516,7 +521,7 @@ impl Refusal {
     }
 
     /// The problem that `canaveral auth` reports without a stored session.
-    pub fn unauthenticated() -> Self {
+    pub(crate) fn unauthenticated() -> Self {
         Self::local(ErrorCode::Unauthenticated, 401, "Authentication required")
     }
 
@@ -584,7 +589,7 @@ impl fmt::Display for Refusal {
 /// The start of a machine or of a service that a change was for. A repeat must
 /// name it, or it would be a new change after a restart.
 #[derive(Clone, Debug)]
-pub enum Start {
+pub(crate) enum Start {
     Machine(Uuid),
     /// A service that never started has none.
     Service(Option<String>),
@@ -603,7 +608,7 @@ impl fmt::Display for Start {
 pub(crate) const NO_START: &str = "none";
 
 #[derive(Debug)]
-pub enum Failure {
+pub(crate) enum Failure {
     Api(Refusal),
     LastProjectAdmin(Refusal),
     /// A setting was refused; `allowed` says what can be chosen.
@@ -643,7 +648,7 @@ pub enum Failure {
     Unsettled {
         id: Uuid,
         message: String,
-        cause: Option<Box<Failure>>,
+        cause: Option<Box<Self>>,
     },
     /// The image can't run as asked. Says what to do about it.
     Image(String),
@@ -693,7 +698,7 @@ pub enum Failure {
         delete: Option<(Uuid, Option<String>)>,
         /// The service may be stopped now.
         down: bool,
-        cause: Option<Box<Failure>>,
+        cause: Option<Box<Self>>,
     },
 }
 
@@ -723,7 +728,7 @@ impl Failure {
         self
     }
 
-    pub fn exit_code(&self) -> u8 {
+    pub(crate) fn exit_code(&self) -> u8 {
         match self {
             Self::Command(code) => *code,
             Self::UpgradePreviewIncomplete(_) => 9,
@@ -765,7 +770,7 @@ impl Failure {
         }
     }
 
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         match self {
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
@@ -1347,17 +1352,16 @@ fn open(
     ca_cert: Option<&Path>,
     operation_id: Option<Uuid>,
 ) -> Result<(Api, Option<Signing>), Failure> {
-    let (store, url, signing) = match session_file {
-        Some(file) => (SessionStore::new(file), url, None),
-        None => {
-            let profiles = ProfileStore::shared()?;
-            let name = match profile {
-                Some(name) => ProfileName::new(name)?,
-                None => ProfileName::default_profile(),
-            };
-            let (url, signing) = Signing::open(profiles, name, profile.is_some(), url)?;
-            (signing.profiles.session(&signing.name), url, Some(signing))
-        }
+    let (store, url, signing) = if let Some(file) = session_file {
+        (SessionStore::new(file), url, None)
+    } else {
+        let profiles = ProfileStore::shared()?;
+        let name = match profile {
+            Some(name) => ProfileName::new(name)?,
+            None => ProfileName::default_profile(),
+        };
+        let (url, signing) = Signing::open(profiles, name, profile.is_some(), url)?;
+        (signing.profiles.session(&signing.name), url, Some(signing))
     };
     let saved = signing
         .as_ref()
@@ -1370,7 +1374,7 @@ fn open(
     Ok((api, signing))
 }
 
-pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
+pub(crate) async fn run(args: Args) -> Result<Option<Value>, Failure> {
     if let Operation::Mcp(options) = args.command {
         let url = args.api.unwrap_or_else(local_api);
         let api = connect(url, args.ca_cert.as_deref(), None, mcp::limits)?;
@@ -1439,6 +1443,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
         Operation::Settings { command } => command.run(&api).await?,
+        Operation::Plugins => plugins::list(&api).await?,
         Operation::Setup {
             credential_file,
             password_file,
@@ -1507,18 +1512,17 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             account_id,
             password_file,
         } => {
-            let (account_id, prompt) = match account_id {
-                Some(id) => (id, "Password: ".to_owned()),
-                None => {
-                    let last = signing
-                        .as_ref()
-                        .map_or(Ok(None), |it| it.last_account(client.origin()))?
-                        .ok_or(local(
-                            "this profile has not signed in here before. Give the account ID that \
-                         `canaveral setup` printed",
-                        ))?;
-                    (last, format!("Password of account {last}: "))
-                }
+            let (account_id, prompt) = if let Some(id) = account_id {
+                (id, "Password: ".to_owned())
+            } else {
+                let last = signing
+                    .as_ref()
+                    .map_or(Ok(None), |it| it.last_account(client.origin()))?
+                    .ok_or(local(
+                        "this profile has not signed in here before. Give the account ID that \
+                     `canaveral setup` printed",
+                    ))?;
+                (last, format!("Password of account {last}: "))
             };
             let password = secret(password_file.as_deref(), &prompt)?;
             let body = json!({
@@ -1987,7 +1991,7 @@ mod outcome_tests {
         assert_eq!(open(Some("lab"), None), (address, Some(ca)));
         // Another address is another cluster, and none is the local default.
         let elsewhere = Some("https://other.example/".to_owned());
-        assert_eq!(open(None, elsewhere.as_deref()), (elsewhere.clone(), None));
+        assert_eq!(open(None, elsewhere.as_deref()), (elsewhere, None));
         assert_eq!(open(None, None), (None, None));
     }
 
@@ -2015,9 +2019,11 @@ mod outcome_tests {
         assert_eq!(problem["operationId"], json!(id));
         assert_eq!(problem["apiCode"], "unavailable");
         assert_eq!(problem["status"], 503);
-        assert!(failure
-            .to_string()
-            .contains(&format!("--operation-id {id}")));
+        assert!(
+            failure
+                .to_string()
+                .contains(&format!("--operation-id {id}"))
+        );
 
         // A proxy's answer without a problem, and a timeout.
         fake.reply(
@@ -2060,9 +2066,11 @@ mod outcome_tests {
         let failure = api.send(api.client.sign_out()).await.unwrap_err();
         assert_eq!(failure.exit_code(), 8);
         assert_eq!(failure.json()["operationId"], Value::Null);
-        assert!(failure
-            .to_string()
-            .ends_with("Read the current state before you repeat it."));
+        assert!(
+            failure
+                .to_string()
+                .ends_with("Read the current state before you repeat it.")
+        );
     }
 }
 
@@ -2167,7 +2175,7 @@ mod input_tests {
         let mut unknown = spec.clone();
         unknown["placement"]["future"] = json!(1);
         assert!(decode_known::<VolumeCreate>(&unknown).is_none());
-        unknown = spec.clone();
+        unknown = spec;
         unknown["future"] = json!(1);
         assert!(decode_known::<VolumeCreate>(&unknown).is_none());
         assert!(decode_known::<VolumeCreate>(&json!({"sizeBytes": 1024})).is_none());
@@ -2175,7 +2183,7 @@ mod input_tests {
         let limits = json!({"projectRoutes": 1, "projectConnections": 1, "nodeListeners": 1,
             "nodeConnections": 1, "nodeRefreshesPerFiveSeconds": 1});
         assert!(decode_known::<IngressLimits>(&limits).is_some());
-        let mut null = limits.clone();
+        let mut null = limits;
         null["connectionIdleSeconds"] = json!(null);
         assert!(decode_known::<IngressLimits>(&null).is_some());
     }

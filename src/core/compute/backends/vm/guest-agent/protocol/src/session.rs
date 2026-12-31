@@ -31,7 +31,7 @@
 
 use crate::{Binding, Fault, Message, Result, Side, StreamBinding, StreamEvent, VERSION};
 use canaveral_capability::{
-    ContractVersion, Error, Reply, ReplyValidator, Request, StreamRole, Verifier, CHUNK_BYTES,
+    CHUNK_BYTES, ContractVersion, Error, Reply, ReplyValidator, Request, StreamRole, Verifier,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -194,7 +194,7 @@ impl Session {
             | Message::StreamWriteDrained { id }
                 if self.locally_aborting(*id) =>
             {
-                return Err(Fault::Unexpected)
+                return Err(Fault::Unexpected);
             }
             _ => {}
         }

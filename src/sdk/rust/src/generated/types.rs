@@ -7,7 +7,7 @@
 //! holds the rules that map a schema to a type.
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
-#![allow(clippy::all)]
+#![allow(clippy::all, clippy::nursery, clippy::pedantic, clippy::restriction, reason = "A generator owns this file")]
 
 use serde::{Deserialize, Serialize};
 
@@ -2852,12 +2852,7 @@ impl Fits for DatabaseDisk {
     }
 }
 
-string_enum! {
-    DatabaseEngine {
-        Postgresql => "postgresql",
-        Sqlite => "sqlite",
-    }
-}
+pub type DatabaseEngine = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatabasePage {
@@ -8195,7 +8190,7 @@ pub struct PermanentServiceConfig {
     #[serde(rename = "containers")]
     pub containers: Vec<PermanentContainer>,
     #[serde(rename = "engine", default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<PermanentServiceConfigEngine>,
+    pub engine: Option<String>,
     #[serde(rename = "internetAccess", default, skip_serializing_if = "Option::is_none")]
     pub internet_access: Option<bool>,
     #[serde(rename = "replicas")]
@@ -8220,12 +8215,6 @@ string_enum! {
     PermanentServiceConfigArchitecture {
         Aarch64 => "aarch64",
         X8664 => "x86_64",
-    }
-}
-
-string_enum! {
-    PermanentServiceConfigEngine {
-        Postgresql => "postgresql",
     }
 }
 
@@ -8428,6 +8417,7 @@ string_enum! {
         CapacityHeld => "capacity_held",
         ArchitectureMismatch => "architecture_mismatch",
         InsufficientBudget => "insufficient_budget",
+        ExecutorCapacity => "executor_capacity",
         ImageSourceNotAllowed => "image_source_not_allowed",
         ImagesUnresolved => "images_unresolved",
         VolumeUnavailable => "volume_unavailable",
@@ -8611,6 +8601,131 @@ string_enum! {
         InsufficientFailoverReserve => "insufficient_failover_reserve",
         AssignmentAlreadyReserved => "assignment_already_reserved",
         ReservationLimitExceeded => "reservation_limit_exceeded",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Plugin {
+    #[serde(rename = "actions")]
+    pub actions: Vec<String>,
+    #[serde(rename = "cannot")]
+    pub cannot: Vec<PluginCannotItem>,
+    #[serde(rename = "capacity", default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<PluginCapacity>,
+    #[serde(rename = "endpoints")]
+    pub endpoints: Vec<PluginEndpointsItem>,
+    #[serde(rename = "group")]
+    pub group: String,
+    #[serde(rename = "longestName")]
+    pub longest_name: u64,
+    #[serde(rename = "name")]
+    pub name: PluginName,
+    #[serde(rename = "summary")]
+    pub summary: String,
+    #[serde(rename = "title")]
+    pub title: String,
+    #[serde(rename = "version", default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl Fits for Plugin {
+    fn fits(&self) -> bool {
+        true
+            && self.actions.fits()
+            && self.cannot.fits()
+            && self.capacity.fits()
+            && self.endpoints.fits()
+            && self.group.fits()
+            && self.longest_name.fits()
+            && self.name.fits()
+            && self.summary.fits()
+            && self.title.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginCannotItem {
+    #[serde(rename = "action")]
+    pub action: String,
+    #[serde(rename = "reason")]
+    pub reason: String,
+}
+
+impl Fits for PluginCannotItem {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.reason.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginCapacity {
+    #[serde(rename = "least")]
+    pub least: PluginRoom,
+    #[serde(rename = "usual")]
+    pub usual: PluginRoom,
+}
+
+impl Fits for PluginCapacity {
+    fn fits(&self) -> bool {
+        true
+            && self.least.fits()
+            && self.usual.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginEndpointsItem {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "port")]
+    pub port: u64,
+    #[serde(rename = "speaks")]
+    pub speaks: String,
+}
+
+impl Fits for PluginEndpointsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.port.fits()
+            && self.speaks.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginList {
+    #[serde(rename = "items")]
+    pub items: Vec<Plugin>,
+}
+
+impl Fits for PluginList {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+pub type PluginName = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginRoom {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: u64,
+}
+
+impl Fits for PluginRoom {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.memory_bytes.fits()
+            && self.size_bytes.fits()
     }
 }
 
@@ -11108,6 +11223,8 @@ string_enum! {
         StartingCopy => "starting_copy",
         Readiness => "readiness",
         ExtraCapacity => "extra_capacity",
+        ExecutorCapacity => "executor_capacity",
+        ExecutorSlotHeld => "executor_slot_held",
         Removal => "removal",
         Restoring => "restoring",
     }
@@ -13571,7 +13688,6 @@ pub fn round_trip(
         "PermanentRouteConfigListenerTcp" => again::<PermanentRouteConfigListenerTcp>(value),
         "PermanentServiceConfig" => again::<PermanentServiceConfig>(value),
         "PermanentServiceConfigArchitecture" => again::<PermanentServiceConfigArchitecture>(value),
-        "PermanentServiceConfigEngine" => again::<PermanentServiceConfigEngine>(value),
         "PermanentServicePort" => again::<PermanentServicePort>(value),
         "PermanentState" => again::<PermanentState>(value),
         "PermanentVmBoot" => again::<PermanentVmBoot>(value),
@@ -13594,6 +13710,13 @@ pub fn round_trip(
         "PlacementNode" => again::<PlacementNode>(value),
         "PlacementProblem" => again::<PlacementProblem>(value),
         "PlacementProblemCode" => again::<PlacementProblemCode>(value),
+        "Plugin" => again::<Plugin>(value),
+        "PluginCannotItem" => again::<PluginCannotItem>(value),
+        "PluginCapacity" => again::<PluginCapacity>(value),
+        "PluginEndpointsItem" => again::<PluginEndpointsItem>(value),
+        "PluginList" => again::<PluginList>(value),
+        "PluginName" => again::<PluginName>(value),
+        "PluginRoom" => again::<PluginRoom>(value),
         "PriorityDefaults" => again::<PriorityDefaults>(value),
         "PriorityLevel" => again::<PriorityLevel>(value),
         "PriorityLevelId" => again::<PriorityLevelId>(value),

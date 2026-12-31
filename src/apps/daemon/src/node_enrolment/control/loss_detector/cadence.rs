@@ -293,18 +293,22 @@ async fn the_leader_records_loss_and_places_within_a_second_of_admission() {
     assert_eq!(silences.len(), 3);
     assert!(preparation[1] >= silences[0] && preparation[2] < silences[2]);
     assert_eq!(script.times(Event::Silence(3)), [silences[2]]);
-    assert!(gaps(&silences)
-        .iter()
-        .all(|gap| *gap >= HEARTBEAT_INTERVAL && *gap < HEARTBEAT_INTERVAL + SLACK));
+    assert!(
+        gaps(&silences)
+            .iter()
+            .all(|gap| *gap >= HEARTBEAT_INTERVAL && *gap < HEARTBEAT_INTERVAL + SLACK)
+    );
     let suspect = silences[2];
     assert!(suspect >= Duration::from_secs(15) && suspect < Duration::from_secs(15) + SLACK);
 
     // A refused loss is retried about once a second, never in a tight loop.
     let refused = script.times(Event::LossRefused);
     assert!(refused[0] >= suspect && refused[0] < suspect + SLACK);
-    assert!(gaps(&refused)
-        .iter()
-        .all(|gap| *gap >= LOSS_RETRY && *gap < LOSS_RETRY + SLACK));
+    assert!(
+        gaps(&refused)
+            .iter()
+            .all(|gap| *gap >= LOSS_RETRY && *gap < LOSS_RETRY + SLACK)
+    );
     let recorded = script.times(Event::LossRecorded);
     assert_eq!(recorded.len(), 1, "exactly one loss is recorded");
     assert!(recorded[0] >= LOSS_ADMITTED && recorded[0] < LOSS_ADMITTED + LOSS_RETRY + SLACK);
@@ -317,9 +321,11 @@ async fn the_leader_records_loss_and_places_within_a_second_of_admission() {
     assert!(revoked[0] - recorded[0] < SLACK);
     let waits = script.times(Event::Step(ReplacementStep::WaitingForMesh));
     assert!(waits[0] - revoked[0] < SLACK);
-    assert!(gaps(&waits)
-        .iter()
-        .all(|gap| *gap >= MESH_READBACK && *gap <= Duration::from_millis(500)));
+    assert!(
+        gaps(&waits)
+            .iter()
+            .all(|gap| *gap >= MESH_READBACK && *gap <= Duration::from_millis(500))
+    );
     let placed = script.times(Event::Step(ReplacementStep::Placed));
     assert_eq!(placed.len(), 2, "each protected VM is placed once");
     let readable = revoked[0] + Duration::from_secs(3);
@@ -375,9 +381,11 @@ async fn a_renewal_inside_an_interval_cancels_only_that_interval() {
         ]
     );
     let times: Vec<_> = events.iter().map(|(at, _)| *at).collect();
-    assert!(gaps(&times)
-        .iter()
-        .all(|gap| *gap >= HEARTBEAT_INTERVAL && *gap < HEARTBEAT_INTERVAL + SLACK));
+    assert!(
+        gaps(&times)
+            .iter()
+            .all(|gap| *gap >= HEARTBEAT_INTERVAL && *gap < HEARTBEAT_INTERVAL + SLACK)
+    );
     // No loss is attempted before the host is suspect again.
     let first_loss = script.times(Event::LossRefused)[0];
     assert!(first_loss >= times[4]);
@@ -405,12 +413,16 @@ async fn lost_leadership_pauses_loss_and_replacement_until_it_returns() {
         })
     };
     // A call already running when leadership moved may finish; nothing new starts.
-    assert!(away(50_000 + 2 * COMMIT.as_millis() as u64, 60_000)
-        .next()
-        .is_none());
-    assert!(away(106_500 + 2 * COMMIT.as_millis() as u64, 111_500)
-        .next()
-        .is_none());
+    assert!(
+        away(50_000 + 2 * COMMIT.as_millis() as u64, 60_000)
+            .next()
+            .is_none()
+    );
+    assert!(
+        away(106_500 + 2 * COMMIT.as_millis() as u64, 111_500)
+            .next()
+            .is_none()
+    );
     let recorded = script.times(Event::LossRecorded);
     assert_eq!(recorded.len(), 1);
     assert!(recorded[0] < Duration::from_millis(106_500));

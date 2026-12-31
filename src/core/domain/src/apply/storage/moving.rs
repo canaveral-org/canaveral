@@ -201,7 +201,7 @@ fn obstacle(
     };
     let cluster = &target.cluster;
     if cluster.roles.control
-        || target.inventory.platform != HostPlatform::Linux
+        || !target.provides(Ability::Assignments)
         || !cluster.roles.host.contains(&HostRole::Volume)
         || !cluster.roles.host.contains(&HostRole::Container)
         || cluster.tenancy
@@ -329,7 +329,7 @@ pub(super) fn start(
         None => {}
         Some(VolumeMoveBlock::MoveInProgress) => return Err(ErrorCode::VolumeMoving.into()),
         Some(VolumeMoveBlock::SnapshotInProgress) => {
-            return Err(ErrorCode::VolumeSnapshotInProgress.into())
+            return Err(ErrorCode::VolumeSnapshotInProgress.into());
         }
         Some(_) => return Err(ErrorCode::VolumeMoveRefused.into()),
     }

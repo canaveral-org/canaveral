@@ -4,7 +4,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 use std::{
     env,
-    ffi::{c_char, CStr, CString, OsStr},
+    ffi::{CStr, CString, OsStr, c_char},
     fs::{File, OpenOptions},
     io::{self, Read},
     os::{
@@ -68,6 +68,8 @@ fn name(value: &OsStr) -> io::Result<CString> {
     CString::new(bytes).map_err(|_| refused())
 }
 fn child(parent: &File, value: &CStr, directory: bool) -> io::Result<File> {
+    // SAFETY: `value` is NUL-terminated and outlives the call, `parent` is open, and without
+    // O_CREAT openat needs no mode.
     let fd = unsafe {
         openat(
             parent.as_raw_fd(),
@@ -78,6 +80,7 @@ fn child(parent: &File, value: &CStr, directory: bool) -> io::Result<File> {
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: openat just returned this descriptor, and nothing else owns it.
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 fn directory(path: &Path) -> io::Result<File> {
@@ -101,6 +104,7 @@ fn directory(path: &Path) -> io::Result<File> {
 }
 fn pinned(file: &File, dev: u64, ino: u64) -> io::Result<()> {
     let m = file.metadata()?;
+    // SAFETY: geteuid takes no arguments and cannot fail.
     if !m.is_dir() || m.dev() != dev || m.ino() != ino || m.uid() != unsafe { geteuid() } {
         return Err(refused());
     }
@@ -109,6 +113,7 @@ fn pinned(file: &File, dev: u64, ino: u64) -> io::Result<()> {
 fn owner_named(file: &File, marker: &CStr, expected: &[u8]) -> io::Result<()> {
     let mut marker = child(file, marker, false)?;
     let m = marker.metadata()?;
+    // SAFETY: geteuid takes no arguments and cannot fail.
     if !m.is_file() || m.nlink() != 1 || m.size() > 65536 || m.uid() != unsafe { geteuid() } {
         return Err(refused());
     }
@@ -124,6 +129,8 @@ fn owner_named(file: &File, marker: &CStr, expected: &[u8]) -> io::Result<()> {
 struct Stream(*mut std::ffi::c_void);
 impl Drop for Stream {
     fn drop(&mut self) {
+        // SAFETY: `Stream` is the only owner of this non-null stream from fdopendir, so it is
+        // closed once.
         unsafe {
             closedir(self.0);
         }
@@ -132,33 +139,41 @@ impl Drop for Stream {
 fn errno() -> *mut i32 {
     #[cfg(target_os = "macos")]
     {
+        // SAFETY: __error takes no arguments and returns the calling thread's errno address.
         unsafe { __error() }
     }
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: __errno_location takes no arguments and returns the calling thread's errno
+        // address.
         unsafe { __errno_location() }
     }
 }
 fn names(file: &File) -> io::Result<Vec<CString>> {
+    // SAFETY: dup takes only a descriptor number, and `file` keeps it open.
     let copy = unsafe { dup(file.as_raw_fd()) };
     if copy < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: `copy` is the new duplicate made above. On success the stream takes it over, and this
+    // function does not use it again.
     let stream = unsafe { fdopendir(copy) };
     if stream.is_null() {
-        unsafe {
-            close(copy);
-        }
+        // SAFETY: fdopendir failed, so it did not take `copy`, and this is its only close.
+        unsafe { close(copy) };
         return Err(io::Error::last_os_error());
     }
     let stream = Stream(stream);
     let mut result = Vec::new();
     loop {
+        // SAFETY: `errno()` points to this thread's errno, which is always writable.
         unsafe {
             *errno() = 0;
-        }
+        };
+        // SAFETY: `stream` holds an open directory stream that only this loop reads.
         let entry = unsafe { readdir(stream.0) };
         if entry.is_null() {
+            // SAFETY: `errno()` points to this thread's errno, which is always readable.
             if unsafe { *errno() } != 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -170,12 +185,14 @@ fn names(file: &File) -> io::Result<Vec<CString>> {
         let offset = 21;
         #[cfg(target_os = "linux")]
         let offset = 19;
+        // SAFETY: `entry` is a non-null record whose NUL-terminated name starts at `offset`. The
+        // name is copied before the next readdir can overwrite it.
         let value = unsafe { CStr::from_ptr(entry.cast::<u8>().add(offset).cast()) };
         if value.to_bytes() == b"." || value.to_bytes() == b".." {
             continue;
         }
         result.push(value.to_owned());
-        if result.len() > 100000 {
+        if result.len() > 100_000 {
             return Err(refused());
         }
     }
@@ -196,8 +213,9 @@ fn remove_tree(parent: &File, value: &CStr, dev: u64, ino: u64, depth: usize) ->
                 }
                 remove_tree(&dir, &n, dev, m.ino(), depth + 1)?;
             }
-            Err(e) if matches!(e.raw_os_error(), Some(20) | Some(40) | Some(62)) => {
+            Err(e) if matches!(e.raw_os_error(), Some(20 | 40 | 62)) => {
                 // ENOTDIR or platform ELOOP: unlink the entry, never its referent.
+                // SAFETY: `n` is NUL-terminated and live, and `dir` is an open directory.
                 if unsafe { unlinkat(dir.as_raw_fd(), n.as_ptr(), 0) } != 0 {
                     return Err(io::Error::last_os_error());
                 }
@@ -208,13 +226,14 @@ fn remove_tree(parent: &File, value: &CStr, dev: u64, ino: u64, depth: usize) ->
     dir.sync_all()?;
     let current = child(parent, value, true)?;
     pinned(&current, dev, ino)?;
+    // SAFETY: `value` is NUL-terminated and live, and `parent` is an open directory.
     if unsafe { unlinkat(parent.as_raw_fd(), value.as_ptr(), REMOVEDIR) } != 0 {
         return Err(io::Error::last_os_error());
     }
     parent.sync_all()
 }
 fn hex(value: &str) -> io::Result<Vec<u8>> {
-    if value.len() > 131072 || !value.len().is_multiple_of(2) || !value.is_ascii() {
+    if value.len() > 131_072 || !value.len().is_multiple_of(2) || !value.is_ascii() {
         return Err(refused());
     }
     (0..value.len())
@@ -298,11 +317,14 @@ fn process(pid: i32) -> io::Result<Process> {
     }
     let mut info = BsdInfo::default();
     let size = std::mem::size_of::<BsdInfo>() as i32;
+    // SAFETY: flavor 3 (PROC_PIDTBSDINFO) writes one proc_bsdinfo, whose layout `BsdInfo` has, and
+    // at most `size` bytes into the live `info`.
     if unsafe { proc_pidinfo(pid, 3, 0, (&raw mut info).cast(), size) } != size {
         return Err(refused());
     }
-    let mut executable = vec![0u8; 4096];
+    let mut executable = vec![0_u8; 4096];
     let count =
+        // SAFETY: proc_pidpath writes at most `executable.len()` bytes into `executable`.
         unsafe { proc_pidpath(pid, executable.as_mut_ptr().cast(), executable.len() as u32) };
     if count <= 0 {
         return Err(refused());
@@ -313,8 +335,10 @@ fn process(pid: i32) -> io::Result<Process> {
         .ok_or_else(refused)?;
     executable.truncate(end);
     let mut mib = [1, 49, pid];
-    let mut buffer = vec![0u8; 262144];
+    let mut buffer = vec![0_u8; 262_144];
     let mut count = buffer.len();
+    // SAFETY: `mib` has the three elements stated, sysctl writes at most `count` bytes into
+    // `buffer`, which has that length, and a null new value with length 0 only reads.
     if unsafe {
         sysctl(
             mib.as_mut_ptr(),
@@ -356,6 +380,7 @@ fn process(pid: i32) -> io::Result<Process> {
         }
     }
     let mut again = BsdInfo::default();
+    // SAFETY: as above, at most `size` bytes go into `again`, a live `BsdInfo` of that size.
     if unsafe { proc_pidinfo(pid, 3, 0, (&raw mut again).cast(), size) } != size
         || info.pid != pid as u32
         || again.seconds != info.seconds
@@ -388,6 +413,8 @@ fn usage(pid: i32) -> io::Result<[u64; 3]> {
         uuid: [0; 16],
         values: [0; 18],
     };
+    // SAFETY: flavor 2 writes one rusage_info_v2: a 16-byte UUID and 18 u64 values, exactly the
+    // layout of the live `value`.
     if unsafe { proc_pid_rusage(pid, 2, (&raw mut value).cast()) } != 0 {
         return Err(refused());
     }
@@ -430,6 +457,7 @@ fn process_command(args: &[std::ffi::OsString]) -> io::Result<()> {
         );
     } else {
         if args.len() != 7
+            // SAFETY: geteuid takes no arguments and cannot fail.
             || p.uid != unsafe { geteuid() }
             || p.seconds != number(&args[3])?
             || p.micros != number(&args[4])?
@@ -443,6 +471,8 @@ fn process_command(args: &[std::ffi::OsString]) -> io::Result<()> {
         }
         // Match psutil's legacy rule: recheck birth immediately before signalling.
         // No replay is permitted; the controller persists intent before this call.
+        // SAFETY: kill takes no pointers. `process` refused a PID of 1 or less, so this names one
+        // process, never a group.
         if unsafe { kill(pid, 15) } != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -493,6 +523,7 @@ fn storage_command(args: &[std::ffi::OsString]) -> io::Result<()> {
         }
         let target = name(&args[9])?;
         #[cfg(target_os = "macos")]
+        // SAFETY: both names are NUL-terminated and live, and `root` is an open directory.
         let result = unsafe {
             renameatx_np(
                 root.as_raw_fd(),
@@ -503,6 +534,7 @@ fn storage_command(args: &[std::ffi::OsString]) -> io::Result<()> {
             )
         };
         #[cfg(target_os = "linux")]
+        // SAFETY: both names are NUL-terminated and live, and `root` is an open directory.
         let result = unsafe {
             renameat2(
                 root.as_raw_fd(),
@@ -522,7 +554,7 @@ fn storage_command(args: &[std::ffi::OsString]) -> io::Result<()> {
     }
     Ok(())
 }
-pub fn main() {
+pub(crate) fn main() {
     if run().is_err() {
         eprintln!("Native storage operation is unconfirmed; retain its journal and reservations.");
         std::process::exit(1);

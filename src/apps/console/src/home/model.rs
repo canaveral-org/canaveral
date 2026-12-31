@@ -93,6 +93,7 @@ fn blocks(work: &Work) -> Map {
         volumes: &work.volumes,
         databases: &[],
         databases_unknown: false,
+        plugins: &[],
         routes: &work.routes,
         // Nothing of a secret ever needs a look.
         secrets: &[],
@@ -324,8 +325,8 @@ mod tests {
 
     use super::*;
     use crate::model::map::{
-        tests::{api, draw, node, on, volume, ONE, TWO},
         Condition, Share,
+        tests::{ONE, TWO, api, draw, node, on, volume},
     };
 
     const DATA: &str = "7a000000-0000-4000-8000-000000000001";
@@ -489,7 +490,7 @@ mod tests {
         // Its service does not have the port that it sends to.
         let (says, concerns) = look(&site("gone", "active"));
         assert_eq!(says, (Tone::Danger, "1 thing needs a look".into()));
-        let [address] = &concerns[..] else {
+        let [address] = &*concerns else {
             panic!("{concerns:?}");
         };
         assert_eq!(address.name, "shop.example.com");

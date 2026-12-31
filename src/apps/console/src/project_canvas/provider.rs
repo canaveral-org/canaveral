@@ -263,7 +263,7 @@ impl Provider for Things {
                 .joins
                 .get(&thing)?
                 .as_ref()
-                .map(|_| ())
+                .copied()
                 .map_err(Refusal::new),
             SERVICE_ADDRESS if port.direction == Direction::Input => Ok(()),
             DATABASES | TRAFFIC | SERVICE_ADDRESS => map
@@ -580,12 +580,11 @@ impl ProjectBlocks {
                 canvas.finish_connection(sent, Ok(())).ok()?;
                 Some(id)
             });
-            let id = match sent {
-                Some(id) => id,
-                None => {
-                    let (from, to) = self.endpoints(line);
-                    canvas.observe_connection(from, to)?
-                }
+            let id = if let Some(id) = sent {
+                id
+            } else {
+                let (from, to) = self.endpoints(line);
+                canvas.observe_connection(from, to)?
             };
             self.lines.insert(line, id);
         }
@@ -628,10 +627,10 @@ impl ProjectBlocks {
             self.thing(connection.start.block)?,
             self.thing(connection.end.block)?,
         );
-        let (service, database) = match ends {
-            (service @ Thing::Service(_), database @ Thing::Database(_))
-            | (database @ Thing::Database(_), service @ Thing::Service(_)) => (service, database),
-            _ => return None,
+        let ((service @ Thing::Service(_), database @ Thing::Database(_))
+        | (database @ Thing::Database(_), service @ Thing::Service(_))) = ends
+        else {
+            return None;
         };
         Some(Line {
             from: service,

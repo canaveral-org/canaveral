@@ -1,13 +1,13 @@
 use crate::database::{decode, encode, sql_error, sql_index};
 use canaveral_domain::persistence::{
-    installation_epoch, lease_inventory_row, node_row, object_index, Reader, Record, RecordKey,
-    RenewalRosterEvidence, Transaction,
+    Reader, Record, RecordKey, RenewalRosterEvidence, Transaction, installation_epoch,
+    lease_inventory_row, node_row, object_index,
 };
 use canaveral_domain::{
-    Change, ChangeRecord, Collection, Cursor, Node, Object, StorageResult, StoreError, Subject,
-    PHASE_ZERO_CHANGE_RETENTION,
+    Change, ChangeRecord, Collection, Cursor, Node, Object, PHASE_ZERO_CHANGE_RETENTION,
+    StorageResult, StoreError, Subject,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 

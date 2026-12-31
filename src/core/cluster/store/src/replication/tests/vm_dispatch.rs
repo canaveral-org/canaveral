@@ -4,8 +4,8 @@ use crate::{
     tests::{command, operator},
 };
 use canaveral_domain::{
-    testing::compute::{vm_object, VmExecutionPlan},
     Applied, Command, ErrorCode, Mutation, NodeActor, ProjectScope,
+    testing::compute::{VmExecutionPlan, vm_object},
 };
 
 pub(in crate::replication) fn clustered_create(leader: PeerIdentity) -> Command {
@@ -86,12 +86,13 @@ async fn all_voters_must_upgrade_before_a_new_entry_can_be_emitted() {
     let new = clustered_create(group.identities[0]);
     assert!(store.propose(new.clone()).await.is_err());
     let mut log = Backend(store.database.clone());
-    assert!(!log
-        .try_get_log_entries(..)
-        .await
-        .unwrap()
-        .iter()
-        .any(|entry| { super::super::vm_dispatch::new_payload(&entry.payload) }));
+    assert!(
+        !log.try_get_log_entries(..)
+            .await
+            .unwrap()
+            .iter()
+            .any(|entry| { super::super::vm_dispatch::new_payload(&entry.payload) })
+    );
 
     group.network.set_legacy_vm_peer(group.id(2), false);
     assert!(store.enable_vm_dispatch().await.unwrap());
@@ -128,10 +129,12 @@ async fn all_voters_must_upgrade_before_a_new_entry_can_be_emitted() {
     snapshot::install(&restored, image.meta, image.snapshot)
         .await
         .unwrap();
-    assert!(restored
-        .snapshot(|rows| Ok(rows.control_state()?.vm_dispatch.is_some()))
-        .await
-        .unwrap());
+    assert!(
+        restored
+            .snapshot(|rows| Ok(rows.control_state()?.vm_dispatch.is_some()))
+            .await
+            .unwrap()
+    );
     restored.close().await.unwrap();
     group.stop(0).await;
     let successor = group.leader(0).await;
@@ -189,7 +192,7 @@ async fn an_old_learner_cannot_enter_the_voter_set_after_activation() {
 
 #[tokio::test(start_paused = true)]
 async fn certification_apply_checks_the_exact_authority_and_committed_voters() {
-    use super::super::vm_dispatch::{apply, Certification};
+    use super::super::vm_dispatch::{Certification, apply};
 
     let group = Group::start_config_in(
         review_seed(603),
@@ -265,16 +268,19 @@ async fn failover_off_keeps_the_activation_out_of_the_log() {
     let store = group.node(0);
     assert!(!store.enable_vm_dispatch().await.unwrap());
     assert!(!store.vm_dispatch_enabled().await.unwrap());
-    assert!(store
-        .propose(clustered_create(group.identities[0]))
-        .await
-        .is_err());
+    assert!(
+        store
+            .propose(clustered_create(group.identities[0]))
+            .await
+            .is_err()
+    );
     let mut log = Backend(store.database.clone());
-    assert!(!log
-        .try_get_log_entries(..)
-        .await
-        .unwrap()
-        .iter()
-        .any(|entry| { super::super::vm_dispatch::new_payload(&entry.payload) }));
+    assert!(
+        !log.try_get_log_entries(..)
+            .await
+            .unwrap()
+            .iter()
+            .any(|entry| { super::super::vm_dispatch::new_payload(&entry.payload) })
+    );
     group.close().await;
 }

@@ -63,7 +63,7 @@ pub(crate) mod sealed {
 /// retried only after `check` passes again, so after the deadline the only
 /// write that can still start is one whose check passed before it.
 // Only the Unix transports make write system calls.
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code, reason = "only Unix uses it"))]
 pub(crate) fn checked(
     check: &mut dyn FnMut() -> io::Result<()>,
     data: &[u8],

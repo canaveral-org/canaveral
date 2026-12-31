@@ -1,7 +1,7 @@
 //! Root's part of a mesh whose WireGuard socket stays on the host.
+use super::Failure;
 #[cfg(not(target_os = "linux"))]
 use super::local;
-use super::Failure;
 use clap::{Args, ValueEnum};
 use std::path::PathBuf;
 use uuid::Uuid;
