@@ -141,15 +141,18 @@ impl Sweep {
             && host.machine_ends.wanted.swap(false, Ordering::Relaxed)
         {
             let host = host.clone();
-            self.opening = Some(
-                threads::spawn("host-executor-machine-ends", move || {
-                    if let Err(error) = host.machine_ends() {
-                        tracing::debug!(condition = "host_executor_machine_held", %error,
-                            "the disks of virtual machines wait");
-                    }
-                })
-                .map_err(engine_unavailable)?,
-            );
+            let opening = threads::spawn("host-executor-machine-ends", move || {
+                if let Err(error) = host.machine_ends() {
+                    tracing::debug!(condition = "host_executor_machine_held", %error,
+                        "the disks of virtual machines wait");
+                }
+            });
+            match opening {
+                Ok(opening) => self.opening = Some(opening),
+                // Only those disks wait for it, and the next sweep asks again.
+                Err(error) => tracing::debug!(condition = "host_executor_machine_held", %error,
+                    "the disks of virtual machines wait"),
+            }
         }
         if stopping && self.job.is_none() {
             // Ends a snapshot that is being made, and its pause.

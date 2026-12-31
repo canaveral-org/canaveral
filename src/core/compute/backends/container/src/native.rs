@@ -102,6 +102,8 @@ impl VerifiedTool {
         {
             return Err(Error::PrivateDirectory);
         }
+        // A later mount can forbid it, which changes nothing about the file.
+        crate::can_run(&self.path)?;
         Ok((
             file.dev(),
             file.ino(),
