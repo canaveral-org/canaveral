@@ -178,7 +178,7 @@ test('the lab jobs run each Node suite once and check native ACLs on macOS', () 
     const check = `node tools/ci/check-coverage.mjs --job ${job}`;
     assert.deepEqual(registeredRunners[job], [runner]);
     assert.equal(localSuites[job].steps.at(-1).run, check);
-    const suites = ['node --test tools/lab/lab.test.mjs tools/lab/acceptance/results.test.mjs'];
+    const suites = ['node --test tools/lab/lab.test.mjs tools/lab/acceptance/results.test.mjs tools/lab/acceptance/console/trial.test.mjs'];
     if (id === 'lab-macos') suites.push('node --test tools/release/install.test.mjs');
     assert.deepEqual(commands[job].filter(command => command.startsWith('node ')), [check, ...suites]);
   }
