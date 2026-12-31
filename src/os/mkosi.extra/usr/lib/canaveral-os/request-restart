@@ -11,16 +11,7 @@ if [ -e "$settings" ] && [ "$(sed -n 's/^restart=//p' "$settings" | tail -n 1)" 
 ) 2>/dev/null || :
 # The unit belongs to the control interface, which then can still answer.
 if systemctl -q cat canaveral-os-restart.timer 2>/dev/null; then
-  set -- "$1" start --no-block canaveral-os-restart.timer
+  systemctl start --no-block canaveral-os-restart.timer
 else
-  set -- "$1" --no-block reboot
-fi
-what=$1
-shift
-# The check of a start asks for this before a release on trial has its mark as
-# good. Nothing else waits for that, or nobody could go back while a check hangs.
-if [ "$what" = runtimes ]; then
-  systemd-run --quiet --collect --no-block --property=After=systemd-bless-boot.service systemctl "$@"
-else
-  systemctl "$@"
+  systemctl --no-block reboot
 fi

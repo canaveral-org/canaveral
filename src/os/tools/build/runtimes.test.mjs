@@ -112,11 +112,6 @@ esac
 `,
     0o755,
   );
-  write(
-    'bin/systemd-run',
-    `#!/bin/sh\necho "$*" >> ${dir}/asked-units\nwhile [ "\${1#-}" != "$1" ]; do shift; done\nexec "$@"\n`,
-    0o755,
-  );
   if (process.platform === 'darwin') {
     write(
       'bin/mv',
@@ -1019,21 +1014,68 @@ test('a new runtime that fills /run goes too', { skip: process.getuid() === 0 },
   assert.deepEqual([offered, next], [['a'], 0]);
 });
 
-test('only a restart for a runtime waits for the mark of a release', (t) => {
+test('a /run without room does not reject a release', { skip: process.getuid() === 0 }, (t) => {
   const box = machine(t);
-  const asked = (what) => {
-    for (const name of ['asked-units', 'asked-systemd']) {
-      rmSync(join(box.dir, name), { force: true });
-    }
-    const script = join(box.dir, 'usr/lib/canaveral-os/request-restart');
-    const env = { PATH: `${join(box.dir, 'bin')}:${process.env.PATH}` };
-    mkdirSync(join(box.dir, 'run/canaveral-os'), { recursive: true });
-    assert.equal(spawnSync(shell, [script, what], { env }).status, 0);
-    assert.match(box.read('asked-systemd'), /reboot/);
-    return existsSync(join(box.dir, 'asked-units')) ? box.read('asked-units') : '';
-  };
-  assert.match(asked('runtimes'), /After=systemd-bless-boot.service/);
-  assert.equal(asked('update'), '');
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  box.start('2');
+  const run = join(box.dir, 'run/canaveral-os');
+  const paths = [run, join(run, 'runtimes'), join(run, 'runtimes/active')];
+  for (const path of paths) {
+    chmodSync(path, 0o500);
+  }
+  const result = box.health('2', 'trial');
+  for (const path of paths) {
+    chmodSync(path, 0o700);
+  }
+  assert.equal(result, 11);
+  // It is known on the disk that the runtime works.
+  assert.equal(box.set('2', 'good'), box.set('2', 'next'));
+});
+
+test(
+  'a choice that cannot be fetched by itself keeps what is set aside',
+  {
+    skip: process.getuid() === 0,
+  },
+  (t) => {
+    const box = machine(t);
+    box.publish({ 1: ['a', 'b'] });
+    box.choose('a');
+    box.fetch('1');
+    box.start('1');
+    box.choose('a', 'b');
+    const folder = join(box.dir, 'run/canaveral-os/runtimes');
+    chmodSync(folder, 0o500);
+    const result = box.health('1');
+    chmodSync(folder, 0o700);
+    assert.equal(result, 11);
+    assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+  },
+);
+
+test('nothing starts a runtime again that is set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.start('1');
+  box.service('a');
+  box.service('b');
+  for (const type of ['path', 'socket', 'timer']) {
+    box.write(`usr/lib/systemd/system/canaveral-runtime-b.${type}`);
+  }
+  breaks(box, 'b', '1');
+  assert.equal(box.health('1'), 10);
+  assert.deepEqual(box.read('asked-systemd').match(/(?<=^stop ).*/gm), [
+    'canaveral-runtime-b.path',
+    'canaveral-runtime-b.socket',
+    'canaveral-runtime-b.timer',
+    'canaveral-runtime-b.service',
+  ]);
 });
 
 test('only the runtime that stops the machine in its second check is set aside', (t) => {

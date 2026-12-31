@@ -71,7 +71,7 @@ kept() {
 problem() {
   say "$1: $2"
   # A full /run changes nothing about what follows.
-  echo "$1 $2" >>"$live/problems" || :
+  echo "$1 $2" >>"$live/problems" || noted=false
 }
 
 # The set that the link "next" or "good" names.
@@ -504,6 +504,13 @@ broken() { # ID
   if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
 }
 stop() { # ID. Waits a moment, because the end of one can end another one too.
+  # A socket, a path or a timer would start the service again.
+  for unit in "/usr/lib/systemd/system/canaveral-runtime-$1".*; do
+    case $unit in
+      *.service | *.\*) ;;
+      *) timeout 20 systemctl stop "${unit##*/}" || : ;;
+    esac
+  done
   [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$1.service" ] ||
     timeout 20 systemctl stop "canaveral-runtime-$1.service" || :
 }
@@ -544,14 +551,15 @@ fell() { # check|up
   [ "$fell" = true ]
 }
 # Fails when this release is on trial and has to go. 10 means that a new runtime
-# does not work and is gone after the next start. The shell itself ends with 2
-# when it cannot write.
+# does not work and is gone after the next start. 11 means that /run has no room
+# for what this found out, which says nothing about the release.
 health() { # trial or working
-  mode=$1
-  mkdir -p "$live"
+  mode=$1 noted=true
+  mkdir -p "$live" || noted=false
   before=$(cat "$live/problems" 2>/dev/null) || before=
-  : >"$live/problems"
-  : >"$live/active"
+  # A failure to write after ":" would end the shell.
+  true >"$live/problems" || noted=false
+  true >"$live/active" || noted=false
   good=$(named good) next=$(named next)
   selected=$(cat "$live/selected" 2>/dev/null) || selected=
   latest=${next:-$good}
@@ -567,7 +575,7 @@ health() { # trial or working
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
   [ ! -e "$2" ] || systemctl daemon-reload
-  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0 counts=false working='' noted=true
+  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0 counts=false working=''
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -668,12 +676,16 @@ health() { # trial or working
   fi
   # The choice changed while another release ran, or came with the disk.
   if [ "$choices" != "$fetched" ] || { [ -z "$latest" ] && [ -n "$choices" ]; }; then
-    : >"$live/by-itself"
-    systemctl start --no-block canaveral-os-runtimes.service
+    # Without this note it would also forget what is set aside.
+    if true >"$live/by-itself"; then
+      systemctl start --no-block canaveral-os-runtimes.service || say "cannot fetch what is chosen now"
+    else
+      noted=false
+    fi
   fi
   [ -z "$gone" ] || return 10
   [ "$noted" = true ] || {
-    say "cannot write to /run"; return 1
+    say "cannot write to /run"; return 11
   }
   [ "$works:$whole" = true:true ] || say "release $running worked before, so it stays"
 }
@@ -753,8 +765,12 @@ case " $(cat /proc/cmdline) " in
     say "a system that runs from memory has no runtimes"; exit 0
     ;;
 esac
+at=$store/$version new='' good='' mode='' again=false noted=true
+if [ "$action" = --health ]; then
+  health "$1"
+  exit 0
+fi
 [ -d "$run" ] || mkdir -m 755 "$run"
-at=$store/$version new='' good='' mode='' again=false
 work=$(mktemp -d "$run/runtimes.XXXXXXXX")
 trap 'rm -rf "${work:?}"; discard' EXIT
 trap 'exit 1' INT TERM
@@ -767,7 +783,6 @@ case $action in
     }
     ;;
   --prepare) [ ! -d "$at" ] || prepare ;;
-  --health) health "$1" ;;
   *)
     sed -n '5,10p' "$0" >&2; exit 2
     ;;

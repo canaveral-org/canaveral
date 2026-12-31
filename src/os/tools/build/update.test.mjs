@@ -95,7 +95,6 @@ function machine(t) {
   }
   // The control interface is not part of this image, so its restart is not there.
   write('systemctl', '#!/bin/sh\n[ "$1" = -q ] && exit 1\necho "$*" > restarts\n', 0o755);
-  write('systemd-run', '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n', 0o755);
   write(
     'systemd-pull',
     '#!/bin/sh\necho "$4" > asked\n[ ! -e problem ] || { cat problem >&2; exit 1; }\n[ ! -e early ] || mv early var/canaveral-os/update.conf\ncat list\n',
