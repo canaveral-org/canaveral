@@ -445,6 +445,22 @@ test(
     assert.equal(git('show', 'HEAD:example.mjs').stdout, "export const example = { a: 'b' };\n");
     assert.equal(readFileSync(path, 'utf8'), 'export const  example={a:"b"}\n');
 
+    // This expression needs two passes, and CI compares with the stable layout.
+    writeFileSync(
+      path,
+      'export function readsOf(evidence, inCut, slot) {\n  const reads = (evidence.rounds ?? []).filter(inCut).map(round => ({ when: `in round ${round.index}`,\n      state: round.status?.[slot.guest], mac_sent_ns: round.status?.[slot.guest]?.mac_sent_ns ?? round.mac_sent_ns }));\n  return reads;\n}\n',
+    );
+    git('add', 'example.mjs');
+    const twice = git('commit', '-q', '-m', 'feat: add reads');
+    assert.equal(twice.status, 0, twice.stderr);
+    writeFileSync(path, git('show', 'HEAD:example.mjs').stdout);
+    const stable = spawnSync(
+      join(yamlModules, '.bin/oxfmt'),
+      ['-c', '.oxfmtrc.jsonc', '--list-different', 'example.mjs'],
+      { cwd: dir, encoding: 'utf8' },
+    );
+    assert.equal(stable.status, 0, stable.stdout);
+
     // The staged bytes count, not a repaired working tree.
     writeFileSync(path, 'export let example = 1;\nvar unused = 2;\n');
     git('add', 'example.mjs');

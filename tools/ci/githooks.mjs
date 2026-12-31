@@ -382,7 +382,11 @@ async function changeProblems(root, { diff, head, warn }) {
       if (!tool) {
         continue;
       }
-      const result = run(tool.command, tool.args, tool.cwd, source);
+      let result = run(tool.command, tool.args, tool.cwd, source);
+      if (result.status === 0 && result.stdout !== source && formatter === 'oxfmt') {
+        // A long expression can need a second pass before its layout is stable.
+        result = run(tool.command, tool.args, tool.cwd, result.stdout);
+      }
       if (result.status !== 0) {
         problems.push(
           `${file.path} could not be formatted with ${formatter}:\n${result.stderr.trim()}`,

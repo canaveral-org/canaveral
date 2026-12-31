@@ -115,6 +115,7 @@ export async function pinnedTool(name, { cache, download = fetch, table = pins }
     lstatSync(program, { throwIfNoEntry: false })?.isFile() &&
     digestOf(readFileSync(program)) === expected
   ) {
+    chmodSync(program, 0o755);
     return program;
   }
   const bytes = await fetched(url + asset.file, download);

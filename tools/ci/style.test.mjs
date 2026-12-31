@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  accessSync,
+  chmodSync,
+  constants,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -140,6 +143,11 @@ test('a cached program runs only while it is the pinned file itself', async (t) 
   };
   const program = await pinnedTool('tool', { cache, download, table });
   assert.equal(await pinnedTool('tool', { cache, download, table }), program);
+  assert.equal(requests, 1);
+
+  chmodSync(program, 0o644);
+  await pinnedTool('tool', { cache, download, table });
+  accessSync(program, constants.X_OK);
   assert.equal(requests, 1);
 
   writeFileSync(program, 'changed');
