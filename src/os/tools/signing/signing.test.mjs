@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createPrivateKey, X509Certificate } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -64,6 +64,45 @@ test('a set of keys keeps what must stay offline apart, and a replaced key gets 
   for (const args of [[], ['make'], ['replace', 'keys'], ['replace', 'root', 'keys'], ['make', 'a', 'b']]) {
     assert.equal(run('make-keys.sh', ...args).status, 2, args.join(' '));
   }
+});
+
+test('a builder without keys gets new ones from the root key, and machines still trust the start', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'signing-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (input, ...args) => spawnSync('sh', [fileURLToPath(new URL('make-keys.sh', import.meta.url)), ...args], { cwd: dir, encoding: 'utf8', input });
+  const at = (...names) => join(dir, ...names);
+  const keysOf = file => execFileSync('gpg', ['--homedir', dir, '--batch', '--with-colons', '--show-keys', file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    .split('\n').filter(line => line.startsWith('fpr:')).map(line => line.split(':')[9]);
+  for (const set of ['old', 'other']) assert.equal(run('', 'make', set).status, 0);
+  const tracks = 'image/usr/lib/canaveral-os/tracks';
+  const root = readFileSync(at('old/offline/boot-root.key'), 'utf8');
+  for (const wrong of ['', 'no key', readFileSync(at('other/offline/boot-root.key'), 'utf8'), readFileSync(at('old/boot.key'), 'utf8')]) {
+    const { status, stderr } = run(wrong, 'renew', 'old', 'new');
+    assert.equal(status, 1);
+    assert.match(stderr, /not the boot-root\.key that machines trust/);
+    assert.equal(existsSync(at('new')), false);
+  }
+  const { status, stderr } = run(root, 'renew', 'old', 'new');
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(readdirSync(at('new')).sort(), ['boot.crt', 'boot.key', 'image', 'list-dev.gpg', 'list-dev.key', 'list-stable.gpg', 'list-stable.key']);
+  const [certificate, before] = ['new', 'old'].map(set => new X509Certificate(readFileSync(at(set, 'boot.crt'))));
+  assert.equal(certificate.verify(new X509Certificate(readFileSync(at('old/offline/boot-root.crt'))).publicKey), true);
+  assert.notEqual(certificate.fingerprint256, before.fingerprint256);
+  assert.equal(certificate.checkPrivateKey(createPrivateKey(readFileSync(at('new/boot.key')))), true);
+  for (const name of ['PK', 'KEK', 'db']) {
+    const file = `image/efi/loader/keys/auto/${name}.auth`;
+    assert.deepEqual(readFileSync(at('new', file)), readFileSync(at('old', file)));
+  }
+  const [spare] = keysOf(at('old/offline/list-spare.gpg'));
+  for (const [track, key] of [['dev', 'dev'], ['nightly', 'dev'], ['stable', 'stable']]) {
+    const [fresh] = keysOf(at(`new/list-${key}.gpg`));
+    assert.deepEqual(keysOf(at('new', tracks, track, 'keys.gpg')), [fresh, spare]);
+    assert.equal(keysOf(at('old', tracks, track, 'keys.gpg')).includes(fresh), false);
+    assert.equal(readFileSync(at('new', tracks, track, 'folder'), 'utf8'), `${track}-1\n`);
+  }
+  assert.equal(statSync(at('new/boot.key')).mode & 0o077, 0);
+  assert.equal(run(root, 'renew', 'old', 'new').status, 1);
+  assert.equal(run(root, 'renew', 'old').status, 2);
 });
 
 test('the firmware gets one certificate, in files that this certificate signed', t => {

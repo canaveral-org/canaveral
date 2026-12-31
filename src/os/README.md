@@ -56,11 +56,12 @@ The files are in the standing releases `dev-1`, `nightly-1` and `stable-1` on Gi
 
 The three workflows do nothing until the repository variable `CANAVERAL_OS_PUBLISHING` is `enabled`, and they refuse to run while the environments are open to more than `main`. Only the owner does this:
 
-1. Make the keys with `tools/signing/make-keys.sh make FOLDER`, outside this checkout. Keep `offline/` off every computer.
-2. Make the environments `os-dev` and `os-stable`. Limit both to the branch `main` by name, and make yourself the only required reviewer of `os-stable`. Turn off there that administrators can bypass the rules. As a reviewer of `os-dev` you also approve the first builds there. Remove that when dev may go on by itself.
-3. Store `boot.key` as `BOOT_KEY` and `list-dev.key` as `LIST_KEY` in `os-dev`, and `list-stable.key` as `LIST_KEY` in `os-stable`.
-4. Put `boot.crt` and the folder `image` in `signing/` with a pull request.
-5. Set `CANAVERAL_OS_PUBLISHING` to `enabled`. **The next merge that can reach a machine starts the first dev build.** Start `os-dev-build.yaml` by hand to have it sooner.
+1. Turn off immutable releases in the settings of the repository. A track is one standing release whose files change with every build. Releases that were published before stay locked.
+2. Make the keys, outside this checkout. `tools/signing/make-keys.sh make FOLDER` makes the first set; keep its `offline/` off every computer. When `signing/` already has public keys and only the offline ones are left, `make-keys.sh renew signing FOLDER` makes new working keys. It reads `boot-root.key` from its input and keeps no copy.
+3. Make the environments `os-dev` and `os-stable`. Limit both to the branch `main` by name, and make yourself the only required reviewer of `os-stable`. Turn off there that administrators can bypass the rules. As a reviewer of `os-dev` you also approve the first builds there. Remove that when dev may go on by itself.
+4. Store `boot.key` as `BOOT_KEY` and `list-dev.key` as `LIST_KEY` in `os-dev`, and `list-stable.key` as `LIST_KEY` in `os-stable`. Then delete the three files.
+5. Put `boot.crt` and the folder `image` in `signing/` with a pull request.
+6. Set `CANAVERAL_OS_PUBLISHING` to `enabled`. **The next merge that can reach a machine starts the first dev build.** Start `os-dev-build.yaml` by hand to have it sooner.
 
 Then open a pull request from a fork with a job that asks for `os-dev`, and see that GitHub refuses it. `tools/release/workflows.test.mjs` checks the workflows for the same in every pull request.
 
