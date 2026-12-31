@@ -3400,8 +3400,9 @@ pub(in crate::apply) fn dispatch(
         });
     // A host that accepted this work keeps its dispatch, whatever it reports now.
     let readable = supported(&node, &view.resource.spec, true);
+    let startable = readable && !runtime_missing(&node, &view.resource.spec);
     let dispatch = if (retiring
-        || ((readable || previous.is_some())
+        || ((startable || previous.is_some())
             && view.runnable
             && view.volumes.access == VolumeAccess::Ready
             && source_allowed(reader, quota, &view.resource)?))

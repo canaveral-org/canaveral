@@ -1788,7 +1788,9 @@ impl Host {
             held.insert(intent.dispatch.assignment_id);
             // A durable cut may own a running workload. Leave it, its
             // network and its fencing intact until its runtime can prove an end.
-            if !self.can_end(&intent, &cut) {
+            // For a machine the recovery thread asks: to open what ends them
+            // can wait for guests that do not answer.
+            if !is_machine(&intent) && !self.can_end(&intent, &cut) {
                 continue;
             }
             let takeover = match self.containers.get() {
@@ -1886,6 +1888,9 @@ impl Host {
             reaper.recovery = Some(std::thread::Builder::new()
                 .name("host-executor-recovery".into())
                 .spawn(move || {
+                    if !host.can_end(&intent, &cut) {
+                        return;
+                    }
                     if let Err(error) = host.run_intent(intent, cut_file, Some(cut)) {
                         tracing::warn!(condition = "host_executor_execution_held", permit, %error, "container recovery held");
                     }

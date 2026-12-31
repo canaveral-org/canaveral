@@ -3905,12 +3905,16 @@ fn container_runtime_loss_prevents_new_placement_but_keeps_accepted_work() {
         remote(&mut tx, CONTROL, offer),
         Applied::PermanentPermit(_)
     ));
-    let accepted = dispatch(&tx, HOST, None).0.unwrap().work;
+    // The host gets it once it can start it, and then keeps it.
+    assert!(dispatch(&tx, HOST, None).0.is_none());
     assert_eq!(
         steps(&tx, owner, object),
         [blocked(PlacementBlockReason::RoleMissing)]
     );
+    report_features(&mut tx, HOST, &[VM_RUNTIME_ABSENT]);
+    let accepted = dispatch(&tx, HOST, None).0.unwrap().work;
     stop::report(&mut tx, accepted, 1, RemoteResult::Accepted);
+    report_features(&mut tx, HOST, &[CONTAINER_RUNTIME_ABSENT]);
     assert_eq!(steps(&tx, owner, object), [placed(node)]);
     assert_eq!(dispatch(&tx, HOST, None).0.unwrap().work, accepted);
     assert_eq!(assigned(&tx, object, 0), Some(HOST.node_id));
