@@ -315,7 +315,9 @@ export class Cluster {
   // Lets the command end a node by name. Only the supervisor knows whether the
   // process is still that node.
   async listen() {
-    this.control = join(this.directory, 'control.sock');
+    // Not under TMPDIR: a socket path has to fit in about 100 bytes.
+    this.socketDirectory = mkdtempSync('/tmp/cvl-local-');
+    this.control = join(this.socketDirectory, 'control.sock');
     const server = createServer(socket => {
       socket.on('error', () => {});
       createInterface({ input: socket }).once('line', async name => {
@@ -361,10 +363,10 @@ async function supervisor({ nodes, binDir }) {
   // An error in a callback, such as a full disk under a log, ends the cluster too.
   const broken = new Promise((_, fail) => { process.on('uncaughtException', fail); });
   const children = new Children();
-  let directory;
+  let directory, cluster;
   try {
     directory = realpathSync(mkdtempSync(join(tmpdir(), 'cvl-local-')));
-    const cluster = new Cluster({ binDir, directory, children, log: line => send({ log: line }) });
+    cluster = new Cluster({ binDir, directory, children, log: line => send({ log: line }) });
     const formed = cluster.form(nodes).then(() => cluster.listen()).then(() => {
       const file = join(directory, 'cluster.json');
       writeFileSync(file, JSON.stringify(cluster.describe(), null, 2), { mode: 0o600 });
@@ -375,7 +377,9 @@ async function supervisor({ nodes, binDir }) {
     await send({ failed: error.message });
   } finally {
     await children.stop();
-    if (directory) rmSync(directory, { recursive: true, force: true });
+    for (const path of [directory, cluster?.socketDirectory]) {
+      if (path) rmSync(path, { recursive: true, force: true });
+    }
   }
 }
 

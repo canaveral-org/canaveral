@@ -85,10 +85,18 @@ const leader = live => until('agreeing on the leader', async () => {
   return found ? { done: { node: found, term } } : seen;
 });
 
-// Asks for the leader right before it kills: one may have been elected since
-// the last write or read.
+// The reports of the nodes can be seconds old, so the node they name confirms
+// it before the kill. A node answers this read only after a majority confirmed
+// the leader, and only the leader knows what its peers have matched. A write
+// would prove nothing: a follower passes one on.
 async function killLeader(live) {
-  const lost = await leader(live);
+  const lost = await until('a leader that a majority confirms', async () => {
+    const found = await leader(live);
+    const answer = await call(found.node, 'GET', 'installation/control-set');
+    const leads = answer.status === 200 &&
+      answer.value.progress.some(({ nodeId, matched }) => nodeId !== found.node.id && matched);
+    return leads ? { done: found } : answer;
+  });
   await killNode(cluster, lost.node.name);
   return { ...lost, live: live.filter(node => node !== lost.node) };
 }
