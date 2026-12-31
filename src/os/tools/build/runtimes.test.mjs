@@ -98,7 +98,7 @@ sed '1d; s/^/[GNUPG:] /' "$before"
   write('bin/timeout', '#!/bin/sh\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n', 0o755);
   write(
     'bin/systemctl',
-    `#!/bin/sh\n[ "$1" != -q ] || exit 1\necho "$*" >> ${dir}/asked-systemd\n`,
+    `#!/bin/sh\n[ "$1" != -q ] || exec test -e "${dir}/failed-$3"\necho "$*" >> ${dir}/asked-systemd\n`,
     0o755,
   );
   write(
@@ -775,6 +775,62 @@ test('a new runtime that starts after the one it stops is set aside too', (t) =>
   assert.match(box.states().b, /Runtime a does not work together/);
   const { offered, result, states } = box.boot('1');
   assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+});
+
+test('a runtime that comes back next to another one has to work with it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  for (const id of ['b', 'a']) {
+    box.choose(id);
+    box.fetch('1');
+    assert.deepEqual(box.boot('1').offered, [id]);
+  }
+  box.choose('a', 'b');
+  box.fetch('1');
+  assert.deepEqual(box.start('1'), ['a', 'b']);
+  // Neither has a check, and the service of a fails once b started.
+  rmSync(join(box.dir, 'usr/lib/canaveral-runtimes/a/check'));
+  const failed = join(box.dir, 'failed-canaveral-runtime-a.service');
+  box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n: > ${failed}\n`, 0o755);
+  assert.equal(box.health('1'), 10);
+  assert.match(box.states().a, /service failed/);
+  assert.match(box.states().b, /Runtime a does not work together/);
+  rmSync(failed);
+  const { offered, states } = box.boot('1');
+  assert.deepEqual([offered, states.a], [['a'], 'active']);
+});
+
+test('a runtime that a failed one stopped is not shown as active', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.start('1');
+  const failed = join(box.dir, 'failed-canaveral-runtime-a.service');
+  box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n: > ${failed}\nexit 1\n`, 0o755);
+  assert.equal(box.health('1'), 10);
+  assert.match(box.states().a, /service failed/);
+  rmSync(failed);
+  assert.equal(box.boot('1').states.a, 'active');
+});
+
+test('a runtime stays until the one that replaces it is there', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('b');
+  box.write('sync-fails', 'exit 0\n');
+  assert.equal(box.run('1').status, 1);
+  rmSync(join(box.dir, 'sync-fails'));
+  const { offered, result, states } = box.boot('1');
+  assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+  box.fetch('1');
+  assert.deepEqual(box.boot('1').offered, ['b']);
 });
 
 test('a runtime that did not work before is still known after another one was set aside', (t) => {

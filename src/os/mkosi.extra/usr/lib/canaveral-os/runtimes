@@ -52,6 +52,12 @@ both() { # the ids that are in both lists
     ! printf '%s\n' "$2" | grep -Fqx -- "$id" || echo "$id"
   done
 }
+# What of a set with the ids $1 starts when $2 is chosen. Someone can take a
+# runtime out while no download works. One that replaces it has to be there too,
+# or a full disk would leave the machine with neither.
+kept() {
+  if [ "$(both "$2" "$1")" = "$2" ]; then echo "$2"; else echo "$1"; fi
+}
 problem() {
   say "$1: $2"
   echo "$1 $2" >>"$live/problems"
@@ -230,6 +236,7 @@ stage() {
   bad=
   why="This machine cannot write the runtimes to its disk."
   printf '%s\n' "$chosen" >"$new/ids" || return 1
+  [ "$version" != "$running" ] || forget_returning || return 1
   for id in $chosen; do
     works_on "$base" "$id" || echo "$id" >>"$new/untested" || return 1
   done
@@ -317,6 +324,18 @@ untested() {
 sidelined() { # ID SET. A set that is good keeps those that did not work with it
   has "$1" "$at/$2/untested" && ! works_on "$running" "$1" && { [ "$2" = "$good" ] || has "$1" "$store/aside"; }
 }
+# One that comes back next to others than before has to show again that it works.
+forget_returning() {
+  together=$(named good)
+  back=
+  for id in $chosen; do
+    ! works_on "$running" "$id" || has "$id" "$at/$together/ids" || has "$id" "$live/active" || back="$back $id"
+  done
+  [ -n "$back" ] || return 0
+  for id in $(ids "$at/worked"); do
+    case " $back " in *" $id "*) ;; *) echo "$id" ;; esac
+  done | rewrite "$at/worked"
+}
 rewrite() { # FILE, with the lines that come in, on the disk and in one step
   sort -u >"$1.new" && sync -f "$1.new" && mv "$1.new" "$1" && sync -f "$1"
 }
@@ -355,8 +374,7 @@ offer() {                                                                # Offer
   if ! wanted=$(ids "$at/$1/ids"); then
     say "the ids in $1 are damaged"; return 1
   fi
-  # Someone can take a runtime out while no download works.
-  if choices=$(ids "$choice"); then wanted=$(both "$wanted" "$choices"); fi
+  if choices=$(ids "$choice"); then wanted=$(kept "$wanted" "$choices"); fi
   if ! describe "$at/$1"; then
     for id in $wanted; do
       problem "$id" "Its list is damaged, or nobody who may publish for this machine signed it."
@@ -436,6 +454,8 @@ prepare() {
 }
 
 check() { # ID. Fails with the reason in $why.
+  why="Its service failed."
+  ! systemctl -q is-failed "canaveral-runtime-$1.service" || return 1
   why="Its check failed."
   [ ! -e "/usr/lib/canaveral-runtimes/$1/check" ] || timeout -k 2 30 "/usr/lib/canaveral-runtimes/$1/check" >&2
 }
@@ -478,11 +498,11 @@ health() { # trial or working
   fetched=$choices
   if [ -n "$latest" ]; then fetched=$(ids "$at/$latest/ids") || fetched=$choices; fi
   chosen=$fetched
-  [ "$valid" = false ] || chosen=$(both "$fetched" "$choices")
+  [ "$valid" = false ] || chosen=$(kept "$fetched" "$choices")
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
   [ ! -e "$2" ] || systemctl daemon-reload
-  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still=''
+  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried_new=false
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -500,7 +520,7 @@ health() { # trial or working
     elif [ "$new_one" = true ] && ! tries start "$id"; then
       problem "$id" "It is new, and this machine cannot write to its disk to try it safely."
       whole=false
-    elif try "$id"; then
+    elif { [ "$new_one" = false ] || tried_new=true; } && try "$id"; then
       echo "$id" >>"$live/active"
       if [ "$new_one" = true ]; then added="$added $id"; else works_on "$running" "$id" || fine="$fine $id"; fi
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
@@ -518,7 +538,7 @@ health() { # trial or working
   done
   # A new one can take what another one needs, such as a port. Those before it
   # were checked too early to notice.
-  if [ -n "$added" ]; then
+  if [ "$tried_new" = true ]; then
     for id in $(ids "$live/active"); do
       case " $added " in *" $id "*) continue ;; esac
       check "$id" || {
@@ -528,7 +548,7 @@ health() { # trial or working
     done
   fi
   # It goes, unless the other one did not work at the last start either.
-  if [ -n "$broke" ] && [ -n "$added" ]; then
+  if [ -n "$broke" ] && [ -n "$added$gone" ]; then
     failing=$still
     for id in $added; do
       problem "$id" "Runtime $broke does not work together with it, so it is set aside."
