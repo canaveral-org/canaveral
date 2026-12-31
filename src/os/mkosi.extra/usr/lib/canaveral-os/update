@@ -343,8 +343,9 @@ status downloading "Installing release $next."
 reason=
 if [ "$form" = boot ] && { [ -s "$state/runtimes.conf" ] || [ -d "$state/runtimes" ]; }; then
   # Before anything makes room, and long before the boot file. A release that is
-  # installed already starts anyway, with the runtimes that it has.
-  if ! reason=$("$here/runtimes" --stage "$next") && [ "$installed" != "$next" ]; then
+  # installed already starts anyway, with the runtimes that it has. An older one
+  # that somebody asked for does not wait for them either.
+  if ! reason=$("$here/runtimes" --stage "$next") && [ "$installed" != "$next" ] && [ "$older" = false ]; then
     look_around
     give_up "Release $next is not installed. $reason This machine keeps running release $running."
   fi

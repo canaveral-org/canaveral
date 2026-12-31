@@ -460,7 +460,7 @@ test('a release on trial goes when it lacks a chosen runtime that worked before'
   box.fetch('1');
   box.boot('1');
   box.choose('a', 'b');
-  // Nothing of b came for 2, and 1 only has it in no set that is good.
+  // Nothing of b came for 2, and it is not a part of what 1 has now.
   assert.equal(box.boot('2', 'trial').result, 0);
   box.fetch('1');
   box.boot('1');
@@ -537,6 +537,47 @@ test('only someone who chooses again brings back what was set aside', (t) => {
   box.start('1');
   box.fetch('1');
   assert.deepEqual(box.boot('1').offered, ['a', 'b']);
+});
+
+test('a runtime that works counts, whatever happens to another one', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'], 3: ['a'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.write(
+    `${join(box.set('1', 'next')).slice(box.dir.length + 1)}/${box.name('1', 'b', 'raw')}`,
+    'bad',
+  );
+  const first = box.boot('1');
+  assert.deepEqual([first.offered, first.states.a], [['a'], 'active']);
+  assert.match(first.states.b, /damaged/);
+  // The next start and the next release go without b, and it stays chosen.
+  const second = box.boot('1');
+  assert.deepEqual([second.offered, second.result], [['a'], 0]);
+  assert.match(second.states.b, /set aside/);
+  assert.equal(box.run('1', '--stage', '3').status, 0);
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  breaks(box, 'a', '2');
+  assert.equal(box.boot('2', 'trial').result, 1);
+});
+
+test('a fetch by the machine itself asks for no restart that changes nothing', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  breaks(box, 'b', '1');
+  assert.equal(box.boot('1').result, 10);
+  box.boot('1');
+  box.write('run/canaveral-os/runtimes/by-itself');
+  const { status, stderr } = box.run('1');
+  assert.deepEqual([status, /nothing has to change/.test(stderr)], [0, true]);
+  assert.match(box.states().b, /set aside/);
+  // A fetch that fails for another one changes nothing for it.
+  box.choose('a', 'b', 'c');
+  assert.equal(box.run('1').status, 1);
+  assert.match(box.states().b, /set aside/);
+  assert.match(box.states().c, /has no runtime/);
 });
 
 test('a choice that cannot be read any more during the download changes nothing', (t) => {

@@ -738,3 +738,19 @@ test('going back does not wait for a runtime that is being fetched', (t) => {
   const { report, says } = update('--go-back');
   assert.match(report.message, /Going back to release 20261226\.1/, says);
 });
+
+test('an older release that somebody asks for comes without the runtimes that it lacks', (t) => {
+  const { settings, write, list, disk, update } = machine(t);
+  settings(['track=dev', 'older=yes', 'restart=no']);
+  disk('20261227.4');
+  list('canaveral-dev_20261226.1.boot-x86-64.efi', future);
+  write('var/canaveral-os/runtimes.conf', 'marker\n');
+  write(
+    'os/runtimes',
+    '#!/bin/sh\n[ "$1" = --prune ] || { echo "Release 20261226.1 has no runtime marker."; exit 1; }\n',
+    0o755,
+  );
+  const { installs, report, says } = update();
+  assert.equal(installs, '20261226.1', says);
+  assert.match(report.message, /is installed and .*has no runtime marker\./);
+});
