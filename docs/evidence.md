@@ -77,7 +77,7 @@ check. Each job has one owning family.
 | `volume` | Volumes | `volume-attachment:`, `volume-confinement:`, `volume-error:`, `volume-exposure:`, `volume-floor:`, `volume-limit:`, `volume-operation:`, `volume-outcome:`, `volume-refusal:`, `volume-state:`, `feature:volume-`, `feature:local-volume-` | `core/storage-local`, `core/storage-native` |
 | `image` | Image cache | `image-error:`, `image-exposure:`, `image-limit:`, `image-operation:`, `image-pin:`, `image-project-limit:`, `image-state:`, `feature:image-` | `core/storage-image` |
 | `boot` | Boot bundle | `feature:boot-` | `core/boot-bundle` |
-| `sdk` | Rust SDK | `feature:sdk-` | `core/sdk` |
+| `sdk` | Rust SDK | `feature:sdk-`, `feature:mobile-sdk-` | `core/sdk`, `core/mobile-sdk-trial` |
 | `cli` | CLI and MCP server | `cli:`, `mcp-tool:`, `feature:mcp-` | `core/mcp` |
 | `console` | Canaveral Console | `feature:console-` | `core/console`, `core/console-link`, `core/console-daemon`, `core/console-app` |
 | `release` | Release tooling | `feature:release-`, `feature:repository-` | `core/tools` |

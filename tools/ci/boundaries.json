@@ -37,10 +37,10 @@
     "src/core/plugins": "plugin-words",
     "src/core/storage/domain": "library storage",
     "src/core/storage/volumes": "library storage",
-    "src/sdk/mobile/bridge": "client",
     "src/plugins": "plugin-list",
     "src/plugins/postgresql": "plugin",
     "src/plugins/sqlite": "plugin",
+    "src/sdk/mobile/bridge": "client",
     "src/sdk/rust": "sdk",
     "tools/build/api-gen": "tool",
     "tools/build/sdk-codegen": "tool"

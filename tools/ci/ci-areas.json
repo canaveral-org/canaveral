@@ -439,6 +439,7 @@
     "src/apps/console/Cargo.toml",
     "src/apps/console/rust-toolchain.toml",
     "src/apps/console/src/shell.rs",
+    "src/apps/console/tests/common/daemon/process.rs",
     "src/core/api/src/operation.rs",
     "src/core/api/src/server.rs",
     "src/core/api/tests/contract-probe/api.yaml",
