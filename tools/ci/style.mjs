@@ -199,14 +199,26 @@ function requiredNpmTool(name, root) {
   return path;
 }
 
-/** One entry per Cargo workspace that has a changed or named Rust file. */
+/**
+ * rustfmt with every file by name. `cargo fmt` only follows `mod`, so it misses
+ * the files that a crate takes in with `include!` and those without a crate.
+ */
 function rustTasks(root, files, check) {
   const workspaceOf = (path) =>
     rustWorkspaces.findLast((folder) => folder !== '.' && path.startsWith(`${folder}/`)) ?? '.';
-  return [...Map.groupBy(files, workspaceOf).keys()].map(
-    (folder) => () =>
-      execute('cargo', ['fmt', '--all', ...(check ? ['--check'] : [])], join(root, folder)),
-  );
+  return [...Map.groupBy(files, workspaceOf)].flatMap(([folder, owned]) => {
+    const manifest = readFileSync(join(root, folder, 'Cargo.toml'), 'utf8');
+    const edition = /^edition\s*=\s*"(\d{4})"/mu.exec(manifest)?.[1] ?? '2021';
+    const args = ['--edition', edition, '--config', 'skip_children=true'];
+    return batches(owned).map(
+      (batch) => () =>
+        execute(
+          'rustfmt',
+          [...args, ...(check ? ['--check'] : []), ...batch.map((path) => join(root, path))],
+          join(root, folder),
+        ),
+    );
+  });
 }
 
 export async function format(root, paths, { check = false } = {}) {

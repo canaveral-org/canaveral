@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   lstatSync,
@@ -15,7 +15,14 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { formatterOf, lintPolicyProblems, main, pinnedTool, rustWorkspaces } from './style.mjs';
+import {
+  format,
+  formatterOf,
+  lintPolicyProblems,
+  main,
+  pinnedTool,
+  rustWorkspaces,
+} from './style.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -84,6 +91,23 @@ test('every Cargo workspace is formatted', () => {
     .map(dirname);
   assert.deepEqual(found.toSorted(), rustWorkspaces.toSorted());
 });
+
+test(
+  'a Rust file that no `mod` names is formatted too',
+  { skip: spawnSync('rustfmt', ['--version']).status !== 0 && 'rustfmt is not installed' },
+  async (t) => {
+    const root = repository(t, {
+      'Cargo.toml': '[workspace]\n\n[workspace.package]\nedition = "2021"\n',
+      'tests/proof.rs': 'mod part {\n    include!("part.rs");\n}\n',
+      'tests/part.rs': 'fn  part( ){}\n',
+    });
+    const failed = await format(root, ['tests'], { check: true });
+    assert.equal(failed.length, 1);
+    assert.match(failed[0].output, /part\.rs/);
+    assert.deepEqual(await format(root, ['tests']), []);
+    assert.equal(readFileSync(join(root, 'tests/part.rs'), 'utf8'), 'fn part() {}\n');
+  },
+);
 
 test('a pinned program with other bytes is refused and leaves nothing to run', async (t) => {
   const cache = mkdtempSync(join(tmpdir(), 'canaveral-style-'));

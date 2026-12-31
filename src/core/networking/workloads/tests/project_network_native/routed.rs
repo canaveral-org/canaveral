@@ -25,8 +25,8 @@ pub(super) fn try_tcp(address: &str) {
         &SocketAddrV4::new(destination, UDP).into(),
         Duration::from_millis(450),
     ) else {
-std::process::exit(1);
-};
+        std::process::exit(1);
+    };
     stream
         .set_read_timeout(Some(Duration::from_secs(1)))
         .unwrap();
@@ -188,7 +188,10 @@ fn routed_udp_dns(
 ///
 /// This engine has no upstream, so a query the resolver chose to
 /// forward would get no reply. Each reply here is the resolver's own.
-#[allow(clippy::too_many_arguments, reason = "every argument is a separate fact")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every argument is a separate fact"
+)]
 fn routed_project_answers(
     resolver: &DnsServer,
     client: &Guest,
@@ -1103,7 +1106,9 @@ pub(super) fn run() {
         FORWARD_GUARD,
         connect,
     );
-    println!("native packet proof: the forward guard refuses another project's prefix routed through the gateway");
+    println!(
+        "native packet proof: the forward guard refuses another project's prefix routed through the gateway"
+    );
     other_endpoint.kill().unwrap();
     other_endpoint.wait().unwrap();
     assert!(!client.ping(b_slice.gateway()));
@@ -1167,7 +1172,9 @@ pub(super) fn run() {
         a_slice.gateway(),
         b_address,
     );
-    println!("native packet proof: routed project answers separate absent, unavailable and recorded names, local first, for members only");
+    println!(
+        "native packet proof: routed project answers separate absent, unavailable and recorded names, local first, for members only"
+    );
     // The other project also has a member on the first host.
     let outside_slice = Subnet {
         base: Ipv4Addr::new(10, 128, 16, 64),
@@ -1204,24 +1211,28 @@ pub(super) fn run() {
         ],
     );
     a.detach(outside_handle);
-    assert!(a
-        .driver
-        .cleanup_slice(other, outside_slice, None, &a.floors)
-        .unwrap());
-    assert!(!a
-        .driver
-        .cleanup_slice(project, a_slice, Some(a_address), &a.floors)
-        .unwrap());
-    assert!(!a
-        .driver
-        .cleanup_slice(project, a_slice, None, &a.floors)
-        .unwrap());
+    assert!(
+        a.driver
+            .cleanup_slice(other, outside_slice, None, &a.floors)
+            .unwrap()
+    );
+    assert!(
+        !a.driver
+            .cleanup_slice(project, a_slice, Some(a_address), &a.floors)
+            .unwrap()
+    );
+    assert!(
+        !a.driver
+            .cleanup_slice(project, a_slice, None, &a.floors)
+            .unwrap()
+    );
     a.detach(a_handle);
     assert_no_project_routes(&client);
-    assert!(a
-        .driver
-        .cleanup_slice(project, a_slice, Some(a_address), &a.floors)
-        .unwrap());
+    assert!(
+        a.driver
+            .cleanup_slice(project, a_slice, Some(a_address), &a.floors)
+            .unwrap()
+    );
     b.detach(b_handle);
     b.detach(q_handle);
     assert_no_project_routes(&server);
@@ -1229,22 +1240,26 @@ pub(super) fn run() {
     println!(
         "native packet proof: detach removes guest project routes while the namespace remains"
     );
-    assert!(a
-        .driver
-        .cleanup_slice(project, a_slice, None, &a.floors)
-        .unwrap());
-    assert!(a
-        .driver
-        .cleanup_slice(project, a_slice, None, &a.floors)
-        .unwrap());
-    assert!(b
-        .driver
-        .cleanup_slice(project, b_slice, None, &b.floors)
-        .unwrap());
-    assert!(b
-        .driver
-        .cleanup_slice(other, other_slice, None, &b.floors)
-        .unwrap());
+    assert!(
+        a.driver
+            .cleanup_slice(project, a_slice, None, &a.floors)
+            .unwrap()
+    );
+    assert!(
+        a.driver
+            .cleanup_slice(project, a_slice, None, &a.floors)
+            .unwrap()
+    );
+    assert!(
+        b.driver
+            .cleanup_slice(project, b_slice, None, &b.floors)
+            .unwrap()
+    );
+    assert!(
+        b.driver
+            .cleanup_slice(other, other_slice, None, &b.floors)
+            .unwrap()
+    );
 
     // A newer generation on the same resolver: the same three outcomes, and
     // the removed generation's handle is not an address.
@@ -1269,14 +1284,16 @@ pub(super) fn run() {
     );
     a.detach(again_handle);
     assert_no_project_routes(&client);
-    assert!(a
-        .driver
-        .cleanup_slice(again, a_slice, Some(a_address), &a.floors)
-        .unwrap());
-    assert!(a
-        .driver
-        .cleanup_slice(again, a_slice, None, &a.floors)
-        .unwrap());
+    assert!(
+        a.driver
+            .cleanup_slice(again, a_slice, Some(a_address), &a.floors)
+            .unwrap()
+    );
+    assert!(
+        a.driver
+            .cleanup_slice(again, a_slice, None, &a.floors)
+            .unwrap()
+    );
     println!("native packet proof: routed project answers hold after cleanup in a new generation");
     ip(&["link", "del", TRANSIT]);
 }

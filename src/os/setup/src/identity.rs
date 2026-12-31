@@ -16,8 +16,8 @@ pub struct Identity {
 /// file that is not there has nothing to hide.
 pub(crate) fn is_private(file: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(file) {
-        // SAFETY: this only returns a number.
         Ok(about) => Ok(about.is_file()
+            // SAFETY: this only returns a number.
             && about.uid() == unsafe { libc::geteuid() }
             && about.mode() & 0o077 == 0
             && about.nlink() == 1),
