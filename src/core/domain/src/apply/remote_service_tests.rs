@@ -3860,7 +3860,12 @@ fn container_runtime_loss_prevents_new_placement_but_keeps_accepted_work() {
     report_features(&mut tx, HOST, &[VM_RUNTIME_ABSENT]);
     assert_eq!(steps(&tx, owner, object), [PENDING]);
     let node = reserve_replica(&mut tx, object, 0);
+    assert_eq!(steps(&tx, owner, object), [placed(node)]);
     report_features(&mut tx, HOST, &[CONTAINER_RUNTIME_ABSENT]);
+    assert_eq!(
+        steps(&tx, owner, object),
+        [blocked(PlacementBlockReason::RoleMissing)]
+    );
     let offer = RemotePlacement::Offer {
         object,
         replica: 0,
@@ -3872,6 +3877,7 @@ fn container_runtime_loss_prevents_new_placement_but_keeps_accepted_work() {
         Applied::PermanentPermit(_)
     ));
     let accepted = dispatch(&tx, HOST, None).0.unwrap().work;
+    assert_eq!(steps(&tx, owner, object), [placed(node)]);
     stop::report(&mut tx, accepted, 1, RemoteResult::Accepted);
     assert_eq!(dispatch(&tx, HOST, None).0.unwrap().work, accepted);
     assert_eq!(assigned(&tx, object, 0), Some(HOST.node_id));

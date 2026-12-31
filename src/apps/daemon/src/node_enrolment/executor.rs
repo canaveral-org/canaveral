@@ -124,7 +124,8 @@ fn features(offer: Offer) -> BTreeSet<String> {
     };
     SERVICE_FEATURES
         .into_iter()
-        .filter(|_| containers)
+        // A host with only virtual machines follows a new control node too.
+        .filter(|name| containers || *name == EXECUTOR_CONTROL_CHANGE_FEATURE)
         .chain(either.then_some(VOLUME_SNAPSHOT_FEATURE))
         .chain((either && follows).then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
         .chain((either && offer.moves).then_some(VOLUME_MOVE_FEATURE))
@@ -459,9 +460,26 @@ impl Queue {
         let mut cut = recovery::Cut::<()>::new(intent.generation);
         cut.refusal = Some(condition.to_owned());
         save(&path, &cut, false)?;
-        self.refuse(intent, condition)?;
+        self.finish_refusal(intent, &mut cut)
+    }
+
+    /// Goes on with a refusal that stopped halfway. It needs no runtime, as
+    /// nothing was made for this work. Says nothing of any other cut.
+    fn finish_refusal<A: Serialize>(
+        &self,
+        intent: &Intent,
+        cut: &mut recovery::Cut<A>,
+    ) -> Result<(), Failure> {
+        let Some(condition) = cut.refusal.clone().filter(|_| !cut.may_have_started) else {
+            return Ok(());
+        };
+        let made = self.root.join(intent.generation.to_string());
+        if cut.attach_issued || cut.attachment.is_some() || made.symlink_metadata().is_ok() {
+            return Ok(());
+        }
+        self.refuse(intent, &condition)?;
         cut.done = true;
-        save(&path, &cut, true)
+        save(&self.path(intent.dispatch.work, "execution"), cut, true)
     }
 
     /// Every permit with an intent or a cut left here, readable or not.
@@ -1432,7 +1450,8 @@ pub(super) mod tests {
                     );
                 };
                 for name in &services {
-                    expect(name, containers == Ready);
+                    let always = *name == EXECUTOR_CONTROL_CHANGE_FEATURE;
+                    expect(name, always || containers == Ready);
                 }
                 for name in volumes {
                     expect(name, containers == Ready || machines == Ready);
@@ -1452,6 +1471,35 @@ pub(super) mod tests {
                 assert_eq!(refusal(true), reason(machines, "vm"));
             }
         }
+    }
+
+    /// A host without the container runtime can never clean up for it, and
+    /// does not have to: nothing was made for work that was only refused.
+    #[test]
+    fn a_refusal_that_stopped_halfway_is_told_without_the_runtime() {
+        let (subject, dispatch) = fixture();
+        let directory = private_scratch();
+        let queue = Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        queue.enqueue(&dispatch).unwrap();
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        let mut cut = recovery::Cut::<()>::new(intent.generation);
+        // One without a refusal can be anything.
+        queue.finish_refusal(&intent, &mut cut).unwrap();
+        assert!(!cut.done);
+        cut.refusal = Some("host_executor_container_runtime_absent".into());
+        for made in [true, false] {
+            cut.attach_issued = made;
+            queue.finish_refusal(&intent, &mut cut).unwrap();
+            assert_eq!(cut.done, !made);
+        }
+        assert_eq!(queue.result(&dispatch, None), refused());
+        let path = queue.path(dispatch.work, "execution");
+        assert!(load::<recovery::Cut<()>>(&path).unwrap().unwrap().done);
+        // The files of a launch are left for the cleanup of its runtime.
+        cut.done = false;
+        std::fs::create_dir(queue.root.join(intent.generation.to_string())).unwrap();
+        queue.finish_refusal(&intent, &mut cut).unwrap();
+        assert!(!cut.done);
     }
 
     #[test]

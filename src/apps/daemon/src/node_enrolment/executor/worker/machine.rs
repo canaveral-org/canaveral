@@ -447,10 +447,13 @@ mod tests {
     fn a_runtime_watch_lets_go_of_the_host_when_the_executor_stops() {
         let io = Arc::new(tokio::runtime::Runtime::new().unwrap());
         let held = io.clone();
-        let watch = RuntimeWatch::start(move |pause| {
-            let _ = &held;
-            pause
-        })
+        let watch = RuntimeWatch::start(
+            || {},
+            move |pause| {
+                let _ = &held;
+                pause
+            },
+        )
         .unwrap();
         assert_eq!(Arc::strong_count(&io), 2);
         drop(watch);

@@ -1048,6 +1048,18 @@ pub(in crate::apply) fn replica_steps(
         };
         let reservation = value_reservation(reader, permanent_assignment(object, replica))?;
         let remote_placement = match reservation {
+            // It waits for the runtime of the host that it was promised to.
+            Some(held)
+                if held.generation == value.generation
+                    && permanent::report_permit(reader, object, replica)?.is_none()
+                    && nodes.iter().any(|node| {
+                        node.id == held.node.node_id && runtime_missing(node, &value.spec)
+                    }) =>
+            {
+                RemotePlacementStep::Blocked {
+                    reason: PlacementBlockReason::RoleMissing,
+                }
+            }
             Some(held) if held.generation == value.generation => RemotePlacementStep::Placed {
                 node_id: held.node.node_id,
             },

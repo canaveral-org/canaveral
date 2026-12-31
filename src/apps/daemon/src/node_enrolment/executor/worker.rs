@@ -1181,6 +1181,8 @@ impl Drop for Open {
     }
 }
 
+/// How long a start waits for containerd, and virtual machines with it.
+const PATIENCE: Duration = Duration::from_secs(20);
 const PROBE_PAUSE: Duration = Duration::from_secs(5);
 
 /// When to look at a runtime again. What was missing can come after the
@@ -1202,10 +1204,14 @@ struct RuntimeWatch {
 }
 
 impl RuntimeWatch {
-    fn start(mut look: impl FnMut(Duration) -> Duration + Send + 'static) -> Result<Self, Failure> {
+    fn start(
+        first: impl FnOnce() + Send + 'static,
+        mut look: impl FnMut(Duration) -> Duration + Send + 'static,
+    ) -> Result<Self, Failure> {
         use std::sync::mpsc::{RecvTimeoutError, channel};
         let (stop, stopped) = channel();
         let thread = threads::spawn("host-runtime-watch", move || {
+            first();
             let mut pause = PROBE_PAUSE;
             while stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
                 pause = look(pause);
@@ -1235,7 +1241,17 @@ impl Host {
     /// its own, and keeps looking at both.
     fn open_to_daemon(&self) -> Result<Open, Failure> {
         let offers = &self.offers;
-        offers.note(false, self.first_containers())?;
+        // containerd can hang, and nothing else waits for that.
+        let (opened, looked) = std::sync::mpsc::channel();
+        let host = self.clone();
+        let containers = self.watch_runtime(false, move || {
+            let found = host.first_containers();
+            let _ = host.offers.note(false, found);
+            let _ = opened.send(());
+        })?;
+        if looked.recv_timeout(PATIENCE).is_err() {
+            offers.note(false, Err(Failure::Startup("containerd is slow".into())))?;
+        }
         // The containers do not wait for a download.
         offers.note(true, self.probe_machines(engine::installed))?;
         let offer = offers.offer()?;
@@ -1244,22 +1260,26 @@ impl Host {
             .clone()
             .map(|served| served.open(offer, &self.io, self.queue.clone()))
             .transpose()?;
-        // A daemon with an account of its own reads them beside the socket.
-        if door.is_none() {
-            offers.publish(None)?;
+        // Again, because a runtime can have changed since, and so that a
+        // failure is noted and the next look repeats it.
+        match offers.publish(None) {
+            Err(error) if door.is_none() => return Err(error),
+            Err(error) => {
+                tracing::warn!(condition = "host_executor_features_unpublished", %error,
+                    "executor could not tell its daemon which features it has");
+            }
+            Ok(()) => {}
         }
         Ok(Open {
             offers: Arc::clone(offers),
             _door: door,
-            _watches: [self.watch_runtime(false)?, self.watch_runtime(true)?],
+            _watches: [containers, self.watch_runtime(true, || {})?],
         })
     }
 
     /// containerd usually starts together with this executor, and work that
-    /// waits here would be refused before it is ready. Virtual machines wait
-    /// no longer than this for one that does not come.
+    /// waits here would be refused before it is ready.
     fn first_containers(&self) -> Result<bool, Failure> {
-        const PATIENCE: Duration = Duration::from_secs(20);
         let started = std::time::Instant::now();
         loop {
             let found = self.probe_containers();
@@ -1270,10 +1290,14 @@ impl Host {
         }
     }
 
-    fn watch_runtime(&self, machine: bool) -> Result<RuntimeWatch, Failure> {
+    fn watch_runtime(
+        &self,
+        machine: bool,
+        first: impl FnOnce() + Send + 'static,
+    ) -> Result<RuntimeWatch, Failure> {
         let host = self.clone();
         let longest = Duration::from_secs(if machine { 300 } else { 60 });
-        RuntimeWatch::start(move |pause| {
+        RuntimeWatch::start(first, move |pause| {
             // A failure to note what was found is as short as a look.
             host.look(machine)
                 .map_or(PROBE_PAUSE, |now| next_probe(pause, now, longest))
@@ -1642,7 +1666,7 @@ impl Host {
                 continue;
             }
             let cut_file = self.queue.path(work, "execution");
-            let cut = match load::<Cut>(&cut_file) {
+            let mut cut = match load::<Cut>(&cut_file) {
                 Ok(Some(cut)) if cut.generation == intent.generation => cut,
                 Ok(None) => {
                     queued.push((intent, cut_file));
@@ -1667,6 +1691,13 @@ impl Host {
                         held.insert(intent.dispatch.assignment_id);
                     }
                 }
+                done.push(intent);
+                continue;
+            }
+            if let Err(error) = self.queue.finish_refusal(&intent, &mut cut) {
+                tracing::warn!(condition = "host_executor_refusal_unrecorded", permit, %error, "the refusal of a launch is not recorded yet");
+            }
+            if cut.done {
                 done.push(intent);
                 continue;
             }
@@ -2750,6 +2781,7 @@ impl Host {
         );
         let probes = super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         // Its images can have taken long, and the runtime can be gone since.
+        self.look(driver.machine().is_some())?;
         self.offers.admit(driver.machine().is_some())?;
         let started = cut.issue(
             recovery::Effect::Start,
