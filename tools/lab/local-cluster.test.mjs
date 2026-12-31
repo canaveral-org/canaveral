@@ -16,7 +16,7 @@ test('local cluster arguments are checked before anything starts', () => {
   const { nodes, minutes, command } = parseArgs(['--nodes=5', '--minutes=2', '--', 'echo', '--nodes=9']);
   assert.deepEqual({ nodes, minutes, command }, { nodes: 5, minutes: 2, command: ['echo', '--nodes=9'] });
   assert.equal(parseArgs([]).nodes, 3);
-  for (const args of [['--nodes=2'], ['--nodes=x'], ['--minutes=0'], ['--minutes=1441'], ['--'], ['three']]) {
+  for (const args of [['--nodes=2'], ['--nodes=x'], ['--minutes=0'], ['--minutes=1441'], ['--'], ['--', ''], ['three']]) {
     assert.throws(() => parseArgs(args), undefined, args.join(' '));
     assert.equal(spawnSync(process.execPath, [runner, ...args]).status, 2);
   }
@@ -120,9 +120,10 @@ test('local cluster signals only children that have not ended', limited, async (
 
 test('local cluster ends the command with the programs it started', limited, async () => {
   const children = new Children();
-  const command = await children.spawn('/bin/sh', ['-c', 'sleep 60 & echo started; wait'],
+  const command = await children.spawn('/bin/sh', ['-c', '(trap "" TERM; echo started; exec sleep 60) & wait'],
     { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
-  // The pipe closes only once the program in the background has ended too.
+  // The pipe closes only once the program in the background has ended too,
+  // which ignores SIGTERM.
   const closed = new Promise(done => command.once('close', done));
   await new Promise(done => command.stdout.once('data', done));
   await children.stop();

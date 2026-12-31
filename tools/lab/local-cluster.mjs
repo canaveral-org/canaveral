@@ -26,10 +26,11 @@ With COMMAND, runs it and stops the cluster when it ends. Without, keeps the
 cluster until Ctrl-C. Either way it stops after --minutes (default 60).
 
 Build first: cargo build --locked -p canaverald -p canaveral-cli
-COMMAND has no standard input. It gets CANAVERAL_CLUSTER, the path of a JSON file with each node's id,
-API address, process id, configuration, directories and log, and the paths of the
-daemon and of the CLI with its session. Import killNode from this file to crash a
-node: it never signals another process that got the same id.`;
+COMMAND has no standard input, and is killed when the cluster stops first. It
+gets CANAVERAL_CLUSTER, the path of a JSON file with each node's id, API address,
+process id, configuration, directories and log, and the paths of the daemon and
+of the CLI with its session. Import killNode from this file to crash a node: it
+never signals another process that got the same id.`;
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const stepLimit = 60_000;
@@ -40,7 +41,7 @@ export function parseArgs(args) {
   const split = args.indexOf('--');
   if (split !== -1) {
     options.command = args.slice(split + 1);
-    if (!options.command.length) throw new Error('A command must follow --.');
+    if (!options.command[0]) throw new Error('A command must follow --.');
   }
   for (const arg of split === -1 ? args : args.slice(0, split)) {
     const [, name, value] = /^--(nodes|minutes|bin-dir)=(.+)$/.exec(arg) ?? [];
@@ -73,11 +74,12 @@ export class Children {
   }
 
   // A detached child leads a process group, which its own children are in. The
-  // group keeps its id for as long as the child has not been seen to end.
+  // group keeps its id for as long as the child has not been seen to end. So it
+  // is killed at once: after a softer signal the child could end before the rest.
   #signal(signal) {
     for (const child of this.#running.keys()) {
       if (!child.leadsGroup) child.kill(signal);
-      else try { process.kill(-child.pid, signal); } catch { /* It is ending. */ }
+      else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* It is ending. */ }
     }
   }
 
