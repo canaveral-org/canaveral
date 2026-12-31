@@ -90,6 +90,14 @@ test('a builder without keys gets new ones from the root key, and machines still
     { cwd: dir, encoding: 'utf8', input: root, env: { ...process.env, PATH: `${at('bin')}:${process.env.PATH}` } });
   assert.notEqual(half.status, 0);
   assert.deepEqual(readdirSync(dir).sort(), names);
+  // A folder that appears while the command runs is not touched. gpg exports the spare key just before.
+  writeFileSync(at('bin/gpg'), `#!/bin/sh\ncase "$*" in *--delete-keys*) mkdir new; echo mine > new/file ;; esac\nPATH=\${PATH#*:} exec gpg "$@"\n`, { mode: 0o755 });
+  const late = spawnSync('sh', [fileURLToPath(new URL('make-keys.sh', import.meta.url)), 'renew', 'old', 'new'],
+    { cwd: dir, encoding: 'utf8', input: root, env: { ...process.env, PATH: `${at('bin')}:${process.env.PATH}` } });
+  assert.notEqual(late.status, 0);
+  assert.deepEqual(readdirSync(at('new')), ['file']);
+  rmSync(at('new'), { recursive: true });
+  assert.deepEqual(readdirSync(dir).sort(), names);
   // As a password manager can give it.
   const { status, stderr } = run(root.trimEnd().replaceAll('\n', '\r\n'), 'renew', 'old', 'new');
   assert.equal(status, 0, stderr);

@@ -99,12 +99,11 @@ renew:)
   [ -s "$spare" ] || { echo "$public has no public key of list-spare. Nothing was made." >&2; exit 1; }
   # Otherwise the names of the replaced list keys would be there twice.
   gpg --batch --quiet --yes --delete-keys '=Canaveral OS stable update list'
-  # The folder gets its name when everything in it is there.
-  finished=$dir
-  unfinished=$(mktemp -d "$dir.XXXXXX")
-  dir=$unfinished
-  tracks=$dir/image/usr/lib/canaveral-os/tracks
-  mkdir -p "$dir/image"
+  # This fails when somebody made the folder meanwhile. From here on it is ours,
+  # and it goes again when a step fails.
+  mkdir "$dir"
+  unfinished=$dir
+  mkdir "$dir/image"
   cp -R "$public/image/efi" "$dir/image/efi"
   give_root | boot_key "$root.crt" /dev/stdin
   root_key=
@@ -125,4 +124,4 @@ replace:stable)
 esac
 # The image is public, and its files belong to everyone.
 chmod -R u=rwX,go=rX "$dir/image"
-[ -z "$unfinished" ] || mv "$unfinished" "$finished"
+unfinished=
