@@ -204,10 +204,14 @@ stage() {
   bad='' at=$store/$version
   why="The file with the chosen runtimes has a line that is not an id."
   chosen=$(ids "$choice") || return 1
+  # A newer release has to work with what works here. An older one only counts
+  # what worked on it.
+  base=$running
+  ! older "$version" "$running" || base=$version
   # What is set aside stays chosen, and an update does not depend on it.
   needed=
   for id in $chosen; do
-    [ "$again" = false ] && has "$id" "$store/aside" && ! works_on "$running" "$id" || needed="$needed $id"
+    [ "$again" = false ] && has "$id" "$store/aside" && ! works_on "$base" "$id" || needed="$needed $id"
   done
   followed=$(setting track)
   why="This machine cannot write the runtimes to its disk."
@@ -217,7 +221,7 @@ stage() {
   why="This machine cannot write the runtimes to its disk."
   printf '%s\n' "$chosen" >"$new/ids" || return 1
   for id in $chosen; do
-    works_on "$running" "$id" || echo "$id" >>"$new/untested" || return 1
+    works_on "$base" "$id" || echo "$id" >>"$new/untested" || return 1
   done
   sync -f "$new" || return 1
   # Whoever changes a choice holds this lock.
@@ -340,7 +344,10 @@ offer() {                                                                # Offer
   # Someone can take a runtime out while no download works.
   if choices=$(ids "$choice"); then wanted=$(both "$wanted" "$choices"); fi
   if ! describe "$at/$1"; then
-    for id in $wanted; do problem "$id" "Its list is damaged, or nobody who may publish for this machine signed it."; done
+    for id in $wanted; do
+      problem "$id" "Its list is damaged, or nobody who may publish for this machine signed it."
+      echo "$id" >>"$live/refused"
+    done
     return 1
   fi
   whole=true
@@ -551,7 +558,7 @@ fetch_chosen() {
     [ -z "$new" ] || describe "$new" || :
     # Nothing changed for the others.
     for id in $chosen; do printf '%s\n' "$before" | grep "^$id " >>"$live/problems" || :; done
-    for id in ${bad:-$chosen}; do has "$id" "$live/active" || problem "$id" "$why"; done
+    for id in ${bad:-${needed-$chosen}}; do has "$id" "$live/active" || problem "$id" "$why"; done
     report "$chosen"
     exit 1
   fi

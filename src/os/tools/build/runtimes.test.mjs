@@ -101,6 +101,11 @@ sed '1d; s/^/[GNUPG:] /' "$before"
     `#!/bin/sh\n[ "$1" != -q ] || exit 1\necho "$*" >> ${dir}/asked-systemd\n`,
     0o755,
   );
+  write(
+    'bin/systemd-run',
+    '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n',
+    0o755,
+  );
   if (process.platform === 'darwin') {
     write(
       'bin/mv',
@@ -641,6 +646,45 @@ test('another release that waits does not try a runtime that was set aside', (t)
       ['a', 'b'],
     ],
   );
+});
+
+test('going back tries a runtime that never worked on the older release', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.fetch('2');
+  assert.deepEqual(box.boot('2').states, { a: 'active' });
+  assert.equal(box.run('2', '--stage', '1').status, 0);
+  // It stops the older release each time, before anything checks it.
+  assert.deepEqual([box.start('1'), box.start('1'), box.start('1')], [['a'], ['a'], []]);
+  assert.equal(box.health('1', 'trial'), 0);
+  // It still works on the newer one.
+  assert.deepEqual(box.boot('2').states, { a: 'active' });
+});
+
+test('a new runtime whose list is damaged holds up no update', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: [] });
+  box.choose('a');
+  box.fetch('1');
+  rmSync(join(box.set('1', 'next'), 'SHA256SUMS.gpg'));
+  assert.match(box.boot('1').states.a, /list is damaged/);
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+});
+
+test('a fetch that fails keeps the reason of what was set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  box.write('breaks-a-1');
+  box.boot('1');
+  const { a } = box.states();
+  rmSync(join(box.dir, 'server/SHA256SUMS'));
+  rmSync(box.set('1', 'next'), { recursive: true });
+  box.write('run/canaveral-os/runtimes/by-itself');
+  assert.equal(box.run('1').status, 1);
+  assert.equal(box.states().a, a);
 });
 
 test('a disk that fails at any moment leaves a whole set', (t) => {

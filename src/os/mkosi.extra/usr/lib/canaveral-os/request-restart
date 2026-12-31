@@ -13,5 +13,7 @@ if [ -e "$settings" ] && [ "$(sed -n 's/^restart=//p' "$settings" | tail -n 1)" 
 if systemctl -q cat canaveral-os-restart.timer 2>/dev/null; then
   systemctl start --no-block canaveral-os-restart.timer
 else
-  systemctl --no-block reboot
+  # A release on trial first gets its mark as good, if that is on its way.
+  systemd-run --quiet --collect --no-block --property=After=systemd-bless-boot.service \
+    systemctl --no-block reboot
 fi
