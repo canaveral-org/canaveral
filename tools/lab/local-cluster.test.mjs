@@ -38,26 +38,27 @@ async function within(what, check) {
   assert.fail(`Not within ten seconds: ${what}`);
 }
 
+// The stand-in daemons end by themselves after a minute, longer than any wait
+// here. So a failed test leaves none for long, and no test kills by process id.
+
 // A daemon that never reports a listener keeps the runner waiting for it.
 async function hung(t) {
   const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
   const bin = join(root, 'bin'), temporary = join(root, 'tmp'), pidFile = join(root, 'pid');
   mkdirSync(bin);
   mkdirSync(temporary);
-  writeFileSync(join(bin, 'canaverald'), `#!/bin/sh\necho $$ >'${pidFile}.new'\nmv '${pidFile}.new' '${pidFile}'\nexec sleep 600\n`);
+  writeFileSync(join(bin, 'canaverald'), `#!/bin/sh\necho $$ >'${pidFile}.new'\nmv '${pidFile}.new' '${pidFile}'\nexec sleep 60\n`);
   writeFileSync(join(bin, 'canaveral'), '#!/bin/sh\nexit 1\n');
   for (const name of readdirSync(bin)) chmodSync(join(bin, name), 0o755);
   const child = spawn(process.execPath, [runner, `--bin-dir=${bin}`],
     { stdio: 'ignore', env: { ...process.env, TMPDIR: temporary } });
   const ended = new Promise(done => child.once('exit', (code, signal) => done(code ?? signal)));
-  let pid;
   t.after(() => {
     child.kill('SIGKILL');
-    if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
     rmSync(root, { recursive: true, force: true });
   });
   await within('the node starts', () => existsSync(pidFile));
-  pid = Number(readFileSync(pidFile, 'utf8'));
+  const pid = Number(readFileSync(pidFile, 'utf8'));
   assert.ok(alive(pid));
   assert.equal(readdirSync(temporary).length, 1);
   return { child, ended, pid, temporary };
@@ -77,11 +78,10 @@ test('local cluster leaves nothing behind when it is killed while it starts', as
   const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
   const bin = join(root, 'bin'), temporary = join(root, 'tmp'), pids = join(root, 'pids');
   for (const directory of [bin, temporary, pids]) mkdirSync(directory);
-  writeFileSync(join(bin, 'canaverald'), `#!/bin/sh\n: >'${pids}/'$$\nexec sleep 600\n`, { mode: 0o755 });
+  writeFileSync(join(bin, 'canaverald'), `#!/bin/sh\n: >'${pids}/'$$\nexec sleep 60\n`, { mode: 0o755 });
   writeFileSync(join(bin, 'canaveral'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const started = () => readdirSync(pids).map(Number);
   t.after(() => {
-    for (const pid of started()) if (alive(pid)) process.kill(pid, 'SIGKILL');
     rmSync(root, { recursive: true, force: true });
   });
   await Promise.all(Array.from({ length: 12 }, async (_, step) => {
@@ -107,19 +107,19 @@ test('local cluster signals only children that have not ended', async () => {
   await new Promise(done => gone.once('exit', done));
   const signals = [];
   gone.kill = signal => signals.push(signal);
-  const running = await children.spawn('/bin/sleep', ['600'], options);
+  const running = await children.spawn('/bin/sleep', ['60'], options);
   await children.stop();
   assert.deepEqual(signals, []);
   await assert.rejects(children.kill(gone), /already ended/);
   assert.equal(running.signalCode, 'SIGTERM');
-  await assert.rejects(children.spawn('/bin/sleep', ['600'], options), /stopping/);
+  await assert.rejects(children.spawn('/bin/sleep', ['60'], options), /stopping/);
   await assert.rejects(new Children().spawn('/nonexistent/canaverald', [], options), /ENOENT/);
 });
 
 for (const [what, script] of [
   ['a node fails to start', 'exit 1'],
   // The next line of its log then has no directory to go to.
-  ['a log cannot be written', 'mv "$(dirname "$7")" "$(dirname "$7").gone"; echo lost >&2; exec sleep 600'],
+  ['a log cannot be written', 'mv "$(dirname "$7")" "$(dirname "$7").gone"; echo lost >&2; exec sleep 60'],
 ]) {
   test(`local cluster ends and leaves nothing behind when ${what}`, async t => {
     const root = mkdtempSync(join(tmpdir(), 'cvl-local-test-'));
