@@ -32,8 +32,8 @@ export const EXTRA_ASSETS = { 'install.sh': 'tools/release/install.sh' };
  */
 export const SIGNATURE = 'SHA256SUMS.sigstore.json';
 export const DETACHED_ASSETS = [SIGNATURE];
-/** The current release repository. No core release was signed while its owner was named canaveralorg. */
-export const REPOSITORY = 'canaveral-org/canaveral';
+/** The current release repository. No core release was signed while its owner was named canaveralorg or canaveral-org. */
+export const REPOSITORY = 'canaveralhq/canaveral';
 export const SIGNING_ISSUER = 'https://token.actions.githubusercontent.com';
 /** The certificate identity of a release's signature: the release workflow at the release tag. */
 export function signingIdentity(version) {

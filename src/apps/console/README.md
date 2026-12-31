@@ -15,7 +15,7 @@ and `CANAVERAL_CORE_SESSION_FILE` variables.
 The Console needs a Mac with Apple silicon and macOS 15 or later. There is no
 release yet. Once there is:
 
-1. Open [the releases](https://github.com/canaveral-org/canaveral/releases) and
+1. Open [the releases](https://github.com/canaveralhq/canaveral/releases) and
    download the zip of the newest one that is named Canaveral Console and
    *stable*.
 2. Open the zip and move Canaveral Console to the Applications folder. The

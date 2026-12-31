@@ -23,7 +23,7 @@ export const trialTerm = 'trial record';
 // full commit under either name of the transferred repository, or a Linear
 // issue or one of its comments. An issue alone never meets a mandatory proof
 // because this check cannot read Linear.
-const pinnedUrl = /^https:\/\/github\.com\/(?:canaveral-org|canaveralorg|seventwo-studio)\/canaveral\/blob\/([\da-f]{40})\/([^)\s#]+)(?:#([^)\s]+))?$/;
+const pinnedUrl = /^https:\/\/github\.com\/(?:canaveralhq|canaveral-org|canaveralorg|seventwo-studio)\/canaveral\/blob\/([\da-f]{40})\/([^)\s#]+)(?:#([^)\s]+))?$/;
 const linearUrl = /^https:\/\/linear\.app\/seventwo\/issue\/CVRL-[1-9]\d*(?:\/[\w-]+)?(?:#comment-[\da-f]{8})?$/;
 
 // The inline link destinations of a text, each matched whole.
