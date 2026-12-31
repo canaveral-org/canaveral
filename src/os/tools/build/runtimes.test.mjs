@@ -746,6 +746,56 @@ test('a new runtime that stops one that worked is set aside', (t) => {
   assert.deepEqual([next.offered, next.result, next.states.b], [['b'], 0, 'active']);
 });
 
+test('a new runtime that starts after the one it stops is set aside too', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  box.fetch('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  // The check of b runs last, and only from then on a does not work.
+  const late = (version, when) => {
+    assert.deepEqual(box.start(version), ['a', 'b']);
+    rmSync(join(box.dir, 'began'), { force: true });
+    box.write(
+      'usr/lib/canaveral-runtimes/a/check',
+      `#!/bin/sh\n[ ! -e ${box.dir}/began ]\n`,
+      0o755,
+    );
+    box.write('usr/lib/canaveral-runtimes/b/check', `#!/bin/sh\n: > ${box.dir}/began\n`, 0o755);
+    return box.health(version, when);
+  };
+  assert.equal(late('2', 'trial'), 1);
+  assert.deepEqual(box.boot('2', 'trial').offered, ['a']);
+  box.fetch('1');
+  assert.equal(late('1'), 10);
+  assert.match(box.states().a, /check failed/);
+  assert.match(box.states().b, /Runtime a does not work together/);
+  const { offered, result, states } = box.boot('1');
+  assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+});
+
+test('a runtime that did not work before is still known after another one was set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b', 'c', 'd'] });
+  box.choose('b', 'c');
+  box.fetch('1');
+  box.boot('1');
+  breaks(box, 'b', '1');
+  box.boot('1');
+  box.choose('a', 'b', 'c');
+  box.fetch('1');
+  box.start('1');
+  clashes(box, 'c', 'a');
+  assert.equal(box.health('1'), 10);
+  box.choose('b', 'c', 'd');
+  box.fetch('1');
+  const { result, states } = box.boot('1');
+  assert.deepEqual([result, states.c, states.d], [0, 'active', 'active']);
+});
+
 test('a new runtime does not go for one that already did not work', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'] });

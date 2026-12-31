@@ -435,6 +435,10 @@ prepare() {
   echo "$selected" >"$live/selected"
 }
 
+check() { # ID. Fails with the reason in $why.
+  why="Its check failed."
+  [ ! -e "/usr/lib/canaveral-runtimes/$1/check" ] || timeout -k 2 30 "/usr/lib/canaveral-runtimes/$1/check" >&2
+}
 try() { # Start ID and run its own check. Fails with the reason in $why.
   why="It is not active."
   [ -e "/usr/lib/extension-release.d/extension-release.canaveral-runtime-$1" ] || return 1
@@ -443,9 +447,17 @@ try() { # Start ID and run its own check. Fails with the reason in $why.
     why="Its service does not start."
     timeout 60 systemctl start "$unit" || return 1
   fi
-  why="Its check failed."
-  [ ! -e "/usr/lib/canaveral-runtimes/$1/check" ] || timeout -k 2 30 "/usr/lib/canaveral-runtimes/$1/check" >&2
+  check "$1"
 }
+# One that worked before does not work now, with the reason in $why.
+broken() { # ID
+  problem "$1" "$why"
+  works=false
+  ! worked_before "$1" || lost=true
+  failing="$failing $1"
+  if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
+}
+inactive() { sed -i "/^$1\$/d" "$live/active"; } # ID
 # Fails when this release is on trial and has to go. 10 means that a new runtime
 # does not work and is gone after the next start. The shell itself ends with 2
 # when it cannot write.
@@ -470,7 +482,7 @@ health() { # trial or working
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
   [ ! -e "$2" ] || systemctl daemon-reload
-  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing=''
+  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still=''
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -493,29 +505,36 @@ health() { # trial or working
       if [ "$new_one" = true ]; then added="$added $id"; else works_on "$running" "$id" || fine="$fine $id"; fi
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
     else
-      problem "$id" "$why"
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
       if untested "$id"; then
+        problem "$id" "$why"
         [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$id.service" ] ||
           systemctl stop --no-block "canaveral-runtime-$id.service" || :
         gone="$gone $id"
       else
-        works=false
-        ! worked_before "$id" || lost=true
-        failing="$failing $id"
-        has "$id" "$at/failing" || broke=$id
+        broken "$id"
       fi
     fi
   done
-  # A new one can take what another one needs, such as a port. It goes, unless
-  # the other one did not work at the last start either.
+  # A new one can take what another one needs, such as a port. Those before it
+  # were checked too early to notice.
+  if [ -n "$added" ]; then
+    for id in $(ids "$live/active"); do
+      case " $added " in *" $id "*) continue ;; esac
+      check "$id" || {
+        inactive "$id"
+        broken "$id"
+      }
+    done
+  fi
+  # It goes, unless the other one did not work at the last start either.
   if [ -n "$broke" ] && [ -n "$added" ]; then
-    failing=
+    failing=$still
     for id in $added; do
       problem "$id" "Runtime $broke does not work together with it, so it is set aside."
       [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$id.service" ] ||
         systemctl stop --no-block "canaveral-runtime-$id.service" || :
-      sed -i "/^$id\$/d" "$live/active"
+      inactive "$id"
     done
     gone="$gone$added"
   else
