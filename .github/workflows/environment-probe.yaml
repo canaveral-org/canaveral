@@ -1,0 +1,10 @@
+name: Environment refusal probe
+on: [pull_request]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: os-dev
+    steps:
+      - run: echo "REACHED os-dev"
