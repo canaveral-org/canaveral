@@ -315,11 +315,12 @@ report() { # the chosen ids
 works_on() { has "$2" "$store/$1/worked" && ! has "$2" "$store/$1/next/untested"; } # RELEASE ID
 within() { has "$2" "$1/ids" && ! has "$2" "$1/untested"; }                         # SET ID
 # One that worked, but is in no set any more, comes back next to others than
-# before. So it has to show again that it works.
+# before. So it has to show again that it works. What is active passed its check
+# at this start, also when the disk could not take the note.
 proven() { # RELEASE ID
+  if [ "$1" = "$running" ] && has "$2" "$live/active"; then return 0; fi
   works_on "$1" "$2" || return 1
-  within "$store/$1/next" "$2" || within "$store/$1/good" "$2" ||
-    { [ "$1" = "$running" ] && has "$2" "$live/active"; }
+  within "$store/$1/next" "$2" || within "$store/$1/good" "$2"
 }
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
 # Only this makes a release on trial fail. Someone who goes back to an older
@@ -327,8 +328,8 @@ older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1
 # machine no longer has does not count: a power cut can leave its notes.
 worked_before() { # ID
   known=$(installed)
-  for old in "$store"/*/worked; do
-    old=${old%/worked}
+  for old in "$store"/*; do
+    [ -d "$old" ] || continue
     old=${old##*/}
     # Without its own boot file in sight, it cannot tell which ones are there.
     ! printf '%s\n' "$known" | grep -Fqx "$running" || printf '%s\n' "$known" | grep -Fqx "$old" || continue
@@ -514,17 +515,22 @@ inactive() { sed -i "/^$1\$/d" "$live/active"; }                                
 fell() { # check|up
   fell=false
   for id in $(ids "$live/active"); do
-    ! "$1" "$id" || continue
+    case " $added " in *" $id "*) newcomer=true ;; *) newcomer=false ;; esac
+    # It can also stop the machine only now.
+    [ "$newcomer" = false ] || tries start "$id" || :
+    passes=true
+    "$1" "$id" || passes=false
+    [ "$newcomer" = false ] || tries end "$id" || :
+    [ "$passes" = false ] || continue
     fell=true
     inactive "$id"
-    case " $added " in
-      *" $id "*)
-        problem "$id" "$why"
-        stop "$id"
-        gone="$gone $id"
-        ;;
-      *) broken "$id" ;;
-    esac
+    if [ "$newcomer" = true ]; then
+      problem "$id" "$why"
+      stop "$id"
+      gone="$gone $id"
+    else
+      broken "$id"
+    fi
   done
   # shellcheck disable=SC2086 # one word for each id
   added=$(still_active $added) fine=$(still_active $fine)
@@ -593,8 +599,7 @@ health() { # trial or working
   # One can take what another one needs, such as a port. Those before it were
   # checked too early to notice, and a check can end a service too.
   if [ "$tried" -gt 1 ]; then
-    ! fell check || :
-    while fell up; do :; done
+    while fell check || fell up; do :; done
   fi
   # It goes, unless the other one did not work at the last start either.
   if [ -n "$broke" ] && [ -n "$added$gone" ]; then
@@ -606,7 +611,7 @@ health() { # trial or working
     done
     gone="$gone$added" added=
     # The end of those can end others, which is not the fault of these either.
-    while fell up; do :; done
+    while fell check || fell up; do :; done
     failing=$still
   else
     fine="$fine$added"

@@ -945,6 +945,67 @@ test('a runtime that the end of another one stops does not count as one that wor
   assert.equal(box.set('2', 'good'), null);
 });
 
+test('a runtime that needs one that was stopped does not count as one that works', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  box.fetch('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  box.start('2');
+  // The second check of b fails. The service of a stays up without b, and only
+  // its check notices.
+  const [again, gone] = ['again', 'gone'].map((name) => join(box.dir, name));
+  box.service('b');
+  box.write(
+    'usr/lib/canaveral-runtimes/b/check',
+    `#!/bin/sh\n[ -e ${again} ] || exec touch ${again}\nexit 1\n`,
+    0o755,
+  );
+  box.write('stops-canaveral-runtime-b.service', `: > ${gone}\n`);
+  box.write('usr/lib/canaveral-runtimes/a/check', `#!/bin/sh\n[ ! -e ${gone} ]\n`, 0o755);
+  assert.equal(box.health('2', 'trial'), 1);
+  assert.match(box.states().a, /check failed/);
+});
+
+test('a runtime that works has to work after an update, also without its note', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.start('1');
+  box.write('sync-fails', 'exit 0\n');
+  box.health('1');
+  assert.equal(box.states().a, 'active');
+  assert.ok(!existsSync(join(box.store, '1/worked')));
+  rmSync(join(box.dir, 'sync-fails'));
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  breaks(box, 'a', '2');
+  assert.equal(box.boot('2', 'trial').result, 1);
+});
+
+test('only the runtime that stops the machine in its second check is set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  for (let time = 0; time < 2; time++) {
+    assert.deepEqual(box.start('1'), ['a', 'b']);
+    const again = join(box.dir, `again-${time}`);
+    box.write(
+      'usr/lib/canaveral-runtimes/b/check',
+      `#!/bin/sh\n[ -e ${again} ] || exec touch ${again}\nkill -9 "$PPID"\n`,
+      0o755,
+    );
+    box.run('1', '--health', 'working');
+  }
+  const { offered, states } = box.boot('1');
+  assert.deepEqual([offered, states.a], [['a'], 'active']);
+  assert.match(states.b, /set aside/);
+});
+
 test('a power cut that empties the choice takes out no runtime', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
