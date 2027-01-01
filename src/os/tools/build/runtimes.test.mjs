@@ -1510,6 +1510,36 @@ test('a look at what is offered leaves a choice to whoever made it', (t) => {
   assert.deepEqual(box.states(), { a: 'chosen', b: 'available' });
 });
 
+test('a new choice of what was set aside is tried again for a release that waits', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  const has = () => existsSync(join(box.store, '2/next', box.name('2', 'a', 'raw')));
+  const looks = () => {
+    rmSync(join(box.dir, 'asked-systemd'), { force: true });
+    assert.equal(box.run('1', '--offer').status, 0);
+    return existsSync(join(box.dir, 'asked-systemd'));
+  };
+  box.write('state-canaveral-os-runtimes.service', 'ActiveState=failed\n');
+  const image = join(box.dir, 'server', box.name('2', 'a', 'raw'));
+  rmSync(image);
+  assert.equal(box.run('1').status, 1);
+  assert.ok(!existsSync(join(box.store, 'aside')) && !has());
+  // The ids are the same. So only the note says that this one lacks something.
+  assert.ok(looks());
+  // It is set aside once more meanwhile, which this fetch does not undo.
+  box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
+  box.publish({ 1: ['a'], 2: ['a'] });
+  const { status, stderr } = box.run('1');
+  assert.equal(status, 0, stderr);
+  assert.ok(has());
+  assert.ok(existsSync(join(box.store, 'aside')));
+  assert.ok(!looks());
+});
+
 test('an update does not wait for the offer of its release when nothing is chosen', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'] }, { expires: '2000-01-01' });

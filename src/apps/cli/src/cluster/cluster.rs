@@ -728,8 +728,13 @@ static RUNTIMES: Listing = Listing {
             })
         }),
         ("WHY", |runtime| {
-            match (&runtime["reason"], &runtime["unavailable"]) {
-                (Value::Null, why) | (why, _) => Cell::of(why),
+            // What the machine lacks can be why the runtime does not work.
+            let both = [&runtime["unavailable"], &runtime["reason"]];
+            let both: Vec<&str> = both.into_iter().filter_map(Value::as_str).collect();
+            if both.is_empty() {
+                Cell::of(&Value::Null)
+            } else {
+                Cell::new(both.join(" "))
             }
         }),
     ],
@@ -1372,6 +1377,8 @@ mod tests {
                 "It needs hardware virtualization."
             ]
         );
+        let both = json!({"reason": "Its check failed.", "unavailable": "It needs more."});
+        assert_eq!(cells(&both)[4], "It needs more. Its check failed.");
         // An older system has none, which is not the same as an empty list.
         fake.reply("getNodeSystem", report(json!({"bootId": BOOT})));
         assert_eq!(show().run(&api).await.unwrap_err().exit_code(), 2);

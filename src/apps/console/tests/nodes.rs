@@ -575,6 +575,17 @@ async fn an_operator_chooses_the_runtimes_of_a_machine(cx: &mut TestAppContext) 
         assert!(tree.contains(said), "{said}: {tree}");
     }
 
+    // What the machine lacks can be why the check failed, so it comes first.
+    let mut lacks = system("available", false);
+    lacks["runtimes"][1]["unavailable"] = "It needs more.".into();
+    fixture.answer_system(Some(lacks));
+    read_again(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Old one, Not available"), "{tree}");
+    assert!(tree.contains("It needs more. Its check failed."), "{tree}");
+    fixture.answer_system(Some(system("available", false)));
+    read_again(cx);
+
     // What the machine cannot have has no box.
     common::click_far_in_panel(cx, window, "choose-runtimes");
     let tree = spoken(cx, window);

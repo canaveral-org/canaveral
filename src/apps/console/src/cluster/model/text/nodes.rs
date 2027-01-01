@@ -49,9 +49,12 @@ pub fn runtime_state(runtime: &NodeRuntime) -> String {
     text.into()
 }
 
-/// Why a machine cannot have or use a runtime, as the machine says it.
-pub fn runtime_why(runtime: &NodeRuntime) -> Option<&str> {
-    runtime.reason.as_deref().or(runtime.unavailable.as_deref())
+/// Why a machine cannot have or use a runtime, as the machine says it. What it
+/// lacks comes first, because that can be why the runtime does not work.
+pub fn runtime_why(runtime: &NodeRuntime) -> Option<String> {
+    let both = [&runtime.unavailable, &runtime.reason];
+    let both: Vec<&str> = both.into_iter().flatten().map(String::as_str).collect();
+    (!both.is_empty()).then(|| both.join(" "))
 }
 
 pub fn no_runtimes(system: &NodeSystemReport) -> &'static str {

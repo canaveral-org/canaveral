@@ -139,7 +139,7 @@ impl RuntimesScreen {
                     words::runtime_state(runtime),
                 );
                 match words::runtime_why(runtime) {
-                    Some(why) => row.note(why.to_owned()),
+                    Some(why) => row.note(why),
                     None => row,
                 }
             })

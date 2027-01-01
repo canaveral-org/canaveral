@@ -26,6 +26,7 @@
 # /var/lib/canaveral-os/runtimes/aside has the untested ones that did not work.
 # They stay off in every release, until someone chooses again. VERSION/aside has
 # those that are only blamed for what another one did in a release that failed.
+# VERSION/again is there from a new choice until that release has all of it.
 #
 # /run/canaveral-os/runtimes.json says what is offered and what became of it.
 set -eu
@@ -251,7 +252,8 @@ stage() {
   # What is set aside stays chosen, and an update does not depend on it.
   needed=
   for id in $chosen; do
-    [ "$again" = false ] && is_aside "$id" "$version" && ! proven "$base" "$id" || needed="$needed $id"
+    [ "$again" = false ] && [ ! -e "$at/again" ] && is_aside "$id" "$version" && ! proven "$base" "$id" ||
+      needed="$needed $id"
   done
   followed=$(setting track)
   why="This machine cannot write the runtimes to its disk."
@@ -770,6 +772,12 @@ fetch_chosen() {
   if [ "$again" = true ] && [ -e "$choice" ] && [ ! -s "$choice" ]; then
     echo >>"$choice" && sync -f "$choice" || :
   fi
+  # When a fetch fails, the next one still knows what it is for.
+  if [ "$again" = true ]; then
+    for release in "$running" $(waiting); do
+      mkdir -p "$store/$release" && true >"$store/$release/again" && sync -f "$store/$release" || :
+    done
+  fi
   if ! stage_again; then
     say "$why"
     [ -z "$new" ] || describe "$new" || :
@@ -779,8 +787,8 @@ fetch_chosen() {
     report "$chosen"
     exit 1
   fi
-  if [ "$again" = true ]; then
-    rm -f "${store:?}/aside" "${store:?}"/*/aside && sync -f "$store" || say "what was set aside stays aside"
+  if [ "$again" = true ] || [ -e "$at/again" ]; then
+    rm -f "${store:?}/aside" "${store:?}"/*/aside "${at:?}/again" && sync -f "$store" || say "what was set aside stays aside"
   fi
   for id in $chosen; do
     case " $needed " in *" $id "*) ;; *) printf '%s\n' "$before" | grep "^$id " >>"$live/problems" || : ;; esac
@@ -793,6 +801,7 @@ fetch_chosen() {
     stage_again || {
       say "$why Release $version is installed and starts at the next restart."; exit 1
     }
+    rm -f "${at:?}/again"
   done
   if [ "$wanted" = "$(sort -u "$live/active")" ]; then
     say "nothing has to change"; exit 0
@@ -805,7 +814,7 @@ fetch_chosen() {
 behind() {
   [ -z "$chosen" ] || [ ! -e "$live/lacking" ] || return 0
   for release in "$running" $(waiting); do
-    [ "$chosen" = "$(ids "$store/$release/next/ids")" ] || return 0
+    [ ! -e "$store/$release/again" ] && [ "$chosen" = "$(ids "$store/$release/next/ids")" ] || return 0
   done
   return 1
 }
