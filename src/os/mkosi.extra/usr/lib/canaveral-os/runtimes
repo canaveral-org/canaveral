@@ -804,7 +804,6 @@ fetch_chosen() {
   mkdir -p "$live"
   before=$(cat "$live/problems" 2>/dev/null) || before=
   : >"$live/problems"
-  rm -f "$live/restart"
   [ -e "$live/active" ] || : >"$live/active"
   # From now on an empty file is a choice. Someone can write to it right now, and
   # an empty line at its end does no harm.
@@ -846,6 +845,7 @@ fetch_chosen() {
     say "the choice changed meanwhile, and another fetch follows"; exit 0
   fi
   if [ "$wanted" = "$(sort -u "$live/active")" ]; then
+    rm -f "$live/restart"
     say "nothing has to change"; exit 0
   fi
   say "the chosen runtimes start at the next restart"
