@@ -4,20 +4,26 @@
 # gives this half a minute.
 set -eu
 bin=/usr/lib/canaveral-runtimes/containers/bin
-"$bin/containerd" --version
+version=$("$bin/containerd" --version)
+echo "$version"
 "$bin/ctr" --version
 "$bin/containerd-shim-runc-v2" -v
 "$bin/runc" --version
-# The programs are the ones that its receipt names, as the services will ask.
+# The programs are the ones that its receipt names, as the services will ask. The
+# executor also wants containerd to answer with the version in it.
+version=${version#* v}
+grep -Fq "\"version\":\"${version%% *}\"" "${bin%/bin}/receipt.json"
 core=/usr/lib/canaveral-core/canaverald
 [ ! -x "$core" ] ||
   CANAVERAL_RUNTIME_DIRECTORY=${bin%/containers/bin} "$core" host-runtime fetch
 # This file is only there when this machine runs work.
 [ -e /run/canaveral-os/workloads.env ] || exit 0
-end=$(($(date +%s) + 24))
+# The clock can change while this looks.
+up() { cut -d . -f 1 /proc/uptime; }
+end=$(($(up) + 24))
 ready=0
 last=
-while [ "$(date +%s)" -lt "$end" ]; do
+while [ "$(up)" -lt "$end" ]; do
   why=
   # The executor has no socket until the cluster gives the machine to an
   # organisation. Each starts again by itself when it fails, so look a few times.

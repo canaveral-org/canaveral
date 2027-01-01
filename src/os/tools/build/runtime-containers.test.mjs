@@ -104,21 +104,24 @@ test('the check wants every program, and on a machine that runs work also its se
   const { dir, write } = folder(t);
   write(
     'check',
-    read('runtime-containers.check').replaceAll(/(?<![\w}])\/(?=(?:usr|var|run)\/)/g, `${dir}/`),
+    read('runtime-containers.check').replaceAll(
+      /(?<![\w}])\/(?=(?:usr|var|run|proc)\/)/g,
+      `${dir}/`,
+    ),
   );
   const bin = 'usr/lib/canaveral-runtimes/containers/bin';
   const works = `#!/bin/sh\necho "\${0##*/} $*" >> ${dir}/ran\n`;
+  const version = '[ "$1" != --version ] || echo "containerd example.com/v2 v2.3.1 abc"\n';
+  const good = (name) => works + (name === 'containerd' ? version : '');
   for (const name of programs) {
-    write(`${bin}/${name}`, works, 0o755);
+    write(`${bin}/${name}`, good(name), 0o755);
   }
+  const receipt = 'usr/lib/canaveral-runtimes/containers/receipt.json';
+  write(receipt, '{"version":"2.3.1","programs":{}}');
   // Time passes with each look, so nothing here waits.
-  write('now', '0');
-  write(
-    'bin/date',
-    `#!/bin/sh\nnow=$(($(cat ${dir}/now) + 1))\necho $now > ${dir}/now\necho $now\n`,
-    0o755,
-  );
-  write('bin/sleep', '#!/bin/sh\n', 0o755);
+  const now = `$(cut -d . -f 1 ${dir}/proc/uptime)`;
+  write('proc/uptime', '100.52 90.11\n');
+  write('bin/sleep', `#!/bin/sh\necho "$((${now} + $1)).52 90.11" > ${dir}/proc/uptime\n`, 0o755);
   write('bin/timeout', '#!/bin/sh\nshift\nexec "$@"\n', 0o755);
   write(
     'bin/systemctl',
@@ -145,6 +148,12 @@ test('the check wants every program, and on a machine that runs work also its se
   write('damaged');
   assert.notEqual(check().status, 0);
   rmSync(join(dir, 'damaged'));
+  // The executor takes no containerd with another version than this one.
+  for (const other of ['2.3.10', '2.3', '12.3.1']) {
+    write(receipt, `{"version":"${other}","programs":{}}`);
+    assert.notEqual(check().status, 0, other);
+  }
+  write(receipt, '{"version":"2.3.1","programs":{}}');
   write('run/canaveral-os/workloads.env');
   const refuses = (why) => {
     const { status, stderr } = check();
@@ -164,7 +173,7 @@ test('the check wants every program, and on a machine that runs work also its se
     write(`up-canaveral-${name}.service`);
     write(
       'bin/systemctl',
-      `${looks}[ "$unit" != canaveral-${name}.service ] || [ $(($(cat ${dir}/now) % 4)) != 0 ]\n`,
+      `${looks}[ "$unit" != canaveral-${name}.service ] || [ $((${now} % 4)) != 0 ]\n`,
     );
     refuses(new RegExp(`canaveral-${name} does not stay up`));
     write('bin/systemctl', looks);
@@ -176,7 +185,7 @@ test('the check wants every program, and on a machine that runs work also its se
     write(`${bin}/ctr`, works, 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);
     assert.notEqual(check().status, 0, name);
-    write(`${bin}/${name}`, works, 0o755);
+    write(`${bin}/${name}`, good(name), 0o755);
   }
 });
 

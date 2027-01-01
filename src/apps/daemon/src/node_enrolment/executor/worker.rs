@@ -1301,6 +1301,28 @@ impl Offers {
             .map_or(Ok(()), |condition| Err(local(condition)))
     }
 
+    /// Admits a start. Until the caller drops the result, nobody can take the
+    /// runtime away: whoever does that first sees that nothing runs in it, and
+    /// this start does not show there yet.
+    fn admit_start(&self, machine: bool) -> Result<Option<fs::File>, Failure> {
+        let starts = self
+            .choice
+            .as_deref()
+            .map(|choice| {
+                let starts = fs::File::create(choice.with_extension("starts"))?;
+                starts.lock_shared()?;
+                // It can have changed since the last look.
+                std::io::Result::Ok((starts, leaves(choice, machine)))
+            })
+            .transpose()
+            .map_err(engine_unavailable)?;
+        if starts.as_ref().is_some_and(|(_, leaves)| *leaves) {
+            self.note(machine, Ok(false))?;
+        }
+        self.admit(machine)?;
+        Ok(starts.map(|(starts, _)| starts))
+    }
+
     /// Waits for a write that goes on, and lets no other one follow.
     fn close(&self) {
         let told = self.told.lock();
@@ -3020,7 +3042,7 @@ impl Host {
         let probes = super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         // Its images can have taken long, and the runtime can be gone since.
         self.look_before_start(driver.machine().is_some())?;
-        self.offers.admit(driver.machine().is_some())?;
+        let starts = self.offers.admit_start(driver.machine().is_some())?;
         let started = cut.issue(
             recovery::Effect::Start,
             |cut| save(cut_file, cut, true),
@@ -3032,6 +3054,8 @@ impl Host {
         if started.report.inventory.state() != VmState::Running {
             return Err(local("host_executor_start_unconfirmed"));
         }
+        // From now on it shows that the runtime is in use.
+        drop(starts);
         launch.reached("task_started");
         cut.start_confirmed = true;
         cut.armed_deadline = started.report.inventory.armed().map(|armed| ArmedDeadline {

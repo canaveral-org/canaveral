@@ -150,21 +150,16 @@ jq -n '{cpuMillicores: 0, memoryBytes: 0, diskBytes: 0, gpuMemoryBytes: 0} as $n
 cluster_cli node update "$id" --version "$(machine .version)" --roles-file "$cluster/roles.json" \
   --tenancy-file "$cluster/tenancy.json" --budgets-file "$cluster/budgets.json" >/dev/null || die "the machine gets no work"
 # shellcheck disable=SC2016 # for the container
-creates() {
-  services create --image busybox:1.37 --name web --memory 64 --port 8080 -- \
+creates() { # NAME [OPTION...]
+  name=$1; shift
+  services create --image busybox:1.37 --name "$name" --memory 64 --port 8080 "$@" -- \
     sh -c 'echo $(cat /proc/sys/kernel/random/uuid) > /tmp/index.html; exec httpd -f -p 8080 -h /tmp' >"$cluster/service.json"
 }
 # It is refused until the machine has said that it can run containers.
-until_true "the cluster takes the service" 120 creates
+until_true "the cluster takes the service" 120 creates web
 service=$(jq -r .id "$cluster/service.json")
-# A service that was still taken goes again, and the next try tells more.
-refuses() {
-  if ! creates 2>"$cluster/refused"; then
-    cat "$cluster/refused"; return 0
-  fi
-  late=$(jq -r .id "$cluster/service.json")
-  services delete "$late" --version "$(services show "$late" | jq -r .version)" >/dev/null || die "cannot delete the late service"
-  return 1
+waits() { # The cluster says why no machine can take it.
+  services show "$service" | tee "$cluster/late.json" | grep -Eo '"(host_outdated|platform_unsupported|no_eligible_host)"'
 }
 before=
 until_true "the service answers" 240 serves
@@ -197,7 +192,7 @@ broken=$folder/canaveral-dev_3.runtime-containers-$lab_arch.raw
 fsck.erofs --extract="$dir/broken" "$broken" >/dev/null
 own=$dir/broken/usr/lib/canaveral-runtimes/containers
 was=$(sha256sum <"$own/bin/containerd" | cut -d ' ' -f 1)
-printf '#!/bin/sh\n[ "$1" = --version ]\n' >"$own/bin/containerd"
+printf '#!/bin/sh\n[ "$1" = --version ] && echo "containerd lab v%s"\n' "$(jq -r .version "$own/receipt.json")" >"$own/bin/containerd"
 sed -i "s/$was/$(sha256sum <"$own/bin/containerd" | cut -d ' ' -f 1)/" "$own/receipt.json"
 grep -Fq "$was" "$own/receipt.json" && die "the receipt does not name the broken program"
 rm "$broken"
@@ -223,9 +218,14 @@ until_true "the machine gives it up" 120 taken
 drains undrain
 leaves() { run "journalctl -b -o cat -u canaveral-executor | tail -n 50" | grep -q 'a runtime of this host changed.*Absent'; }
 until_true "the machine no longer offers containers" 60 leaves
-until_true "the cluster places nothing on it" 60 refuses
-offered active false || die "the runtime is gone before the restart"
+# With a processor named, the command does not look at the machines itself.
+creates late --arch "$(uname -m)" || die "the cluster does not take the late service"
+service=$(jq -r .id "$cluster/service.json")
+until_true "the cluster has no machine for a new service" 60 waits
+sleep 20
+waits || die "the service has a machine"
 empty || die "a container runs"
+offered active false || die "the runtime is gone before the restart"
 reboot_node
 booted 2 "$reboot_off"
 gone

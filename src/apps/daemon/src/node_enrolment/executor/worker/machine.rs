@@ -597,6 +597,17 @@ mod tests {
                 "{chosen:?}"
             );
         }
+        // A choice between the last look and a start counts too, and nobody can
+        // make one while a start goes on.
+        let starts = fs::File::create(folder.path().join("runtimes.starts")).unwrap();
+        let going = offers.admit_start(false).unwrap();
+        assert!(going.is_some() && starts.try_lock().is_err());
+        drop(going);
+        starts.try_lock().unwrap();
+        starts.unlock().unwrap();
+        fs::write(&choice, "vms\n").unwrap();
+        assert!(offers.admit(false).is_ok() && offers.admit_start(false).is_err());
+        assert!(starts.try_lock().is_ok());
         // One that is broken stays broken, so that its reason shows.
         fs::write(&choice, "\n").unwrap();
         let broken = || Err(Failure::Startup("QEMU: no KVM".into()));
