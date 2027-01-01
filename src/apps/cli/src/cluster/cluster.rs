@@ -1012,8 +1012,9 @@ impl Node {
                         "this machine has another choice now than that request asked for, so nothing was sent. Look with canaveral node runtimes, and choose again without --operation-id",
                     ));
                 }
-                // The choice is for the start that showed what it replaces.
-                if machine.boot_id.is_none() {
+                // The choice is for the start that showed what it replaces. A
+                // repeat has to name the start of the first request.
+                if machine.boot_id.is_none() && api.operation_id.is_none() {
                     machine.boot_id = known["bootId"].as_str().and_then(|id| id.parse().ok());
                 }
                 let rest = json!({ "replaces": replaces, "runtimes": runtime });
@@ -1433,6 +1434,14 @@ mod tests {
             assert_eq!(node.ok().unwrap().run(&again).await.is_ok(), done);
             assert_eq!(fake.requests().pop().unwrap().operation, last);
         }
+        // After a restart the machine no longer knows the first request.
+        fake.reply(
+            "getNodeSystem",
+            report(json!({"bootId": BOOT, "runtimes": [{"id": "vms", "chosen": true}]})),
+        );
+        let node = parse(&format!("node choose-runtimes --runtime vms {NODE}"));
+        assert!(node.ok().unwrap().run(&again).await.is_err());
+        assert_eq!(fake.requests().pop().unwrap().operation, "getNodeSystem");
         for outcome in ["in_use", "unsuitable"] {
             fake.reply("setNodeRuntimes", receipt(outcome));
             fake.reply("getNodeSystem", report(json!({"runtimes": []})));
