@@ -625,7 +625,8 @@ where
                     "{id}: The version that runs on this machine does not offer it."
                 )));
             };
-            if let Some(why) = &runtime.unavailable {
+            // One that stays can be what somebody repairs the machine for.
+            if let Some(why) = runtime.unavailable.as_ref().filter(|_| !runtime.chosen) {
                 let title = runtime.title.as_ref().unwrap_or(id);
                 return Ok(Answer::Unsuitable(format!("{title}: {why}")));
             }
@@ -1016,6 +1017,17 @@ mod tests {
         write(RUNTIMES_CHOICE, &long);
         assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
         write(RUNTIMES_CHOICE, "containers\nvms\n");
+
+        // One that is chosen can stay while somebody repairs the machine for it.
+        let kvm = root.path().join("sys/class/misc/kvm");
+        fs::remove_dir(&kvm).unwrap();
+        let known = boundary.status().unwrap().runtimes.unwrap();
+        assert!(known[1].chosen && known[1].unavailable.is_some());
+        assert_eq!(
+            choose(BOOT, &["containers", "vms"]).unwrap(),
+            Answer::Accepted
+        );
+        fs::create_dir_all(&kvm).unwrap();
 
         // What still runs something stays, and the other one can go.
         let guests = "sys/fs/cgroup/canaveral.slice/canaveral-vm.slice/cgroup.events";

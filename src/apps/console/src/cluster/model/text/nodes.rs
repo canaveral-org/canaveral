@@ -37,6 +37,7 @@ pub fn runtime_name(runtime: &NodeRuntime) -> &str {
 pub fn runtime_state(runtime: &NodeRuntime) -> String {
     let text = match (runtime.state.as_str(), &runtime.unavailable) {
         (_, Some(_)) => "Not available",
+        ("available", _) if runtime.chosen => "Chosen, not downloaded yet",
         ("available", _) => "Not chosen",
         ("chosen", _) => "Starts with the next restart",
         ("active", _) if !runtime.chosen => "Works until the next restart",

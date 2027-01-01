@@ -1485,10 +1485,29 @@ test('a look at what is offered leaves a choice to whoever made it', (t) => {
   box.write('state-canaveral-os-runtimes.service', 'ActiveState=failed\n');
   offer();
   assert.equal(box.read('asked-systemd'), 'start --no-block canaveral-os-runtimes.service\n');
+  const again = (expected) => {
+    rmSync(join(box.dir, 'asked-systemd'), { force: true });
+    offer();
+    assert.equal(asked(), expected);
+  };
   box.fetch('1');
-  rmSync(join(box.dir, 'asked-systemd'));
-  offer();
-  assert.ok(!asked());
+  again(false);
+  // A release that waits for the next start also has to have it.
+  const waits = 'efi/EFI/Linux/canaveral_2+3-0.efi';
+  box.write(waits);
+  again(true);
+  rmSync(join(box.dir, waits));
+  again(false);
+  // So does the description of another one that is on offer.
+  box.publish({ 1: ['a', 'b'] });
+  rmSync(join(box.store, '1'), { recursive: true });
+  rmSync(join(box.dir, 'server', box.name('1', 'b', 'json')));
+  box.fetch('1');
+  again(true);
+  box.publish({ 1: ['a', 'b'] });
+  box.fetch('1');
+  again(false);
+  assert.deepEqual(box.states(), { a: 'chosen', b: 'available' });
 });
 
 test('an update does not wait for the offer of its release when nothing is chosen', (t) => {

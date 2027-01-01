@@ -800,12 +800,21 @@ fetch_chosen() {
   say "the chosen runtimes start at the next restart"
   "$here/request-restart" runtimes
 }
+# Whether a fetch did not bring what is chosen, for this release or one that
+# waits for the next start, or not everything that this one offers.
+behind() {
+  [ -z "$chosen" ] || [ ! -e "$live/lacking" ] || return 0
+  for release in "$running" $(waiting); do
+    [ "$chosen" = "$(ids "$store/$release/next/ids")" ] || return 0
+  done
+  return 1
+}
 # Nobody can choose what the machine does not show. The updater holds its lock and
 # runs this each time. The files of a release stay the same, so once is enough.
 show_offer() {
   chosen=$(choices) || return 0
   mkdir -p "$live"
-  if [ "$chosen" != "$(ids "$at/next/ids")" ]; then
+  if behind; then
     # The server was away when someone chose, or after a power cut.
     case $(systemctl show -p ActiveState canaveral-os-runtimes.service) in
       *=inactive | *=failed)
@@ -815,7 +824,7 @@ show_offer() {
     esac
     return 0
   fi
-  # A choice brings the descriptions too, and only a person starts that again.
+  # A choice brought the descriptions too.
   [ -z "$chosen" ] || return 0
   [ ! -d "$live/descriptions" ] || [ -e "$live/lacking" ] || return 0
   for file in problems active; do [ -e "$live/$file" ] || : >"$live/$file"; done

@@ -157,10 +157,12 @@ mod machine {
                     chosen,
                     reason: entry.reason.map(|reason| plain(&reason, 512)),
                     needs,
-                    // What is there already needs no more room.
-                    unavailable: needs
-                        .filter(|_| !chosen && entry.state != "active")
-                        .and_then(|needs| lacks(needs, has)),
+                    // What works lacks nothing. What is chosen can have its
+                    // room already, but the machine can have changed since.
+                    unavailable: needs.filter(|_| entry.state != "active").and_then(|needs| {
+                        let disk = if chosen { u64::MAX } else { has.disk };
+                        lacks(needs, Has { disk, ..has })
+                    }),
                     id: entry.id,
                 }
             })
@@ -346,6 +348,14 @@ mod machine {
             assert_eq!(is_chosen(&seen, Some(&all), &found), Some(false));
             assert_eq!(is_chosen(&[], Some(""), &[]), None);
             assert_eq!(is_chosen(&[], Some("\n"), &[]), Some(true));
+            // Somebody turned virtualization off after the choice.
+            let off = read(report, Some("vms\n"), has).unwrap();
+            assert_eq!(
+                off[2].unavailable.as_deref(),
+                Some(
+                    "It needs hardware virtualization. This machine has none, or its firmware has it turned off."
+                )
+            );
             // An empty file is what a power cut leaves.
             let kept = read(report, Some(""), able).unwrap();
             assert_eq!(

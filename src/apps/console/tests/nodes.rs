@@ -602,9 +602,12 @@ async fn an_operator_chooses_the_runtimes_of_a_machine(cx: &mut TestAppContext) 
     fixture
         .api
         .reply("setNodeRuntimes", FakeResponse::new(200, done));
-    fixture.answer_system(Some(system("chosen", true)));
+    fixture.answer_system(Some(system("available", true)));
     click(cx, window, "submit");
     wait_for_answer(cx);
     assert!(!dialog_open(cx, window));
+    assert!(spoken(cx, window).contains("Containers, Chosen, not downloaded yet"));
+    fixture.answer_system(Some(system("chosen", true)));
+    read_again(cx);
     assert!(spoken(cx, window).contains("Containers, Starts with the next restart"));
 }
