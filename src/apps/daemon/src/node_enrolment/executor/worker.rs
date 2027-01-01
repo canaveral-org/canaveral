@@ -921,6 +921,7 @@ impl Worker {
             offers: Arc::new(Offers {
                 served,
                 queue: queue.root.clone(),
+                choice: std::env::var_os("CANAVERAL_RUNTIME_CHOICE").map(PathBuf::from),
                 told: Mutex::new(Told {
                     offer: Offer {
                         moves: settings.moves_volumes(),
@@ -1161,7 +1162,19 @@ struct Offers {
     /// The socket for a daemon with an account of its own.
     served: Option<Served>,
     queue: PathBuf,
+    /// The file with the runtimes that somebody chose for this machine, one id
+    /// on each line, where something else provides them.
+    choice: Option<PathBuf>,
     told: Mutex<Told>,
+}
+
+/// Whether a runtime works until the next start and is gone after it. Work that
+/// comes now would lose it. An empty file is what a power cut leaves, so only an
+/// empty line means none.
+fn leaves(choice: &Path, machine: bool) -> bool {
+    let id = if machine { "vms" } else { "containers" };
+    fs::read_to_string(choice)
+        .is_ok_and(|chosen| !chosen.is_empty() && chosen.lines().all(|line| line != id))
 }
 
 #[derive(Default)]
@@ -1243,6 +1256,8 @@ impl Offers {
     /// Notes what a look at one runtime found, and whether the file has yet to
     /// say so. That also holds for an earlier look that nobody published.
     fn note(&self, machine: bool, found: Result<bool, Failure>) -> Result<bool, Failure> {
+        let leaves = |choice| leaves(choice, machine);
+        let found = found.map(|there| there && !self.choice.as_deref().is_some_and(leaves));
         let mut told = self.told.lock().map_err(engine_unavailable)?;
         // The time limit begins again with each answer.
         if let Some(since) = &mut told.looking[usize::from(machine)] {
@@ -4179,6 +4194,7 @@ mod offer_tests {
         Arc::new(Offers {
             served: None,
             queue,
+            choice: None,
             told: Mutex::default(),
         })
     }

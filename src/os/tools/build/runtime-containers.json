@@ -243,6 +243,22 @@
       "text": true,
       "bytes": 19665,
       "sha256": "b22a69aa3f80a5201818c66cb0df0f25f9fa13cf5861b0093a058dbd12d50dce"
+    },
+    {
+      "name": "glibc",
+      "version": "2.35",
+      "url": "https://raw.githubusercontent.com/bminor/glibc/glibc-2.35/COPYING.LIB",
+      "text": true,
+      "bytes": 26530,
+      "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    },
+    {
+      "name": "glibc",
+      "version": "2.41",
+      "url": "https://raw.githubusercontent.com/bminor/glibc/glibc-2.41/COPYING.LIB",
+      "text": true,
+      "bytes": 26530,
+      "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
     }
   ]
 }

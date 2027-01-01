@@ -44,7 +44,7 @@ canaveral node runtimes NODE
 canaveral node choose-runtimes NODE --runtime ID...
 ```
 
-A choice replaces the one before, and `--none` takes all of them away. The machine refuses a runtime that it lacks something for and says what. It also keeps one that something still uses, so drain the machine before you take a runtime away, and undrain it after the restart. A machine without a role takes no work, so it needs no drain, but give it a role only after that restart. What runs containers or virtual machines only goes through the cluster, not with `--direct`.
+A choice replaces the one before, and `--none` takes all of them away. The machine refuses a runtime that it lacks something for and says what. It also keeps one that something still uses, so drain the machine before you take a runtime away, and undrain it after the restart. A machine without a role takes no work, so it needs no drain, but give it a role only after that restart. A machine that accepted this takes no new work for that runtime, also before it restarts. What runs containers or virtual machines only goes through the cluster, not with `--direct`.
 
 The choice is in `/var/lib/canaveral-os/runtimes.conf`, one id on each line. To change it on the machine itself, write it in one step, so that a power cut leaves the old choice or the new one:
 

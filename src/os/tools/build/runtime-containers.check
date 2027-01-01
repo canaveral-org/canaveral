@@ -8,6 +8,10 @@ bin=/usr/lib/canaveral-runtimes/containers/bin
 "$bin/ctr" --version
 "$bin/containerd-shim-runc-v2" -v
 "$bin/runc" --version
+# The programs are the ones that its receipt names, as the services will ask.
+core=/usr/lib/canaveral-core/canaverald
+[ ! -x "$core" ] ||
+  CANAVERAL_RUNTIME_DIRECTORY=${bin%/containers/bin} "$core" host-runtime fetch
 # This file is only there when this machine runs work.
 [ -e /run/canaveral-os/workloads.env ] || exit 0
 end=$(($(date +%s) + 24))

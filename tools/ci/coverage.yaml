@@ -7748,6 +7748,7 @@ coverage:
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::one_broken_runtime_leaves_the_other_and_is_told_until_it_works
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_runtime_watch_lets_go_of_the_host_when_the_executor_stops
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_host_that_could_not_run_machines_tries_again
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_runtime_that_goes_at_the_next_start_takes_no_new_work
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::container_runtime_loss_prevents_new_placement_but_keeps_accepted_work

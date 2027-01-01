@@ -134,6 +134,17 @@ test('the check wants every program, and on a machine that runs work also its se
   for (const name of programs) {
     assert.match(readFileSync(join(dir, 'ran'), 'utf8'), new RegExp(`^${name} `, 'm'));
   }
+  // An image that has canaverald asks it about the files of the runtime.
+  const daemon = 'usr/lib/canaveral-core/canaverald';
+  write(
+    daemon,
+    `#!/bin/sh\n[ "$CANAVERAL_RUNTIME_DIRECTORY $*" = "${dir}/usr/lib/canaveral-runtimes host-runtime fetch" ] && [ ! -e ${dir}/damaged ]\n`,
+    0o755,
+  );
+  assert.equal(check().status, 0);
+  write('damaged');
+  assert.notEqual(check().status, 0);
+  rmSync(join(dir, 'damaged'));
   write('run/canaveral-os/workloads.env');
   const refuses = (why) => {
     const { status, stderr } = check();
@@ -184,6 +195,21 @@ test('only canaverald starts the services for workloads', () => {
   const core = read(`${system}/system/canaveral-core.service.d/15-workloads.conf`);
   assert.match(core, /^ExecStartPre=\+\/usr\/lib\/canaveral-os\/workloads$/m);
   assert.match(core, /^EnvironmentFile=-\/run\/canaveral-os\/workloads\.env$/m);
+  // Their first start can take longer than the check has.
+  const health = read(`${system}/system/canaveral-health.service.d/15-workloads.conf`);
+  assert.deepEqual(
+    health
+      .match(/^After=(.*)$/m)[1]
+      .split(' ')
+      .toSorted(),
+    workers.map((name) => `canaveral-${name}.service`).toSorted(),
+  );
+  // The executor has to know what goes at the next start.
+  const choice = read(`${system}/system/canaveral-executor.service.d/20-choice.conf`);
+  assert.match(
+    choice,
+    /^Environment=CANAVERAL_RUNTIME_CHOICE=\/var\/lib\/canaveral-os\/runtimes\.conf$/m,
+  );
 });
 
 test('a machine that has joined a cluster and has a runtime starts what runs work', (t) => {

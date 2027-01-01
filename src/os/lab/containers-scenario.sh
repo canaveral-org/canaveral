@@ -85,6 +85,9 @@ take_away() { # Waits until the machine no longer holds work.
   offset=$(log_size "$node")
   until_true "the machine gives it up" 120 taken
   booted "$1" "$offset"
+  gone
+}
+gone() {
   until_true "the runtime is gone" 120 offered available false
   run "test ! -e /usr/lib/canaveral-runtimes" || die "its files are still there"
   work_is inactive || die "something that runs work is up"
@@ -154,6 +157,15 @@ creates() {
 # It is refused until the machine has said that it can run containers.
 until_true "the cluster takes the service" 120 creates
 service=$(jq -r .id "$cluster/service.json")
+# A service that was still taken goes again, and the next try tells more.
+refuses() {
+  if ! creates 2>"$cluster/refused"; then
+    cat "$cluster/refused"; return 0
+  fi
+  late=$(jq -r .id "$cluster/service.json")
+  services delete "$late" --version "$(services show "$late" | jq -r .version)" >/dev/null || die "cannot delete the late service"
+  return 1
+}
 before=
 until_true "the service answers" 240 serves
 before=$said
@@ -179,10 +191,15 @@ before=$said
 
 step "6. a release that breaks the runtime goes back"
 offer 3
-# Its containerd starts, but it is not the one that the runtime names.
+# Every program starts and is the one that the runtime names, but its containerd
+# does not serve anything.
 broken=$folder/canaveral-dev_3.runtime-containers-$lab_arch.raw
 fsck.erofs --extract="$dir/broken" "$broken" >/dev/null
-printf '#!/bin/sh\n[ "$1" = --version ]\n' >"$dir/broken/usr/lib/canaveral-runtimes/containers/bin/containerd"
+own=$dir/broken/usr/lib/canaveral-runtimes/containers
+was=$(sha256sum <"$own/bin/containerd" | cut -d ' ' -f 1)
+printf '#!/bin/sh\n[ "$1" = --version ]\n' >"$own/bin/containerd"
+sed -i "s/$was/$(sha256sum <"$own/bin/containerd" | cut -d ' ' -f 1)/" "$own/receipt.json"
+grep -Fq "$was" "$own/receipt.json" && die "the receipt does not name the broken program"
 rm "$broken"
 mkfs.erofs --quiet -zlz4hc -C65536 -T0 --all-root "$broken" "$dir/broken"
 rm -r "${dir:?}/broken"
@@ -198,6 +215,19 @@ step "7. take it away"
 services delete "$service" --version "$(services show "$service" | jq -r .version)" >/dev/null ||
   die "cannot delete the service"
 drains drain
-take_away 2
+until_true "no container is left" 120 empty
+# This machine waits for somebody to restart it, and takes work again too early.
+follow dev install=approval restart=no
+offset=$(log_size "$node")
+until_true "the machine gives it up" 120 taken
+drains undrain
+leaves() { run "journalctl -b -o cat -u canaveral-executor | tail -n 50" | grep -q 'a runtime of this host changed.*Absent'; }
+until_true "the machine no longer offers containers" 60 leaves
+until_true "the cluster places nothing on it" 60 refuses
+offered active false || die "the runtime is gone before the restart"
+empty || die "a container runs"
+reboot_node
+booted 2 "$reboot_off"
+gone
 run "test -e /var/lib/canaveral-containers/cache.ext4" || die "it took the data too"
 printf '\nALL STEPS PASSED\n'
