@@ -1677,6 +1677,31 @@ test('a runtime that the staged list of ids lost does not start with the next re
   assert.deepEqual(box.boot('1').offered, ['a']);
 });
 
+test('what the last good set of a waiting release leaves out is not promised', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b', 'c'], 2: ['a', 'b', 'c'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  breaks(box, 'b', '1');
+  // It works without b, which stays in the good set as one that did not.
+  box.boot('1');
+  box.boot('1');
+  assert.deepEqual(box.boot('1').offered, ['a']);
+  assert.equal(box.set('1', 'good'), box.set('1', 'next'));
+  box.boot('2');
+  // Someone goes back to 1, and chooses while it waits.
+  rmSync(join(box.dir, 'efi/EFI/Linux/canaveral_1.efi'));
+  box.write('efi/EFI/Linux/canaveral_1+3-0.efi');
+  box.choose('a', 'b', 'c');
+  box.write('var/lib/canaveral-os/runtimes.again');
+  rmSync(join(box.dir, 'server', box.name('1', 'c', 'raw')));
+  assert.equal(box.run('2').status, 1);
+  const { b, c } = box.states();
+  assert.match(c, /Runtime c did not arrive/);
+  assert.match(b, /Runtime c did not arrive/);
+});
+
 test('a runtime starts with the next restart only once the release of that start has it', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });

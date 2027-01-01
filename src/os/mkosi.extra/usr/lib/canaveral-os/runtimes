@@ -314,13 +314,14 @@ pass_on() {
 # one damaged file it takes the last set that worked, and only without such a set
 # what is left.
 starting() (
-  last=$(named good)
-  for set in "$(named next)" "$last"; do
+  # At that start it is the running one.
+  running=$version good=$(named good)
+  for set in "$(named next)" "$good"; do
     [ -n "$set" ] && signed "$at/$set" && wanted=$(ids "$at/$set/ids") || continue
     if now=$(choices); then wanted=$(kept "$wanted" "$now"); fi
     whole=true offers=
     for id in $wanted; do
-      if is_aside "$id" "$version"; then
+      if sidelined "$id" "$set"; then
         :
       elif checked "$at/$set" "$(file_of "$id" raw)"; then
         offers="$offers $id"
@@ -328,7 +329,7 @@ starting() (
         whole=false
       fi
     done
-    if [ "$whole" = true ] || [ -z "$last" ] || [ "$set" = "$last" ]; then
+    if [ "$whole" = true ] || [ -z "$good" ] || [ "$set" = "$good" ]; then
       echo "$offers"; return 0
     fi
   done
