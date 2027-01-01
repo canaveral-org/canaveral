@@ -150,10 +150,15 @@ mod machine {
                     Some("") => entry.state != "available",
                     choice => chosen(choice).any(|id| id == entry.id),
                 };
+                // The report can be about the choice before this one.
+                let state = match entry.state.as_str() {
+                    "chosen" if !chosen => "available",
+                    state => state,
+                };
                 let needs = entry.description.as_ref().map(|about| about.needs);
                 Runtime {
                     title: entry.description.map(|about| plain(&about.title, 64)),
-                    state: plain(&entry.state, 64),
+                    state: plain(state, 64),
                     chosen,
                     reason: entry.reason.map(|reason| plain(&reason, 512)),
                     needs,
@@ -173,7 +178,7 @@ mod machine {
                 runtimes.push(Runtime {
                     id: id.into(),
                     title: None,
-                    state: "chosen".into(),
+                    state: "available".into(),
                     chosen: true,
                     reason: None,
                     needs: None,
@@ -309,10 +314,14 @@ mod machine {
                     ("containers", "active", true),
                     ("old", "failed", false),
                     ("vms", "available", false),
-                    ("later", "chosen", true),
+                    ("later", "available", true),
                 ]
             );
             assert_eq!(found[0].unavailable, None);
+            // What somebody took back since does not start at the next restart.
+            let staged = r#"{"runtimes":[{"id":"vms","state":"chosen"}]}"#;
+            assert_eq!(read(staged, Some("vms\n"), has).unwrap()[0].state, "chosen");
+            assert_eq!(read(staged, Some("\n"), has).unwrap()[0].state, "available");
             assert_eq!(found[2].title.as_deref(), Some("Virtual  machines"));
             assert_eq!(
                 found[2].unavailable.as_deref(),

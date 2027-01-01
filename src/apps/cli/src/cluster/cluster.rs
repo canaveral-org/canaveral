@@ -721,6 +721,9 @@ static RUNTIMES: Listing = Listing {
                 Value::Null if state == Some("chosen") => {
                     Cell::toned("starts with the next restart", tone)
                 }
+                Value::Null if state == Some("available") && runtime["chosen"] == true => {
+                    Cell::new("not downloaded yet")
+                }
                 Value::Null => Cell::toned(render::words(&runtime["state"]), tone),
                 _ => Cell::new("not available"),
             }
@@ -1387,6 +1390,8 @@ mod tests {
         );
         let waits = json!({"state": "chosen", "chosen": true});
         assert_eq!(cells(&waits)[2], "starts with the next restart");
+        let new = json!({"state": "available", "chosen": true});
+        assert_eq!(cells(&new)[2], "not downloaded yet");
         let both = json!({"reason": "Its check failed.", "unavailable": "It needs more."});
         assert_eq!(cells(&both)[4], "It needs more. Its check failed.");
         // An older system has none, which is not the same as an empty list.

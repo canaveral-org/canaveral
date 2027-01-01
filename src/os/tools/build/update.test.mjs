@@ -823,3 +823,20 @@ test('a look for an update also finds out which runtimes the release offers, and
   assert.equal(update().status, 0);
   assert.equal(read('runtime-stage'), '--offer\n');
 });
+
+test('a release that waits gets the runtimes of today before somebody starts it', (t) => {
+  const { settings, write, list, disk, update, read } = machine(t);
+  settings(['track=dev']);
+  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
+  disk('20261227.4', '20261228.1+3-0');
+  write('var/canaveral-os/runtimes.conf', 'marker\n');
+  write(
+    'os/runtimes',
+    '#!/bin/sh\necho "$*" >> runtime-stage\n[ "$1" != --stage ] || { echo "It has no marker."; exit 1; }\n',
+    0o755,
+  );
+  const { report, restarts, says } = update('--now');
+  assert.match(report.message, /20261228\.1 is installed and starts.* It has no marker\./, says);
+  assert.ok(restarts);
+  assert.equal(read('runtime-stage'), '--offer\n--stage 20261228.1\n');
+});

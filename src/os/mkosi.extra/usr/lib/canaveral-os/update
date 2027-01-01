@@ -146,6 +146,10 @@ restart() {
 # Let the next start bring release $pending.
 starts_next() {
   set -- "Release $pending is installed and starts at the next restart."
+  # Somebody can have chosen others since it came, and it starts also without them.
+  if [ "$action" = --now ] && [ "$form" = boot ] && { [ -s "$state/runtimes.conf" ] || [ -d "$state/runtimes" ]; }; then
+    lacks=$("$here/runtimes" --stage "$pending") || set -- "$1 $lacks"
+  fi
   case $action in
     --now | --go-back)
       lock_settings
