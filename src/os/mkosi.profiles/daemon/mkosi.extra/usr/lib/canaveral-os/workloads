@@ -1,10 +1,14 @@
 #!/bin/sh
-# Tells canaverald where the services that run work are, on a machine that has
-# them. The conditions are those of the services.
+# Starts what runs work, and tells canaverald where it is. Only a machine that
+# has joined a cluster and has an optional runtime gets it. canaverald runs this
+# before each start, also after a join that took a while.
 set -eu
 settings=/run/canaveral-os/workloads.env
-rm -f "$settings"
-[ -e /usr/lib/canaveral-runtimes ] && [ -e /var/lib/canaveral-core/node-enrolment.json ] || exit 0
+# A join that has not ended also has this file.
+if ! [ -e /usr/lib/canaveral-runtimes ] || ! grep -Eqs '"state": ?"active"' /var/lib/canaveral-core/node-enrolment.json; then
+  rm -f "$settings"
+  exit 0
+fi
 mkdir -p "${settings%/*}"
 cat >"$settings.new" <<'SETTINGS'
 CANAVERAL_HOST_EXECUTOR_SOCKET=/run/canaveral-executor/executor.sock
@@ -12,3 +16,6 @@ CANAVERAL_CORE_MESH_SOCKET=/run/canaveral-mesh/mesh.sock
 CANAVERAL_CORE_MESH_ADVERTISE=auto
 SETTINGS
 mv "$settings.new" "$settings"
+# canaverald can report why no work runs, so it starts without them too.
+systemctl start --no-block canaveral-network.service canaveral-mesh.service canaveral-keeper.service \
+  canaveral-containerd.service canaveral-executor.service || echo "cannot start the services for workloads" >&2

@@ -1,21 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checked, inputs, licenses, programs } from './runtime-containers.mjs';
+import { checked, inputs, licenses, programs, unnamed } from './runtime-containers.mjs';
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const read = (path) => readFileSync(at(path), 'utf8');
@@ -68,6 +60,23 @@ test('a download that is not the pinned file is refused', () => {
   assert.throws(() => checked({ ...pin, bytes: 3 }, content), /is not the pinned file/);
 });
 
+test('everything that a program names as a part of it needs a source', () => {
+  const program = Buffer.from(
+    'x\0go1.27.2\0/root/.cargo/registry/src/index-1f/rand-0.9.2/src/lib.rs\0rustc version 1.85.1 (4d)\0/rand-0.9.2/src/a.rs',
+  );
+  const sources = [
+    { name: 'go', version: '1.27.2' },
+    { name: 'rand', version: '0.9.2' },
+    { name: 'rust', version: '1.85.1' },
+  ];
+  assert.deepEqual(unnamed(program, sources), []);
+  assert.deepEqual(unnamed(program, [{ name: 'rand', version: '0.9.1' }]), [
+    'go 1.27.2',
+    'rust 1.85.1',
+    'rand 0.9.2',
+  ]);
+});
+
 test('each license text is there once, with everybody who uses it', () => {
   const text = licenses([
     { owner: 'one', text: 'MIT\n' },
@@ -80,7 +89,7 @@ test('each license text is there once, with everybody who uses it', () => {
   assert.match(text, /\ntwo\n\nBSD\n/);
 });
 
-test('the check wants every program, and on a machine in a cluster also what runs them', (t) => {
+test('the check wants every program, and on a machine that runs work also its services', (t) => {
   const { dir, write } = folder(t);
   write(
     'check',
@@ -114,28 +123,30 @@ test('the check wants every program, and on a machine in a cluster also what run
   for (const name of programs) {
     assert.match(readFileSync(join(dir, 'ran'), 'utf8'), new RegExp(`^${name} `, 'm'));
   }
-  // In a cluster, but this system has no canaverald.
-  write('var/lib/canaveral-core/node-enrolment.json');
-  assert.equal(check().status, 0);
-  write('usr/lib/systemd/system/canaveral-containerd.service');
+  write('run/canaveral-os/workloads.env');
   const refuses = (why) => {
     const { status, stderr } = check();
     assert.equal(status, 1);
     assert.match(stderr, why);
   };
-  refuses(/containerd does not answer/);
-  write('up-canaveral-containerd.service');
-  refuses(/the executor does not stay up/);
-  write('up-canaveral-executor.service');
+  for (const name of workers) {
+    refuses(new RegExp(`canaveral-${workers.at(-1)} does not stay up`));
+    write(`up-canaveral-${name}.service`);
+  }
   assert.equal(check().status, 0);
   // One that ends and starts again is up at some looks and not at others.
   const looks = readFileSync(join(dir, 'bin/systemctl'), 'utf8');
-  write(
-    'bin/systemctl',
-    `${looks}[ "$unit" != canaveral-executor.service ] || [ $(($(cat ${dir}/now) % 4)) != 0 ]\n`,
-  );
-  refuses(/the executor does not stay up/);
-  write('bin/systemctl', looks);
+  for (const name of workers) {
+    rmSync(join(dir, `up-canaveral-${name}.service`));
+    refuses(new RegExp(`canaveral-${name} does not stay up`));
+    write(`up-canaveral-${name}.service`);
+    write(
+      'bin/systemctl',
+      `${looks}[ "$unit" != canaveral-${name}.service ] || [ $(($(cat ${dir}/now) % 4)) != 0 ]\n`,
+    );
+    refuses(new RegExp(`canaveral-${name} does not stay up`));
+    write('bin/systemctl', looks);
+  }
   write(`${bin}/ctr`, `${works}[ "$1" = --version ]\n`, 0o755);
   refuses(/containerd does not answer/);
   for (const name of programs) {
@@ -146,29 +157,24 @@ test('the check wants every program, and on a machine in a cluster also what run
   }
 });
 
-test('the services for workloads only start on a machine in a cluster that has a runtime', () => {
+test('only canaverald starts the services for workloads', () => {
   const preset = read(`${system}/system-preset/15-canaveral-daemon.preset`);
   assert.match(preset, /^disable nftables\.service$/m);
   for (const name of workers) {
-    assert.match(preset, new RegExp(`^enable canaveral-${name}\\.service$`, 'm'));
+    assert.match(preset, new RegExp(`^disable canaveral-${name}\\.service$`, 'm'));
     const settings = read(`${system}/system/canaveral-${name}.service.d/10-runtimes.conf`);
-    assert.deepEqual(
-      [...settings.matchAll(/^ConditionPathExists=(.*)$/gm)].map((match) => match[1]),
-      ['/usr/lib/canaveral-runtimes', '/var/lib/canaveral-core/node-enrolment.json'],
-      name,
-    );
+    assert.match(settings, /^ConditionPathExists=\/run\/canaveral-os\/workloads\.env$/m);
     assert.match(
       settings,
       /^Environment=CANAVERAL_RUNTIME_DIRECTORY=\/usr\/lib\/canaveral-runtimes$/m,
     );
   }
-  assert.deepEqual(
-    readdirSync(at(`${system}/system`)).filter((name) => name.endsWith('.service.d')).length,
-    workers.length + 1,
-  );
+  const core = read(`${system}/system/canaveral-core.service.d/15-workloads.conf`);
+  assert.match(core, /^ExecStartPre=\+\/usr\/lib\/canaveral-os\/workloads$/m);
+  assert.match(core, /^EnvironmentFile=-\/run\/canaveral-os\/workloads\.env$/m);
 });
 
-test('canaverald hears where the services are only when they can run', (t) => {
+test('a machine that has joined a cluster and has a runtime starts what runs work', (t) => {
   const { dir, write } = folder(t);
   write(
     'workloads',
@@ -178,16 +184,34 @@ test('canaverald hears where the services are only when they can run', (t) => {
     ),
   );
   const settings = join(dir, 'run/canaveral-os/workloads.env');
+  write('bin/systemctl', `#!/bin/sh\necho "$*" >> ${dir}/started\n[ ! -e ${dir}/broken ]\n`, 0o755);
+  const member = 'var/lib/canaveral-core/node-enrolment.json';
   const run = () => {
-    const { status, stderr } = spawnSync('sh', [join(dir, 'workloads')], { encoding: 'utf8' });
+    rmSync(join(dir, 'started'), { force: true });
+    const { status, stderr } = spawnSync('sh', [join(dir, 'workloads')], {
+      encoding: 'utf8',
+      env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` },
+    });
     assert.equal(status, 0, stderr);
-    return existsSync(settings);
+    const started = existsSync(join(dir, 'started'));
+    assert.equal(existsSync(settings), started);
+    return started && readFileSync(join(dir, 'started'), 'utf8');
   };
-  assert.equal(run(), false);
-  write('var/lib/canaveral-core/node-enrolment.json');
-  assert.equal(run(), false);
   mkdirSync(join(dir, 'usr/lib/canaveral-runtimes'), { recursive: true });
-  assert.equal(run(), true);
+  assert.equal(run(), false);
+  // A join that did not end leaves this file too.
+  write(member, '{"state": "pending"}');
+  assert.equal(run(), false);
+  write(member, '{\n  "state": "active"\n}');
+  const started = run();
+  assert.match(started, /^start --no-block /);
+  assert.deepEqual(
+    started.match(/canaveral-\w+\.service/g).toSorted(),
+    workers.map((name) => `canaveral-${name}.service`).toSorted(),
+  );
+  // canaverald starts without them, so that the cluster hears about it.
+  write('broken');
+  assert.ok(run());
   const given = Object.fromEntries(
     readFileSync(settings, 'utf8')
       .trimEnd()
@@ -203,7 +227,6 @@ test('canaverald hears where the services are only when they can run', (t) => {
   ]) {
     assert.ok(fixture(name).includes(given[variable].slice(dir.length)), variable);
   }
-  // A machine that leaves its cluster does not keep them.
-  rmSync(join(dir, 'var/lib/canaveral-core/node-enrolment.json'));
+  rmSync(join(dir, 'usr/lib/canaveral-runtimes'), { recursive: true });
   assert.equal(run(), false);
 });

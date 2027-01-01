@@ -69,9 +69,30 @@ asked() { # "description" OUTCOME ARGUMENT...
   expect "$_what" "$out" "\"outcome\": *\"$_outcome\""
 }
 drains() { cluster_cli node "$1" "$id" --version "$(machine .version)" >/dev/null || die "cannot $1"; }
-empty() { [ "$(run '[ ! -e /sys/fs/cgroup/canaveral-executor/cgroup.events ] || cat /sys/fs/cgroup/canaveral-executor/cgroup.events' | grep -c 'populated 1')" = 0 ]; }
+empty() { # A line that the console lost does not count.
+  held=$(run 'cat /sys/fs/cgroup/canaveral-executor/cgroup.events 2>/dev/null; echo looked') || return 1
+  printf '%s\n' "$held" | grep -q '^looked' && ! printf '%s\n' "$held" | grep -q 'populated 1'
+}
+workers='network mesh keeper containerd executor'
+work_is() { # STATE, of everything that runs work
+  for unit in $workers; do
+    [ "$(run "systemctl is-active canaveral-$unit.service || :" | tr -d '\r')" = "$1" ] || return 1
+  done
+}
+take_away() { # Waits until the machine no longer holds work.
+  drains drain
+  until_true "no container is left" 120 empty
+  offset=$(log_size "$node")
+  until_true "the machine gives it up" 120 taken
+  booted "$1" "$offset"
+  until_true "the runtime is gone" 120 offered available false
+  run "test ! -e /usr/lib/canaveral-runtimes" || die "its files are still there"
+  work_is inactive || die "something that runs work is up"
+  drains undrain
+}
+taken() { out=$(cluster_cli node choose-runtimes "$id" --none 2>&1) && printf '%s' "$out" | grep -q '"outcome": *"accepted"'; }
 
-step "1. a new machine joins a cluster and runs nothing"
+step "1. a new machine has containers before it can reach its cluster"
 mirror_start
 offer 1
 node_install "$node"
@@ -82,21 +103,31 @@ cluster_mesh=yes
 cluster_start || die "the test cluster does not start"
 node_start "$node"
 booted 1 0
+follow dev install=approval
 code=$(cluster_cli join-token create --name "$node" | jq -r .joinString)
-run "systemctl stop canaveral-core.service; rm -rf /var/lib/canaveral-core/*; (umask 077; printf '%s\n' '$code' > /run/code); systemd-run --quiet --wait --pipe --collect --uid=canaveral-core -p StateDirectory=canaveral-core -p StateDirectoryMode=0700 /usr/lib/canaveral-core/canaverald --output json join --system --name $node < /run/code; r=\$?; rm /run/code; echo; systemctl start canaveral-core.service && [ \$r = 0 ]" ||
-  die "the machine cannot join"
+# What the installer leaves for a machine that has to join.
+run "systemctl stop canaveral-core.service; rm -rf /var/lib/canaveral-core/*; cd /var/lib/canaveral-os && (umask 077; mkdir join; printf '%s\n' '$code' > join/code; echo $node > join/name); echo containers > runtimes.conf; sync; cd /" ||
+  die "cannot prepare the join"
+kill -STOP "$(cat "$cluster/pid")"
+offset=$(log_size "$node")
+run "systemctl start --no-block canaveral-os-runtimes.service" >/dev/null || die "cannot fetch the runtime"
+node_wait "$node" 'canaveral-health: OK release 1, which has not joined its cluster yet' "$offset" 600 || die "the machine is not healthy"
+boot_console 1
+expect "containers are active" "$(run "cat /run/canaveral-os/runtimes.json")" '"id":"containers","state":"active"'
+begun() { run "test -e /var/lib/canaveral-core/node-enrolment.json"; }
+until_true "the machine has begun to join" 120 begun
+work_is inactive || die "something runs work for a cluster that the machine is not in"
+offset=$(log_size "$node")
+kill -CONT "$(cat "$cluster/pid")"
 active() { [ "$(cluster_node "$node")" = active ]; }
-until_true "the machine is in the cluster" 60 active
+until_true "the machine is in the cluster" 180 active
+until_true "what runs work is up" 60 work_is active
+[ "$(starts 1 "$offset")" = 0 ] || die "that took another start"
 id=$(cluster_cli node list | jq -r --arg name "$node" '.items[] | select(.name == $name) | .id')
-for unit in network mesh keeper containerd executor; do
-  [ "$(run "systemctl is-active canaveral-$unit.service || :" | tr -d '\r')" = inactive ] || die "canaveral-$unit runs without a runtime"
-done
-echo "ok: nothing that runs work is up"
+until_true "the cluster knows it" 120 offered active true
+take_away 1
 
 step "2. choose containers"
-follow dev install=approval
-run "systemctl start --no-block canaveral-os-runtimes.service" >/dev/null || die "cannot look for runtimes"
-until_true "the cluster shows what the machine can have" 120 offered available false
 offset=$(log_size "$node")
 asked "the choice" accepted choose-runtimes "$id" --runtime containers
 booted 1 "$offset"
@@ -158,14 +189,6 @@ until_true "the service answers after going back" 240 serves
 step "7. take it away"
 services delete "$service" --version "$(services show "$service" | jq -r .version)" >/dev/null ||
   die "cannot delete the service"
-drains drain
-until_true "no container is left" 120 empty
-offset=$(log_size "$node")
-taken() { out=$(cluster_cli node choose-runtimes "$id" --none 2>&1) && printf '%s' "$out" | grep -q '"outcome": *"accepted"'; }
-until_true "the machine gives it up" 120 taken
-booted 2 "$offset"
-until_true "the runtime is gone" 120 offered available false
-run "test ! -e /usr/lib/canaveral-runtimes" || die "its files are still there"
+take_away 2
 run "test -e /var/lib/canaveral-containers/cache.ext4" || die "it took the data too"
-[ "$(run 'systemctl is-active canaveral-executor.service || :' | tr -d '\r')" = inactive ] || die "the executor still runs"
 printf '\nALL STEPS PASSED\n'

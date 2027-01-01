@@ -50,6 +50,21 @@ export function inputs(arch, pins, { sources }) {
   return { engine, runc, sources };
 }
 
+/// What a program says it was linked from and that has no source here. Go and Rust
+/// name themselves, and Rust also the crates whose code can stop the program.
+export function unnamed(program, sources) {
+  const text = program.toString('latin1');
+  const found = [
+    ...[...text.matchAll(/\bgo(1\.\d+\.\d+)\b/g)].map((match) => `go ${match[1]}`),
+    ...[...text.matchAll(/rustc version (\d+\.\d+\.\d+)/g)].map((match) => `rust ${match[1]}`),
+    ...[...text.matchAll(/\/([a-z0-9_-]+?)-(\d+\.\d+\.\d+)\/src\//g)].map(
+      (match) => `${match[1]} ${match[2]}`,
+    ),
+  ];
+  const known = new Set(sources.map(({ name, version }) => `${name} ${version}`));
+  return [...new Set(found)].filter((name) => !known.has(name));
+}
+
 export function checked({ url, bytes, sha256: expected }, content) {
   if (content.length !== bytes || sha256(content) !== expected) {
     throw new Error(`${url} is not the pinned file`);
@@ -83,7 +98,10 @@ export function licenses(found) {
     .join('');
 }
 
-function licensesOf({ name, version }, archive) {
+function licensesOf({ name, version, text }, archive) {
+  if (text) {
+    return [{ owner: `${name} ${version}`, text: readFileSync(archive, 'utf8') }];
+  }
   const tar = (...options) =>
     execFileSync('tar', [...options, '-f', archive], { maxBuffer: 1 << 28, encoding: 'utf8' });
   // Tests and bindings are in no program.
@@ -123,6 +141,12 @@ async function make(version, arch, folder, downloads) {
     writeFileSync(join(own, 'bin/runc'), readFileSync(program));
     for (const name of programs) {
       chmodSync(join(own, 'bin', name), 0o755);
+      const missing = unnamed(readFileSync(join(own, 'bin', name)), sources);
+      if (missing.length > 0) {
+        throw new Error(
+          `runtime-containers.json has no source of ${missing.join(', ')}, which is in ${name}`,
+        );
+      }
     }
     const digests = programs.map((name) => [name, sha256(readFileSync(join(own, 'bin', name)))]);
     writeFileSync(
