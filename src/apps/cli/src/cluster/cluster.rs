@@ -481,6 +481,7 @@ async fn runtimes(api: &Api, node: Uuid) -> Result<Value, Failure> {
             "nodeId": node,
             "state": report["state"],
             "reportedAt": report["reportedAt"],
+            "bootId": report["system"]["bootId"],
             "items": runtimes,
         })),
         _ if report["system"].is_null() => Err(local(
@@ -985,7 +986,7 @@ impl Node {
             }
             Self::Runtimes { node_id } => return runtimes(api, node_id).await,
             Self::ChooseRuntimes {
-                machine,
+                mut machine,
                 runtime,
                 none: _,
             } => {
@@ -1016,6 +1017,10 @@ impl Node {
                     return Err(local(
                         "this machine has another choice now than that request asked for, so nothing was sent. Look with canaveral node runtimes, and choose again without --operation-id",
                     ));
+                }
+                // The choice is for the start that showed what it replaces.
+                if machine.boot_id.is_none() {
+                    machine.boot_id = known["bootId"].as_str().and_then(|id| id.parse().ok());
                 }
                 let rest = json!({ "replaces": replaces, "runtimes": runtime });
                 return machine.ask(api, Ask::Runtimes(rest)).await;
@@ -1399,6 +1404,16 @@ mod tests {
             let body = json!({"bootId": BOOT, "replaces": ["vms"], "runtimes": chosen});
             assert_eq!(fake.requests().pop().unwrap().body, body);
         }
+        // One report says both what is chosen and which start it is for.
+        fake.reply(
+            "getNodeSystem",
+            report(json!({"bootId": BOOT, "runtimes": []})),
+        );
+        fake.reply("setNodeRuntimes", receipt("accepted"));
+        let node = parse(&format!("node choose-runtimes --none {NODE}"));
+        node.ok().unwrap().run(&api).await.unwrap();
+        let body = json!({"bootId": BOOT, "replaces": [], "runtimes": []});
+        assert_eq!(fake.requests().pop().unwrap().body, body);
         // What nobody can compare is not sent.
         let old =
             json!({"nodeId": NODE, "now": 1, "state": "outdated", "system": {"runtimes": []}});

@@ -734,6 +734,16 @@ test('runtimes that somebody chooses during the download of an update come with 
   result = update();
   assert.match(result.report.message, /is installed and starts/, result.says);
   assert.equal(read('staged'), 'first\nfirst\n');
+
+  // The same once more is a choice too, for what was set aside.
+  rmSync(join(dir, 'efi/EFI/Linux/canaveral_20261228.1+3-0.efi'));
+  write('staged');
+  const again = 'var/canaveral-os/runtimes.again';
+  write('os/runtimes', `${read('os/runtimes')}rm -f ${again}\n`, 0o755);
+  download(`first > ${again}; echo first`);
+  result = update();
+  assert.match(result.report.message, /is installed and starts/, result.says);
+  assert.equal(read('staged'), 'first\nfirst\n');
 });
 
 test('a machine that had runtimes stages them for an update, also when nothing is chosen any more', (t) => {

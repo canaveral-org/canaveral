@@ -1528,16 +1528,40 @@ test('a new choice of what was set aside is tried again for a release that waits
   rmSync(image);
   assert.equal(box.run('1').status, 1);
   assert.ok(!existsSync(join(box.store, 'aside')) && !has());
+  // A restart now would start the one that lacks it, so nobody is told otherwise.
+  assert.match(box.states().a, /Runtime a did not arrive.* Release 2 is installed/);
   // The ids are the same. So only the note says that this one lacks something.
   assert.ok(looks());
-  // It is set aside once more meanwhile, which this fetch does not undo.
+  // A start without it in between does not take the choice back.
   box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
   box.publish({ 1: ['a'], 2: ['a'] });
   const { status, stderr } = box.run('1');
   assert.equal(status, 0, stderr);
-  assert.ok(has());
-  assert.ok(existsSync(join(box.store, 'aside')));
+  assert.ok(has() && !existsSync(join(box.store, 'aside')));
+  assert.equal(box.states().a, 'chosen');
   assert.ok(!looks());
+});
+
+test('an update that holds the lock also takes a new choice of what was set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
+  const has = (version) =>
+    existsSync(join(box.store, version, 'next', box.name(version, 'a', 'raw')));
+  const stage = () => assert.equal(box.run('1', '--stage', '2').status, 0);
+  stage();
+  assert.ok(!has('2'));
+  box.write('var/lib/canaveral-os/runtimes.again');
+  stage();
+  assert.ok(has('2') && !existsSync(join(box.store, 'aside')));
+  assert.ok(!existsSync(join(box.dir, 'var/lib/canaveral-os/runtimes.again')));
+  // The running one still has to have it, when its own fetch never began.
+  box.write('state-canaveral-os-runtimes.service', 'ActiveState=inactive\n');
+  assert.equal(box.run('1', '--offer').status, 0);
+  assert.ok(existsSync(join(box.dir, 'asked-systemd')));
+  assert.equal(box.run('1').status, 0);
+  assert.ok(has('1'));
 });
 
 test('an update does not wait for the offer of its release when nothing is chosen', (t) => {

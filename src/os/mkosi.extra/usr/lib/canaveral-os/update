@@ -349,6 +349,8 @@ wanted() { LC_ALL=C sort -u "$state/runtimes.conf" 2>/dev/null | grep . || :; }
 staged() {
   [ "$form" = boot ] || return 0
   [ ! -e "$state/runtimes.conf" ] || [ -s "$state/runtimes.conf" ] || return 0
+  # Somebody chose the same again, to have what was set aside.
+  [ ! -e "$state/runtimes.again" ] || return 1
   choice=$(wanted)
   [ "$choice" = "$(cat "$state/runtimes/$next/next/ids" 2>/dev/null)" ] || [ ".$choice" = "$missed" ]
 }

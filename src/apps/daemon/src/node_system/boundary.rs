@@ -75,6 +75,9 @@ const RUNTIMES_ACCEPTED: &str = "run/canaveral-os/runtimes-accepted";
 const RUNTIMES_REMEMBERED: usize = 100;
 /// The chosen runtimes, one id on each line.
 const RUNTIMES_CHOICE: &str = "var/lib/canaveral-os/runtimes.conf";
+/// Says that somebody chose, also when it was the same again. The system takes it
+/// away when each of its versions knows.
+const RUNTIMES_AGAIN: &str = "var/lib/canaveral-os/runtimes.again";
 /// What the system says about them, with the description of each one.
 const RUNTIMES_REPORT: &str = "run/canaveral-os/runtimes.json";
 const RUNTIMES_REPORT_BYTES: u64 = 128 * 1024;
@@ -646,6 +649,7 @@ where
         }
         // An empty file is what a power cut leaves. An empty line means none.
         let text = new.runtimes.join("\n") + "\n";
+        self.replace(RUNTIMES_AGAIN, "")?;
         self.replace(RUNTIMES_CHOICE, &text)?;
         if (self.start)(RUNTIMES_UNIT) {
             accepted.push(operation);
@@ -657,6 +661,7 @@ where
             Some(old) => self.replace(RUNTIMES_CHOICE, &old)?,
             None => fs::remove_file(self.path(RUNTIMES_CHOICE))?,
         }
+        fs::remove_file(self.path(RUNTIMES_AGAIN))?;
         Ok(Answer::Refused)
     }
 
@@ -992,6 +997,8 @@ mod tests {
         *works.borrow_mut() = false;
         assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
         assert_eq!(file(), None);
+        let again = root.path().join(RUNTIMES_AGAIN);
+        assert!(!again.exists());
         *works.borrow_mut() = true;
         fs::create_dir_all(root.path().join("sys/class/misc/kvm")).unwrap();
         started.borrow_mut().clear();
@@ -1000,6 +1007,7 @@ mod tests {
             Answer::Accepted
         );
         assert_eq!(file().unwrap(), "containers\nvms\n");
+        assert!(again.exists());
         assert_eq!(*started.borrow(), [RUNTIMES_UNIT]);
         let chosen = boundary.status().unwrap().runtimes.unwrap();
         assert!(chosen.iter().all(|runtime| runtime.chosen));

@@ -26,7 +26,8 @@
 # /var/lib/canaveral-os/runtimes/aside has the untested ones that did not work.
 # They stay off in every release, until someone chooses again. VERSION/aside has
 # those that are only blamed for what another one did in a release that failed.
-# VERSION/again is there from a new choice until that release has all of it.
+# /var/lib/canaveral-os/runtimes.again is there when somebody chose, until this
+# wrote VERSION/again for each release. That one goes when the release has it all.
 #
 # /run/canaveral-os/runtimes.json says what is offered and what became of it.
 set -eu
@@ -38,6 +39,7 @@ run=/run/canaveral-os
 boot=/efi/EFI/Linux
 store=$state/runtimes
 choice=$state/runtimes.conf
+asked=$state/runtimes.again
 # What this start found out.
 live=$run/runtimes
 # shellcheck source=/dev/null
@@ -284,7 +286,22 @@ stage() {
   fi
   exec 8>&-
   [ "$result" = 0 ] || return "$result"
+  if [ "$again" = true ] || [ -e "$at/again" ]; then
+    rm -f "${store:?}/aside" "${store:?}"/*/aside "${at:?}/again" && sync -f "$store" || say "what was set aside stays aside"
+  fi
   tidy
+}
+# A new choice is for every release, also when a fetch fails or never begins. What
+# is set aside is so for all of them, so they also get it back together.
+renew() {
+  asks=$again
+  [ ! -e "$asked" ] || asks=true
+  for release in "$running" "$version" $(waiting); do [ ! -e "$store/$release/again" ] || asks=true; done
+  [ "$asks" = true ] || return 0
+  for release in "$running" "$version" $(waiting); do
+    mkdir -p "$store/$release" && true >"$store/$release/again" && sync -f "$store/$release" || return 0
+  done
+  rm -f "$asked"
 }
 
 # Show the descriptions in SET, when it is signed.
@@ -772,12 +789,7 @@ fetch_chosen() {
   if [ "$again" = true ] && [ -e "$choice" ] && [ ! -s "$choice" ]; then
     echo >>"$choice" && sync -f "$choice" || :
   fi
-  # When a fetch fails, the next one still knows what it is for.
-  if [ "$again" = true ]; then
-    for release in "$running" $(waiting); do
-      mkdir -p "$store/$release" && true >"$store/$release/again" && sync -f "$store/$release" || :
-    done
-  fi
+  renew
   if ! stage_again; then
     say "$why"
     [ -z "$new" ] || describe "$new" || :
@@ -786,9 +798,6 @@ fetch_chosen() {
     for id in ${bad:-${needed-$chosen}}; do has "$id" "$live/active" || problem "$id" "$why"; done
     report "$chosen"
     exit 1
-  fi
-  if [ "$again" = true ] || [ -e "$at/again" ]; then
-    rm -f "${store:?}/aside" "${store:?}"/*/aside "${at:?}/again" && sync -f "$store" || say "what was set aside stays aside"
   fi
   for id in $chosen; do
     case " $needed " in *" $id "*) ;; *) printf '%s\n' "$before" | grep "^$id " >>"$live/problems" || : ;; esac
@@ -799,9 +808,12 @@ fetch_chosen() {
   wanted=$(printf '%s\n' $needed)
   for version in $(waiting); do
     stage_again || {
-      say "$why Release $version is installed and starts at the next restart."; exit 1
+      why="$why Release $version is installed and starts at the next restart."
+      say "$why"
+      for id in ${bad:-$needed}; do has "$id" "$live/active" || problem "$id" "$why"; done
+      report "$chosen"
+      exit 1
     }
-    rm -f "${at:?}/again"
   done
   if [ "$wanted" = "$(sort -u "$live/active")" ]; then
     say "nothing has to change"; exit 0
@@ -812,6 +824,7 @@ fetch_chosen() {
 # Whether a fetch did not bring what is chosen, for this release or one that
 # waits for the next start, or not everything that this one offers.
 behind() {
+  [ ! -e "$asked" ] || return 0
   [ -z "$chosen" ] || [ ! -e "$live/lacking" ] || return 0
   for release in "$running" $(waiting); do
     [ ! -e "$store/$release/again" ] && [ "$chosen" = "$(ids "$store/$release/next/ids")" ] || return 0
@@ -877,6 +890,7 @@ case $action in
   '') fetch_chosen ;;
   --stage)
     version=$1
+    renew
     stage_again || {
       # A machine without runtimes takes an update also when it cannot learn what
       # the new release offers.
