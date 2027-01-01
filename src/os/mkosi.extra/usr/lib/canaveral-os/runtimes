@@ -265,6 +265,12 @@ stage() {
   make_room
   mkdir -p "$at" && new=$(mktemp -d "$at/set.XXXXXXXX") || return 1
   reuse all || download || reuse needed || return 1
+  # The next start would refuse it, and no workload has to stop for that.
+  mkdir -p "$work/image"
+  for id in $needed; do
+    bad=$id why="Runtime $id is made for something else, or has files outside its own folder."
+    "$here/runtime-image" "$id" "$version" "$arch" "$new/$(file_of "$id" raw)" "$work/image" later || return 1
+  done
   bad=
   why="This machine cannot write the runtimes to its disk."
   printf '%s\n' "$chosen" >"$new/ids" || return 1
@@ -319,7 +325,6 @@ pass_on() {
 starting() (
   # At that start it is the running one.
   running=$version good=$(named good)
-  mkdir -p "$work/image"
   for set in "$(named next)" "$good"; do
     [ -n "$set" ] && signed "$at/$set" && wanted=$(ids "$at/$set/ids") || continue
     if now=$(choices); then wanted=$(kept "$wanted" "$now"); fi
@@ -327,14 +332,7 @@ starting() (
     for id in $wanted; do
       if sidelined "$id" "$set"; then
         :
-      elif
-        raw=$(file_of "$id" raw)
-        # The files of one that is in /usr now would count as those of the system.
-        checked "$at/$set" "$raw" && {
-          has "$id" "$live/offered" ||
-            "$here/runtime-image" "$id" "$version" "$arch" "$at/$set/$raw" "$work/image"
-        }
-      then
+      elif checked "$at/$set" "$(file_of "$id" raw)"; then
         offers="$offers $id"
       else
         whole=false

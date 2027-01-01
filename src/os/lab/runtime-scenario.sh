@@ -188,11 +188,15 @@ for damage in changed unsigned release track; do
 done
 
 step "Another kind of machine, and a file between those of the system"
-choose marker bad-arch bad-path
+for other in bad-arch bad-path; do
+  write_choice marker "$other"
+  if run "$fetch" 180; then die "the machine takes $other"; fi
+  is "$other" failed
+  expect "the reason is there" "$out" "Runtime $other is made for something else"
+done
+active 1 marker
 restart 1
 active 1 marker
-refused bad-arch "made for something else"
-refused bad-path "outside its own folder"
 run "test ! -e /usr/bin/outside-runtime" || die "a runtime changed the system"
 
 step "A machine that cannot write does not try a new runtime"

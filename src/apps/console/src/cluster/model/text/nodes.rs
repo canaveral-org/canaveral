@@ -60,7 +60,9 @@ pub fn runtime_why(runtime: &NodeRuntime) -> Option<String> {
 pub fn no_runtimes(system: &NodeSystemReport) -> &'static str {
     let track = system.updates.as_ref().and_then(|it| it.track.as_ref());
     match track {
-        Some(_) => "The machine has not looked yet at what it can have. It does that soon.",
+        Some(_) => {
+            "The machine has found no runtimes that it can have. It looks again when it looks for an update."
+        }
         None => {
             "This machine follows no track, so it does not know what it can have. Choose one with canaveral node update-settings."
         }

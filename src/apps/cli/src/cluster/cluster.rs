@@ -746,7 +746,7 @@ static RUNTIMES: Listing = Listing {
             }
         }),
     ],
-    empty: "No runtimes. A machine learns what it can have when it looks for updates, and for that it has to follow a track. See: canaveral node update-settings",
+    empty: "The machine has found no runtimes that it can have. It looks again when it looks for an update, and for that it has to follow a track. See: canaveral node update-settings",
 };
 
 static JOIN_TOKENS: Listing = Listing {

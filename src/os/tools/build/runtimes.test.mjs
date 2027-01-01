@@ -73,7 +73,7 @@ function machine(t) {
   // One that is in /usr already has the same files as the system.
   write(
     'usr/lib/canaveral-os/runtime-image',
-    `#!/bin/sh\n[ "$(cat "$4")" = "$1 $2 $3" ] && [ ! -e "${dir}/merged-$1" ]\n`,
+    `#!/bin/sh\n[ "$(cat "$4")" = "$1 $2 $3" ] && { [ "$6" = later ] || [ ! -e "${dir}/merged-$1" ]; }\n`,
     0o755,
   );
   write('usr/lib/canaveral-os/tracks/dev/folder', 'dev-1\n');
@@ -1722,24 +1722,22 @@ test('what the last good set of a waiting release leaves out is not promised', (
   assert.match(b, /Runtime c did not arrive/);
 });
 
-test('a staged runtime for another kind of machine is not promised', (t) => {
+test('a runtime for another kind of machine restarts nothing', (t) => {
   const box = machine(t);
-  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
   box.publish({ 1: ['a', 'b'] });
-  const image = join(box.dir, 'server', box.name('1', 'a', 'raw'));
   const list = join(box.dir, 'server/SHA256SUMS');
-  const was = readFileSync(list, 'utf8');
-  const other = 'a 1 arm64\n';
-  const changed = was.replace(sum(readFileSync(image)), sum(other));
+  const other = 'b 1 arm64\n';
+  const image = join(box.dir, 'server', box.name('1', 'b', 'raw'));
+  const changed = readFileSync(list, 'utf8').replace(sum(readFileSync(image)), sum(other));
   writeFileSync(image, other);
   writeFileSync(list, changed);
   writeFileSync(`${list}.gpg`, [sum(changed), ...good, ''].join('\n'));
-  box.choose('a');
-  assert.equal(box.run('1').status, 0);
   box.choose('a', 'b');
-  rmSync(join(box.dir, 'server', box.name('1', 'b', 'raw')));
   assert.equal(box.run('1').status, 1);
-  assert.match(box.states().a, /Runtime b did not arrive/);
+  for (const lost of Object.values(box.states())) {
+    assert.match(lost, /Runtime b is made for something else/);
+  }
+  assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
 });
 
 test('a runtime that works now does not take a new one with it after a failed fetch', (t) => {
