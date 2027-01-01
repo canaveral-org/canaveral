@@ -887,7 +887,7 @@ paths:
       operationId: setNodeRuntimes
       x-domain-binding: 'NodeLocal::NodeSystem'
       summary: Choose the optional runtimes of one machine
-      description: Replaces the whole list of runtimes that a machine with Canaveral OS has besides its system, for example the one for containers. The machine fetches them for the version that it runs, checks who signed them and restarts when something changes. Work on it stops and is not moved away first; drain the machine for that. A runtime can only go from a drained machine that holds no work for it.
+      description: Replaces the whole list of runtimes that a machine with Canaveral OS has besides its system, for example the one for containers. The machine fetches them for the version that it runs, checks who signed them and, unless its own settings say that it does not restart by itself, restarts when something changes. The choice counts from the next start. Work on it stops and is not moved away first; drain the machine for that. A runtime can only go from a drained machine that holds no work for it.
       x-authorization:
         - action: manage_cluster
           actors: [operator]
@@ -2208,7 +2208,7 @@ components:
         runtimes:
           description: What this machine can have besides its system, and what became of it. Absent when this version of the system has no runtimes to choose. Empty until the machine has looked at what its version offers, which needs a track.
           type: array
-          maxItems: 32
+          maxItems: 16
           items: { $ref: '#/components/schemas/NodeRuntime' }
     NodeRuntimeId:
       type: string
@@ -2317,15 +2317,21 @@ components:
     NodeRuntimeChoice:
       type: object
       additionalProperties: false
-      required: [bootId, runtimes]
+      required: [bootId, replaces, runtimes]
       properties:
         bootId:
           description: The bootId that getNodeSystem returned.
           $ref: '#/components/schemas/Id'
+        replaces:
+          description: The runtimes that getNodeSystem returned as chosen. When others are chosen by now, the machine does nothing and the outcome is changed.
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/NodeRuntimeId' }
         runtimes:
           description: Every runtime that the machine has from now on, so also those that it keeps. An empty list takes them all out.
           type: array
-          maxItems: 32
+          maxItems: 16
           uniqueItems: true
           items: { $ref: '#/components/schemas/NodeRuntimeId' }
     NodeNightHours:
@@ -2599,7 +2605,7 @@ components:
       required: [outcome, message]
       properties:
         outcome:
-          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. unsuitable means that the machine cannot have a runtime that was asked for. in_use means that a runtime cannot go, because the machine still takes or holds work for it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted or somebody else chose other runtimes, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. unsuitable means that the machine cannot have a runtime that was asked for. in_use means that a runtime cannot go, because the machine still takes or holds work for it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
           enum:
             [
               accepted,

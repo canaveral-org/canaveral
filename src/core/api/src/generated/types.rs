@@ -10554,13 +10554,16 @@ impl Validate for NodeRuntime {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeRuntimeChoice {
     pub boot_id: Id,
+    pub replaces: Vec<NodeRuntimeId>,
     pub runtimes: Vec<NodeRuntimeId>,
 }
 
 impl Validate for NodeRuntimeChoice {
     fn validate(&self) -> Result<(), Invalid> {
         self.boot_id.validate().map_err(|e| e.within("bootId"))?;
-        validate::field(&self.runtimes, "runtimes", &[Check::MaxItems(32), Check::UniqueItems])?;
+        validate::field(&self.replaces, "replaces", &[Check::MaxItems(16), Check::UniqueItems])?;
+        self.replaces.validate().map_err(|e| e.within("replaces"))?;
+        validate::field(&self.runtimes, "runtimes", &[Check::MaxItems(16), Check::UniqueItems])?;
         self.runtimes.validate().map_err(|e| e.within("runtimes"))?;
         Ok(())
     }
@@ -10858,7 +10861,7 @@ impl Validate for NodeSystemReport {
         validate::field(&self.name, "name", &[Check::MaxLength(64)])?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.restarting.validate().map_err(|e| e.within("restarting"))?;
-        validate::field(&self.runtimes, "runtimes", &[Check::MaxItems(32)])?;
+        validate::field(&self.runtimes, "runtimes", &[Check::MaxItems(16)])?;
         self.runtimes.validate().map_err(|e| e.within("runtimes"))?;
         self.updates.validate().map_err(|e| e.within("updates"))?;
         validate::field(&self.version, "version", &[Check::MaxLength(64)])?;

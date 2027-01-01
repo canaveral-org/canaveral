@@ -593,6 +593,14 @@ where
             return Ok(Answer::Busy);
         }
         let known = self.runtimes()?;
+        let chosen = known.iter().filter(|runtime| runtime.chosen);
+        if chosen.clone().count() != new.replaces.len()
+            || !chosen
+                .map(|runtime| &runtime.id)
+                .all(|id| new.replaces.contains(id))
+        {
+            return Ok(Answer::Changed);
+        }
         for id in &new.runtimes {
             let Some(runtime) = known.iter().find(|runtime| runtime.id == *id) else {
                 return Ok(Answer::Unsuitable(format!(
@@ -914,13 +922,20 @@ mod tests {
                 *works.borrow()
             },
         };
-        let choose = |boot, ids: &[&str]| {
+        let chosen = || -> Vec<String> {
+            let known = boundary.status().unwrap().runtimes.unwrap_or_default();
+            let chosen = known.into_iter().filter(|runtime| runtime.chosen);
+            chosen.map(|runtime| runtime.id).collect()
+        };
+        let replace = |boot, replaces, ids: &[&str]| {
             boundary.answer(Request::ChooseRuntimes(runtimes::Choice {
                 boot_id: boot,
                 operation_id: Uuid::from_u128(1),
+                replaces,
                 runtimes: ids.iter().map(|&id| id.into()).collect(),
             }))
         };
+        let choose = |boot, ids: &[&str]| replace(boot, chosen(), ids);
         let file = || fs::read_to_string(root.path().join(RUNTIMES_CHOICE)).ok();
         assert_eq!(choose(BOOT, &[]).unwrap(), Answer::Unsupported);
         assert_eq!(boundary.status().unwrap().runtimes, None);
@@ -965,6 +980,16 @@ mod tests {
         assert_eq!(*started.borrow(), [RUNTIMES_UNIT]);
         let chosen = boundary.status().unwrap().runtimes.unwrap();
         assert!(chosen.iter().all(|runtime| runtime.chosen));
+
+        // Somebody who saw another choice does not undo this one.
+        for seen in [&[][..], &["containers"], &["containers", "gpu"]] {
+            let seen = seen.iter().map(|&id| id.into()).collect();
+            assert_eq!(
+                replace(BOOT, seen, &["containers"]).unwrap(),
+                Answer::Changed
+            );
+        }
+        assert_eq!(file().unwrap(), "containers\nvms\n");
 
         // What still runs something stays, and the other one can go.
         let guests = "sys/fs/cgroup/canaveral.slice/canaveral-vm.slice/cgroup.events";

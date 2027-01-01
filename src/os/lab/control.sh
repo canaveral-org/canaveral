@@ -296,7 +296,8 @@ runtimes "the runtime is active after the restart" '"chosen":true,"id":"containe
 expect "its files are there" "$(run "cat $own/containers/marker")" 'Marker containers of release 1'
 refuse "taking it from a machine that takes new work" in_use node choose-runtimes "$id" --none
 expect "the operator hears what to do" "$out" 'Drain it first'
-cvl "node drain $id" >/dev/null || die "the machine does not drain"
+version=$(cvl "node show $id" | tr -d '\r' | grep '^{' | jq -r .version)
+cvl "node drain $id --version $version" >/dev/null || die "the machine does not drain"
 # A container that canaverald does not know about, such as a left-over one.
 run "mkdir -p /sys/fs/cgroup/canaveral-executor/left && { sleep 3000 & echo \$! > /sys/fs/cgroup/canaveral-executor/left/cgroup.procs; }" || die "cannot start a container"
 refuse "taking it while a container runs" in_use node choose-runtimes "$id" --none
@@ -306,7 +307,7 @@ expect "the runtime stays chosen" "$(run "cat /var/lib/canaveral-os/runtimes.con
 run "echo 1 > /sys/fs/cgroup/canaveral-executor/left/cgroup.kill" || die "cannot stop the container"
 sleep 1
 offset=$(log_size "$node")
-accept "taking it away" $direct choose-runtimes "$machine" --none
+accept "taking it away" node choose-runtimes "$id" --none
 booted 1 "$offset"
 sign_in_again
 runtimes "the runtime is gone after the restart" '"chosen":false,"id":"containers"[^}]*}[^}]*"state":"available"'

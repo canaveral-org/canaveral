@@ -984,7 +984,18 @@ impl Node {
                 runtime,
                 none: _,
             } => {
-                let rest = json!({ "runtimes": runtime });
+                // Nothing that somebody else chose meanwhile is lost.
+                let report = api
+                    .send(api.client.get_node_system(machine.node_id))
+                    .await?;
+                let known = report["system"]["runtimes"].as_array();
+                let replaces: Vec<_> = known
+                    .into_iter()
+                    .flatten()
+                    .filter(|runtime| runtime["chosen"] == true)
+                    .map(|runtime| &runtime["id"])
+                    .collect();
+                let rest = json!({ "replaces": replaces, "runtimes": runtime });
                 return machine.ask(api, Ask::Runtimes(rest)).await;
             }
             Self::GoBack { machine, version } => {
@@ -1356,14 +1367,17 @@ mod tests {
             ),
             ("--none", json!([])),
         ] {
+            let seen = json!([{"id": "vms", "chosen": true}, {"id": "gpu", "chosen": false}]);
+            fake.reply("getNodeSystem", report(json!({"runtimes": seen})));
             fake.reply("setNodeRuntimes", receipt("accepted"));
             let node = parse(&format!("node choose-runtimes {options} {machine}"));
             node.ok().unwrap().run(&api).await.unwrap();
-            let body = json!({"bootId": BOOT, "runtimes": chosen});
+            let body = json!({"bootId": BOOT, "replaces": ["vms"], "runtimes": chosen});
             assert_eq!(fake.requests().pop().unwrap().body, body);
         }
         for outcome in ["in_use", "unsuitable"] {
             fake.reply("setNodeRuntimes", receipt(outcome));
+            fake.reply("getNodeSystem", report(json!({"bootId": BOOT})));
             let node = parse(&format!("node choose-runtimes --none {machine}"));
             let failure = node.ok().unwrap().run(&api).await.unwrap_err();
             assert_eq!(failure.exit_code(), 5);

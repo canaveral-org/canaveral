@@ -592,7 +592,7 @@ async fn an_operator_chooses_the_runtimes_of_a_machine(cx: &mut TestAppContext) 
     assert_eq!(sent.path, format!("/nodes/{NODE_ONE}/system/runtimes"));
     assert_eq!(
         sent.body,
-        json!({ "bootId": NODE_TWO, "runtimes": ["containers"] })
+        json!({ "bootId": NODE_TWO, "replaces": ["old"], "runtimes": ["containers"] })
     );
     // The dialog stays open with the reason.
     assert!(dialog_open(cx, window));

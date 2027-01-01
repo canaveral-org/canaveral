@@ -27,7 +27,7 @@ pub const LOADING_RUNTIMES: &str = "Loading the runtimes…";
 pub const RUNTIMES: &str = "Optional runtimes";
 pub const RUNTIMES_INTRO: &str = "What this machine has besides its system, to run containers or virtual machines. Each is downloaded only when you choose it.";
 pub const CHOOSE_RUNTIMES: &str = "Choose runtimes";
-pub const CHOOSE_RUNTIMES_INTRO: &str = "The machine downloads what you choose and restarts. What runs on it stops, so empty the machine first. It only lets a runtime go when it is empty.";
+pub const CHOOSE_RUNTIMES_INTRO: &str = "The machine downloads what you choose, and usually restarts by itself. What runs on it stops, so empty the machine first. It only lets a runtime go when it is empty.";
 
 /// What a person calls a runtime.
 pub fn runtime_name(runtime: &NodeRuntime) -> &str {
@@ -84,7 +84,10 @@ pub fn runtimes_chosen(answer: &serde_json::Value) -> Result<String, Wording> {
         });
     };
     let then = match receipt.outcome {
-        Accepted => return Ok("The machine fetches its runtimes and then restarts.".into()),
+        Accepted => return Ok(
+            "The machine fetches what it does not have yet. The choice counts from its next start."
+                .into(),
+        ),
         Unsuitable | Unsupported => "Nothing was changed.",
         InUse => "Nothing was changed. Try again after that.",
         Changed => "Close this, and look at the machine again.",

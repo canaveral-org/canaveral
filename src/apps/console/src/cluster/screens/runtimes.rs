@@ -80,6 +80,11 @@ impl RuntimesScreen {
         let on_offer: Vec<_> = offered(system.runtimes.as_deref().unwrap_or_default())
             .cloned()
             .collect();
+        let seen: Vec<_> = on_offer
+            .iter()
+            .filter(|runtime| runtime.chosen)
+            .map(|runtime| runtime.id.clone())
+            .collect();
         let form = Form {
             checks: (
                 words::RUNTIMES,
@@ -108,7 +113,7 @@ impl RuntimesScreen {
                         .filter(|(_, checked)| **checked)
                         .map(|(runtime, _)| runtime.id.clone())
                         .collect();
-                    api::choose_runtimes(&live, id, boot, chosen, cx)
+                    api::choose_runtimes(&live, id, boot, seen.clone(), chosen, cx)
                 }),
             )
         };

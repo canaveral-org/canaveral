@@ -6986,6 +6986,8 @@ impl Fits for NodeRuntime {
 pub struct NodeRuntimeChoice {
     #[serde(rename = "bootId")]
     pub boot_id: Id,
+    #[serde(rename = "replaces")]
+    pub replaces: Vec<NodeRuntimeId>,
     #[serde(rename = "runtimes")]
     pub runtimes: Vec<NodeRuntimeId>,
 }
@@ -6994,6 +6996,7 @@ impl Fits for NodeRuntimeChoice {
     fn fits(&self) -> bool {
         true
             && self.boot_id.fits()
+            && self.replaces.fits()
             && self.runtimes.fits()
     }
 }

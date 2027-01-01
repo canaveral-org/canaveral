@@ -695,6 +695,36 @@ test('disk updates stage chosen runtimes before asking sysupdate to install a bo
   assert.equal(result.restarts, false);
 });
 
+test('runtimes that somebody chooses during the download of an update come with it', (t) => {
+  const { write, settings, list, update, read } = machine(t);
+  settings(['track=dev', 'restart=no']);
+  list('canaveral-dev_20261228.1.boot-x86-64.efi', future);
+  const conf = 'var/canaveral-os/runtimes.conf';
+  write(
+    'os/runtimes',
+    `#!/bin/sh\n[ "$1" = --stage ] || exit 0\ncat ${conf} >> staged\n! grep -q missing ${conf} || { echo "It is missing."; exit 1; }\n`,
+    0o755,
+  );
+  const download = (choice) =>
+    write(
+      'systemd-sysupdate',
+      `#!/bin/sh\necho "$*" > installed\necho ${choice} > ${conf}\n: > efi/EFI/Linux/canaveral_20261228.1+3-0.efi\n`,
+      0o755,
+    );
+  write(conf, 'first\n');
+  download('missing');
+  let result = update();
+  assert.match(result.report.message, /is not installed\. It is missing\./, result.says);
+  assert.throws(() => read('efi/EFI/Linux/canaveral_20261228.1+3-0.efi'));
+
+  write(conf, 'first\n');
+  write('staged');
+  download('second');
+  result = update();
+  assert.match(result.report.message, /is installed and starts/, result.says);
+  assert.equal(read('staged'), 'first\nsecond\n');
+});
+
 test('a machine that had runtimes stages them for an update, also when nothing is chosen any more', (t) => {
   const { settings, write, list, update, read } = machine(t);
   settings(['track=dev', 'restart=no']);

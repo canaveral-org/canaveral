@@ -5,32 +5,35 @@ use super::fits;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// More than a release offers, and few enough for every answer.
-pub const MOST: usize = 32;
+/// More than a release offers, and few enough for every report.
+pub const MOST: usize = 16;
 /// The runtime that runs containers: services, jobs and databases.
 pub const CONTAINERS: &str = "containers";
 /// The runtime that runs virtual machines, also those of sandboxes.
 pub const VMS: &str = "vms";
 
 /// Replaces the whole choice. It names the start that was seen, so that a late
-/// or repeated request does nothing.
+/// or repeated request does nothing, and the choice that was seen, so that
+/// nobody undoes what someone else chose meanwhile.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Choice {
     pub boot_id: Uuid,
     pub operation_id: Uuid,
+    pub replaces: Vec<String>,
     pub runtimes: Vec<String>,
 }
 
 impl Choice {
     /// Every id becomes a line of a file, so nothing else gets in.
     pub fn valid(&self) -> bool {
-        self.runtimes.len() <= MOST
-            && self
-                .runtimes
-                .iter()
-                .enumerate()
-                .all(|(index, id)| is_id(id) && !self.runtimes[..index].contains(id))
+        [&self.runtimes, &self.replaces].into_iter().all(|ids| {
+            ids.len() <= MOST
+                && ids
+                    .iter()
+                    .enumerate()
+                    .all(|(index, id)| is_id(id) && !ids[..index].contains(id))
+        })
     }
 }
 
@@ -96,6 +99,10 @@ mod machine {
     use super::{super::plain, CONTAINERS, MOST, Needs, Runtime, VMS, is_id};
     use serde::Deserialize;
     use std::{fs, path::Path};
+
+    /// The room in the report of a machine, which goes to control in one small
+    /// message.
+    const MOST_BYTES: usize = 10 * 1024;
 
     /// What the system writes about its runtimes.
     #[derive(Deserialize)]
@@ -172,7 +179,25 @@ mod machine {
                 });
             }
         }
-        runtimes.truncate(MOST);
+        // What somebody chose has to be known before anything is taken out.
+        if runtimes.len() > MOST {
+            runtimes.sort_by_key(|runtime| !runtime.chosen && runtime.state != "active");
+            runtimes.truncate(MOST);
+        }
+        for most in [240, 80, 20, 0] {
+            if serde_json::to_string(&runtimes)?.len() <= MOST_BYTES {
+                break;
+            }
+            for runtime in &mut runtimes {
+                for text in [
+                    &mut runtime.title,
+                    &mut runtime.reason,
+                    &mut runtime.unavailable,
+                ] {
+                    *text = text.take().map(|text| plain(&text, most));
+                }
+            }
+        }
         Ok(runtimes)
     }
 
@@ -277,6 +302,21 @@ mod machine {
                 ..has
             };
             assert_eq!(read(report, None, able).unwrap()[2].unavailable, None);
+            // However much the system says, the report still fits.
+            let many: Vec<_> = (0..40)
+                .map(|n| {
+                    serde_json::json!({"id": format!("r{n}"), "state": "failed", "reason": "\"é".repeat(300),
+                        "description": {"title": "\"é".repeat(40), "needs": {"virtualization": true}}})
+                })
+                .collect();
+            let many = serde_json::json!({ "runtimes": many }).to_string();
+            let found = read(&many, Some("r39\nr38\n"), has).unwrap();
+            assert!(found.iter().all(Runtime::valid));
+            assert_eq!(found.len(), MOST);
+            assert!(serde_json::to_string(&found).unwrap().len() <= MOST_BYTES);
+            let chosen = found.iter().filter(|r| r.chosen).map(|r| &*r.id);
+            assert_eq!(chosen.collect::<Vec<_>>(), ["r38", "r39"]);
+            assert!(found[2].unavailable.is_some());
             // An empty file is what a power cut leaves.
             let kept = read(report, Some(""), able).unwrap();
             assert_eq!(
@@ -297,6 +337,7 @@ mod tests {
             Choice {
                 boot_id: Uuid::nil(),
                 operation_id: Uuid::nil(),
+                replaces: Vec::new(),
                 runtimes: ids.iter().map(|&id| id.into()).collect(),
             }
             .valid()

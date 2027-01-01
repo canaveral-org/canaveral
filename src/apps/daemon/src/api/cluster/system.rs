@@ -7,10 +7,7 @@
 use super::*;
 use crate::node_system::{
     Answer, CURRENT, GoBack, Hours, Hub, Install, Order, Outcome, ServiceOrder, System, Track,
-    UpdateSettings,
-    details::LogRequest,
-    network,
-    runtimes::{self, Runtime},
+    UpdateSettings, details::LogRequest, network, runtimes,
 };
 use axum::{Json, response::IntoResponse};
 use canaveral_domain::{HeldWork, WorkKind};
@@ -40,6 +37,7 @@ input!(Settings {
 });
 input!(Runtimes {
     boot_id: Uuid,
+    replaces: Vec<String>,
     runtimes: Vec<String>,
 });
 input!(Named {
@@ -228,8 +226,10 @@ pub(in crate::api) async fn change<S: Store>(
     Ok(replied(&outcome))
 }
 
-/// Why the cluster lets no runtime go that this request takes out. The machine
-/// then still looks at what runs there.
+/// Why the cluster lets no runtime go that this request takes out. What goes
+/// is what the request says it replaces, because the last report can be older
+/// than the last choice, and the machine refuses any other. The machine then
+/// still looks at what runs there.
 async fn held<S: Store>(
     state: &State<S>,
     actor: Actor,
@@ -239,13 +239,26 @@ async fn held<S: Store>(
     let crate::node_system::Request::ChooseRuntimes(choice) = request else {
         return Ok(None);
     };
-    let Some((system, _)) = hub(state).and_then(|hub| hub.read(node)) else {
-        return Ok(None);
-    };
-    let mut gone = system.runtimes.unwrap_or_default();
-    gone.retain(|runtime| {
-        (runtime.chosen || runtime.state == "active") && !choice.runtimes.contains(&runtime.id)
-    });
+    let known = hub(state)
+        .and_then(|hub| hub.read(node))
+        .and_then(|(system, _)| system.runtimes)
+        .unwrap_or_default();
+    let mut gone: Vec<(&str, &str)> = known
+        .iter()
+        .filter(|runtime| runtime.state == "active" || choice.replaces.contains(&runtime.id))
+        .map(|runtime| {
+            (
+                &*runtime.id,
+                runtime.title.as_ref().unwrap_or(&runtime.id).as_str(),
+            )
+        })
+        .collect();
+    for id in &choice.replaces {
+        if !gone.iter().any(|(known, _)| known == id) {
+            gone.push((id, id));
+        }
+    }
+    gone.retain(|(id, _)| !choice.runtimes.iter().any(|stays| stays == id));
     if gone.is_empty() {
         return Ok(None);
     }
@@ -255,18 +268,17 @@ async fn held<S: Store>(
     let View::NodeWork(held) = state.read(actor, query).await?.value else {
         return Err(ErrorCode::Internal.into());
     };
-    Ok(gone.iter().find_map(|runtime| keeps(runtime, &held)))
+    Ok(gone.iter().find_map(|(id, title)| keeps(id, title, &held)))
 }
 
-/// Why `runtime` has to stay, or `None` when nothing needs it.
-fn keeps(runtime: &Runtime, held: &HeldWork) -> Option<String> {
-    let needs: fn(&WorkKind) -> bool = match runtime.id.as_str() {
+/// Why the runtime `id` has to stay, or `None` when nothing needs it.
+fn keeps(id: &str, title: &str, held: &HeldWork) -> Option<String> {
+    let needs: fn(&WorkKind) -> bool = match id {
         runtimes::CONTAINERS => |kind| matches!(kind, WorkKind::App),
         runtimes::VMS => |kind| !matches!(kind, WorkKind::App),
         // No work of the cluster runs in any other one.
         _ => return None,
     };
-    let title = runtime.title.as_ref().unwrap_or(&runtime.id);
     let work: Vec<_> = held.work.iter().filter(|work| needs(&work.kind)).collect();
     if work.is_empty() {
         // New work could come before the machine restarts.
@@ -337,10 +349,15 @@ pub(super) async fn asked(
             Ask::UpdateSettings(settings)
         }
         Endpoint::NodeRuntimes => {
-            let Runtimes { boot_id, runtimes } = body(request).await?;
+            let Runtimes {
+                boot_id,
+                replaces,
+                runtimes,
+            } = body(request).await?;
             let choice = runtimes::Choice {
                 boot_id,
                 operation_id,
+                replaces,
                 runtimes,
             };
             if !choice.valid() {
@@ -399,7 +416,7 @@ fn describe(outcome: &Outcome) -> (&'static str, &str) {
         Outcome::Answered(Answer::Accepted) => ("accepted", "The machine does it now."),
         Outcome::Answered(Answer::Changed) => (
             "changed",
-            "The machine changed since you looked, for example because it restarted. This request did nothing.",
+            "The machine changed since you looked, for example because it restarted or somebody else chose something. This request did nothing.",
         ),
         Outcome::Answered(Answer::Unsupported) => (
             "unsupported",

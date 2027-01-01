@@ -343,25 +343,41 @@ done
 before=$previous previous=
 status downloading "Installing release $next."
 reason=
-if [ "$form" = boot ] && { [ -s "$state/runtimes.conf" ] || [ -d "$state/runtimes" ]; }; then
-  # Before anything makes room, and long before the boot file. A release that is
-  # installed already starts anyway, with the runtimes that it has. An older one
-  # that somebody asked for does not wait for them either.
+wanted() { # An empty file and an empty line are not the same.
+  cat "$state/runtimes.conf" 2>/dev/null || :
+  echo .
+}
+take_back() { # Without its boot file the new release does not start.
+  [ "$here_before" = true ] || rm -f "$boot/canaveral_$next.efi" "$boot/canaveral_$next"+*.efi
+  sync
+}
+fetch_runtimes() {
+  staged=$(wanted)
+  [ "$form" = boot ] && { [ -s "$state/runtimes.conf" ] || [ -d "$state/runtimes" ]; } || return 0
+  # A release that is installed already starts anyway, with the runtimes that it
+  # has. An older one that somebody asked for does not wait for them either.
   if ! reason=$("$here/runtimes" --stage "$next") && [ "$installed" != "$next" ] && [ "$older" = false ]; then
+    take_back
     look_around
     give_up "Release $next is not installed. $reason This machine keeps running release $running."
   fi
-fi
+}
+# Before anything makes room, and long before the boot file.
+fetch_runtimes
 if ! /usr/lib/systemd/systemd-sysupdate --definitions="$work/definitions" update "$next"; then
   look_around
   give_up "Release $next could not be installed. This machine keeps running release $running and tries again later."
 fi
 # From here on nobody can change the settings until the restart is on its way.
 lock_settings
+# Somebody can choose other runtimes during the download.
+while ! changed && [ "$(wanted)" != "$staged" ]; do
+  exec 8>&-
+  fetch_runtimes
+  lock_settings
+done
 if changed; then
-  # Without its boot file the new release does not start.
-  [ "$here_before" = true ] || rm -f "$boot/canaveral_$next.efi" "$boot/canaveral_$next"+*.efi
-  sync
+  take_back
   look_again
 fi
 if [ "$older" = true ]; then

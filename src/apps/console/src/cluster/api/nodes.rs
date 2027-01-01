@@ -139,15 +139,23 @@ pub fn set_draining(
 }
 
 /// Chooses all the runtimes of a machine: `setNodeRuntimes`, for the start
-/// that `live` read. Then that is read again.
+/// that `live` read, instead of the choice that somebody saw. Then that is read again.
 pub fn choose_runtimes(
     live: &Entity<Live<NodeSystem>>,
     id: Id,
     boot_id: Id,
+    replaces: Vec<String>,
     runtimes: Vec<String>,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
-    let call = client(cx)?.set_node_runtimes(id, NodeRuntimeChoice { boot_id, runtimes });
+    let call = client(cx)?.set_node_runtimes(
+        id,
+        NodeRuntimeChoice {
+            boot_id,
+            replaces,
+            runtimes,
+        },
+    );
     Ok(send(call, vec![again(live)], false, None, cx))
 }
 
