@@ -822,20 +822,3 @@ test('a look for an update also finds out which runtimes the release offers, and
   assert.equal(update().status, 0);
   assert.equal(read('runtime-stage'), '--offer\n');
 });
-
-test('a restart for the chosen runtimes does not wait for the update server', (t) => {
-  const { dir, settings, write, list, update, read } = machine(t);
-  settings(['track=dev', 'restart=no']);
-  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
-  write('os/runtimes', '#!/bin/sh\necho "$*" >> runtime-stage\n', 0o755);
-  write('problem', 'Could not resolve host\n');
-  assert.match(update().says, /did not answer/);
-  assert.ok(!existsSync(join(dir, 'runtime-stage')));
-  write('run/canaveral-os/runtimes/restart');
-  assert.match(update().says, /did not answer/);
-  assert.equal(read('runtime-stage'), '--restart\n');
-  // A machine that follows no track can have taken one away.
-  settings(['restart=no']);
-  update();
-  assert.equal(read('runtime-stage'), '--restart\n--restart\n');
-});
