@@ -674,7 +674,7 @@ where
     fn remove(&self, name: &str) -> io::Result<()> {
         let path = self.path(name);
         match fs::remove_file(&path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => fs::File::open(path.parent().unwrap_or(self.root))?.sync_all(),
         }
     }
