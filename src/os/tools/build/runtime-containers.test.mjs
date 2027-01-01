@@ -121,6 +121,7 @@ test('the check wants every program, and on a machine that runs work also its se
   // Time passes with each look, so nothing here waits.
   const now = `$(cut -d . -f 1 ${dir}/proc/uptime)`;
   write('proc/uptime', '100.52 90.11\n');
+  write('proc/sys/kernel/random/uuid', '1f0c\n');
   write('bin/sleep', `#!/bin/sh\necho "$((${now} + $1)).52 90.11" > ${dir}/proc/uptime\n`, 0o755);
   write('bin/timeout', '#!/bin/sh\nshift\nexec "$@"\n', 0o755);
   write(
@@ -181,6 +182,9 @@ test('the check wants every program, and on a machine that runs work also its se
   // It can answer without the part that containers need.
   write(`${bin}/ctr`, `${works}case " $* " in *' overlayfs '*) exit 1 ;; esac\n`, 0o755);
   refuses(/containerd cannot keep the files of containers/);
+  // Everything answers, and still no container starts.
+  write(`${bin}/ctr`, `${works}case " $* " in *' run '*) exit 1 ;; esac\n`, 0o755);
+  refuses(/containerd cannot run a container/);
   for (const name of programs) {
     write(`${bin}/ctr`, works, 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);

@@ -112,7 +112,10 @@ test('the code of others never runs next to a key', () => {
 
 test('a build makes the runtimes after the key for what starts is gone', () => {
   const build = jobs(workflows.get('os-dev-build.yaml')).get('build');
-  assert.ok(build.indexOf('rm -f /work/keys/boot.key') < build.indexOf('release/collect.sh'));
+  const [gone, made] = ['rm -f /work/keys/boot.key', 'release/collect.sh'].map((command) =>
+    build.indexOf(command),
+  );
+  assert.ok(gone > 0 && made > gone);
   const collect = readFileSync(new URL('collect.sh', import.meta.url), 'utf8');
   assert.match(collect, /runtime-containers\.mjs" "\$version" "\$lab_arch" "\$out"/);
 });

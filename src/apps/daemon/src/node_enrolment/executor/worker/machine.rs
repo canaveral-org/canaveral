@@ -606,7 +606,9 @@ mod tests {
         starts.try_lock().unwrap();
         starts.unlock().unwrap();
         fs::write(&choice, "vms\n").unwrap();
+        // Also when a look that read the old choice says last that it is ready.
         assert!(offers.admit(false).is_ok() && offers.admit_start(false).is_err());
+        assert!(offers.admit(false).is_ok());
         assert!(starts.try_lock().is_ok());
         // One that is broken stays broken, so that its reason shows.
         fs::write(&choice, "\n").unwrap();

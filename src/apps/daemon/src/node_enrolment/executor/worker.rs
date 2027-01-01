@@ -1316,8 +1316,10 @@ impl Offers {
             })
             .transpose()
             .map_err(engine_unavailable)?;
+        // A look that read the choice before can still say that it is ready.
         if starts.as_ref().is_some_and(|(_, leaves)| *leaves) {
-            self.note(machine, Ok(false))?;
+            let condition = Offer::default().refusal(machine);
+            return Err(local(condition.unwrap_or("host_executor_runtime_leaves")));
         }
         self.admit(machine)?;
         Ok(starts.map(|(starts, _)| starts))

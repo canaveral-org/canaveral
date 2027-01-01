@@ -186,14 +186,14 @@ before=$said
 
 step "6. a release that breaks the runtime goes back"
 offer 3
-# Every program starts and is the one that the runtime names, but its containerd
-# does not serve anything.
+# Every program starts and is the one that the runtime names, and containerd
+# answers, but its runc starts nothing.
 broken=$folder/canaveral-dev_3.runtime-containers-$lab_arch.raw
 fsck.erofs --extract="$dir/broken" "$broken" >/dev/null
 own=$dir/broken/usr/lib/canaveral-runtimes/containers
-was=$(sha256sum <"$own/bin/containerd" | cut -d ' ' -f 1)
-printf '#!/bin/sh\n[ "$1" = --version ] && echo "containerd lab v%s"\n' "$(jq -r .version "$own/receipt.json")" >"$own/bin/containerd"
-sed -i "s/$was/$(sha256sum <"$own/bin/containerd" | cut -d ' ' -f 1)/" "$own/receipt.json"
+was=$(sha256sum <"$own/bin/runc" | cut -d ' ' -f 1)
+printf '#!/bin/sh\n[ "$1" = --version ]\n' >"$own/bin/runc"
+sed -i "s/$was/$(sha256sum <"$own/bin/runc" | cut -d ' ' -f 1)/" "$own/receipt.json"
 grep -Fq "$was" "$own/receipt.json" && die "the receipt does not name the broken program"
 rm "$broken"
 mkfs.erofs --quiet -zlz4hc -C65536 -T0 --all-root "$broken" "$dir/broken"
@@ -202,6 +202,7 @@ sign dev
 update
 reboot_node
 booted 2 "$reboot_off"
+expect "its check refuses the runtime" "$(node_log "$node" "$reboot_off" | grep -a "canaveral-health: FAIL")" "a chosen runtime does not work"
 expect "release 3 started" "$(starts 3 "$reboot_off")" '^[1-9]'
 until_true "containers are active again" 120 offered active true
 until_true "the service answers after going back" 240 serves

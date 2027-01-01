@@ -1,6 +1,6 @@
 #!/bin/sh
 # Whether containers can run on this release: every program starts, and on a
-# machine that runs work containerd answers and its services stay up. The system
+# machine that runs work its services stay up and a small container runs. The system
 # gives this half a minute.
 set -eu
 bin=/usr/lib/canaveral-runtimes/containers/bin
@@ -21,6 +21,22 @@ core=/usr/lib/canaveral-core/canaverald
 # The clock can change while this looks.
 up() { cut -d . -f 1 /proc/uptime; }
 end=$(($(up) + 24))
+ctr() { # SECONDS ARGUMENT...
+  limit=$1; shift
+  timeout "$limit" "$bin/ctr" --address /run/canaveral-containerd/containerd.sock --namespace canaveral-check "$@"
+}
+# Runs a container from the files of the system, so it needs no image.
+root=/run/canaveral-check
+runs() {
+  id=check-$(cat /proc/sys/kernel/random/uuid)
+  mkdir -p "$root/usr" "$root/proc" "$root/dev" "$root/sys" &&
+    ln -sfn usr/bin "$root/bin" && ln -sfn usr/lib "$root/lib" && ln -sfn usr/lib64 "$root/lib64" || return 1
+  ctr 4 run --rm --null-io --rootfs --runc-binary "$bin/runc" \
+    --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$root" "$id" /usr/bin/sh -c 'exit 0' && return 0
+  ctr 2 tasks delete --force "$id" >/dev/null 2>&1 || :
+  ctr 2 containers delete "$id" >/dev/null 2>&1 || :
+  return 1
+}
 ready=0
 last=
 while [ "$(up)" -lt "$end" ]; do
@@ -31,12 +47,14 @@ while [ "$(up)" -lt "$end" ]; do
     systemctl is-active --quiet "canaveral-$name.service" || why="canaveral-$name does not stay up"
   done
   # Containers need this one of its parts, which it can lack and still answer.
-  [ -n "$why" ] || timeout 5 "$bin/ctr" --address /run/canaveral-containerd/containerd.sock \
-    --namespace canaveral-check snapshots --snapshotter overlayfs list >/dev/null 2>&1 ||
+  [ -n "$why" ] || ctr 5 snapshots --snapshotter overlayfs list >/dev/null 2>&1 ||
     why="containerd cannot keep the files of containers"
   if [ -z "$why" ]; then
     ready=$((ready + 1))
-    [ "$ready" -lt 5 ] || exit 0
+    if [ "$ready" -ge 5 ]; then
+      ! runs || exit 0
+      ready=0 last="containerd cannot run a container"
+    fi
   else
     ready=0
     last=$why
