@@ -314,9 +314,12 @@ pass_on() {
 # nothing of this fetch, also when only one of them did not arrive. One that had
 # its own problem before keeps that, unless this fetch failed because of it.
 missing() { # ID...
+  had=$at/$(named next) intact=true
+  signed "$had" || intact=false
   for id; do
-    set -- "$at/next"/*".runtime-$id-$arch.raw"
-    if has "$id" "$live/active" || [ -e "$1" ]; then continue; fi
+    ! has "$id" "$live/active" || continue
+    # The next start refuses a file that changed.
+    if [ "$intact" = true ] && checked "$had" "$(file_of "$id" raw)"; then continue; fi
     case " $bad " in
       *" $id "*) ;;
       *) ! grep -q "^$id " "$live/problems" || continue ;;

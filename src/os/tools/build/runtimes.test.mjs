@@ -1625,6 +1625,22 @@ test('a shutdown that somebody asked for stays one when a fetch ends', (t) => {
   assert.equal(box.read(marker), 'runtimes\n');
 });
 
+test('a staged runtime that was damaged does not start with the next restart', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  assert.equal(box.run('1').status, 0);
+  const list = join(box.dir, 'server/SHA256SUMS');
+  rmSync(list);
+  // Without the server it still has the whole one.
+  assert.equal(box.run('1').status, 0);
+  assert.equal(box.states().a, 'chosen');
+  writeFileSync(join(box.store, '1/next', box.name('1', 'a', 'raw')), 'damaged');
+  assert.equal(box.run('1').status, 1);
+  assert.match(box.states().a, /did not send the signed list/);
+});
+
 test('a runtime starts with the next restart only once the release of that start has it', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });

@@ -840,3 +840,22 @@ test('a release that waits gets the runtimes of today before somebody starts it'
   assert.ok(restarts);
   assert.equal(read('runtime-stage'), '--offer\n--stage 20261228.1\n');
 });
+
+test('a choice that comes while a waiting release is prepared counts for its start', (t) => {
+  const { settings, write, list, disk, update, read } = machine(t);
+  settings(['track=dev']);
+  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
+  disk('20261227.4', '20261228.1+3-0');
+  const conf = 'var/canaveral-os/runtimes.conf';
+  const ids = 'var/canaveral-os/runtimes/20261228.1/next';
+  write(conf, 'first\n');
+  // The second one comes after the first was fetched.
+  write(
+    'os/runtimes',
+    `#!/bin/sh\n[ "$1" = --stage ] || exit 0\ncat ${conf} >> staged\nmkdir -p ${ids}\ncat ${conf} > ${ids}/ids\necho second > ${conf}\n`,
+    0o755,
+  );
+  const { restarts, says } = update('--now');
+  assert.ok(restarts, says);
+  assert.equal(read('staged'), 'first\nsecond\n');
+});
