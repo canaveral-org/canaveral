@@ -1584,6 +1584,27 @@ test('whoever chooses can take the choice back before an update sees it', (t) =>
   assert.ok(!existsSync(join(box.store, '1/again')));
 });
 
+test('a choice that somebody takes back after the fetch restarts nothing', (t) => {
+  for (const change of ['echo a > runtimes.conf', ': > runtimes.again']) {
+    const box = machine(t);
+    box.publish({ 1: ['a', 'b'] });
+    box.choose('a', 'b');
+    // The lock that comes after the list is published is the one of the restart.
+    box.write(
+      'bin/flock',
+      `#!/bin/sh
+grep -q '"state":"chosen"' ${box.dir}/run/canaveral-os/runtimes.json 2>/dev/null || exit 0
+cd ${box.dir}/var/lib/canaveral-os && ${change}
+`,
+      0o755,
+    );
+    const { status, stderr } = box.run('1');
+    assert.equal(status, 0, stderr);
+    assert.match(stderr, /the choice changed meanwhile/);
+    assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+  }
+});
+
 test('an update that holds the lock also takes a new choice of what was set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });

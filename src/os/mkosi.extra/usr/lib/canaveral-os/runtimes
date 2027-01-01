@@ -838,6 +838,12 @@ fetch_chosen() {
       exit 1
     }
   done
+  # From here on nobody can choose until the restart is on its way.
+  exec 8>"$run/update-settings.lock"
+  flock 8
+  if [ -e "$asked" ] || ! now=$(choices) || [ "$now" != "$(ids "$store/$running/next/ids")" ]; then
+    say "the choice changed meanwhile, and another fetch follows"; exit 0
+  fi
   if [ "$wanted" = "$(sort -u "$live/active")" ]; then
     say "nothing has to change"; exit 0
   fi

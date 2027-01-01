@@ -651,8 +651,17 @@ where
         let text = new.runtimes.join("\n") + "\n";
         // An accepted choice before this one can still need it.
         let noted = self.path(RUNTIMES_AGAIN).exists();
-        self.replace(RUNTIMES_AGAIN, "")?;
-        self.replace(RUNTIMES_CHOICE, &text)?;
+        let written = self
+            .replace(RUNTIMES_AGAIN, "")
+            .and_then(|()| self.replace(RUNTIMES_CHOICE, &text));
+        if let Err(error) = written {
+            // Without the new choice, for example on a full disk, the note would
+            // be about the old one.
+            if !noted && self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)? == old {
+                let _ = fs::remove_file(self.path(RUNTIMES_AGAIN));
+            }
+            return Err(error);
+        }
         if (self.start)(RUNTIMES_UNIT) {
             accepted.push(operation);
             let first = accepted.len().saturating_sub(RUNTIMES_REMEMBERED);
