@@ -310,18 +310,26 @@ pass_on() {
   done
   rm -f "$asked"
 }
-# The set that the next start takes, as `prepare` chooses: with one damaged file it
-# takes the last one that worked, and only without such a set what is left.
-whole_set() (
+# The ids that the next start of release $version offers, as `prepare` chooses: with
+# one damaged file it takes the last set that worked, and only without such a set
+# what is left.
+starting() (
   last=$(named good)
   for set in "$(named next)" "$last"; do
-    [ -n "$set" ] && signed "$at/$set" || continue
-    whole=true
-    for id in $(ids "$at/$set/ids"); do
-      is_aside "$id" "$version" || checked "$at/$set" "$(file_of "$id" raw)" || whole=false
+    [ -n "$set" ] && signed "$at/$set" && wanted=$(ids "$at/$set/ids") || continue
+    if now=$(choices); then wanted=$(kept "$wanted" "$now"); fi
+    whole=true offers=
+    for id in $wanted; do
+      if is_aside "$id" "$version"; then
+        :
+      elif checked "$at/$set" "$(file_of "$id" raw)"; then
+        offers="$offers $id"
+      else
+        whole=false
+      fi
     done
     if [ "$whole" = true ] || [ -z "$last" ] || [ "$set" = "$last" ]; then
-      echo "$set"; return 0
+      echo "$offers"; return 0
     fi
   done
 )
@@ -329,10 +337,10 @@ whole_set() (
 # nothing of this fetch, also when only one of them did not arrive. One that had
 # its own problem before keeps that, unless this fetch failed because of it.
 missing() { # ID...
-  starts=$(whole_set)
+  offers=$(starting)
   for id; do
     ! has "$id" "$live/active" || continue
-    if [ -n "$starts" ] && signed "$at/$starts" && checked "$at/$starts" "$(file_of "$id" raw)"; then continue; fi
+    case " $offers " in *" $id "*) continue ;; esac
     case " $bad " in
       *" $id "*) ;;
       *) ! grep -q "^$id " "$live/problems" || continue ;;

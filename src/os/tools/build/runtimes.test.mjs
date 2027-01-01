@@ -1660,6 +1660,23 @@ test('one damaged runtime takes the others of its set with it, as the next start
   assert.deepEqual(box.boot('1').offered, ['c']);
 });
 
+test('a runtime that the staged list of ids lost does not start with the next restart', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b', 'd'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  writeFileSync(join(box.store, '1/next/ids'), 'a\n');
+  box.choose('a', 'b', 'd');
+  rmSync(join(box.dir, 'server/SHA256SUMS'));
+  assert.equal(box.run('1').status, 1);
+  const { a, b, d } = box.states();
+  assert.equal(a, 'chosen');
+  assert.match(b, /did not send the signed list/);
+  assert.match(d, /did not send the signed list/);
+  assert.deepEqual(box.boot('1').offered, ['a']);
+});
+
 test('a runtime starts with the next restart only once the release of that start has it', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });
