@@ -76,16 +76,15 @@ pub fn cannot_choose(report: &NodeSystem) -> Option<&'static str> {
     restarting.then_some("The machine is about to restart.")
 }
 
+const LOOK_FIRST: &str = "Look at the machine before you choose again.";
+
 /// What became of a choice. The machine or the installation says why it was
-/// refused.
+/// refused. When nobody knows, a second one could do it twice, so the list has to
+/// say what became of it.
 pub fn runtimes_chosen(answer: &serde_json::Value) -> Result<String, Wording> {
     use NodeSystemReceiptOutcome::*;
     let Ok(receipt) = serde_json::from_value::<NodeSystemReceipt>(answer.clone()) else {
-        return Err(Wording {
-            field: None,
-            what: "The answer could not be read.".into(),
-            then: "Look at the machine before you choose again.".into(),
-        });
+        return Ok(format!("The answer could not be read. {LOOK_FIRST}"));
     };
     let then = match receipt.outcome {
         Accepted => return Ok(
@@ -96,7 +95,7 @@ pub fn runtimes_chosen(answer: &serde_json::Value) -> Result<String, Wording> {
         InUse => "Nothing was changed. Try again after that.",
         Changed => "Close this, and look at the machine again.",
         Busy | Refused | Undelivered => "Try again later.",
-        _ => "Look at the machine before you choose again.",
+        _ => return Ok(format!("{} {LOOK_FIRST}", receipt.message.as_str())),
     };
     Err(Wording {
         field: None,

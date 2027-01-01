@@ -621,4 +621,15 @@ async fn an_operator_chooses_the_runtimes_of_a_machine(cx: &mut TestAppContext) 
     fixture.answer_system(Some(system("chosen", true)));
     read_again(cx);
     assert!(spoken(cx, window).contains("Containers, Starts with the next restart"));
+
+    // Nobody knows what became of it, so the same dialog does not send it twice.
+    common::click_far_in_panel(cx, window, "choose-runtimes");
+    let lost = json!({ "outcome": "unknown", "message": "The machine did not answer in time." });
+    fixture
+        .api
+        .reply("setNodeRuntimes", FakeResponse::new(200, lost));
+    fixture.answer_system(Some(system("chosen", true)));
+    click(cx, window, "submit");
+    wait_for_answer(cx);
+    assert!(!dialog_open(cx, window));
 }

@@ -649,6 +649,8 @@ where
         }
         // An empty file is what a power cut leaves. An empty line means none.
         let text = new.runtimes.join("\n") + "\n";
+        // An accepted choice before this one can still need it.
+        let noted = self.path(RUNTIMES_AGAIN).exists();
         self.replace(RUNTIMES_AGAIN, "")?;
         self.replace(RUNTIMES_CHOICE, &text)?;
         if (self.start)(RUNTIMES_UNIT) {
@@ -661,7 +663,9 @@ where
             Some(old) => self.replace(RUNTIMES_CHOICE, &old)?,
             None => fs::remove_file(self.path(RUNTIMES_CHOICE))?,
         }
-        fs::remove_file(self.path(RUNTIMES_AGAIN))?;
+        if !noted {
+            fs::remove_file(self.path(RUNTIMES_AGAIN))?;
+        }
         Ok(Answer::Refused)
     }
 
@@ -1008,6 +1012,11 @@ mod tests {
         );
         assert_eq!(file().unwrap(), "containers\nvms\n");
         assert!(again.exists());
+        *works.borrow_mut() = false;
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
+        assert!(again.exists());
+        *works.borrow_mut() = true;
+        started.borrow_mut().pop();
         assert_eq!(*started.borrow(), [RUNTIMES_UNIT]);
         let chosen = boundary.status().unwrap().runtimes.unwrap();
         assert!(chosen.iter().all(|runtime| runtime.chosen));

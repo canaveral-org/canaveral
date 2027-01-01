@@ -810,7 +810,11 @@ fetch_chosen() {
     stage_again || {
       why="$why Release $version is installed and starts at the next restart."
       say "$why"
-      for id in ${bad:-$needed}; do has "$id" "$live/active" || problem "$id" "$why"; done
+      # It starts with what it got before, and nothing of this fetch.
+      for id in $needed; do
+        set -- "$at/next"/*".runtime-$id-$arch.raw"
+        has "$id" "$live/active" || [ -e "$1" ] || problem "$id" "$why"
+      done
       report "$chosen"
       exit 1
     }

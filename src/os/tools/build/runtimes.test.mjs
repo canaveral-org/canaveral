@@ -1542,6 +1542,22 @@ test('a new choice of what was set aside is tried again for a release that waits
   assert.ok(!looks());
 });
 
+test('a release that waits and cannot get one of the new runtimes gets none of them', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b', 'c'], 2: ['a', 'b', 'c'] });
+  box.choose('a');
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  assert.equal(box.run('1').status, 0);
+  box.choose('a', 'b', 'c');
+  rmSync(join(box.dir, 'server', box.name('2', 'c', 'raw')));
+  assert.equal(box.run('1').status, 1);
+  const { a, b, c } = box.states();
+  assert.equal(a, 'chosen');
+  for (const lost of [b, c]) {
+    assert.match(lost, /Runtime c did not arrive.* Release 2 is installed/);
+  }
+});
+
 test('an update that holds the lock also takes a new choice of what was set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });
