@@ -12,6 +12,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1503,9 +1504,10 @@ test('a look at what is offered leaves a choice to whoever made it', (t) => {
   rmSync(join(box.store, '1'), { recursive: true });
   rmSync(join(box.dir, 'server', box.name('1', 'b', 'json')));
   box.fetch('1');
-  again(true);
+  assert.deepEqual(box.states(), { a: 'chosen' });
+  again(false);
+  // That starts no fetch, which would also ask for the restart once more.
   box.publish({ 1: ['a', 'b'] });
-  box.fetch('1');
   again(false);
   assert.deepEqual(box.states(), { a: 'chosen', b: 'available' });
 });
@@ -1603,6 +1605,24 @@ cd ${box.dir}/var/lib/canaveral-os && ${change}
     assert.match(stderr, /the choice changed meanwhile/);
     assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
   }
+});
+
+test('a shutdown that somebody asked for stays one when a fetch ends', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  const asked = () => existsSync(join(box.dir, 'asked-systemd'));
+  const marker = 'run/canaveral-os/restart';
+  box.write(marker, 'an operation');
+  assert.equal(box.run('1').status, 0);
+  assert.ok(!asked());
+  assert.equal(box.read(marker), 'an operation');
+  // It did not happen.
+  const before = Date.now() / 1000 - 600;
+  utimesSync(join(box.dir, marker), before, before);
+  assert.equal(box.run('1').status, 0);
+  assert.ok(asked());
+  assert.equal(box.read(marker), 'runtimes\n');
 });
 
 test('an update that holds the lock also takes a new choice of what was set aside', (t) => {

@@ -851,10 +851,9 @@ fetch_chosen() {
   "$here/request-restart" runtimes
 }
 # Whether a fetch did not bring what is chosen, for this release or one that
-# waits for the next start, or not everything that this one offers.
+# waits for the next start.
 behind() {
   [ ! -e "$asked" ] || return 0
-  [ -z "$chosen" ] || [ ! -e "$live/lacking" ] || return 0
   for release in "$running" $(waiting); do
     [ ! -e "$store/$release/again" ] && [ "$chosen" = "$(ids "$store/$release/next/ids")" ] || return 0
   done
@@ -875,8 +874,7 @@ show_offer() {
     esac
     return 0
   fi
-  # A choice brought the descriptions too.
-  [ -z "$chosen" ] || return 0
+  # A description can still be missing. That needs no restart.
   [ ! -d "$live/descriptions" ] || [ -e "$live/lacking" ] || return 0
   for file in problems active; do [ -e "$live/$file" ] || : >"$live/$file"; done
   stage || {
@@ -884,7 +882,7 @@ show_offer() {
     return 0
   }
   describe "$at/$(named next)" || :
-  report ''
+  report "$chosen"
 }
 
 action=${1:-}

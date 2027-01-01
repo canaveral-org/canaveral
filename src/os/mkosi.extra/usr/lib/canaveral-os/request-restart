@@ -4,11 +4,19 @@
 set -eu
 settings=/var/lib/canaveral-os/update.conf
 if [ -e "$settings" ] && [ "$(sed -n 's/^restart=//p' "$settings" | tail -n 1)" = no ]; then exit 0; fi
-# canaverald takes no other restart or shutdown while this is there.
-(
+# canaverald takes no other restart or shutdown while this is there. It is there
+# already when somebody asked for one, which then also counts for this. After five
+# minutes that one did not happen.
+marker=/run/canaveral-os/restart
+if ! (
   set -C
-  echo "$1" >/run/canaveral-os/restart
-) 2>/dev/null || :
+  echo "$1" >"$marker"
+) 2>/dev/null; then
+  if [ -n "$(find "$marker" -mmin -5 2>/dev/null)" ]; then
+    echo "another restart or shutdown is on its way, so this asks for none" >&2; exit 0
+  fi
+  echo "$1" >"$marker" || :
+fi
 # The unit belongs to the control interface, which then can still answer.
 if systemctl -q cat canaveral-os-restart.timer 2>/dev/null; then
   systemctl start --no-block canaveral-os-restart.timer

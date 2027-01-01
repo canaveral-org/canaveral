@@ -109,7 +109,8 @@ function machine(t) {
   const list = (...names) =>
     write('list', names.map((name) => `${'0'.repeat(64)}  ${name}\n`).join(''));
   const update = (...args) => {
-    for (const name of ['installed', 'restarts']) {
+    // The last restart happened, or did not.
+    for (const name of ['installed', 'restarts', 'run/canaveral-os/restart']) {
       rmSync(join(dir, name), { force: true });
     }
     const { status, stderr } = spawnSync('sh', ['update', ...args], {

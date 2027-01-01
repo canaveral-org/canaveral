@@ -710,13 +710,17 @@ static RUNTIMES: Listing = Listing {
         ("ID", |runtime| Cell::of(&runtime["id"])),
         ("NAME", |runtime| Cell::of(&runtime["title"])),
         ("STATE", |runtime| {
-            let tone = match runtime["state"].as_str() {
+            let state = runtime["state"].as_str();
+            let tone = match state {
                 Some("active") => Tone::Good,
                 Some("failed") => Tone::Bad,
                 Some("chosen") => Tone::Waiting,
                 _ => Tone::Plain,
             };
             match &runtime["unavailable"] {
+                Value::Null if state == Some("chosen") => {
+                    Cell::toned("starts with the next restart", tone)
+                }
                 Value::Null => Cell::toned(render::words(&runtime["state"]), tone),
                 _ => Cell::new("not available"),
             }
@@ -1018,7 +1022,11 @@ impl Node {
                     machine.boot_id = known["bootId"].as_str().and_then(|id| id.parse().ok());
                 }
                 let rest = json!({ "replaces": replaces, "runtimes": runtime });
-                return machine.ask(api, Ask::Runtimes(rest)).await;
+                let mut receipt = machine.ask(api, Ask::Runtimes(rest)).await?;
+                receipt["message"] = json!(
+                    "The machine fetches what it does not have yet. The choice counts from its next start."
+                );
+                return Ok(receipt);
             }
             Self::GoBack { machine, version } => {
                 let rest = json!({ "version": version });
@@ -1377,6 +1385,8 @@ mod tests {
                 "It needs hardware virtualization."
             ]
         );
+        let waits = json!({"state": "chosen", "chosen": true});
+        assert_eq!(cells(&waits)[2], "starts with the next restart");
         let both = json!({"reason": "Its check failed.", "unavailable": "It needs more."});
         assert_eq!(cells(&both)[4], "It needs more. Its check failed.");
         // An older system has none, which is not the same as an empty list.
@@ -1395,7 +1405,8 @@ mod tests {
             fake.reply("getNodeSystem", report(json!({"runtimes": seen})));
             fake.reply("setNodeRuntimes", receipt("accepted"));
             let node = parse(&format!("node choose-runtimes {options} {machine}"));
-            node.ok().unwrap().run(&api).await.unwrap();
+            let said = node.ok().unwrap().run(&api).await.unwrap();
+            assert!(said["message"].as_str().unwrap().contains("next start"));
             let body = json!({"bootId": BOOT, "replaces": ["vms"], "runtimes": chosen});
             assert_eq!(fake.requests().pop().unwrap().body, body);
         }
