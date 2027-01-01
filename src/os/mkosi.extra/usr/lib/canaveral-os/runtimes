@@ -508,11 +508,11 @@ stop() { # ID. Waits a moment, because the end of one can end another one too.
   for unit in "/usr/lib/systemd/system/canaveral-runtime-$1".*; do
     case $unit in
       *.service | *.\*) ;;
-      *) timeout 20 systemctl stop "${unit##*/}" || : ;;
+      *) timeout 20 systemctl stop "${unit##*/}" || say "cannot stop ${unit##*/}" ;;
     esac
   done
   [ ! -e "/usr/lib/systemd/system/canaveral-runtime-$1.service" ] ||
-    timeout 20 systemctl stop "canaveral-runtime-$1.service" || :
+    timeout 20 systemctl stop "canaveral-runtime-$1.service" || say "cannot stop the service of $1"
 }
 still_active() { # ID...
   for id in "$@"; do
@@ -552,7 +552,7 @@ fell() { # check|up
 }
 # Fails when this release is on trial and has to go. 10 means that a new runtime
 # does not work and is gone after the next start. 11 means that /run has no room
-# for what this found out, which says nothing about the release.
+# for them or for what this found out, which says nothing about the release.
 health() { # trial or working
   mode=$1 noted=true
   mkdir -p "$live" || noted=false
@@ -574,7 +574,14 @@ health() { # trial or working
   [ "$valid" = false ] || chosen=$(kept "$fetched" "$choices")
   # systemd read all units before the runtimes brought theirs.
   set -- "$1" /usr/lib/systemd/system/canaveral-runtime-*
-  [ ! -e "$2" ] || systemctl daemon-reload
+  if [ -e "$2" ] && ! systemctl daemon-reload; then
+    # It refuses that when /run is almost full. Then none of them had a try, and
+    # this start did not stop the machine either.
+    for id in $chosen; do problem "$id" "It did not start, because systemd could not load its service."; done
+    report "$chosen" || :
+    [ -z "$latest" ] || rm -f "$at/$latest/starts" || :
+    return 11
+  fi
   works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0 counts=false working=''
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
@@ -678,7 +685,10 @@ health() { # trial or working
   if [ "$choices" != "$fetched" ] || { [ -z "$latest" ] && [ -n "$choices" ]; }; then
     # Without this note it would also forget what is set aside.
     if true >"$live/by-itself"; then
-      systemctl start --no-block canaveral-os-runtimes.service || say "cannot fetch what is chosen now"
+      systemctl start --no-block canaveral-os-runtimes.service || {
+        say "cannot fetch what is chosen now"
+        rm -f "$live/by-itself"
+      }
     else
       noted=false
     fi

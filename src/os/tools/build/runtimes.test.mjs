@@ -106,6 +106,7 @@ case "$1 $2" in
     [ ! -e "${dir}/looks-$unit" ] || sh "${dir}/looks-$unit"
     cat "${dir}/state-$unit" 2>/dev/null || echo ActiveState=active Type=simple ;;
   '-q '*) exit 1 ;;
+  'daemon-reload '*) [ ! -e "${dir}/no-reload" ] ;;
   *) echo "$*" >> ${dir}/asked-systemd
     [ "$1" != stop ] || [ ! -e "${dir}/stops-$unit" ] || sh "${dir}/stops-$unit" ;;
 esac
@@ -1056,6 +1057,25 @@ test(
     assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
   },
 );
+
+test('a /run that is too full to load a service rejects no release and no runtime', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  box.service('a');
+  box.write('no-reload');
+  for (let time = 0; time < 4; time++) {
+    const { offered, result, states } = box.boot('2', time ? 'working' : 'trial');
+    assert.deepEqual([offered, result], [['a', 'b'], 11]);
+    assert.match(states.a, /could not load/);
+  }
+  rmSync(join(box.dir, 'no-reload'));
+  assert.deepEqual(box.boot('2').states, { a: 'active', b: 'active' });
+});
 
 test('nothing starts a runtime again that is set aside', (t) => {
   const box = machine(t);

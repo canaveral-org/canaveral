@@ -2534,7 +2534,7 @@ test('a release that works stays, whatever its restart for a runtime does', (t) 
     [0, 0, /^$/, false],
     [1, 1, /a chosen runtime does not work/, false],
     [10, 0, /is set aside/, true],
-    [11, 0, /no room/, false],
+    [11, 0, /more room in/, false],
   ]) {
     rmSync(here('asked'), { force: true });
     const check = spawnSync('sh', ['health'], {

@@ -164,7 +164,7 @@ if on_trial; then try_runtimes trial; else try_runtimes working; fi
 case $result in
   0) ;;
   10) warn "a new runtime does not work and is set aside" ", see /run/canaveral-os/runtimes.json" ;;
-  11) warn "/run has no room for the state of the runtimes" "" ;;
+  11) warn "the runtimes need more room in /run" "" ;;
   *) fail "a chosen runtime does not work, see /run/canaveral-os/runtimes.json" ;;
 esac
 report healthy "$warning"
