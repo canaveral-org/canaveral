@@ -1605,6 +1605,30 @@ cd ${box.dir}/var/lib/canaveral-os && ${change}
   }
 });
 
+test('a restart that nothing took is asked for again', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  const systemctl = box.read('bin/systemctl');
+  box.write(
+    'bin/systemctl',
+    systemctl.replace('\n', '\ncase "$*" in *reboot*) exit 1 ;; esac\n'),
+    0o755,
+  );
+  assert.equal(box.run('1').status, 1);
+  box.write('bin/systemctl', systemctl, 0o755);
+  box.write('state-canaveral-os-runtimes.service', 'ActiveState=failed\n');
+  rmSync(join(box.dir, 'asked-systemd'), { force: true });
+  const look = () => assert.equal(box.run('1', '--offer').status, 0);
+  look();
+  assert.match(box.read('asked-systemd'), /canaveral-os-runtimes\.service/);
+  assert.equal(box.run('1').status, 0);
+  assert.match(box.read('asked-systemd'), /reboot/);
+  rmSync(join(box.dir, 'asked-systemd'));
+  look();
+  assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+});
+
 test('an update that holds the lock also takes a new choice of what was set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });

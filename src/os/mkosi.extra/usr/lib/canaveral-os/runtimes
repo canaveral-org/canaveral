@@ -804,6 +804,7 @@ fetch_chosen() {
   mkdir -p "$live"
   before=$(cat "$live/problems" 2>/dev/null) || before=
   : >"$live/problems"
+  rm -f "$live/restart"
   [ -e "$live/active" ] || : >"$live/active"
   # From now on an empty file is a choice. Someone can write to it right now, and
   # an empty line at its end does no harm.
@@ -848,12 +849,15 @@ fetch_chosen() {
     say "nothing has to change"; exit 0
   fi
   say "the chosen runtimes start at the next restart"
-  "$here/request-restart" runtimes
+  # When nothing takes the request, the next look for an update tries it again.
+  true >"$live/restart" || :
+  "$here/request-restart" runtimes || exit 1
+  rm -f "$live/restart"
 }
 # Whether a fetch did not bring what is chosen, for this release or one that
 # waits for the next start, or not everything that this one offers.
 behind() {
-  [ ! -e "$asked" ] || return 0
+  [ ! -e "$asked" ] && [ ! -e "$live/restart" ] || return 0
   [ -z "$chosen" ] || [ ! -e "$live/lacking" ] || return 0
   for release in "$running" $(waiting); do
     [ ! -e "$store/$release/again" ] && [ "$chosen" = "$(ids "$store/$release/next/ids")" ] || return 0

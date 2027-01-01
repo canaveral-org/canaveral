@@ -651,31 +651,31 @@ where
         let text = new.runtimes.join("\n") + "\n";
         // An accepted choice before this one can still need it.
         let noted = self.path(RUNTIMES_AGAIN).exists();
-        let written = self
-            .replace(RUNTIMES_AGAIN, "")
-            .and_then(|()| self.replace(RUNTIMES_CHOICE, &text));
-        if let Err(error) = written {
-            // Without the new choice, for example on a full disk, the note would
-            // be about the old one.
-            if !noted && self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)? == old {
-                let _ = fs::remove_file(self.path(RUNTIMES_AGAIN));
-            }
-            return Err(error);
-        }
-        if (self.start)(RUNTIMES_UNIT) {
+        // In this order, so that the note is never about the old choice.
+        self.replace(RUNTIMES_CHOICE, &text)?;
+        if self.replace(RUNTIMES_AGAIN, "").is_ok() && (self.start)(RUNTIMES_UNIT) {
             accepted.push(operation);
             let first = accepted.len().saturating_sub(RUNTIMES_REMEMBERED);
             self.replace(RUNTIMES_ACCEPTED, &(accepted[first..].join("\n") + "\n"))?;
             return Ok(Answer::Accepted);
         }
+        if !noted {
+            self.remove(RUNTIMES_AGAIN)?;
+        }
         match old {
             Some(old) => self.replace(RUNTIMES_CHOICE, &old)?,
-            None => fs::remove_file(self.path(RUNTIMES_CHOICE))?,
-        }
-        if !noted {
-            fs::remove_file(self.path(RUNTIMES_AGAIN))?;
+            None => self.remove(RUNTIMES_CHOICE)?,
         }
         Ok(Answer::Refused)
+    }
+
+    /// Takes a file away, if it is there, also from the disk.
+    fn remove(&self, name: &str) -> io::Result<()> {
+        let path = self.path(name);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => fs::File::open(path.parent().unwrap_or(self.root))?.sync_all(),
+        }
     }
 
     /// Replaces a file in one step, so that a power cut leaves the old or the
@@ -1026,6 +1026,12 @@ mod tests {
         assert!(again.exists());
         *works.borrow_mut() = true;
         started.borrow_mut().pop();
+        // A note that cannot be written takes the choice back too.
+        fs::remove_file(&again).unwrap();
+        fs::create_dir(&again).unwrap();
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
+        assert_eq!(file().unwrap(), "containers\nvms\n");
+        fs::remove_dir(&again).unwrap();
         assert_eq!(*started.borrow(), [RUNTIMES_UNIT]);
         let chosen = boundary.status().unwrap().runtimes.unwrap();
         assert!(chosen.iter().all(|runtime| runtime.chosen));
