@@ -31,26 +31,31 @@ ctr() { # It has the time that is left.
 image=canaveral.local/check:1
 runs() {
   ctr images import --snapshotter overlayfs "$own/check.tar" >/dev/null &&
-    ctr run --rm --null-io --snapshotter overlayfs --runc-binary "$bin/runc" \
+    ctr run --rm --null-io --seccomp --snapshotter overlayfs --runc-binary "$bin/runc" \
       --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$image" check \
       /usr/bin/sh -c 'echo works >/written && read -r all </written && [ "$all" = works ]'
+}
+# Fails with the reason in $why. The executor has no socket until the cluster
+# gives the machine to an organisation.
+steady() {
+  for name in network mesh keeper containerd executor; do
+    why="canaveral-$name does not stay up"
+    systemctl is-active --quiet "canaveral-$name.service" || return 1
+  done
 }
 ready=0
 last=
 while [ "$(up)" -lt "$end" ]; do
-  why=
-  # The executor has no socket until the cluster gives the machine to an
-  # organisation. Each starts again by itself when it fails, so look a few times.
-  for name in network mesh keeper containerd executor; do
-    systemctl is-active --quiet "canaveral-$name.service" || why="canaveral-$name does not stay up"
-  done
-  if [ -n "$why" ]; then
+  # Each starts again by itself when it fails, so look a few times.
+  if ! steady; then
     ready=0 last=$why
   elif [ "$ready" -lt 4 ]; then
     ready=$((ready + 1))
   elif runs; then
     ctr images remove "$image" >/dev/null || :
-    exit 0
+    # One can end while the container runs.
+    ! steady || exit 0
+    ready=0 last=$why
   else
     ready=0 last="containerd cannot run a container"
     # Also what a check that was cut off left.

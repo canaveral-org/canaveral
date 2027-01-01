@@ -569,10 +569,14 @@ mod tests {
     fn a_runtime_that_goes_at_the_next_start_takes_no_new_work() {
         let folder = tempfile::tempdir().unwrap();
         let choice = folder.path().join("runtimes.conf");
+        let stopped = folder.path().join("stopped");
         let offers = Offers {
             served: None,
             queue: folder.path().to_owned(),
-            choice: Some(choice.clone()),
+            choice: Some(Choice {
+                chosen: choice.clone(),
+                stopped: stopped.clone(),
+            }),
             told: Mutex::default(),
         };
         let admits = |machine| {
@@ -597,6 +601,11 @@ mod tests {
                 "{chosen:?}"
             );
         }
+        // The system stopped one that does not work, and it is still chosen.
+        fs::write(&stopped, "containers\n").unwrap();
+        assert!(!admits(false) && offers.admit_start(false).is_err());
+        fs::remove_file(&stopped).unwrap();
+        assert!(admits(false));
         // A choice between the last look and a start counts too, and nobody can
         // make one while a start goes on.
         let starts = fs::File::create(folder.path().join("runtimes.starts")).unwrap();

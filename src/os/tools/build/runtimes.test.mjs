@@ -435,9 +435,16 @@ test('a runtime that was set aside stays aside on the next release, until somebo
   box.choose('a', 'b');
   box.fetch('1');
   breaks(box, 'b', '1');
+  // What uses a runtime without a service of its own learns that it is off.
+  const stopped = () => {
+    const file = join(box.dir, 'run/canaveral-os/runtimes/stopped');
+    return existsSync(file) ? readFileSync(file, 'utf8') : '';
+  };
   assert.equal(box.boot('1').result, 10);
+  assert.equal(stopped(), 'b\n');
   assert.equal(box.run('1', '--stage', '2').status, 0);
   assert.deepEqual(box.boot('2', 'trial').offered, ['a']);
+  assert.equal(stopped(), '');
   box.fetch('2');
   assert.deepEqual(box.boot('2').offered, ['a', 'b']);
 });

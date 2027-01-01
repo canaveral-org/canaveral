@@ -921,7 +921,7 @@ impl Worker {
             offers: Arc::new(Offers {
                 served,
                 queue: queue.root.clone(),
-                choice: std::env::var_os("CANAVERAL_RUNTIME_CHOICE").map(PathBuf::from),
+                choice: Choice::read(),
                 told: Mutex::new(Told {
                     offer: Offer {
                         moves: settings.moves_volumes(),
@@ -1162,19 +1162,38 @@ struct Offers {
     /// The socket for a daemon with an account of its own.
     served: Option<Served>,
     queue: PathBuf,
-    /// The file with the runtimes that somebody chose for this machine, one id
-    /// on each line, where something else provides them.
-    choice: Option<PathBuf>,
+    /// Where something else provides the runtimes.
+    choice: Option<Choice>,
     told: Mutex<Told>,
 }
 
-/// Whether a runtime works until the next start and is gone after it. Work that
-/// comes now would lose it. An empty file is what a power cut leaves, so only an
-/// empty line means none.
-fn leaves(choice: &Path, machine: bool) -> bool {
-    let id = if machine { "vms" } else { "containers" };
-    fs::read_to_string(choice)
-        .is_ok_and(|chosen| !chosen.is_empty() && chosen.lines().all(|line| line != id))
+/// What the system says about the runtimes that it provides. Both files have one
+/// id on each line.
+struct Choice {
+    /// What somebody chose for this machine.
+    chosen: PathBuf,
+    /// What did not work and is off until the next start.
+    stopped: PathBuf,
+}
+
+impl Choice {
+    fn read() -> Option<Self> {
+        let path = |name| std::env::var_os(name).map(PathBuf::from);
+        Some(Self {
+            chosen: path("CANAVERAL_RUNTIME_CHOICE")?,
+            stopped: path("CANAVERAL_RUNTIME_STOPPED")?,
+        })
+    }
+
+    /// Whether a runtime is there until the next start and then no more, so that
+    /// new work would lose it. An empty choice is what a power cut leaves, and
+    /// only an empty line means none.
+    fn leaves(&self, machine: bool) -> bool {
+        let id = if machine { "vms" } else { "containers" };
+        let has = |text: &str| text.lines().any(|line| line == id);
+        fs::read_to_string(&self.chosen).is_ok_and(|text| !text.is_empty() && !has(&text))
+            || fs::read_to_string(&self.stopped).is_ok_and(|text| has(&text))
+    }
 }
 
 #[derive(Default)]
@@ -1256,8 +1275,8 @@ impl Offers {
     /// Notes what a look at one runtime found, and whether the file has yet to
     /// say so. That also holds for an earlier look that nobody published.
     fn note(&self, machine: bool, found: Result<bool, Failure>) -> Result<bool, Failure> {
-        let leaves = |choice| leaves(choice, machine);
-        let found = found.map(|there| there && !self.choice.as_deref().is_some_and(leaves));
+        let leaves = |choice: &Choice| choice.leaves(machine);
+        let found = found.map(|there| there && !self.choice.as_ref().is_some_and(leaves));
         let mut told = self.told.lock().map_err(engine_unavailable)?;
         // The time limit begins again with each answer.
         if let Some(since) = &mut told.looking[usize::from(machine)] {
@@ -1307,12 +1326,12 @@ impl Offers {
     fn admit_start(&self, machine: bool) -> Result<Option<fs::File>, Failure> {
         let starts = self
             .choice
-            .as_deref()
+            .as_ref()
             .map(|choice| {
-                let starts = fs::File::create(choice.with_extension("starts"))?;
+                let starts = fs::File::create(choice.chosen.with_extension("starts"))?;
                 starts.lock_shared()?;
                 // It can have changed since the last look.
-                std::io::Result::Ok((starts, leaves(choice, machine)))
+                std::io::Result::Ok((starts, choice.leaves(machine)))
             })
             .transpose()
             .map_err(engine_unavailable)?;

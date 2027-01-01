@@ -603,6 +603,8 @@ broken() { # ID
   if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
 }
 stop() { # ID. Waits a moment, because the end of one can end another one too.
+  # What uses it without a service of its own reads this.
+  echo "$1" >>"$live/stopped" || noted=false
   # A socket, a path or a timer would start the service again.
   for unit in "/usr/lib/systemd/system/canaveral-runtime-$1".*; do
     case $unit in

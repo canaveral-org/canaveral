@@ -158,11 +158,8 @@ creates() { # NAME [OPTION...]
 # It is refused until the machine has said that it can run containers.
 until_true "the cluster takes the service" 120 creates web
 service=$(jq -r .id "$cluster/service.json")
-waits() { # No machine can take it. The cluster names the reason of the machine that
-  # comes closest. The control node has no role for it, and this one has, so this
-  # one does not even come that far. Too little room, for example, is further.
-  services show "$service" | tee "$cluster/late.json" | jq -e '[.replicaSteps[].remotePlacement | select(.state == "blocked") |
-    .reason | IN("no_eligible_host", "platform_unsupported", "role_missing")] == [true]' >/dev/null &&
+waits() { # The machine still has the role, so this reason means that the runtime is missing.
+  services show "$service" | tee "$cluster/late.json" | jq -e '[.replicaSteps[].remotePlacement | select(.state == "blocked") | .reason] == ["role_missing"]' >/dev/null &&
     [ "$(machine '(.roles // .cluster.roles).host | index("container") != null')" = true ]
 }
 before=
@@ -178,6 +175,12 @@ same() { serves || [ "$said" = "$before" ]; }
 until_true "the service still answers" 60 same
 [ "$said" = "$before" ] || die "the container was replaced"
 echo "ok: the same container still answers"
+# The system notes here what it stopped. This one works, so only the note counts.
+says() { run "journalctl -b -o cat -u canaveral-executor | grep 'a runtime of this host changed' | tail -n 1" | grep -q "$1"; }
+run "echo containers >> /run/canaveral-os/runtimes/stopped" || die "cannot write the note"
+until_true "a runtime that the system stopped is not offered" 60 says Absent
+run "rm /run/canaveral-os/runtimes/stopped" || die "cannot remove the note"
+until_true "it is offered again" 60 says Ready
 
 step "5. update the system and the runtime together"
 offer 2
@@ -221,8 +224,7 @@ follow dev install=approval restart=no
 offset=$(log_size "$node")
 until_true "the machine gives it up" 120 taken
 drains undrain
-leaves() { run "journalctl -b -o cat -u canaveral-executor | tail -n 50" | grep -q 'a runtime of this host changed.*Absent'; }
-until_true "the machine no longer offers containers" 60 leaves
+until_true "the machine no longer offers containers" 60 says Absent
 # With a processor named, the command does not look at the machines itself.
 creates late --arch "$(uname -m)" || die "the cluster does not take the late service"
 service=$(jq -r .id "$cluster/service.json")

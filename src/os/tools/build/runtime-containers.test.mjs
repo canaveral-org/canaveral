@@ -201,7 +201,7 @@ test('the check wants every program, and on a machine that runs work also its se
     assert.match(stderr, why);
   };
   for (const name of workers) {
-    refuses(new RegExp(`canaveral-${workers.at(-1)} does not stay up`));
+    refuses(new RegExp(`canaveral-${name} does not stay up`));
     write(`up-canaveral-${name}.service`);
   }
   assert.equal(check().status, 0);
@@ -223,6 +223,11 @@ test('the check wants every program, and on a machine that runs work also its se
     write(`${bin}/ctr`, `${works}case " $* " in *' ${part} '*) exit 1 ;; esac\n`, 0o755);
     refuses(/containerd cannot run a container/);
   }
+  // A service that ends while the container runs counts too.
+  const ends = `case " $* " in *' run '*) rm -f ${dir}/up-canaveral-executor.service ;; esac\n`;
+  write(`${bin}/ctr`, works + ends, 0o755);
+  refuses(/canaveral-executor does not stay up/);
+  write('up-canaveral-executor.service');
   // What an earlier check left goes, and the next try works.
   const left = `case " $* " in
   *' containers delete '*) rm -f ${dir}/left ;;
@@ -279,11 +284,11 @@ test('only canaverald starts the services for workloads', () => {
     workers.map((name) => `canaveral-${name}.service`).toSorted(),
   );
   // The executor has to know what goes at the next start.
-  const choice = read(`${system}/system/canaveral-executor.service.d/20-choice.conf`);
-  assert.match(
-    choice,
-    /^Environment=CANAVERAL_RUNTIME_CHOICE=\/var\/lib\/canaveral-os\/runtimes\.conf$/m,
-  );
+  const settings = read(`${system}/system/canaveral-executor.service.d/20-choice.conf`);
+  assert.deepEqual(settings.match(/^Environment=.*$/gm), [
+    'Environment=CANAVERAL_RUNTIME_CHOICE=/var/lib/canaveral-os/runtimes.conf',
+    'Environment=CANAVERAL_RUNTIME_STOPPED=/run/canaveral-os/runtimes/stopped',
+  ]);
 });
 
 test('a machine that has joined a cluster and has a runtime starts what runs work', (t) => {
