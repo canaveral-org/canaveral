@@ -2507,6 +2507,57 @@ test('a machine with two copies of the same disk waits until one is gone', (t) =
   assert.equal(readFileSync(join(dir, 'sysrq'), 'utf8'), 'b\n');
 });
 
+test('a release that works stays, whatever its restart for a runtime does', (t) => {
+  const { dir, write } = fixture(t);
+  const here = (path) => `${dir}/${path}`;
+  write(
+    'health',
+    readFileSync(new URL('../../mkosi.extra/usr/lib/canaveral-os/health', import.meta.url), 'utf8')
+      .replace('. /usr/lib/os-release', 'IMAGE_VERSION=2')
+      .replaceAll('>/dev/console', '>&1')
+      .replaceAll('/efi/EFI/Linux', here('boot'))
+      .replaceAll('/run/canaveral-os', here('run'))
+      .replaceAll('/usr/lib/canaveral-os/', here('os/'))
+      .replaceAll('/var/lib/canaveral-os', here('state'))
+      .replaceAll('=/sys/', '=./sys/')
+      .replaceAll('"/dev/', '"./dev/')
+      .replaceAll(' /dev/canaveral/', ' ./dev/canaveral/')
+      .replaceAll(' /dev/mapper/', ' ./dev/mapper/')
+      .replace('/proc/cmdline', 'cmdline'),
+  );
+  checkedRoot(write);
+  write('boot/canaveral_2+2-1.efi');
+  write('state/runtimes.conf', 'a\n');
+  write('os/runtimes', '#!/bin/sh\nexit "$RESULT"\n', 0o755);
+  write('systemctl', '#!/bin/sh\necho "$*" >> asked\nexit 1\n', 0o755);
+  for (const [result, status, warning, asked] of [
+    [0, 0, /^$/, false],
+    [1, 1, /a chosen runtime does not work/, false],
+    [10, 0, /is set aside/, true],
+    [11, 0, /more room in/, false],
+  ]) {
+    rmSync(here('asked'), { force: true });
+    const check = spawnSync('sh', ['health'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { PATH: `${dir}:${process.env.PATH}`, RESULT: String(result) },
+    });
+    assert.equal(check.status, status, check.stderr);
+    const { state, message } = JSON.parse(readFileSync(here('run/health.json'), 'utf8'));
+    assert.equal(state, status ? 'failed' : 'healthy');
+    assert.match(message, warning);
+    assert.equal(existsSync(here('asked')), asked);
+  }
+  const unit = readFileSync(
+    new URL(
+      '../../mkosi.extra/usr/lib/systemd/system/canaveral-os-runtimes-restart.service',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.match(unit, /^After=systemd-bless-boot\.service$/m);
+});
+
 test('the core probe checks the installed role before blessing a boot', (t) => {
   const { dir, write } = fixture(t);
   const probe = readFileSync(

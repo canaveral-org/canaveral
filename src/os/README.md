@@ -35,6 +35,22 @@ A machine looks for updates itself, once it follows a track. Its choices are in 
 
 `lab/memory.sh VERSION [PACK]...` makes the forms of a release that run from memory. One boot file then brings the whole system: over the network, from a USB stick or from a disk. Over the network and from the stick, the machine uses no disk and forgets everything when it restarts. From a disk it keeps its data there. It does not start when nothing says which of the two it is. An update brings its own driver packs, so a release without one that the machine uses falls back.
 
+## Optional runtimes
+
+A runtime is an extra part of the system that a machine only gets when somebody chooses it. This is for machines with the system on a disk. `/var/lib/canaveral-os/runtimes.conf` has the ids, one on each line. Write it in one step, so that a power cut leaves the old choice or the new one:
+
+```sh
+cd /var/lib/canaveral-os
+printf '%s\n' ID... > runtimes.new && sync runtimes.new && mv runtimes.new runtimes.conf && sync .
+systemctl start canaveral-os-runtimes.service
+```
+
+To choose none, remove the file and start the service. It fetches them and restarts the machine, unless `update.conf` says `restart=no`. Without ids it only shows what the release offers. `/run/canaveral-os/runtimes.json` says what is available, chosen, active or failed, and why.
+
+A release has two files for each runtime and kind of machine: `runtime-ID-ARCH.raw` and its description `runtime-ID-ARCH.json`. The image is a system extension in EROFS for exactly that release. It has files only in `/usr/lib/canaveral-runtimes/ID`, and units with the name `canaveral-runtime-ID`. At each start the machine starts `canaveral-runtime-ID.service` and then runs `check` from that folder, if they are there. The service has to stay up, unless it is a oneshot unit. The system names no runtime, so a new one does not change it. `lab/runtime.sh` makes an example.
+
+An update brings the chosen runtimes of its release, or does not happen. When a runtime that worked before does not work on a new release, the machine goes back to the release before. A runtime that never worked on this machine is only set aside, and the others stay. It stays off until somebody runs the command again.
+
 ## Tracks
 
 Every build is made and signed once, from merged code. The same files then go from track to track, and only the signed list differs.
@@ -68,6 +84,6 @@ The three workflows do nothing until the repository variable `CANAVERAL_OS_PUBLI
 
 ## Checks
 
-Run `./dev check` before pushing. It checks syntax and runs the image and release fixtures without starting a VM. Use Node.js 24 or newer with `rsync`, `jq`, `gpg` and OpenSSL 3 or newer. On Linux, put `cc` and `modinfo` on your path for the module fixture. The hosted `os-ci` check validates syntax. When a change can affect the image, it also builds the image for arm64 and x86-64, checks its size and contents, and runs the A/B trial in QEMU. On x86-64 it also installs a machine from the medium, sets up its connection with only a keyboard, encrypts its data, cuts its power and starts from memory. `lab/operator-scenario.sh` and `lab/product-scenario.sh` also need the programs of Canaveral, so run those in the lab.
+Run `./dev check` before pushing. It checks syntax and runs the image and release fixtures without starting a VM. Use Node.js 24 or newer with `rsync`, `jq`, `gpg` and OpenSSL 3 or newer. On Linux, put `cc` and `modinfo` on your path for the module fixture. The hosted `os-ci` check validates syntax. When a change can affect the image, it also builds the image for arm64 and x86-64, checks its size and contents, and runs the A/B trial in QEMU. On x86-64 it also installs a machine from the medium, sets up its connection with only a keyboard, encrypts its data, cuts its power, starts from memory and takes optional runtimes through an update. `lab/operator-scenario.sh` and `lab/product-scenario.sh` also need the programs of Canaveral, so run those in the lab.
 
 Record the tested commit, commands, results and any missing boot trials in the PR. For image or boot changes, also verify the installed VM on each affected architecture before claiming readiness.

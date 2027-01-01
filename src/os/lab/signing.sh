@@ -168,7 +168,16 @@ done
 run "journalctl -k -q -o cat | grep -a -m 4 'verity:.*corrupted'" || die "the log says nothing about the changes"
 
 step "6. change release 4 before its first start"
-publish 4
+# Release 4 no longer knows the key of this folder, and checks its runtimes by
+# the list that release 2 took them from. Both know the spare key.
+marker 2 marker
+sign dev
+run "echo marker > /var/lib/canaveral-os/runtimes.conf && systemctl start canaveral-os-runtimes.service" 180 || die "cannot fetch the runtime"
+reboot_node
+booted 2 "$reboot_off"
+run "grep -qx 2 /run/marker-marker" || die "the runtime of release 2 is not active"
+marker 4 marker
+publish 4 dev "$new_keys/offline/list-spare.key"
 update
 boot=/efi/EFI/Linux/canaveral_4
 bytes=$(wc -c <"$folder/canaveral-dev_4.root-$lab_arch.raw")
@@ -206,6 +215,7 @@ reboot_node
 off=$reboot_off
 booted 4 "$off"
 blessed 4
+run "grep -qx 4 /run/marker-marker && rm /var/lib/canaveral-os/runtimes.conf" || die "the runtime of release 4 is not active"
 expect "Secure Boot is on with the new boot key" "$(run "bootctl status")" 'Secure Boot: enabled (user)'
 keys=$new_keys
 publish 4

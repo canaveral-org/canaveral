@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart this Canaveral OS release without the runtimes that do not work
+# The health check asks for this. A release on trial gets its mark as good after
+# that check, and a restart before it would use up a try.
+After=systemd-bless-boot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/canaveral-os/request-restart runtimes

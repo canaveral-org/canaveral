@@ -98,7 +98,7 @@ test('the required check fails unless the image and its programs passed or were 
   const matrix = [...workflow.matchAll(/\{\s*arch: ([\w-]+),\s*trial: (\w+),/g)].map(
     ([, arch, trial]) => `${trial}-${arch}`,
   );
-  assert.equal(matrix.length, 9);
+  assert.equal(matrix.length, 10);
   const cwd = mkdtempSync(join(tmpdir(), 'os-ci-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, 'passed'));

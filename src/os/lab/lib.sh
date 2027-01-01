@@ -200,7 +200,8 @@ sign() {
   sh "$lab_source/tools/signing/sign-list.sh" "$(track_folder "$1")" "${2:-$keys/list-$_key.key}" "${3:-$_until}"
 }
 
-# Put release VERSION on the server for TRACK, or for dev, and sign the list.
+# Put release VERSION on the server for TRACK, or for dev, and sign the list,
+# with the key of that track or with KEY. Usage: publish VERSION [TRACK [KEY]]
 publish() {
   valid_version "$1" || {
     echo "invalid version: $1" >&2; return 1
@@ -222,7 +223,7 @@ publish() {
     _pack=${_f##*/canaveral-}
     cp "$_f" "$_to.${_pack%%_*}-$lab_arch.raw" || return 1
   done
-  sign "$_track"
+  sign "$_track" "${3:-}"
 }
 
 # Put files next to the releases of the dev track that a node must not install,
