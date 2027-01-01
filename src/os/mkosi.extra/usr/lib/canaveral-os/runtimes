@@ -849,10 +849,11 @@ fetch_chosen() {
     say "nothing has to change"; exit 0
   fi
   say "the chosen runtimes start at the next restart"
-  # When nothing takes the request, the next look for an update tries it again.
+  # While this is there, the next look for an update asks again. The start that it
+  # is for takes it away, unless a person restarts this machine.
   true >"$live/restart" || :
   "$here/request-restart" runtimes || exit 1
-  rm -f "$live/restart"
+  [ -e "$run/restart" ] || rm -f "$live/restart"
 }
 # Whether a fetch did not bring what is chosen, for this release or one that
 # waits for the next start, or not everything that this one offers.
