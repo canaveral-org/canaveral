@@ -108,17 +108,21 @@ pub fn can_run(program: &Path) -> io::Result<()> {
     )))
 }
 
+/// The length of the header of a 64-bit ELF program.
+const ELF_HEADER: u64 = 64;
+
 fn header(program: &Path) -> io::Result<Vec<u8>> {
     let mut header = Vec::new();
-    File::open(program)?.take(20).read_to_end(&mut header)?;
+    File::open(program)?
+        .take(ELF_HEADER)
+        .read_to_end(&mut header)?;
     Ok(header)
 }
 
 /// The kind of processor in the header of an ELF program.
 fn processor(header: &[u8]) -> Option<&[u8]> {
-    header
-        .get(18..20)
-        .filter(|_| header.starts_with(b"\x7fELF"))
+    let whole = header.len() as u64 == ELF_HEADER && header.starts_with(b"\x7fELF");
+    header.get(18..20).filter(|_| whole)
 }
 
 /// Whether this is a script, or a program for the processor of this one.
@@ -438,10 +442,11 @@ mod tests {
         can_run(&own).unwrap();
         let mut foreign = fs::read(&own).unwrap();
         if foreign.starts_with(b"\x7fELF") {
+            let cut = foreign[..63].to_vec();
             foreign[18] ^= 1;
             let path = root.path().join("foreign");
             // One that is cut off, and something else, cannot run either.
-            for program in [&foreign[..20], &foreign[..18], b"PK archive", b""] {
+            for program in [&foreign[..64], &cut, b"PK archive", b""] {
                 fs::write(&path, program).unwrap();
                 fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
                 assert!(can_run(&path).is_err());

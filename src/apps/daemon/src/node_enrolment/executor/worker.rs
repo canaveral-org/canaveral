@@ -1261,19 +1261,18 @@ impl Offers {
 
     /// A look can hang, such as on a file system that is gone. A runtime that
     /// was ready is broken then, until the look ends and says what it found.
-    /// Whether the file has yet to say so.
+    /// Whether the file has yet to say so, or anything else that is known.
     fn give_up(&self, now: std::time::Instant) -> Result<bool, Failure> {
-        let mut hangs = false;
         let mut told = self.told.lock().map_err(engine_unavailable)?;
         for machine in [false, true] {
             let since = told.looking[usize::from(machine)];
             if told.offer.refusal(machine).is_none()
                 && since.is_some_and(|since| now.saturating_duration_since(since) >= LOOK_BOUND)
             {
-                hangs |= told.note(machine, Err(Failure::Startup(HANGS.into())));
+                told.note(machine, Err(Failure::Startup(HANGS.into())));
             }
         }
-        Ok(hangs)
+        Ok(told.behind)
     }
 
     fn offer(&self) -> Result<Offer, Failure> {
@@ -1706,13 +1705,14 @@ impl Host {
         // The internet worker installs the saved list before DNS takes queries.
         let mut internet = internet::keep(self)?;
         // Stopped when the loop returns, on every path.
-        let timed = self.clone();
+        let (timed, behind) = (self.clone(), std::sync::atomic::AtomicU32::new(0));
         let mut clock = threads::Polling::start(&threads::RUNTIME_CLOCK, move || {
-            if timed
-                .offers
-                .give_up(std::time::Instant::now())
-                .unwrap_or(false)
-            {
+            let now = std::time::Instant::now();
+            if !timed.offers.give_up(now).unwrap_or(false) {
+                behind.store(0, std::sync::atomic::Ordering::Relaxed);
+            } else if behind.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 10 == 0 {
+                // At once, and every five seconds while the file cannot be
+                // written: a look that hangs writes nothing by itself.
                 timed.publish_offer();
             }
         })
@@ -4213,6 +4213,8 @@ mod offer_tests {
         assert!(offers.admit(false).is_ok());
         assert!(offers.give_up(late).unwrap());
         assert!(offers.admit(false).is_err() && offers.admit(true).is_ok());
+        // A write that failed is still to do.
+        assert!(offers.give_up(late).unwrap());
         // It ends after all, and says what it found.
         offers.note(false, Ok(true)).unwrap();
         for ended in [false, true] {
