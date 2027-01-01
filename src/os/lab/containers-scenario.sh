@@ -80,7 +80,6 @@ work_is() { # STATE, of everything that runs work
   done
 }
 take_away() { # Waits until the machine no longer holds work.
-  drains drain
   until_true "no container is left" 120 empty
   offset=$(log_size "$node")
   until_true "the machine gives it up" 120 taken
@@ -88,7 +87,6 @@ take_away() { # Waits until the machine no longer holds work.
   until_true "the runtime is gone" 120 offered available false
   run "test ! -e /usr/lib/canaveral-runtimes" || die "its files are still there"
   work_is inactive || die "something that runs work is up"
-  drains undrain
 }
 taken() { out=$(cluster_cli node choose-runtimes "$id" --none 2>&1) && printf '%s' "$out" | grep -q '"outcome": *"accepted"'; }
 
@@ -125,6 +123,7 @@ until_true "what runs work is up" 60 work_is active
 [ "$(starts 1 "$offset")" = 0 ] || die "that took another start"
 id=$(cluster_cli node list | jq -r --arg name "$node" '.items[] | select(.name == $name) | .id')
 until_true "the cluster knows it" 120 offered active true
+# It has no role yet, so it takes no work and nobody has to drain it.
 take_away 1
 
 step "2. choose containers"
@@ -189,6 +188,7 @@ until_true "the service answers after going back" 240 serves
 step "7. take it away"
 services delete "$service" --version "$(services show "$service" | jq -r .version)" >/dev/null ||
   die "cannot delete the service"
+drains drain
 take_away 2
 run "test -e /var/lib/canaveral-containers/cache.ext4" || die "it took the data too"
 printf '\nALL STEPS PASSED\n'

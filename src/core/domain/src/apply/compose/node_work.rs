@@ -30,7 +30,8 @@ pub(in crate::apply) fn read(
         }
     }
     Ok(HeldWork {
-        draining: node.cluster.placement.draining,
+        // Without a role it takes no work either, and nobody can drain it.
+        draining: node.cluster.placement.draining || node.cluster.roles.host.is_empty(),
         work,
     })
 }
