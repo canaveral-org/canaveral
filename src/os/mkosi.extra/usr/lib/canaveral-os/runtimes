@@ -419,9 +419,9 @@ offer() {                                                                # Offer
       problem "$id" "It is made for something else, or has files outside its own folder."
       echo "$id" >>"$live/refused"
       whole=false
-    else
-      ln -s "$raw" "/run/extensions/canaveral-runtime-$id.raw"
-      echo "$id" >>"$live/offered"
+    elif ! ln -s "$raw" "/run/extensions/canaveral-runtime-$id.raw" || ! echo "$id" >>"$live/offered"; then
+      problem "$id" "This machine cannot write to /run to start it."
+      whole=false
     fi
   done
   [ "$whole" = true ]
@@ -671,7 +671,12 @@ health() { # trial or working
   if [ "$lost" = true ] && [ "$mode" = trial ]; then
     # The next try of this release goes without the new ones that did not work.
     # shellcheck disable=SC2086 # one word for each id
-    [ -z "$gone" ] || set_aside $gone || say "cannot set these aside:$gone"
+    [ -z "$gone" ] || set_aside $gone || {
+      say "cannot set these aside:$gone"
+      gone=''
+    }
+    # A new one can be what filled it, and it is gone after a restart.
+    [ "$tight" = false ] || [ -z "$gone" ] || return 10
     [ "$tight" = false ] || {
       say "/run is almost full, so this says nothing about release $running"; return 11
     }

@@ -1111,6 +1111,26 @@ test('a runtime that fails while /run is almost full rejects no release', (t) =>
   assert.equal(box.health('2', 'trial'), 1);
 });
 
+test('a new runtime that fills /run and takes another one down goes with a restart', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  assert.deepEqual(box.start('2'), ['a', 'b']);
+  breaks(box, 'a', '2');
+  breaks(box, 'b', '2');
+  box.write('room', '0 800000 790000\n');
+  assert.equal(box.health('2', 'trial'), 10);
+  rmSync(join(box.dir, 'room'));
+  rmSync(join(box.dir, 'breaks-a-2'));
+  const { offered, result, states } = box.boot('2');
+  assert.deepEqual([offered, result, states.a], [['a'], 0, 'active']);
+  assert.match(states.b, /set aside/);
+});
+
 test('nothing starts a runtime again that is set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'] });
