@@ -21,7 +21,8 @@
 # a link names it, and a link changes in one step, so a power cut leaves the old
 # set or the new one.
 # /var/lib/canaveral-os/runtimes/aside has the untested ones that did not work.
-# They stay off in every release, until someone chooses again.
+# They stay off in every release, until someone chooses again. VERSION/aside has
+# those that are only blamed for what another one did in a release that failed.
 #
 # /run/canaveral-os/runtimes.json says what is offered and what became of it.
 set -eu
@@ -247,7 +248,7 @@ stage() {
   # What is set aside stays chosen, and an update does not depend on it.
   needed=
   for id in $chosen; do
-    [ "$again" = false ] && has "$id" "$store/aside" && ! proven "$base" "$id" || needed="$needed $id"
+    [ "$again" = false ] && is_aside "$id" "$version" && ! proven "$base" "$id" || needed="$needed $id"
   done
   followed=$(setting track)
   why="This machine cannot write the runtimes to its disk."
@@ -354,18 +355,21 @@ untested() {
   if works_on "$running" "$1" || { [ "$mode" = trial ] && worked_before "$1"; }; then return 1; fi
   [ -z "$latest" ] || { [ "$latest" != "$good" ] && has "$1" "$at/$latest/untested"; }
 }
-sidelined() { # ID SET. A set that is good keeps those that did not work with it
-  has "$1" "$at/$2/untested" && { [ "$2" = "$good" ] || { has "$1" "$store/aside" && ! works_on "$running" "$1"; }; }
+is_aside() { has "$1" "$store/aside" || has "$1" "$store/$2/aside"; } # ID RELEASE
+sidelined() {                                                         # ID SET. A set that is good keeps those that did not work with it
+  has "$1" "$at/$2/untested" && { [ "$2" = "$good" ] || { is_aside "$1" "$running" && ! works_on "$running" "$1"; }; }
 }
 rewrite() { # FILE, with the lines that come in, on the disk and in one step
   sort -u >"$1.new" && sync -f "$1.new" && mv "$1.new" "$1" && sync -f "$1"
 }
 # One file for every release, so that none of them tries these again.
-set_aside() { # ID...
+set_aside() { add "$store/aside" "$@"; } # ID...
+add() {                                  # FILE ID...
+  file=$1; shift
   {
-    cat "$store/aside" 2>/dev/null || :
+    cat "$file" 2>/dev/null || :
     printf '%s\n' "$@"
-  } | rewrite "$store/aside"
+  } | rewrite "$file"
 }
 # These work here, in the set of this start. A newer release that waits has to
 # work with them too.
@@ -595,7 +599,7 @@ health() { # trial or working
     [ -z "$latest" ] || rm -f "$at/$latest/starts" || :
     return 11
   fi
-  works=true whole=true gone='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0 counts=false working=''
+  works=true whole=true gone='' blamed='' lost=false fine='' refused='' added='' broke='' failing='' still='' tried=0 counts=false working=''
   for id in $(printf '%s\n' "$chosen" "$(cat "$live/offered" 2>/dev/null)" | sort -u); do
     new_one=false
     if [ -n "$latest" ] && [ "$selected" = "$latest" ] && untested "$id"; then new_one=true; fi
@@ -644,7 +648,7 @@ health() { # trial or working
       stop "$id"
       inactive "$id"
     done
-    gone="$gone$added" added=
+    blamed=$added added=
     # The end of those can end others, which is not the fault of these either.
     while fell check || fell up; do :; done
     failing=$still
@@ -670,11 +674,14 @@ health() { # trial or working
   report "$chosen" || noted=false
   if [ "$lost" = true ] && [ "$mode" = trial ]; then
     # The next try of this release goes without the new ones that did not work.
+    # Whether it is this release that breaks the other one shows then too. So an
+    # earlier release still tries the ones that are only blamed.
     # shellcheck disable=SC2086 # one word for each id
-    [ -z "$gone" ] || set_aside $gone || {
-      say "cannot set these aside:$gone"
-      gone=''
+    { [ -z "$gone" ] || set_aside $gone; } && { [ -z "$blamed" ] || add "$at/aside" $blamed; } || {
+      say "cannot set these aside:$gone$blamed"
+      gone='' blamed=''
     }
+    gone="$gone$blamed"
     # A new one can be what filled it, and it is gone after a restart.
     [ "$tight" = false ] || [ -z "$gone" ] || return 10
     [ "$tight" = false ] || {
@@ -682,7 +689,13 @@ health() { # trial or working
     }
     return 1
   fi
+  gone="$gone$blamed"
   if [ -n "$selected" ]; then
+    # Without them everything works, so the blame was right.
+    if [ "$works" = true ] && [ -s "$at/aside" ]; then
+      # shellcheck disable=SC2046 # one word for each id
+      { set_aside $(cat "$at/aside") && rm -f "$at/aside"; } || say "cannot set aside what release $running goes without"
+    fi
     # shellcheck disable=SC2086 # one word for each id
     if [ -n "$fine" ] && ! remember $fine; then
       say "cannot note that these work:$fine"
@@ -758,7 +771,7 @@ fetch_chosen() {
     exit 1
   fi
   if [ "$again" = true ]; then
-    rm -f "${store:?}/aside" && sync -f "$store" || say "what was set aside stays aside"
+    rm -f "${store:?}/aside" "${store:?}"/*/aside && sync -f "$store" || say "what was set aside stays aside"
   fi
   for id in $chosen; do
     case " $needed " in *" $id "*) ;; *) printf '%s\n' "$before" | grep "^$id " >>"$live/problems" || : ;; esac

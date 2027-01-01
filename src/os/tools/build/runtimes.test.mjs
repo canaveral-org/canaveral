@@ -1131,6 +1131,35 @@ test('a new runtime that fills /run and takes another one down goes with a resta
   assert.match(states.b, /set aside/);
 });
 
+test('a new runtime is not blamed on an earlier release for one that a release breaks', (t) => {
+  for (const guilty of [false, true]) {
+    const box = machine(t);
+    box.publish({ 1: ['a', 'b'], 2: ['a', 'b'], 3: ['a', 'b'] });
+    box.choose('b');
+    box.fetch('1');
+    box.boot('1');
+    box.choose('a', 'b');
+    box.fetch('1');
+    assert.equal(box.run('1', '--stage', '2').status, 0);
+    breaks(box, 'b', '2');
+    assert.deepEqual(box.start('2'), ['a', 'b']);
+    assert.equal(box.health('2', 'trial'), 1);
+    // The next try goes without the new one.
+    if (guilty) {
+      rmSync(join(box.dir, 'breaks-b-2'));
+      assert.deepEqual(box.boot('2', 'trial').offered, ['b']);
+      assert.equal(box.health('2', 'trial'), 0);
+      assert.equal(box.run('2', '--stage', '3').status, 0);
+      assert.deepEqual(box.boot('3', 'trial').offered, ['b']);
+      continue;
+    }
+    assert.deepEqual([box.start('2'), box.health('2', 'trial')], [['b'], 1]);
+    const { offered, result, states } = box.boot('1');
+    assert.deepEqual([offered, result], [['a', 'b'], 0]);
+    assert.deepEqual(states, { a: 'active', b: 'active' });
+  }
+});
+
 test('nothing starts a runtime again that is set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'] });
