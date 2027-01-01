@@ -70,7 +70,12 @@ function machine(t) {
       0o755,
     );
   }
-  write('usr/lib/canaveral-os/runtime-image', '#!/bin/sh\n[ "$(cat "$4")" = "$1 $2 $3" ]\n', 0o755);
+  // One that is in /usr already has the same files as the system.
+  write(
+    'usr/lib/canaveral-os/runtime-image',
+    `#!/bin/sh\n[ "$(cat "$4")" = "$1 $2 $3" ] && [ ! -e "${dir}/merged-$1" ]\n`,
+    0o755,
+  );
   write('usr/lib/canaveral-os/tracks/dev/folder', 'dev-1\n');
   write('usr/lib/canaveral-os/update-source', 'http://lab\n');
   write(
@@ -1473,6 +1478,21 @@ test('a machine where nothing is chosen learns what it can choose, and fetches n
   assert.equal(offer(), '');
 });
 
+test('a machine learns what it can choose once its track has its release', (t) => {
+  const box = machine(t);
+  box.publish({ 2: ['a'] });
+  const offer = () => assert.equal(box.run('1', '--offer').status, 0);
+  offer();
+  assert.deepEqual(box.states(), {});
+  // A start in between does not settle it either.
+  box.boot('1');
+  offer();
+  assert.deepEqual(box.states(), {});
+  box.publish({ 1: ['a'], 2: ['a'] });
+  offer();
+  assert.deepEqual(box.states(), { a: 'available' });
+});
+
 test('a look at what is offered leaves a choice to whoever made it', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'] });
@@ -1700,6 +1720,44 @@ test('what the last good set of a waiting release leaves out is not promised', (
   const { b, c } = box.states();
   assert.match(c, /Runtime c did not arrive/);
   assert.match(b, /Runtime c did not arrive/);
+});
+
+test('a staged runtime for another kind of machine is not promised', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b'] });
+  const image = join(box.dir, 'server', box.name('1', 'a', 'raw'));
+  const list = join(box.dir, 'server/SHA256SUMS');
+  const was = readFileSync(list, 'utf8');
+  const other = 'a 1 arm64\n';
+  const changed = was.replace(sum(readFileSync(image)), sum(other));
+  writeFileSync(image, other);
+  writeFileSync(list, changed);
+  writeFileSync(`${list}.gpg`, [sum(changed), ...good, ''].join('\n'));
+  box.choose('a');
+  assert.equal(box.run('1').status, 0);
+  box.choose('a', 'b');
+  rmSync(join(box.dir, 'server', box.name('1', 'b', 'raw')));
+  assert.equal(box.run('1').status, 1);
+  assert.match(box.states().a, /Runtime b did not arrive/);
+});
+
+test('a runtime that works now does not take a new one with it after a failed fetch', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b', 'c'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.write('merged-a');
+  box.choose('a', 'b');
+  assert.equal(box.run('1').status, 0);
+  box.choose('a', 'b', 'c');
+  rmSync(join(box.dir, 'server', box.name('1', 'c', 'raw')));
+  assert.equal(box.run('1').status, 1);
+  const { a, b, c } = box.states();
+  assert.deepEqual([a, b], ['active', 'chosen']);
+  assert.match(c, /Runtime c did not arrive/);
 });
 
 test('a runtime starts with the next restart only once the release of that start has it', (t) => {

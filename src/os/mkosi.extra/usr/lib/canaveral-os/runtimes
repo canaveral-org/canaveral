@@ -168,6 +168,8 @@ listed() { grep -q "^[0-9a-f]\{64\}  $(echo "$1" | sed 's/\./\\./g')\$" "$list";
 checked() {                                                                        # SET FILE
   [ -f "$1/$2" ] && grep -Fqx "$(sha256sum <"$1/$2" | cut -d ' ' -f 1)  $2" "$list"
 }
+# A track can get this release later, and only then its list says what it offers.
+has_release() { grep -q "^[0-9a-f]\{64\}  $(echo "canaveral-${track}_$version" | sed 's/\./\\./g')\." "$list"; }
 offered() { sed -n "s/^[0-9a-f]\{64\}  $(file_of '\([a-z0-9-]*\)' json | sed 's/\./\\./g')\$/\1/p" "$list"; }
 
 fetch() { /usr/lib/systemd/systemd-pull raw --direct --verify=no "$folder/$1" - >"$new/$1"; }
@@ -186,6 +188,7 @@ get() {
 reuse() { # all|needed
   for old in "$at"/set.*; do
     [ "$old" != "$new" ] && signed "$old" || continue
+    [ "$1" = needed ] || has_release || continue
     names=
     for id in $(offered); do
       name=$(file_of "$id" json)
@@ -316,6 +319,7 @@ pass_on() {
 starting() (
   # At that start it is the running one.
   running=$version good=$(named good)
+  mkdir -p "$work/image"
   for set in "$(named next)" "$good"; do
     [ -n "$set" ] && signed "$at/$set" && wanted=$(ids "$at/$set/ids") || continue
     if now=$(choices); then wanted=$(kept "$wanted" "$now"); fi
@@ -323,7 +327,14 @@ starting() (
     for id in $wanted; do
       if sidelined "$id" "$set"; then
         :
-      elif checked "$at/$set" "$(file_of "$id" raw)"; then
+      elif
+        raw=$(file_of "$id" raw)
+        # The files of one that is in /usr now would count as those of the system.
+        checked "$at/$set" "$raw" && {
+          has "$id" "$live/offered" ||
+            "$here/runtime-image" "$id" "$version" "$arch" "$at/$set/$raw" "$work/image"
+        }
+      then
         offers="$offers $id"
       else
         whole=false
@@ -355,6 +366,7 @@ describe() {
   signed "$1" || return 1
   mkdir -p "$live/descriptions"
   rm -f "$live/lacking"
+  has_release || echo "release $version" >>"$live/lacking"
   for id in $(offered); do
     if checked "$1" "$(file_of "$id" json)"; then
       cat "$1/$(file_of "$id" json)" >"$live/descriptions/$id"
