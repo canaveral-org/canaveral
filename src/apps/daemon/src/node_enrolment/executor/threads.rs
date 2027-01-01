@@ -145,6 +145,7 @@ pub(super) const INTERNET_LINK: Poller = Poller {
 
 /// The time limit of the looks at a runtime. The thread that looks can hang, and
 /// so can the executor's loop while a start holds the runtime.
+#[cfg(target_os = "linux")]
 pub(super) const RUNTIME_CLOCK: Poller = Poller {
     name: "host-runtime-clock",
     period: Duration::from_millis(500),
