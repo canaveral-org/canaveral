@@ -60,7 +60,7 @@ A release has one runtime now: `containers`, with containerd and runc. It needs 
 
 A release has two files for each runtime and kind of machine: `runtime-ID-ARCH.raw` and its description `runtime-ID-ARCH.json`. The image is a system extension in EROFS for exactly that release. It has files only in `/usr/lib/canaveral-runtimes/ID`, and units with the name `canaveral-runtime-ID`. At each start the machine starts `canaveral-runtime-ID.service` and then runs `check` from that folder, if they are there. The service has to stay up, unless it is a oneshot unit. The system names no runtime, so a new one does not change it. `lab/runtime.sh` makes an example.
 
-An update brings the chosen runtimes of its release, or does not happen. When a runtime that worked before does not work on a new release, the machine goes back to the release before. A runtime that never worked on this machine is only set aside, and the others stay. It stays off until somebody runs the command again.
+An update brings the chosen runtimes of its release, or does not happen. When a runtime that worked before does not work on a new release, the machine goes back to the release before. When it fails later, on a release that already worked, it gets no new work, and the machine checks it again every half minute until it works. A runtime that never worked on this machine is only set aside, and the others stay. It stays off until somebody runs the command again.
 
 ## Tracks
 

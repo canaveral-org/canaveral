@@ -11,6 +11,8 @@
 #   runtimes --prune VERSION...   forget what belongs to any other release
 #   runtimes --prepare         offer the checked ones to systemd-sysext
 #   runtimes --health trial|working   try the active ones
+#   runtimes --retry           try those again that worked before this start and
+#                              failed then. Fails until all of them work
 #
 # /var/lib/canaveral-os/runtimes.conf holds the chosen ids, one on each line. A
 # power cut can leave it empty. So an empty one only counts once somebody ran this.
@@ -601,6 +603,8 @@ broken() { # ID
   ! worked_before "$1" || lost=true
   failing="$failing $1"
   if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
+  # It stays, but it gets no new work until it passes.
+  { echo "$1" >>"$live/stopped" && echo "$1" >>"$live/retry"; } || noted=false
 }
 stop() { # ID. Waits a moment, because the end of one can end another one too.
   # What uses it without a service of its own reads this.
@@ -662,6 +666,7 @@ health() { # trial or working
   # A failure to write after ":" would end the shell.
   true >"$live/problems" || noted=false
   true >"$live/active" || noted=false
+  rm -f "$live/stopped" "$live/retry"
   good=$(named good) next=$(named next)
   selected=$(cat "$live/selected" 2>/dev/null) || selected=
   latest=${next:-$good}
@@ -757,6 +762,8 @@ health() { # trial or working
     true >"$live/active" || true
   }
   report "$chosen" || noted=false
+  [ ! -s "$live/retry" ] || systemctl start --no-block canaveral-os-runtimes-retry.service ||
+    say "nothing checks again what does not work"
   if [ "$lost" = true ] && [ "$mode" = trial ]; then
     # The next try of this release goes without the new ones that did not work.
     # Whether it is this release that breaks the other one shows then too. So an
@@ -817,6 +824,33 @@ health() { # trial or working
     say "cannot write to /run"; return 11
   }
   [ "$works:$whole" = true:true ] || say "release $running worked before, so it stays"
+}
+
+retry() {
+  fixed='' failed=$(sort -u "$live/retry")
+  for id in $failed; do
+    if try "$id"; then fixed="$fixed $id"; else say "$id: $why"; fi
+  done
+  if [ -n "$fixed" ]; then
+    exec 9>"$run/update.lock"
+    flock 9
+    for id in $fixed; do
+      echo "$id" >>"$live/active"
+      sed "/^$id /d" "$live/problems" >"$live/problems.new"
+      mv "$live/problems.new" "$live/problems"
+    done
+    chosen=$(ids "$choice") || chosen=
+    report "$chosen"
+    # What uses them looks here, so this is last.
+    for id in $fixed; do
+      for file in stopped retry; do
+        grep -Fvx -- "$id" "$live/$file" >"$live/$file.new" || :
+        mv "$live/$file.new" "$live/$file"
+      done
+      say "$id works again"
+    done
+  fi
+  [ ! -s "$live/retry" ]
 }
 
 # The releases that are installed and start at the next restart.
@@ -942,6 +976,10 @@ if [ "$action" = --health ]; then
   health "$1"
   exit 0
 fi
+if [ "$action" = --retry ]; then
+  [ ! -s "$live/retry" ] || retry
+  exit
+fi
 if [ -z "$action" ]; then
   # Whoever chooses again also wants to try again, unlike the check of a start.
   [ -e "$live/by-itself" ] || again=true
@@ -969,6 +1007,6 @@ case $action in
   --offer) show_offer ;;
   --prepare) [ ! -d "$at" ] || prepare ;;
   *)
-    sed -n '5,13p' "$0" >&2; exit 2
+    sed -n '5,15p' "$0" >&2; exit 2
     ;;
 esac

@@ -756,6 +756,37 @@ const clashes = (box, id, other) => {
   writeFileSync(check, `#!/bin/sh\n[ ! -e ${path} ]\n`);
 };
 
+test('a runtime that worked before gets no work until it passes again, without a restart', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  assert.deepEqual(box.boot('1').states, { a: 'active', b: 'active' });
+  const state = (name) => {
+    const file = join(box.dir, 'run/canaveral-os/runtimes', name);
+    return existsSync(file) ? readFileSync(file, 'utf8').trim() : '';
+  };
+  const asks = () =>
+    existsSync(join(box.dir, 'asked-systemd')) && /runtimes-retry/.test(box.read('asked-systemd'));
+  assert.ok(!asks());
+  breaks(box, 'b', '1');
+  const { offered, result, states } = box.boot('1');
+  assert.deepEqual([offered, result], [['a', 'b'], 0]);
+  assert.deepEqual(states, { a: 'active', b: 'Its check failed.' });
+  assert.deepEqual([state('stopped'), state('active'), asks()], ['b', 'a', true]);
+  // It stays like that while the check fails.
+  assert.equal(box.run('1', '--retry').status, 1);
+  assert.deepEqual([state('stopped'), box.states().b], ['b', 'Its check failed.']);
+  rmSync(join(box.dir, 'breaks-b-1'));
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.deepEqual([state('stopped'), state('active')], ['', 'a\nb']);
+  assert.deepEqual(box.states(), { a: 'active', b: 'active' });
+  // Nothing is left to do then, and another look at the machine finds the same.
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.equal(box.health('1'), 0);
+  assert.deepEqual([state('stopped'), state('retry')], ['', '']);
+});
+
 test('a new runtime that stops one that worked is set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });

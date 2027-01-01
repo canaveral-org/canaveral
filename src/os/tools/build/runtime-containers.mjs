@@ -7,7 +7,7 @@
 // already is used again. Everything is checked against its pin first. It needs
 // tar, xz and mkfs.erofs.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -96,9 +96,14 @@ async function download(pin, folder) {
       throw new Error(`${pin.url}: ${answer.status}`);
     }
     // Another build can use the same folder.
-    const part = `${path}.${process.pid}.new`;
-    writeFileSync(part, checked(pin, Buffer.from(await answer.arrayBuffer())));
-    renameSync(part, path);
+    const part = `${path}.${randomUUID()}.new`;
+    try {
+      const content = checked(pin, Buffer.from(await answer.arrayBuffer()));
+      writeFileSync(part, content, { flag: 'wx' });
+      renameSync(part, path);
+    } finally {
+      rmSync(part, { force: true });
+    }
   }
   checked(pin, readFileSync(path));
   return path;

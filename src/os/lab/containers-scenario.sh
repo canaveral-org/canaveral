@@ -175,12 +175,18 @@ same() { serves || [ "$said" = "$before" ]; }
 until_true "the service still answers" 60 same
 [ "$said" = "$before" ] || die "the container was replaced"
 echo "ok: the same container still answers"
-# The system notes here what it stopped. This one works, so only the note counts.
+# Its check fails once, as on a machine that is too slow after a power cut.
 says() { run "journalctl -b -o cat -u canaveral-executor | grep 'a runtime of this host changed' | tail -n 1" | grep -q "$1"; }
-run "echo containers >> /run/canaveral-os/runtimes/stopped" || die "cannot write the note"
-until_true "a runtime that the system stopped is not offered" 60 says Absent
-run "rm /run/canaveral-os/runtimes/stopped" || die "cannot remove the note"
-until_true "it is offered again" 60 says Ready
+check=/usr/lib/canaveral-runtimes/containers/check
+run "printf '#!/bin/sh\nexit 1\n' > /run/fails && chmod +x /run/fails && mount --bind /run/fails $check && systemctl restart canaveral-health.service" 180 ||
+  die "the health check ended badly"
+until_true "a runtime that fails its check is not offered" 60 says Absent
+until_true "the cluster knows it" 120 offered failed true
+run "umount $check" || die "cannot repair the check"
+until_true "it is offered again, without a restart" 120 says Ready
+until_true "the cluster knows that too" 120 offered active true
+until_true "the same container answers all the time" 60 same
+[ "$said" = "$before" ] || die "the container was replaced"
 
 step "5. update the system and the runtime together"
 offer 2
