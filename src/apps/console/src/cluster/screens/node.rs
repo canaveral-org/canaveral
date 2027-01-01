@@ -700,6 +700,7 @@ impl NodeScreen {
         );
         kit::page("technical-machine")
             .child(actions)
+            .child(runtimes)
             .children(fields)
             .child(kit::section(
                 "capacity",
@@ -713,7 +714,6 @@ impl NodeScreen {
                     .child(capacity),
                 cx,
             ))
-            .child(runtimes)
             .child(settings)
             .into_any_element()
     }

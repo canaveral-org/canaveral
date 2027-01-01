@@ -364,7 +364,7 @@ pub(crate) fn press_far(
     id: impl Into<gpui_kit::ElementId>,
 ) {
     let id = id.into();
-    bring_into_view(cx, window, &id);
+    bring_into_view(cx, window, &id, over_the_screen);
     cx.update_window(window, |_, window, cx| window.click(id, cx))
         .unwrap();
 }
@@ -372,7 +372,12 @@ pub(crate) fn press_far(
 /// Scrolls the screen to its end. Where the control with this id is above that,
 /// turns the wheel from the top until it is in view. How far that is differs
 /// with the platform.
-fn bring_into_view(cx: &mut TestAppContext, window: AnyWindowHandle, id: &gpui_kit::ElementId) {
+fn bring_into_view(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: &gpui_kit::ElementId,
+    left: fn(gpui_kit::Pixels) -> gpui_kit::Pixels,
+) {
     let shows = |cx: &mut TestAppContext, room: f32| {
         cx.update_window(window, |_, window, _| {
             let end = window.viewport_size().height - gpui_kit::px(room);
@@ -382,17 +387,17 @@ fn bring_into_view(cx: &mut TestAppContext, window: AnyWindowHandle, id: &gpui_k
         })
         .unwrap()
     };
-    scroll_to_end(cx, window);
+    scroll_at(cx, window, -100_000., left);
     if shows(cx, 0.) {
         return;
     }
-    scroll_at(cx, window, 100_000., over_the_screen);
+    scroll_at(cx, window, 100_000., left);
     for _ in 0..80 {
         // Below the frame around the screen nothing can be clicked.
         if shows(cx, 40.) {
             return;
         }
-        scroll_at(cx, window, -60., over_the_screen);
+        scroll_at(cx, window, -60., left);
     }
 }
 
@@ -402,7 +407,8 @@ pub(crate) fn click_far_in_panel(
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
 ) {
-    scroll_panel_to_end(cx, window);
+    let id = id.into();
+    bring_into_view(cx, window, &id, over_the_panel);
     click(cx, window, id);
 }
 
@@ -524,12 +530,17 @@ pub(crate) fn swipe_back_in_logs(
 
 /// Scrolls the panel beside the canvas to its end.
 pub(crate) fn scroll_panel_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    scroll_at(cx, window, -100_000., |width| width - gpui_kit::px(100.));
+    scroll_at(cx, window, -100_000., over_the_panel);
 }
 
 /// The middle of the screen, right of the navigation, also in a small window.
 fn over_the_screen(width: gpui_kit::Pixels) -> gpui_kit::Pixels {
     gpui_kit::px(800.).min(width - gpui_kit::px(100.))
+}
+
+/// The panel at the right edge of the window.
+fn over_the_panel(width: gpui_kit::Pixels) -> gpui_kit::Pixels {
+    width - gpui_kit::px(100.)
 }
 
 /// Turns the wheel by this much, this far from the left of a window with this
