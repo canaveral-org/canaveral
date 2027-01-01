@@ -292,6 +292,8 @@ offset=$(log_size "$node")
 accept "a runtime" node choose-runtimes "$id" --runtime containers
 booted 1 "$offset"
 sign_in_again
+# The computer with the command has its keys in memory only.
+saved "$machine" operator
 runtimes "the runtime is active after the restart" '"chosen":true,"id":"containers"[^}]*}[^}]*"state":"active"'
 expect "its files are there" "$(run "cat $own/containers/marker")" 'Marker containers of release 1'
 refuse "taking it from a machine that takes new work" in_use node choose-runtimes "$id" --none

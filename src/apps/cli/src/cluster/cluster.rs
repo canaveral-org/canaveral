@@ -1006,14 +1006,8 @@ impl Node {
                 // somebody made since from the one that it was to replace.
                 let same = replaces.len() == runtime.len()
                     && runtime.iter().all(|id| replaces.iter().any(|it| *it == id));
-                if api.operation_id.is_some() && same {
-                    // To ask again would start the download again.
-                    return Ok(json!({
-                        "outcome": "accepted",
-                        "message": "The machine has that choice already, so nothing was sent.",
-                    }));
-                }
-                if api.operation_id.is_some() {
+                // With the same one the machine knows whether it took that request.
+                if api.operation_id.is_some() && !same {
                     return Err(local(
                         "this machine has another choice now than that request asked for, so nothing was sent. Look with canaveral node runtimes, and choose again without --operation-id",
                     ));
@@ -1429,9 +1423,15 @@ mod tests {
         for (now, done) in [("vms", true), ("gpu", false)] {
             let seen = json!([{"id": now, "chosen": true}]);
             fake.reply("getNodeSystem", report(json!({"runtimes": seen})));
+            let last = if done {
+                fake.reply("setNodeRuntimes", receipt("accepted"));
+                "setNodeRuntimes"
+            } else {
+                "getNodeSystem"
+            };
             let node = parse(&format!("node choose-runtimes --runtime vms {machine}"));
             assert_eq!(node.ok().unwrap().run(&again).await.is_ok(), done);
-            assert_eq!(fake.requests().pop().unwrap().operation, "getNodeSystem");
+            assert_eq!(fake.requests().pop().unwrap().operation, last);
         }
         for outcome in ["in_use", "unsuitable"] {
             fake.reply("setNodeRuntimes", receipt(outcome));

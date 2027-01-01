@@ -1558,6 +1558,32 @@ test('a release that waits and cannot get one of the new runtimes gets none of t
   }
 });
 
+test('a new runtime that came with one that did not arrive does not start either', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  const image = join(box.dir, 'server', box.name('1', 'b', 'raw'));
+  rmSync(image);
+  assert.equal(box.run('1').status, 1);
+  for (const lost of Object.values(box.states())) {
+    assert.match(lost, /Runtime b did not arrive/);
+  }
+});
+
+test('whoever chooses can take the choice back before an update sees it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  const note = 'var/lib/canaveral-os/runtimes.again';
+  box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
+  box.write(note);
+  // The lock is free once the one who chose is done, which took the note away.
+  box.write('bin/flock', `#!/bin/sh\nrm -f ${box.dir}/${note}\n`, 0o755);
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  assert.ok(existsSync(join(box.store, 'aside')));
+  assert.ok(!existsSync(join(box.store, '1/again')));
+});
+
 test('an update that holds the lock also takes a new choice of what was set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });

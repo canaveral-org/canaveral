@@ -294,14 +294,35 @@ stage() {
 # A new choice is for every release, also when a fetch fails or never begins. What
 # is set aside is so for all of them, so they also get it back together.
 renew() {
+  # Whoever chooses holds this lock, and takes the note back when nothing came of it.
+  exec 8>"$run/update-settings.lock"
+  flock 8
+  pass_on || :
+  exec 8>&-
+}
+pass_on() {
   asks=$again
   [ ! -e "$asked" ] || asks=true
   for release in "$running" "$version" $(waiting); do [ ! -e "$store/$release/again" ] || asks=true; done
   [ "$asks" = true ] || return 0
   for release in "$running" "$version" $(waiting); do
-    mkdir -p "$store/$release" && true >"$store/$release/again" && sync -f "$store/$release" || return 0
+    mkdir -p "$store/$release" && true >"$store/$release/again" && sync -f "$store/$release" || return 1
   done
   rm -f "$asked"
+}
+# After a failed fetch release $version starts with what it got before, and with
+# nothing of this fetch, also when only one of them did not arrive. One that had
+# its own problem before keeps that, unless this fetch failed because of it.
+missing() { # ID...
+  for id; do
+    set -- "$at/next"/*".runtime-$id-$arch.raw"
+    if has "$id" "$live/active" || [ -e "$1" ]; then continue; fi
+    case " $bad " in
+      *" $id "*) ;;
+      *) ! grep -q "^$id " "$live/problems" || continue ;;
+    esac
+    problem "$id" "$why"
+  done
 }
 
 # Show the descriptions in SET, when it is signed.
@@ -795,7 +816,8 @@ fetch_chosen() {
     [ -z "$new" ] || describe "$new" || :
     # Nothing changed for the others.
     for id in $chosen; do printf '%s\n' "$before" | grep "^$id " >>"$live/problems" || :; done
-    for id in ${bad:-${needed-$chosen}}; do has "$id" "$live/active" || problem "$id" "$why"; done
+    # shellcheck disable=SC2086 # one word for each id
+    missing ${needed-$chosen}
     report "$chosen"
     exit 1
   fi
@@ -810,11 +832,8 @@ fetch_chosen() {
     stage_again || {
       why="$why Release $version is installed and starts at the next restart."
       say "$why"
-      # It starts with what it got before, and nothing of this fetch.
-      for id in $needed; do
-        set -- "$at/next"/*".runtime-$id-$arch.raw"
-        has "$id" "$live/active" || [ -e "$1" ] || problem "$id" "$why"
-      done
+      # shellcheck disable=SC2086 # one word for each id
+      missing $needed
       report "$chosen"
       exit 1
     }
