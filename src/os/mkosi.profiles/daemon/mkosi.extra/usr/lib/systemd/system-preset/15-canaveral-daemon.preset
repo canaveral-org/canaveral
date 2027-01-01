@@ -1,3 +1,11 @@
 enable canaveral-os-control.socket
 enable canaveral-os-direct.socket
 enable canaveral-network.socket
+# These wait for a cluster and an optional runtime.
+enable canaveral-network.service
+enable canaveral-mesh.service
+enable canaveral-keeper.service
+enable canaveral-containerd.service
+enable canaveral-executor.service
+# Debian's own rules. The networks of Canaveral add theirs by themselves.
+disable nftables.service

@@ -1353,6 +1353,24 @@ fn assert_boot_consistent(host: &Fake, releases: &[(String, String)], context: &
     }
 }
 
+/// Canaveral OS ships these units itself, so a changed one is changed there too.
+#[test]
+fn the_services_for_workloads_match_their_fixtures() {
+    let layout = Platform::Linux.layout();
+    let units = layout.companions(&containers());
+    assert_eq!(units.len(), 5);
+    for (unit, text) in units {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join(unit.service);
+        if std::env::var_os("WRITE_UNITS").is_some() {
+            fs::write(&fixture, &text).unwrap();
+        }
+        let expected = fs::read_to_string(&fixture).unwrap();
+        assert_eq!(text, expected.replace("\r\n", "\n"), "{}", unit.service);
+    }
+}
+
 #[test]
 fn fresh_install() {
     for platform in PLATFORMS {

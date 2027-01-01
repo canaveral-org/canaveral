@@ -184,6 +184,25 @@ test('the pack for Wi-Fi gets its program, and only libraries that the core imag
   assert.ok(![...coreFiles(root, entries()).keys()].some((path) => /wpa|libnl/.test(path)));
 });
 
+test('only an image with canaverald has the programs for networks and disks of workloads', (t) => {
+  const { root, write, link, entries } = tree(t);
+  write(`${libraries}/libc.so.6`);
+  for (const name of ['ip', 'nft', 'conntrack', 'mke2fs', 'other']) {
+    write(`/usr/sbin/${name}`, elf(['libc.so.6']), 0o755);
+  }
+  link('/usr/sbin/mkfs.ext4', 'mke2fs');
+  const programs = () =>
+    [...coreFiles(root, entries()).keys()]
+      .filter((path) => path.startsWith('/usr/sbin/'))
+      .toSorted();
+  assert.deepEqual(programs(), []);
+  write('/usr/lib/canaveral-core/canaverald', elf(['libc.so.6']), 0o755);
+  assert.deepEqual(
+    programs(),
+    ['conntrack', 'ip', 'mke2fs', 'mkfs.ext4', 'nft'].map((name) => `/usr/sbin/${name}`),
+  );
+});
+
 test('refuses a program without its library or interpreter', (t) => {
   const { root, write, entries } = tree(t);
   write('/usr/bin/systemctl', elf(['libgone.so.1']), 0o755);

@@ -1,0 +1,18 @@
+[Unit]
+Description=Canaveral container deadlines
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/canaveral-core/canaverald host-keeper run
+ExecStopPost=/usr/lib/canaveral-core/canaverald host-keeper end
+Restart=always
+RestartSec=1s
+UMask=0077
+LimitCORE=0
+OOMScoreAdjust=-999
+RuntimeDirectory=canaveral-keeper
+RuntimeDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

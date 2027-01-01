@@ -2,7 +2,9 @@
 # A cluster of one control node on the computer that runs the lab. Source after
 # lib.sh. It needs CANAVERAL_OS_DAEMON and CANAVERAL_OS_CLI, both from the same
 # version of the core. Machines with QEMU's user network reach it at 10.0.2.2.
-# For the network of machine.sh, set cluster_address to 192.0.2.1.
+# For the network of machine.sh, set cluster_address to 192.0.2.1. Machines only
+# run work when they reach the control node over the mesh. Set cluster_mesh=yes
+# for that. It needs root, and one cluster at a time on this computer.
 # shellcheck disable=SC2154 # work comes from lib.sh
 
 cluster=$work/cluster
@@ -16,7 +18,10 @@ cluster_start() {
     echo '{}' >"$cluster/config.json"
     head -c 24 /dev/urandom | base64 >"$cluster/password"
   )
-  "$CANAVERAL_OS_DAEMON" serve --config "$cluster/config.json" --state-dir "$cluster/state" \
+  set --
+  [ "${cluster_mesh:-no}" = no ] || set -- env CANAVERAL_CORE_MESH_SOCKET="$cluster/mesh/mesh.sock" \
+    CANAVERAL_CORE_MESH_ADVERTISE="${cluster_address:-10.0.2.2}:51820"
+  "$@" "$CANAVERAL_OS_DAEMON" serve --config "$cluster/config.json" --state-dir "$cluster/state" \
     --runtime-dir "$cluster/run" --control true --host false --bind "$cluster_api" \
     --replication-bind 127.0.0.1:17101 --enrolment-bind "${cluster_address:-127.0.0.1}:17444" \
     --enrolment-advertise "${cluster_address:-10.0.2.2}:17444" >"$cluster/log" 2>&1 &
@@ -33,10 +38,25 @@ cluster_start() {
     {
       tail -n 30 "$cluster/log" >&2; return 1
     }
+  [ "${cluster_mesh:-no}" = no ] || cluster_mesh_start
+}
+# The two services that the installer makes for the mesh of a control node.
+cluster_mesh_start() {
+  "$CANAVERAL_OS_DAEMON" host-network prepare --state-dir "$cluster/state" --daemon-account root >/dev/null || return 1
+  mkdir -m 700 "$cluster/mesh"
+  ip netns exec canaveral "$CANAVERAL_OS_DAEMON" mesh-worker --host-socket --socket "$cluster/mesh/mesh.sock" \
+    --bpffs /run/canaveral-network/bpf --adapter-runtime "$cluster/state/mesh-adapter" \
+    --project-guard "$cluster/mesh/project-guard.json" >"$cluster/mesh/log" 2>&1 &
+  echo $! >"$cluster/mesh/pid"
 }
 cluster_stop() {
   if [ -f "$cluster/pid" ]; then kill "$(cat "$cluster/pid")" 2>/dev/null || true; fi
   rm -f "$cluster/pid"
+  [ -f "$cluster/mesh/pid" ] || return 0
+  kill "$(cat "$cluster/mesh/pid")" 2>/dev/null || true
+  rm -f "$cluster/mesh/pid"
+  sleep 1
+  "$CANAVERAL_OS_DAEMON" host-network remove --state-dir "$cluster/state" --daemon-account root >/dev/null || true
 }
 # The setup writes a recovery key into the current directory.
 cluster_cli() {

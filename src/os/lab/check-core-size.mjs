@@ -6,10 +6,12 @@ import { measureCore } from '../tools/build/debian-os/image.mjs';
 
 // Bytes of the system partition and the boot file, and of each driver pack.
 // Growth fails the build. Raise a limit together with the reason for it.
+// The daemon ones include what the networks and disks of containers need: ip,
+// nft, conntrack and mkfs.ext4 with their libraries.
 const limits = {
   arm64: {
     plain: 84_000_000,
-    daemon: 111_000_000,
+    daemon: 112_500_000,
     network: 20_000_000,
     storage: 13_500_000,
     wifi: 95_000_000,
@@ -17,7 +19,7 @@ const limits = {
   },
   'x86-64': {
     plain: 60_500_000,
-    daemon: 87_500_000,
+    daemon: 89_000_000,
     network: 20_000_000,
     storage: 16_500_000,
     wifi: 95_000_000,

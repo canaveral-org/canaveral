@@ -1,0 +1,23 @@
+[Unit]
+Description=Canaveral workload executor
+Requires=canaveral-network.service
+Wants=canaveral-keeper.service canaveral-containerd.service
+After=canaveral-network.service canaveral-keeper.service canaveral-core.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+Environment=HOME=/root
+ExecStartPre=/usr/lib/canaveral-core/canaverald host-executor-trust-control --state-dir /var/lib/canaveral-core --queue /var/lib/canaveral-containers/queue --daemon-account canaveral-core
+ExecStartPre=/usr/lib/canaveral-core/canaverald host-runtime configure
+ExecStart=/usr/lib/canaveral-core/canaverald host-executor --state-dir /var/lib/canaveral-core --queue /var/lib/canaveral-containers/queue --config /var/lib/canaveral-containers/executor.json --socket /run/canaveral-executor/executor.sock --daemon-account canaveral-core
+Restart=always
+RestartSec=3s
+UMask=0077
+LimitCORE=0
+RuntimeDirectory=canaveral-executor
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

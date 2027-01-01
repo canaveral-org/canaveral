@@ -1,0 +1,14 @@
+#!/bin/sh
+# Tells canaverald where the services that run work are, on a machine that has
+# them. The conditions are those of the services.
+set -eu
+settings=/run/canaveral-os/workloads.env
+rm -f "$settings"
+[ -e /usr/lib/canaveral-runtimes ] && [ -e /var/lib/canaveral-core/node-enrolment.json ] || exit 0
+mkdir -p "${settings%/*}"
+cat >"$settings.new" <<'SETTINGS'
+CANAVERAL_HOST_EXECUTOR_SOCKET=/run/canaveral-executor/executor.sock
+CANAVERAL_CORE_MESH_SOCKET=/run/canaveral-mesh/mesh.sock
+CANAVERAL_CORE_MESH_ADVERTISE=auto
+SETTINGS
+mv "$settings.new" "$settings"

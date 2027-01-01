@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { constants, zstdCompressSync } from 'node:zlib';
@@ -1139,10 +1139,19 @@ test('the lab provisions both foreign package execution and x86-64 guest boot', 
   }
 });
 
+// The services that the installer has for a machine that runs workloads.
+const daemonUnits = (write, source) =>
+  ['core', 'network', 'mesh', 'keeper', 'containerd', 'executor'].map((name) =>
+    write(
+      `${source}/apps/daemon/install/fixtures/canaveral-${name}.service`,
+      `[Service]\nExecStart=${name}\n`,
+    ),
+  );
+
 test('the x86-64 pair refuses an ARM boot file or daemon and preserves both previous releases', (t) => {
   const { work, write, initrd, run, check } = checkedBuildFixture(t, { withDaemon: true });
   const native = write('lab work/releases/2/native', 'unchanged');
-  write('src/apps/daemon/install/fixtures/canaveral-core.service', '[Service]\n');
+  daemonUnits(write, 'src');
   const elf = Buffer.alloc(64);
   elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
   elf.writeUInt16LE(3, 16);
@@ -1262,10 +1271,10 @@ test('ordinary arm64 builds enforce separate plain and daemon size limits withou
   const initrd = compress(cpio([['./init', Buffer.from('init')]]));
   writeFileSync(boot, bootFile(0xaa64, initrd));
   const daemon = write('canaverald', 'daemon', 0o755);
-  write('core/src/apps/daemon/install/fixtures/canaveral-core.service', '[Service]\n');
+  daemonUnits(write, 'core/src');
   for (const [binary, limit] of [
     ['', 84_000_000],
-    [daemon, 111_000_000],
+    [daemon, 112_500_000],
   ]) {
     const root = rootSlot();
     const blocks = Math.floor((limit - 4096) / 4096);
@@ -1797,10 +1806,7 @@ test('the A/B trial stages one stripped release daemon in all three images and k
     mkdirSync(join(os, name), { recursive: true });
   }
   write('core source/Cargo.lock');
-  const unit = write(
-    'core source/src/apps/daemon/install/fixtures/canaveral-core.service',
-    '[Service]\nUser=canaveral-core\n',
-  );
+  const fixtures = daemonUnits(write, 'core source/src');
   // No Rust toolchain, mkosi, VM or host service is invoked by this fixture.
   write('lab work/cargo/bin/rustup', '#!/bin/sh\nexit 1\n', 0o755);
   write(
@@ -1859,6 +1865,9 @@ test('the A/B trial stages one stripped release daemon in all three images and k
     assert.deepEqual(packages(release), [
       '--package=ca-certificates',
       '--package=systemd-resolved',
+      '--package=iproute2',
+      '--package=nftables',
+      '--package=conntrack',
     ]);
     assert.equal(readlinkSync(join(tree, 'etc/resolv.conf')), '/run/systemd/resolve/resolv.conf');
     assert.match(
@@ -1879,7 +1888,10 @@ test('the A/B trial stages one stripped release daemon in all three images and k
     assert.equal(readFileSync(join(tree, daemon), 'utf8'), 'daemon\n');
     assert.ok(statSync(join(tree, daemon)).mode & 0o111);
     assert.equal(existsSync(join(tree, 'usr/lib/canaveral-core/canaveral')), false);
-    assert.deepEqual(readFileSync(join(tree, units, 'canaveral-core.service')), readFileSync(unit));
+    for (const unit of fixtures) {
+      assert.deepEqual(readFileSync(join(tree, units, basename(unit))), readFileSync(unit));
+      assert.equal(existsSync(join(baseline, units, basename(unit))), false);
+    }
     assert.match(
       readFileSync(join(tree, units, 'canaveral-health.service.d/core.conf'), 'utf8'),
       /^Environment=CANAVERAL_HEALTH_CORE=1$/m,
@@ -1890,11 +1902,15 @@ test('the A/B trial stages one stripped release daemon in all three images and k
     );
     assert.ok(JSON.parse(readFileSync(join(tree, 'etc/canaveral-core/config.json'))).node_name);
   }
-  rmSync(unit);
-  const missing = run('--with-core');
-  assert.equal(missing.status, 2);
-  assert.match(missing.stderr, /matching installer unit/);
-  assert.equal(missing.stdout, '');
+  for (const unit of fixtures) {
+    const text = readFileSync(unit);
+    rmSync(unit);
+    const missing = run('--with-core');
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /matching installer units/);
+    assert.equal(missing.stdout, '');
+    writeFileSync(unit, text);
+  }
 });
 
 test('the daemon trial cannot pass on a plain OS success after install, update or rollback', () => {

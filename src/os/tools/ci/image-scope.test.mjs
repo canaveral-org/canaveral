@@ -71,6 +71,7 @@ test('only changes that cannot reach an image skip the image build', (t) => {
       'mkosi.extra/some notes.md',
       'a name with spaces',
     ].map((name) => `src/os/${name}`),
+    'src/core/compute/backends/container/runtime-pins.json',
     '.github/workflows/os.yaml',
     '.github/workflows/os-dev-build.yaml',
   ]) {

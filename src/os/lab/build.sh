@@ -96,13 +96,17 @@ if [ "$target" = x86-64 ] && ! { is_x86 "$connection" && is_x86 "$setup"; }; the
   exit 2
 fi
 daemon=${CANAVERAL_OS_DAEMON:-}
+# The daemon, and what runs work on a machine with an optional runtime.
+daemon_units='core network mesh keeper containerd executor'
 if [ -n "$daemon" ]; then
   core=${CANAVERAL_CORE_SRC:-/core}
-  unit=$core/src/apps/daemon/install/fixtures/canaveral-core.service
-  if [ ! -f "$daemon" ] || [ ! -x "$daemon" ] || [ ! -f "$unit" ]; then
-    echo "The core trial needs the built daemon and its matching installer unit" >&2
-    exit 2
-  fi
+  fixtures=$core/src/apps/daemon/install/fixtures
+  for unit in $daemon_units; do
+    if [ ! -f "$daemon" ] || [ ! -x "$daemon" ] || [ ! -f "$fixtures/canaveral-$unit.service" ]; then
+      echo "The core trial needs the built daemon and its matching installer units" >&2
+      exit 2
+    fi
+  done
 fi
 # Keep the previous lab release reachable until this build passes its checks.
 mkdir -p "$work/tree" "$work/cache/packages" "$work/releases"
@@ -138,8 +142,10 @@ if [ -n "$lab" ]; then
 fi
 if [ -n "$daemon" ]; then
   # Registry clients use the system CA bundle and the link's DNS servers.
+  # The services for workloads call the other three.
   # Keep the plain OS baseline independent of the daemon's dependencies.
-  set -- "$@" --package=ca-certificates --package=systemd-resolved --profile=daemon
+  set -- "$@" --package=ca-certificates --package=systemd-resolved \
+    --package=iproute2 --package=nftables --package=conntrack --profile=daemon
   # The unprivileged service needs to read its non-secret configuration.
   umask 022
   tree=$work/tree/mkosi.extra
@@ -161,7 +167,9 @@ if [ -n "$daemon" ]; then
     echo "The x86-64 trial needs an x86-64 canaverald" >&2
     exit 2
   fi
-  install -m 0644 "$unit" "$units/canaveral-core.service"
+  for unit in $daemon_units; do
+    install -m 0644 "$fixtures/canaveral-$unit.service" "$units/"
+  done
   install -m 0644 "$src/mkosi.profiles/dev/mkosi.extra/usr/lib/sysusers.d/canaveral-core.conf" \
     "$tree/usr/lib/sysusers.d/canaveral-core.conf"
   # A real node gets its name when it joins a cluster, so its image has none.

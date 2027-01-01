@@ -7730,6 +7730,12 @@ coverage:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
           - canaverald-bin::install_cli::tests::an_upgrade_without_flags_prepares_the_runtime_of_the_node
   - capabilities:
+      - feature:os-services-for-workloads
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::the_services_for_workloads_match_their_fixtures
+  - capabilities:
       - feature:independent-linux-runtimes
       - feature:provided-offline-runtime-files
       - feature:runtime-loss-retains-work-and-fencing
