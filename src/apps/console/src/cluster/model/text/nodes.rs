@@ -40,7 +40,7 @@ pub fn runtime_state(runtime: &NodeRuntime) -> String {
         ("available", _) if runtime.chosen => "Chosen, not downloaded yet",
         ("available", _) => "Not chosen",
         ("chosen", _) => "Starts with the next restart",
-        ("active", _) if !runtime.chosen => "Works until the next restart",
+        ("active", _) if !runtime.chosen => "Works, but no longer chosen",
         ("active", _) => "Works",
         ("failed", _) => "Does not work",
         // A state that this version does not know, as the API names it.

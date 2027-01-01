@@ -6,6 +6,8 @@ id=$1 version=$2 arch=$3 raw=$4
 mountpoint=$5 when=${6:-now}
 mount -t erofs -o loop,ro,nosuid,nodev,noexec "$raw" "$mountpoint"
 trap 'cd /; umount "$mountpoint"' EXIT
+# Without this the end by a signal leaves it mounted.
+trap 'exit 1' INT TERM
 cd "$mountpoint"
 release=./usr/lib/extension-release.d/extension-release.canaveral-runtime-$id
 [ -f "$release" ] && [ ! -L "$release" ]
