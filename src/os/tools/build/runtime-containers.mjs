@@ -25,15 +25,18 @@ import { fileURLToPath } from 'node:url';
 
 const id = 'containers';
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
-/// The pins are in the same checkout, or in the one that the lab mounts apart.
+/// The pins belong to the checkout that canaverald comes from: the one that
+/// somebody names, this one, or the one that the lab mounts apart.
 export function pinsFile(
+  named = process.env.CANAVERAL_CORE_SRC,
   own = here('../../../..'),
-  core = process.env.CANAVERAL_CORE_SRC ?? '/core',
+  mounted = '/core',
 ) {
   const file = 'src/core/compute/backends/container/runtime-pins.json';
-  const found = [own, core].map((root) => join(root, file)).find((path) => existsSync(path));
+  const roots = named ? [named] : [own, mounted];
+  const found = roots.map((root) => join(root, file)).find((path) => existsSync(path));
   if (!found) {
-    throw new Error(`No ${file} in this checkout or in ${core}`);
+    throw new Error(`No ${file} in ${roots.join(' or ')}`);
   }
   return found;
 }
@@ -92,8 +95,10 @@ async function download(pin, folder) {
     if (!answer.ok) {
       throw new Error(`${pin.url}: ${answer.status}`);
     }
-    writeFileSync(`${path}.new`, checked(pin, Buffer.from(await answer.arrayBuffer())));
-    renameSync(`${path}.new`, path);
+    // Another build can use the same folder.
+    const part = `${path}.${process.pid}.new`;
+    writeFileSync(part, checked(pin, Buffer.from(await answer.arrayBuffer())));
+    renameSync(part, path);
   }
   checked(pin, readFileSync(path));
   return path;

@@ -56,15 +56,20 @@ test('a release gets the programs that Canaveral pins, with the sources of the s
   assert.throws(() => inputs('arm64', pins, { sources: old }), /no source of containerd/);
 });
 
-test('the pins come from this checkout, or from the one that the lab mounts apart', (t) => {
+test('the pins come from the checkout that is named, this one, or the one of the lab', (t) => {
   const { dir, write } = folder(t);
   const file = 'src/core/compute/backends/container/runtime-pins.json';
-  assert.deepEqual(JSON.parse(readFileSync(pinsFile(), 'utf8')), pins);
+  const at = (name) => join(dir, name);
+  const find = (named) => pinsFile(named, at('os'), at('core'));
+  assert.deepEqual(JSON.parse(readFileSync(pinsFile(''), 'utf8')), pins);
   write(`core/${file}`);
-  assert.equal(pinsFile(join(dir, 'os'), join(dir, 'core')), join(dir, 'core', file));
+  assert.equal(find(''), at(`core/${file}`));
   write(`os/${file}`);
-  assert.equal(pinsFile(join(dir, 'os'), join(dir, 'core')), join(dir, 'os', file));
-  assert.throws(() => pinsFile(dir, dir), /No .*runtime-pins\.json in this checkout/);
+  assert.equal(find(''), at(`os/${file}`));
+  // The pins of another checkout would not fit the canaverald from that one.
+  assert.throws(() => find(at('other')), /No .*runtime-pins\.json in .*other$/);
+  write(`other/${file}`);
+  assert.equal(find(at('other')), at(`other/${file}`));
 });
 
 test('a download that is not the pinned file is refused', () => {
