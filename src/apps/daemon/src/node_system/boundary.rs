@@ -594,9 +594,6 @@ where
         }
         let lock = fs::File::create(self.path(SETTINGS_LOCK))?;
         lock.lock()?;
-        if self.restart_asked()?.is_some() {
-            return Ok(Answer::Busy);
-        }
         let accepted = self
             .text_if_there(RUNTIMES_ACCEPTED, FILE_BYTES)?
             .unwrap_or_default();
@@ -604,6 +601,9 @@ where
         let operation = new.operation_id.to_string();
         if accepted.contains(&operation) {
             return Ok(Answer::Accepted);
+        }
+        if self.restart_asked()?.is_some() {
+            return Ok(Answer::Busy);
         }
         let known = self.runtimes()?;
         let old = self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)?;
@@ -1043,6 +1043,9 @@ mod tests {
 
         fs::write(root.path().join(RESTARTS), "").unwrap();
         assert_eq!(choose(BOOT, &["vms"]).unwrap(), Answer::Busy);
+        // The accepted one still says so while its own restart is near.
+        operation.set(before);
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Accepted);
         write("proc/cmdline", "ro canaveral.state=disk\n");
         assert_eq!(boundary.status().unwrap().runtimes, None);
     }
