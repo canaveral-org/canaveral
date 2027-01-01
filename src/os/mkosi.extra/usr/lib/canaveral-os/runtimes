@@ -68,8 +68,18 @@ both() { # the ids that are in both lists
 kept() {
   if [ "$(both "$2" "$1")" = "$2" ]; then echo "$2"; else echo "$1"; fi
 }
+# Whether /run has the room that systemd asks for before it reads its units again.
+roomy() {
+  room=$(findmnt -rn -b -o AVAIL,INO.TOTAL,INO.AVAIL -T "$run") || return 0
+  # shellcheck disable=SC2086 # three numbers
+  set -- $room
+  # Zero inodes in all means that nothing limits them.
+  [ "${1:-0}" -ge 16777216 ] && { [ "${2:-0}" = 0 ] || [ "${3:-0}" -ge 64 ]; }
+}
 problem() {
   say "$1: $2"
+  # Almost anything fails without room, so nobody knows whose fault it is.
+  roomy || tight=true
   # A full /run changes nothing about what follows.
   echo "$1 $2" >>"$live/problems" || noted=false
 }
@@ -460,6 +470,8 @@ prepare() {
     offer "$good" || :
   fi
   echo "$selected" >"$live/selected"
+  # /run can have room again when the others are tried.
+  [ "$tight" = false ] || echo yes >"$live/tight"
 }
 
 # Whether the service of ID is up, or did its work when it is made to run once. One
@@ -557,6 +569,7 @@ health() { # trial or working
   mode=$1 noted=true
   mkdir -p "$live" || noted=false
   before=$(cat "$live/problems" 2>/dev/null) || before=
+  [ ! -e "$live/tight" ] || tight=true
   # A failure to write after ":" would end the shell.
   true >"$live/problems" || noted=false
   true >"$live/active" || noted=false
@@ -659,6 +672,9 @@ health() { # trial or working
     # The next try of this release goes without the new ones that did not work.
     # shellcheck disable=SC2086 # one word for each id
     [ -z "$gone" ] || set_aside $gone || say "cannot set these aside:$gone"
+    [ "$tight" = false ] || {
+      say "/run is almost full, so this says nothing about release $running"; return 11
+    }
     return 1
   fi
   if [ -n "$selected" ]; then
@@ -722,9 +738,6 @@ fetch_chosen() {
   before=$(cat "$live/problems" 2>/dev/null) || before=
   : >"$live/problems"
   [ -e "$live/active" ] || : >"$live/active"
-  # Whoever chooses again also wants to try again, unlike the check of a start.
-  [ -e "$live/by-itself" ] || again=true
-  rm -f "$live/by-itself"
   # From now on an empty file is a choice. Someone can write to it right now, and
   # an empty line at its end does no harm.
   if [ "$again" = true ] && [ -e "$choice" ] && [ ! -s "$choice" ]; then
@@ -775,10 +788,15 @@ case " $(cat /proc/cmdline) " in
     say "a system that runs from memory has no runtimes"; exit 0
     ;;
 esac
-at=$store/$version new='' good='' mode='' again=false noted=true
+at=$store/$version new='' good='' mode='' again=false noted=true tight=false
 if [ "$action" = --health ]; then
   health "$1"
   exit 0
+fi
+if [ -z "$action" ]; then
+  # Whoever chooses again also wants to try again, unlike the check of a start.
+  [ -e "$live/by-itself" ] || again=true
+  rm -f "$live/by-itself"
 fi
 [ -d "$run" ] || mkdir -m 755 "$run"
 work=$(mktemp -d "$run/runtimes.XXXXXXXX")

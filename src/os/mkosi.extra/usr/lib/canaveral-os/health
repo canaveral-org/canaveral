@@ -32,7 +32,7 @@ fail() {
 # This release works, also when the machine cannot restart now.
 restart() {
   systemctl start --no-block canaveral-os-runtimes-restart.service ||
-    say "cannot restart, so the runtimes that do not work are gone after the next start"
+    say "cannot restart, so the runtimes that do not work are gone after the next start" || :
 }
 # Starts and checks the chosen runtimes. A result of 10 asks for a restart.
 tried='' result=0

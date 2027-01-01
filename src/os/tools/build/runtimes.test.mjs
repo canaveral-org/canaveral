@@ -94,6 +94,12 @@ sed '1d; s/^/[GNUPG:] /' "$before"
   write('bin/flock', '#!/bin/sh\n', 0o755);
   // Fails while "sync-fails" is there, or from the moment that a command in it says.
   write('bin/sync', `#!/bin/sh\n[ ! -e ${dir}/sync-fails ] || ! sh ${dir}/sync-fails\n`, 0o755);
+  // The room in /run: free bytes, and the inodes in all and free.
+  write(
+    'bin/findmnt',
+    `#!/bin/sh\ncat "${dir}/room" 2>/dev/null || echo 99999999 800000 790000\n`,
+    0o755,
+  );
   write('bin/uname', '#!/bin/sh\necho x86_64\n', 0o755);
   write('bin/timeout', '#!/bin/sh\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n', 0o755);
   write(
@@ -1075,6 +1081,34 @@ test('a /run that is too full to load a service rejects no release and no runtim
   }
   rmSync(join(box.dir, 'no-reload'));
   assert.deepEqual(box.boot('2').states, { a: 'active', b: 'active' });
+});
+
+test('a runtime that fails while /run is almost full rejects no release', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  breaks(box, 'a', '2');
+  for (const [room, result] of [
+    ['16777215 800000 790000', 11],
+    ['99999999 800000 63', 11],
+    ['16777216 800000 64', 1],
+    ['16777216 0 0', 1],
+  ]) {
+    box.write('room', `${room}\n`);
+    assert.equal(box.boot('2', 'trial').result, result, room);
+  }
+  // It was full when the runtimes were offered, and has room again after that.
+  rmSync(join(box.dir, 'breaks-a-2'));
+  box.write('room', '0 800000 0\n');
+  box.write('usr/lib/canaveral-os/runtime-image', '#!/bin/sh\nexit 1\n', 0o755);
+  assert.deepEqual(box.start('2'), []);
+  rmSync(join(box.dir, 'room'));
+  assert.equal(box.health('2', 'trial'), 11);
+  assert.deepEqual(box.start('2'), []);
+  assert.equal(box.health('2', 'trial'), 1);
 });
 
 test('nothing starts a runtime again that is set aside', (t) => {
