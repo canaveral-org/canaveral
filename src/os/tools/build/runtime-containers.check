@@ -1,9 +1,13 @@
 #!/bin/sh
 # Whether containers can run on this release: every program starts, and on a
-# machine that runs work its services stay up and a small container runs. The system
-# gives this half a minute.
+# machine that runs work its services stay up and a small container runs. The
+# system gives this half a minute.
 set -eu
-bin=/usr/lib/canaveral-runtimes/containers/bin
+# The clock can change while this looks.
+up() { cut -d . -f 1 /proc/uptime; }
+end=$(($(up) + 27))
+own=/usr/lib/canaveral-runtimes/containers
+bin=$own/bin
 version=$("$bin/containerd" --version)
 echo "$version"
 "$bin/ctr" --version
@@ -12,45 +16,24 @@ echo "$version"
 # The programs are the ones that its receipt names, as the services will ask. The
 # executor also wants containerd to answer with the version in it.
 version=${version#* v}
-grep -Fq "\"version\":\"${version%% *}\"" "${bin%/bin}/receipt.json"
+grep -Fq "\"version\":\"${version%% *}\"" "$own/receipt.json"
 core=/usr/lib/canaveral-core/canaverald
-[ ! -x "$core" ] ||
-  CANAVERAL_RUNTIME_DIRECTORY=${bin%/containers/bin} "$core" host-runtime fetch
+[ ! -x "$core" ] || CANAVERAL_RUNTIME_DIRECTORY=${own%/*} "$core" host-runtime fetch
 # This file is only there when this machine runs work.
 [ -e /run/canaveral-os/workloads.env ] || exit 0
-# The clock can change while this looks.
-up() { cut -d . -f 1 /proc/uptime; }
-end=$(($(up) + 24))
-ctr() { # SECONDS ARGUMENT...
-  limit=$1; shift
-  timeout "$limit" "$bin/ctr" --address /run/canaveral-containerd/containerd.sock --namespace canaveral-check "$@"
+ctr() { # It has the time that is left.
+  left=$((end - $(up)))
+  [ "$left" -gt 0 ] && timeout "$left" "$bin/ctr" --address /run/canaveral-containerd/containerd.sock \
+    --namespace canaveral-check "$@"
 }
-root=/run/canaveral-check
-# Also what a check that was cut off left. A snapshot goes before its parent.
-tidy() {
-  ctr 2 tasks delete --force check || :
-  ctr 2 containers delete check || :
-  umount "$root" || :
-  for name in layer base new; do ctr 2 snapshots --snapshotter overlayfs remove "$name" || :; done
-} >/dev/null 2>&1
-# Runs a container like the real ones: on a writable layer above another one. Its
-# programs are those of the system, so it needs no image.
+# Runs a container as the real ones run, from an image with only empty folders.
+# Its programs are those of the system.
+image=canaveral.local/check:1
 runs() {
-  tidy
-  mkdir -p "$root" &&
-    ctr 3 snapshots --snapshotter overlayfs prepare new >/dev/null &&
-    ctr 3 snapshots --snapshotter overlayfs commit base new &&
-    ctr 3 snapshots --snapshotter overlayfs prepare layer base >/dev/null &&
-    layer=$(ctr 3 snapshots --snapshotter overlayfs mounts "$root" layer) &&
-    case $layer in "mount -t overlay "*) ;; *) false ;; esac &&
-    sh -c "$layer" &&
-    mkdir "$root/usr" "$root/proc" "$root/dev" "$root/sys" &&
-    ln -s usr/bin "$root/bin" && ln -s usr/lib "$root/lib" && ln -s usr/lib64 "$root/lib64" &&
-    ctr 4 run --rm --null-io --rootfs --runc-binary "$bin/runc" \
-      --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$root" check /usr/bin/sh -c 'echo works >/written' &&
-    grep -qx works "$root/written" && ran=0 || ran=1
-  tidy
-  return "$ran"
+  ctr images import --snapshotter overlayfs "$own/check.tar" >/dev/null &&
+    ctr run --rm --null-io --snapshotter overlayfs --runc-binary "$bin/runc" \
+      --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$image" check \
+      /usr/bin/sh -c 'echo works >/written && read -r all </written && [ "$all" = works ]'
 }
 ready=0
 last=
@@ -61,18 +44,20 @@ while [ "$(up)" -lt "$end" ]; do
   for name in network mesh keeper containerd executor; do
     systemctl is-active --quiet "canaveral-$name.service" || why="canaveral-$name does not stay up"
   done
-  # Containers need this one of its parts, which it can lack and still answer.
-  [ -n "$why" ] || ctr 5 snapshots --snapshotter overlayfs list >/dev/null 2>&1 ||
-    why="containerd cannot keep the files of containers"
-  if [ -z "$why" ]; then
+  if [ -n "$why" ]; then
+    ready=0 last=$why
+  elif [ "$ready" -lt 4 ]; then
     ready=$((ready + 1))
-    if [ "$ready" -ge 5 ]; then
-      ! runs || exit 0
-      ready=0 last="containerd cannot run a container"
-    fi
+  elif runs; then
+    ctr images remove "$image" >/dev/null || :
+    exit 0
   else
-    ready=0
-    last=$why
+    ready=0 last="containerd cannot run a container"
+    # Also what a check that was cut off left.
+    {
+      ctr tasks delete --force check || :
+      ctr containers delete check || :
+    } >/dev/null 2>&1
   fi
   sleep 1
 done

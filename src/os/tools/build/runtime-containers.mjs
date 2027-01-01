@@ -16,6 +16,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -130,6 +131,51 @@ function licensesOf({ name, version, text }, archive) {
   });
 }
 
+/// An image with only empty folders, for the container that the check runs. It is
+/// the same for everyone who makes it.
+export function checkImage(arch, folder, output) {
+  const blobs = join(folder, 'image/blobs/sha256');
+  mkdirSync(blobs, { recursive: true });
+  const fixed =
+    '-c --format=ustar --sort=name --mtime=@0 --mode=u=rwX,go=rX --owner=0 --group=0 --numeric-owner';
+  const pack = (from, to) =>
+    execFileSync('tar', fixed.split(' ').concat('-f', to, '-C', from, '.'));
+  const layer = join(folder, 'layer');
+  for (const name of ['dev', 'proc', 'sys', 'usr']) {
+    mkdirSync(join(layer, name), { recursive: true });
+  }
+  for (const name of ['bin', 'lib', 'lib64']) {
+    symlinkSync(`usr/${name}`, join(layer, name));
+  }
+  pack(layer, join(folder, 'layer.tar'));
+  const blob = (kind, content) => {
+    const digest = sha256(content);
+    writeFileSync(join(blobs, digest), content);
+    const mediaType = `application/vnd.oci.image.${kind}`;
+    return { mediaType, digest: `sha256:${digest}`, size: content.length };
+  };
+  const text = (kind, value) => blob(kind, Buffer.from(JSON.stringify(value)));
+  const files = blob('layer.v1.tar', readFileSync(join(folder, 'layer.tar')));
+  const config = text('config.v1+json', {
+    architecture: arch === 'arm64' ? 'arm64' : 'amd64',
+    os: 'linux',
+    config: {},
+    rootfs: { type: 'layers', diff_ids: [files.digest] },
+  });
+  const mediaType = 'application/vnd.oci.image.manifest.v1+json';
+  const manifest = text('manifest.v1+json', {
+    schemaVersion: 2,
+    mediaType,
+    config,
+    layers: [files],
+  });
+  const annotations = { 'io.containerd.image.name': 'canaveral.local/check:1' };
+  const root = (name, value) => writeFileSync(join(folder, 'image', name), JSON.stringify(value));
+  root('oci-layout', { imageLayoutVersion: '1.0.0' });
+  root('index.json', { schemaVersion: 2, manifests: [{ ...manifest, annotations }] });
+  pack(join(folder, 'image'), output);
+}
+
 async function make(version, arch, folder, downloads) {
   const { engine, runc, sources } = inputs(
     arch,
@@ -167,6 +213,7 @@ async function make(version, arch, folder, downloads) {
     );
     writeFileSync(join(own, 'check'), readFileSync(here('runtime-containers.check')));
     chmodSync(join(own, 'check'), 0o755);
+    checkImage(arch, join(tree, 'check'), join(own, 'check.tar'));
     const links = sources.map(({ name, version: of, url }) => `  ${name} ${of}: ${url}\n`).join('');
     const all = sources.flatMap((source, index) => licensesOf(source, texts[index]));
     writeFileSync(

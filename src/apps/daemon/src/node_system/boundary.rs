@@ -580,6 +580,9 @@ where
             virtualization: self.path("sys/class/misc/kvm").exists(),
             memory: memory / 1024,
             disk: space.blocks_available() * space.fragment_size() / (1 << 20),
+            images: self
+                .path("var/lib/canaveral-containers/cache.ext4")
+                .exists(),
         };
         Ok(runtimes::read(
             report.as_deref().unwrap_or(r#"{"runtimes":[]}"#),

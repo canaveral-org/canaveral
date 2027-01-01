@@ -132,6 +132,9 @@ mod machine {
         pub(crate) virtualization: bool,
         pub(crate) memory: u64,
         pub(crate) disk: u64,
+        /// The file system for images from an earlier choice, which the
+        /// runtime for containers uses again. It needs no more room then.
+        pub(crate) images: bool,
     }
 
     pub(crate) fn read(
@@ -165,7 +168,11 @@ mod machine {
                     // What works lacks nothing. What is chosen can have its
                     // room already, but the machine can have changed since.
                     unavailable: needs.filter(|_| entry.state != "active").and_then(|needs| {
-                        let disk = if chosen { u64::MAX } else { has.disk };
+                        let disk = if chosen || (has.images && entry.id == CONTAINERS) {
+                            u64::MAX
+                        } else {
+                            has.disk
+                        };
                         lacks(needs, Has { disk, ..has })
                     }),
                     id: entry.id,
@@ -301,6 +308,7 @@ mod machine {
                 virtualization: false,
                 memory: 2000,
                 disk: 400,
+                images: false,
             };
             let found = read(report, Some("containers\nlater\n"), has).unwrap();
             assert!(found.iter().all(Runtime::valid));
@@ -335,6 +343,20 @@ mod machine {
                 ..has
             };
             assert_eq!(read(report, None, able).unwrap()[2].unavailable, None);
+            // Someone can take containers out and choose them again. Their file
+            // system stays, so that takes no more room. Others get nothing of it.
+            let large = r#"{"runtimes":[
+                {"id":"containers","state":"available","description":{"needs":{"diskMiB":7680}}},
+                {"id":"vms","state":"available","description":{"needs":{"diskMiB":7680}}}]}"#;
+            let lacks = |images| {
+                let found = read(large, Some("\n"), Has { images, ..able }).unwrap();
+                found
+                    .iter()
+                    .map(|runtime| runtime.unavailable.is_some())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(lacks(false), [true, true]);
+            assert_eq!(lacks(true), [false, true]);
             // However much the system says, the report still fits.
             let many: Vec<_> = (0..40)
                 .map(|n| {

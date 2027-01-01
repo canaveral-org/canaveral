@@ -7,7 +7,15 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checked, inputs, licenses, pinsFile, programs, unnamed } from './runtime-containers.mjs';
+import {
+  checkImage,
+  checked,
+  inputs,
+  licenses,
+  pinsFile,
+  programs,
+  unnamed,
+} from './runtime-containers.mjs';
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const read = (path) => readFileSync(at(path), 'utf8');
@@ -100,6 +108,38 @@ test('each license text is there once, with everybody who uses it', () => {
   assert.match(text, /\ntwo\n\nBSD\n/);
 });
 
+test('the image for the check is complete and always the same', (t) => {
+  const { dir } = folder(t);
+  for (const [arch, architecture] of [
+    ['arm64', 'arm64'],
+    ['x86-64', 'amd64'],
+  ]) {
+    const [one, two] = ['one', 'two'].map((name) => {
+      const file = join(dir, `${name}-${arch}.tar`);
+      checkImage(arch, join(dir, name, arch), file);
+      return file;
+    });
+    assert.deepEqual(readFileSync(one), readFileSync(two));
+    const get = (path) => spawnSync('tar', ['-xO', '-f', one, `./${path}`]).stdout;
+    const blob = ({ digest, size }) => {
+      const content = get(`blobs/${digest.replace(':', '/')}`);
+      assert.equal(content.length, size);
+      assert.equal(digest, `sha256:${createHash('sha256').update(content).digest('hex')}`);
+      return content;
+    };
+    const [named] = JSON.parse(get('index.json')).manifests;
+    const name = named.annotations['io.containerd.image.name'];
+    assert.ok(read('runtime-containers.check').includes(`\nimage=${name}\n`));
+    const { config, layers } = JSON.parse(blob(named));
+    const about = JSON.parse(blob(config));
+    assert.equal(about.architecture, architecture);
+    assert.deepEqual(about.rootfs.diff_ids, [layers[0].digest]);
+    const { stdout } = spawnSync('tar', ['-t'], { input: blob(layers[0]), encoding: 'utf8' });
+    assert.match(stdout, /^\.\/usr\/$/m);
+    assert.match(stdout, /^\.\/lib64$/m);
+  }
+});
+
 test('the check wants every program, and on a machine that runs work also its services', (t) => {
   const { dir, write } = folder(t);
   write(
@@ -112,15 +152,7 @@ test('the check wants every program, and on a machine that runs work also its se
   const bin = 'usr/lib/canaveral-runtimes/containers/bin';
   const works = `#!/bin/sh\necho "\${0##*/} $*" >> ${dir}/ran\n`;
   const version = '[ "$1" != --version ] || echo "containerd example.com/v2 v2.3.1 abc"\n';
-  // This one also does what the check asks of a container.
-  const root = `${dir}/run/canaveral-check`;
-  const container = `case " $* " in
-  *' mounts '*) echo "mount -t overlay overlay ${root} -o lowerdir=a" ;;
-  *' run '*) echo works > ${root}/written ;;
-esac\n`;
-  const good = (name) => works + ({ containerd: version, ctr: container }[name] ?? '');
-  write('bin/mount', `#!/bin/sh\necho mounted >> ${dir}/mounts\n`, 0o755);
-  write('bin/umount', '#!/bin/sh\nrm -rf "$1"\n', 0o755);
+  const good = (name) => works + (name === 'containerd' ? version : '');
   for (const name of programs) {
     write(`${bin}/${name}`, good(name), 0o755);
   }
@@ -186,28 +218,34 @@ esac\n`;
     refuses(new RegExp(`canaveral-${name} does not stay up`));
     write('bin/systemctl', looks);
   }
-  // It can answer without the part that containers need.
-  write(`${bin}/ctr`, `${works}case " $* " in *' overlayfs '*) exit 1 ;; esac\n`, 0o755);
-  refuses(/containerd cannot keep the files of containers/);
-  // Everything answers, and still no container starts.
-  for (const part of ['prepare layer', 'commit', 'run']) {
-    const broken = `${works}case " $* " in *' ${part} '*) exit 1 ;; esac\n${container}`;
-    write(`${bin}/ctr`, broken, 0o755);
+  // Everything is up, and still no container starts.
+  for (const part of ['images import', 'run']) {
+    write(`${bin}/ctr`, `${works}case " $* " in *' ${part} '*) exit 1 ;; esac\n`, 0o755);
     refuses(/containerd cannot run a container/);
   }
-  // A layer without one below it is no overlay, and a container can also end
-  // without having done anything.
-  for (const [was, is] of [
-    ['-t overlay', '-t bind'],
-    ['echo works', 'echo'],
-  ]) {
-    write(`${bin}/ctr`, works + container.replace(was, is), 0o755);
-    refuses(/containerd cannot run a container/);
-  }
-  write(`${bin}/ctr`, good('ctr'), 0o755);
-  rmSync(join(dir, 'mounts'));
+  // What an earlier check left goes, and the next try works.
+  const left = `case " $* " in
+  *' containers delete '*) rm -f ${dir}/left ;;
+  *' run '*) [ ! -e ${dir}/left ] ;;
+esac\n`;
+  write(`${bin}/ctr`, works + left, 0o755);
+  write('left');
   assert.equal(check().status, 0);
-  assert.ok(existsSync(join(dir, 'mounts')) && !existsSync(root));
+  // A slow machine works too, and the check says so before its time is over.
+  const waits = (seconds) =>
+    `${works}echo "$((${now} + ${seconds})).52 90.11" > ${dir}/proc/uptime\n`;
+  const since = () => Number.parseInt(readFileSync(join(dir, 'proc/uptime'), 'utf8'), 10);
+  for (const [seconds, status] of [
+    [6, 0],
+    [14, 1],
+  ]) {
+    write(`${bin}/ctr`, waits(seconds), 0o755);
+    const begun = since();
+    assert.equal(check().status, status, `${seconds} seconds`);
+    if (status === 0) {
+      assert.ok(since() - begun < 30);
+    }
+  }
   for (const name of programs) {
     write(`${bin}/ctr`, good('ctr'), 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);
