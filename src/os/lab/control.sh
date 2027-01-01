@@ -299,10 +299,11 @@ expect "the operator hears what to do" "$out" 'Drain it first'
 version=$(cvl "node show $id" | tr -d '\r' | grep '^{' | jq -r .version)
 cvl "node drain $id --version $version" >/dev/null || die "the machine does not drain"
 # A container that canaverald does not know about, such as a left-over one.
+refuse "taking it without the cluster" in_use $direct choose-runtimes "$machine" --none
+expect "the operator hears who knows" "$out" 'only the cluster'
 run "mkdir -p /sys/fs/cgroup/canaveral-executor/left && { sleep 3000 & echo \$! > /sys/fs/cgroup/canaveral-executor/left/cgroup.procs; }" || die "cannot start a container"
 refuse "taking it while a container runs" in_use node choose-runtimes "$id" --none
 expect "the operator hears why" "$out" 'container'
-refuse "the same without the cluster" in_use $direct choose-runtimes "$machine" --none
 expect "the runtime stays chosen" "$(run "cat /var/lib/canaveral-os/runtimes.conf")" '^containers'
 run "echo 1 > /sys/fs/cgroup/canaveral-executor/left/cgroup.kill" || die "cannot stop the container"
 sleep 1

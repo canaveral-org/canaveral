@@ -594,6 +594,13 @@ where
         }
         let known = self.runtimes()?;
         let old = self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)?;
+        // More than this reads would be lost.
+        if old
+            .as_ref()
+            .is_some_and(|old| old.len() as u64 >= FILE_BYTES)
+        {
+            return Ok(Answer::Refused);
+        }
         match runtimes::is_chosen(&new.replaces, old.as_deref(), &known) {
             Some(true) => {}
             Some(false) => return Ok(Answer::Changed),
@@ -987,6 +994,10 @@ mod tests {
             );
         }
         assert_eq!(file().unwrap(), "containers\nvms\n");
+        let long = "containers\nvms\n".to_owned() + &"\n".repeat(FILE_BYTES as usize) + "late\n";
+        write(RUNTIMES_CHOICE, &long);
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
+        write(RUNTIMES_CHOICE, "containers\nvms\n");
 
         // What still runs something stays, and the other one can go.
         let guests = "sys/fs/cgroup/canaveral.slice/canaveral-vm.slice/cgroup.events";

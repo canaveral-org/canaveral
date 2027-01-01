@@ -6,7 +6,8 @@
 #   runtimes --stage VERSION   the same for a release that an update brings.
 #                              Prints the reason when that is not possible
 #   runtimes --offer           only find out what the running release offers, on a
-#                              machine where nothing is chosen
+#                              machine where nothing is chosen. Starts the fetch
+#                              again when one did not bring what is chosen
 #   runtimes --prune VERSION...   forget what belongs to any other release
 #   runtimes --prepare         offer the checked ones to systemd-sysext
 #   runtimes --health trial|working   try the active ones
@@ -801,10 +802,21 @@ fetch_chosen() {
 # Nobody can choose what the machine does not show. The updater holds its lock and
 # runs this each time. The files of a release stay the same, so once is enough.
 show_offer() {
-  [ ! -d "$live/descriptions" ] || [ -e "$live/lacking" ] || return 0
-  # A choice brings the descriptions too, and only a person starts that again.
-  chosen=$(choices) && [ -z "$chosen" ] || return 0
+  chosen=$(choices) || return 0
   mkdir -p "$live"
+  if [ "$chosen" != "$(ids "$at/next/ids")" ]; then
+    # The server was away when someone chose, or after a power cut.
+    case $(systemctl show -p ActiveState canaveral-os-runtimes.service) in
+      *=inactive | *=failed)
+        true >"$live/by-itself" && systemctl start --no-block canaveral-os-runtimes.service ||
+          rm -f "$live/by-itself"
+        ;;
+    esac
+    return 0
+  fi
+  # A choice brings the descriptions too, and only a person starts that again.
+  [ -z "$chosen" ] || return 0
+  [ ! -d "$live/descriptions" ] || [ -e "$live/lacking" ] || return 0
   for file in problems active; do [ -e "$live/$file" ] || : >"$live/$file"; done
   stage || {
     say "$why"
@@ -859,6 +871,6 @@ case $action in
   --offer) show_offer ;;
   --prepare) [ ! -d "$at" ] || prepare ;;
   *)
-    sed -n '5,12p' "$0" >&2; exit 2
+    sed -n '5,13p' "$0" >&2; exit 2
     ;;
 esac

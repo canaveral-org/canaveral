@@ -6,7 +6,7 @@ use super::{
     system::{asked, looked, own, replied, wants},
     *,
 };
-use crate::node_system::{self, Answer, AskFailure, Outcome, direct::Operator};
+use crate::node_system::{self, Answer, AskFailure, Outcome, direct::Operator, runtimes};
 use axum::{
     Router,
     extract::{Extension, FromRequestParts, Path},
@@ -80,6 +80,17 @@ async fn answer(
     };
     if !looks {
         tracing::info!(operator, ?request, "an operator asks something directly");
+    }
+    if let node_system::Request::ChooseRuntimes(choice) = &request {
+        // A stopped virtual machine has its place here, and nothing on the
+        // machine shows that.
+        let needed = [runtimes::CONTAINERS, runtimes::VMS];
+        let gone = |id: &&String| needed.contains(&id.as_str()) && !choice.runtimes.contains(id);
+        if let Some(id) = choice.replaces.iter().find(gone) {
+            return Ok(replied(&Outcome::Answered(Answer::InUse(format!(
+                "{id}: only the cluster knows what still needs it. Take it away without --direct."
+            )))));
+        }
     }
     let outcome = match node_system::ask(&socket, request).await {
         Ok(answer) => Outcome::Answered(answer),

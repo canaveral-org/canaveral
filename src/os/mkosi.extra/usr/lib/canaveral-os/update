@@ -378,8 +378,7 @@ if ! /usr/lib/systemd/systemd-sysupdate --definitions="$work/definitions" update
 fi
 # From here on nobody can change the settings until the restart is on its way.
 lock_settings
-# Somebody can choose other runtimes during the download. The machine also looks
-# after each start, so this does not go on for ever.
+# Somebody can choose other runtimes during the download.
 for _ in 1 2 3 4 5; do
   if changed || staged; then break; fi
   exec 8>&-
@@ -389,6 +388,11 @@ done
 if changed; then
   take_back
   look_again
+fi
+if ! staged; then
+  take_back
+  look_around
+  give_up "Release $next is not installed, because the choice of runtimes kept changing. This machine keeps running release $running and tries again later."
 fi
 if [ "$older" = true ]; then
   # In this order, so that a power cut in between gives it no second round of tries.

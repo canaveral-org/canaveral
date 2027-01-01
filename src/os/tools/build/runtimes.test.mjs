@@ -1476,9 +1476,19 @@ test('a look at what is offered leaves a choice to whoever made it', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'] });
   box.choose('a');
-  assert.equal(box.run('1', '--offer').status, 0);
+  const asked = () => existsSync(join(box.dir, 'asked-systemd'));
+  const offer = () => assert.equal(box.run('1', '--offer').status, 0);
+  offer();
   assert.equal(box.set('1', 'next'), null);
-  assert.ok(!existsSync(join(box.dir, 'asked')));
+  assert.ok(!existsSync(join(box.dir, 'asked')) && !asked());
+  // When the fetch failed, for example without a server, it starts again.
+  box.write('state-canaveral-os-runtimes.service', 'ActiveState=failed\n');
+  offer();
+  assert.equal(box.read('asked-systemd'), 'start --no-block canaveral-os-runtimes.service\n');
+  box.fetch('1');
+  rmSync(join(box.dir, 'asked-systemd'));
+  offer();
+  assert.ok(!asked());
 });
 
 test('an update does not wait for the offer of its release when nothing is chosen', (t) => {
