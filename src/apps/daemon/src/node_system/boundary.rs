@@ -94,6 +94,8 @@ const SETTINGS_LOCK: &str = "run/canaveral-os/update-settings.lock";
 /// Holds the operation that asked for a restart. It goes away with the
 /// restart, because it is in memory.
 const RESTARTS: &str = "run/canaveral-os/restart";
+/// Whoever asks for a restart or a shutdown holds it until that is on its way.
+const RESTART_LOCK: &str = "run/canaveral-os/restart.lock";
 /// A restart that did not happen by then never will, so another may be asked.
 const RESTART_WAIT: Duration = Duration::from_secs(300);
 const FILE_BYTES: u64 = 16 * 1024;
@@ -382,7 +384,6 @@ where
             found => found?.modified()?.elapsed().unwrap_or_default(),
         };
         if age > RESTART_WAIT {
-            fs::remove_file(self.path(RESTARTS))?;
             return Ok(None);
         }
         self.text(RESTARTS).map(Some)
@@ -450,6 +451,9 @@ where
             return Ok(Answer::Changed);
         }
         let operation = order.operation_id.to_string();
+        // The system asks for a restart by itself with this lock.
+        let lock = fs::File::create(self.path(RESTART_LOCK))?;
+        lock.lock()?;
         if let Some(asked) = self.restart_asked()? {
             return Ok(if asked == operation {
                 Answer::Accepted
@@ -457,11 +461,8 @@ where
                 Answer::Busy
             });
         }
-        // Only one of two requests at the same time creates the file.
-        match fs::File::create_new(self.path(RESTARTS)) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(Answer::Busy),
-            file => file?.write_all(operation.as_bytes())?,
-        }
+        // One that did not happen can still be there.
+        fs::write(self.path(RESTARTS), &operation)?;
         if (self.start)(unit) {
             return Ok(Answer::Accepted);
         }

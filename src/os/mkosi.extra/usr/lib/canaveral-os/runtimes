@@ -825,7 +825,6 @@ fetch_chosen() {
     case " $needed " in *" $id "*) ;; *) printf '%s\n' "$before" | grep "^$id " >>"$live/problems" || : ;; esac
   done
   describe "$at/$(named next)" || :
-  report "$chosen"
   # shellcheck disable=SC2086 # one word for each id
   wanted=$(printf '%s\n' $needed)
   for version in $(waiting); do
@@ -838,6 +837,8 @@ fetch_chosen() {
       exit 1
     }
   done
+  # Only now the next start has them, whichever release that is of.
+  report "$chosen"
   # From here on nobody can choose until the restart is on its way.
   exec 8>"$run/update-settings.lock"
   flock 8

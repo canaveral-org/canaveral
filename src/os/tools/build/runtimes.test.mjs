@@ -1625,6 +1625,27 @@ test('a shutdown that somebody asked for stays one when a fetch ends', (t) => {
   assert.equal(box.read(marker), 'runtimes\n');
 });
 
+test('a runtime starts with the next restart only once the release of that start has it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  assert.equal(box.run('1', '--offer').status, 0);
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  const pull = box.read('usr/lib/systemd/systemd-pull');
+  const during = join(box.dir, 'during');
+  box.write(
+    'usr/lib/systemd/systemd-pull',
+    pull.replace(
+      '\n',
+      `\ncase "$4" in *_2.runtime-a*.raw) cat ${box.dir}/run/canaveral-os/runtimes.json > ${during} || : > ${during} ;; esac\n`,
+    ),
+    0o755,
+  );
+  assert.equal(box.run('1').status, 0);
+  assert.ok(existsSync(during) && !box.read('during').includes('"chosen"'));
+  assert.equal(box.states().a, 'chosen');
+});
+
 test('an update that holds the lock also takes a new choice of what was set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });
