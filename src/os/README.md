@@ -44,7 +44,7 @@ canaveral node runtimes NODE
 canaveral node choose-runtimes NODE --runtime ID...
 ```
 
-A choice replaces the one before, and `--none` takes all of them away. The machine refuses a runtime that it lacks something for and says what. It also keeps one that something still uses, so drain the machine before you take a runtime away.
+A choice replaces the one before, and `--none` takes all of them away. The machine refuses a runtime that it lacks something for and says what. It also keeps one that something still uses, so drain the machine before you take a runtime away, and undrain it after the restart.
 
 The choice is in `/var/lib/canaveral-os/runtimes.conf`, one id on each line. To change it on the machine itself, write it in one step, so that a power cut leaves the old choice or the new one:
 

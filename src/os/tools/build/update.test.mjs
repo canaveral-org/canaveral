@@ -696,13 +696,14 @@ test('disk updates stage chosen runtimes before asking sysupdate to install a bo
 });
 
 test('runtimes that somebody chooses during the download of an update come with it', (t) => {
-  const { write, settings, list, update, read } = machine(t);
+  const { dir, write, settings, list, update, read } = machine(t);
   settings(['track=dev', 'restart=no']);
   list('canaveral-dev_20261228.1.boot-x86-64.efi', future);
   const conf = 'var/canaveral-os/runtimes.conf';
+  const ids = 'var/canaveral-os/runtimes/20261228.1/next';
   write(
     'os/runtimes',
-    `#!/bin/sh\n[ "$1" = --stage ] || exit 0\ncat ${conf} >> staged\n! grep -q missing ${conf} || { echo "It is missing."; exit 1; }\n`,
+    `#!/bin/sh\n[ "$1" = --stage ] || exit 0\ncat ${conf} >> staged\n! grep -q missing ${conf} || { echo "It is missing."; exit 1; }\nmkdir -p ${ids}\n{ [ ! -e other ] || cat other; rm -f other; cat ${conf}; } | head -n 1 > ${ids}/ids\n`,
     0o755,
   );
   const download = (choice) =>
@@ -723,6 +724,16 @@ test('runtimes that somebody chooses during the download of an update come with 
   result = update();
   assert.match(result.report.message, /is installed and starts/, result.says);
   assert.equal(read('staged'), 'first\nsecond\n');
+
+  // Somebody had another choice just while it was fetched.
+  rmSync(join(dir, 'efi/EFI/Linux/canaveral_20261228.1+3-0.efi'));
+  write(conf, 'first\n');
+  write('staged');
+  write('other', 'second\n');
+  download('first');
+  result = update();
+  assert.match(result.report.message, /is installed and starts/, result.says);
+  assert.equal(read('staged'), 'first\nfirst\n');
 });
 
 test('a machine that had runtimes stages them for an update, also when nothing is chosen any more', (t) => {

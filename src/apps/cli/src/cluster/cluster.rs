@@ -162,7 +162,7 @@ pub(super) enum Node {
     /// earlier choice, so name those that stay too. The machine fetches them
     /// and restarts when something changes. Work on it stops; drain it first
     /// to move that away. A runtime only goes from a drained machine that
-    /// holds no work for it.
+    /// holds no work for it. Undrain it after that restart, not before.
     ChooseRuntimes {
         #[command(flatten)]
         machine: Machine,
@@ -995,6 +995,15 @@ impl Node {
                     .filter(|runtime| runtime["chosen"] == true)
                     .map(|runtime| &runtime["id"])
                     .collect();
+                // Without the first answer, a repeat cannot tell a choice that
+                // somebody made since from the one that it was to replace.
+                let same = replaces.len() == runtime.len()
+                    && runtime.iter().all(|id| replaces.iter().any(|it| *it == id));
+                if api.operation_id.is_some() && !same {
+                    return Err(local(
+                        "this machine has another choice now than that request asked for, so nothing was sent. Look with canaveral node runtimes, and choose again without --operation-id",
+                    ));
+                }
                 let rest = json!({ "replaces": replaces, "runtimes": runtime });
                 return machine.ask(api, Ask::Runtimes(rest)).await;
             }
@@ -1374,6 +1383,18 @@ mod tests {
             node.ok().unwrap().run(&api).await.unwrap();
             let body = json!({"bootId": BOOT, "replaces": ["vms"], "runtimes": chosen});
             assert_eq!(fake.requests().pop().unwrap().body, body);
+        }
+        // A repeat does not undo what somebody chose since the first request.
+        let mut again = fake_api(&fake, directory.path());
+        again.operation_id = Some(BOOT);
+        for (now, sent) in [("vms", true), ("gpu", false)] {
+            let seen = json!([{"id": now, "chosen": true}]);
+            fake.reply("getNodeSystem", report(json!({"runtimes": seen})));
+            if sent {
+                fake.reply("setNodeRuntimes", receipt("accepted"));
+            }
+            let node = parse(&format!("node choose-runtimes --runtime vms {machine}"));
+            assert_eq!(node.ok().unwrap().run(&again).await.is_ok(), sent);
         }
         for outcome in ["in_use", "unsuitable"] {
             fake.reply("setNodeRuntimes", receipt(outcome));

@@ -92,7 +92,7 @@ impl Runtime {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) use machine::{Has, populated, read};
+pub(super) use machine::{Has, is_chosen, populated, read};
 
 #[cfg(target_os = "linux")]
 mod machine {
@@ -199,6 +199,28 @@ mod machine {
             }
         }
         Ok(runtimes)
+    }
+
+    /// Whether `seen` is all that is chosen, also what does not fit in a
+    /// report. `known` comes from `read`. `None` when a power cut emptied the
+    /// file and nobody can tell before the system has looked at it.
+    pub(crate) fn is_chosen(
+        seen: &[String],
+        choice: Option<&str>,
+        known: &[Runtime],
+    ) -> Option<bool> {
+        let mut now: Vec<&str> = match choice {
+            Some("") if known.is_empty() => return None,
+            Some("") => known
+                .iter()
+                .filter(|runtime| runtime.chosen)
+                .map(|runtime| &*runtime.id)
+                .collect(),
+            choice => chosen(choice).collect(),
+        };
+        now.sort_unstable();
+        now.dedup();
+        Some(now.len() == seen.len() && now.iter().all(|id| seen.iter().any(|seen| seen == id)))
     }
 
     /// The ids in the file with the choice.
@@ -317,6 +339,13 @@ mod machine {
             let chosen = found.iter().filter(|r| r.chosen).map(|r| &*r.id);
             assert_eq!(chosen.collect::<Vec<_>>(), ["r38", "r39"]);
             assert!(found[2].unavailable.is_some());
+            // Nobody replaces a choice that no report can show.
+            let all: String = (0..20).map(|n| format!("r{n}\n")).collect();
+            let found = read(&many, Some(&all), has).unwrap();
+            let seen: Vec<_> = found.iter().map(|r| r.id.clone()).collect();
+            assert_eq!(is_chosen(&seen, Some(&all), &found), Some(false));
+            assert_eq!(is_chosen(&[], Some(""), &[]), None);
+            assert_eq!(is_chosen(&[], Some("\n"), &[]), Some(true));
             // An empty file is what a power cut leaves.
             let kept = read(report, Some(""), able).unwrap();
             assert_eq!(

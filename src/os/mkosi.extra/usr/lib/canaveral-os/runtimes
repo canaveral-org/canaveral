@@ -846,7 +846,7 @@ case $action in
   '') fetch_chosen ;;
   --stage)
     version=$1
-    stage || {
+    stage_again || {
       # A machine without runtimes takes an update also when it cannot learn what
       # the new release offers.
       if now=$(choices) && [ -z "$now" ]; then

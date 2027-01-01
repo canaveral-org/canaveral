@@ -593,13 +593,11 @@ where
             return Ok(Answer::Busy);
         }
         let known = self.runtimes()?;
-        let chosen = known.iter().filter(|runtime| runtime.chosen);
-        if chosen.clone().count() != new.replaces.len()
-            || !chosen
-                .map(|runtime| &runtime.id)
-                .all(|id| new.replaces.contains(id))
-        {
-            return Ok(Answer::Changed);
+        let old = self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)?;
+        match runtimes::is_chosen(&new.replaces, old.as_deref(), &known) {
+            Some(true) => {}
+            Some(false) => return Ok(Answer::Changed),
+            None => return Ok(Answer::Refused),
         }
         for id in &new.runtimes {
             let Some(runtime) = known.iter().find(|runtime| runtime.id == *id) else {
@@ -625,7 +623,6 @@ where
                 )));
             }
         }
-        let old = self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)?;
         // An empty file is what a power cut leaves. An empty line means none.
         let text = new.runtimes.join("\n") + "\n";
         self.replace(RUNTIMES_CHOICE, &text)?;

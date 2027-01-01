@@ -343,16 +343,23 @@ done
 before=$previous previous=
 status downloading "Installing release $next."
 reason=
-wanted() { # An empty file and an empty line are not the same.
-  cat "$state/runtimes.conf" 2>/dev/null || :
-  echo .
+wanted() { LC_ALL=C sort -u "$state/runtimes.conf" 2>/dev/null | grep . || :; }
+# Whether release $next has what is chosen now. An empty file is what a power cut
+# leaves, and changes nothing. $missed is a choice that it goes without.
+staged() {
+  [ "$form" = boot ] || return 0
+  [ ! -e "$state/runtimes.conf" ] || [ -s "$state/runtimes.conf" ] || return 0
+  choice=$(wanted)
+  [ "$choice" = "$(cat "$state/runtimes/$next/next/ids" 2>/dev/null)" ] || [ ".$choice" = "$missed" ]
 }
 take_back() { # Without its boot file the new release does not start.
   [ "$here_before" = true ] || rm -f "$boot/canaveral_$next.efi" "$boot/canaveral_$next"+*.efi
   sync
 }
 fetch_runtimes() {
-  staged=$(wanted)
+  choice=$(wanted) missed=
+  # Without a choice it also succeeds when it finds out nothing.
+  [ -n "$choice" ] || missed=.
   [ "$form" = boot ] && { [ -s "$state/runtimes.conf" ] || [ -d "$state/runtimes" ]; } || return 0
   # A release that is installed already starts anyway, with the runtimes that it
   # has. An older one that somebody asked for does not wait for them either.
@@ -361,6 +368,7 @@ fetch_runtimes() {
     look_around
     give_up "Release $next is not installed. $reason This machine keeps running release $running."
   fi
+  [ -z "$reason" ] || missed=.$choice
 }
 # Before anything makes room, and long before the boot file.
 fetch_runtimes
@@ -370,8 +378,10 @@ if ! /usr/lib/systemd/systemd-sysupdate --definitions="$work/definitions" update
 fi
 # From here on nobody can change the settings until the restart is on its way.
 lock_settings
-# Somebody can choose other runtimes during the download.
-while ! changed && [ "$(wanted)" != "$staged" ]; do
+# Somebody can choose other runtimes during the download. The machine also looks
+# after each start, so this does not go on for ever.
+for _ in 1 2 3 4 5; do
+  if changed || staged; then break; fi
   exec 8>&-
   fetch_runtimes
   lock_settings
