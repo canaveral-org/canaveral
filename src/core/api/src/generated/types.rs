@@ -10519,6 +10519,116 @@ impl Validate for NodeRoles {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeRuntime {
+    pub chosen: bool,
+    pub id: NodeRuntimeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<NodeRuntimeNeeds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+impl Validate for NodeRuntime {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.chosen.validate().map_err(|e| e.within("chosen"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.needs.validate().map_err(|e| e.within("needs"))?;
+        validate::field(&self.reason, "reason", &[Check::MaxLength(512)])?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        validate::field(&self.state, "state", &[Check::MaxLength(64)])?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        validate::field(&self.title, "title", &[Check::MaxLength(64)])?;
+        self.title.validate().map_err(|e| e.within("title"))?;
+        validate::field(&self.unavailable, "unavailable", &[Check::MaxLength(512)])?;
+        self.unavailable.validate().map_err(|e| e.within("unavailable"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeRuntimeChoice {
+    pub boot_id: Id,
+    pub runtimes: Vec<NodeRuntimeId>,
+}
+
+impl Validate for NodeRuntimeChoice {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.boot_id.validate().map_err(|e| e.within("bootId"))?;
+        validate::field(&self.runtimes, "runtimes", &[Check::MaxItems(32), Check::UniqueItems])?;
+        self.runtimes.validate().map_err(|e| e.within("runtimes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct NodeRuntimeId(String);
+
+impl NodeRuntimeId {
+    pub const CHECKS: &'static [Check] = &[Check::MaxLength(40), Check::Pattern("^[a-z0-9][a-z0-9-]*$")];
+
+    /// The value, once it meets the contract.
+    pub fn new(value: String) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &String {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl TryFrom<String> for NodeRuntimeId {
+    type Error = Invalid;
+
+    fn try_from(value: String) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<NodeRuntimeId> for String {
+    fn from(value: NodeRuntimeId) -> Self {
+        value.0
+    }
+}
+
+impl Validate for NodeRuntimeId {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeRuntimeNeeds {
+    pub disk_mi_b: u64,
+    pub memory_mi_b: u64,
+    pub virtualization: bool,
+}
+
+impl Validate for NodeRuntimeNeeds {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.disk_mi_b, "diskMiB", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.disk_mi_b.validate().map_err(|e| e.within("diskMiB"))?;
+        validate::field(&self.memory_mi_b, "memoryMiB", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_mi_b.validate().map_err(|e| e.within("memoryMiB"))?;
+        self.virtualization.validate().map_err(|e| e.within("virtualization"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeService {
     pub description: String,
     pub name: String,
@@ -10689,6 +10799,10 @@ pub enum NodeSystemReceiptOutcome {
     Busy,
     #[serde(rename = "refused")]
     Refused,
+    #[serde(rename = "unsuitable")]
+    Unsuitable,
+    #[serde(rename = "in_use")]
+    InUse,
     #[serde(rename = "undelivered")]
     Undelivered,
     #[serde(rename = "unknown")]
@@ -10696,7 +10810,7 @@ pub enum NodeSystemReceiptOutcome {
 }
 
 impl NodeSystemReceiptOutcome {
-    pub const ALL: &'static [Self] = &[Self::Accepted, Self::Changed, Self::Unsupported, Self::Busy, Self::Refused, Self::Undelivered, Self::Unknown];
+    pub const ALL: &'static [Self] = &[Self::Accepted, Self::Changed, Self::Unsupported, Self::Busy, Self::Refused, Self::Unsuitable, Self::InUse, Self::Undelivered, Self::Unknown];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -10706,6 +10820,8 @@ impl NodeSystemReceiptOutcome {
             Self::Unsupported => "unsupported",
             Self::Busy => "busy",
             Self::Refused => "refused",
+            Self::Unsuitable => "unsuitable",
+            Self::InUse => "in_use",
             Self::Undelivered => "undelivered",
             Self::Unknown => "unknown",
         }
@@ -10727,6 +10843,8 @@ pub struct NodeSystemReport {
     pub name: String,
     pub restarting: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtimes: Option<Vec<NodeRuntime>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<NodeSystemUpdates>,
     pub version: String,
 }
@@ -10740,6 +10858,8 @@ impl Validate for NodeSystemReport {
         validate::field(&self.name, "name", &[Check::MaxLength(64)])?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.restarting.validate().map_err(|e| e.within("restarting"))?;
+        validate::field(&self.runtimes, "runtimes", &[Check::MaxItems(32)])?;
+        self.runtimes.validate().map_err(|e| e.within("runtimes"))?;
         self.updates.validate().map_err(|e| e.within("updates"))?;
         validate::field(&self.version, "version", &[Check::MaxLength(64)])?;
         self.version.validate().map_err(|e| e.within("version"))?;

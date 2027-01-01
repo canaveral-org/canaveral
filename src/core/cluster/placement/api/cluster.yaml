@@ -880,6 +880,43 @@ paths:
         '413': { $ref: '#/components/responses/Problem413' }
         '500': { $ref: '#/components/responses/Problem500' }
         '503': { $ref: '#/components/responses/Problem503' }
+  /nodes/{nodeId}/system/runtimes:
+    parameters:
+      - { $ref: '#/components/parameters/nodeId' }
+    put:
+      operationId: setNodeRuntimes
+      x-domain-binding: 'NodeLocal::NodeSystem'
+      summary: Choose the optional runtimes of one machine
+      description: Replaces the whole list of runtimes that a machine with Canaveral OS has besides its system, for example the one for containers. The machine fetches them for the version that it runs, checks who signed them and restarts when something changes. Work on it stops and is not moved away first; drain the machine for that. A runtime can only go from a drained machine that holds no work for it.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - { $ref: '#/components/parameters/OperationId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NodeRuntimeChoice' }
+      responses:
+        '200':
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NodeSystemReceipt' }
+        '400': { $ref: '#/components/responses/Problem400' }
+        '401': { $ref: '#/components/responses/Problem401' }
+        '403': { $ref: '#/components/responses/Problem403' }
+        '404': { $ref: '#/components/responses/Problem404' }
+        '405': { $ref: '#/components/responses/Problem405' }
+        '408': { $ref: '#/components/responses/Problem408' }
+        '413': { $ref: '#/components/responses/Problem413' }
+        '500': { $ref: '#/components/responses/Problem500' }
+        '503': { $ref: '#/components/responses/Problem503' }
   /nodes/{nodeId}/system/go-back:
     parameters:
       - { $ref: '#/components/parameters/nodeId' }
@@ -2161,13 +2198,58 @@ components:
         restarting:
           { type: boolean, description: True when the machine is about to restart or to shut down. }
         actions:
-          description: What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, restart-service, services, log or hardware. More can be added.
+          description: What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, runtimes, restart-service, services, log or hardware. More can be added.
           type: array
           maxItems: 32
           items: { type: string, maxLength: 64 }
         updates:
           description: Absent when this version of the system cannot update itself.
           $ref: '#/components/schemas/NodeSystemUpdates'
+        runtimes:
+          description: What this machine can have besides its system, and what became of it. Absent when this version of the system has no runtimes to choose. Empty until the machine has looked at what its version offers, which needs a track.
+          type: array
+          maxItems: 32
+          items: { $ref: '#/components/schemas/NodeRuntime' }
+    NodeRuntimeId:
+      type: string
+      maxLength: 40
+      pattern: '^[a-z0-9][a-z0-9-]*$'
+      description: The name of a runtime, for example containers or vms.
+    NodeRuntime:
+      type: object
+      additionalProperties: false
+      required: [id, state, chosen]
+      properties:
+        id: { $ref: '#/components/schemas/NodeRuntimeId' }
+        title: { type: string, maxLength: 64, description: What a person calls it. }
+        state:
+          {
+            type: string,
+            maxLength: 64,
+            description: 'available is on offer, chosen starts at the next restart, active works, and failed does not work. More states can be added.',
+          }
+        chosen:
+          {
+            type: boolean,
+            description: 'Whether somebody chose it, also when it has not started or does not work.',
+          }
+        reason: { type: string, maxLength: 512, description: Why it does not work. }
+        needs: { $ref: '#/components/schemas/NodeRuntimeNeeds' }
+        unavailable:
+          {
+            type: string,
+            maxLength: 512,
+            description: 'Why this machine cannot have it, in plain words. Absent when it can.',
+          }
+    NodeRuntimeNeeds:
+      type: object
+      additionalProperties: false
+      required: [virtualization, memoryMiB, diskMiB]
+      properties:
+        virtualization: { type: boolean, description: Needs hardware virtualization. }
+        memoryMiB: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        diskMiB:
+          { type: integer, minimum: 0, maximum: 9007199254740991, description: Free disk space. }
     NodeSystemUpdates:
       type: object
       additionalProperties: false
@@ -2232,6 +2314,20 @@ components:
         takeOlder:
           description: Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. It counts for nothing when the track is not behind. Not allowed with the track none.
           type: boolean
+    NodeRuntimeChoice:
+      type: object
+      additionalProperties: false
+      required: [bootId, runtimes]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+        runtimes:
+          description: Every runtime that the machine has from now on, so also those that it keeps. An empty list takes them all out.
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/NodeRuntimeId' }
     NodeNightHours:
       type: object
       additionalProperties: false
@@ -2503,8 +2599,19 @@ components:
       required: [outcome, message]
       properties:
         outcome:
-          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
-          enum: [accepted, changed, unsupported, busy, refused, undelivered, unknown]
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. unsuitable means that the machine cannot have a runtime that was asked for. in_use means that a runtime cannot go, because the machine still takes or holds work for it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          enum:
+            [
+              accepted,
+              changed,
+              unsupported,
+              busy,
+              refused,
+              unsuitable,
+              in_use,
+              undelivered,
+              unknown,
+            ]
         message: { type: string, description: The outcome in plain words. }
     NodeUsage:
       type: object

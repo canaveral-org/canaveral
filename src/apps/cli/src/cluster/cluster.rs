@@ -153,6 +153,26 @@ pub(super) enum Node {
         #[arg(long)]
         take_older: bool,
     },
+    /// Show what a machine with Canaveral OS can have besides its system, such
+    /// as the runtime for containers, and why it cannot have or use one.
+    Runtimes {
+        node_id: Uuid,
+    },
+    /// Choose the runtimes of a machine with Canaveral OS. This replaces the
+    /// earlier choice, so name those that stay too. The machine fetches them
+    /// and restarts when something changes. Work on it stops; drain it first
+    /// to move that away. A runtime only goes from a drained machine that
+    /// holds no work for it.
+    ChooseRuntimes {
+        #[command(flatten)]
+        machine: Machine,
+        /// The id of a runtime that `node runtimes` showed. Repeat it for more.
+        #[arg(long, required_unless_present = "none")]
+        runtime: Vec<String>,
+        /// Have no runtime at all.
+        #[arg(long, conflicts_with = "runtime")]
+        none: bool,
+    },
     /// Start the previous version of a machine with Canaveral OS again. It
     /// restarts, and does not install the present version again by itself.
     GoBack {
@@ -435,9 +455,10 @@ async fn once_as<T: 'static>(
     };
     match receipt["outcome"].as_str() {
         Some("accepted") => Ok(receipt),
-        Some("changed" | "unsupported" | "busy" | "refused" | "undelivered") => {
-            Err(Failure::Machine(receipt))
-        }
+        Some(
+            "changed" | "unsupported" | "busy" | "refused" | "unsuitable" | "in_use"
+            | "undelivered",
+        ) => Err(Failure::Machine(receipt)),
         // The machine may do it, or may have done it.
         _ => Err(Failure::Uncertain {
             operation_id: Some(id),
@@ -449,6 +470,25 @@ async fn once_as<T: 'static>(
             to: None,
             led: Default::default(),
         }),
+    }
+}
+
+/// The runtimes of a machine, as its system reported them.
+async fn runtimes(api: &Api, node: Uuid) -> Result<Value, Failure> {
+    let report = api.send(api.client.get_node_system(node)).await?;
+    match &report["system"]["runtimes"] {
+        Value::Array(runtimes) => Ok(json!({
+            "nodeId": node,
+            "state": report["state"],
+            "reportedAt": report["reportedAt"],
+            "items": runtimes,
+        })),
+        _ if report["system"].is_null() => Err(local(
+            "this machine has not reported its operating system. Only Canaveral OS has runtimes to choose",
+        )),
+        _ => Err(local(
+            "the operating system of this machine has no runtimes to choose. A newer version of Canaveral OS may have them",
+        )),
     }
 }
 
@@ -513,6 +553,7 @@ enum Ask {
     /// With the rest of the body.
     Settings(Value),
     GoBack(Value),
+    Runtimes(Value),
 }
 
 impl Machine {
@@ -551,6 +592,7 @@ impl Machine {
             Ask::ShutDown => client.shut_down_node(node, Body::raw(body(json!({})))),
             Ask::Update => client.update_node_system(node, Body::raw(body(json!({})))),
             Ask::Settings(rest) => client.set_node_update_settings(node, Body::raw(body(rest))),
+            Ask::Runtimes(rest) => client.set_node_runtimes(node, Body::raw(body(rest))),
             Ask::GoBack(rest) => client.go_back_node_system(node, Body::raw(body(rest))),
         };
         once(api, call, Start::Machine(boot_id)).await
@@ -662,6 +704,38 @@ pub(super) static NODES: Listing = Listing {
     empty: "No nodes.",
 };
 
+static RUNTIMES: Listing = Listing {
+    columns: &[
+        ("ID", |runtime| Cell::of(&runtime["id"])),
+        ("NAME", |runtime| Cell::of(&runtime["title"])),
+        ("STATE", |runtime| {
+            let tone = match runtime["state"].as_str() {
+                Some("active") => Tone::Good,
+                Some("failed") => Tone::Bad,
+                Some("chosen") => Tone::Waiting,
+                _ => Tone::Plain,
+            };
+            match &runtime["unavailable"] {
+                Value::Null => Cell::toned(render::words(&runtime["state"]), tone),
+                _ => Cell::new("not available"),
+            }
+        }),
+        ("CHOSEN", |runtime| {
+            Cell::new(if runtime["chosen"] == true {
+                "yes"
+            } else {
+                "no"
+            })
+        }),
+        ("WHY", |runtime| {
+            match (&runtime["reason"], &runtime["unavailable"]) {
+                (Value::Null, why) | (why, _) => Cell::of(why),
+            }
+        }),
+    ],
+    empty: "No runtimes. A machine learns what it can have when it looks for updates, and for that it has to follow a track. See: canaveral node update-settings",
+};
+
 static JOIN_TOKENS: Listing = Listing {
     columns: &[
         ("NAME", |token| Cell::of(&token["name"])),
@@ -713,6 +787,7 @@ impl Node {
     pub(super) fn listing(&self) -> Option<&'static Listing> {
         match self {
             Self::List { .. } => Some(&NODES),
+            Self::Runtimes { .. } => Some(&RUNTIMES),
             Self::Maintenance | Self::Upgrade(_) => Some(&super::upgrade::MACHINES),
             _ => None,
         }
@@ -722,6 +797,7 @@ impl Node {
     fn machine(&self) -> Option<Uuid> {
         match self {
             Self::System { node_id }
+            | Self::Runtimes { node_id }
             | Self::Services { node_id }
             | Self::RestartService { node_id, .. }
             | Self::Log { node_id, .. }
@@ -733,6 +809,7 @@ impl Node {
             | Self::ShutDown(machine)
             | Self::UpdateSystem(machine)
             | Self::UpdateSettings { machine, .. }
+            | Self::ChooseRuntimes { machine, .. }
             | Self::NetworkSettings { machine, .. }
             | Self::GoBack { machine, .. } => Some(machine.node_id),
             _ => None,
@@ -900,6 +977,15 @@ impl Node {
                     rest["takeOlder"] = json!(true);
                 }
                 return machine.ask(api, Ask::Settings(rest)).await;
+            }
+            Self::Runtimes { node_id } => return runtimes(api, node_id).await,
+            Self::ChooseRuntimes {
+                machine,
+                runtime,
+                none: _,
+            } => {
+                let rest = json!({ "runtimes": runtime });
+                return machine.ask(api, Ask::Runtimes(rest)).await;
             }
             Self::GoBack { machine, version } => {
                 let rest = json!({ "version": version });
@@ -1202,6 +1288,89 @@ mod tests {
             assert_eq!(failure.exit_code(), 2, "{wrong}");
         }
         assert_eq!(fake.requests().len(), before);
+    }
+
+    #[tokio::test]
+    async fn runtimes_are_shown_with_the_reason_and_chosen_as_a_whole() {
+        #[derive(clap::Parser)]
+        struct Line {
+            #[command(subcommand)]
+            node: Node,
+        }
+        let parse = |line: &str| {
+            <Line as clap::Parser>::try_parse_from(line.split(' ')).map(|line| line.node)
+        };
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let show = || Node::Runtimes { node_id: NODE };
+        let report = |system: Value| {
+            let report = json!({"nodeId": NODE, "now": 1, "state": "current", "system": system});
+            FakeResponse::new(200, report)
+        };
+        fake.reply(
+            "getNodeSystem",
+            report(json!({"bootId": BOOT, "runtimes": [
+                {"id": "containers", "title": "Containers", "state": "failed", "chosen": true, "reason": "Its check failed."},
+                {"id": "vms", "title": "Virtual machines", "state": "available", "chosen": false, "unavailable": "It needs hardware virtualization."},
+            ]})),
+        );
+        let shown = show().run(&api).await.unwrap();
+        let table = show().listing().unwrap();
+        let cells = |item: &Value| -> Vec<String> {
+            table
+                .columns
+                .iter()
+                .map(|(_, cell)| cell(item).text().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            cells(&shown["items"][0]),
+            [
+                "containers",
+                "Containers",
+                "failed",
+                "yes",
+                "Its check failed."
+            ]
+        );
+        assert_eq!(
+            cells(&shown["items"][1]),
+            [
+                "vms",
+                "Virtual machines",
+                "not available",
+                "no",
+                "It needs hardware virtualization."
+            ]
+        );
+        // An older system has none, which is not the same as an empty list.
+        fake.reply("getNodeSystem", report(json!({"bootId": BOOT})));
+        assert_eq!(show().run(&api).await.unwrap_err().exit_code(), 2);
+
+        let machine = format!("{NODE} --boot-id {BOOT}");
+        for (options, chosen) in [
+            (
+                "--runtime containers --runtime vms",
+                json!(["containers", "vms"]),
+            ),
+            ("--none", json!([])),
+        ] {
+            fake.reply("setNodeRuntimes", receipt("accepted"));
+            let node = parse(&format!("node choose-runtimes {options} {machine}"));
+            node.ok().unwrap().run(&api).await.unwrap();
+            let body = json!({"bootId": BOOT, "runtimes": chosen});
+            assert_eq!(fake.requests().pop().unwrap().body, body);
+        }
+        for outcome in ["in_use", "unsuitable"] {
+            fake.reply("setNodeRuntimes", receipt(outcome));
+            let node = parse(&format!("node choose-runtimes --none {machine}"));
+            let failure = node.ok().unwrap().run(&api).await.unwrap_err();
+            assert_eq!(failure.exit_code(), 5);
+        }
+        for wrong in ["", " --none --runtime containers"] {
+            assert!(parse(&format!("node choose-runtimes {machine}{wrong}")).is_err());
+        }
     }
 
     #[tokio::test]

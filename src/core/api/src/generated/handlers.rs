@@ -4997,6 +4997,33 @@ pub fn register_set_node_placement<R: Registrar + ?Sized>(registrar: &mut R, han
     registrar.add(operation(OperationId::SetNodePlacement), call);
 }
 
+/// `setNodeRuntimes`: PUT /nodes/{nodeId}/system/runtimes.
+pub trait SetNodeRuntimes: Send + Sync {
+    fn set_node_runtimes(&self, cx: &Context, params: SetNodeRuntimesParams, body: SetNodeRuntimesRequest) -> impl Future<Output = Result<SetNodeRuntimesResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setNodeRuntimes`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_node_runtimes<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetNodeRuntimes + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_node_runtimes(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetNodeRuntimes), call);
+}
+
 /// `setNodeUpdateSettings`: PUT /nodes/{nodeId}/system/update-settings.
 pub trait SetNodeUpdateSettings: Send + Sync {
     fn set_node_update_settings(&self, cx: &Context, params: SetNodeUpdateSettingsParams, body: SetNodeUpdateSettingsRequest) -> impl Future<Output = Result<SetNodeUpdateSettingsResponse, Problem>> + Send;
@@ -5583,9 +5610,9 @@ pub fn register_access<R: Registrar + ?Sized, H: AccessApi + 'static>(registrar:
 
 /// Every `cluster` operation the API registers: implement each trait and
 /// pass the handler to [`register_cluster`].
-pub trait ClusterApi: ChangeNodeSetting + ChangeProjectSetting + ChangeSetting + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodeSettings + ListNodes + ListPlugins + ListProjectSettingChanges + ListProjectSettings + ListSettingChanges + ListSettings + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem {}
+pub trait ClusterApi: ChangeNodeSetting + ChangeProjectSetting + ChangeSetting + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodeSettings + ListNodes + ListPlugins + ListProjectSettingChanges + ListProjectSettings + ListSettingChanges + ListSettings + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeRuntimes + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem {}
 
-impl<T: ?Sized + ChangeNodeSetting + ChangeProjectSetting + ChangeSetting + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodeSettings + ListNodes + ListPlugins + ListProjectSettingChanges + ListProjectSettings + ListSettingChanges + ListSettings + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
+impl<T: ?Sized + ChangeNodeSetting + ChangeProjectSetting + ChangeSetting + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodeSettings + ListNodes + ListPlugins + ListProjectSettingChanges + ListProjectSettings + ListSettingChanges + ListSettings + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeRuntimes + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
 
 /// Registers every `cluster` operation of `handler`.
 pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -5637,6 +5664,7 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
     register_set_node_defaults(registrar, Arc::clone(&handler));
     register_set_node_network(registrar, Arc::clone(&handler));
     register_set_node_placement(registrar, Arc::clone(&handler));
+    register_set_node_runtimes(registrar, Arc::clone(&handler));
     register_set_node_update_settings(registrar, Arc::clone(&handler));
     register_set_priority_levels(registrar, Arc::clone(&handler));
     register_set_project_priority_maximum(registrar, Arc::clone(&handler));

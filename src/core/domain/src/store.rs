@@ -387,6 +387,10 @@ pub enum QueryKind {
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
     NodeMaintenance,
+    /// What a machine holds, and whether it still takes more.
+    NodeWork {
+        node_id: Uuid,
+    },
     ProjectWorkQueue(crate::ProjectScope),
     PriorityLevels,
     ProjectPriority(crate::ProjectScope),
@@ -678,6 +682,7 @@ pub enum View {
     PlacementTurn(Option<(crate::Object, u16)>),
     WaitingToNote(Option<Vec<(crate::Object, u16)>>),
     NodeMaintenance(Box<canaveral_domain_cluster::NodeMaintenanceReport>),
+    NodeWork(canaveral_domain_cluster::HeldWork),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {

@@ -1442,3 +1442,51 @@ test('a choice that changes during the download counts', (t) => {
   box.fetch('1');
   assert.deepEqual(box.boot('1').offered, ['b']);
 });
+
+test('a machine where nothing is chosen learns what it can choose, and fetches none of it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  const offer = () => {
+    rmSync(join(box.dir, 'asked'), { force: true });
+    const { status, stderr } = box.run('1', '--offer');
+    assert.equal(status, 0, stderr);
+    return existsSync(join(box.dir, 'asked')) ? box.read('asked') : '';
+  };
+  // The server lacks a description, so the next look asks for that one again.
+  const lacks = join(box.dir, 'server', box.name('1', 'b', 'json'));
+  rmSync(lacks);
+  offer();
+  assert.deepEqual(box.states(), { a: 'available' });
+  box.publish({ 1: ['a', 'b'] });
+  assert.ok(!offer().includes('.raw'));
+  assert.deepEqual(box.states(), { a: 'available', b: 'available' });
+  assert.equal(offer(), '');
+  assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+  // It still knows after a start, without the server.
+  rmSync(join(box.dir, 'server'), { recursive: true });
+  assert.deepEqual(box.boot('1'), {
+    offered: [],
+    result: 0,
+    states: { a: 'available', b: 'available' },
+  });
+  assert.equal(offer(), '');
+});
+
+test('a look at what is offered leaves a choice to whoever made it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  assert.equal(box.run('1', '--offer').status, 0);
+  assert.equal(box.set('1', 'next'), null);
+  assert.ok(!existsSync(join(box.dir, 'asked')));
+});
+
+test('an update does not wait for the offer of its release when nothing is chosen', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] }, { expires: '2000-01-01' });
+  const { status, stdout, stderr } = box.run('1', '--stage', '2');
+  assert.deepEqual([status, stdout], [0, '']);
+  assert.match(stderr, /no longer valid/);
+  box.choose('a');
+  assert.equal(box.run('1', '--stage', '2').status, 1);
+});

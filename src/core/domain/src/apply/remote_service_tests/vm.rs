@@ -511,6 +511,32 @@ fn a_linux_vm_leaves_a_draining_host_at_once() {
     assert!(!runnable(&f.tx, first));
 }
 
+/// A machine holds its place for a virtual machine also while that is off, and
+/// says so to an operator only.
+#[test]
+fn a_host_says_what_it_holds_until_that_is_gone() {
+    let (mut f, _) = running_vm();
+    let held = |tx: &MemoryTransaction, actor| {
+        let kind = QueryKind::NodeWork {
+            node_id: SECOND.node_id,
+        };
+        read_as(tx, actor, kind)
+    };
+    let operator = Actor::Session(verifier(1));
+    let View::NodeWork(seen) = held(&f.tx, operator).unwrap() else {
+        panic!("not the work of a machine")
+    };
+    assert!(!seen.draining);
+    let kinds: Vec<_> = seen.work.iter().map(|work| work.kind).collect();
+    assert_eq!(kinds, [canaveral_domain_cluster::WorkKind::Vm]);
+    set_draining(&mut f, 60, true);
+    let View::NodeWork(seen) = held(&f.tx, operator).unwrap() else {
+        panic!("not the work of a machine")
+    };
+    assert_eq!((seen.draining, seen.work.len()), (true, 1));
+    assert!(held(&f.tx, Actor::Node(SECOND)).is_err());
+}
+
 fn set_draining(f: &mut ServiceWithVolume, at: u64, draining: bool) {
     let version = fixture_node(&f.tx, SECOND).version;
     let drain = Mutation::SetNodeDraining {

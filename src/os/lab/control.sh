@@ -5,7 +5,8 @@
 # both with CANAVERAL_OS_DAEMON set. CANAVERAL_OS_CLI is the canaveral program
 # for the same architecture.
 set -eu
-. "$(dirname "$0")/lib.sh"
+here=$(dirname "$0")
+. "$here/lib.sh"
 node=${1:-node-1}
 . "$(dirname "$0")/steps.sh"
 [ -n "${CANAVERAL_OS_DAEMON:-}" ] && [ -x "${CANAVERAL_OS_CLI:-}" ] || {
@@ -13,6 +14,9 @@ node=${1:-node-1}
 }
 dir=$(node_dir "$node")
 mirror=$work/mirror-$node mirror_port=8092
+folder=$(track_folder dev)
+# A machine that cannot run virtual machines.
+[ "$lab_arch" != x86-64 ] || lab_cpu=$lab_cpu,vmx=off,svm=off
 trap 'node_stop "$node"; mirror_stop' EXIT
 trap 'exit 130' INT TERM
 
@@ -20,6 +24,8 @@ node_stop "$node"
 rm -rf "$dir" "$mirror"
 mkdir -p "$dir/tools"
 mirror_start
+marker 1 containers
+marker 1 vms --virtual
 publish 1
 node_install "$node"
 install -m 0755 "$CANAVERAL_OS_CLI" "$dir/tools/canaveral"
@@ -67,6 +73,7 @@ system "the machine reports itself as healthy" '"health":{[^}]*"state":"healthy"
 expect "its version is known" "$out" '"version":"1"'
 expect "the report is current" "$out" '"state":"current"'
 expect "the machine says what it can be asked" "$out" '"update","update-settings","go-back"'
+expect "and that somebody can choose its runtimes" "$out" '"runtimes"'
 first=$(boot_id)
 [ "$first" = "$(run "cat /proc/sys/kernel/random/boot_id" | tr -d '\r')" ] || die "the report names another start than $first"
 
@@ -261,8 +268,54 @@ until out=$(cvl "$direct system $machine 2>&1"); do
 done
 echo "ok: it answers again when the keys are back"
 
-step "12. shut it down"
-accept "the shutdown" node shut-down "$id" --boot-id "$third"
+step "12. choose what it can run"
+own=/usr/lib/canaveral-runtimes
+runtimes() { # runtimes "description" "pattern", until it holds
+  _k=0
+  until out=$(cvl "node runtimes $id") && printf '%s\n' "$out" | grep -q -- "$2"; do
+    _k=$((_k + 1))
+    [ "$_k" -lt 40 ] || die "$1: $out"
+    sleep 3
+  done
+  echo "ok: $1"
+}
+accept "following the track again" node update-settings "$id" --track dev --install approval
+runtimes "the machine shows what its release offers" '"chosen":false,"id":"containers"[^}]*}[^}]*"state":"available","title":"Marker containers"'
+[ "$lab_arch" != x86-64 ] || {
+  expect "it says why it cannot have virtual machines" "$out" '"id":"vms"[^}]*}[^}]*"unavailable":"It needs hardware virtualization'
+  refuse "a runtime that needs more than the machine has" unsuitable node choose-runtimes "$id" --runtime containers --runtime vms
+}
+refuse "a runtime that the release does not have" unsuitable node choose-runtimes "$id" --runtime containers --runtime gpu
+refuse "a choice for another start of the machine" changed node choose-runtimes "$id" --runtime containers --boot-id "$first"
+run "test ! -s /var/lib/canaveral-os/runtimes.conf" || die "a refused choice was kept"
+offset=$(log_size "$node")
+accept "a runtime" node choose-runtimes "$id" --runtime containers
+booted 1 "$offset"
+sign_in_again
+runtimes "the runtime is active after the restart" '"chosen":true,"id":"containers"[^}]*}[^}]*"state":"active"'
+expect "its files are there" "$(run "cat $own/containers/marker")" 'Marker containers of release 1'
+refuse "taking it from a machine that takes new work" in_use node choose-runtimes "$id" --none
+expect "the operator hears what to do" "$out" 'Drain it first'
+cvl "node drain $id" >/dev/null || die "the machine does not drain"
+# A container that canaverald does not know about, such as a left-over one.
+run "mkdir -p /sys/fs/cgroup/canaveral-executor/left && { sleep 3000 & echo \$! > /sys/fs/cgroup/canaveral-executor/left/cgroup.procs; }" || die "cannot start a container"
+refuse "taking it while a container runs" in_use node choose-runtimes "$id" --none
+expect "the operator hears why" "$out" 'container'
+refuse "the same without the cluster" in_use $direct choose-runtimes "$machine" --none
+expect "the runtime stays chosen" "$(run "cat /var/lib/canaveral-os/runtimes.conf")" '^containers'
+run "echo 1 > /sys/fs/cgroup/canaveral-executor/left/cgroup.kill" || die "cannot stop the container"
+sleep 1
+offset=$(log_size "$node")
+accept "taking it away" $direct choose-runtimes "$machine" --none
+booted 1 "$offset"
+sign_in_again
+runtimes "the runtime is gone after the restart" '"chosen":false,"id":"containers"[^}]*}[^}]*"state":"available"'
+run "test ! -e $own" || die "its files are still there"
+fourth=$(run "cat /proc/sys/kernel/random/boot_id" | tr -d '\r')
+system "the machine reports its new start" "\"bootId\":\"$fourth\""
+
+step "13. shut it down"
+accept "the shutdown" node shut-down "$id" --boot-id "$fourth"
 for _ in $(seq 120); do
   [ -f "$dir/qemu.pid" ] || break
   sleep 1

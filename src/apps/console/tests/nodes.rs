@@ -16,7 +16,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{ErrorCode, testing::FakeResponse};
 use common::{
-    Fixture, NODE_ONE, click, dialog_open, open, operations, press, retype, settle, spoken, visit,
+    Fixture, NODE_ONE, NODE_TWO, click, dialog_open, open, operations, press, retype, settle,
+    spoken, visit,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;
@@ -532,3 +533,78 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
 #[cfg(feature = "daemon-integration")]
 #[path = "nodes/installed.rs"]
 mod installed;
+
+#[gpui_kit::test]
+async fn an_operator_chooses_the_runtimes_of_a_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_node_one(cx, &fixture).await;
+    // The answer of another system, which has none to choose, comes first.
+    click(cx, window, "toggle");
+    assert!(!spoken(cx, window).contains(words::RUNTIMES));
+
+    let system = |containers: &str, chosen: bool| {
+        json!({
+            "name": "Canaveral OS", "version": "7", "bootId": NODE_TWO, "restarting": false,
+            "health": { "state": "healthy" }, "actions": ["runtimes"],
+            "updates": { "state": "idle", "track": "dev" },
+            "runtimes": [
+                { "id": "containers", "title": "Containers", "state": containers, "chosen": chosen },
+                { "id": "old", "title": "Old one", "state": "failed", "chosen": true,
+                  "reason": "Its check failed." },
+                { "id": "vms", "title": "Virtual machines", "state": "available", "chosen": false,
+                  "unavailable": "It needs hardware virtualization." },
+            ],
+        })
+    };
+    let node = screen(cx, &shell);
+    let runtimes = cx.update(|cx| node.read(cx).runtimes().unwrap().clone());
+    let read_again = |cx: &mut TestAppContext| {
+        cx.update(|cx| runtimes.update(cx, |screen, cx| screen.reload(cx)));
+        settle(cx);
+    };
+    fixture.answer_system(Some(system("available", false)));
+    read_again(cx);
+    let tree = spoken(cx, window);
+    for said in [
+        "Containers, Not chosen",
+        "Old one, Does not work",
+        "Its check failed.",
+        "Virtual machines, Not available",
+        "It needs hardware virtualization.",
+    ] {
+        assert!(tree.contains(said), "{said}: {tree}");
+    }
+
+    // What the machine cannot have has no box.
+    common::click_far_in_panel(cx, window, "choose-runtimes");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::CHOOSE_RUNTIMES_INTRO), "{tree}");
+    let dialog = cx.update(|cx| runtimes.read(cx).dialog().unwrap());
+    cx.update(|cx| dialog.update(cx, |dialog, cx| dialog.tick(0, true, cx)));
+    cx.update(|cx| dialog.update(cx, |dialog, cx| dialog.tick(1, false, cx)));
+    let refused = json!({ "outcome": "in_use", "message": "Old one: drain it first." });
+    fixture
+        .api
+        .reply("setNodeRuntimes", FakeResponse::new(200, refused));
+    fixture.answer_system(Some(system("available", false)));
+    click(cx, window, "submit");
+    let sent = request(&fixture, "setNodeRuntimes");
+    assert_eq!(sent.path, format!("/nodes/{NODE_ONE}/system/runtimes"));
+    assert_eq!(
+        sent.body,
+        json!({ "bootId": NODE_TWO, "runtimes": ["containers"] })
+    );
+    // The dialog stays open with the reason.
+    assert!(dialog_open(cx, window));
+    assert!(spoken(cx, window).contains("Old one: drain it first."));
+
+    let done = json!({ "outcome": "accepted", "message": "The machine does it now." });
+    fixture
+        .api
+        .reply("setNodeRuntimes", FakeResponse::new(200, done));
+    fixture.answer_system(Some(system("chosen", true)));
+    click(cx, window, "submit");
+    wait_for_answer(cx);
+    assert!(!dialog_open(cx, window));
+    assert!(spoken(cx, window).contains("Containers, Starts with the next restart"));
+}

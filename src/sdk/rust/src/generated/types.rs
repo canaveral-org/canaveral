@@ -6952,6 +6952,74 @@ impl Fits for NodeRoles {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeRuntime {
+    #[serde(rename = "chosen")]
+    pub chosen: bool,
+    #[serde(rename = "id")]
+    pub id: NodeRuntimeId,
+    #[serde(rename = "needs", default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<NodeRuntimeNeeds>,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "state")]
+    pub state: String,
+    #[serde(rename = "title", default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(rename = "unavailable", default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+impl Fits for NodeRuntime {
+    fn fits(&self) -> bool {
+        true
+            && self.chosen.fits()
+            && self.id.fits()
+            && self.needs.fits()
+            && self.reason.fits()
+            && self.state.fits()
+            && self.title.fits()
+            && self.unavailable.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeRuntimeChoice {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "runtimes")]
+    pub runtimes: Vec<NodeRuntimeId>,
+}
+
+impl Fits for NodeRuntimeChoice {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+            && self.runtimes.fits()
+    }
+}
+
+pub type NodeRuntimeId = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeRuntimeNeeds {
+    #[serde(rename = "diskMiB")]
+    pub disk_mi_b: u64,
+    #[serde(rename = "memoryMiB")]
+    pub memory_mi_b: u64,
+    #[serde(rename = "virtualization")]
+    pub virtualization: bool,
+}
+
+impl Fits for NodeRuntimeNeeds {
+    fn fits(&self) -> bool {
+        true
+            && self.disk_mi_b.fits()
+            && self.memory_mi_b.fits()
+            && self.virtualization.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeService {
     #[serde(rename = "description")]
     pub description: String,
@@ -7095,6 +7163,8 @@ string_enum! {
         Unsupported => "unsupported",
         Busy => "busy",
         Refused => "refused",
+        Unsuitable => "unsuitable",
+        InUse => "in_use",
         Undelivered => "undelivered",
         Unknown_ => "unknown",
     }
@@ -7112,6 +7182,8 @@ pub struct NodeSystemReport {
     pub name: String,
     #[serde(rename = "restarting")]
     pub restarting: bool,
+    #[serde(rename = "runtimes", default, skip_serializing_if = "Option::is_none")]
+    pub runtimes: Option<Vec<NodeRuntime>>,
     #[serde(rename = "updates", default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<NodeSystemUpdates>,
     #[serde(rename = "version")]
@@ -7126,6 +7198,7 @@ impl Fits for NodeSystemReport {
             && self.health.fits()
             && self.name.fits()
             && self.restarting.fits()
+            && self.runtimes.fits()
             && self.updates.fits()
             && self.version.fits()
     }
@@ -13616,6 +13689,10 @@ pub fn round_trip(
         "NodePatch" => again::<NodePatch>(value),
         "NodePlacementPut" => again::<NodePlacementPut>(value),
         "NodeRoles" => again::<NodeRoles>(value),
+        "NodeRuntime" => again::<NodeRuntime>(value),
+        "NodeRuntimeChoice" => again::<NodeRuntimeChoice>(value),
+        "NodeRuntimeId" => again::<NodeRuntimeId>(value),
+        "NodeRuntimeNeeds" => again::<NodeRuntimeNeeds>(value),
         "NodeService" => again::<NodeService>(value),
         "NodeServiceRequest" => again::<NodeServiceRequest>(value),
         "NodeServices" => again::<NodeServices>(value),

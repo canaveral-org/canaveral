@@ -12,6 +12,7 @@ pub(super) mod apps;
 pub(super) mod cluster;
 pub(super) mod database;
 pub(super) mod maintenance_check;
+pub(super) mod node_work;
 mod rejoin;
 mod replace_vm;
 mod restore;

@@ -116,6 +116,10 @@ impl Daemon {
         let settings = || with_etag(common::settings(), CLAIM);
         api.reply_by("listNodeSettings", move |_| settings());
         api.reply_by("changeNodeSetting", move |_| settings());
+        api.reply_by("getNodeSystem", |_| {
+            let report = json!({ "nodeId": common::NODE_ONE, "now": 1, "state": "none" });
+            FakeResponse::new(200, report)
+        });
 
         let mut organisation = common::organisations()["items"][0].clone();
         organisation["projectCount"] = json!(1);

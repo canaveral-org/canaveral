@@ -21,8 +21,8 @@ use std::{
 use canaveral_sdk::{Error, ErrorCode, Secret, types::NodeBudgets};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
-    Global, IntoElement, ParentElement as _, Render, ScrollHandle, Styled as _, Subscription,
-    WeakEntity, Window, prelude::FluentBuilder as _,
+    Global, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString, Styled as _,
+    Subscription, WeakEntity, Window, prelude::FluentBuilder as _,
 };
 use serde_json::Value;
 
@@ -96,8 +96,8 @@ pub struct ChoiceSpec {
 
 /// A box of the form to tick, such as one thing that a key may do.
 pub struct CheckSpec {
-    pub id: &'static str,
-    pub label: &'static str,
+    pub id: SharedString,
+    pub label: SharedString,
     pub checked: bool,
 }
 
@@ -185,8 +185,9 @@ pub struct Change {
     pub outcome: Option<Outcome>,
 }
 
-/// Words the API's answer to a change.
-pub type Outcome = fn(&Value) -> String;
+/// Words the API's answer to a change, or says why nothing came of it: the API
+/// can pass on that a machine refused.
+pub type Outcome = fn(&Value) -> Result<String, Wording>;
 
 impl Change {
     pub(crate) fn losing_data(mut self, removal: kit::Removal, form: &mut Form) -> Self {
@@ -818,11 +819,17 @@ impl ChangeDialog {
         let state = Mutations::global(cx).read(cx).state(id).cloned();
         match state {
             Some(MutationState::Done(answer)) => {
-                kit::close_dialog(window, cx);
-                let said = match self.outcome {
-                    Some(outcome) => outcome(&answer),
+                let said = match self.outcome.map(|outcome| outcome(&answer)) {
+                    Some(Ok(said)) => said,
+                    Some(Err(wording)) => {
+                        self.stage = Stage::Editing(Some(wording));
+                        self.refused(window, cx);
+                        cx.notify();
+                        return;
+                    }
                     None => text::dialogs::accepted(self.title),
                 };
+                kit::close_dialog(window, cx);
                 kit::announce(&said, cx);
                 if let Some(on_done) = self.on_done.take() {
                     on_done(window, cx);
@@ -1092,9 +1099,14 @@ impl ChangeDialog {
             .enumerate()
             .map(|(check, spec)| {
                 let entity = entity.clone();
-                kit::check(spec.id, spec.label, spec.checked, move |checked, _, cx| {
-                    let _ = entity.update(cx, |this, cx| this.tick(check, checked, cx));
-                })
+                kit::check(
+                    spec.id.clone(),
+                    spec.label.clone(),
+                    spec.checked,
+                    move |checked, _, cx| {
+                        let _ = entity.update(cx, |this, cx| this.tick(check, checked, cx));
+                    },
+                )
                 .into_any_element()
             })
             .collect();

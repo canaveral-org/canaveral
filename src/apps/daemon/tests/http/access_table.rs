@@ -246,6 +246,7 @@ setIngressPermission              401   401   401   404   404   404   404   404 
 setModelNodes                     401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setNodePlacement                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+setNodeRuntimes                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setNodeUpdateSettings             404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404

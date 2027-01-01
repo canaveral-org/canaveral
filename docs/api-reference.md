@@ -6,7 +6,7 @@
 
 Every operation of the API, from [the contract](../src/core/api/openapi.yaml), with the SDK entry point that calls it (see [the SDK](../src/sdk/rust/README.md)). Operations are sorted by operation ID. Types are in `canaveral_sdk::types`; the schema index at the end names the type of each schema. A request that changes something carries an `Operation-Id` header when the contract lists it, and a versioned one an `If-Match` header with the resource's version.
 
-There are 228 operations.
+There are 229 operations.
 
 ## Operations
 
@@ -8578,6 +8578,48 @@ Errors:
 
 Messages: to the API none, from the API none.
 
+### `setNodeRuntimes`
+
+Choose the optional runtimes of one machine
+
+`PUT /nodes/{nodeId}/system/runtimes`
+
+SDK: `CanaveralClient::set_node_runtimes`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeRuntimeChoice`. SDK type: `canaveral_sdk::types::NodeRuntimeChoice`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `tunnel_provider_configuration_invalid`, `volume_size_invalid` |
+| `401` | `client_device_revoked`, `client_device_sign_in`, `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `tunnel_hostname_not_delegated`, `tunnel_provider_key_denied`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_history_unavailable`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `release_service_unready`, `renewal_voter_mode_unknown`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
 ### `setNodeUpdateSettings`
 
 Choose which versions one machine installs and when
@@ -9873,6 +9915,10 @@ Messages: to the API none, from the API none.
 | `NodePatch` | `canaveral_sdk::types::NodePatch` |
 | `NodePlacementPut` | `canaveral_sdk::types::NodePlacementPut` |
 | `NodeRoles` | `canaveral_sdk::types::NodeRoles` |
+| `NodeRuntime` | `canaveral_sdk::types::NodeRuntime` |
+| `NodeRuntimeChoice` | `canaveral_sdk::types::NodeRuntimeChoice` |
+| `NodeRuntimeId` | `canaveral_sdk::types::NodeRuntimeId` |
+| `NodeRuntimeNeeds` | `canaveral_sdk::types::NodeRuntimeNeeds` |
 | `NodeService` | `canaveral_sdk::types::NodeService` |
 | `NodeServiceRequest` | `canaveral_sdk::types::NodeServiceRequest` |
 | `NodeServices` | `canaveral_sdk::types::NodeServices` |

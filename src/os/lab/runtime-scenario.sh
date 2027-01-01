@@ -102,7 +102,7 @@ node_install "$node"
 node_start "$node"
 booted 1 0
 follow_by_hand dev
-run "test ! -e $status && test ! -e $store" || die "a machine without runtimes has something of them"
+run "test ! -e $own" || die "a machine without a choice has a runtime"
 run "sha256sum /efi/EFI/Linux/canaveral_1.efi /usr/lib/os-release > $state/before && echo intact > $state/data" || die "cannot write"
 
 step "Nothing is chosen, and the machine shows what it can choose"

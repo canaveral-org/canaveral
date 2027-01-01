@@ -4,8 +4,9 @@
 use std::{borrow::Cow, collections::HashMap};
 
 use canaveral_sdk::types::{
-    BucketUsage, Id, Node, NodeBudgets, NodeDefaults, NodeInventoryPlatform, NodeRoles, NodeState,
-    NodeTenancy, NodeUsage, ResourceAmounts,
+    BucketUsage, Id, Node, NodeBudgets, NodeDefaults, NodeInventoryPlatform, NodeRoles,
+    NodeRuntime, NodeState, NodeSystem, NodeSystemReceipt, NodeSystemReceiptOutcome,
+    NodeSystemReport, NodeSystemState, NodeTenancy, NodeUsage, ResourceAmounts,
 };
 
 use super::{
@@ -21,6 +22,81 @@ pub const CAPACITY_INTRO: &str =
     "Each budget beside what is reserved in it and what is free, at one revision of the ledger.";
 pub const NONE: &str = "None";
 pub const NO_LIMIT: &str = "No limit";
+
+pub const LOADING_RUNTIMES: &str = "Loading the runtimes…";
+pub const RUNTIMES: &str = "Optional runtimes";
+pub const RUNTIMES_INTRO: &str = "What this machine has besides its system, to run containers or virtual machines. Each is downloaded only when you choose it.";
+pub const CHOOSE_RUNTIMES: &str = "Choose runtimes";
+pub const CHOOSE_RUNTIMES_INTRO: &str = "The machine downloads what you choose and restarts. What runs on it stops, so empty the machine first. It only lets a runtime go when it is empty.";
+
+/// What a person calls a runtime.
+pub fn runtime_name(runtime: &NodeRuntime) -> &str {
+    runtime.title.as_deref().unwrap_or(&runtime.id)
+}
+
+pub fn runtime_state(runtime: &NodeRuntime) -> String {
+    let text = match (runtime.state.as_str(), &runtime.unavailable) {
+        (_, Some(_)) => "Not available",
+        ("available", _) => "Not chosen",
+        ("chosen", _) => "Starts with the next restart",
+        ("active", _) if !runtime.chosen => "Works until the next restart",
+        ("active", _) => "Works",
+        ("failed", _) => "Does not work",
+        // A state that this version does not know, as the API names it.
+        (other, _) => other,
+    };
+    text.into()
+}
+
+/// Why a machine cannot have or use a runtime, as the machine says it.
+pub fn runtime_why(runtime: &NodeRuntime) -> Option<&str> {
+    runtime.reason.as_deref().or(runtime.unavailable.as_deref())
+}
+
+pub fn no_runtimes(system: &NodeSystemReport) -> &'static str {
+    let track = system.updates.as_ref().and_then(|it| it.track.as_ref());
+    match track {
+        Some(_) => "The machine has not looked yet at what it can have. It does that soon.",
+        None => {
+            "This machine follows no track, so it does not know what it can have. Choose one with canaveral node update-settings."
+        }
+    }
+}
+
+/// Why nothing can be chosen now.
+pub fn cannot_choose(report: &NodeSystem) -> Option<&'static str> {
+    if report.state != NodeSystemState::Current {
+        return Some("The machine has not reported for a while.");
+    }
+    let restarting = report.system.as_ref().is_some_and(|it| it.restarting);
+    restarting.then_some("The machine is about to restart.")
+}
+
+/// What became of a choice. The machine or the installation says why it was
+/// refused.
+pub fn runtimes_chosen(answer: &serde_json::Value) -> Result<String, Wording> {
+    use NodeSystemReceiptOutcome::*;
+    let Ok(receipt) = serde_json::from_value::<NodeSystemReceipt>(answer.clone()) else {
+        return Err(Wording {
+            field: None,
+            what: "The answer could not be read.".into(),
+            then: "Look at the machine before you choose again.".into(),
+        });
+    };
+    let then = match receipt.outcome {
+        Accepted => return Ok("The machine fetches its runtimes and then restarts.".into()),
+        Unsuitable | Unsupported => "Nothing was changed.",
+        InUse => "Nothing was changed. Try again after that.",
+        Changed => "Close this, and look at the machine again.",
+        Busy | Refused | Undelivered => "Try again later.",
+        _ => "Look at the machine before you choose again.",
+    };
+    Err(Wording {
+        field: None,
+        what: receipt.message.into(),
+        then: then.into(),
+    })
+}
 
 /// What a person who is not an operator sees instead of the nodes.
 pub fn operator_only() -> Vec<String> {

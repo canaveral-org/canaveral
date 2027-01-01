@@ -702,7 +702,8 @@ test('a machine that had runtimes stages them for an update, also when nothing i
   write('os/runtimes', '#!/bin/sh\necho "$*" >> runtime-stage\n', 0o755);
   write('var/canaveral-os/runtimes/20261227.4/file');
   assert.equal(update().installs, '20261228.1');
-  assert.match(read('runtime-stage'), /^--stage 20261228\.1\n/);
+  // It first finds out what the running release offers.
+  assert.match(read('runtime-stage'), /^--offer\n--stage 20261228\.1\n/);
 });
 
 test('a release that waits for the restart is not called missing when it lacks a new choice', (t) => {
@@ -753,4 +754,20 @@ test('an older release that somebody asks for comes without the runtimes that it
   const { installs, report, says } = update();
   assert.equal(installs, '20261226.1', says);
   assert.match(report.message, /is installed and .*has no runtime marker\./);
+});
+
+test('a look for an update also finds out which runtimes the release offers, and waits for none', (t) => {
+  const { settings, write, list, disk, update, read } = machine(t);
+  settings(['track=dev', 'restart=no']);
+  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
+  write('os/runtimes', '#!/bin/sh\necho "$*" >> runtime-stage\nexit 1\n', 0o755);
+  const { report, status } = update();
+  assert.deepEqual([status, report.state], [0, 'idle']);
+  assert.equal(read('runtime-stage'), '--offer\n');
+  // A system that runs from memory has none.
+  write('cmdline', 'canaveral.state=disk\n');
+  disk('20261227.4');
+  list('canaveral-dev_20261227.4.memory-x86-64.efi', future);
+  assert.equal(update().status, 0);
+  assert.equal(read('runtime-stage'), '--offer\n');
 });

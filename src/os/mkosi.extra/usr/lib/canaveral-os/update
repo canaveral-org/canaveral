@@ -271,6 +271,8 @@ sed -n "s/^[0-9a-f]\{64\}  canaveral-${track}_\([0-9][0-9.]*\)\.$form-$arch\.efi
 newest=$(tail -n 1 "$work/releases")
 [ -n "$newest" ] || refuse "the update list has no release for the $track track on this kind of machine."
 date +%s >"$run/checked"
+# What someone can choose on this machine. An update does not wait for it.
+[ "$form" != boot ] || "$here/runtimes" --offer || say "cannot find out which runtimes release $running offers"
 if [ "$(setting older)" = yes ] && ! newer "$running" "$newest"; then
   # This track is not behind, so there is nothing older to take.
   lock_settings

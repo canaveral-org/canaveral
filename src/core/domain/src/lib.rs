@@ -64,17 +64,18 @@ pub use backup_key::{
 };
 pub use canaveral_domain_cluster::{
     Ability, Bucket, CONTROL_ROLE_EFFECT_VERSION, CapacityLedger, ControlCaIssuer,
-    ControlSetConfirmation, DiskInventory, GivesWay, HostPlatform, HostRole, INITIAL_EPOCH,
-    Installation, JoinMaterial, JoinToken, JoinTokenState, LEASE_DURATION_NS, LEASE_EPOCH,
-    LeaseAdmission, LeaseBinding, LeasePosition, LeaseRenewal, LevelEdit, LevelId, LevelKind,
-    MAX_API_INTEGER, MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
-    Node, NodeActor, NodeBudgets, NodeCluster, NodeDefaults, NodeHealth, NodeInventory, NodeRoles,
-    NodeSoftware, NodeState, NodeTenancy, PermanentProtection, PermanentWork, PlacementDecision,
-    PlacementHold, PlacementRequest, PriorityLevels, PriorityLevelsEdit, ProjectPriority,
-    ProtectedExecution, PublicControlCa, PublicNodeIdentity, Replaced, ReportPermit,
-    ReservationRequest, Resources, RunningProgram, VirtualisationInventory, WaitingSlot,
-    WorkloadKind, control_authority_lost, eligible_control_learner, member_write_needs_membership,
-    permanent_assignment, valid_mesh_endpoint,
+    ControlSetConfirmation, DiskInventory, GivesWay, HeldWork, HostPlatform, HostRole,
+    INITIAL_EPOCH, Installation, JoinMaterial, JoinToken, JoinTokenState, LEASE_DURATION_NS,
+    LEASE_EPOCH, LeaseAdmission, LeaseBinding, LeasePosition, LeaseRenewal, LevelEdit, LevelId,
+    LevelKind, MAX_API_INTEGER, MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS,
+    MESH_ENDPOINT_PREFIX, Node, NodeActor, NodeBudgets, NodeCluster, NodeDefaults, NodeHealth,
+    NodeInventory, NodeRoles, NodeSoftware, NodeState, NodeTenancy, PermanentProtection,
+    PermanentWork, PlacementDecision, PlacementHold, PlacementRequest, PriorityLevels,
+    PriorityLevelsEdit, ProjectPriority, ProtectedExecution, PublicControlCa, PublicNodeIdentity,
+    Replaced, ReportPermit, ReservationRequest, Resources, RunningProgram, VirtualisationInventory,
+    WaitingSlot, WorkKind, WorkPriority, WorkRef, WorkloadKind, control_authority_lost,
+    eligible_control_learner, member_write_needs_membership, permanent_assignment,
+    valid_mesh_endpoint,
 };
 pub use canaveral_domain_container::HOST_EXECUTION_SLOTS;
 pub use canaveral_domain_environment::{

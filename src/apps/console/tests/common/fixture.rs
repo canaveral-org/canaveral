@@ -474,7 +474,20 @@ impl Fixture {
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
         self.answer_settings("listNodeSettings", None);
+        self.answer_system(None);
         self.answer_unmeasured();
+    }
+
+    /// What the operating system of Node One reports, once. Only Canaveral OS
+    /// does.
+    pub(crate) fn answer_system(&self, system: Option<Value>) {
+        let mut report = json!({ "nodeId": NODE_ONE, "now": 1_798_412_345, "state": "none" });
+        if let Some(system) = system {
+            report["state"] = json!("current");
+            report["system"] = system;
+        }
+        self.api
+            .reply("getNodeSystem", FakeResponse::new(200, report));
     }
 
     /// The last hour of Node One, which does not measure what it uses.

@@ -23,6 +23,7 @@ const SERVED: &[Endpoint] = &[
     Endpoint::ShutDownNode,
     Endpoint::UpdateNodeSystem,
     Endpoint::NodeUpdateSettings,
+    Endpoint::NodeRuntimes,
     Endpoint::GoBackNodeSystem,
     Endpoint::RestartNodeService,
     Endpoint::NodeNetwork,

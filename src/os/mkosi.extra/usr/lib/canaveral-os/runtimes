@@ -5,6 +5,8 @@
 #   runtimes                   fetch what is chosen for the running release
 #   runtimes --stage VERSION   the same for a release that an update brings.
 #                              Prints the reason when that is not possible
+#   runtimes --offer           only find out what the running release offers, on a
+#                              machine where nothing is chosen
 #   runtimes --prune VERSION...   forget what belongs to any other release
 #   runtimes --prepare         offer the checked ones to systemd-sysext
 #   runtimes --health trial|working   try the active ones
@@ -286,8 +288,13 @@ stage() {
 describe() {
   signed "$1" || return 1
   mkdir -p "$live/descriptions"
+  rm -f "$live/lacking"
   for id in $(offered); do
-    ! checked "$1" "$(file_of "$id" json)" || cat "$1/$(file_of "$id" json)" >"$live/descriptions/$id"
+    if checked "$1" "$(file_of "$id" json)"; then
+      cat "$1/$(file_of "$id" json)" >"$live/descriptions/$id"
+    else
+      echo "$id" >>"$live/lacking"
+    fi
   done
 }
 report() { # the chosen ids
@@ -791,6 +798,21 @@ fetch_chosen() {
   say "the chosen runtimes start at the next restart"
   "$here/request-restart" runtimes
 }
+# Nobody can choose what the machine does not show. The updater holds its lock and
+# runs this each time. The files of a release stay the same, so once is enough.
+show_offer() {
+  [ ! -d "$live/descriptions" ] || [ -e "$live/lacking" ] || return 0
+  # A choice brings the descriptions too, and only a person starts that again.
+  chosen=$(choices) && [ -z "$chosen" ] || return 0
+  mkdir -p "$live"
+  for file in problems active; do [ -e "$live/$file" ] || : >"$live/$file"; done
+  stage || {
+    say "$why"
+    return 0
+  }
+  describe "$at/$(named next)" || :
+  report ''
+}
 
 action=${1:-}
 [ $# -eq 0 ] || shift
@@ -825,11 +847,18 @@ case $action in
   --stage)
     version=$1
     stage || {
+      # A machine without runtimes takes an update also when it cannot learn what
+      # the new release offers.
+      if now=$(choices) && [ -z "$now" ]; then
+        say "$why"
+        exit 0
+      fi
       echo "$why"; exit 1
     }
     ;;
+  --offer) show_offer ;;
   --prepare) [ ! -d "$at" ] || prepare ;;
   *)
-    sed -n '5,10p' "$0" >&2; exit 2
+    sed -n '5,12p' "$0" >&2; exit 2
     ;;
 esac

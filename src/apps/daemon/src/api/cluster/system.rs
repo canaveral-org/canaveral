@@ -1,15 +1,19 @@
 //! getNodeSystem and what an operator can ask of the operating system of one
 //! machine: restartNode, shutDownNode, updateNodeSystem, setNodeUpdateSettings,
-//! goBackNodeSystem, restartNodeService, setNodeNetwork and keepNodeNetwork.
+//! setNodeRuntimes, goBackNodeSystem, restartNodeService, setNodeNetwork and keepNodeNetwork.
 //! listNodeServices, readNodeLog, getNodeHardware and getNodeNetwork ask it to
 //! look.
 
 use super::*;
 use crate::node_system::{
     Answer, CURRENT, GoBack, Hours, Hub, Install, Order, Outcome, ServiceOrder, System, Track,
-    UpdateSettings, details::LogRequest, network,
+    UpdateSettings,
+    details::LogRequest,
+    network,
+    runtimes::{self, Runtime},
 };
 use axum::{Json, response::IntoResponse};
+use canaveral_domain::{HeldWork, WorkKind};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -33,6 +37,10 @@ input!(Settings {
     install: Option<Install>,
     night_hours: Option<Hours>,
     take_older: Option<bool>,
+});
+input!(Runtimes {
+    boot_id: Uuid,
+    runtimes: Vec<String>,
 });
 input!(Named {
     service: String,
@@ -210,13 +218,81 @@ pub(in crate::api) async fn change<S: Store>(
         ?request,
         "an operator asks something of a machine"
     );
-    let outcome = match hub(state) {
-        Some(hub) => hub.ask(node, request, crate::now()).await,
-        None => Outcome::Unknown,
+    let outcome = match (held(state, actor, node, &request).await?, hub(state)) {
+        (Some(why), _) => Outcome::Answered(Answer::InUse(why)),
+        (None, Some(hub)) => hub.ask(node, request, crate::now()).await,
+        (None, None) => Outcome::Unknown,
     };
     let word = describe(&outcome).0;
     tracing::info!(node_id = %node.node_id, %operation_id, outcome = word, "a machine was asked");
     Ok(replied(&outcome))
+}
+
+/// Why the cluster lets no runtime go that this request takes out. The machine
+/// then still looks at what runs there.
+async fn held<S: Store>(
+    state: &State<S>,
+    actor: Actor,
+    node: NodeActor,
+    request: &crate::node_system::Request,
+) -> ApiResult<Option<String>> {
+    let crate::node_system::Request::ChooseRuntimes(choice) = request else {
+        return Ok(None);
+    };
+    let Some((system, _)) = hub(state).and_then(|hub| hub.read(node)) else {
+        return Ok(None);
+    };
+    let mut gone = system.runtimes.unwrap_or_default();
+    gone.retain(|runtime| {
+        (runtime.chosen || runtime.state == "active") && !choice.runtimes.contains(&runtime.id)
+    });
+    if gone.is_empty() {
+        return Ok(None);
+    }
+    let query = QueryKind::NodeWork {
+        node_id: node.node_id,
+    };
+    let View::NodeWork(held) = state.read(actor, query).await?.value else {
+        return Err(ErrorCode::Internal.into());
+    };
+    Ok(gone.iter().find_map(|runtime| keeps(runtime, &held)))
+}
+
+/// Why `runtime` has to stay, or `None` when nothing needs it.
+fn keeps(runtime: &Runtime, held: &HeldWork) -> Option<String> {
+    let needs: fn(&WorkKind) -> bool = match runtime.id.as_str() {
+        runtimes::CONTAINERS => |kind| matches!(kind, WorkKind::App),
+        runtimes::VMS => |kind| !matches!(kind, WorkKind::App),
+        // No work of the cluster runs in any other one.
+        _ => return None,
+    };
+    let title = runtime.title.as_ref().unwrap_or(&runtime.id);
+    let work: Vec<_> = held.work.iter().filter(|work| needs(&work.kind)).collect();
+    if work.is_empty() {
+        // New work could come before the machine restarts.
+        return (!held.draining)
+            .then(|| format!("{title}: this machine still takes new work. Drain it first."));
+    }
+    let mut names: Vec<_> = work
+        .iter()
+        .filter_map(|work| work.name.as_deref())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let more = if names.len() > 5 { " and more" } else { "" };
+    names.truncate(5);
+    let names = if names.is_empty() {
+        String::new()
+    } else {
+        format!(", for {}{more}", names.join(", "))
+    };
+    let count = match work.len() {
+        1 => "1 place".to_owned(),
+        count => format!("{count} places"),
+    };
+    Some(format!(
+        "{title}: this machine still holds {count} for work that needs it{names}. Drain the machine, and delete or move what stays."
+    ))
 }
 
 /// What became of a request, as an answer of the API.
@@ -259,6 +335,18 @@ pub(super) async fn asked(
                 return Err(ErrorCode::InvalidRequest.into());
             }
             Ask::UpdateSettings(settings)
+        }
+        Endpoint::NodeRuntimes => {
+            let Runtimes { boot_id, runtimes } = body(request).await?;
+            let choice = runtimes::Choice {
+                boot_id,
+                operation_id,
+                runtimes,
+            };
+            if !choice.valid() {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Ask::ChooseRuntimes(choice)
         }
         Endpoint::GoBackNodeSystem => {
             let Previous { boot_id, version } = body(request).await?;
@@ -306,7 +394,7 @@ pub(super) async fn asked(
     })
 }
 
-fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
+fn describe(outcome: &Outcome) -> (&'static str, &str) {
     match outcome {
         Outcome::Answered(Answer::Accepted) => ("accepted", "The machine does it now."),
         Outcome::Answered(Answer::Changed) => (
@@ -329,6 +417,8 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
             "refused",
             "The machine could not start it. Nothing was done.",
         ),
+        Outcome::Answered(Answer::Unsuitable(why)) => ("unsuitable", why),
+        Outcome::Answered(Answer::InUse(why)) => ("in_use", why),
         Outcome::Undelivered => (
             "undelivered",
             "The machine did not collect the request. This request did nothing.",

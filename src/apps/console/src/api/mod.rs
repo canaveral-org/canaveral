@@ -81,8 +81,8 @@ pub use local_ports::{LocalPortState, LocalPorts, close_local_port, open_local_p
 pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
-    Membership, create_join_token, edit_node, manage_control, remove_node, revoke_join_token,
-    rotate_identity, set_draining, set_node_defaults,
+    Membership, choose_runtimes, create_join_token, edit_node, manage_control, remove_node,
+    revoke_join_token, rotate_identity, set_draining, set_node_defaults,
 };
 pub use outlines::{Look, ProjectLists, project_picture};
 pub(crate) use permanent::change_canvas_service;
