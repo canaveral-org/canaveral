@@ -438,12 +438,12 @@ mod tests {
             version: "1:10.0.13+ds-0+deb13u1".to_owned(),
             absent: vec!["ui-gtk".to_owned()],
             packages: vec![
-                package("qemu", vec![pinned("usr/bin/qemu", PROGRAM, b"qemu")]),
+                package("qemu", vec![pinned("usr/bin/qemu", PROGRAM, b"#!qemu")]),
                 package(
                     "libc",
                     vec![
-                        pinned("lib/ld.so", "lib/ld.so.1", b"ld"),
-                        pinned("lib/ld.so", "loader", b"ld"),
+                        pinned("lib/ld.so", "lib/ld.so.1", b"#!ld"),
+                        pinned("lib/ld.so", "loader", b"#!ld"),
                     ],
                 ),
             ],
@@ -452,8 +452,8 @@ mod tests {
 
     fn served(package: &Package) -> io::Result<Vec<u8>> {
         Ok(match package.path.as_str() {
-            "qemu" => debian(&[("usr/share/doc", b"text"), ("usr/bin/qemu", b"qemu")]),
-            _ => debian(&[("lib/ld.so", b"ld")]),
+            "qemu" => debian(&[("usr/share/doc", b"text"), ("usr/bin/qemu", b"#!qemu")]),
+            _ => debian(&[("lib/ld.so", b"#!ld")]),
         })
     }
 
@@ -471,11 +471,11 @@ mod tests {
         let name = engine.directory.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("10.0.13-"), "{name}");
         let (program, sha256) = engine.program();
-        assert_eq!(sha256, digest(&b"qemu"[..]).unwrap());
+        assert_eq!(sha256, digest(&b"#!qemu"[..]).unwrap());
         for (path, content, mode) in [
-            (program.clone(), &b"qemu"[..], 0o755),
-            (engine.directory.join("loader"), b"ld", 0o755),
-            (engine.directory.join("lib/ld.so.1"), b"ld", 0o644),
+            (program.clone(), &b"#!qemu"[..], 0o755),
+            (engine.directory.join("loader"), b"#!ld", 0o755),
+            (engine.directory.join("lib/ld.so.1"), b"#!ld", 0o644),
             (engine.directory.join("modules/ui-gtk.so"), b"", 0o644),
         ] {
             assert_eq!(fs::read(&path).unwrap(), content);
@@ -545,7 +545,10 @@ mod tests {
     fn only_the_pinned_files_are_installed() {
         for (package, reason) in [
             (debian(&[("usr/bin/qemu", b"evil")]), "is another one"),
-            (debian(&[("usr/bin/other", b"qemu")]), "lacks usr/bin/qemu"),
+            (
+                debian(&[("usr/bin/other", b"#!qemu")]),
+                "lacks usr/bin/qemu",
+            ),
             (b"!<arch>\nqemu".to_vec(), "not a package"),
         ] {
             let root = tempfile::tempdir().unwrap();

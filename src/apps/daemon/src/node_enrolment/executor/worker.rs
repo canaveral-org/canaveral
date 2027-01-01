@@ -1178,6 +1178,46 @@ struct Told {
     closed: bool,
 }
 
+impl Told {
+    fn note(&mut self, machine: bool, found: Result<bool, Failure>) -> bool {
+        let (now, reason) = match found {
+            Ok(true) => (Availability::Ready, None),
+            Ok(false) => (Availability::Absent, None),
+            Err(error) => (Availability::Broken, Some(error.to_string())),
+        };
+        let Self {
+            offer,
+            containers,
+            machines,
+            behind,
+            ..
+        } = self;
+        let (runtime, before, known) = if machine {
+            ("virtual machines", &mut offer.machines, machines)
+        } else {
+            ("containers", &mut offer.containers, containers)
+        };
+        let changed = *before != now;
+        *before = now;
+        *behind |= changed;
+        if *known != reason {
+            if let Some(reason) = &reason {
+                tracing::warn!(
+                    condition = "host_executor_runtime_broken",
+                    runtime,
+                    reason,
+                    "this host starts nothing with a runtime that does not work"
+                );
+            }
+            *known = reason;
+        }
+        if changed && now != Availability::Broken {
+            tracing::info!(runtime, state = ?now, "a runtime of this host changed");
+        }
+        self.behind
+    }
+}
+
 impl Offers {
     /// Write the file anew, after a change of the internet if one is named.
     fn publish(&self, internet: Option<bool>) -> Result<(), Failure> {
@@ -1203,42 +1243,12 @@ impl Offers {
     /// Notes what a look at one runtime found, and whether the file has yet to
     /// say so. That also holds for an earlier look that nobody published.
     fn note(&self, machine: bool, found: Result<bool, Failure>) -> Result<bool, Failure> {
-        let (now, reason) = match found {
-            Ok(true) => (Availability::Ready, None),
-            Ok(false) => (Availability::Absent, None),
-            Err(error) => (Availability::Broken, Some(error.to_string())),
-        };
         let mut told = self.told.lock().map_err(engine_unavailable)?;
-        let Told {
-            offer,
-            containers,
-            machines,
-            behind,
-            ..
-        } = &mut *told;
-        let (runtime, before, known) = if machine {
-            ("virtual machines", &mut offer.machines, machines)
-        } else {
-            ("containers", &mut offer.containers, containers)
-        };
-        let changed = *before != now;
-        *before = now;
-        *behind |= changed;
-        if *known != reason {
-            if let Some(reason) = &reason {
-                tracing::warn!(
-                    condition = "host_executor_runtime_broken",
-                    runtime,
-                    reason,
-                    "this host starts nothing with a runtime that does not work"
-                );
-            }
-            *known = reason;
+        // The time limit begins again with each answer.
+        if let Some(since) = &mut told.looking[usize::from(machine)] {
+            *since = std::time::Instant::now();
         }
-        if changed && now != Availability::Broken {
-            tracing::info!(runtime, state = ?now, "a runtime of this host changed");
-        }
-        Ok(told.behind)
+        Ok(told.note(machine, found))
     }
 
     /// Notes that the watch of a runtime begins or ends a look.
@@ -1254,13 +1264,13 @@ impl Offers {
     /// Whether the file has yet to say so.
     fn give_up(&self, now: std::time::Instant) -> Result<bool, Failure> {
         let mut hangs = false;
+        let mut told = self.told.lock().map_err(engine_unavailable)?;
         for machine in [false, true] {
-            let told = self.told.lock().map_err(engine_unavailable)?;
-            let ready = told.offer.refusal(machine).is_none();
             let since = told.looking[usize::from(machine)];
-            drop(told);
-            if ready && since.is_some_and(|since| now.duration_since(since) >= LOOK_BOUND) {
-                hangs |= self.note(machine, Err(Failure::Startup(HANGS.into())))?;
+            if told.offer.refusal(machine).is_none()
+                && since.is_some_and(|since| now.saturating_duration_since(since) >= LOOK_BOUND)
+            {
+                hangs |= told.note(machine, Err(Failure::Startup(HANGS.into())));
             }
         }
         Ok(hangs)
@@ -1696,6 +1706,17 @@ impl Host {
         // The internet worker installs the saved list before DNS takes queries.
         let mut internet = internet::keep(self)?;
         // Stopped when the loop returns, on every path.
+        let timed = self.clone();
+        let mut clock = threads::Polling::start(&threads::RUNTIME_CLOCK, move || {
+            if timed
+                .offers
+                .give_up(std::time::Instant::now())
+                .unwrap_or(false)
+            {
+                timed.publish_offer();
+            }
+        })
+        .map_err(engine_unavailable)?;
         let mut dns = start_dns(
             self.dns.clone(),
             self.publications.clone(),
@@ -1755,9 +1776,7 @@ impl Host {
                 }
                 return Ok(());
             }
-            if self.offers.give_up(std::time::Instant::now())? {
-                self.publish_offer();
-            }
+            clock.check();
             dns.check();
             if let Some(prefixes) = &mut prefixes {
                 prefixes.check();
@@ -4196,9 +4215,13 @@ mod offer_tests {
         assert!(offers.admit(false).is_err() && offers.admit(true).is_ok());
         // It ends after all, and says what it found.
         offers.note(false, Ok(true)).unwrap();
-        offers.looks(false, None);
-        offers.give_up(late).unwrap();
-        assert!(offers.admit(false).is_ok());
+        for ended in [false, true] {
+            if ended {
+                offers.looks(false, None);
+            }
+            offers.give_up(late).unwrap();
+            assert!(offers.admit(false).is_ok());
+        }
         // To download QEMU can take long, and it is not ready before that.
         offers.note(true, Ok(false)).unwrap();
         offers.looks(true, Some(began));

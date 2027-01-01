@@ -143,6 +143,17 @@ pub(super) const INTERNET_LINK: Poller = Poller {
     unavailable_condition: "host_executor_internet_link_thread_unavailable",
 };
 
+/// The time limit of the looks at a runtime. The thread that looks can hang, and
+/// so can the executor's loop while a start holds the runtime.
+pub(super) const RUNTIME_CLOCK: Poller = Poller {
+    name: "host-runtime-clock",
+    period: Duration::from_millis(500),
+    gap: Duration::from_secs(10),
+    gap_condition: "host_executor_runtime_clock_poll_gap",
+    restarted_condition: "host_executor_runtime_clock_thread_restarted",
+    unavailable_condition: "host_executor_runtime_clock_thread_unavailable",
+};
+
 /// How long a read of the mesh prefixes may be used: four periods, so a
 /// stalled or ended refresh thread stops remote answers within a second.
 pub(super) const MESH_PREFIX_FRESHNESS: Duration = Duration::from_secs(1);

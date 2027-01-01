@@ -42,8 +42,13 @@ impl Sweep {
         let Some(containers) = host.containers.get() else {
             return Ok(());
         };
+        // A start can hold the runtime for long, and everything else on this
+        // loop goes on meanwhile.
+        let unused = match containers.runtime.try_lock() {
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(()),
+            unused => unused.map_err(engine_unavailable)?,
+        };
         self.last = std::time::Instant::now();
-        let unused = containers.runtime.lock().map_err(engine_unavailable)?;
         let Some(unused) = unused.unused_images() else {
             return Ok(());
         };

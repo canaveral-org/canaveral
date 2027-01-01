@@ -108,21 +108,24 @@ pub fn can_run(program: &Path) -> io::Result<()> {
     )))
 }
 
-/// The kind of processor in the header of a program, or none for a script.
-fn processor(program: &Path) -> io::Result<Option<[u8; 2]>> {
+fn header(program: &Path) -> io::Result<Vec<u8>> {
     let mut header = Vec::new();
     File::open(program)?.take(20).read_to_end(&mut header)?;
-    Ok(header
-        .starts_with(b"\x7fELF")
-        .then(|| header.get(18..20)?.try_into().ok())
-        .flatten())
+    Ok(header)
 }
 
+/// The kind of processor in the header of an ELF program.
+fn processor(header: &[u8]) -> Option<&[u8]> {
+    header
+        .get(18..20)
+        .filter(|_| header.starts_with(b"\x7fELF"))
+}
+
+/// Whether this is a script, or a program for the processor of this one.
 fn fits_processor(program: &Path) -> io::Result<bool> {
-    let Some(found) = processor(program)? else {
-        return Ok(true);
-    };
-    Ok(processor(&std::env::current_exe()?)?.is_none_or(|own| own == found))
+    let (program, own) = (header(program)?, header(&std::env::current_exe()?)?);
+    Ok(program.starts_with(b"#!")
+        || processor(&own).is_none_or(|own| processor(&program) == Some(own)))
 }
 
 /// The pinned runtime under `root`, a directory only root can change. It is
@@ -395,18 +398,18 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let engine = archive(&[
             ("bin/containerd-stress", b"unused"),
-            ("bin/containerd", b"engine"),
-            ("bin/ctr", b"client"),
-            ("bin/containerd-shim-runc-v2", b"shim"),
+            ("bin/containerd", b"#!engine"),
+            ("bin/ctr", b"#!client"),
+            ("bin/containerd-shim-runc-v2", b"#!shim"),
         ]);
-        let (engine_pin, runc_pin) = (pin("2.0.0", &engine), pin("1.0.0", b"runc"));
+        let (engine_pin, runc_pin) = (pin("2.0.0", &engine), pin("1.0.0", b"#!runc"));
         let fetches = Cell::new(0);
         let fetch = |pin: &Pin| {
             fetches.set(fetches.get() + 1);
             Ok(if pin.version == "2.0.0" {
                 engine.clone()
             } else {
-                b"runc".to_vec()
+                b"#!runc".to_vec()
             })
         };
         // What an interrupted run left.
@@ -414,10 +417,10 @@ mod tests {
         let runtime = install(root.path(), &engine_pin, &runc_pin, fetch).unwrap();
         assert_eq!(runtime.version(), "2.0.0");
         for (name, content) in [
-            ("containerd", &b"engine"[..]),
-            ("ctr", b"client"),
-            ("containerd-shim-runc-v2", b"shim"),
-            ("runc", b"runc"),
+            ("containerd", &b"#!engine"[..]),
+            ("ctr", b"#!client"),
+            ("containerd-shim-runc-v2", b"#!shim"),
+            ("runc", b"#!runc"),
         ] {
             let (path, digest) = runtime.program(name).unwrap();
             assert_eq!(fs::read(&path).unwrap(), content);
@@ -437,9 +440,14 @@ mod tests {
         if foreign.starts_with(b"\x7fELF") {
             foreign[18] ^= 1;
             let path = root.path().join("foreign");
-            fs::write(&path, &foreign[..20]).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(can_run(&path).is_err());
+            // One that is cut off, and something else, cannot run either.
+            for program in [&foreign[..20], &foreign[..18], b"PK archive", b""] {
+                fs::write(&path, program).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+                assert!(can_run(&path).is_err());
+            }
+            fs::write(&path, "#!/bin/sh\n").unwrap();
+            can_run(&path).unwrap();
             fs::remove_file(path).unwrap();
         }
         for name in ["ctr", "containerd-shim-runc-v2"] {
@@ -455,17 +463,17 @@ mod tests {
         assert_eq!(fetches.get(), 4);
         assert_eq!(
             fs::read(repaired.program("runc").unwrap().0).unwrap(),
-            b"runc"
+            b"#!runc"
         );
     }
 
     #[test]
     fn only_the_pinned_files_are_installed() {
         let root = tempfile::tempdir().unwrap();
-        let engine = archive(&[("bin/containerd", b"engine"), ("bin/ctr", b"client")]);
-        let (engine_pin, runc_pin) = (pin("2.0.0", &engine), pin("1.0.0", b"runc"));
+        let engine = archive(&[("bin/containerd", b"#!engine"), ("bin/ctr", b"#!client")]);
+        let (engine_pin, runc_pin) = (pin("2.0.0", &engine), pin("1.0.0", b"#!runc"));
         for (served, reason) in [
-            (&b"runc"[..], "lacks containerd-shim-runc-v2"),
+            (&b"#!runc"[..], "lacks containerd-shim-runc-v2"),
             (b"evil", "is not the file this release was tested with"),
             (
                 b"runc and more",
@@ -497,12 +505,12 @@ mod tests {
         let fetch = |version| {
             let fetched = |pin: &Pin| {
                 Ok(if pin.version == "runc" {
-                    b"runc".to_vec()
+                    b"#!runc".to_vec()
                 } else {
                     engine.clone()
                 })
             };
-            let (engine, runc) = (pin(version, &engine), pin("runc", b"runc"));
+            let (engine, runc) = (pin(version, &engine), pin("runc", b"#!runc"));
             install(root.path(), &engine, &runc, fetched).unwrap()
         };
         let run = |version, age| {
