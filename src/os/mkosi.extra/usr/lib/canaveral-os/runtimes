@@ -310,16 +310,29 @@ pass_on() {
   done
   rm -f "$asked"
 }
+# The set that the next start takes, as `prepare` chooses: with one damaged file it
+# takes the last one that worked, and only without such a set what is left.
+whole_set() (
+  last=$(named good)
+  for set in "$(named next)" "$last"; do
+    [ -n "$set" ] && signed "$at/$set" || continue
+    whole=true
+    for id in $(ids "$at/$set/ids"); do
+      is_aside "$id" "$version" || checked "$at/$set" "$(file_of "$id" raw)" || whole=false
+    done
+    if [ "$whole" = true ] || [ -z "$last" ] || [ "$set" = "$last" ]; then
+      echo "$set"; return 0
+    fi
+  done
+)
 # After a failed fetch release $version starts with what it got before, and with
 # nothing of this fetch, also when only one of them did not arrive. One that had
 # its own problem before keeps that, unless this fetch failed because of it.
 missing() { # ID...
-  had=$at/$(named next) intact=true
-  signed "$had" || intact=false
+  starts=$(whole_set)
   for id; do
     ! has "$id" "$live/active" || continue
-    # The next start refuses a file that changed.
-    if [ "$intact" = true ] && checked "$had" "$(file_of "$id" raw)"; then continue; fi
+    if [ -n "$starts" ] && signed "$at/$starts" && checked "$at/$starts" "$(file_of "$id" raw)"; then continue; fi
     case " $bad " in
       *" $id "*) ;;
       *) ! grep -q "^$id " "$live/problems" || continue ;;

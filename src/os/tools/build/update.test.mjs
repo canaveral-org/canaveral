@@ -859,3 +859,21 @@ test('a choice that comes while a waiting release is prepared counts for its sta
   assert.ok(restarts, says);
   assert.equal(read('staged'), 'first\nsecond\n');
 });
+
+test('a choice that never stays the same does not restart the machine', (t) => {
+  const { settings, write, list, disk, update } = machine(t);
+  settings(['track=dev']);
+  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
+  disk('20261227.4', '20261228.1+3-0');
+  const conf = 'var/canaveral-os/runtimes.conf';
+  write(conf, 'first\n');
+  write(
+    'os/runtimes',
+    `#!/bin/sh\n[ "$1" != --stage ] || echo more >> ${conf}-\n[ ! -e ${conf}- ] || sed "s/$/$(wc -l < ${conf}-)/" ${conf}- > ${conf}\n`,
+    0o755,
+  );
+  const { report, restarts, says } = update('--now');
+  assert.equal(restarts, false, says);
+  assert.equal(report.state, 'restart-needed');
+  assert.match(report.message, /kept changing/);
+});

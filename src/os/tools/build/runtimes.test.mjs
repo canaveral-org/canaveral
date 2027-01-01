@@ -1641,6 +1641,25 @@ test('a staged runtime that was damaged does not start with the next restart', (
   assert.match(box.states().a, /did not send the signed list/);
 });
 
+test('one damaged runtime takes the others of its set with it, as the next start does', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b', 'c'] });
+  box.choose('c');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b', 'c');
+  box.fetch('1');
+  rmSync(join(box.dir, 'server/SHA256SUMS'));
+  writeFileSync(join(box.store, '1/next', box.name('1', 'a', 'raw')), 'damaged');
+  assert.equal(box.run('1').status, 1);
+  const { a, b, c } = box.states();
+  assert.match(a, /did not send the signed list/);
+  assert.match(b, /did not send the signed list/);
+  assert.equal(c, 'active');
+  assert.deepEqual(box.boot('1').offered, ['c']);
+});
+
 test('a runtime starts with the next restart only once the release of that start has it', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });

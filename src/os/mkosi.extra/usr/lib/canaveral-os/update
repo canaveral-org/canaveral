@@ -194,6 +194,7 @@ starts_next() {
       fetch_runtimes
       hold_choice
       if changed; then look_again; fi
+      staged || finish restart-needed "$1 The choice of runtimes kept changing, so this machine did not restart by itself."
       restart "$1${reason:+ $reason}"
       ;;
     --go-back)
