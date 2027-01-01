@@ -20,8 +20,10 @@ while [ "$(date +%s)" -lt "$end" ]; do
   for name in network mesh keeper containerd executor; do
     systemctl is-active --quiet "canaveral-$name.service" || why="canaveral-$name does not stay up"
   done
-  [ -n "$why" ] || timeout 5 "$bin/ctr" --address /run/canaveral-containerd/containerd.sock version >/dev/null 2>&1 ||
-    why="containerd does not answer"
+  # Containers need this one of its parts, which it can lack and still answer.
+  [ -n "$why" ] || timeout 5 "$bin/ctr" --address /run/canaveral-containerd/containerd.sock \
+    --namespace canaveral-check snapshots --snapshotter overlayfs list >/dev/null 2>&1 ||
+    why="containerd cannot keep the files of containers"
   if [ -z "$why" ]; then
     ready=$((ready + 1))
     [ "$ready" -lt 5 ] || exit 0

@@ -14747,7 +14747,7 @@ paths:
     parameters:
     - $ref: '#/components/parameters/nodeId'
     put:
-      description: Replaces the whole list of runtimes that a machine with Canaveral OS has besides its system, for example the one for containers. The machine fetches them for the version that it runs, checks who signed them and, unless its own settings say that it does not restart by itself, restarts when something changes. The choice counts from the next start. Work on it stops and is not moved away first; drain the machine for that. A runtime can only go from a drained machine that holds no work for it. Undrain it after that restart, because work that comes before finds no runtime.
+      description: Replaces the whole list of runtimes that a machine with Canaveral OS has besides its system, for example the one for containers. The machine fetches them for the version that it runs, checks who signed them and, unless its own settings say that it does not restart by itself, restarts when something changes. The choice counts from the next start. Work on it stops and is not moved away first; drain the machine for that. A runtime can only go from a drained machine that holds no work for it, or from one without a role, which takes no work. Undrain it or give it a role after that restart, because work that comes before finds no runtime.
       operationId: setNodeRuntimes
       parameters:
       - $ref: '#/components/parameters/OperationId'

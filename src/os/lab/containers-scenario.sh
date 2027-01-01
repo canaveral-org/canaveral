@@ -59,6 +59,7 @@ offered() { # STATE CHOSEN
     '[.. | objects | select(.id? == "containers" and .state == $state and .chosen == $chosen)] | length == 1' >/dev/null
 }
 serves() { # A new container says another word than the one before.
+  said=
   services show "$service" | jq -e 'any(.observed[]?; .state == "ready")' >/dev/null || return 1
   said=$(run 'for p in /proc/[0-9]*; do [ "$(tr "\0" " " <$p/cmdline 2>/dev/null)" = "httpd -f -p 8080 -h /tmp " ] && nsenter -t ${p#/proc/} -n bash -c "exec 3<>/dev/tcp/127.0.0.1/8080; printf \"GET /index.html HTTP/1.0\r\n\r\n\" >&3; cat <&3" | tail -n 1; done' 20 | tr -d '\r' | tail -n 1)
   printf '%s\n' "$said" | grep -q '^[0-9a-f]\{8\}-[0-9a-f-]*$' && [ "$said" != "${before:-}" ]
@@ -162,8 +163,9 @@ asked "taking it from a machine that takes new work" in_use choose-runtimes "$id
 drains drain
 asked "taking it while the machine holds the service" in_use choose-runtimes "$id" --none
 drains undrain
-serves && die "the container was replaced"
-[ "$said" = "$before" ] || die "the service does not answer: $said"
+same() { serves || [ "$said" = "$before" ]; }
+until_true "the service still answers" 60 same
+[ "$said" = "$before" ] || die "the container was replaced"
 echo "ok: the same container still answers"
 
 step "5. update the system and the runtime together"
@@ -176,8 +178,15 @@ until_true "the service answers again" 240 serves
 before=$said
 
 step "6. a release that breaks the runtime goes back"
-marker 3 containers --fail
-publish 3
+offer 3
+# Its containerd starts, but it is not the one that the runtime names.
+broken=$folder/canaveral-dev_3.runtime-containers-$lab_arch.raw
+fsck.erofs --extract="$dir/broken" "$broken" >/dev/null
+printf '#!/bin/sh\n[ "$1" = --version ]\n' >"$dir/broken/usr/lib/canaveral-runtimes/containers/bin/containerd"
+rm "$broken"
+mkfs.erofs --quiet -zlz4hc -C65536 -T0 --all-root "$broken" "$dir/broken"
+rm -r "${dir:?}/broken"
+sign dev
 update
 reboot_node
 booted 2 "$reboot_off"

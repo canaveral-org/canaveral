@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checked, inputs, licenses, programs, unnamed } from './runtime-containers.mjs';
+import { checked, inputs, licenses, pinsFile, programs, unnamed } from './runtime-containers.mjs';
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const read = (path) => readFileSync(at(path), 'utf8');
@@ -46,6 +46,17 @@ test('a release gets the programs that Canaveral pins, with the sources of the s
   assert.throws(() => inputs('constructor', pins, own), /No pinned/);
   const old = own.sources.map((source) => ({ ...source, version: '0' }));
   assert.throws(() => inputs('arm64', pins, { sources: old }), /no source of containerd/);
+});
+
+test('the pins come from this checkout, or from the one that the lab mounts apart', (t) => {
+  const { dir, write } = folder(t);
+  const file = 'src/core/compute/backends/container/runtime-pins.json';
+  assert.deepEqual(JSON.parse(readFileSync(pinsFile(), 'utf8')), pins);
+  write(`core/${file}`);
+  assert.equal(pinsFile(join(dir, 'os'), join(dir, 'core')), join(dir, 'core', file));
+  write(`os/${file}`);
+  assert.equal(pinsFile(join(dir, 'os'), join(dir, 'core')), join(dir, 'os', file));
+  assert.throws(() => pinsFile(dir, dir), /No .*runtime-pins\.json in this checkout/);
 });
 
 test('a download that is not the pinned file is refused', () => {
@@ -147,8 +158,9 @@ test('the check wants every program, and on a machine that runs work also its se
     refuses(new RegExp(`canaveral-${name} does not stay up`));
     write('bin/systemctl', looks);
   }
-  write(`${bin}/ctr`, `${works}[ "$1" = --version ]\n`, 0o755);
-  refuses(/containerd does not answer/);
+  // It can answer without the part that containers need.
+  write(`${bin}/ctr`, `${works}case " $* " in *' overlayfs '*) exit 1 ;; esac\n`, 0o755);
+  refuses(/containerd cannot keep the files of containers/);
   for (const name of programs) {
     write(`${bin}/ctr`, works, 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);

@@ -24,6 +24,18 @@ import { fileURLToPath } from 'node:url';
 
 const id = 'containers';
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
+/// The pins are in the same checkout, or in the one that the lab mounts apart.
+export function pinsFile(
+  own = here('../../../..'),
+  core = process.env.CANAVERAL_CORE_SRC ?? '/core',
+) {
+  const file = 'src/core/compute/backends/container/runtime-pins.json';
+  const found = [own, core].map((root) => join(root, file)).find((path) => existsSync(path));
+  if (!found) {
+    throw new Error(`No ${file} in this checkout or in ${core}`);
+  }
+  return found;
+}
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 /// What PinnedRuntime of the container backend looks for.
@@ -121,7 +133,7 @@ function licensesOf({ name, version, text }, archive) {
 async function make(version, arch, folder, downloads) {
   const { engine, runc, sources } = inputs(
     arch,
-    json(here('../../../core/compute/backends/container/runtime-pins.json')),
+    json(pinsFile()),
     json(here('runtime-containers.json')),
   );
   const tree = mkdtempSync(join(tmpdir(), 'runtime-containers-'));

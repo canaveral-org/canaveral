@@ -50,7 +50,8 @@ cluster_mesh_start() {
   echo $! >"$cluster/mesh/pid"
 }
 cluster_stop() {
-  if [ -f "$cluster/pid" ]; then kill "$(cat "$cluster/pid")" 2>/dev/null || true; fi
+  # A trial can stop while the control node is paused.
+  if [ -f "$cluster/pid" ]; then kill "$(cat "$cluster/pid")" 2>/dev/null && kill -CONT "$(cat "$cluster/pid")" 2>/dev/null || true; fi
   rm -f "$cluster/pid"
   [ -f "$cluster/mesh/pid" ] || return 0
   kill "$(cat "$cluster/mesh/pid")" 2>/dev/null || true
