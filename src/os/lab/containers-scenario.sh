@@ -158,8 +158,12 @@ creates() { # NAME [OPTION...]
 # It is refused until the machine has said that it can run containers.
 until_true "the cluster takes the service" 120 creates web
 service=$(jq -r .id "$cluster/service.json")
-waits() { # The cluster says why no machine can take it.
-  services show "$service" | tee "$cluster/late.json" | grep -Eo '"(host_outdated|platform_unsupported|no_eligible_host)"'
+waits() { # No machine can take it. The cluster names the reason of the machine that
+  # comes closest. The control node has no role for it, and this one has, so this
+  # one does not even come that far. Too little room, for example, is further.
+  services show "$service" | tee "$cluster/late.json" | jq -e '[.replicaSteps[].remotePlacement | select(.state == "blocked") |
+    .reason | IN("no_eligible_host", "platform_unsupported", "role_missing")] == [true]' >/dev/null &&
+    [ "$(machine '(.roles // .cluster.roles).host | index("container") != null')" = true ]
 }
 before=
 until_true "the service answers" 240 serves
