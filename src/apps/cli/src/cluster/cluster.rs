@@ -546,6 +546,8 @@ async fn report(api: &Api, node: Uuid, path: &Path) -> Result<Value, Failure> {
     Ok(json!({ "file": path, "bytes": text.len() }))
 }
 
+const NOT_REPORTED: &str = "this machine has not reported its operating system in the last minute, so nothing was sent. See: canaveral node system";
+
 enum Ask {
     Restart,
     ShutDown,
@@ -571,9 +573,7 @@ impl Machine {
                     .as_str()
                     .filter(|_| report["state"] == "current")
                     .and_then(|id| id.parse().ok())
-                    .ok_or(local(
-                        "this machine has not reported its operating system in the last minute, so nothing was sent. See: canaveral node system",
-                    ))
+                    .ok_or(local(NOT_REPORTED))
             }
         }
     }
@@ -985,11 +985,12 @@ impl Node {
                 none: _,
             } => {
                 // Nothing that somebody else chose meanwhile is lost.
-                let report = api
-                    .send(api.client.get_node_system(machine.node_id))
-                    .await?;
-                let known = report["system"]["runtimes"].as_array();
-                let replaces: Vec<_> = known
+                let known = runtimes(api, machine.node_id).await?;
+                if known["state"] != "current" {
+                    return Err(local(NOT_REPORTED));
+                }
+                let replaces: Vec<_> = known["items"]
+                    .as_array()
                     .into_iter()
                     .flatten()
                     .filter(|runtime| runtime["chosen"] == true)
@@ -1391,6 +1392,15 @@ mod tests {
             let body = json!({"bootId": BOOT, "replaces": ["vms"], "runtimes": chosen});
             assert_eq!(fake.requests().pop().unwrap().body, body);
         }
+        // What nobody can compare is not sent.
+        let old =
+            json!({"nodeId": NODE, "now": 1, "state": "outdated", "system": {"runtimes": []}});
+        for unknown in [report(json!({"bootId": BOOT})), FakeResponse::new(200, old)] {
+            fake.reply("getNodeSystem", unknown);
+            let node = parse(&format!("node choose-runtimes --none {machine}"));
+            assert!(node.ok().unwrap().run(&api).await.is_err());
+            assert_eq!(fake.requests().pop().unwrap().operation, "getNodeSystem");
+        }
         // A repeat does not undo what somebody chose since the first request.
         let mut again = fake_api(&fake, directory.path());
         again.operation_id = Some(BOOT);
@@ -1403,7 +1413,7 @@ mod tests {
         }
         for outcome in ["in_use", "unsuitable"] {
             fake.reply("setNodeRuntimes", receipt(outcome));
-            fake.reply("getNodeSystem", report(json!({"bootId": BOOT})));
+            fake.reply("getNodeSystem", report(json!({"runtimes": []})));
             let node = parse(&format!("node choose-runtimes --none {machine}"));
             let failure = node.ok().unwrap().run(&api).await.unwrap_err();
             assert_eq!(failure.exit_code(), 5);

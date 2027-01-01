@@ -68,6 +68,11 @@ const GO_BACK_UNIT: &str = "canaveral-os-go-back.service";
 const RUNTIMES_UNIT: &str = "canaveral-os-runtimes.service";
 /// Present in a version of the system that has those.
 const RUNTIMES_FILE: &str = "usr/lib/canaveral-os/runtimes";
+/// The accepted choices of this start, one operation on each line, so that a
+/// repeated request does not bring back what somebody replaced since.
+const RUNTIMES_ACCEPTED: &str = "run/canaveral-os/runtimes-accepted";
+/// More than one late request can be about.
+const RUNTIMES_REMEMBERED: usize = 100;
 /// The chosen runtimes, one id on each line.
 const RUNTIMES_CHOICE: &str = "var/lib/canaveral-os/runtimes.conf";
 /// What the system says about them, with the description of each one.
@@ -592,6 +597,14 @@ where
         if self.restart_asked()?.is_some() {
             return Ok(Answer::Busy);
         }
+        let accepted = self
+            .text_if_there(RUNTIMES_ACCEPTED, FILE_BYTES)?
+            .unwrap_or_default();
+        let mut accepted: Vec<_> = accepted.lines().map(str::to_owned).collect();
+        let operation = new.operation_id.to_string();
+        if accepted.contains(&operation) {
+            return Ok(Answer::Accepted);
+        }
         let known = self.runtimes()?;
         let old = self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)?;
         // More than this reads would be lost.
@@ -634,6 +647,9 @@ where
         let text = new.runtimes.join("\n") + "\n";
         self.replace(RUNTIMES_CHOICE, &text)?;
         if (self.start)(RUNTIMES_UNIT) {
+            accepted.push(operation);
+            let first = accepted.len().saturating_sub(RUNTIMES_REMEMBERED);
+            self.replace(RUNTIMES_ACCEPTED, &(accepted[first..].join("\n") + "\n"))?;
             return Ok(Answer::Accepted);
         }
         match old {
@@ -931,10 +947,12 @@ mod tests {
             let chosen = known.into_iter().filter(|runtime| runtime.chosen);
             chosen.map(|runtime| runtime.id).collect()
         };
+        let operation = std::cell::Cell::new(0);
         let replace = |boot, replaces, ids: &[&str]| {
+            operation.set(operation.get() + 1);
             boundary.answer(Request::ChooseRuntimes(runtimes::Choice {
                 boot_id: boot,
-                operation_id: Uuid::from_u128(1),
+                operation_id: Uuid::from_u128(operation.get()),
                 replaces,
                 runtimes: ids.iter().map(|&id| id.into()).collect(),
             }))
@@ -1011,6 +1029,17 @@ mod tests {
         assert_eq!(choose(BOOT, &[]).unwrap(), Answer::Accepted);
         // An empty file would keep what was chosen.
         assert_eq!(file().unwrap(), "\n");
+
+        // A late repeat does not bring back what was replaced since.
+        let before = operation.get();
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Accepted);
+        assert_eq!(choose(BOOT, &[]).unwrap(), Answer::Accepted);
+        started.borrow_mut().clear();
+        operation.set(before);
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Accepted);
+        assert_eq!(file().unwrap(), "\n");
+        assert!(started.borrow().is_empty());
+        operation.set(before + 2);
 
         fs::write(root.path().join(RESTARTS), "").unwrap();
         assert_eq!(choose(BOOT, &["vms"]).unwrap(), Answer::Busy);

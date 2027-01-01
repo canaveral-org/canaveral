@@ -750,12 +750,13 @@ waiting() {
     [ "${file%%+*}" = "$running" ] || echo "${file%%+*}"
   done
 }
-stage_again() { # until the choice stays the same
-  while :; do
+stage_again() { # until the choice stays the same, or 2 when it never does
+  for _ in 1 2 3 4 5; do
     result=0
     stage || result=$?
     [ "$result" = 2 ] || return "$result"
   done
+  return 2
 }
 fetch_chosen() {
   exec 9>"$run/update.lock"
