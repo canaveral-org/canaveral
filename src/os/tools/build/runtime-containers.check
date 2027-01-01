@@ -25,17 +25,32 @@ ctr() { # SECONDS ARGUMENT...
   limit=$1; shift
   timeout "$limit" "$bin/ctr" --address /run/canaveral-containerd/containerd.sock --namespace canaveral-check "$@"
 }
-# Runs a container from the files of the system, so it needs no image.
 root=/run/canaveral-check
+# Also what a check that was cut off left. A snapshot goes before its parent.
+tidy() {
+  ctr 2 tasks delete --force check || :
+  ctr 2 containers delete check || :
+  umount "$root" || :
+  for name in layer base new; do ctr 2 snapshots --snapshotter overlayfs remove "$name" || :; done
+} >/dev/null 2>&1
+# Runs a container like the real ones: on a writable layer above another one. Its
+# programs are those of the system, so it needs no image.
 runs() {
-  id=check-$(cat /proc/sys/kernel/random/uuid)
-  mkdir -p "$root/usr" "$root/proc" "$root/dev" "$root/sys" &&
-    ln -sfn usr/bin "$root/bin" && ln -sfn usr/lib "$root/lib" && ln -sfn usr/lib64 "$root/lib64" || return 1
-  ctr 4 run --rm --null-io --rootfs --runc-binary "$bin/runc" \
-    --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$root" "$id" /usr/bin/sh -c 'exit 0' && return 0
-  ctr 2 tasks delete --force "$id" >/dev/null 2>&1 || :
-  ctr 2 containers delete "$id" >/dev/null 2>&1 || :
-  return 1
+  tidy
+  mkdir -p "$root" &&
+    ctr 3 snapshots --snapshotter overlayfs prepare new >/dev/null &&
+    ctr 3 snapshots --snapshotter overlayfs commit base new &&
+    ctr 3 snapshots --snapshotter overlayfs prepare layer base >/dev/null &&
+    layer=$(ctr 3 snapshots --snapshotter overlayfs mounts "$root" layer) &&
+    case $layer in "mount -t overlay "*) ;; *) false ;; esac &&
+    sh -c "$layer" &&
+    mkdir "$root/usr" "$root/proc" "$root/dev" "$root/sys" &&
+    ln -s usr/bin "$root/bin" && ln -s usr/lib "$root/lib" && ln -s usr/lib64 "$root/lib64" &&
+    ctr 4 run --rm --null-io --rootfs --runc-binary "$bin/runc" \
+      --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$root" check /usr/bin/sh -c 'echo works >/written' &&
+    grep -qx works "$root/written" && ran=0 || ran=1
+  tidy
+  return "$ran"
 }
 ready=0
 last=

@@ -112,7 +112,15 @@ test('the check wants every program, and on a machine that runs work also its se
   const bin = 'usr/lib/canaveral-runtimes/containers/bin';
   const works = `#!/bin/sh\necho "\${0##*/} $*" >> ${dir}/ran\n`;
   const version = '[ "$1" != --version ] || echo "containerd example.com/v2 v2.3.1 abc"\n';
-  const good = (name) => works + (name === 'containerd' ? version : '');
+  // This one also does what the check asks of a container.
+  const root = `${dir}/run/canaveral-check`;
+  const container = `case " $* " in
+  *' mounts '*) echo "mount -t overlay overlay ${root} -o lowerdir=a" ;;
+  *' run '*) echo works > ${root}/written ;;
+esac\n`;
+  const good = (name) => works + ({ containerd: version, ctr: container }[name] ?? '');
+  write('bin/mount', `#!/bin/sh\necho mounted >> ${dir}/mounts\n`, 0o755);
+  write('bin/umount', '#!/bin/sh\nrm -rf "$1"\n', 0o755);
   for (const name of programs) {
     write(`${bin}/${name}`, good(name), 0o755);
   }
@@ -121,7 +129,6 @@ test('the check wants every program, and on a machine that runs work also its se
   // Time passes with each look, so nothing here waits.
   const now = `$(cut -d . -f 1 ${dir}/proc/uptime)`;
   write('proc/uptime', '100.52 90.11\n');
-  write('proc/sys/kernel/random/uuid', '1f0c\n');
   write('bin/sleep', `#!/bin/sh\necho "$((${now} + $1)).52 90.11" > ${dir}/proc/uptime\n`, 0o755);
   write('bin/timeout', '#!/bin/sh\nshift\nexec "$@"\n', 0o755);
   write(
@@ -183,10 +190,26 @@ test('the check wants every program, and on a machine that runs work also its se
   write(`${bin}/ctr`, `${works}case " $* " in *' overlayfs '*) exit 1 ;; esac\n`, 0o755);
   refuses(/containerd cannot keep the files of containers/);
   // Everything answers, and still no container starts.
-  write(`${bin}/ctr`, `${works}case " $* " in *' run '*) exit 1 ;; esac\n`, 0o755);
-  refuses(/containerd cannot run a container/);
+  for (const part of ['prepare layer', 'commit', 'run']) {
+    const broken = `${works}case " $* " in *' ${part} '*) exit 1 ;; esac\n${container}`;
+    write(`${bin}/ctr`, broken, 0o755);
+    refuses(/containerd cannot run a container/);
+  }
+  // A layer without one below it is no overlay, and a container can also end
+  // without having done anything.
+  for (const [was, is] of [
+    ['-t overlay', '-t bind'],
+    ['echo works', 'echo'],
+  ]) {
+    write(`${bin}/ctr`, works + container.replace(was, is), 0o755);
+    refuses(/containerd cannot run a container/);
+  }
+  write(`${bin}/ctr`, good('ctr'), 0o755);
+  rmSync(join(dir, 'mounts'));
+  assert.equal(check().status, 0);
+  assert.ok(existsSync(join(dir, 'mounts')) && !existsSync(root));
   for (const name of programs) {
-    write(`${bin}/ctr`, works, 0o755);
+    write(`${bin}/ctr`, good('ctr'), 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);
     assert.notEqual(check().status, 0, name);
     write(`${bin}/${name}`, good(name), 0o755);
