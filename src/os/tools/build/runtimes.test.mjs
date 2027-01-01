@@ -1607,7 +1607,7 @@ cd ${box.dir}/var/lib/canaveral-os && ${change}
   }
 });
 
-test('a restart that nothing took is asked for again', (t) => {
+test('a restart for a choice is asked for until it happens', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'] });
   box.choose('a');
@@ -1617,35 +1617,30 @@ test('a restart that nothing took is asked for again', (t) => {
     systemctl.replace('\n', '\ncase "$*" in *reboot*) exit 1 ;; esac\n'),
     0o755,
   );
-  assert.equal(box.run('1').status, 1);
-  box.write('bin/systemctl', systemctl, 0o755);
-  box.write('state-canaveral-os-runtimes.service', 'ActiveState=failed\n');
-  rmSync(join(box.dir, 'asked-systemd'), { force: true });
-  const look = () => assert.equal(box.run('1', '--offer').status, 0);
-  look();
-  assert.match(box.read('asked-systemd'), /canaveral-os-runtimes\.service/);
-  // Also when a fetch in between fails.
-  const tool = box.read('bin/gpg');
-  box.write('bin/gpg', '#!/bin/sh\nexit 1\n', 0o755);
-  assert.equal(box.run('1').status, 1);
-  box.write('bin/gpg', tool, 0o755);
-  rmSync(join(box.dir, 'asked-systemd'));
-  look();
-  assert.match(box.read('asked-systemd'), /canaveral-os-runtimes\.service/);
-  assert.equal(box.run('1').status, 0);
-  assert.match(box.read('asked-systemd'), /reboot/);
-  // The one that was asked for can still fail.
+  const note = join(box.dir, 'run/canaveral-os/runtimes/restart');
   const asks = () => {
     rmSync(join(box.dir, 'asked-systemd'), { force: true });
-    look();
-    return existsSync(join(box.dir, 'asked-systemd'));
+    const { status } = box.run('1', '--restart');
+    const asked = existsSync(join(box.dir, 'asked-systemd')) ? box.read('asked-systemd') : '';
+    return [status, /reboot/.test(asked), existsSync(note)];
   };
-  assert.ok(asks());
-  // Somebody else restarts this machine.
-  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
-  rmSync(join(box.dir, 'run/canaveral-os/restart'));
+  assert.equal(box.run('1').status, 1);
+  assert.deepEqual(asks(), [1, false, true]);
+  box.write('bin/systemctl', systemctl, 0o755);
+  // The one that was asked for can still fail.
+  assert.deepEqual(asks(), [0, true, true]);
+  assert.deepEqual(asks(), [0, true, true]);
+  // Another choice brings its own.
+  box.choose();
+  box.write('var/lib/canaveral-os/runtimes.conf', '\n');
+  assert.deepEqual(asks(), [0, false, true]);
   assert.equal(box.run('1').status, 0);
-  assert.ok(!asks());
+  assert.ok(!existsSync(note));
+  // Somebody else restarts this machine.
+  box.choose('a');
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  assert.equal(box.run('1').status, 0);
+  assert.ok(!existsSync(note));
 });
 
 test('an update that holds the lock also takes a new choice of what was set aside', (t) => {

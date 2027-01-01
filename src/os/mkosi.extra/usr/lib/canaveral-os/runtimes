@@ -8,6 +8,7 @@
 #   runtimes --offer           only find out what the running release offers, on a
 #                              machine where nothing is chosen. Starts the fetch
 #                              again when one did not bring what is chosen
+#   runtimes --restart         ask again for the restart that a choice needs
 #   runtimes --prune VERSION...   forget what belongs to any other release
 #   runtimes --prepare         offer the checked ones to systemd-sysext
 #   runtimes --health trial|working   try the active ones
@@ -838,27 +839,31 @@ fetch_chosen() {
       exit 1
     }
   done
-  # From here on nobody can choose until the restart is on its way.
-  exec 8>"$run/update-settings.lock"
-  flock 8
-  if [ -e "$asked" ] || ! now=$(choices) || [ "$now" != "$(ids "$store/$running/next/ids")" ]; then
-    say "the choice changed meanwhile, and another fetch follows"; exit 0
-  fi
   if [ "$wanted" = "$(sort -u "$live/active")" ]; then
     rm -f "$live/restart"
     say "nothing has to change"; exit 0
   fi
   say "the chosen runtimes start at the next restart"
-  # While this is there, the next look for an update asks again. The start that it
-  # is for takes it away, unless a person restarts this machine.
   true >"$live/restart" || :
+  restart
+}
+# The note is there until the start that it is for, which empties /run. Each look
+# for an update asks again, because a restart can fail after it was asked for.
+restart() {
+  # Nobody can choose until the restart is on its way.
+  exec 8>"$run/update-settings.lock"
+  flock 8
+  if [ -e "$asked" ] || ! now=$(choices) || [ "$now" != "$(ids "$store/$running/next/ids")" ]; then
+    say "the choice changed meanwhile, and another fetch follows"; exit 0
+  fi
+  # Then a person restarts this machine.
+  [ "$(setting restart)" != no ] || rm -f "$live/restart"
   "$here/request-restart" runtimes || exit 1
-  [ -e "$run/restart" ] || rm -f "$live/restart"
 }
 # Whether a fetch did not bring what is chosen, for this release or one that
 # waits for the next start, or not everything that this one offers.
 behind() {
-  [ ! -e "$asked" ] && [ ! -e "$live/restart" ] || return 0
+  [ ! -e "$asked" ] || return 0
   [ -z "$chosen" ] || [ ! -e "$live/lacking" ] || return 0
   for release in "$running" $(waiting); do
     [ ! -e "$store/$release/again" ] && [ "$chosen" = "$(ids "$store/$release/next/ids")" ] || return 0
@@ -936,8 +941,9 @@ case $action in
     }
     ;;
   --offer) show_offer ;;
+  --restart) restart ;;
   --prepare) [ ! -d "$at" ] || prepare ;;
   *)
-    sed -n '5,13p' "$0" >&2; exit 2
+    sed -n '5,14p' "$0" >&2; exit 2
     ;;
 esac

@@ -833,5 +833,9 @@ test('a restart for the chosen runtimes does not wait for the update server', (t
   assert.ok(!existsSync(join(dir, 'runtime-stage')));
   write('run/canaveral-os/runtimes/restart');
   assert.match(update().says, /did not answer/);
-  assert.equal(read('runtime-stage'), '--offer\n');
+  assert.equal(read('runtime-stage'), '--restart\n');
+  // A machine that follows no track can have taken one away.
+  settings(['restart=no']);
+  update();
+  assert.equal(read('runtime-stage'), '--restart\n--restart\n');
 });

@@ -226,6 +226,10 @@ if [ "$action" = --go-back ]; then
   previous=
   restart "Going back to release $pending."
 fi
+# The chosen runtimes are on the disk. To start them takes no track and no server.
+if [ "$form" = boot ] && [ "$action" != --status ] && [ -e "$run/runtimes/restart" ]; then
+  "$here/runtimes" --restart || say "cannot ask for the restart that the chosen runtimes need"
+fi
 [ -z "${unknown_track:-}" ] || refuse "there is no track with that name."
 [ -z "${unknown_moment:-}" ] || refuse "the setting for the moment of an update is not known."
 [ -n "$track" ] || finish idle "This machine follows no track, so it does not look for updates."
@@ -237,8 +241,6 @@ if [ "$action" = --status ]; then
 fi
 
 status checking "Looking for a newer release."
-# What is on the disk needs no server to start.
-[ "$form" != boot ] || [ ! -e "$run/runtimes/restart" ] || "$here/runtimes" --offer || say "cannot ask for a restart"
 source=$(setting source)
 [ -n "$source" ] || source=$(cat "$here/update-source")
 case $source in
