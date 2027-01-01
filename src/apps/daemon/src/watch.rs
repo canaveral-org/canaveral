@@ -254,6 +254,7 @@ pub(crate) async fn upgrade<S: Store + 'static>(
         return Err(ErrorCode::UpgradeRequired.into());
     }
     let (scope, cursor) = request_scope(parts.uri.query())?;
+    let named = auth::named_account(&parts.headers)?;
     let pending = state.watch_limits.handshake()?;
     let actor = auth::authenticate(&parts.headers)
         .map_or(Actor::Anonymous, |credentials| credentials.actor);
@@ -265,7 +266,8 @@ pub(crate) async fn upgrade<S: Store + 'static>(
         known?;
     }
     let changes = state.config.change_signal.subscribe();
-    let access = match timeout_at(deadline, prepare_access(&state, actor, scope, cursor)).await {
+    let access = prepare_access(&state, actor, named, scope, cursor);
+    let access = match timeout_at(deadline, access).await {
         Ok(access) => access,
         Err(_) => Err(WatchRefusal::StoreUnavailable),
     };
@@ -363,10 +365,14 @@ struct Access {
 async fn prepare_access<S: Store>(
     state: &State<S>,
     actor: Actor,
+    account: Option<Uuid>,
     watch: WatchScope,
     resume: Option<String>,
 ) -> Result<Access, WatchRefusal> {
     let viewer = viewer(state, actor).await?;
+    if account.is_some_and(|account| viewer.owner != Owner::Account(account)) {
+        return Err(WatchRefusal::Unauthenticated);
+    }
     let snapshot = state
         .read(viewer.actor, QueryKind::WatchCheckpoint(watch))
         .await

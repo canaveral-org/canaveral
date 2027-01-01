@@ -110,6 +110,17 @@ test('the code of others never runs next to a key', () => {
   }
 });
 
+test('the daemon of a build serves the Console', () => {
+  const all = jobs(workflows.get('os-dev-build.yaml'));
+  assert.match(all.get('page'), /console-web\.sh "\$RUNNER_TEMP\/console-web"\n/);
+  assert.doesNotMatch(all.get('page'), /secrets\./);
+  assert.match(all.get('programs'), /\n {4}needs: \[plan, page\]\n/);
+  assert.match(
+    all.get('programs'),
+    /name: console-web\n {10}path: src\/os\/console-web\n[\s\S]*CANAVERAL_CONSOLE_WEB=\$PWD\/console-web sh tools\/release\/programs\.sh/,
+  );
+});
+
 test('the job that opens the stable key builds nothing', () => {
   const body = jobs(workflows.get('os-stable-build.yaml')).get('publish');
   const commands = [...body.matchAll(/^ {8}run: (.*)$/gm)].map((match) => match[1]);

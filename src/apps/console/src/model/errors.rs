@@ -4,9 +4,9 @@
 
 use std::borrow::Cow;
 
-use canaveral_sdk::{
-    CertificateProblem, ConfigError, Error, ErrorCode, LinkError, stored::StoreError,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use canaveral_sdk::stored::StoreError;
+use canaveral_sdk::{CertificateProblem, ConfigError, Error, ErrorCode, LinkError};
 
 /// The server may have received this change, but its answer was lost.
 pub(crate) fn answer_was_lost(error: &Error) -> bool {
@@ -1177,6 +1177,7 @@ pub fn config(error: ConfigError) -> Wording {
 
 /// The text for a session file that could not be used. `None` when there is
 /// simply no session, which is not a problem.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn store(error: StoreError) -> Option<Wording> {
     Some(match error {
         StoreError::NotSignedIn | StoreError::WrongOrigin => return None,

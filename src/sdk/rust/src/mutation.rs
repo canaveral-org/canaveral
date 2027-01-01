@@ -19,7 +19,7 @@
 use crate::{
     ApiError, ApiResponse, CanaveralClient, Credentials, Error, ErrorCode, InvalidResponseError,
     TransportError,
-    backoff::{after, retry_after_delay, retry_delay, wait_until},
+    backoff::{Instant, after, now, retry_after_delay, retry_delay, sleep, timeout_at, wait_until},
     client::{Call, interpret},
     transport::Request,
 };
@@ -27,7 +27,6 @@ use std::{
     fmt,
     time::{Duration, SystemTime},
 };
-use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 /// The daemon keeps operation receipts for 24 hours. The SDK replays only
@@ -233,7 +232,7 @@ impl Progress {
     /// number.
     fn dispatch(&mut self) -> u64 {
         self.dispatches += 1;
-        self.first_sent.get_or_insert_with(SystemTime::now);
+        self.first_sent.get_or_insert_with(now);
         self.outcome.get_or_insert_with(|| Unknown {
             reason: UncertainReason::Interrupted,
             api_error: None,
@@ -335,7 +334,7 @@ pub(crate) async fn execute(call: &Call, read_only: bool) -> Result<ApiResponse,
                 // receipt identity, credentials, body and preconditions.
                 let earliest = unknown
                     .retry_at
-                    .and_then(|at| at.duration_since(SystemTime::now()).ok())
+                    .and_then(|at| at.duration_since(now()).ok())
                     .unwrap_or_default();
                 (earliest, Duration::ZERO)
             }
@@ -396,7 +395,7 @@ pub(crate) async fn read(call: &Call) -> Result<ApiResponse, Error> {
                     return Err(error);
                 }
                 retries -= 1;
-                tokio::time::sleep(retry_after.max(retry_delay(0))).await;
+                sleep(retry_after.max(retry_delay(0))).await;
             }
         }
     }
@@ -420,7 +419,7 @@ pub(crate) async fn send(call: &Call) -> Result<ApiResponse, Error> {
         let dispatch = {
             let mut progress = call.progress();
             let replay = progress.may_have_committed();
-            if replay && !(call.replayable() && progress.in_window(SystemTime::now())) {
+            if replay && !(call.replayable() && progress.in_window(now())) {
                 return Err(uncertain(call, &progress));
             }
             progress.dispatch()
@@ -477,7 +476,7 @@ pub(crate) async fn send(call: &Call) -> Result<ApiResponse, Error> {
 /// same state.
 fn uncertain(call: &Call, progress: &Progress) -> Error {
     let outcome = progress.outcome.clone().expect("a dispatched mutation");
-    let now = SystemTime::now();
+    let now = now();
     let next = progress.retry_at.map_or(now, |at| at.max(now));
     Error::UncertainMutation(Box::new(UncertainMutationError {
         operation_id: call.sent_operation_id(),

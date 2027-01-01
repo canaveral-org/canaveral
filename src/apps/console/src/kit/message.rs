@@ -1,7 +1,7 @@
 //! Text and the live states of content.
 
 use super::{button, measure, problem};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// A state that sums up a group, and the known counts beneath it.
 pub fn health_heading(

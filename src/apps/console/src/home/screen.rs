@@ -1,10 +1,7 @@
 //! Health and attention shared by Projects and the cluster summary.
 
-use std::{
-    collections::HashMap,
-    rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, rc::Rc};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use canaveral_sdk::types::{Id, Node, NodeMetrics};
 use gpui_kit::{

@@ -246,11 +246,17 @@ impl TransportError {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn with_certificate_problem(self, certificate: Option<CertificateProblem>) -> Self {
         Self {
             certificate,
             ..self
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn timed_out() -> Self {
+        Self::new(std::io::Error::from(std::io::ErrorKind::TimedOut))
     }
 
     /// The connection ended early.

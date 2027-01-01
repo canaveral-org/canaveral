@@ -87,9 +87,37 @@ export function combine(metadata, trees, checksums) {
   return { roots, packages: new Map([...packages].toSorted(([a], [b]) => (a < b ? -1 : 1))) };
 }
 
-/** Ask Cargo for one target's closure. Build scripts and procedural macros run at build time and are left out. `binaries` maps each binary to its package in the workspace at `root`. */
+/** The closure of binaries of which `binary` also carries a program from another workspace, with all that is linked into it. */
+export function carrying(closure, binary, carried) {
+  const packages = new Map(
+    [...closure.packages].map(([key, item]) => [
+      key,
+      { ...item, dependencies: new Set(item.dependencies) },
+    ]),
+  );
+  for (const [key, item] of carried.packages) {
+    const known = packages.get(key);
+    if (known) {
+      for (const need of item.dependencies) {
+        known.dependencies.add(need);
+      }
+    } else {
+      packages.set(key, item);
+    }
+  }
+  for (const root of Object.values(carried.roots)) {
+    packages.get(closure.roots[binary]).dependencies.add(root);
+  }
+  return {
+    roots: closure.roots,
+    carried: Object.values(carried.roots),
+    packages: new Map([...packages].toSorted(([a], [b]) => (a < b ? -1 : 1))),
+  };
+}
+
+/** Ask Cargo for one target's closure: a release target, or a triple that has no archive of its own. Build scripts and procedural macros run at build time and are left out. `binaries` maps each binary to its package in the workspace at `root`. */
 export function dependencyClosure(root, target, binaries = PACKAGES) {
-  const { triple } = TARGETS[target];
+  const triple = TARGETS[target]?.triple ?? target;
   const cargo = (args) =>
     execFileSync('cargo', args, {
       cwd: root,

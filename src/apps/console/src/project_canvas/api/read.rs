@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use canaveral_sdk::types::{
     CanvasPlace, PermanentRouteConfigListener, ProjectCanvas, VolumeResource,
 };
-use tokio::task::JoinSet;
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 
 use super::*;
 use crate::api::pacing::OVERVIEW_REPORT_INTERVAL;
@@ -227,35 +227,29 @@ async fn each<R: 'static, T: Decode + Send + 'static>(
     ids: Vec<Id>,
     read: impl Fn(Id) -> Call<R>,
 ) -> Result<Vec<T>, Error> {
-    let mut waiting = ids.into_iter();
-    // Dropping the set stops the reads that are still on their way.
-    let mut reads = JoinSet::new();
-    let mut found = Vec::new();
-    loop {
-        while reads.len() < AT_ONCE {
-            let Some(id) = waiting.next() else {
-                break;
-            };
-            let call = read(id);
-            let client = client.clone();
-            reads.spawn(async move {
-                match client.get(call).await {
-                    Ok(response) => {
-                        let thing = T::decode(response.data);
-                        thing.map(Some).ok_or_else(|| invalid(response.status))
-                    }
-                    Err(error) if error.code() == Some(&ErrorCode::NotFound) => Ok(None),
-                    Err(error) => Err(error),
-                }
-            });
-        }
-        let Some(read) = reads.join_next().await else {
-            break;
-        };
-        let read = read.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
-        found.extend(read?);
+    let reads: Vec<_> = ids
+        .into_iter()
+        .map(|id| read_one(client.clone(), read(id)))
+        .collect();
+    // Dropping the stream stops the reads that are still on their way.
+    stream::iter(reads)
+        .buffer_unordered(AT_ONCE)
+        .try_filter_map(|thing| async { Ok(thing) })
+        .try_collect()
+        .await
+}
+
+async fn read_one<R: 'static, T: Decode>(
+    client: ReadClient,
+    call: Call<R>,
+) -> Result<Option<T>, Error> {
+    match client.get(call).await {
+        Ok(response) => T::decode(response.data)
+            .map(Some)
+            .ok_or_else(|| invalid(response.status)),
+        Err(error) if error.code() == Some(&ErrorCode::NotFound) => Ok(None),
+        Err(error) => Err(error),
     }
-    Ok(found)
 }
 
 /// Where the blocks of a project's canvas stand: `getProjectCanvas`. A cluster
@@ -295,4 +289,51 @@ pub fn project_places(
         Box::pin(async move { read_places(&client, organisation, project).await })
     });
     cx.new(|cx| Live::shared(read, |_| false, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    use super::*;
+
+    #[test]
+    fn a_canvas_read_skips_disappeared_resources_and_surfaces_other_refusals() {
+        let api = FakeApi::new();
+        let client = api.client();
+        let read = || {
+            client.get_service(
+                Id::nil(),
+                Id::nil(),
+                Id::nil(),
+                GetServiceOptions::default(),
+            )
+        };
+        // Each with a reader of its own, so the second asks again.
+        let reads = || {
+            ReadClient::new(
+                client.clone(),
+                Default::default(),
+                Default::default(),
+                web_time::Instant::now,
+                |_| Box::pin(std::future::ready(())),
+            )
+        };
+        api.reply("getService", FakeResponse::problem(404, "not_found"));
+        api.reply("getService", FakeResponse::problem(403, "forbidden"));
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            assert!(
+                read_one::<_, Value>(reads(), read())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            let refusal = read_one::<_, Value>(reads(), read()).await.unwrap_err();
+            assert_eq!(refusal.code(), Some(&ErrorCode::Forbidden));
+        });
+    }
 }

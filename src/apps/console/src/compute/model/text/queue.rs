@@ -43,6 +43,9 @@ pub const PLACEMENT_LOADING: &str = "Loading what holds it back…";
 
 pub const SCREEN_SECTION: &str = "Screen";
 pub const SCREEN_INTRO: &str = "Only the person who borrowed this simulator can open its screen. An app in it can reach the files of the Mac it runs on, so use only apps that you trust.";
+#[cfg(target_arch = "wasm32")]
+pub const SCREEN_DESKTOP: &str =
+    "The browser can't show this screen. Open it in the Console app for Mac or Linux.";
 pub const OPEN_SCREEN: &str = "Open screen";
 pub const CLOSE_SCREEN: &str = "Close screen";
 pub const SCREEN_CONNECTING: &str = "Opening the screen…";

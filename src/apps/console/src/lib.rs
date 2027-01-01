@@ -2,9 +2,21 @@
 //!
 //! The Console reaches the API only through the Rust SDK.
 
+// A page has one thread, so what is shared there need not leave it.
+#![cfg_attr(
+    target_arch = "wasm32",
+    allow(clippy::arc_with_non_send_sync, reason = "a page has one thread")
+)]
+
+#[cfg(target_arch = "wasm32")]
+mod address;
 pub mod api;
+#[cfg_attr(target_arch = "wasm32", path = "bridge_web.rs")]
 pub mod bridge;
+#[cfg(target_arch = "wasm32")]
+mod browser;
 pub mod canvas;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;
 pub mod home;
 pub mod kit;
@@ -13,18 +25,24 @@ pub mod project_canvas;
 pub mod screens;
 pub mod service_panel;
 pub mod shell;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod update;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::process;
 
-use gpui_kit::{
-    App, AppContext as _, Empty, PromptLevel, TitlebarOptions, WindowOptions, px, size,
-};
+use gpui_kit::{App, TitlebarOptions, WindowOptions, px, size};
+#[cfg(not(target_arch = "wasm32"))]
+use gpui_kit::{AppContext as _, Empty, PromptLevel};
 
-use model::text::{self, APP_NAME};
+#[cfg(not(target_arch = "wasm32"))]
+use model::text;
+use model::text::APP_NAME;
+#[cfg(not(target_arch = "wasm32"))]
 use shell::Shell;
 
 /// Opens the platform, shows the window and runs until the application quits.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run() {
     let started = desktop::explain_failed_start();
     gpui_kit::application().with_assets(kit::Assets).run(|cx| {
@@ -92,6 +110,7 @@ pub fn run() {
 }
 
 /// Only shows a notification, and ends.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn notify(body: String) {
     gpui_kit::application().run(|cx| {
         cx.set_app_identity(desktop::APP_ID, APP_NAME);
@@ -113,6 +132,7 @@ pub fn init(connection: api::Connection, cx: &mut App) -> Result<(), canvas::Reg
     api::init(connection, cx);
     kit::text_size::kept_in(text_size, cx);
     kit::theme::kept_in(appearance, cx);
+    #[cfg(not(target_arch = "wasm32"))]
     update::init(cx);
     shell::init(cx);
     Ok(())
@@ -125,7 +145,7 @@ pub fn window_options() -> WindowOptions {
             title: Some(APP_NAME.into()),
             ..Default::default()
         }),
-        app_id: Some(desktop::APP_ID.into()),
+        app_id: Some("com.canaveral.console".into()),
         window_min_size: Some(size(px(720.), px(480.))),
         ..Default::default()
     }

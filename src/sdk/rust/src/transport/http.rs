@@ -19,7 +19,6 @@ use tokio_tungstenite::{
         protocol::{Message, Role, WebSocketConfig},
     },
 };
-use url::form_urlencoded;
 
 fn sending(error: reqwest::Error) -> Failure {
     Failure {
@@ -120,17 +119,8 @@ impl Http {
     }
 
     fn build(&self, request: &Request) -> RequestBuilder {
-        let mut url = format!("{}{}", self.base, request.path);
-        if !request.query.is_empty() {
-            url.push('?');
-            url.push_str(
-                &form_urlencoded::Serializer::new(String::new())
-                    .extend_pairs(&request.query)
-                    .finish(),
-            );
-        }
         let method = Method::from_bytes(request.method.as_bytes()).expect("a route's method");
-        let mut builder = self.client.request(method, url);
+        let mut builder = self.client.request(method, request.url(&self.base));
         if let Some(authorization) = &request.authorization {
             let mut value =
                 header::HeaderValue::from_str(authorization).expect("checked credentials");

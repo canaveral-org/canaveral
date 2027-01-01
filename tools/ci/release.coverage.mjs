@@ -15,6 +15,7 @@ export const nodeRuns = [
       'console-app',
       'console-deb',
       'console-update',
+      'console-web',
       'goldens',
       'install',
       'notes',

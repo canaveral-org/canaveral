@@ -4,6 +4,9 @@
 
 #[path = "../dashboard/api/apps.rs"]
 mod apps;
+#[cfg(target_arch = "wasm32")]
+#[path = "../access/api/browser.rs"]
+mod browser;
 mod changes;
 #[path = "../update/api/compatibility.rs"]
 mod compatibility;
@@ -18,9 +21,11 @@ mod images;
 #[path = "../networking/api/ingress.rs"]
 mod ingress;
 #[path = "../access/api/links.rs"]
+#[cfg(not(target_arch = "wasm32"))]
 mod links;
 pub mod live;
-#[path = "../networking/api/local_ports.rs"]
+#[cfg_attr(not(target_arch = "wasm32"), path = "../networking/api/local_ports.rs")]
+#[cfg_attr(target_arch = "wasm32", path = "../networking/api/local_ports_web.rs")]
 mod local_ports;
 #[path = "../cluster/api/map.rs"]
 mod map;
@@ -35,6 +40,7 @@ mod permanent;
 #[path = "../access/api/places.rs"]
 mod places;
 #[path = "../access/api/profiles.rs"]
+#[cfg(not(target_arch = "wasm32"))]
 mod profiles;
 #[path = "../project_canvas/api/write.rs"]
 mod project_canvas;
@@ -44,24 +50,34 @@ mod secrets;
 pub(crate) mod service_logs;
 mod shared_reads;
 #[path = "../access/api/sign_in.rs"]
+#[cfg(not(target_arch = "wasm32"))]
 mod sign_in;
 #[path = "../compute/api/simulator_screen.rs"]
+#[cfg(not(target_arch = "wasm32"))]
 mod simulator_screen;
 #[path = "../storage/api/volumes.rs"]
 mod volumes;
 
-use std::{ffi::OsString, fmt, path::PathBuf, sync::Arc, time::Duration};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{ffi::OsString, fmt, path::PathBuf, sync::Arc};
 
 use canaveral_sdk::{
-    ApiOrigin, CanaveralClient, ClientOptions, ConfigError, Credentials, Error, ErrorCode, Url,
-    stored::{Profile, ProfileName, ProfileStore, SessionStore, StoreError, read_ca_certificate},
+    ApiOrigin, CanaveralClient, ClientOptions, Credentials, Error, ErrorCode,
     types::{Id, Me},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use canaveral_sdk::{
+    ConfigError, Url,
+    stored::{Profile, ProfileName, ProfileStore, SessionStore, StoreError, read_ca_certificate},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 
 pub use apps::{
     clear_app_report, hide_app, project_apps, report_app, set_app_favourite, show_app, shown_apps,
 };
+#[cfg(target_arch = "wasm32")]
+pub use browser::Connection;
 pub use changes::{
     accept_invitation, add_member, change_access_role, change_member_role, create_key,
     create_organisation, create_project, delete_project, edit_me, grant_access,
@@ -77,7 +93,9 @@ pub use ingress::{
 };
 pub use live::{LastRead, Live, WithSpec, change_setting};
 pub(crate) use local_ports::open_app_port;
-pub use local_ports::{LocalPortState, LocalPorts, close_local_port, open_local_port};
+#[cfg(not(target_arch = "wasm32"))]
+pub use local_ports::open_local_port;
+pub use local_ports::{LocalPortState, LocalPorts, OPENS_PORTS, close_local_port};
 pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
@@ -95,28 +113,34 @@ pub use permanent::{
 pub use project_canvas::place_blocks;
 pub use revisions::Revision;
 pub use secrets::{create_secret, delete_secret, replace_secret};
+#[cfg(not(target_arch = "wasm32"))]
 pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
 pub(crate) use volumes::manage_volume;
 pub use volumes::{create_volume, delete_volume, edit_volume};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::model::{errors::Wording, session::ProfileRow};
 use crate::{
     bridge,
     model::{
         compatibility::Compatibility,
-        errors::{self, Wording},
-        session::{self as model, Attempt, ProfileRow, SignedOut},
+        errors,
+        session::{self as model, Attempt, SignedOut},
     },
 };
 
 /// The address the command line tool uses when none is set.
+#[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_API: &str = "http://127.0.0.1:8080";
 
 /// How often an open Console looks for a sign-in or sign-out by another
 /// program.
+#[cfg(not(target_arch = "wasm32"))]
 const POLL: Duration = Duration::from_secs(1);
 
 /// The settings of the command line tool that choose the installation and the
 /// session. Every one is optional.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     /// `CANAVERAL_CORE_API`: the installation's address.
@@ -137,9 +161,11 @@ pub struct Settings {
 /// Makes the client for an address, a certificate authority and credentials.
 /// The application uses [`CanaveralClient::new`]; a test can hand out clients
 /// of a fake API.
+#[cfg(not(target_arch = "wasm32"))]
 pub type Clients = Arc<dyn Fn(ClientOptions) -> Result<CanaveralClient, ConfigError> + Send + Sync>;
 
 /// Where the installation is, and where the session is kept.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 pub struct Connection {
     source: Source,
@@ -150,12 +176,14 @@ pub struct Connection {
     remember: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl fmt::Debug for Connection {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.debug_struct("Connection").finish_non_exhaustive()
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 enum Source {
     /// Settings, resolved when the session starts.
@@ -168,6 +196,7 @@ enum Source {
 }
 
 /// What opening a connection found.
+#[cfg(not(target_arch = "wasm32"))]
 struct Opening {
     /// The profiles in use, and the profile.
     profile: Option<(ProfileStore, ProfileName)>,
@@ -177,6 +206,7 @@ struct Opening {
     opened: Result<Opened, Wording>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Opened {
     client: CanaveralClient,
     store: SessionStore,
@@ -187,6 +217,7 @@ struct Opened {
     ca_certificate: Option<Vec<u8>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Connection {
     /// The installation and session of the command line tool:
     /// `CANAVERAL_CORE_API`, `CANAVERAL_CORE_CA_CERT`,
@@ -424,6 +455,7 @@ impl Connection {
 
 /// The profile to start with when no setting names one: the one used last, or
 /// the only one.
+#[cfg(not(target_arch = "wasm32"))]
 fn used_before(profiles: &ProfileStore) -> Option<ProfileName> {
     profiles
         .last_used()
@@ -436,6 +468,7 @@ fn used_before(profiles: &ProfileStore) -> Option<ProfileName> {
 /// The client for the settings and the saved profile, if any, with the address
 /// to show and the certificate authority it trusts. The settings come first,
 /// then the profile, then the defaults.
+#[cfg(not(target_arch = "wasm32"))]
 fn open_client(
     clients: &Clients,
     api: Option<OsString>,
@@ -472,10 +505,12 @@ fn client_options(origin: ApiOrigin, credentials: Credentials) -> ClientOptions 
     options
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn generation(profile: Option<&(ProfileStore, ProfileName)>) -> Option<u64> {
     profile.and_then(|(profiles, _)| profiles.generation().ok())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn store_wording(error: StoreError) -> Wording {
     errors::store(error).expect("a problem with the file")
 }
@@ -486,8 +521,10 @@ pub struct Session {
     address: String,
     connection: Connection,
     /// The profile in use; `None` for a lone session file.
+    #[cfg(not(target_arch = "wasm32"))]
     profile: Option<ProfileName>,
     /// The number of changes to the profiles at the latest reading.
+    #[cfg(not(target_arch = "wasm32"))]
     generation: Option<u64>,
     /// The authenticated client, retained during a recoverable connection loss.
     client: Option<CanaveralClient>,
@@ -505,13 +542,17 @@ pub struct Session {
     reload_organisations_after_me: bool,
     refresh: pacing::Refresh,
     /// The session's credentials, while signed in.
+    #[cfg(not(target_arch = "wasm32"))]
     credentials: Option<Credentials>,
     /// The client without credentials and the session file, once the address
     /// could be used: what signing in needs.
+    #[cfg(not(target_arch = "wasm32"))]
     signing: Option<Signing>,
     /// The profiles in use. `None` for a lone session file.
+    #[cfg(not(target_arch = "wasm32"))]
     profiles: Option<ProfileStore>,
     /// The saved profiles, at the latest reading.
+    #[cfg(not(target_arch = "wasm32"))]
     rows: Vec<ProfileRow>,
     /// What the person started on the Connection screen.
     attempt: Attempt,
@@ -519,16 +560,24 @@ pub struct Session {
     working: Option<Task<()>>,
     /// The account that the person set up in this run, until they sign out or
     /// switch profiles.
+    #[cfg(not(target_arch = "wasm32"))]
     new_account: Option<Id>,
     /// Whether to keep where the person is for the next start.
     keeps_places: bool,
+    /// The sign-in of the browser that this tab shows.
+    #[cfg(target_arch = "wasm32")]
+    sign_in: Option<String>,
     /// A pasted link, until the person decides about it.
+    #[cfg(not(target_arch = "wasm32"))]
     reviewing: Option<links::Reviewing>,
     /// The link that the person made for someone else.
+    #[cfg(not(target_arch = "wasm32"))]
     made_link: Option<model::MadeLink>,
+    #[cfg(not(target_arch = "wasm32"))]
     connecting: Option<Task<()>>,
     /// Looks for changes by other programs while profiles are in use.
     /// Dropping the session ends it.
+    #[cfg(not(target_arch = "wasm32"))]
     poll: Option<Task<()>>,
     /// How the installation differs from this Console, once it was compared.
     compatibility: Option<Compatibility>,
@@ -546,12 +595,16 @@ impl Global for SessionGlobal {}
 /// Starts the runtime, the session and the store of changes.
 pub fn init(connection: Connection, cx: &mut App) {
     bridge::init(cx);
+    #[cfg(target_arch = "wasm32")]
+    Session::follow_other_tabs();
     let session = cx.new(|cx| {
         let mut session = Session {
             state: model::Session::Connecting,
             address: connection.address(),
             connection,
+            #[cfg(not(target_arch = "wasm32"))]
             profile: None,
+            #[cfg(not(target_arch = "wasm32"))]
             generation: None,
             client: None,
             shared_reads: Default::default(),
@@ -563,17 +616,28 @@ pub fn init(connection: Connection, cx: &mut App) {
             refreshing: None,
             reload_organisations_after_me: false,
             refresh: pacing::Refresh::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             credentials: None,
+            #[cfg(not(target_arch = "wasm32"))]
             signing: None,
+            #[cfg(not(target_arch = "wasm32"))]
             profiles: None,
+            #[cfg(not(target_arch = "wasm32"))]
             rows: Vec::new(),
             attempt: Attempt::Idle,
             working: None,
+            #[cfg(not(target_arch = "wasm32"))]
             new_account: None,
             keeps_places: false,
+            #[cfg(target_arch = "wasm32")]
+            sign_in: None,
+            #[cfg(not(target_arch = "wasm32"))]
             reviewing: None,
+            #[cfg(not(target_arch = "wasm32"))]
             made_link: None,
+            #[cfg(not(target_arch = "wasm32"))]
             connecting: None,
+            #[cfg(not(target_arch = "wasm32"))]
             poll: None,
             compatibility: None,
             compared: false,
@@ -604,6 +668,7 @@ impl Session {
     }
 
     /// The person's name for the cluster in use, if they gave it one.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn cluster_name(&self) -> Option<&str> {
         self.rows
             .iter()
@@ -613,6 +678,7 @@ impl Session {
 
     /// What the cluster in use is called: the person's name for it, or else
     /// where it is.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn title(&self) -> &str {
         match self.rows.iter().find(|row| row.current) {
             Some(row) => row.title(),
@@ -624,6 +690,7 @@ impl Session {
 
     /// The saved cluster that a sign-in would replace: a setting gives its
     /// profile another address.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn replaced(&self) -> Option<&ProfileRow> {
         let name = self.profile()?;
         self.rows
@@ -631,6 +698,7 @@ impl Session {
             .find(|row| row.name == name && !row.current)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn is_this_computer(&self) -> bool {
         let address = self.address.parse().ok().map(ApiOrigin::new);
         matches!(address, Some(Ok(address)) if address.is_this_computer())
@@ -638,6 +706,7 @@ impl Session {
 
     /// The name of the profile in use, once it is known. `None` for a lone
     /// session file.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn profile(&self) -> Option<&str> {
         self.profile.as_ref().map(ProfileName::as_str)
     }
@@ -648,26 +717,33 @@ impl Session {
     }
 
     /// The saved profiles, by name. Empty for a lone session file.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn profiles(&self) -> &[ProfileRow] {
         &self.rows
     }
 
     /// Whether the Console uses profiles, which the person can then choose,
     /// add and remove.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn uses_profiles(&self) -> bool {
         self.profiles.is_some()
     }
 
     /// The ID of the account that the person set up in this run.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new_account(&self) -> Option<String> {
         self.new_account.map(|id| id.to_string())
     }
 
     /// Reads the shared session and asks the API whose it is. The command line
     /// tool or the Console itself may have saved it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn connect(&mut self, cx: &mut Context<Self>) {
         self.client = None;
-        self.credentials = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.credentials = None;
+        }
         self.refreshing = None;
         self.reload_organisations_after_me = false;
         self.refresh = pacing::Refresh::default();
@@ -839,6 +915,8 @@ impl Session {
                             .is_none_or(|before| before.account.id != me.account.id)
                         {
                             this.epoch += 1;
+                            #[cfg(target_arch = "wasm32")]
+                            this.confirm_account(me.account.id);
                         }
                         let state = model::Session::SignedIn(me);
                         if this.state != state {
@@ -870,7 +948,12 @@ impl Session {
 
     fn failed(&mut self, error: &Error, cx: &mut Context<Self>) {
         let state = if expired(error) {
-            model::Session::Expired
+            // A page only learns from the API that nobody is signed in.
+            if cfg!(target_arch = "wasm32") && self.state == model::Session::Connecting {
+                model::Session::SignedOut(SignedOut::NotSignedIn)
+            } else {
+                model::Session::Expired
+            }
         } else {
             model::Session::ConnectionLost(errors::describe(error))
         };
@@ -879,7 +962,10 @@ impl Session {
 
     fn end_connection(&mut self, state: model::Session, cx: &mut Context<Self>) {
         self.client = None;
-        self.credentials = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.credentials = None;
+        }
         self.refreshing = None;
         self.reload_organisations_after_me = false;
         self.set(state, cx);
@@ -919,6 +1005,7 @@ impl Session {
         } else if !disconnected {
             self.confirmed_sign_in = None;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if state != model::Session::Connecting {
             self.connecting = None;
         }
@@ -933,6 +1020,7 @@ impl Session {
 
 /// What signing in needs: a client without credentials, the session file to
 /// save to, and the certificate authority that the client trusts.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 struct Signing {
     client: CanaveralClient,
@@ -943,6 +1031,7 @@ struct Signing {
 /// Reads the number of changes to the profiles once a second, and connects
 /// again when another program has changed them, such as `canaveral login` or
 /// `canaveral logout` in a terminal.
+#[cfg(not(target_arch = "wasm32"))]
 fn poll(profiles: ProfileStore, cx: &mut Context<Session>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {

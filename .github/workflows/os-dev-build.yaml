@@ -63,9 +63,34 @@ jobs:
           compression-level: 0
           retention-days: 3
 
+  # The Console for a browser, which canaverald serves. It is the same on both
+  # kinds of machine. Programs of others run here, so this job has no key.
+  page:
+    needs: plan
+    if: needs.plan.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - name: Build the Console for a browser
+        run: ../../tools/release/console-web.sh "$RUNNER_TEMP/console-web"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: console-web
+          path: ${{ runner.temp }}/console-web
+          if-no-files-found: error
+          retention-days: 3
+
   # Programs of others run while these are compiled, so this job has no key.
   programs:
-    needs: plan
+    needs: [plan, page]
     if: needs.plan.outputs.go == 'true'
     strategy:
       matrix:
@@ -89,8 +114,12 @@ jobs:
         run: |
           sh tools/ci/use-snapshot.sh
           apt-get install -y -qq --no-install-recommends ca-certificates curl cargo gcc libc6-dev >/dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: console-web
+          path: src/os/console-web
       - name: Compile canaverald, the installer and the connection screen
-        run: sh tools/release/programs.sh ../.. programs
+        run: CANAVERAL_CONSOLE_WEB=$PWD/console-web sh tools/release/programs.sh ../.. programs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: programs-${{ matrix.arch }}

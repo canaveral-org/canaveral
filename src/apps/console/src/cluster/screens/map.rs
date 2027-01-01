@@ -2,11 +2,8 @@
 //! machine, and beside them the work that no machine has.
 
 use crate::kit::{ButtonKind, ButtonState};
-use std::{
-    collections::HashMap,
-    rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, rc::Rc};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use canaveral_sdk::types::{Id, Node, NodeMetrics, NodeUsage};
 use gpui_kit::{

@@ -322,6 +322,11 @@ fn config(appearance: Appearance, palette: &Palette, scale: f32) -> ThemeConfig 
     // The library measures nearly everything by the text.
     config.font_size = Some(text_size::TEXT * scale);
     config.mono_font_size = Some(text_size::MONO * scale);
+    // The page brings its fonts. Everywhere else the system has them.
+    #[cfg(target_arch = "wasm32")]
+    {
+        config.mono_font_family = Some("IBM Plex Mono".into());
+    }
     config.radius = Some(super::measure::CONTROL_RADIUS);
     // Dialogs and sheets have soft, large corners.
     config.radius_lg = Some(super::measure::DIALOG_RADIUS);

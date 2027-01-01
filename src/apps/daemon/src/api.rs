@@ -489,6 +489,7 @@ pub async fn build<S: Store + 'static>(
         config.change_signal = ChangeSignal::from(local.changes.clone());
     }
     let limits = config.limits;
+    let console = crate::console::router(crate::console::FILES, &config.origin);
     let state = build_state_with_connector(ports, config, shutdown).await?;
     if let Some(history) = state
         .diagnostics
@@ -524,7 +525,8 @@ pub async fn build<S: Store + 'static>(
     Ok(Router::new()
         .nest("/api/v1", api)
         .route("/api", axum::routing::any(missing_api))
-        .route("/api/{*rest}", axum::routing::any(missing_api)))
+        .route("/api/{*rest}", axum::routing::any(missing_api))
+        .merge(console))
 }
 
 #[cfg(test)]
@@ -859,9 +861,20 @@ async fn dispatch<S: Store + 'static>(
         return Err(ErrorCode::MethodNotAllowed.into());
     }
     let (mut parts, body) = req.into_parts();
+    let hide = |error: crate::ApiError| {
+        let hidden = endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
+        if hidden && matches!(error.0, ErrorCode::Unauthenticated | ErrorCode::RateLimited) {
+            ErrorCode::NotFound.into()
+        } else {
+            error
+        }
+    };
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
+    auth::check_account(&state, &parts.headers, source(&parts.extensions))
+        .await
+        .map_err(hide)?;
     if matches!(
         endpoint,
         Endpoint::ServiceConnection | Endpoint::VmConnection(_)
@@ -892,15 +905,7 @@ async fn dispatch<S: Store + 'static>(
             .unknown_callers
             .require(&state, source(&parts.extensions), credentials.actor)
             .await;
-        known.map_err(|error: crate::ApiError| {
-            let hidden =
-                endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
-            if hidden && matches!(error.0, ErrorCode::Unauthenticated | ErrorCode::RateLimited) {
-                ErrorCode::NotFound.into()
-            } else {
-                error
-            }
-        })?;
+        known.map_err(hide)?;
     }
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await

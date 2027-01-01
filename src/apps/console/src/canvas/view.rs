@@ -3,8 +3,9 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 use gpui_kit::{
     App, Bounds, BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle, Focusable,

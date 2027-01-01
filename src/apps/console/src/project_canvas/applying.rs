@@ -680,8 +680,9 @@ impl ProjectCanvas {
         if kept.as_ref().is_some_and(|kept| *kept != written) {
             let (_, project) = self.project_place();
             let session = Session::global(cx).read(cx);
-            session.keep_drafts(account, project, written.as_deref());
-            self.waiting.kept = Some(written);
+            if session.keep_drafts(account, project, written.as_deref()) {
+                self.waiting.kept = Some(written);
+            }
         }
     }
 

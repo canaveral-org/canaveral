@@ -6,12 +6,12 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
-    future::Future,
-    pin::Pin,
     rc::Rc,
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant, SystemTime},
+    time::Duration,
 };
+
+use web_time::{Instant, SystemTime};
 
 use canaveral_sdk::{
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
@@ -69,9 +69,12 @@ mod settings;
 pub use plugins::{known_plugins, plugins};
 pub use settings::{change_setting, setting_changes, settings};
 
-pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
+pub(super) type Answer<T> = bridge::Boxed<Result<T, Error>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
+#[cfg(not(target_arch = "wasm32"))]
 type SharedRead<T> = Arc<dyn Fn(&ReadClient) -> Answer<T> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type SharedRead<T> = Arc<dyn Fn(&ReadClient) -> Answer<T>>;
 
 const SERVICE_CONTEXT_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -666,10 +669,15 @@ impl<T: Send + 'static> Live<T> {
         self.reader = self.reader.round();
         let clock = cx.background_executor().clone();
         let timers = clock.clone();
-        let client = ReadClient::new(client, access, self.reader.clone(), move || clock.now())
-            .after(started.after)
-            .reuse_unchanged(started.reported, started.pace)
-            .pause_with(move |delay| Box::pin(timers.timer(delay)));
+        let client = ReadClient::new(
+            client,
+            access,
+            self.reader.clone(),
+            move || clock.now(),
+            move |delay| Box::pin(timers.timer(delay)),
+        )
+        .after(started.after)
+        .reuse_unchanged(started.reported, started.pace);
         let shared = self.shared.clone();
         let answer = bridge::run(cx, (self.read)(&client));
         self.timer = None;

@@ -15,6 +15,7 @@ const FORMAT = { schema: 50, raft: 47, snapshot: 'CNVSNP42' };
 const TOKEN = `cnv_setup_${'A'.repeat(43)}`;
 const SESSION = `cnv_session_${'B'.repeat(43)}`;
 const ACCOUNT = '00000000-0000-4000-8000-000000000001';
+const PAGE = '/assets/0123456789abcdef/';
 
 function temporary(t) {
   const directory = mkdtempSync(join(tmpdir(), 'canaveral-trial-test-'));
@@ -145,6 +146,16 @@ function machine({ format = FORMAT, fail = {}, os = 'linux' } = {}) {
     if (!host.running) {
       throw new TypeError('fetch failed');
     }
+    const file = new URL(url).pathname;
+    if (file === '/' && !fail.page) {
+      return new Response(`<script type="module" src="${PAGE}start.js"></script>`);
+    }
+    if (file === '/') {
+      return new Response('', { status: fail.page });
+    }
+    if (file.startsWith(PAGE)) {
+      return new Response(file, { status: file === PAGE + fail.missing ? 404 : 200 });
+    }
     assert.ok(url.startsWith(API));
     const path = url.slice(API.length);
     if (method !== 'GET') {
@@ -215,6 +226,7 @@ test('the trial installs, signs in and uninstalls a candidate', async (t) => {
     'sign-in': 'passed',
     restart: 'passed',
     upgrade: 'skipped',
+    console: 'passed',
     uninstall: 'passed',
   });
   for (const step of record.steps) {
@@ -306,13 +318,7 @@ test('the trial refuses a later previous release and another target', async (t) 
   assert.match(first.steps[0].error, /does not precede/);
   assert.deepEqual(Object.values(results(first)), [
     'failed',
-    'skipped',
-    'skipped',
-    'skipped',
-    'skipped',
-    'skipped',
-    'skipped',
-    'skipped',
+    ...Array(STEPS.length - 1).fill('skipped'),
   ]);
   const other = await runTrial(options(assets, machine(), { host: 'macos-arm64' }));
   assert.match(other.steps[0].error, /This machine is macos-arm64, not linux-x86_64/);
@@ -333,6 +339,7 @@ test('a failed step still uninstalls and fails the trial', async (t) => {
     'sign-in': 'skipped',
     restart: 'skipped',
     upgrade: 'skipped',
+    console: 'skipped',
     uninstall: 'passed',
   });
   assert.match(record.steps[3].error, /--version printed/);
@@ -349,6 +356,22 @@ test('a failed step still uninstalls and fails the trial', async (t) => {
     false,
   );
   assert.equal(results(waited).uninstall, 'passed');
+});
+
+test('a daemon without the Console fails the trial', async (t) => {
+  const record = await runTrial(
+    options(release(t, '0.10.0-rc.1'), machine({ fail: { page: 404 } })),
+  );
+  assert.equal(record.result, 'failed');
+  assert.match(record.steps.find((step) => step.name === 'console').error, /GET \/ answered 404/);
+  assert.equal(results(record).uninstall, 'passed');
+  const part = await runTrial(
+    options(release(t, '0.10.0-rc.1'), machine({ fail: { missing: 'console_bg.wasm' } })),
+  );
+  assert.match(
+    part.steps.find((step) => step.name === 'console').error,
+    /console_bg\.wasm answered 404/,
+  );
 });
 
 test('the trial fails when uninstalling leaves files behind', async (t) => {

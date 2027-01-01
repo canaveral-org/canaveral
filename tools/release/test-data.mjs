@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { BINARIES, TARGETS } from './assets.mjs';
+import { FILES } from './console-page.mjs';
 import { BUILD_RECORD, cleanCommit, parseStateFormat } from './package.mjs';
 
 export function placeholderBinary(target, name) {
@@ -124,3 +125,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     });
   }
 }
+
+/** The files of a page of the Console: each says its name, and its WebAssembly does nothing. */
+export const pageFiles = () =>
+  Object.fromEntries(
+    FILES.map((name) => [
+      name,
+      name === 'console_bg.wasm' ? Buffer.from('0061736d01000000', 'hex') : Buffer.from(name),
+    ]),
+  );

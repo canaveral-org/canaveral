@@ -22,6 +22,11 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 pub(crate) const COOKIE: &str = "cnv_session";
+/// The account that a request is meant for. The tabs of a browser share one
+/// cookie, so a page cannot know whose it is by the time a request leaves.
+const ACCOUNT: &str = "canaveral-account";
+/// The same for a WebSocket, which a browser gives no headers but these.
+const ACCOUNT_PROTOCOL: &str = "canaveral.account.";
 
 pub(crate) struct Credentials {
     pub actor: Actor,
@@ -67,6 +72,53 @@ pub(crate) fn authenticate(headers: &HeaderMap) -> ApiResult<Credentials> {
         actor,
         cookie: token.is_some(),
     })
+}
+
+/// The account that a request names, if it does.
+pub(crate) fn named_account(headers: &HeaderMap) -> ApiResult<Option<Uuid>> {
+    let bad = ErrorCode::InvalidRequest;
+    let offered = headers
+        .get_all(header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(|protocol| protocol.trim().strip_prefix(ACCOUNT_PROTOCOL));
+    let mut named = None;
+    for account in single_header(headers, ACCOUNT, bad)?
+        .into_iter()
+        .chain(offered)
+    {
+        let account = Uuid::parse_str(account).map_err(|_| bad)?;
+        if named.is_some_and(|other| other != account) {
+            return Err(bad.into());
+        }
+        named = Some(account);
+    }
+    Ok(named)
+}
+
+/// Refuses a request that names another account than the one of its session.
+pub(crate) async fn check_account<S: Store>(
+    state: &State<S>,
+    headers: &HeaderMap,
+    source: IpAddr,
+) -> ApiResult<()> {
+    let Some(named) = named_account(headers)? else {
+        return Ok(());
+    };
+    // Before anything is read, as for every request of another site.
+    origin(headers, &state.config.origin, false)?;
+    let actor = authenticate(headers)?.actor;
+    state.unknown_callers.require(state, source, actor).await?;
+    match state.read(actor, QueryKind::Session).await {
+        Ok(Versioned {
+            value: View::Session(session),
+            ..
+        }) if session.account_id == named => Ok(()),
+        Err(error) if error.0 != ErrorCode::Forbidden => Err(error),
+        // Someone else's session, or a project key, which has no account.
+        _ => Err(ErrorCode::Unauthenticated.into()),
+    }
 }
 
 pub(crate) fn single_header<'a>(

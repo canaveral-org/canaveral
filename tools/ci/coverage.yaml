@@ -2841,6 +2841,7 @@ coverage:
       - job: validate
         tests:
           - boundaries::daemon boundary rejects static asset serving and embedding
+          - boundaries::the daemon carries the Console for a browser in two files and nowhere else
   - capabilities:
       - feature:watch-delivery
       - feature:watch-revocation
@@ -8711,6 +8712,7 @@ coverage:
           - canaveral_sdk::client::tests::an_invalid_authority_is_refused
           - canaveral_sdk::client::tests::origins_are_https_or_loopback_http
           - canaveral_sdk::transport::http::tests::a_cleartext_localhost_reaches_only_this_machine
+          - canaveral_sdk::transport::tests::request_url_keeps_each_query_value_in_its_own_parameter
   - capabilities:
       - feature:first-release-exchange-corpus
     checks:
@@ -9361,6 +9363,7 @@ coverage:
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - app_menu::the_menus_lead_to_every_place_with_only_a_keyboard
           - app_menu::escape_leads_back_from_the_menus
+          - app_menu::a_browser_keeps_its_own_keys
           - app_menu::the_menus_fit_in_the_bar_at_every_text_size
           - app_menu::back_and_forward_are_offered_only_where_they_lead_somewhere
           - app_menu::a_screen_below_the_menus_works_with_only_a_keyboard
@@ -9699,6 +9702,7 @@ coverage:
           - organisations::a_missing_organisation_says_so
           - canaveral_console::model::route::tests::a_detail_screen_belongs_to_its_list
           - canaveral_console::model::history::tests::detail_screens_are_retraced_too
+          - canaveral_console::model::history::tests::the_buttons_of_a_browser_retrace_the_visits_too
           - canaveral_console::model::text::organisations::tests::counts_read_well
   - capabilities:
       - feature:console-nodes
@@ -10405,6 +10409,26 @@ coverage:
         tests:
           - canaveral_console::update::tests::a_build_says_its_version_number_and_commit
   - capabilities:
+      - feature:console-in-a-browser
+    checks:
+      - job: core/console
+        tests:
+          - canaveral_console::model::route::tests::every_screen_is_found_at_its_address
+      - job: core/foundation
+        tests:
+          - canaverald::console::tests::a_browser_gets_the_page_and_keeps_only_its_files
+          - canaverald::console::tests::another_address_leads_to_the_one_that_can_sign_in
+          - canaverald::console::tests::a_build_without_the_page_serves_none
+          - http::a_request_that_names_an_account_is_only_for_its_session
+      - job: core/tools
+        tests:
+          - release::the fonts of the browser Console unpack to whole TrueType fonts
+          - release::the browser Console keeps its files in a folder named after them
+          - release::the page of the browser Console runs nothing of its own inline
+          - release::the browser Console is bound with the version it is locked to
+          - release::the browser Console counts as open once it is drawn and nothing covers it
+          - release::the SBOM lists what the browser Console in the daemon is made of
+  - capabilities:
       - feature:console-debian-package
     checks:
       - job: core/tools
@@ -10481,6 +10505,7 @@ coverage:
           - release::on macOS the trial restarts through launchd and checks the macOS paths
           - release::the trial upgrades from a previous release and keeps its state
           - release::a failed step still uninstalls and fails the trial
+          - release::a daemon without the Console fails the trial
   - capabilities:
       - feature:release-record
     checks:
@@ -21878,6 +21903,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - canaveral_console::api::live::project_canvas::tests::a_canvas_read_skips_disappeared_resources_and_surfaces_other_refusals
           - project_canvas::installed::a_secret_can_be_saved_replaced_and_deleted_from_the_canvas
           - project_canvas::permissions::the_daemon_checks_canvas_operations_for_a_member_and_an_admin
           - project_canvas::installed::the_canvas_follows_volume_records_and_explains_the_missing_machine

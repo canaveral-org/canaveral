@@ -2,6 +2,7 @@
 //! library's own sizes and what the Console measures with [`points`]. Lines
 //! and corners stay as thin as they are.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
     os::unix::fs::DirBuilderExt as _,
@@ -12,9 +13,13 @@ use std::{
     },
 };
 
+#[cfg(target_arch = "wasm32")]
+use std::path::PathBuf;
+
 use gpui_kit::{App, Global, Pixels, Rems};
 
 use super::theme;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::bridge;
 
 /// The sizes a person can choose, in percent of the usual one.
@@ -29,15 +34,20 @@ pub(super) const MONO: f32 = super::measure::MONOSPACE;
 pub(super) struct TextSize {
     percent: u16,
     /// Where the choice is kept. Without a place it lasts until the end.
+    #[cfg(not(target_arch = "wasm32"))]
     kept: Option<Arc<Kept>>,
+    #[cfg(target_arch = "wasm32")]
+    kept: Option<PathBuf>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Kept {
     file: PathBuf,
     latest: AtomicU16,
     writing: Mutex<()>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Kept {
     /// Writes the latest choice, also when another one is still being written.
     fn write(&self) {
@@ -76,6 +86,7 @@ pub fn scale(cx: &App) -> f32 {
 
 /// Uses the size that `file` has kept, and keeps a new choice there. It reads
 /// the file at once, so call it before the first window opens.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn kept_in(file: Option<PathBuf>, cx: &mut App) {
     let saved = file.as_deref().and_then(read);
     let percent = saved.unwrap_or(percent(cx));
@@ -90,9 +101,25 @@ pub fn kept_in(file: Option<PathBuf>, cx: &mut App) {
     theme::refresh(cx);
 }
 
+/// Uses the size that the browser has kept, and keeps a new choice there.
+#[cfg(target_arch = "wasm32")]
+pub fn kept_in(name: Option<PathBuf>, cx: &mut App) {
+    let saved = name.as_deref().and_then(crate::browser::read);
+    let percent = saved.as_deref().and_then(parse).unwrap_or(percent(cx));
+    cx.set_global(TextSize {
+        percent,
+        kept: name,
+    });
+    theme::refresh(cx);
+}
+
 /// What the file says, unless it is not one of the sizes.
+#[cfg(not(target_arch = "wasm32"))]
 fn read(file: &Path) -> Option<u16> {
-    let text = fs::read_to_string(file).ok()?;
+    parse(&fs::read_to_string(file).ok()?)
+}
+
+fn parse(text: &str) -> Option<u16> {
     let percent = text.trim().parse().ok()?;
     STEPS.contains(&percent).then_some(percent)
 }
@@ -117,10 +144,15 @@ pub fn set(percent: u16, cx: &mut App) {
         kept: kept.clone(),
     });
     theme::refresh(cx);
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(kept) = kept {
         kept.latest.store(percent, Ordering::SeqCst);
         // The size already applies. When it cannot be kept, the next start has
         // the last one that was, which needs no message now.
         bridge::run_blocking(cx, move || kept.write()).detach();
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(name) = kept {
+        crate::browser::write(&name, &percent.to_string());
     }
 }

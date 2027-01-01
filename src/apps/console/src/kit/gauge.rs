@@ -1,11 +1,8 @@
 //! A ring for what is in use, with a mark on it for what is reserved.
 
 use super::measure;
-use std::{
-    f32::consts::TAU,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{f32::consts::TAU, sync::Arc, time::Duration};
+use web_time::Instant;
 
 use gpui_kit::{
     Animation, AnimationExt as _, App, Bounds, Div, ElementId, Hsla, IntoElement, LineCap,

@@ -209,6 +209,10 @@ impl DashboardScreen {
         actions: &mut Vec<AnyElement>,
         cx: &Context<Self>,
     ) -> Option<Wording> {
+        if !api::OPENS_PORTS {
+            notes.push(words::NEEDS_DESKTOP.into());
+            return None;
+        }
         let service = place(tile);
         let ports = LocalPorts::global(cx);
         let state = ports.read(cx).state(service, port);

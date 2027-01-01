@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 
 import { unpack } from './archive.mjs';
 import { TARGETS, archiveName, archiveRoot } from './assets.mjs';
+import { FILES } from './console-page.mjs';
 import { parseStateFormat, verifyRelease } from './package.mjs';
 import { compareVersions } from './version.mjs';
 
@@ -73,6 +74,7 @@ export const STEPS = [
   'sign-in',
   'restart',
   'upgrade',
+  'console',
   'uninstall',
 ];
 
@@ -401,6 +403,33 @@ export async function runTrial({
         to: state.release.version,
         state_format_change: formatChange,
       };
+    });
+    await step('console', async () => {
+      // Last, because an earlier release may not have carried the page.
+      const get = async (path) => {
+        const response = await fetch(new URL(path, API).href, {
+          method: 'GET',
+          headers: { accept: '*/*' },
+        });
+        if (response.status !== 200) {
+          throw new Error(`GET ${path} answered ${response.status}, not 200.`);
+        }
+        const text = await response.text();
+        if (!text) {
+          throw new Error(`GET ${path} answered nothing.`);
+        }
+        return text;
+      };
+      const assets = /<script type="module" src="(\/assets\/[0-9a-f]+\/)start\.js">/.exec(
+        await get('/'),
+      )?.[1];
+      if (!assets) {
+        throw new Error('The daemon serves a page that does not start the Console.');
+      }
+      for (const name of FILES) {
+        await get(assets + name);
+      }
+      return { assets, files: FILES.length };
     });
   } finally {
     await step(

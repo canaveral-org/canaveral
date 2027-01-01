@@ -31,7 +31,7 @@ pub(crate) fn retry_after_delay(header: Option<&str>) -> Option<Duration> {
         }
         Err(_) => {
             let at = httpdate::parse_http_date(header).ok()?;
-            at.duration_since(SystemTime::now()).unwrap_or_default()
+            at.duration_since(now()).unwrap_or_default()
         }
     };
     Some(delay.min(MAX_RETRY_AFTER))
@@ -39,15 +39,53 @@ pub(crate) fn retry_after_delay(header: Option<&str>) -> Option<Duration> {
 
 /// The time `delay` from now, without overflow.
 pub(crate) fn after(delay: Duration) -> SystemTime {
-    let now = SystemTime::now();
+    let now = now();
     now.checked_add(delay.min(MAX_RETRY_AFTER)).unwrap_or(now)
 }
 
 /// Wait until a wall clock time, which also passes while the machine sleeps.
 pub(crate) async fn wait_until(at: SystemTime) {
-    if let Ok(delay) = at.duration_since(SystemTime::now()) {
-        tokio::time::sleep(delay).await;
+    if let Ok(delay) = at.duration_since(now()) {
+        sleep(delay).await;
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use tokio::time::{Instant, sleep, timeout_at};
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web_time::Instant;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn sleep(delay: Duration) {
+    // The browser's timer's delay is a signed 32-bit count of milliseconds.
+    let millis = delay.as_millis().min(i32::MAX as u128) as u32;
+    gloo_timers::future::TimeoutFuture::new(millis).await;
+}
+
+/// Waits for `work` until `deadline`, as tokio's function does.
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn timeout_at<T>(
+    deadline: Instant,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T, ()> {
+    use futures_util::future::{Either, select};
+
+    let end = sleep(deadline.saturating_duration_since(Instant::now()));
+    match select(std::pin::pin!(work), std::pin::pin!(end)).await {
+        Either::Left((done, _)) => Ok(done),
+        Either::Right(_) => Err(()),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn now() -> SystemTime {
+    SystemTime::now()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_millis(js_sys::Date::now() as u64)
 }
 
 #[cfg(test)]

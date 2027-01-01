@@ -55,6 +55,7 @@ pub fn page(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 /// Keeps a single form or set of instructions easy to read on a wide page.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn form_width(content: impl IntoElement) -> Div {
     div().w_full().max_w(measure::PARAGRAPH).child(content)
 }

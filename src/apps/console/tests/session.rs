@@ -235,6 +235,30 @@ async fn an_expired_session_ends_with_a_new_sign_in(cx: &mut TestAppContext) {
     assert!(matches!(state(cx), model::Session::SignedIn(_)));
 }
 
+/// The tabs of a browser share one sign-in, so the answer can be about another
+/// person than the screens are.
+#[gpui_kit::test]
+async fn nothing_that_was_read_for_one_person_stays_for_the_next(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    open(cx, fixture.connection()).await;
+    settle(cx);
+    let epoch = |cx: &mut TestAppContext| cx.update(|cx| Session::global(cx).read(cx).epoch());
+    let first = epoch(cx).expect("Ada is signed in");
+
+    let ask = |cx: &mut TestAppContext, me| {
+        fixture.api.reply("getMe", FakeResponse::new(200, me));
+        cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.refresh_me(cx)));
+        settle(cx);
+    };
+    ask(cx, common::me());
+    assert_eq!(epoch(cx), Some(first));
+    let mut other = common::me();
+    other["account"]["id"] = "0b7d6c1e-3f2a-4c5d-8e9f-000000000002".into();
+    ask(cx, other);
+    assert_eq!(epoch(cx), Some(first + 1));
+}
+
 #[gpui_kit::test]
 async fn a_list_refused_for_an_expired_session_ends_it(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();

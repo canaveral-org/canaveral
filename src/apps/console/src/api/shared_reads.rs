@@ -5,13 +5,14 @@ use std::{
     collections::{BTreeSet, HashMap},
     future::Future,
     ops::Deref,
-    pin::Pin,
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant, SystemTime},
+    time::Duration,
 };
+
+use web_time::{Instant, SystemTime};
 
 use canaveral_sdk::{
     ApiResponse, Call, CanaveralClient, Collected, Error, GetServiceMetricsOptions, ListOptions,
@@ -24,6 +25,7 @@ use super::{
     followers::Scope,
     pacing::{REFRESH_INTERVAL, REPORT_INTERVAL},
 };
+use crate::bridge::{Boxed, Movable};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum AnswerKind {
@@ -167,9 +169,9 @@ impl Topic {
 
 type Answer<T> = Result<T, Error>;
 type Fetched<T> = (Answer<T>, bool);
-type Flight<T> = Shared<Pin<Box<dyn Future<Output = Fetched<T>> + Send>>>;
+type Flight<T> = Shared<Boxed<Fetched<T>>>;
 type Versions = Arc<Mutex<HashMap<Topic, u64>>>;
-type Pause = Pin<Box<dyn Future<Output = ()> + Send>>;
+type Pause = Boxed<()>;
 trait Tracked {
     /// The versions in an answer on the path of `topic`, which is that of a
     /// `whole` resource or list, or of a part of one.
@@ -467,13 +469,14 @@ impl ReadClient {
         shared: SharedReads,
         reader: Reader,
         clock: impl Fn() -> Instant + Send + Sync + 'static,
+        pause: impl Fn(Duration) -> Pause + Send + Sync + 'static,
     ) -> Self {
         Self {
             client,
             shared,
             reader,
             clock: Arc::new(clock),
-            pause: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
+            pause: Arc::new(pause),
             after: 0,
             unchanged: false,
             pace: None,
@@ -491,14 +494,6 @@ impl ReadClient {
     pub(super) fn reuse_unchanged(mut self, unchanged: bool, pace: Option<Duration>) -> Self {
         self.unchanged = unchanged;
         self.pace = pace;
-        self
-    }
-
-    pub(super) fn pause_with(
-        mut self,
-        pause: impl Fn(Duration) -> Pause + Send + Sync + 'static,
-    ) -> Self {
-        self.pause = Arc::new(pause);
         self
     }
 
@@ -641,7 +636,7 @@ async fn answer<T: Tracked + Clone + Send + Sync + 'static>(
     pool: &Pool<T>,
     uses: &Uses<T>,
     key: &Key,
-    read: impl Future<Output = Answer<T>> + Send + 'static,
+    read: impl Future<Output = Answer<T>> + Movable + 'static,
 ) -> (Fetched<T>, Asked) {
     let mut read = Some(read);
     loop {
@@ -666,7 +661,7 @@ fn attempt<T: Tracked + Clone + Send + Sync + 'static>(
     pool: &Pool<T>,
     uses: &Uses<T>,
     key: &Key,
-    read: &mut Option<impl Future<Output = Answer<T>> + Send + 'static>,
+    read: &mut Option<impl Future<Output = Answer<T>> + Movable + 'static>,
 ) -> Attempt<T> {
     let now = (client.clock)();
     let after = client.after;
@@ -743,7 +738,7 @@ fn attempt<T: Tracked + Clone + Send + Sync + 'static>(
     let versions = versions.clone();
     let key = key.clone();
     let read = read.take().expect("the request has not been started");
-    let flight: Pin<Box<dyn Future<Output = Fetched<T>> + Send>> = Box::pin(async move {
+    let flight: Boxed<Fetched<T>> = Box::pin(async move {
         let result = read.await;
         let outdated = result
             .as_ref()
@@ -798,7 +793,7 @@ fn precedes_known_version<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::{future::poll_fn, sync::atomic::Ordering::Relaxed, task::Poll};
+    use std::{future::poll_fn, pin::Pin, sync::atomic::Ordering::Relaxed, task::Poll};
 
     use canaveral_sdk::{
         Uuid,
@@ -821,7 +816,17 @@ mod tests {
     }
 
     fn handle(api: &FakeApi, scope: &SharedReads) -> ReadClient {
-        ReadClient::new(api.client(), scope.clone(), Reader::default(), Instant::now)
+        ReadClient::new(
+            api.client(),
+            scope.clone(),
+            Reader::default(),
+            Instant::now,
+            sleep,
+        )
+    }
+
+    fn sleep(delay: Duration) -> Pause {
+        Box::pin(tokio::time::sleep(delay))
     }
 
     async fn pending<T>(future: Pin<&mut impl Future<Output = T>>) {
@@ -1137,6 +1142,7 @@ mod tests {
                 scope.clone(),
                 other.reader.round(),
                 Instant::now,
+                sleep,
             );
             assert_eq!(
                 other.get(fixture(&other, 4)).await.unwrap().data,
@@ -1162,6 +1168,7 @@ mod tests {
                 scope.clone(),
                 first.reader.round(),
                 Instant::now,
+                sleep,
             );
             let mut next_read = Box::pin(next_round.get(fixture(&next_round, 3)));
             pending(next_read.as_mut()).await;
@@ -1412,17 +1419,17 @@ mod tests {
                 scene.scope.clone(),
                 self.reader.clone(),
                 move || read(&watch),
+                move |delay| {
+                    let watch = timer.clone();
+                    let deadline = read(&watch) + delay;
+                    Box::pin(poll_fn(move |_| match read(&watch) >= deadline {
+                        true => Poll::Ready(()),
+                        false => Poll::Pending,
+                    }))
+                },
             )
             .after(started.after)
-            .reuse_unchanged(started.reported, started.pace)
-            .pause_with(move |delay| {
-                let watch = timer.clone();
-                let deadline = read(&watch) + delay;
-                Box::pin(poll_fn(move |_| match read(&watch) >= deadline {
-                    true => Poll::Ready(()),
-                    false => Poll::Pending,
-                }))
-            });
+            .reuse_unchanged(started.reported, started.pace);
             self.reading = Some((
                 started,
                 Box::pin(async move {

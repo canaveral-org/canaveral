@@ -1,6 +1,8 @@
 pub const FIND: &str = "Find or do";
 pub const FIND_HINT: &str = "Find by name or enter an action";
 pub const FIND_MAC: &str = "⌘K";
+/// The font of the page has no sign for the Command key.
+pub const FIND_MAC_WEB: &str = "Cmd K";
 pub const FIND_OTHER: &str = "Ctrl K";
 pub const CANVAS: &str = "Project canvas";
 pub const CHARTS: &str = "Project charts";

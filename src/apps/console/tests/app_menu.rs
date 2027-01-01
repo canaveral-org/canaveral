@@ -14,7 +14,7 @@ use common::{
     walk::{self, Tree},
 };
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Decorations, Entity, TestAppContext, Tiling,
+    AnyWindowHandle, AppContext as _, Decorations, Entity, PlatformTarget, TestAppContext, Tiling,
     VisualTestContext,
     test::{TestQueryExt as _, TestWindowExt as _},
 };
@@ -210,4 +210,19 @@ async fn a_screen_below_the_menus_works_with_only_a_keyboard(cx: &mut TestAppCon
         problems.extend(found.iter().map(|it| format!("{name}: {it}")));
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[gpui_kit::test]
+async fn a_browser_keeps_its_own_keys(cx: &mut TestAppContext) {
+    let mut platform = cx.update(|cx| cx.platform_info());
+    platform.target = PlatformTarget::Web;
+    cx.set_platform_info(platform);
+    let (_fixture, window, shell) = undecorated(cx).await;
+    let route = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).route());
+    visit(cx, window, &shell, Route::Nodes);
+    // Its tabs, and Back, which moves by a word in a field on a Mac.
+    press(cx, window, &["secondary-1", "secondary-4", "alt-left"]);
+    assert_eq!(route(cx), Route::Nodes);
+    press(cx, window, &["secondary-["]);
+    assert_ne!(route(cx), Route::Nodes);
 }

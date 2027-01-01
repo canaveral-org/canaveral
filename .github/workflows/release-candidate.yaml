@@ -47,9 +47,33 @@ jobs:
           node tools/release/candidate.mjs plan --version "$VERSION" --ref "$GITHUB_REF" --commit "$GITHUB_SHA" \
             --repository "$GITHUB_REPOSITORY" --macos-signing "$MACOS_SIGNING" --github-output "$GITHUB_OUTPUT"
 
+  # The page is the same on every system, so all of them carry these bytes.
+  console-web:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.11.0'
+      - name: Build the Console for a browser
+        run: tools/release/console-web.sh "$RUNNER_TEMP/console-web"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: console-web
+          path: ${{ runner.temp }}/console-web
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     name: build (${{ matrix.target }})
-    needs: plan
+    needs: [plan, console-web]
     strategy:
       fail-fast: true
       matrix: ${{ fromJSON(needs.plan.outputs.build) }}
@@ -93,8 +117,13 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           rustup toolchain install
           rustc --version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: console-web
+          path: target/console-web
       - name: Build canaverald and canaveral
         run: |
+          export CANAVERAL_CONSOLE_WEB="$PWD/target/console-web"
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           # Keep paths of the build machine out of the binaries, Rust and C alike.
           CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s' "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$PWD=/canaveral")"
@@ -192,13 +221,17 @@ jobs:
         with:
           pattern: build-*
           path: target/downloads
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: console-web
+          path: target/console-web
       - name: Package and verify the candidate
         run: |
           mkdir -p target/builds
           for directory in target/downloads/build-*; do
             mv "$directory" "target/builds/${directory#target/downloads/build-}"
           done
-          node tools/release/cli.mjs package --builds target/builds --output target/assets \
+          node tools/release/cli.mjs package --builds target/builds --console-web target/console-web --output target/assets \
             --version "$VERSION" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           node tools/release/cli.mjs verify --assets target/assets --version "$VERSION" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

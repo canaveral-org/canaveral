@@ -11,8 +11,9 @@ use canaveral_sdk::types::Id;
 use gpui_kit::{
     Action as _, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
+    ParentElement as _, PlatformTarget, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -57,14 +58,16 @@ const CONTEXT: &str = "Shell";
 const OFF_CANVAS: &str = "!Canvas";
 
 /// Binds the keys and sets the application menu. The menu shows each key.
-/// `secondary` is Command on macOS and Control elsewhere.
+/// `secondary` is Command on macOS and Control elsewhere. A browser keeps its
+/// own keys for leaving, for its tabs and for Back and Forward with Alt.
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &LargerText, cx| step_text(true, cx));
     cx.on_action(|_: &SmallerText, cx| step_text(false, cx));
     cx.on_action(|_: &UsualText, cx| set_text(100, cx));
+    let platform = cx.platform_info();
+    let browser = platform.target == PlatformTarget::Web;
     let mut keys = vec![
-        ("secondary-q".into(), Quit.boxed_clone(), None),
         ("secondary-k".into(), FindOrDo.boxed_clone(), Some(CONTEXT)),
         ("f10".into(), OpenMenus.boxed_clone(), Some(CONTEXT)),
         ("secondary-[".into(), GoBack.boxed_clone(), Some(CONTEXT)),
@@ -84,7 +87,10 @@ pub(crate) fn init(cx: &mut App) {
     for key in ["secondary-=", "secondary-shift-=", "secondary-+"] {
         keys.push((key.into(), LargerText.boxed_clone(), Some(OFF_CANVAS)));
     }
-    if !cfg!(target_os = "macos") {
+    if !browser {
+        keys.push(("secondary-q".into(), Quit.boxed_clone(), None));
+    }
+    if !browser && !platform.is_mac() {
         keys.push(("alt-left".into(), GoBack.boxed_clone(), Some(CONTEXT)));
         keys.push(("alt-right".into(), GoForward.boxed_clone(), Some(CONTEXT)));
     }
@@ -98,7 +104,7 @@ pub(crate) fn init(cx: &mut App) {
         Route::Placement,
         Route::Organisations,
     ];
-    for (digit, route) in (1..).zip(shortcuts) {
+    for (digit, route) in (1..).zip(shortcuts).filter(|_| !browser) {
         let key = format!("secondary-{digit}");
         keys.push((key, GoTo(route).boxed_clone(), Some(CONTEXT)));
     }
@@ -285,6 +291,18 @@ impl Shell {
             }),
             _session: observing,
         };
+        #[cfg(target_arch = "wasm32")]
+        if home {
+            let mut changes = crate::address::changes();
+            cx.spawn_in(window, async move |shell, cx| {
+                while changes.recv().await.is_some() {
+                    let _ = shell.update_in(cx, |shell, window, cx| {
+                        shell.follow_address(window, cx);
+                    });
+                }
+            })
+            .detach();
+        }
         this.follow_audience(window, cx);
         this.show_menus(cx);
         this
@@ -411,7 +429,16 @@ impl Shell {
                 }
                 return;
             }
-            State::SignedIn(me) => Route::start(me, self.audience, session.last_place()),
+            State::SignedIn(me) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let left = session.last_place();
+                // A link or a reload says where to go.
+                #[cfg(target_arch = "wasm32")]
+                let left = crate::address::current()
+                    .filter(|route| *route != Route::Connection)
+                    .or_else(|| session.last_place());
+                Route::start(me, self.audience, left)
+            }
             State::SignedOut(_) | State::Expired => {
                 self.leads_home = true;
                 self.waits = false;
@@ -426,6 +453,12 @@ impl Shell {
             // no longer there.
             self.history = History::new(start.parent());
             self.history.visit(start);
+            #[cfg(target_arch = "wasm32")]
+            // A link opens without the screen above it, which Back leads to.
+            if crate::address::current() != Some(start) || !crate::address::has_before() {
+                crate::address::replace(start.parent());
+                crate::address::visit(start);
+            }
             self.show_menus(cx);
             window.focus(&self.content, cx);
             if let Route::ProjectCanvas(organisation, project) = start {
@@ -453,6 +486,8 @@ impl Shell {
     /// no longer look into. Back does not lead there.
     fn leave_restored(&mut self, destination: Route, window: &mut Window, cx: &mut Context<Self>) {
         self.history = History::new(destination);
+        #[cfg(target_arch = "wasm32")]
+        crate::address::replace(destination);
         self.moved(true, window, cx);
     }
 
@@ -510,12 +545,40 @@ impl Shell {
         self.moved(moved, window, cx);
     }
 
+    /// Goes where the browser went. A dialog stays open over its own screen.
+    #[cfg(target_arch = "wasm32")]
+    fn follow_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Nobody is signed in yet, or still. The address waits for them.
+        if self.session.read(cx).state().me().is_none() {
+            return;
+        }
+        let route = crate::address::current().filter(|route| self.audience.may_visit(*route));
+        match route {
+            Some(route) if !kit::has_dialog(window, cx) => {
+                let moved = self.history.arrive(route);
+                self.moved(moved, window, cx);
+            }
+            _ => crate::address::visit(self.route()),
+        }
+    }
+
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The browser goes back, and the screen follows its address.
+        #[cfg(target_arch = "wasm32")]
+        if self.history.can_go_back() && self.session.read(cx).state().me().is_some() {
+            crate::address::back();
+            return;
+        }
         let moved = self.history.back();
         self.moved(moved, window, cx);
     }
 
     pub fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_arch = "wasm32")]
+        if self.history.can_go_forward() && self.session.read(cx).state().me().is_some() {
+            crate::address::forward();
+            return;
+        }
         let moved = self.history.forward();
         self.moved(moved, window, cx);
     }
@@ -532,6 +595,8 @@ impl Shell {
                 choice.choose_project(project, cx);
             });
         }
+        #[cfg(target_arch = "wasm32")]
+        crate::address::visit(self.route());
         self.find_volume = None;
         self.frame_menu = None;
         self.menu_refresh = None;

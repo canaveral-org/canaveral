@@ -52,6 +52,7 @@ mod tab;
 pub mod text_size;
 pub mod theme;
 pub(crate) mod theme_preview;
+#[cfg_attr(target_arch = "wasm32", path = "theme_store_web.rs")]
 mod theme_store;
 pub mod tile;
 pub mod timeline;
@@ -103,8 +104,10 @@ pub(crate) use charts::chart_grid;
 pub use charts::{chart, copies, meter, ring, sparkline};
 pub(crate) use charts::{counted, joined, waiting_for_chart};
 pub use gpui_kit::component::IconName as Icon;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use layout::form_width;
 pub use layout::{Gap, bar, column, line, page, split};
-pub(crate) use layout::{column_body, field_columns, form_width, inset, panel_slot};
+pub(crate) use layout::{column_body, field_columns, inset, panel_slot};
 pub(crate) use list_row::leading_items;
 pub use list_row::{Item, items};
 pub use look::{Assets, Symbol, kind_color, palette, status, symbol_tile};

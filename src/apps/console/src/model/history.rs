@@ -56,6 +56,21 @@ impl History {
         possible
     }
 
+    /// Goes to `route` the shortest way: one back or one forward when it is
+    /// there, as the buttons of a browser do, and otherwise as a new visit.
+    pub fn arrive(&mut self, route: Route) -> bool {
+        let at = |index: Option<usize>| index.and_then(|index| self.entries.get(index));
+        if route == self.current() {
+            false
+        } else if at(self.current.checked_sub(1)) == Some(&route) {
+            self.back()
+        } else if at(Some(self.current + 1)) == Some(&route) {
+            self.forward()
+        } else {
+            self.visit(route)
+        }
+    }
+
     /// Forgets every screen but those that `keep` allows. Someone who is on
     /// one that goes away starts again at `otherwise`. Returns whether the
     /// current screen changed.
@@ -155,6 +170,24 @@ mod tests {
         let before = history.clone();
         assert!(!history.visit(Route::Connection));
         assert_eq!(history, before, "what was ahead is still there");
+    }
+
+    #[test]
+    fn the_buttons_of_a_browser_retrace_the_visits_too() {
+        let mut history = History::new(Route::Connection);
+        history.visit(Route::Nodes);
+        history.visit(Route::Queue);
+
+        assert!(history.arrive(Route::Nodes));
+        assert!(history.can_go_forward());
+        assert!(!history.arrive(Route::Nodes));
+        assert!(history.arrive(Route::Queue));
+        assert!(!history.can_go_forward());
+
+        // An address that someone typed or followed is a visit of its own.
+        assert!(history.arrive(Route::Projects));
+        assert!(history.back());
+        assert_eq!(history.current(), Route::Queue);
     }
 
     #[test]

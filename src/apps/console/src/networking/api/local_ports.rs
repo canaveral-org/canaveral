@@ -49,6 +49,9 @@ use crate::{
     },
 };
 
+/// Whether this Console can open the port of a private service.
+pub const OPENS_PORTS: bool = true;
+
 /// Where a port stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LocalPortState {

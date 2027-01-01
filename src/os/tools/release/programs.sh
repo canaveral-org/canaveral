@@ -5,9 +5,15 @@
 # Usage: programs.sh CORE FOLDER     CORE is a checkout of Canaveral
 # lab/build.sh takes them with CANAVERAL_OS_DAEMON, CANAVERAL_OS_CONNECTION,
 # CANAVERAL_OS_SETUP and CANAVERAL_CORE_SRC=FOLDER/core.
+# CANAVERAL_CONSOLE_WEB is the full path of the Console for a browser, which
+# canaverald serves. tools/release/console-web.sh of Canaveral makes it.
 set -eu
 [ $# -eq 2 ] || {
   sed -n '5p' "$0" >&2; exit 2
+}
+[ -f "${CANAVERAL_CONSOLE_WEB:?Name the folder of the Console for a browser}/index.html.gz" ] || {
+  echo "$CANAVERAL_CONSOLE_WEB is not the Console for a browser" >&2
+  exit 1
 }
 core=$(cd "$1" && pwd -P)
 mkdir -p "$2"

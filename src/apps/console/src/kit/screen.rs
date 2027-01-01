@@ -137,7 +137,7 @@ impl Screen {
             modifiers: modifiers(key.modifiers),
             key: &key.key,
             writes: key.key_char.as_deref(),
-            alt_writes: cfg!(target_os = "macos"),
+            alt_writes: cx.platform_info().is_mac(),
         });
         self.input(Input::Keys(presses), cx);
         true

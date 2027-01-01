@@ -1,6 +1,6 @@
 use crate::{
     ApiError, CanaveralClient, Error, ErrorCode, EventStream,
-    backoff::{retry_delay, wait_until},
+    backoff::{Instant, retry_delay, wait_until},
     client::Call,
     generated::routes::WATCH_RESOURCES,
     transport::{Frame, Socket, invalid_frame},
@@ -12,7 +12,6 @@ use std::{
     collections::VecDeque,
     time::{Duration, SystemTime},
 };
-use tokio::time::Instant;
 use uuid::Uuid;
 
 const PROTOCOL: &str = "canaveral.watch.v1";

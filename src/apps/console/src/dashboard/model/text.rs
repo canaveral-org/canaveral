@@ -19,6 +19,8 @@ pub const NO_PROJECT_THEN: &str =
     "Apps appear once someone adds you to a project. Ask the person who invited you.";
 
 pub const OPEN: &str = "Open";
+pub const NEEDS_DESKTOP: &str =
+    "This app is private. Open it from the Console app for Mac or Linux.";
 pub const CONNECTING: &str = "Connecting…";
 pub const CONNECTED: &str = "Open on this computer.";
 pub const DISCONNECT: &str = "Close connection";

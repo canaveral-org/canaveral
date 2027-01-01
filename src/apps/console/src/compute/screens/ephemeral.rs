@@ -7,14 +7,21 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{EphemeralPlacement, EphemeralRequest, EphemeralState, Id};
 use gpui_kit::{
-    AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window, div, px,
+    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, WeakEntity, Window,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use gpui_kit::{Focusable as _, div, px};
 
 use crate::{
-    api::{self, Live, Session, SimulatorScreen, SimulatorState, live},
-    kit::{self, ButtonKind, ButtonState, Gap, screen::Input},
+    api::{self, Live, Session, live},
+    kit::{self, ButtonKind, ButtonState, Gap},
     model::{look::Kind, specs, text::queue as words},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{
+    api::{SimulatorScreen, SimulatorState},
+    kit::screen::Input,
 };
 
 use super::{
@@ -23,6 +30,7 @@ use super::{
 };
 
 /// How tall a simulator's screen is drawn at most.
+#[cfg(not(target_arch = "wasm32"))]
 const SCREEN_HEIGHT: f32 = 640.;
 
 pub struct EphemeralScreen {
@@ -33,11 +41,13 @@ pub struct EphemeralScreen {
     request: Entity<Live<EphemeralRequest>>,
     placement: Entity<Live<EphemeralPlacement>>,
     dialog: Option<WeakEntity<ChangeDialog>>,
+    #[cfg(not(target_arch = "wasm32"))]
     screen: Option<OpenScreen>,
     _observing: [Subscription; 3],
 }
 
 /// The screen of a borrowed simulator while a person has it open.
+#[cfg(not(target_arch = "wasm32"))]
 struct OpenScreen {
     connection: Entity<SimulatorScreen>,
     view: Entity<kit::screen::Screen>,
@@ -53,9 +63,12 @@ impl EphemeralScreen {
         let placement = live::ephemeral_placement(organisation, project, id, cx);
         Self {
             _observing: [
-                cx.observe(&session, |this, session, cx| {
-                    let epoch = session.read(cx).epoch();
-                    this.screen.take_if(|screen| screen.epoch != epoch);
+                cx.observe(&session, |_this, _session, cx| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let epoch = _session.read(cx).epoch();
+                        _this.screen.take_if(|screen| screen.epoch != epoch);
+                    }
                     cx.notify();
                 }),
                 cx.observe(&request, |_, _, cx| cx.notify()),
@@ -68,6 +81,7 @@ impl EphemeralScreen {
             request,
             placement,
             dialog: None,
+            #[cfg(not(target_arch = "wasm32"))]
             screen: None,
         }
     }
@@ -170,11 +184,13 @@ impl EphemeralScreen {
     }
 
     /// What the connection to the simulator says, while its screen is open.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn screen(&self) -> Option<&Entity<SimulatorScreen>> {
         self.screen.as_ref().map(|screen| &screen.connection)
     }
 
     /// Connects to the borrowed simulator and puts the keyboard on its screen.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(request) = self.request.read(cx).state().loaded().cloned() else {
             return;
@@ -215,11 +231,13 @@ impl EphemeralScreen {
         cx.notify();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn close_screen(&mut self, cx: &mut Context<Self>) {
         self.screen = None;
         cx.notify();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn screen_part(&self, cx: &mut Context<Self>) -> AnyElement {
         let part = div().flex().flex_col().gap_3();
         let closed = |texts: Vec<String>, cx: &mut Context<Self>| {
@@ -401,7 +419,11 @@ impl Render for EphemeralScreen {
         let read = self.request.read(cx).state().loaded().cloned();
         let overview = read.as_ref().and_then(|request| self.what_now(request, cx));
         let simulator = read.as_ref().is_some_and(words::simulator);
+        #[cfg(not(target_arch = "wasm32"))]
         let screen = (simulator || self.screen.is_some()).then(|| self.screen_part(cx));
+        #[cfg(target_arch = "wasm32")]
+        let screen = simulator
+            .then(|| kit::paragraphs("screen-text", vec![words::SCREEN_DESKTOP.into()], cx));
         let technical = read.as_ref().map(|request| {
             let fields = kit::fields(
                 "request-technical-fields",

@@ -38,6 +38,23 @@ during setup. Move it offline and keep it secret.
   non-default port.
 - To reach a loopback listener from another machine, use an SSH port forward.
 
+## Console in a browser
+
+The daemon serves the Console at the address of its API, so nothing else has to
+run: open `http://127.0.0.1:8080` and sign in with an account ID and password.
+Every release carries it. A build of your own does when
+`CANAVERAL_CONSOLE_WEB` names [the page](../console/README.md#build-it-for-a-browser)
+while `cargo` builds; without it, only the API answers.
+
+- Use exactly the address in `origin`. At another one, the daemon shows a link
+  to it, because a browser cannot sign in there. A proxy in front has to pass
+  the `Host` header on unchanged.
+- An SSH port forward has to use the same port on both sides:
+  `ssh -L 8080:127.0.0.1:8080 HOST`.
+- Give the cluster a host name of its own. Browsers share sign-ins between the
+  ports of a host, so another service on that name could read them.
+- It needs a current browser with WebGPU or WebGL 2.
+
 ## Commands
 
 | Command | Does |

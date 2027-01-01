@@ -28,7 +28,7 @@ const QUIET: Duration = Duration::from_millis(240);
 const FRESH: Duration = Duration::from_secs(5);
 
 pub(super) struct FindCache {
-    started: std::time::Instant,
+    started: web_time::Instant,
     index: Entity<SearchIndex>,
     _expiration: Task<()>,
 }

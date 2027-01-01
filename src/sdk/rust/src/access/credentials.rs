@@ -110,12 +110,56 @@ pub fn setup_account_id(token: &str) -> Result<Uuid, CredentialError> {
 /// How a client authenticates. Its `Debug` output never shows the token, and
 /// its memory is cleared when it is dropped.
 #[derive(Clone, Eq, PartialEq)]
-pub struct Credentials(Option<(CredentialKind, Secret)>);
+pub struct Credentials {
+    token: Option<(CredentialKind, Secret)>,
+    #[cfg(target_arch = "wasm32")]
+    browser_session: bool,
+    #[cfg(target_arch = "wasm32")]
+    account: Option<Uuid>,
+}
 
 impl Credentials {
     /// No credential, for sign-in and setup.
     pub fn anonymous() -> Self {
-        Self(None)
+        Self {
+            token: None,
+            #[cfg(target_arch = "wasm32")]
+            browser_session: false,
+            #[cfg(target_arch = "wasm32")]
+            account: None,
+        }
+    }
+
+    /// Ask the browser to send the same-origin session cookie and accept a
+    /// replacement on sign-in. The SDK cannot read the cookie.
+    #[cfg(target_arch = "wasm32")]
+    pub fn browser_session() -> Self {
+        Self {
+            token: None,
+            browser_session: true,
+            account: None,
+        }
+    }
+
+    /// [`Self::browser_session`], but only while it is of this account. The
+    /// tabs of a browser share the cookie, so another person can have signed in
+    /// since. The API then refuses each request, also one that is sent again.
+    #[cfg(target_arch = "wasm32")]
+    pub fn browser_session_of(account: Uuid) -> Self {
+        Self {
+            account: Some(account),
+            ..Self::browser_session()
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn account(&self) -> Option<Uuid> {
+        self.account
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn uses_browser_session(&self) -> bool {
+        self.browser_session
     }
 
     /// The token of a signed-in session.
@@ -134,11 +178,13 @@ impl Credentials {
     fn checked(kind: CredentialKind, token: String) -> Result<Self, CredentialError> {
         let token = Secret::new(token);
         kind.decode(token.expose())?;
-        Ok(Self(Some((kind, token))))
+        let mut credentials = Self::anonymous();
+        credentials.token = Some((kind, token));
+        Ok(credentials)
     }
 
     pub(crate) fn authorization(&self) -> Option<Zeroizing<String>> {
-        let (kind, token) = self.0.as_ref()?;
+        let (kind, token) = self.token.as_ref()?;
         let scheme = match kind {
             CredentialKind::ProjectKey => "ProjectKey",
             CredentialKind::LeaseKey => "LeaseKey",
@@ -148,22 +194,30 @@ impl Credentials {
     }
 
     /// Whether this is the token `token`.
-    #[cfg(feature = "stored-credentials")]
+    #[cfg(all(unix, feature = "stored-credentials"))]
     pub(crate) fn is_token(&self, token: &str) -> bool {
-        self.0
+        self.token
             .as_ref()
             .is_some_and(|(_, own)| own.expose().as_bytes() == token.as_bytes())
     }
 
     /// Whether this is the session of a signed-in account.
     pub(crate) fn is_session(&self) -> bool {
-        matches!(self.0, Some((CredentialKind::Session, _)))
+        #[cfg(target_arch = "wasm32")]
+        if self.browser_session {
+            return true;
+        }
+        matches!(self.token, Some((CredentialKind::Session, _)))
     }
 }
 
 impl fmt::Debug for Credentials {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
+        #[cfg(target_arch = "wasm32")]
+        if self.browser_session {
+            return out.write_str("Credentials(browser session)");
+        }
+        match &self.token {
             None => out.write_str("Credentials(anonymous)"),
             Some((kind, _)) => write!(out, "Credentials({kind:?}, [redacted])"),
         }

@@ -25,7 +25,7 @@ use std::{
     pin::Pin,
     task::{Context, Poll},
 };
-#[cfg(feature = "local-port")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "local-port"))]
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     time::{Duration, Instant, sleep_until},
@@ -42,7 +42,7 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_FRAME_BYTES: usize = 32768;
 /// How much a relayed connection holds for a slow local program before it
 /// stops reading from the API.
-#[cfg(feature = "local-port")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "local-port"))]
 const MAX_WAITING_BYTES: usize = 8 * MAX_FRAME_BYTES;
 
 impl CanaveralClient {
@@ -366,7 +366,7 @@ impl NetworkStream {
     /// ends the stream before the peer's last. What `local` got until then may
     /// be only a part, so close it in a way that shows that.
     /// When `local` itself fails, the stream ends without an error.
-    #[cfg(feature = "local-port")]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "local-port"))]
     pub async fn relay(
         self,
         local: &mut (impl AsyncRead + AsyncWrite + Unpin),
@@ -378,7 +378,7 @@ impl NetworkStream {
     /// `local` has the peer's last and nothing moved for that long. A peer that
     /// closed its connection looks the same as one that only sends no more, and
     /// `local` can keep its own side open for hours.
-    #[cfg(feature = "local-port")]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "local-port"))]
     pub(crate) async fn relay_until_quiet(
         mut self,
         local: &mut (impl AsyncRead + AsyncWrite + Unpin),

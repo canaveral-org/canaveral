@@ -381,6 +381,71 @@ impl Route {
         }
     }
 
+    /// Where this screen is in the address of a page, after the `#`.
+    pub fn address(self) -> String {
+        let list = |route: Self| route.title().to_lowercase().replace(' ', "-");
+        let place = list(self.parent());
+        match self {
+            Self::ProjectCanvas(organisation, project) => {
+                format!("{place}/{organisation}/{project}")
+            }
+            Self::Project(organisation, project) => {
+                format!("{place}/{organisation}/{project}/settings")
+            }
+            Self::ProjectCharts(organisation, project) => {
+                format!("{place}/{organisation}/{project}/charts")
+            }
+            Self::ProjectLogs(organisation, project) => {
+                format!("{place}/{organisation}/{project}/logs")
+            }
+            Self::NewService(organisation, project) => {
+                format!("{place}/{organisation}/{project}/new")
+            }
+            Self::Service(organisation, project, id)
+            | Self::Vm(organisation, project, id)
+            | Self::Ephemeral(organisation, project, id)
+            | Self::RouteDetail(organisation, project, id)
+            | Self::Database(organisation, project, id) => {
+                format!("{place}/{organisation}/{project}/{id}")
+            }
+            Self::Organisation(id) | Self::Node(id) => format!("{place}/{id}"),
+            _ => place,
+        }
+    }
+
+    /// The screen at `address`, if this version has it.
+    pub fn at(address: &str) -> Option<Self> {
+        let mut parts = address.split('/');
+        let place = parts.next()?;
+        let list = Self::all().find(|route| route.address() == place)?;
+        let rest: Vec<_> = parts.collect();
+        let id = |text: &str| text.parse::<Id>().ok();
+        Some(match (list, rest.as_slice()) {
+            (list, []) => list,
+            (Self::Organisations, [one]) => Self::Organisation(id(one)?),
+            (Self::Nodes, [one]) => Self::Node(id(one)?),
+            (Self::Projects, [organisation, project]) => {
+                Self::ProjectCanvas(id(organisation)?, id(project)?)
+            }
+            (list, [organisation, project, last]) => {
+                let (organisation, project) = (id(organisation)?, id(project)?);
+                match (list, *last) {
+                    (Self::Projects, "settings") => Self::Project(organisation, project),
+                    (Self::Projects, "charts") => Self::ProjectCharts(organisation, project),
+                    (Self::Projects, "logs") => Self::ProjectLogs(organisation, project),
+                    (Self::Services, "new") => Self::NewService(organisation, project),
+                    (Self::Services, one) => Self::Service(organisation, project, id(one)?),
+                    (Self::VirtualMachines, one) => Self::Vm(organisation, project, id(one)?),
+                    (Self::Queue, one) => Self::Ephemeral(organisation, project, id(one)?),
+                    (Self::Routes, one) => Self::RouteDetail(organisation, project, id(one)?),
+                    (Self::Databases, one) => Self::Database(organisation, project, id(one)?),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        })
+    }
+
     pub fn canonical(self) -> Self {
         if self == Self::Home {
             Self::Projects
@@ -487,6 +552,38 @@ mod tests {
             ),
         ] {
             assert_eq!(Route::start(me, *audience, left), start, "{left:?}");
+        }
+    }
+
+    #[test]
+    fn every_screen_is_found_at_its_address() {
+        let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+        let screens = Route::all().chain(details()).chain([
+            new_service(),
+            Route::Organisation(lab),
+            Route::Node(lab),
+            Route::ProjectCanvas(lab, project),
+            Route::Project(lab, project),
+            Route::ProjectCharts(lab, project),
+            Route::ProjectLogs(lab, project),
+            Route::Database(lab, project, THING.parse().unwrap()),
+        ]);
+        let mut found = std::collections::BTreeSet::new();
+        for route in screens {
+            let address = route.address();
+            assert_eq!(Route::at(&address), Some(route), "{address}");
+            assert!(found.insert(address));
+        }
+        for nowhere in [
+            "",
+            "somewhere",
+            "projects/",
+            "projects/x/y",
+            "nodes/x",
+            &format!("projects/{LAB}/{PROJECT}/secrets"),
+            &format!("services/{LAB}/{PROJECT}/{THING}/more"),
+        ] {
+            assert_eq!(Route::at(nowhere), None, "{nowhere}");
         }
     }
 

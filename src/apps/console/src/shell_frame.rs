@@ -467,11 +467,13 @@ impl Shell {
                 }
                 self.go_to(Route::Connection, window, cx);
                 self.leads_home = true;
+                #[cfg(not(target_arch = "wasm32"))]
                 self.session
                     .update(cx, |session, cx| session.choose_profile(name, cx));
             }
             Choice::Connect => {
                 self.go_to(Route::Connection, window, cx);
+                #[cfg(not(target_arch = "wasm32"))]
                 self.connection()
                     .update(cx, |screen, cx| screen.connect_another(window, cx));
             }

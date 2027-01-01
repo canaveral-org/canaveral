@@ -3960,6 +3960,111 @@ async fn origin_checks() {
 }
 
 #[tokio::test]
+async fn a_request_that_names_an_account_is_only_for_its_session() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let path = format!("/auth/sessions/{}", Uuid::new_v4());
+    let login = server
+        .request(Method::PUT, &path, &Auth::default())
+        .header("Operation-Id", Uuid::new_v4().to_string())
+        .header("Origin", &server.base)
+        .json(&json!({
+            "accountId": f.operator_account, "password": PASSWORD, "delivery": "cookie",
+        }));
+    let login = server.checked(login, Method::PUT, &path).await;
+    login.assert_status(201);
+    let cookie = login.headers["set-cookie"].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap();
+    let own = f.operator_account.to_string();
+    let other = Uuid::new_v4().to_string();
+    let named = |method: Method, path: &str, account: &str| {
+        server
+            .request(method, path, &Auth::default())
+            .header("Cookie", cookie)
+            .header("Origin", &server.base)
+            .header("Canaveral-Account", account)
+    };
+
+    let me = "/me";
+    let read = |account: &str| server.checked(named(Method::GET, me, account), Method::GET, me);
+    read(&own).await.assert_status(200);
+    read(&other).await.code(ErrorCode::Unauthenticated);
+    read("someone").await.code(ErrorCode::InvalidRequest);
+
+    // The cookie is of someone else by now: nothing changes in their name.
+    let installation = "/installation";
+    let rename = |account: &str| {
+        let request = named(Method::PATCH, installation, account)
+            .header("Operation-Id", Uuid::new_v4().to_string())
+            .header("If-Match", "\"1\"")
+            .json(&json!({"name": "Changed"}));
+        server.checked(request, Method::PATCH, installation)
+    };
+    rename(&other).await.code(ErrorCode::Unauthenticated);
+    rename(&own).await.assert_status(200);
+
+    // Nor does a page that is out of date sign them out.
+    let current = "/auth/sessions/current";
+    let logout = |account: &str| {
+        let request = named(Method::DELETE, current, account)
+            .header("Operation-Id", Uuid::new_v4().to_string());
+        server.checked(request, Method::DELETE, current)
+    };
+    let refused = logout(&other).await;
+    assert!(!refused.headers.contains_key("set-cookie"));
+    refused.code(ErrorCode::Unauthenticated);
+    read(&own).await.assert_status(200);
+
+    // A browser gives a WebSocket no headers of its own, only subprotocols.
+    let watch = |account: &str| {
+        let mut request = format!("ws{}/api/v1/watch?scope=installation", &server.base[4..])
+            .into_client_request()
+            .unwrap();
+        let protocols = format!("{PROTOCOL}, canaveral.account.{account}");
+        for (name, value) in [
+            ("sec-websocket-protocol", protocols.as_str()),
+            ("cookie", cookie),
+            ("origin", server.base.as_str()),
+        ] {
+            request.headers_mut().insert(name, value.parse().unwrap());
+        }
+        connect_async(request)
+    };
+    let (mut own_watch, response) = watch(&own).await.unwrap();
+    assert_eq!(response.headers()["sec-websocket-protocol"], PROTOCOL);
+    assert_eq!(frame(&mut own_watch).await["type"], "checkpoint");
+    let (mut other_watch, _) = watch(&other).await.unwrap();
+    let refused = frame(&mut other_watch).await;
+    assert_eq!(refused["problem"]["code"], "unauthenticated");
+    assert!(watch("someone").await.is_err());
+
+    // Another site is refused as such, before its session is looked at.
+    let foreign = server
+        .request(Method::GET, me, &Auth::default())
+        .header("Cookie", cookie)
+        .header("Origin", "https://foreign.invalid")
+        .header("Canaveral-Account", &own);
+    server
+        .checked(foreign, Method::GET, me)
+        .await
+        .code(ErrorCode::OriginRejected);
+
+    // A project key belongs to no account.
+    let project = f.project_path();
+    let request = server
+        .request(Method::GET, &project, f.auth("project_key"))
+        .header("Canaveral-Account", &own);
+    server
+        .checked(request, Method::GET, &project)
+        .await
+        .code(ErrorCode::Unauthenticated);
+
+    logout(&own).await.assert_status(204);
+    read(&own).await.code(ErrorCode::Unauthenticated);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn setup_credential_once() {
     let f = Fixture::build().await;
     let work = tempfile::tempdir().unwrap();

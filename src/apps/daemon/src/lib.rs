@@ -28,6 +28,7 @@ pub mod compose;
 #[path = "config/compose.rs"]
 mod compose;
 pub mod compute;
+mod console;
 pub mod container_output;
 pub mod control_features;
 pub mod control_membership;

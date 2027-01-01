@@ -34,6 +34,10 @@ pub struct Field {
 
 enum Reveal {
     In(ScrollHandle),
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only the desktop app opens a field this way")
+    )]
     Nearest,
 }
 
@@ -240,6 +244,10 @@ impl Field {
         *self.reveal.borrow_mut() = Some(Reveal::In(area.clone()));
     }
 
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only the desktop app opens a field this way")
+    )]
     /// Gives a newly opened field focus and asks its scrolling ancestor to show it.
     pub(crate) fn focus_and_reveal(&self, window: &mut Window, cx: &mut App) {
         *self.reveal.borrow_mut() = Some(Reveal::Nearest);

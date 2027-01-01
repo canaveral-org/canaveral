@@ -7,8 +7,8 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
-    PathBuilder, Pixels, Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, anchored,
+    PathBuilder, Pixels, PlatformTarget, Rems, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, anchored,
     base::{A11yDisabledExt as _, ObservedElement},
     canvas,
     component::{ActiveTheme as _, StyledExt as _},
@@ -1198,10 +1198,11 @@ pub(crate) fn find_button(
                 gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
             })
     } else {
-        let hint = if cfg!(target_os = "macos") {
-            frame::FIND_MAC
-        } else {
-            frame::FIND_OTHER
+        let platform = cx.platform_info();
+        let hint = match (platform.is_mac(), platform.target) {
+            (true, PlatformTarget::Web) => frame::FIND_MAC_WEB,
+            (true, _) => frame::FIND_MAC,
+            (false, _) => frame::FIND_OTHER,
         };
         button
             .w(measure::SIDEBAR)

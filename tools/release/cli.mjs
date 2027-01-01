@@ -33,7 +33,7 @@ const USAGE = `Usage: node tools/release/cli.mjs <command>
   version <tag or version> [--matches-workspace]
   version --workspace
   describe --build <directory> --target <os-arch>
-  package --builds <directory> --output <new directory> --version <version> --commit <sha> --run <identifier> [--allow-test-data]
+  package --builds <directory> --output <new directory> --version <version> --commit <sha> --run <identifier> (--console-web <directory> | --allow-test-data)
   verify --assets <directory> [--version <version>] [--commit <sha>] [--allow-test-data]
   notes --from <revision> --to <revision> [--version <version> [--candidate <candidate.json>]] [--output <file>]
   gate --previous <release.json> --next <release.json> --notes <file> [--previous-tag <tag>]
@@ -91,7 +91,7 @@ const commands = {
     const values = options(
       args,
       ['builds', 'output', 'version', 'commit', 'run'],
-      [],
+      ['console-web'],
       ['allow-test-data'],
     );
     // The SBOM, licences and notices come from this checkout.
@@ -104,6 +104,7 @@ const commands = {
       version: values.version,
       commit: values.commit,
       candidateRun: values.run,
+      page: values['console-web'] && resolve(values['console-web']),
       allowTestData: values['allow-test-data'],
       root: ROOT,
     });

@@ -3,7 +3,9 @@
 //! follows these rules for a screen, and the generated test of the shared
 //! reads follows the same ones with a clock of its own.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use canaveral_sdk::Error;
 
