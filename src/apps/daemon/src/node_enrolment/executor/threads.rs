@@ -56,6 +56,20 @@ pub(super) fn spawn<T: Send + 'static>(
         )
 }
 
+/// Run `body` on a thread of its own, and wait no longer than `bound`. None
+/// when it did not end by then: it goes on, and nobody hears what it returns.
+pub(super) fn within<T: Send + 'static>(
+    name: &'static str,
+    bound: Duration,
+    body: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<Option<T>> {
+    let (tell, told) = std::sync::mpsc::channel();
+    spawn(name, move || {
+        let _ = tell.send(body());
+    })?;
+    Ok(told.recv_timeout(bound).ok())
+}
+
 /// Read every `period` until `apply` reports the publication gone. `read`
 /// builds each request on this thread, with the context its answer needs,
 /// and the request runs on `io` under `bound`. A request still unanswered
@@ -127,6 +141,18 @@ pub(super) const INTERNET_LINK: Poller = Poller {
     gap_condition: "host_executor_internet_link_poll_gap",
     restarted_condition: "host_executor_internet_link_thread_restarted",
     unavailable_condition: "host_executor_internet_link_thread_unavailable",
+};
+
+/// The time limit of the looks at a runtime. The thread that looks can hang, and
+/// so can the executor's loop while a start holds the runtime.
+#[cfg(target_os = "linux")]
+pub(super) const RUNTIME_CLOCK: Poller = Poller {
+    name: "host-runtime-clock",
+    period: Duration::from_millis(500),
+    gap: Duration::from_secs(10),
+    gap_condition: "host_executor_runtime_clock_poll_gap",
+    restarted_condition: "host_executor_runtime_clock_thread_restarted",
+    unavailable_condition: "host_executor_runtime_clock_thread_unavailable",
 };
 
 /// How long a read of the mesh prefixes may be used: four periods, so a
@@ -284,6 +310,20 @@ mod tests {
     /// or timeout built outside the runtime panics the thread and the read
     /// never completes. A read past its bound is a network failure that
     /// keeps its context, so its owner can record it as failed in transit.
+    #[test]
+    fn nobody_waits_longer_than_the_bound() {
+        assert_eq!(
+            within("test", Duration::from_secs(60), || 1).unwrap(),
+            Some(1)
+        );
+        let (_go_on, waits) = std::sync::mpsc::channel::<()>();
+        let hangs = move || waits.recv().is_ok();
+        assert_eq!(
+            within("test", Duration::from_millis(20), hangs).unwrap(),
+            None
+        );
+    }
+
     #[test]
     fn endpoint_reads_complete_on_a_plain_thread_under_their_bound() {
         outside_runtime();

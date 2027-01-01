@@ -27,6 +27,53 @@ pub(in crate::apply) fn supported(node: &Node, spec: &PermanentSpec, secret_file
     }
 }
 
+/// Whether this node says that it lacks a working runtime for the workload.
+/// An older executor says nothing, and may run it.
+fn runtime_missing(node: &Node, spec: &PermanentSpec) -> bool {
+    let names = match spec.kind() {
+        PermanentKind::Vm => [crate::VM_RUNTIME_ABSENT, crate::VM_RUNTIME_BROKEN],
+        PermanentKind::Service => [
+            crate::CONTAINER_RUNTIME_ABSENT,
+            crate::CONTAINER_RUNTIME_BROKEN,
+        ],
+        PermanentKind::Route => return false,
+    };
+    names
+        .iter()
+        .any(|name| node.inventory.features.contains(*name))
+}
+
+/// Whether this host says that it lacks the runtime. One that was removed says
+/// nothing any more. Only the executor says it, so it means nothing for a VM
+/// that a supervisor runs.
+pub(in crate::apply) fn lacks_runtime(
+    reader: &impl Reader,
+    node: Uuid,
+    object: Object,
+    value: &PermanentResource,
+) -> StorageResult<bool> {
+    Ok(for_executor(reader, object, value)?
+        && nodes(reader)?
+            .iter()
+            .any(|host| host.id == node && runtime_missing(host, &value.spec)))
+}
+
+/// Whether the host that the placement rules choose lacks the runtime. Only a
+/// service that asks for no feature gets that far. Earlier control nodes
+/// apply those rules too, so they stay as they are, and control does not
+/// propose the choice instead.
+fn chosen_without_runtime(
+    reader: &impl Reader,
+    decision: &PlacementDecision,
+    spec: &PermanentSpec,
+) -> Decision<bool> {
+    let PlacementDecision::Place { node, .. } = decision else {
+        return Ok(false);
+    };
+    let node = mutation::cluster_view::node_at(reader, *node)?;
+    Ok(runtime_missing(&node, spec))
+}
+
 /// The role a host needs to run this workload.
 fn host_role(spec: &PermanentSpec) -> HostRole {
     match spec.kind() {
@@ -1016,6 +1063,19 @@ pub(in crate::apply) fn replica_steps(
         };
         let reservation = value_reservation(reader, permanent_assignment(object, replica))?;
         let remote_placement = match reservation {
+            // It waits for the runtime of the host that it was promised to,
+            // which takes no permit that control sent before it knew.
+            Some(held)
+                if held.generation == value.generation
+                    && !taken(reader, object, replica)?
+                    && nodes.iter().any(|node| {
+                        node.id == held.node.node_id && runtime_missing(node, &value.spec)
+                    }) =>
+            {
+                RemotePlacementStep::Blocked {
+                    reason: PlacementBlockReason::RoleMissing,
+                }
+            }
             Some(held) if held.generation == value.generation => RemotePlacementStep::Placed {
                 node_id: held.node.node_id,
             },
@@ -1125,6 +1185,25 @@ fn host_step(
             reason: PlacementBlockReason::VolumeUnavailable,
         });
     }
+    if nodes.iter().any(|node| runtime_missing(node, &value.spec)) {
+        let chosen = place_with_settings(
+            reader,
+            holds,
+            object,
+            replica,
+            service,
+            value,
+            Gate::Committed,
+            true,
+            true,
+        )?
+        .decision;
+        if chosen_without_runtime(reader, &chosen, &value.spec)? {
+            return Ok(RemotePlacementStep::Blocked {
+                reason: PlacementBlockReason::RoleMissing,
+            });
+        }
+    }
     let assignment = permanent_assignment(object, replica);
     // Ranked by whether the host could ever take the replica, then by
     // progress, so a host waiting on admission, a network slot, a hold or
@@ -1145,6 +1224,13 @@ fn host_step(
             HostVerdict::Hidden => continue,
             HostVerdict::Refused(reason) => {
                 use PlacementBlockReason::*;
+                // Only what people see tells the two apart. The rules that
+                // voters apply know nothing of a missing runtime.
+                let reason = if reason == HostOutdated && runtime_missing(node, &value.spec) {
+                    RoleMissing
+                } else {
+                    reason
+                };
                 let possible = match reason {
                     InternetAccessUnavailable
                     | ProjectNetworkPoolExhausted
@@ -1157,6 +1243,8 @@ fn host_step(
                     // Only the host that holds the volumes counts, so its
                     // own reason is shown over every other host's mismatch.
                     VolumeHostMismatch => false,
+                    // A runtime can come, unlike the role itself.
+                    RoleMissing => node.cluster.roles.host.contains(&host_role(&value.spec)),
                     _ => !never_eligible(reason),
                 };
                 (possible, reason)
@@ -2900,12 +2988,16 @@ pub(in crate::apply) fn placement(
     };
     let value = placed(reader, object)?;
     let slot = permanent::slot_resource(reader, object, &value, replica)?;
+    let mut decision = choose(
+        reader, holds, controller, object, replica, &value, time, true, true,
+    )?;
+    if chosen_without_runtime(reader, &decision, &slot.spec)? {
+        decision = PlacementDecision::blocked(ErrorCode::NoEligibleNode);
+    }
     Ok(View::ServicePlacement {
         images_pinned: launch_images(reader, object, &slot.spec, slot.generation)?.is_some(),
         registry_allowed: source_allowed(reader, quota, &value)?,
-        decision: choose(
-            reader, holds, controller, object, replica, &value, time, true, true,
-        )?,
+        decision,
     })
 }
 
@@ -2922,6 +3014,19 @@ fn progress(reader: &impl Reader, work: PermanentWork) -> StorageResult<Option<R
         super::progress(&OwnerView::reader(reader), work.object, work.replica)?
             .filter(|progress| progress.work == work),
     )
+}
+
+/// Whether the host has said anything about the permit of this slot.
+fn taken(reader: &impl Reader, object: Object, replica: u16) -> StorageResult<bool> {
+    let Some(permit) = permanent::report_permit(reader, object, replica)? else {
+        return Ok(false);
+    };
+    let work = PermanentWork {
+        object,
+        replica,
+        permit,
+    };
+    Ok(progress(reader, work)?.is_some())
 }
 
 pub(in crate::apply) fn committed_container_work(
@@ -3182,7 +3287,7 @@ pub(in crate::apply) fn volume_work(
         {
             continue;
         }
-        if let Some(step) = volume_step(reader, quota, work, &view)? {
+        if let Some(step) = volume_step(reader, quota, &node, work, &view)? {
             return Ok(View::RemoteVolumeWork {
                 step: Some(Box::new(step)),
                 next_after: last,
@@ -3198,6 +3303,7 @@ pub(in crate::apply) fn volume_work(
 fn volume_step(
     reader: &impl Reader,
     quota: &impl TenantQuota,
+    node: &Node,
     work: PermanentWork,
     view: &PermanentExecution,
 ) -> Decision<Option<RemoteVolumeWork>> {
@@ -3227,6 +3333,10 @@ fn volume_step(
         || run.first_dispatch.is_some()
         || run.sample.is_some()
         || progress(reader, work)?.is_some()
+        // A host without the runtime could only hold on to the disk. One that
+        // was asked to attach it still says whether it did.
+        || (runtime_missing(node, &view.resource.spec)
+            && !storage::attaching(reader, work, grants)?)
         || !source_allowed(reader, quota, &view.resource)?
         || launch_images(reader, work.object, &view.resource.spec, work.generation())?.is_none()
     {
@@ -3293,8 +3403,9 @@ pub(in crate::apply) fn dispatch(
         });
     // A host that accepted this work keeps its dispatch, whatever it reports now.
     let readable = supported(&node, &view.resource.spec, true);
+    let startable = readable && !runtime_missing(&node, &view.resource.spec);
     let dispatch = if (retiring
-        || ((readable || previous.is_some())
+        || ((startable || previous.is_some())
             && view.runnable
             && view.volumes.access == VolumeAccess::Ready
             && source_allowed(reader, quota, &view.resource)?))

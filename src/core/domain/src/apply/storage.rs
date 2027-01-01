@@ -849,6 +849,26 @@ fn gives_way(copy: &VolumeCopy, operation: VolumeOperation) -> bool {
         })
 }
 
+/// Whether the host still has to answer for one of these volumes.
+pub(super) fn attaching(
+    reader: &impl Reader,
+    work: PermanentWork,
+    grants: &[Object],
+) -> Decision<bool> {
+    for &object in grants {
+        if copy(reader, object)?
+            .and_then(|copy| copy.dispatch)
+            .is_some_and(|dispatch| {
+                dispatch.consumer == Some(work)
+                    && matches!(dispatch.operation, VolumeOperation::Attach { .. })
+            })
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether one of these volumes is smaller than was asked for.
 pub(super) fn growing(reader: &impl Reader, grants: &[Object]) -> Decision<bool> {
     for &object in grants {

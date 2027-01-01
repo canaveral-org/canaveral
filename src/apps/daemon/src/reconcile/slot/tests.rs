@@ -83,6 +83,7 @@ fn view() -> PermanentExecution {
         withdrawn: false,
         restart_due: false,
         drained: false,
+        runtime_missing: false,
         granted_volumes: vec![],
         volumes: VolumeRequirements {
             node: None,

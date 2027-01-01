@@ -3826,6 +3826,100 @@ fn report_features(tx: &mut MemoryTransaction, host: NodeActor, features: &[&str
     put_node(tx, node);
 }
 
+/// Control proposes nothing for a host without the runtime and says why. The
+/// rules that every voter applies stay those of the earlier release, so an
+/// entry that an earlier control node proposed has the same outcome on both.
+#[test]
+fn container_runtime_loss_prevents_new_placement_but_keeps_accepted_work() {
+    let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST], 1, None);
+    attest(&mut tx, HOST);
+    let _ = remote(
+        &mut tx,
+        CONTROL,
+        RemotePlacement::ResolveImages {
+            failure: None,
+            object,
+            generation: 1,
+            images: Some(images()),
+        },
+    );
+    for missing in [CONTAINER_RUNTIME_ABSENT, CONTAINER_RUNTIME_BROKEN] {
+        report_features(&mut tx, HOST, &[missing, LINUX_VM_FEATURE]);
+        assert_eq!(
+            steps(&tx, owner, object),
+            [blocked(PlacementBlockReason::RoleMissing)]
+        );
+        assert!(matches!(
+            placement(&tx, object, 0),
+            View::ServicePlacement {
+                decision: PlacementDecision::Blocked { .. },
+                ..
+            }
+        ));
+    }
+    report_features(&mut tx, HOST, &[VM_RUNTIME_ABSENT]);
+    assert_eq!(steps(&tx, owner, object), [PENDING]);
+    let node = reserve_replica(&mut tx, object, 0);
+    assert_eq!(steps(&tx, owner, object), [placed(node)]);
+    report_features(&mut tx, HOST, &[CONTAINER_RUNTIME_ABSENT]);
+    assert_eq!(
+        steps(&tx, owner, object),
+        [blocked(PlacementBlockReason::RoleMissing)]
+    );
+    // The room stays promised, and control offers a start once it can.
+    let next = |tx: &MemoryTransaction| {
+        let View::PermanentExecution(view) = read_as(
+            tx,
+            Actor::Node(CONTROL),
+            QueryKind::PermanentExecution { object, replica: 0 },
+        )
+        .unwrap() else {
+            panic!("not an execution");
+        };
+        let View::ServicePlacement {
+            images_pinned,
+            registry_allowed,
+            decision,
+        } = placement(tx, object, 0)
+        else {
+            panic!("not a placement");
+        };
+        let facts = VisitPlacement {
+            images_pinned,
+            registry_allowed,
+            decision,
+        };
+        plan_visit(&view, Some(&facts), 0)
+    };
+    assert_eq!(next(&tx), VisitAction::Done);
+    let mut repaired = tx.clone();
+    report_features(&mut repaired, HOST, &[VM_RUNTIME_ABSENT]);
+    assert_eq!(next(&repaired), VisitAction::StartOffer { node });
+    let offer = RemotePlacement::Offer {
+        object,
+        replica: 0,
+        generation: 1,
+        node,
+    };
+    assert!(matches!(
+        remote(&mut tx, CONTROL, offer),
+        Applied::PermanentPermit(_)
+    ));
+    // The host gets it once it can start it, and then keeps it.
+    assert!(dispatch(&tx, HOST, None).0.is_none());
+    assert_eq!(
+        steps(&tx, owner, object),
+        [blocked(PlacementBlockReason::RoleMissing)]
+    );
+    report_features(&mut tx, HOST, &[VM_RUNTIME_ABSENT]);
+    let accepted = dispatch(&tx, HOST, None).0.unwrap().work;
+    stop::report(&mut tx, accepted, 1, RemoteResult::Accepted);
+    report_features(&mut tx, HOST, &[CONTAINER_RUNTIME_ABSENT]);
+    assert_eq!(steps(&tx, owner, object), [placed(node)]);
+    assert_eq!(dispatch(&tx, HOST, None).0.unwrap().work, accepted);
+    assert_eq!(assigned(&tx, object, 0), Some(HOST.node_id));
+}
+
 /// A host that does not report the features a service needs would refuse or
 /// misread it, so the service waits with that reason and is placed once the
 /// host reports them.
@@ -3858,6 +3952,18 @@ fn a_service_waits_for_a_host_that_understands_it() {
             [blocked(PlacementBlockReason::HostOutdated)],
             "{features:?}"
         );
+    }
+    // Only what people see names the runtime. Voters of the earlier release
+    // apply the same decision.
+    let decided = |tx: &MemoryTransaction| format!("{:?}", placement(tx, object, 0));
+    let before = decided(&tx);
+    for missing in [CONTAINER_RUNTIME_ABSENT, CONTAINER_RUNTIME_BROKEN] {
+        report_features(&mut tx, HOST, &[missing]);
+        assert_eq!(
+            steps(&tx, owner, object),
+            [blocked(PlacementBlockReason::RoleMissing)]
+        );
+        assert_eq!(decided(&tx), before);
     }
     assert!(dispatch(&tx, HOST, None).0.is_none());
 

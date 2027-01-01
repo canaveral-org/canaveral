@@ -113,7 +113,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         NoEligibleHost => "no machine can take it",
         TenancyNotDedicated => "it needs a machine of its own, and none is dedicated",
         PlatformUnsupported => "no machine runs its platform",
-        RoleMissing => "no machine has the host role it needs",
+        RoleMissing => "no machine has the host role and the working runtime it needs",
         HostJoining => "the machine is still joining",
         HostRemoved => "the machine was removed",
         HostFenced => "the machine is fenced",

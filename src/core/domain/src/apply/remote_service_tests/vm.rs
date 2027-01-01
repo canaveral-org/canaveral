@@ -104,6 +104,15 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
     );
     drive(&mut f.tx, vm);
     assert_eq!(assigned(&f.tx, vm, 0), None);
+    report_features(
+        &mut f.tx,
+        SECOND,
+        &[VM_RUNTIME_ABSENT, SERVICE_IMAGE_FEATURE],
+    );
+    assert_eq!(
+        steps(&f.tx, f.owner, vm),
+        [blocked(PlacementBlockReason::RoleMissing)]
+    );
     report_features(&mut f.tx, SECOND, &[LINUX_VM_FEATURE]);
     assert_eq!(steps(&f.tx, f.owner, vm), [PENDING]);
 
@@ -112,6 +121,14 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
     assert_eq!(steps(&f.tx, f.owner, vm), [placed(SECOND)]);
     // The disk comes before the start.
     assert!(dispatch(&f.tx, SECOND, None).0.is_none());
+    // A host that lost its runtime since does not get to hold it.
+    report_features(&mut f.tx, SECOND, &[VM_RUNTIME_BROKEN]);
+    assert_eq!(f.volume_work(), None);
+    assert_eq!(
+        steps(&f.tx, f.owner, vm),
+        [blocked(PlacementBlockReason::RoleMissing)]
+    );
+    report_features(&mut f.tx, SECOND, &[LINUX_VM_FEATURE]);
     assert_eq!(f.volume_work(), Some(RemoteVolumeWork::Grant { work }));
     f.attach_to(work);
     let offered = dispatch(&f.tx, SECOND, None).0.unwrap();
@@ -691,5 +708,32 @@ fn a_vm_brings_the_address_of_its_own_image_to_its_host() {
         // An executor from before this field reads the work without it.
         let written = serde_json::to_value(&offered).unwrap();
         assert_eq!(written.get("ownImage").is_some(), expected.is_some());
+    }
+}
+
+/// A supervisor starts a VM that moves between hosts. What the executor says
+/// about its own runtime means nothing for it.
+#[test]
+fn a_vm_of_a_supervisor_needs_no_runtime_of_the_executor() {
+    let mut f = vm_with_disk();
+    report_features(&mut f.tx, SECOND, &[LINUX_VM_FEATURE]);
+    drive(&mut f.tx, f.service);
+    let lacks = |tx: &MemoryTransaction| {
+        let value = permanent::row(tx, f.service).ok().unwrap();
+        crate::apply::container::placement::lacks_runtime(tx, SECOND.node_id, f.service, &value)
+            .unwrap()
+    };
+    assert!(!lacks(&f.tx));
+    for reported in [VM_RUNTIME_ABSENT, VM_RUNTIME_BROKEN] {
+        report_features(&mut f.tx, SECOND, &[reported]);
+        assert!(lacks(&f.tx));
+        let mut moves = f.tx.clone();
+        moves
+            .put(
+                RecordKey::PermanentProtection(f.service),
+                Record::PermanentProtection(PermanentProtection::FailoverProtected),
+            )
+            .unwrap();
+        assert!(!lacks(&moves));
     }
 }

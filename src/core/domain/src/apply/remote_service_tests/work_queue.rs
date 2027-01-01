@@ -219,6 +219,45 @@ fn schedule_permanent_slot(
     hold
 }
 
+/// Only the control node that asks looks at the runtime. The rule that every
+/// voter applies stays as it was.
+#[test]
+fn control_makes_no_room_on_a_host_without_the_runtime() {
+    let (mut tx, service, owner) = status_fixture(&[HOST], 1);
+    let project = service.collection.project().unwrap();
+    let offer = sandbox_offer(&mut tx, HOST, 1);
+    start_sandbox(&mut tx, owner, project, 100, NORMAL, &offer);
+    let possible = |tx: &MemoryTransaction| {
+        read_as(
+            tx,
+            Actor::Node(CONTROL),
+            QueryKind::PlanPermanentPriorityPreemption {
+                object: service,
+                replica: 0,
+                generation: 1,
+                time: SAMPLE,
+                observed_at: maintenance::clock(tx).unwrap().at,
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(possible(&tx), View::PriorityPreemption(true));
+    let NodeInventory { features, .. } = mutation::cluster_view::node_at(&tx, HOST)
+        .ok()
+        .unwrap()
+        .inventory;
+    for missing in [CONTAINER_RUNTIME_ABSENT, CONTAINER_RUNTIME_BROKEN] {
+        let now: Vec<&str> = features
+            .iter()
+            .map(String::as_str)
+            .chain([missing])
+            .collect();
+        report_features(&mut tx, HOST, &now);
+        assert_eq!(possible(&tx), View::PriorityPreemption(false));
+    }
+    assert!(schedule_permanent(&mut tx, service, 120).is_some());
+}
+
 #[test]
 fn a_full_executor_never_causes_a_sandbox_to_pause() {
     let (mut tx, service, owner) = status_fixture(&[HOST], 1);

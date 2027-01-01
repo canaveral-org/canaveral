@@ -1,4 +1,5 @@
 use super::{liveness, project_endpoints, recovery, *};
+use crate::host_runtime::RuntimeSource;
 use canaveral_container::{self as containers, ContainerRuntime, registry};
 use canaveral_domain::network::{HostProjectNetwork, disjoint_workload_range};
 use canaveral_network as network;
@@ -12,7 +13,7 @@ use std::{
     net::Ipv4Addr,
     num::NonZeroU64,
     os::unix::fs::PermissionsExt,
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
 };
 
 mod clients;
@@ -30,7 +31,7 @@ use driver::{Engine, ExecutionDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
 use socket::Served;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -96,7 +97,7 @@ struct Settings {
     network_root: PathBuf,
     registry_staging: PathBuf,
     containerd_socket: PathBuf,
-    containerd_version: String,
+    containerd_version: Option<String>,
     cgroup_parent: PathBuf,
     /// Absent on hosts that were set up before the keeper existed.
     keeper_socket: Option<PathBuf>,
@@ -112,9 +113,9 @@ struct Settings {
     virtual_machines: Option<machine::Settings>,
     #[serde(default)]
     ingress: bool,
-    ctr: Tool,
-    shim: Tool,
-    runc: Tool,
+    ctr: Option<Tool>,
+    shim: Option<Tool>,
+    runc: Option<Tool>,
     ip: Tool,
     nsenter: Tool,
     nft: Tool,
@@ -145,6 +146,21 @@ impl Settings {
         }
     }
 
+    /// Ends every container that no keeper holds.
+    fn contain(
+        &self,
+        left: &[containers::keeper::Registration],
+    ) -> Result<containers::ExitCutoffs, Failure> {
+        let missing = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+        // Nothing ran in this boot where nothing made the group.
+        if self.cgroup_parent.symlink_metadata().is_err_and(missing) {
+            return Ok(containers::ExitCutoffs::default());
+        }
+        self.cgroups()
+            .contain_on_restart(&takeover::groups(left))
+            .map_err(|_| local("host_executor_restart_containment_unconfirmed"))
+    }
+
     /// The process that ends this host's containers when this one cannot.
     fn keeper(&self) -> Result<Option<Arc<containers::keeper::Client>>, Failure> {
         let Some(socket) = &self.keeper_socket else {
@@ -166,25 +182,79 @@ impl Settings {
             })
     }
 
-    fn container_config(&self) -> Result<containers::ContainerdConfig, Failure> {
+    fn container_config_from(
+        &self,
+        source: &RuntimeSource,
+    ) -> Result<containers::ContainerdConfig, Failure> {
         let organisation = self
             .organisation
             .ok_or_else(|| local("host_executor_organisation_unknown"))?;
         let organisation = containers::Id::try_from(organisation).map_err(engine_unavailable)?;
+        // Settings that name every tool can have any folder here.
+        let state = || {
+            self.runtime_root
+                .parent()
+                .and_then(Path::parent)
+                .ok_or_else(|| local("host_executor_container_state_unavailable"))
+        };
+        let files = |error: std::io::Error| Failure::Startup(format!("its files: {error}"));
+        let configured = (
+            source,
+            &self.containerd_version,
+            &self.ctr,
+            &self.shim,
+            &self.runc,
+        );
+        let (version, ctr, shim, runc) =
+            if let (RuntimeSource::Managed, Some(version), Some(ctr), Some(shim), Some(runc)) =
+                configured
+            {
+                (
+                    version.clone(),
+                    ctr.container()?,
+                    shim.container()?,
+                    runc.container()?,
+                )
+            } else {
+                let state = state()?;
+                let runtime = source
+                    .installed_containers(state)
+                    .and_then(|runtime| runtime.ok_or(std::io::ErrorKind::NotFound.into()))
+                    .map_err(files)?;
+                let [ctr, shim, runc] =
+                    crate::host_runtime::container_programs(state, &runtime).map_err(files)?;
+                let tool = |(path, sha256)| Tool { path, sha256 }.container();
+                (
+                    runtime.version().to_owned(),
+                    tool(ctr)?,
+                    tool(shim)?,
+                    tool(runc)?,
+                )
+            };
+        // The settings are written before the runtime made its image storage
+        // where that comes later than this executor.
+        let (cache, image) = if self.image_cache_bytes == 0 {
+            let bytes = fs::metadata(state()?.join("cache.ext4"))
+                .map_err(files)?
+                .len();
+            (bytes, bytes / 2)
+        } else {
+            (self.image_cache_bytes, self.image_bytes)
+        };
         Ok(containers::ContainerdConfig {
             organisation,
             supervisor_key: None,
             cgroups: self.cgroups(),
             image_disk: containers::ImageDiskBudget {
                 root: self.image_root.clone(),
-                max_cache_bytes: self.image_cache_bytes,
-                max_image_bytes: self.image_bytes,
+                max_cache_bytes: cache,
+                max_image_bytes: image,
             },
             socket: self.containerd_socket.clone(),
-            version: self.containerd_version.clone(),
-            ctr: self.ctr.container()?,
-            shim: self.shim.container()?,
-            runc: self.runc.container()?,
+            version,
+            ctr,
+            shim,
+            runc,
             system_calls: |plugin| server(plugin).map_or(&[], |server| server.system_calls),
         })
     }
@@ -192,7 +262,7 @@ impl Settings {
     fn container_runtime(&self) -> Result<containers::Runtime, Failure> {
         containers::Runtime::open(
             &self.runtime_root,
-            self.container_config()?,
+            self.container_config_from(&RuntimeSource::read().map_err(engine_unavailable)?)?,
             &container_floors(),
         )
         .map_err(|_| local("host_executor_containerd_unavailable"))
@@ -302,19 +372,19 @@ struct Host {
     identity: member::host_trust::Identity,
     offers: Arc<Offers>,
     queue: Queue,
-    runtime: Arc<Mutex<containers::Runtime>>,
+    source: Arc<RuntimeSource>,
+    /// Empty until this host could open its container runtime.
+    containers: Arc<OnceLock<ContainerHost>>,
+    /// Empty until the keeper has answered. Only containers need it.
+    keeper: Arc<OnceLock<Option<Arc<containers::keeper::Client>>>>,
+    contained: Arc<Mutex<Contained>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
     /// Empty while this host cannot run virtual machines.
-    machines: Arc<std::sync::OnceLock<machine::Machines>>,
+    machines: Arc<OnceLock<machine::Machines>>,
+    /// Empty until this host opened its machines, or had one to end.
+    machine_ends: Arc<MachineEnds>,
     /// Executions cleaned up since the volume worker last looked.
     containers_ended: Arc<AtomicUsize>,
-    output: Arc<super::output::HostOutput>,
-    usage: containers::UsageReader,
-    restart_cutoffs: Arc<containers::ExitCutoffs>,
-    restart_contained_at: Option<(Uuid, Instant)>,
-    keeper: Option<Arc<containers::keeper::Client>>,
-    /// Containers of the previous executor that still need a thread.
-    takeovers: Arc<Mutex<takeover::Takeovers>>,
     network: Arc<Mutex<Networks>>,
     /// Serves project DNS on a thread of its own; it never takes `network`.
     dns: network::DnsServer,
@@ -329,6 +399,32 @@ struct Host {
     registry_ca: Option<Vec<u8>>,
     #[cfg(all(test, feature = "native-host-fixture"))]
     fixture_control: Option<Arc<FixtureControl>>,
+}
+
+/// What ended because an earlier executor left it, and when that was done.
+#[derive(Default)]
+struct Contained {
+    /// Whether nothing is left that no keeper holds.
+    confirmed: bool,
+    cutoffs: containers::ExitCutoffs,
+    at: Option<(Uuid, Instant)>,
+}
+
+/// What this host needs to run containers. It stays open while the runtime
+/// is out of order, so that what already runs can still be ended.
+struct ContainerHost {
+    /// The provided folder it was opened from.
+    bundle: Option<PathBuf>,
+    runtime: Arc<Mutex<containers::Runtime>>,
+    health: containers::ContainerdHealth,
+    output: Arc<super::output::HostOutput>,
+    usage: containers::UsageReader,
+    /// Containers of the previous executor that still need a thread.
+    takeovers: Mutex<takeover::Takeovers>,
+}
+
+fn boot_time() -> Option<(Uuid, Instant)> {
+    BootClock::open().and_then(|clock| clock.sample_non_decreasing())
 }
 
 struct Networks {
@@ -712,22 +808,32 @@ impl Worker {
         if let Some(mount) = &settings.volume_mount {
             mount.resume_left();
         }
-        let cgroups = settings.cgroups();
-        let contain = |left: &[_]| {
-            cgroups
-                .contain_on_restart(&takeover::groups(left))
-                .map_err(|_| local("host_executor_restart_containment_unconfirmed"))
-        };
-        let clock = || BootClock::open().and_then(|clock| clock.sample_non_decreasing());
         // The keeper goes on ending the ones it holds at their deadlines, so
-        // only those wait until this process has read its records.
+        // only those wait until this process has read its records. This does
+        // not need the container runtime, which can be gone.
         let keeper = settings.keeper();
         let left = match &keeper {
-            Ok(Some(keeper)) => takeover::left(keeper, clock()),
+            Ok(Some(keeper)) => takeover::left(keeper, boot_time()),
             _ => Vec::new(),
         };
-        let mut restart_cutoffs = contain(&left)?;
-        let keeper = keeper?;
+        // Virtual machines do not need this, nor the keeper, so the host goes on
+        // without either. Containers wait for both.
+        let contained = settings.contain(&left).map_or_else(
+            |error| {
+                tracing::error!(condition = "host_executor_containment_pending", %error,
+                    "containers of the last executor may still run; none starts until they ended");
+                Contained::default()
+            },
+            |cutoffs| Contained {
+                confirmed: true,
+                cutoffs,
+                at: boot_time(),
+            },
+        );
+        let answered = OnceLock::new();
+        if let Ok(keeper) = keeper {
+            let _ = answered.set(keeper);
+        }
 
         let state = self.state_dir.clone();
         let identity = match daemon {
@@ -738,21 +844,6 @@ impl Worker {
         settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
         let queue = Queue::open(self.queue, subject)?;
         let io = Arc::new(threads::io_runtime().map_err(engine_unavailable)?);
-        let machines: Arc<std::sync::OnceLock<_>> = Arc::default();
-        // Without them the host still runs its containers. Control sends it
-        // no machine, because it does not report the feature.
-        let _ = settings.open_machines(
-            &machines,
-            subject.installation_id,
-            io.handle(),
-            // The containers do not wait for a download.
-            engine::installed,
-        );
-        // A daemon with an account of its own reads them beside the socket.
-        if daemon.is_none() {
-            let running = machines.get().is_some();
-            super::publish_features(&queue.root, false, running, settings.moves_volumes())?;
-        }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
             if record.subject != subject || record.fenced.len() > fence_floor::MAX_FENCED {
@@ -767,30 +858,6 @@ impl Worker {
         ] {
             private_file::private_state_dir(dir).map_err(engine_unavailable)?;
         }
-        let (mut runtime, output_reader) = containers::Runtime::open_with_output(
-            &settings.runtime_root,
-            settings.container_config()?,
-            &container_floors(),
-            |execution| {
-                tracing::warn!(
-                    condition = "host_executor_output_capture_unavailable",
-                    permit = %Uuid::from(execution.permit),
-                    "container output capture unavailable"
-                );
-            },
-        )
-        .map_err(|_error| {
-            #[cfg(all(test, feature = "native-host-fixture"))]
-            eprintln!("fixture runtime open failed: {_error:?}");
-            local("host_executor_containerd_unavailable")
-        })?;
-        runtime
-            .bind_host(containers::HostIdentity {
-                installation: subject.installation_id,
-                node: subject.node_id,
-                incarnation: subject.incarnation,
-            })
-            .map_err(engine_unavailable)?;
         if !disjoint_workload_range(settings.range.base, settings.range.prefix) {
             return Err(local("host_executor_project_network_range_conflict"));
         }
@@ -840,30 +907,8 @@ impl Worker {
             }
             _ => local("host_executor_network_journal_unavailable"),
         })?;
-        let mut networks = Networks {
-            controller: network,
-            floors: network_floors,
-        };
-        let mut takeovers = takeover::Takeovers::new();
-        if let (Some(keeper), Some((boot, _)), false) = (&keeper, clock(), left.is_empty()) {
-            let records = takeover::Records {
-                boot,
-                keeper,
-                queue: &queue,
-                runtime: &mut runtime,
-                networks: &mut networks,
-            };
-            let (resumed, kept) = records.account(left);
-            takeovers = resumed;
-            restart_cutoffs.extend(contain(&kept)?);
-        } else {
-            runtime.discard_output_left();
-            if !left.is_empty() {
-                restart_cutoffs.extend(contain(&[])?);
-            }
-        }
-        let restart_contained_at = clock();
-        let dns = networks.controller.dns_server();
+        let dns = network.dns_server();
+        let source = RuntimeSource::read().map_err(|error| Failure::Startup(error.to_string()))?;
         let host = Host {
             state_dir: self.state_dir,
             config: self.config,
@@ -876,9 +921,13 @@ impl Worker {
             offers: Arc::new(Offers {
                 served,
                 queue: queue.root.clone(),
-                machines: Arc::clone(&machines),
-                internet: Mutex::default(),
-                moves: settings.moves_volumes(),
+                told: Mutex::new(Told {
+                    offer: Offer {
+                        moves: settings.moves_volumes(),
+                        ..Offer::default()
+                    },
+                    ..Told::default()
+                }),
             }),
             queue,
             writers: settings
@@ -887,23 +936,24 @@ impl Worker {
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
             containers_ended: Arc::default(),
-            usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io,
-            machines,
-            runtime: Arc::new(Mutex::new(runtime)),
-            output: Arc::new(super::output::HostOutput::new(output_reader)),
-            restart_cutoffs: Arc::new(restart_cutoffs),
-            restart_contained_at,
-            keeper,
+            source: Arc::new(source),
+            containers: Arc::default(),
+            keeper: Arc::new(answered),
+            contained: Arc::new(Mutex::new(contained)),
+            machines: Arc::default(),
+            machine_ends: Arc::default(),
             dns,
-            takeovers: Arc::new(Mutex::new(takeovers)),
             publications: Arc::default(),
             project_reads: Arc::default(),
             project_exchange: Arc::default(),
             mesh_prefixes: Arc::new(threads::Fresh::new(threads::MESH_PREFIX_FRESHNESS)),
             internet: Arc::default(),
-            network: Arc::new(Mutex::new(networks)),
+            network: Arc::new(Mutex::new(Networks {
+                controller: network,
+                floors: network_floors,
+            })),
             #[cfg(all(test, feature = "native-host-fixture"))]
             registry_ca: None,
             #[cfg(all(test, feature = "native-host-fixture"))]
@@ -948,13 +998,80 @@ fn serving(
 
 type Settling = std::thread::JoinHandle<Option<Result<usize, Failure>>>;
 
+/// What ends the machines of this host. To open it can wait for guests that do
+/// not answer.
+#[derive(Default)]
+struct MachineEnds {
+    opened: OnceLock<Arc<machine::Ends>>,
+    opening: Mutex<()>,
+    /// Somebody who cannot wait asked for it.
+    wanted: AtomicBool,
+}
+
+impl MachineEnds {
+    /// Never waits. While they are closed, it asks to have them opened.
+    fn is_open(&self) -> bool {
+        let open = self.opened.get().is_some();
+        if !open {
+            self.wanted.store(true, Ordering::Relaxed);
+        }
+        open
+    }
+}
+
+/// Ends what an earlier executor left of one runtime, one execution at a time.
+/// Each runtime has its own, so guests that do not answer hold up no container.
+#[derive(Default)]
+struct Recovery {
+    /// The last permit that had its turn.
+    after: u64,
+    job: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Recovery {
+    fn idle(&self) -> bool {
+        self.job.is_none()
+    }
+
+    fn collect(&mut self) {
+        let finished = self.job.take_if(|job| job.is_finished());
+        if finished.is_some_and(|job| job.join().is_err()) {
+            tracing::error!(
+                thread = "host-executor-recovery",
+                "host executor recovery thread failed"
+            );
+        }
+    }
+
+    /// Gives the next execution its turn. They are in the order of their
+    /// permits, and one that stays held does not keep the others waiting.
+    fn start<T: Send + 'static>(
+        &mut self,
+        mut left: Vec<(u64, T)>,
+        end: impl FnOnce(u64, T) + Send + 'static,
+    ) -> std::io::Result<()> {
+        if left.is_empty() || !self.idle() {
+            return Ok(());
+        }
+        let next = left.partition_point(|(permit, _)| *permit <= self.after);
+        let (permit, execution) = left.swap_remove(next % left.len());
+        self.after = permit;
+        self.job = Some(
+            std::thread::Builder::new()
+                .name("host-executor-recovery".into())
+                .spawn(move || end(permit, execution))?,
+        );
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Reaper {
     next: Option<std::time::Instant>,
     after: u64,
     query: Option<FloorRead>,
-    recovery_after: u64,
-    recovery: Option<std::thread::JoinHandle<()>>,
+    container_recovery: Recovery,
+    machine_recovery: Recovery,
     network_sweep: routed::Sweep,
     volumes: volumes::Sweep,
     images: images::Sweep,
@@ -1037,80 +1154,545 @@ pub(crate) fn reads_machines(settings: serde_json::Value) -> bool {
     serde_json::from_value::<machine::Settings>(settings).is_ok()
 }
 
-impl Settings {
-    fn open_machines(
-        &self,
-        machines: &std::sync::OnceLock<machine::Machines>,
-        installation: Uuid,
-        io: &tokio::runtime::Handle,
-        engine: machine::GetEngine,
-    ) -> Result<(), Failure> {
-        if let (Some(settings), None) = (&self.virtual_machines, machines.get()) {
-            let opened = settings.open(installation, &self.cgroup_parent, io, engine)?;
-            // Only one caller at a time opens them.
-            let _ = machines.set(opened);
-        }
-        Ok(())
-    }
-}
-
-/// What this executor tells its daemon. The way to the internet and the
-/// engine for virtual machines each come at a time of their own, so one place
-/// writes the file, with both.
+/// What this executor tells its daemon. The way to the internet and both
+/// runtimes come and go at times of their own, so one place writes the file,
+/// with all of them.
 struct Offers {
     /// The socket for a daemon with an account of its own.
     served: Option<Served>,
     queue: PathBuf,
-    machines: Arc<std::sync::OnceLock<machine::Machines>>,
-    internet: Mutex<bool>,
-    /// Whether this executor can move volumes. That stays the same while it
-    /// runs.
-    moves: bool,
+    told: Mutex<Told>,
+}
+
+#[derive(Default)]
+struct Told {
+    offer: Offer,
+    /// Why each broken runtime is broken, to log it once.
+    containers: Option<String>,
+    machines: Option<String>,
+    /// Since when the watch of each runtime looks at it, containers first.
+    looking: [Option<std::time::Instant>; 2],
+    /// The file does not say all of this yet, also after a failed write.
+    behind: bool,
+    /// This executor ends, and the file is for the next one to write.
+    closed: bool,
+}
+
+impl Told {
+    fn note(&mut self, machine: bool, found: Result<bool, Failure>) -> bool {
+        let (now, reason) = match found {
+            Ok(true) => (Availability::Ready, None),
+            Ok(false) => (Availability::Absent, None),
+            Err(error) => (Availability::Broken, Some(error.to_string())),
+        };
+        let Self {
+            offer,
+            containers,
+            machines,
+            behind,
+            ..
+        } = self;
+        let (runtime, before, known) = if machine {
+            ("virtual machines", &mut offer.machines, machines)
+        } else {
+            ("containers", &mut offer.containers, containers)
+        };
+        let changed = *before != now;
+        *before = now;
+        *behind |= changed;
+        if *known != reason {
+            if let Some(reason) = &reason {
+                tracing::warn!(
+                    condition = "host_executor_runtime_broken",
+                    runtime,
+                    reason,
+                    "this host starts nothing with a runtime that does not work"
+                );
+            }
+            *known = reason;
+        }
+        if changed && now != Availability::Broken {
+            tracing::info!(runtime, state = ?now, "a runtime of this host changed");
+        }
+        self.behind
+    }
 }
 
 impl Offers {
     /// Write the file anew, after a change of the internet if one is named.
     fn publish(&self, internet: Option<bool>) -> Result<(), Failure> {
-        let mut told = self.internet.lock().map_err(engine_unavailable)?;
-        *told = internet.unwrap_or(*told);
-        let machines = self.machines.get().is_some();
-        match &self.served {
+        let mut told = self.told.lock().map_err(engine_unavailable)?;
+        told.offer.internet = internet.unwrap_or(told.offer.internet);
+        self.write(&mut told)
+    }
+
+    fn write(&self, told: &mut Told) -> Result<(), Failure> {
+        if told.closed {
+            return Ok(());
+        }
+        let result = match &self.served {
             Some(served) => served
-                .publish_features(*told, machines, self.moves)
+                .publish_features(told.offer)
                 .map_err(engine_unavailable),
-            None => super::publish_features(&self.queue, *told, machines, self.moves),
+            None => super::publish_features(&self.queue, told.offer),
+        };
+        told.behind = result.is_err();
+        result
+    }
+
+    /// Notes what a look at one runtime found, and whether the file has yet to
+    /// say so. That also holds for an earlier look that nobody published.
+    fn note(&self, machine: bool, found: Result<bool, Failure>) -> Result<bool, Failure> {
+        let mut told = self.told.lock().map_err(engine_unavailable)?;
+        // The time limit begins again with each answer.
+        if let Some(since) = &mut told.looking[usize::from(machine)] {
+            *since = std::time::Instant::now();
+        }
+        Ok(told.note(machine, found))
+    }
+
+    /// Notes that the watch of a runtime begins or ends a look.
+    fn looks(&self, machine: bool, since: Option<std::time::Instant>) {
+        self.told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .looking[usize::from(machine)] = since;
+    }
+
+    /// A look can hang, such as on a file system that is gone. A runtime that
+    /// was ready is broken then, until the look ends and says what it found.
+    /// Whether the file has yet to say so, or anything else that is known.
+    fn give_up(&self, now: std::time::Instant) -> Result<bool, Failure> {
+        let mut told = self.told.lock().map_err(engine_unavailable)?;
+        for machine in [false, true] {
+            let since = told.looking[usize::from(machine)];
+            if told.offer.refusal(machine).is_none()
+                && since.is_some_and(|since| now.saturating_duration_since(since) >= LOOK_BOUND)
+            {
+                told.note(machine, Err(Failure::Startup(HANGS.into())));
+            }
+        }
+        Ok(told.behind)
+    }
+
+    fn offer(&self) -> Result<Offer, Failure> {
+        Ok(self.told.lock().map_err(engine_unavailable)?.offer)
+    }
+
+    /// Refuses a start whose runtime is gone.
+    fn admit(&self, machine: bool) -> Result<(), Failure> {
+        self.offer()?
+            .refusal(machine)
+            .map_or(Ok(()), |condition| Err(local(condition)))
+    }
+
+    /// Waits for a write that goes on, and lets no other one follow.
+    fn close(&self) {
+        let told = self.told.lock();
+        told.unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed = true;
+    }
+}
+
+/// What an executor has open for its daemon. A look at a runtime can outlive
+/// this, but it then tells the daemon nothing.
+struct Open {
+    offers: Arc<Offers>,
+    _door: Option<socket::Door>,
+    _watches: [RuntimeWatch; 2],
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.offers.close();
+    }
+}
+
+/// How long a start waits for containerd, and virtual machines with it.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// How long it waits to read the files of QEMU.
+const MACHINE_PATIENCE: Duration = Duration::from_secs(10);
+const PROBE_PAUSE: Duration = Duration::from_secs(5);
+/// How long a look at a runtime that worked can take. One reads all of QEMU
+/// when a file of it changed.
+const LOOK_BOUND: Duration = Duration::from_secs(30);
+const HANGS: &str = "a look at it does not end";
+
+/// When to look at a runtime again. What was missing can come after the
+/// executor started, such as KVM or a connection to download QEMU, and a
+/// restart would leave the containers alone for a while.
+fn next_probe(pause: Duration, now: Availability, longest: Duration) -> Duration {
+    match now {
+        Availability::Broken => (pause * 2).min(longest),
+        _ => PROBE_PAUSE,
+    }
+}
+
+/// Looks at a runtime again and again until this is dropped. It has a thread
+/// of its own: a look blocks on processes and downloads, and the executor's
+/// async runtime may not end inside one of its own tasks.
+struct RuntimeWatch {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    thread: std::thread::JoinHandle<Option<()>>,
+}
+
+impl RuntimeWatch {
+    fn start(
+        first: impl FnOnce() + Send + 'static,
+        mut look: impl FnMut(Duration) -> Duration + Send + 'static,
+    ) -> Result<Self, Failure> {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let (stop, stopped) = channel();
+        let thread = threads::spawn("host-runtime-watch", move || {
+            first();
+            let mut pause = PROBE_PAUSE;
+            while stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+                pause = look(pause);
+            }
+        })
+        .map_err(engine_unavailable)?;
+        Ok(Self {
+            stop: Some(stop),
+            thread,
+        })
+    }
+}
+
+impl Drop for RuntimeWatch {
+    /// Waits until the thread let go of the host, but not for a download.
+    fn drop(&mut self) {
+        self.stop = None;
+        let started = std::time::Instant::now();
+        while !self.thread.is_finished() && started.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 }
 
 impl Host {
-    /// Answers a daemon with an account of its own, and keeps trying to open
-    /// the engine for virtual machines if that failed.
-    fn open_to_daemon(&self) -> Result<(Option<socket::Door>, Option<Background>), Failure> {
-        let machines = self.machines.get().is_some();
-        let door = self
-            .offers
+    /// Opens the runtimes that are there, answers a daemon with an account of
+    /// its own, and keeps looking at both.
+    fn open_to_daemon(&self) -> Result<Open, Failure> {
+        let offers = &self.offers;
+        // Either runtime can hang, and the other one does not wait for that.
+        let first = |machine, patience, slow: &str| {
+            let (opened, looked) = std::sync::mpsc::channel();
+            let host = self.clone();
+            let watch = self.watch_runtime(machine, move || {
+                let found = if machine {
+                    // The containers do not wait for a download.
+                    host.probe_machines(engine::installed)
+                } else {
+                    host.first_containers()
+                };
+                let _ = host.offers.note(machine, found);
+                let _ = opened.send(());
+            })?;
+            if looked.recv_timeout(patience).is_err() {
+                offers.note(machine, Err(Failure::Startup(slow.into())))?;
+            }
+            Ok::<_, Failure>(watch)
+        };
+        let containers = first(false, PATIENCE, "containerd is slow")?;
+        let machines = first(true, MACHINE_PATIENCE, "reading QEMU is slow")?;
+        let offer = offers.offer()?;
+        let door = offers
             .served
             .clone()
-            .map(|served| served.open(machines, self.offers.moves, &self.io, self.queue.clone()))
+            .map(|served| served.open(offer, &self.io, self.queue.clone()))
             .transpose()?;
-        if machines || self.settings.virtual_machines.is_none() {
-            return Ok((door, None));
+        // Again, because a runtime can have changed since, and so that a
+        // failure is noted and the next look repeats it.
+        self.publish_offer();
+        Ok(Open {
+            offers: Arc::clone(offers),
+            _door: door,
+            _watches: [containers, machines],
+        })
+    }
+
+    /// containerd usually starts together with this executor, and work that
+    /// waits here would be refused before it is ready.
+    fn first_containers(&self) -> Result<bool, Failure> {
+        let started = std::time::Instant::now();
+        loop {
+            let found = self.probe_containers();
+            if found.is_ok() || started.elapsed() >= PATIENCE {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(500));
         }
-        let (settings, machines) = (self.settings.clone(), self.machines.clone());
-        let installation = self.queue.subject.installation_id;
-        let offers = Arc::clone(&self.offers);
-        // The runtime may not end inside a task of its own.
-        let io = self.io.handle().clone();
-        let later = machine::until_open(move || {
-            settings.open_machines(&machines, installation, &io, engine::install)?;
-            offers.publish(None)
-        });
-        Ok((door, Some(Background(self.io.spawn(later)))))
+    }
+
+    fn watch_runtime(
+        &self,
+        machine: bool,
+        first: impl FnOnce() + Send + 'static,
+    ) -> Result<RuntimeWatch, Failure> {
+        let host = self.clone();
+        let longest = Duration::from_secs(if machine { 300 } else { 60 });
+        RuntimeWatch::start(first, move |pause| {
+            host.offers.looks(machine, Some(std::time::Instant::now()));
+            let found = host.look(machine);
+            host.offers.looks(machine, None);
+            // A failure to note what was found is as short as a look.
+            found.map_or(PROBE_PAUSE, |now| next_probe(pause, now, longest))
+        })
+    }
+
+    /// Looks at a runtime just before a start. Both runtimes share the places
+    /// for starts, so one that hangs may not keep them.
+    fn look_before_start(&self, machine: bool) -> Result<(), Failure> {
+        let host = self.clone();
+        let looked = threads::within("host-runtime-look", LOOK_BOUND, move || host.look(machine));
+        match looked.map_err(engine_unavailable)? {
+            Some(found) => found.map(|_| ()),
+            None => {
+                self.offers
+                    .note(machine, Err(Failure::Startup(HANGS.into())))?;
+                self.publish_offer();
+                Ok(())
+            }
+        }
+    }
+
+    fn publish_offer(&self) {
+        if let Err(error) = self.offers.publish(None) {
+            tracing::warn!(condition = "host_executor_features_unpublished", %error,
+                "executor could not tell its daemon which features it has");
+        }
+    }
+
+    /// Looks at one runtime and tells the daemon when that changed.
+    fn look(&self, machine: bool) -> Result<Availability, Failure> {
+        let found = if machine {
+            self.probe_machines(engine::install)
+        } else {
+            self.probe_containers()
+        };
+        if self.offers.note(machine, found)? {
+            self.publish_offer();
+        }
+        let offer = self.offers.offer()?;
+        Ok(if machine {
+            offer.machines
+        } else {
+            offer.containers
+        })
+    }
+
+    /// Whether this host has containers, and an error if they do not work.
+    fn probe_containers(&self) -> Result<bool, Failure> {
+        let broken = |error: &dyn std::fmt::Display| Failure::Startup(error.to_string());
+        let bundle = self
+            .source
+            .bundle("containers")
+            .map_err(|error| broken(&error))?;
+        self.contain_left().map_err(|error| broken(&error))?;
+        if matches!(*self.source, RuntimeSource::Provided(_)) && bundle.is_none() {
+            return Ok(false);
+        }
+        let host = if let Some(host) = self.containers.get() {
+            host
+        } else {
+            // Only one caller at a time opens them.
+            let opened = self.open_containers(bundle.clone())?;
+            self.containers.get_or_init(|| opened)
+        };
+        if host.bundle != bundle {
+            return Err(broken(&"its files changed while this executor ran"));
+        }
+        self.io
+            .block_on(host.health.check())
+            .map_err(|error| broken(&format!("containerd: {error}")))?;
+        if let Some(keeper) = self.keeper.get().and_then(Option::as_ref) {
+            keeper
+                .list()
+                .map_err(|failure| broken(&format!("the keeper: {failure:?}")))?;
+        }
+        Ok(true)
+    }
+
+    /// Ends what an earlier executor left, when that failed at the start.
+    fn contain_left(&self) -> Result<(), Failure> {
+        let mut contained = self.contained.lock().map_err(engine_unavailable)?;
+        if !contained.confirmed {
+            let left = match self.keeper.get().and_then(Option::as_ref) {
+                Some(keeper) => takeover::left(keeper, boot_time()),
+                None => Vec::new(),
+            };
+            contained.cutoffs.extend(self.settings.contain(&left)?);
+            contained.at = boot_time();
+            contained.confirmed = true;
+        }
+        Ok(())
+    }
+
+    fn open_containers(&self, bundle: Option<PathBuf>) -> Result<ContainerHost, Failure> {
+        let settings = &self.settings;
+        let keeper = if let Some(keeper) = self.keeper.get() {
+            keeper
+        } else {
+            let answered = settings.keeper()?;
+            self.keeper.get_or_init(|| answered)
+        };
+        // The keeper can have ended some since this executor started. Until it
+        // answers it still ends each one in time, so the next look asks again.
+        let left = match keeper {
+            Some(keeper) => takeover::held(keeper, boot_time())?,
+            None => Vec::new(),
+        };
+        let (mut runtime, output, health) = containers::Runtime::open_monitored(
+            &settings.runtime_root,
+            settings.container_config_from(&self.source)?,
+            &container_floors(),
+            |execution| {
+                tracing::warn!(
+                    condition = "host_executor_output_capture_unavailable",
+                    permit = %Uuid::from(execution.permit),
+                    "container output capture unavailable"
+                );
+            },
+        )
+        .map_err(|error| Failure::Startup(format!("containerd or its journal: {error}")))?;
+        let subject = self.queue.subject;
+        runtime
+            .bind_host(containers::HostIdentity {
+                installation: subject.installation_id,
+                node: subject.node_id,
+                incarnation: subject.incarnation,
+            })
+            .map_err(engine_unavailable)?;
+        let mut takeovers = takeover::Takeovers::new();
+        let mut kept = Vec::new();
+        if let (Some(keeper), Some((boot, _)), false) = (keeper, boot_time(), left.is_empty()) {
+            let mut networks = self.networks()?;
+            let records = takeover::Records {
+                boot,
+                keeper,
+                queue: &self.queue,
+                runtime: &mut runtime,
+                networks: &mut networks,
+            };
+            (takeovers, kept) = records.account(left);
+        } else {
+            runtime.discard_output_left();
+        }
+        {
+            let mut contained = self.contained.lock().map_err(engine_unavailable)?;
+            contained.cutoffs.extend(settings.contain(&kept)?);
+            contained.at = boot_time();
+        }
+        // Every start would be refused, so say it before the first one.
+        if let Ok(containers::NamespaceClaim::OtherJournal(previous)) = runtime.namespace_claim() {
+            self.report_foreign_namespace(previous);
+        }
+        Ok(ContainerHost {
+            bundle,
+            usage: runtime.usage_reader(settings.cgroup_parent.clone()),
+            runtime: Arc::new(Mutex::new(runtime)),
+            health,
+            output: Arc::new(super::output::HostOutput::new(output)),
+            takeovers: Mutex::new(takeovers),
+        })
+    }
+
+    /// Whether this host has virtual machines, and an error if they do not
+    /// work.
+    fn probe_machines(&self, get: machine::GetEngine) -> Result<bool, Failure> {
+        let broken = |error: &dyn std::fmt::Display| Failure::Startup(error.to_string());
+        let Some(settings) = &self.settings.virtual_machines else {
+            return Ok(false);
+        };
+        let bundle = self.source.bundle("vms").map_err(|error| broken(&error))?;
+        let provided = matches!(*self.source, RuntimeSource::Provided(_));
+        if provided && bundle.is_none() {
+            return Ok(false);
+        }
+        if let Some(machines) = self.machines.get() {
+            machines.check(bundle.as_deref())?;
+            return Ok(true);
+        }
+        if !engine::has_kvm() {
+            // Most hosts for containers stay like this, so it is no error.
+            // Where something provides QEMU, it is.
+            return if provided {
+                Err(broken(&"this machine has no KVM"))
+            } else {
+                Ok(false)
+            };
+        }
+        let ends = self.machine_ends()?;
+        let machines = settings.open(
+            self.queue.subject.installation_id,
+            &self.settings.cgroups().parent,
+            ends,
+            &self.source,
+            get,
+        )?;
+        let _ = self.machines.set(machines);
+        Ok(true)
+    }
+
+    /// What ends the machines of this host, with or without QEMU.
+    fn machine_ends(&self) -> Result<Arc<machine::Ends>, Failure> {
+        let broken =
+            |error: &dyn std::fmt::Display| Failure::Startup(format!("control group: {error}"));
+        let settings = self
+            .settings
+            .virtual_machines
+            .as_ref()
+            .ok_or_else(|| local("host_executor_workload_unsupported"))?;
+        let _opening = self
+            .machine_ends
+            .opening
+            .lock()
+            .map_err(engine_unavailable)?;
+        if let Some(ends) = self.machine_ends.opened.get() {
+            return Ok(Arc::clone(ends));
+        }
+        let cgroups = self.settings.cgroups();
+        // containerd's service makes this group where there is one.
+        if !cgroups.parent.is_dir() {
+            crate::host_runtime::prepare_cgroups(&cgroups.parent)
+                .map_err(|error| broken(&error))?;
+        }
+        cgroups.prepare().map_err(|error| broken(&error))?;
+        let ends = Arc::new(settings.open_to_end(
+            self.queue.subject.installation_id,
+            &cgroups.parent,
+            self.io.handle(),
+        )?);
+        Ok(Arc::clone(self.machine_ends.opened.get_or_init(|| ends)))
+    }
+
+    /// Whether this host can end what an earlier executor started for this
+    /// work. Containers need their runtime for that, and machines do not.
+    fn can_end(&self, intent: &Intent, cut: &Cut) -> bool {
+        if is_machine(intent) {
+            // A host that cannot open them never made one.
+            let ends = self.machine_ends().inspect_err(|error| {
+                tracing::debug!(condition = "host_executor_machine_held", %error,
+                    "a virtual machine of the last executor cannot be ended yet");
+            });
+            ends.is_ok() || !cut.may_have_started
+        } else {
+            self.containers.get().is_some()
+        }
+    }
+
+    fn container_host(&self) -> Result<&ContainerHost, Failure> {
+        self.containers
+            .get()
+            .ok_or_else(|| local("host_executor_containerd_unavailable"))
     }
 
     fn namespace_claim(&self) -> Result<containers::NamespaceClaim, Failure> {
-        let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+        let mut runtime = self
+            .container_host()?
+            .runtime
+            .lock()
+            .map_err(engine_unavailable)?;
         runtime.namespace_claim().map_err(engine_unavailable)
     }
 
@@ -1119,14 +1701,22 @@ impl Host {
     }
 
     fn run_loop(&self, finished: impl Fn() -> bool) -> Result<(), Failure> {
-        // Every start would be refused, so say it before the first one.
-        if let Ok(containers::NamespaceClaim::OtherJournal(previous)) = self.namespace_claim() {
-            self.report_foreign_namespace(previous);
-        }
         let mut ingress = ingress::Supervisor::default();
         // The internet worker installs the saved list before DNS takes queries.
         let mut internet = internet::keep(self)?;
         // Stopped when the loop returns, on every path.
+        let (timed, behind) = (self.clone(), std::sync::atomic::AtomicU32::new(0));
+        let mut clock = threads::Polling::start(&threads::RUNTIME_CLOCK, move || {
+            let now = std::time::Instant::now();
+            if !timed.offers.give_up(now).unwrap_or(false) {
+                behind.store(0, std::sync::atomic::Ordering::Relaxed);
+            } else if behind.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 10 == 0 {
+                // At once, and every five seconds while the file cannot be
+                // written: a look that hangs writes nothing by itself.
+                timed.publish_offer();
+            }
+        })
+        .map_err(engine_unavailable)?;
         let mut dns = start_dns(
             self.dns.clone(),
             self.publications.clone(),
@@ -1135,38 +1725,24 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
-        let polled = Arc::default();
-        // Stopped when the loop returns, on every path.
-        let mut polls = tokio::task::JoinSet::new();
-        for endpoint in 0..CONTROL_ADDRESSES {
-            polls.spawn_on(
-                poll_output(
-                    Arc::clone(&self.output),
-                    self.identity.clone(),
-                    self.queue.subject,
-                    endpoint,
-                    Arc::clone(&polled),
-                ),
-                self.io.handle(),
-            );
-        }
         let _clients = Background(self.io.spawn(clients::serve(
             self.identity.clone(),
             self.queue.subject,
             Arc::clone(&self.publications),
             self.queue.clone(),
         )));
-        let _metrics = Background(self.io.spawn(super::usage::run(
-            self.identity.clone(),
-            self.queue.subject,
-            self.usage.clone(),
-            Arc::clone(&self.output),
-        )));
+        let mut container_reports = None;
         let mut jobs = BTreeMap::new();
         let mut next_scan = std::time::Instant::now();
         let mut reaper = Reaper::default();
         loop {
             let stopping = finished();
+            if !stopping && container_reports.is_none() {
+                container_reports = self
+                    .containers
+                    .get()
+                    .map(|host| self.container_reports(host));
+            }
             if !stopping {
                 ingress.poll(self);
             }
@@ -1182,7 +1758,8 @@ impl Host {
             if stopping
                 && jobs.is_empty()
                 && reaper.query.is_none()
-                && reaper.recovery.is_none()
+                && reaper.container_recovery.idle()
+                && reaper.machine_recovery.idle()
                 && reaper.settling.is_none()
                 && reaper.network_sweep.idle()
                 && reaper.volumes.idle()
@@ -1199,6 +1776,7 @@ impl Host {
                 }
                 return Ok(());
             }
+            clock.check();
             dns.check();
             if let Some(prefixes) = &mut prefixes {
                 prefixes.check();
@@ -1210,8 +1788,35 @@ impl Host {
         }
     }
 
+    fn container_reports(&self, host: &ContainerHost) -> (tokio::task::JoinSet<()>, Background) {
+        let polled = Arc::default();
+        let mut polls = tokio::task::JoinSet::new();
+        for endpoint in 0..CONTROL_ADDRESSES {
+            polls.spawn_on(
+                poll_output(
+                    Arc::clone(&host.output),
+                    self.identity.clone(),
+                    self.queue.subject,
+                    endpoint,
+                    Arc::clone(&polled),
+                ),
+                self.io.handle(),
+            );
+        }
+        let metrics = Background(self.io.spawn(super::usage::run(
+            self.identity.clone(),
+            self.queue.subject,
+            host.usage.clone(),
+            Arc::clone(&host.output),
+        )));
+        (polls, metrics)
+    }
+
     fn retire_namespace(&self, retirement: &mut NamespaceRetirement) {
-        let outcome = self
+        let Some(host) = self.containers.get() else {
+            return;
+        };
+        let outcome = host
             .runtime
             .lock()
             .map_err(|_| ())
@@ -1235,22 +1840,8 @@ impl Host {
                 tracing::error!(thread = "host-execution", "host executor thread failed");
             }
         }
-        if reaper
-            .recovery
-            .as_ref()
-            .is_some_and(|job| job.is_finished())
-            && reaper
-                .recovery
-                .take()
-                .expect("finished recovery")
-                .join()
-                .is_err()
-        {
-            tracing::error!(
-                thread = "host-executor-recovery",
-                "host executor recovery thread failed"
-            );
-        }
+        reaper.container_recovery.collect();
+        reaper.machine_recovery.collect();
         let retired = if reaper
             .query
             .as_ref()
@@ -1270,12 +1861,16 @@ impl Host {
         let mut queued = Vec::new();
         let mut held = BTreeSet::new();
         let mut done = Vec::new();
-        let mut recovery = Vec::new();
+        let (mut containers, mut machines) = (Vec::new(), Vec::new());
         let intents = self.queue.queued_intents()?;
         // With no execution queued or running, nothing can be unpacking
         // images into the namespace, so this journal's emptied one can go
         // once its last image is gone.
-        if !intents.is_empty() || !jobs.is_empty() || reaper.recovery.is_some() {
+        if !intents.is_empty()
+            || !jobs.is_empty()
+            || !reaper.container_recovery.idle()
+            || !reaper.machine_recovery.idle()
+        {
             reaper.namespace.busy();
         } else if reaper.namespace.due(std::time::Instant::now()) {
             self.retire_namespace(&mut reaper.namespace);
@@ -1288,7 +1883,7 @@ impl Host {
                 continue;
             }
             let cut_file = self.queue.path(work, "execution");
-            let cut = match load::<Cut>(&cut_file) {
+            let mut cut = match load::<Cut>(&cut_file) {
                 Ok(Some(cut)) if cut.generation == intent.generation => cut,
                 Ok(None) => {
                     queued.push((intent, cut_file));
@@ -1316,12 +1911,29 @@ impl Host {
                 done.push(intent);
                 continue;
             }
+            if let Err(error) = self.queue.finish_refusal(&intent, &mut cut) {
+                tracing::warn!(condition = "host_executor_refusal_unrecorded", permit, %error, "the refusal of a launch is not recorded yet");
+            }
+            if cut.done {
+                done.push(intent);
+                continue;
+            }
             held.insert(intent.dispatch.assignment_id);
-            let takeover = self
-                .takeovers
-                .lock()
-                .map_err(engine_unavailable)?
-                .remove(&intent.generation);
+            // A durable cut may own a running workload. Leave it, its
+            // network and its fencing intact until its runtime can prove an end.
+            // For a machine the recovery thread asks: to open what ends them
+            // can wait for guests that do not answer.
+            if !is_machine(&intent) && !self.can_end(&intent, &cut) {
+                continue;
+            }
+            let takeover = match self.containers.get() {
+                Some(host) if !is_machine(&intent) => host
+                    .takeovers
+                    .lock()
+                    .map_err(engine_unavailable)?
+                    .remove(&intent.generation),
+                _ => None,
+            };
             if let Some(takeover) = takeover {
                 let mut host = self.clone();
                 let job = std::thread::Builder::new()
@@ -1335,9 +1947,12 @@ impl Host {
                 jobs.insert(permit, job);
                 continue;
             }
-            if reaper.recovery.is_none() {
-                recovery.push((intent, cut_file, cut));
-            }
+            let left = if is_machine(&intent) {
+                &mut machines
+            } else {
+                &mut containers
+            };
+            left.push((permit, (intent, cut_file, cut)));
         }
         if !done.is_empty() {
             if let Err(error) = self.reap_finished(&done, &retired) {
@@ -1376,16 +1991,12 @@ impl Host {
             );
         }
         // A held execution prevents another start of its slot.
+        let offer = self.offers.offer()?;
         for (intent, cut_file) in queued {
-            if let Some(condition) =
+            if let Some(condition) = offer.refusal(is_machine(&intent)).or_else(|| {
                 recovery::dispatch_refusal(jobs.len(), &held, intent.dispatch.assignment_id)
-            {
-                let mut cut = Cut::new(intent.generation);
-                cut.refusal = Some(condition.to_owned());
-                save(&cut_file, &cut, false)?;
-                self.queue.refuse(&intent, condition)?;
-                cut.done = true;
-                save(&cut_file, &cut, true)?;
+            }) {
+                self.queue.refuse_unstarted(&intent, condition)?;
                 continue;
             }
             let mut host = self.clone();
@@ -1395,33 +2006,28 @@ impl Host {
                 if let Err(error) = host.run_intent(intent.clone(), cut_file.clone(), None) {
                     if cut_file.symlink_metadata().is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound) {
                         let condition = refusal_condition(&error);
-                        let mut cut = Cut::new(intent.generation);
-                        cut.refusal = Some(condition.to_owned());
-                        if save(&cut_file, &cut, false).is_ok() && host.queue.refuse(&intent, condition).is_ok() {
-                            cut.done = true;
-                            let _ = save(&cut_file, &cut, true);
-                        }
+                        let _ = host.queue.refuse_unstarted(&intent, condition);
                     }
                     tracing::warn!(condition = "host_executor_execution_held", %error, "container execution held");
                 }
             }).map_err(engine_unavailable)?;
             jobs.insert(id, job);
         }
-        if !recovery.is_empty() {
-            let index = recovery.partition_point(|(intent, _, _)| {
-                intent.dispatch.work.permit.id <= reaper.recovery_after
-            });
-            let (intent, cut_file, cut) = recovery.swap_remove(index % recovery.len());
-            let permit = intent.dispatch.work.permit.id;
-            reaper.recovery_after = permit;
+        for (recovery, left) in [
+            (&mut reaper.container_recovery, containers),
+            (&mut reaper.machine_recovery, machines),
+        ] {
             let mut host = self.clone();
-            reaper.recovery = Some(std::thread::Builder::new()
-                .name("host-executor-recovery".into())
-                .spawn(move || {
+            recovery
+                .start(left, move |permit, (intent, cut_file, cut)| {
+                    if !host.can_end(&intent, &cut) {
+                        return;
+                    }
                     if let Err(error) = host.run_intent(intent, cut_file, Some(cut)) {
                         tracing::warn!(condition = "host_executor_execution_held", permit, %error, "container recovery held");
                     }
-                }).map_err(engine_unavailable)?);
+                })
+                .map_err(engine_unavailable)?;
         }
         Ok(())
     }
@@ -1648,7 +2254,10 @@ impl Host {
             let left = asked.join().ok().flatten().unwrap_or_else(died);
             reaper.settled.record(now, left);
         }
-        let finished = || Some(self.runtime.try_lock().ok()?.finished());
+        let Some(host) = self.containers.get() else {
+            return;
+        };
+        let finished = || Some(host.runtime.try_lock().ok()?.finished());
         if stopping || reaper.settling.is_some() || !reaper.settled.due(now, finished) {
             return;
         }
@@ -1671,7 +2280,11 @@ impl Host {
             return Err(crypto_error());
         };
         let (through, open) = (settled::permit(through)?, settled::open(open)?);
-        let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+        let mut runtime = self
+            .container_host()?
+            .runtime
+            .lock()
+            .map_err(engine_unavailable)?;
         let known = self.queue.known_permits()?;
         let busy = known
             .into_iter()
@@ -1752,22 +2365,25 @@ impl Host {
             if let Some(armed) = self.queue.renewed_deadline(&intent) {
                 cut.armed_deadline = armed;
             }
+            let contained = self.contained.lock().map_err(engine_unavailable)?;
             if cut.may_have_started
                 && !cut.done
-                && cut.recover_exits(&exit_path, self.restart_contained_at, || {
+                && cut.recover_exits(&exit_path, contained.at, || {
                     if is_machine(&intent) {
                         return Ok(Vec::new());
                     }
                     Ok(self
+                        .container_host()?
                         .runtime
                         .try_lock()
                         .map_err(engine_unavailable)?
-                        .exits_before_fence(execution, &self.restart_cutoffs)
+                        .exits_before_fence(execution, &contained.cutoffs)
                         .unwrap_or_default())
                 })?
             {
                 save(&cut_file, &cut, true)?;
             }
+            drop(contained);
             return self.cleanup(
                 &intent, execution, network_id, assignment, &private, &cut_file, &mut cut, true,
             );
@@ -1820,7 +2436,7 @@ impl Host {
                     Engine::Machine(machine)
                 }
                 None => Engine::Containers {
-                    runtime: Arc::clone(&self.runtime),
+                    runtime: Arc::clone(&self.container_host()?.runtime),
                     watchdog: Mutex::new(None),
                     kept: self.kept(&intent),
                 },
@@ -1955,7 +2571,9 @@ impl Host {
             }
             launch.reached("authorized");
 
-            if driver.machine().is_none() && !self.output.register(work, execution) {
+            if driver.machine().is_none()
+                && !self.container_host()?.output.register(work, execution)
+            {
                 tracing::warn!(
                     condition = "host_executor_output_replica_limit",
                     permit = work.permit.id,
@@ -1999,7 +2617,8 @@ impl Host {
         let RemoteDispatch {
             work, spec, images, ..
         } = &intent.dispatch;
-        self.keeper.clone().map(|keeper| driver::Kept {
+        let keeper = self.keeper.get()?.clone()?;
+        Some(driver::Kept {
             keeper,
             service: work.object.id,
             launch: container_launch_digest(spec, images).bytes(),
@@ -2102,7 +2721,7 @@ impl Host {
             execution: settled::execution(work, intent.dispatch.assignment_id)?,
             clock: BootClock::open().ok_or_else(crypto_error)?,
             engine: Engine::Containers {
-                runtime: Arc::clone(&self.runtime),
+                runtime: Arc::clone(&self.container_host()?.runtime),
                 watchdog: Mutex::new(Some(guard)),
                 kept: self.kept(intent),
             },
@@ -2136,7 +2755,11 @@ impl Host {
         binding
             .apply_renewal_configuration(Some(trust.configuration()))
             .map_err(engine_unavailable)?;
-        if !self.output.register(work, driver.execution) {
+        if !self
+            .container_host()?
+            .output
+            .register(work, driver.execution)
+        {
             tracing::warn!(
                 condition = "host_executor_output_replica_limit",
                 permit = work.permit.id,
@@ -2278,6 +2901,7 @@ impl Host {
             )
             .map_err(engine_unavailable)?;
             let result = self
+                .container_host()?
                 .runtime
                 .lock()
                 .map_err(engine_unavailable)?
@@ -2379,6 +3003,9 @@ impl Host {
             screen,
         );
         let probes = super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
+        // Its images can have taken long, and the runtime can be gone since.
+        self.look_before_start(driver.machine().is_some())?;
+        self.offers.admit(driver.machine().is_some())?;
         let started = cut.issue(
             recovery::Effect::Start,
             |cut| save(cut_file, cut, true),
@@ -2474,7 +3101,7 @@ impl Host {
                     }
                 }
             }
-            if driver.machine().is_none() && self.runtime.try_lock().is_err() {
+            if driver.machine().is_none() && self.container_host()?.runtime.try_lock().is_err() {
                 // Another execution's native mutation can hold the runtime.
                 // No tick observes the task meanwhile, so the receipt lapses
                 // a receipt period after the last observation.
@@ -2882,6 +3509,7 @@ impl Host {
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
         // Only the local storage host can supply these pins. Release the
         // shared runtime before registry I/O and keep the IDs across retries.
+        let runtime = &self.container_host()?.runtime;
         let mounted = if service
             .containers
             .iter()
@@ -2891,9 +3519,9 @@ impl Host {
             self.writers
                 .as_ref()
                 .ok_or_else(|| refused(ErrorCode::VolumeNotReady))?
-                .bind(&self.runtime, intent.dispatch.work, service)
+                .bind(runtime, intent.dispatch.work, service)
                 .map_err(refused)?;
-            self.runtime
+            runtime
                 .lock()
                 .map_err(engine_unavailable)?
                 .service_volume_mounts(scope, execution, service)
@@ -2982,6 +3610,7 @@ impl Host {
         execution: containers::Execution,
     ) -> Result<Option<registry::PulledImage>, Failure> {
         let preparer = self
+            .container_host()?
             .runtime
             .lock()
             .map_err(engine_unavailable)?
@@ -3083,6 +3712,9 @@ impl Host {
         if driver.machine().is_some() {
             return;
         }
+        let Ok(host) = self.container_host() else {
+            return;
+        };
         let mut cleanup = Cleanup {
             host: self,
             intent: ending.intent,
@@ -3102,7 +3734,7 @@ impl Host {
         let request = liveness::EndRequest::of(&ending.intent.dispatch.spec.workload);
         // From here an exit is the answer to the request, not one of its own.
         driver.ending();
-        let asked = match self.runtime.lock() {
+        let asked = match host.runtime.lock() {
             Ok(mut runtime) => runtime
                 .request_exit(driver.execution, request.signal)
                 .unwrap_or_default(),
@@ -3121,7 +3753,7 @@ impl Host {
                 break;
             }
             // Another execution can hold the runtime. The next look follows.
-            let seen = self.runtime.try_lock().ok().and_then(|mut runtime| {
+            let seen = host.runtime.try_lock().ok().and_then(|mut runtime| {
                 runtime
                     .observe_current(driver.execution, &container_floors())
                     .ok()
@@ -3182,8 +3814,13 @@ impl Host {
             retain_output: cut.natural_exit.is_some(),
             recovering,
         })?;
-        self.output
-            .cleanup(intent.dispatch.work, execution, cut.natural_exit.is_some());
+        if !is_machine(intent) {
+            self.container_host()?.output.cleanup(
+                intent.dispatch.work,
+                execution,
+                cut.natural_exit.is_some(),
+            );
+        }
         if let Some((result, reported_as_exit)) = cut.end_class() {
             tracing::info!(
                 condition = EXIT_CLASSIFIED,
@@ -3283,13 +3920,6 @@ fn is_machine(intent: &Intent) -> bool {
 }
 
 impl Cleanup<'_> {
-    fn machines(&self) -> Result<&machine::Machines, Failure> {
-        self.host
-            .machines
-            .get()
-            .ok_or_else(|| local("host_executor_workload_unsupported"))
-    }
-
     fn op(&self, offset: u64) -> NonZeroU64 {
         NonZeroU64::new(self.intent.dispatch.work.permit.id * 32 + offset).expect("positive op")
     }
@@ -3301,12 +3931,18 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             writers.let_go(self.intent.dispatch.work);
         }
         if is_machine(self.intent) {
-            self.machines()?
+            self.host
+                .machine_ends()?
                 .end(self.intent.generation, self.recovering)?;
             // Nothing here tells whether the guest ran before it ended.
             return Ok(false);
         }
-        let mut runtime = self.host.runtime.try_lock().map_err(engine_unavailable)?;
+        let mut runtime = self
+            .host
+            .container_host()?
+            .runtime
+            .try_lock()
+            .map_err(engine_unavailable)?;
         // Stop and destroy receipts allow replay after the cgroup is gone.
         // A refusal still needs fresh positive containment and inventory proof.
         let _ = runtime.fence_execution(self.execution);
@@ -3369,27 +4005,28 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
 
     fn remove_tasks(&mut self, may_have_started: bool) -> Result<(), Failure> {
         if is_machine(self.intent) {
-            return match self.host.machines.get() {
-                // A host without the engine never made one.
-                None if !may_have_started => Ok(()),
-                _ => {
-                    let machines = self.machines()?;
-                    machines.let_go(self.intent);
-                    machines.remove(self.intent.generation)
+            return match self.host.machine_ends() {
+                Ok(ends) => {
+                    ends.let_go(self.intent);
+                    ends.remove(self.intent.generation)
                 }
+                // A host that cannot open them never made one.
+                Err(_) if !may_have_started => Ok(()),
+                Err(error) => Err(error),
             };
         }
         let request = |offset| containers::Request {
             execution: self.execution,
             operation: self.op(offset),
         };
-        let mut runtime = self.host.runtime.try_lock().map_err(engine_unavailable)?;
+        let host = self.host.container_host()?;
+        let mut runtime = host.runtime.try_lock().map_err(engine_unavailable)?;
         let stopped = runtime
             .stop(request(3), &container_floors())
             .map_err(engine_unavailable)?;
         match stopped {
             containers::Outcome::Applied(containers::Effect::Stop) => {
-                self.host.output.stop(
+                host.output.stop(
                     self.intent.dispatch.work,
                     self.execution,
                     self.retain_output,
@@ -3465,12 +4102,15 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             private_file::remove_durable(&namespace).map_err(engine_unavailable)?;
         }
         // A start that was refused before create still pins its directories.
-        self.host
-            .runtime
-            .try_lock()
-            .map_err(engine_unavailable)?
-            .discard_unused_directory_bindings(self.execution)
-            .map_err(engine_unavailable)?;
+        if !is_machine(self.intent) {
+            self.host
+                .container_host()?
+                .runtime
+                .try_lock()
+                .map_err(engine_unavailable)?
+                .discard_unused_directory_bindings(self.execution)
+                .map_err(engine_unavailable)?;
+        }
         secrets::remove(self.private)?;
         self.host.release_models(self.execution, self.private)
     }
@@ -3532,6 +4172,99 @@ fn timing() -> Result<ss::Timing, Failure> {
 }
 
 #[cfg(test)]
+mod offer_tests {
+    use super::*;
+
+    fn offers(queue: PathBuf) -> Arc<Offers> {
+        Arc::new(Offers {
+            served: None,
+            queue,
+            told: Mutex::default(),
+        })
+    }
+
+    #[test]
+    fn work_that_was_taken_does_not_start_once_its_runtime_is_gone() {
+        let offers = offers(PathBuf::new());
+        for machine in [false, true] {
+            offers.note(machine, Ok(true)).unwrap();
+        }
+        assert!(offers.admit(false).is_ok() && offers.admit(true).is_ok());
+        offers
+            .note(false, Err(Failure::Startup("containerd".into())))
+            .unwrap();
+        assert!(matches!(
+            offers.admit(false),
+            Err(Failure::Local("host_executor_container_runtime_broken"))
+        ));
+        assert!(offers.admit(true).is_ok());
+    }
+
+    #[test]
+    fn a_look_that_hangs_makes_only_a_ready_runtime_broken() {
+        let offers = offers(PathBuf::new());
+        let began = std::time::Instant::now();
+        let late = began + LOOK_BOUND;
+        for machine in [false, true] {
+            offers.note(machine, Ok(true)).unwrap();
+        }
+        offers.looks(false, Some(began));
+        offers.give_up(late - Duration::from_secs(1)).unwrap();
+        assert!(offers.admit(false).is_ok());
+        assert!(offers.give_up(late).unwrap());
+        assert!(offers.admit(false).is_err() && offers.admit(true).is_ok());
+        // A write that failed is still to do.
+        assert!(offers.give_up(late).unwrap());
+        // It ends after all, and says what it found.
+        offers.note(false, Ok(true)).unwrap();
+        for ended in [false, true] {
+            if ended {
+                offers.looks(false, None);
+            }
+            offers.give_up(late).unwrap();
+            assert!(offers.admit(false).is_ok());
+        }
+        // To download QEMU can take long, and it is not ready before that.
+        offers.note(true, Ok(false)).unwrap();
+        offers.looks(true, Some(began));
+        offers.give_up(late).unwrap();
+        assert_eq!(offers.offer().unwrap().machines, Availability::Absent);
+    }
+
+    /// A look can block for longer than its executor waits for it. The next
+    /// executor has the file by then.
+    #[test]
+    fn a_look_that_outlives_its_executor_tells_the_daemon_nothing() {
+        use std::sync::mpsc::channel;
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join(canaverald::EXECUTOR_FEATURES_FILE);
+        let offers = offers(directory.path().to_path_buf());
+        offers.note(false, Ok(true)).unwrap();
+        offers.publish(None).unwrap();
+        assert!(file.exists());
+
+        let (blocks, blocked) = channel();
+        let (go_on, waits) = channel::<()>();
+        let late = Arc::clone(&offers);
+        let look = std::thread::spawn(move || {
+            blocks.send(()).unwrap();
+            waits.recv().unwrap();
+            assert!(late.note(false, Ok(false)).unwrap());
+            late.publish(None).unwrap();
+        });
+        blocked.recv().unwrap();
+        offers.close();
+        std::fs::write(&file, "of the next executor").unwrap();
+        go_on.send(()).unwrap();
+        look.join().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "of the next executor"
+        );
+    }
+}
+
+#[cfg(test)]
 mod rate_limit_tests {
     use super::*;
 
@@ -3566,5 +4299,55 @@ mod rate_limit_tests {
             .is_err()
         );
         assert_eq!(asked, RATE_LIMIT_RETRIES + 1);
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::{MachineEnds, Recovery};
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_disk_never_waits_until_what_ends_machines_is_open() {
+        let ends = MachineEnds::default();
+        // Another thread opens them now, and waits for a guest.
+        let _opening = ends.opening.lock().unwrap();
+        assert!(!ends.is_open());
+        assert!(ends.wanted.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn guests_that_do_not_answer_hold_up_no_container() {
+        let (told, tells) = std::sync::mpsc::channel();
+        let (answer, waits) = std::sync::mpsc::channel::<()>();
+        let mut machines = Recovery::default();
+        let start = |recovery: &mut Recovery, left: &[u64]| {
+            let told = told.clone();
+            let left = left.iter().map(|permit| (*permit, ())).collect();
+            recovery.start(left, move |permit, ()| told.send(permit).unwrap())
+        };
+        machines
+            .start(vec![(1, waits)], |_, waits| waits.recv().unwrap())
+            .unwrap();
+        // One that is busy takes no other.
+        start(&mut machines, &[2]).unwrap();
+        let mut containers = Recovery::default();
+        // Each has its turn, and one that is still held comes back after the rest.
+        for expected in [3, 4, 3] {
+            start(&mut containers, &[3, 4]).unwrap();
+            assert_eq!(tells.recv().unwrap(), expected);
+            while !containers.idle() {
+                containers.collect();
+                std::thread::yield_now();
+            }
+        }
+        machines.collect();
+        assert!(!machines.idle());
+        answer.send(()).unwrap();
+        while !machines.idle() {
+            machines.collect();
+            std::thread::yield_now();
+        }
+        assert!(tells.try_recv().is_err());
     }
 }

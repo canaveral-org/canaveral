@@ -208,3 +208,10 @@ pub use store::{
 pub mod testing;
 
 pub use canaveral_domain_container::output as container_output;
+
+/// A host executor names a runtime it lacks, or one that is there and does
+/// not work. An earlier executor names neither.
+pub const CONTAINER_RUNTIME_ABSENT: &str = "container_runtime_absent";
+pub const CONTAINER_RUNTIME_BROKEN: &str = "container_runtime_broken";
+pub const VM_RUNTIME_ABSENT: &str = "vm_runtime_absent";
+pub const VM_RUNTIME_BROKEN: &str = "vm_runtime_broken";

@@ -462,14 +462,21 @@ fn assert_restart_contains_before_opening_containerd(
     wrong_version["containerdVersion"] = "0.0.0-restart-fixture".into();
     let wrong_config = config.with_file_name("restart-worker.json");
     save(&wrong_config, &wrong_version, false).unwrap();
+    // It looks at its runtimes once and then ends.
+    let control = Arc::new(executor::FixtureControl::default());
+    control.stop.store(true, Ordering::Release);
     let result = executor::Worker::run_fixture(
         daemon.to_owned(),
         queue.to_owned(),
         wrong_config,
         None,
         ca,
-        Arc::new(executor::FixtureControl::default()),
+        control,
     );
+    let features: std::collections::BTreeSet<String> =
+        load(&queue.join(canaverald::EXECUTOR_FEATURES_FILE))
+            .unwrap()
+            .unwrap();
     let events = std::fs::read_to_string(group.join("cgroup.events")).unwrap();
     let already_exited = survivor.0.try_wait().unwrap().is_some();
     if !already_exited {
@@ -477,10 +484,10 @@ fn assert_restart_contains_before_opening_containerd(
         survivor.0.wait().unwrap();
     }
     std::fs::remove_dir(&group).unwrap();
-    assert!(matches!(
-        result,
-        Err(Failure::Local("host_executor_containerd_unavailable"))
-    ));
+    // A runtime that does not work is told, and does not end the executor.
+    assert!(result.is_ok(), "{result:?}");
+    assert!(features.contains(canaveral_domain::CONTAINER_RUNTIME_BROKEN));
+    assert!(!features.contains(canaveral_domain::SERVICE_IMAGE_FEATURE));
     assert!(
         events.lines().any(|line| line == "frozen 1")
             && events.lines().any(|line| line == "populated 0"),

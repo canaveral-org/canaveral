@@ -17,22 +17,32 @@ pub(super) type Takeovers = BTreeMap<Uuid, Takeover>;
 
 /// What the keeper still lets run in this boot.
 pub(super) fn left(keeper: &Client, boot: Option<(Uuid, Instant)>) -> Vec<Registration> {
-    match keeper.list() {
-        Ok((held, entries)) if boot.is_some_and(|(boot, _)| boot == held) => entries
-            .into_iter()
-            .filter(|entry| entry.state == State::Running)
-            .map(|entry| entry.registration)
-            .collect(),
-        Ok(_) => Vec::new(),
-        Err(failure) => {
-            tracing::warn!(
-                condition = "host_executor_keeper_list_unavailable",
-                ?failure,
-                "the keeper did not say what it holds; every container is ended"
-            );
-            Vec::new()
-        }
+    held(keeper, boot).unwrap_or_else(|error| {
+        tracing::warn!(
+            condition = "host_executor_keeper_list_unavailable",
+            %error,
+            "the keeper did not say what it holds; every container is ended"
+        );
+        Vec::new()
+    })
+}
+
+/// The same, for a caller that can ask again before it ends anything.
+pub(super) fn held(
+    keeper: &Client,
+    boot: Option<(Uuid, Instant)>,
+) -> Result<Vec<Registration>, Failure> {
+    let (held, entries) = keeper
+        .list()
+        .map_err(|failure| Failure::Startup(format!("the keeper: {failure:?}")))?;
+    if boot.is_none_or(|(boot, _)| boot != held) {
+        return Ok(Vec::new());
     }
+    Ok(entries
+        .into_iter()
+        .filter(|entry| entry.state == State::Running)
+        .map(|entry| entry.registration)
+        .collect())
 }
 
 /// The groups that containment leaves alone, by name and number.

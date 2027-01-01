@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -45,6 +45,19 @@ struct Receipt {
 }
 
 impl PinnedRuntime {
+    /// Open a set from the node's trusted runtime provider without using the
+    /// network or writing a usage marker into its directory.
+    pub fn provided(directory: &Path) -> io::Result<Self> {
+        let runtime = Self::verified(directory.to_owned()).ok_or_else(|| {
+            io::Error::other("provided container runtime has invalid programs or receipt")
+        })?;
+        // Say it before containerd starts, and not at the first container.
+        for name in runtime.receipt.programs.keys() {
+            can_run(&directory.join("bin").join(name))?;
+        }
+        Ok(runtime)
+    }
+
     /// The version `containerd` reports.
     pub fn version(&self) -> &str {
         &self.receipt.version
@@ -82,16 +95,71 @@ impl PinnedRuntime {
     }
 }
 
+/// Whether this program can run: its mode says so, its file system does not
+/// forbid it, and it is not for another kind of processor.
+pub fn can_run(program: &Path) -> io::Result<()> {
+    let runs = fs::metadata(program)?.mode() & 0o100 != 0 && fits_processor(program)?;
+    if runs && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "{} cannot run here",
+        program.display()
+    )))
+}
+
+/// The length of the header of a 64-bit ELF program.
+const ELF_HEADER: u64 = 64;
+
+fn header(program: &Path) -> io::Result<Vec<u8>> {
+    let mut header = Vec::new();
+    File::open(program)?
+        .take(ELF_HEADER)
+        .read_to_end(&mut header)?;
+    Ok(header)
+}
+
+/// The kind of processor in the header of an ELF program.
+fn processor(header: &[u8]) -> Option<&[u8]> {
+    let whole = header.len() as u64 == ELF_HEADER && header.starts_with(b"\x7fELF");
+    header.get(18..20).filter(|_| whole)
+}
+
+/// Whether this is a script, or a program for the processor of this one.
+fn fits_processor(program: &Path) -> io::Result<bool> {
+    let (program, own) = (header(program)?, header(&std::env::current_exe()?)?);
+    Ok(program.starts_with(b"#!")
+        || processor(&own).is_none_or(|own| processor(&program) == Some(own)))
+}
+
 /// The pinned runtime under `root`, a directory only root can change. It is
 /// downloaded when it is not there yet. Every other set stays: one of them can
 /// be running.
 pub fn install_pinned_runtime(root: &Path) -> io::Result<PinnedRuntime> {
+    let [engine, runc] = pins()?;
+    install(root, &engine, &runc, download)
+}
+
+/// Read the installed set for this release without fetching it.
+pub fn installed_pinned_runtime(root: &Path) -> io::Result<PinnedRuntime> {
+    let [engine, runc] = pins()?;
+    PinnedRuntime::provided(&root.join(set_name(&engine, &runc)))
+}
+
+fn pins() -> io::Result<[Pin; 2]> {
     let mut catalog: BTreeMap<String, serde_json::Value> = serde_json::from_str(PINS)?;
     let pins = catalog.remove(std::env::consts::ARCH).ok_or_else(|| {
         io::Error::other("this release has no container runtime for this processor")
     })?;
-    let [engine, runc]: [Pin; 2] = serde_json::from_value(pins)?;
-    install(root, &engine, &runc, download)
+    Ok(serde_json::from_value(pins)?)
+}
+
+fn set_name(engine: &Pin, runc: &Pin) -> String {
+    format!(
+        "{}-{}",
+        engine.version,
+        &hex(Sha256::digest(format!("{} {}", engine.sha256, runc.sha256)))[..16]
+    )
 }
 
 fn install(
@@ -100,12 +168,7 @@ fn install(
     runc: &Pin,
     fetch: impl Fn(&Pin) -> io::Result<Vec<u8>>,
 ) -> io::Result<PinnedRuntime> {
-    let set = format!(
-        "{}-{}",
-        engine.version,
-        &hex(Sha256::digest(format!("{} {}", engine.sha256, runc.sha256)))[..16]
-    );
-    let target = root.join(&set);
+    let target = root.join(set_name(engine, runc));
     if let Some(runtime) = PinnedRuntime::verified(target.clone()) {
         return Ok(runtime);
     }
@@ -299,7 +362,7 @@ fn download(pin: &Pin) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::cell::Cell;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::PermissionsExt;
 
     fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
@@ -339,18 +402,18 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let engine = archive(&[
             ("bin/containerd-stress", b"unused"),
-            ("bin/containerd", b"engine"),
-            ("bin/ctr", b"client"),
-            ("bin/containerd-shim-runc-v2", b"shim"),
+            ("bin/containerd", b"#!engine"),
+            ("bin/ctr", b"#!client"),
+            ("bin/containerd-shim-runc-v2", b"#!shim"),
         ]);
-        let (engine_pin, runc_pin) = (pin("2.0.0", &engine), pin("1.0.0", b"runc"));
+        let (engine_pin, runc_pin) = (pin("2.0.0", &engine), pin("1.0.0", b"#!runc"));
         let fetches = Cell::new(0);
         let fetch = |pin: &Pin| {
             fetches.set(fetches.get() + 1);
             Ok(if pin.version == "2.0.0" {
                 engine.clone()
             } else {
-                b"runc".to_vec()
+                b"#!runc".to_vec()
             })
         };
         // What an interrupted run left.
@@ -358,10 +421,10 @@ mod tests {
         let runtime = install(root.path(), &engine_pin, &runc_pin, fetch).unwrap();
         assert_eq!(runtime.version(), "2.0.0");
         for (name, content) in [
-            ("containerd", &b"engine"[..]),
-            ("ctr", b"client"),
-            ("containerd-shim-runc-v2", b"shim"),
-            ("runc", b"runc"),
+            ("containerd", &b"#!engine"[..]),
+            ("ctr", b"#!client"),
+            ("containerd-shim-runc-v2", b"#!shim"),
+            ("runc", b"#!runc"),
         ] {
             let (path, digest) = runtime.program(name).unwrap();
             assert_eq!(fs::read(&path).unwrap(), content);
@@ -373,22 +436,49 @@ mod tests {
 
         install(root.path(), &engine_pin, &runc_pin, fetch).unwrap();
         assert_eq!(fetches.get(), 2, "a complete set needs no network");
+        PinnedRuntime::provided(&runtime.directory).unwrap();
+        // A program for a processor that this test does not run on.
+        let own = std::env::current_exe().unwrap();
+        can_run(&own).unwrap();
+        let mut foreign = fs::read(&own).unwrap();
+        if foreign.starts_with(b"\x7fELF") {
+            let cut = foreign[..63].to_vec();
+            foreign[18] ^= 1;
+            let path = root.path().join("foreign");
+            // One that is cut off, and something else, cannot run either.
+            for program in [&foreign[..64], &cut, b"PK archive", b""] {
+                fs::write(&path, program).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+                assert!(can_run(&path).is_err());
+            }
+            fs::write(&path, "#!/bin/sh\n").unwrap();
+            can_run(&path).unwrap();
+            fs::remove_file(path).unwrap();
+        }
+        for name in ["ctr", "containerd-shim-runc-v2"] {
+            let path = runtime.program(name).unwrap().0;
+            let mode = |mode| fs::Permissions::from_mode(mode);
+            fs::set_permissions(&path, mode(0o644)).unwrap();
+            let error = PinnedRuntime::provided(&runtime.directory).unwrap_err();
+            assert!(error.to_string().contains("cannot run here"), "{error}");
+            fs::set_permissions(&path, mode(0o755)).unwrap();
+        }
         fs::write(runtime.program("runc").unwrap().0, "changed").unwrap();
         let repaired = install(root.path(), &engine_pin, &runc_pin, fetch).unwrap();
         assert_eq!(fetches.get(), 4);
         assert_eq!(
             fs::read(repaired.program("runc").unwrap().0).unwrap(),
-            b"runc"
+            b"#!runc"
         );
     }
 
     #[test]
     fn only_the_pinned_files_are_installed() {
         let root = tempfile::tempdir().unwrap();
-        let engine = archive(&[("bin/containerd", b"engine"), ("bin/ctr", b"client")]);
-        let (engine_pin, runc_pin) = (pin("2.0.0", &engine), pin("1.0.0", b"runc"));
+        let engine = archive(&[("bin/containerd", b"#!engine"), ("bin/ctr", b"#!client")]);
+        let (engine_pin, runc_pin) = (pin("2.0.0", &engine), pin("1.0.0", b"#!runc"));
         for (served, reason) in [
-            (&b"runc"[..], "lacks containerd-shim-runc-v2"),
+            (&b"#!runc"[..], "lacks containerd-shim-runc-v2"),
             (b"evil", "is not the file this release was tested with"),
             (
                 b"runc and more",
@@ -420,12 +510,12 @@ mod tests {
         let fetch = |version| {
             let fetched = |pin: &Pin| {
                 Ok(if pin.version == "runc" {
-                    b"runc".to_vec()
+                    b"#!runc".to_vec()
                 } else {
                     engine.clone()
                 })
             };
-            let (engine, runc) = (pin(version, &engine), pin("runc", b"runc"));
+            let (engine, runc) = (pin(version, &engine), pin("runc", b"#!runc"));
             install(root.path(), &engine, &runc, fetched).unwrap()
         };
         let run = |version, age| {

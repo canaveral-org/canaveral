@@ -49,6 +49,12 @@ pub struct CgroupBudget {
 }
 
 impl CgroupBudget {
+    /// Applies the budget to the group and lets its children have limits of
+    /// their own. Opening the container runtime does the same.
+    pub fn prepare(&self) -> Result<(), Error> {
+        Cgroups::open(self)?.configure()
+    }
+
     /// Contain surviving workloads in this executor's exclusively delegated
     /// subtree before contacting the engine or replaying its journal. The
     /// groups in `keep`, by name and number, go on: a keeper ends those.
@@ -346,6 +352,14 @@ impl Cgroups {
     pub(super) fn replica_empty(&self, root: Uuid, execution: Execution) -> Result<bool, Error> {
         self.verify()?;
         open(&self.parent, &Self::replica(root, execution))?.map_or(Ok(true), |group| empty(&group))
+    }
+
+    /// Whether something ended this replica on purpose: its group is still
+    /// there, holds nothing, and lets nothing run.
+    pub(super) fn contained(&self, root: Uuid, execution: Execution) -> Result<bool, Error> {
+        self.verify()?;
+        open(&self.parent, &Self::replica(root, execution))?
+            .map_or(Ok(false), |group| frozen_and_empty(&group))
     }
 
     pub(super) fn containment_confirmed(

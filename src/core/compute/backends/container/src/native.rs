@@ -51,6 +51,9 @@ const SNAPSHOT_GC_ROOT: &str = "containerd.io/gc.root";
 const SNAPSHOTTER: &str = "overlayfs";
 const RUNTIME: &str = "io.containerd.runc.v2";
 
+/// Device, inode, length and time of the last change.
+type FileStamp = (u64, u64, u64, i64, i64);
+
 /// A binary pinned by a trusted installation receipt.
 pub struct VerifiedTool {
     path: PathBuf,
@@ -71,6 +74,18 @@ impl VerifiedTool {
     }
 
     fn verify(&self) -> Result<(), Error> {
+        self.verify_file()?;
+        let mut hash = Sha256::new();
+        io::copy(&mut File::open(&self.path)?, &mut hash)?;
+        if format!("{:x}", hash.finalize()) != self.sha256 {
+            return Err(Error::EngineUnavailable);
+        }
+        Ok(())
+    }
+
+    /// Checks everything but the content, and says which file that was. A
+    /// change of the content also changes this.
+    fn verify_file(&self) -> Result<FileStamp, Error> {
         if !spec::valid_hash(&self.sha256) || self.path.canonicalize()? != self.path {
             return Err(Error::PrivateDirectory);
         }
@@ -87,12 +102,15 @@ impl VerifiedTool {
         {
             return Err(Error::PrivateDirectory);
         }
-        let mut hash = Sha256::new();
-        io::copy(&mut File::open(&self.path)?, &mut hash)?;
-        if format!("{:x}", hash.finalize()) != self.sha256 {
-            return Err(Error::EngineUnavailable);
-        }
-        Ok(())
+        // A later mount can forbid it, which changes nothing about the file.
+        crate::can_run(&self.path)?;
+        Ok((
+            file.dev(),
+            file.ino(),
+            file.len(),
+            file.ctime(),
+            file.ctime_nsec(),
+        ))
     }
 
     fn path_string(&self) -> Result<String, Error> {
@@ -171,6 +189,16 @@ impl Runtime {
         floors: &AuthorityFloors,
         capture_unavailable: fn(crate::Execution),
     ) -> Result<(Self, OutputReader), Error> {
+        Self::open_monitored(path, config, floors, capture_unavailable)
+            .map(|(runtime, output, _)| (runtime, output))
+    }
+
+    pub fn open_monitored(
+        path: &Path,
+        config: ContainerdConfig,
+        floors: &AuthorityFloors,
+        capture_unavailable: fn(crate::Execution),
+    ) -> Result<(Self, OutputReader, ContainerdHealth), Error> {
         let uid = rustix::process::geteuid().as_raw();
         verify_socket(&config.socket, uid)?;
         config.ctr.verify()?;
@@ -200,6 +228,10 @@ impl Runtime {
         };
         native.executor.block_on(native.check_version())?;
         native.cgroups.configure()?;
+        let health = ContainerdHealth {
+            shared: Arc::clone(&native.shared),
+            verified: Mutex::default(),
+        };
         let runtime = Self::build(
             path,
             native.config.organisation,
@@ -223,8 +255,78 @@ impl Runtime {
                 OutputReader::default()
             }
         };
-        Ok((runtime, reader))
+        Ok((runtime, reader, health))
     }
+}
+
+/// Checks the same containerd service the runtime will use, without taking
+/// the execution journal lock or touching workloads.
+pub struct ContainerdHealth {
+    shared: Arc<Shared>,
+    /// The tools as they were when their content was last right.
+    verified: Mutex<[Option<FileStamp>; 3]>,
+}
+
+impl ContainerdHealth {
+    pub async fn check(&self) -> Result<(), Error> {
+        self.check_tools()?;
+        self.shared.check_version().await
+    }
+
+    /// A start checks these too. Reading them whole at every look costs too
+    /// much, so that is only for a file that changed.
+    fn check_tools(&self) -> Result<(), Error> {
+        let config = &self.shared.config;
+        let mut verified = self
+            .verified
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (tool, verified) in [&config.ctr, &config.shim, &config.runc]
+            .into_iter()
+            .zip(verified.iter_mut())
+        {
+            verify_changed(tool, verified)?;
+        }
+        Ok(())
+    }
+}
+
+fn verify_changed(tool: &VerifiedTool, verified: &mut Option<FileStamp>) -> Result<(), Error> {
+    let found = tool.verify_file()?;
+    if *verified != Some(found) {
+        tool.verify()?;
+        *verified = Some(found);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_look_reads_a_tool_again_when_it_changed() {
+    // Any program that root owns and nobody else can change.
+    let path = Path::new("/bin/sh").canonicalize().unwrap();
+    let sha256 = format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap()));
+    let tool = VerifiedTool::new(path.clone(), sha256).unwrap();
+    let mut verified = None;
+    verify_changed(&tool, &mut verified).unwrap();
+    let now = verified.unwrap();
+    // The receipt names other content, as after a change of the file.
+    let other = VerifiedTool {
+        path,
+        sha256: "0".repeat(64),
+    };
+    assert!(matches!(
+        verify_changed(&other, &mut None),
+        Err(Error::EngineUnavailable)
+    ));
+    let mut earlier = Some((now.0, now.1, now.2, now.3 - 1, now.4));
+    assert!(verify_changed(&other, &mut earlier).is_err());
+    verify_changed(&other, &mut Some(now)).unwrap();
+    let gone = VerifiedTool {
+        path: "/usr/bin/there-is-no-such-tool".into(),
+        sha256: "0".repeat(64),
+    };
+    assert!(verify_changed(&gone, &mut Some(now)).is_err());
 }
 
 fn verify_socket(path: &Path, uid: u32) -> Result<(), Error> {
@@ -1109,7 +1211,10 @@ impl Native {
                                         container.labels.get(PHASE).map(String::as_str),
                                         target
                                             .network
-                                            .is_some_and(AttachedNetwork::predates_this_boot),
+                                            .is_some_and(AttachedNetwork::predates_this_boot)
+                                            || self
+                                                .cgroups
+                                                .contained(target.root, target.execution)?,
                                     ),
                                     _ => Unknown,
                                 };

@@ -1788,17 +1788,17 @@ fn directory_authority_loss_keeps_start_held_and_retries_containment() {
 }
 
 #[test]
-fn a_missing_task_can_be_contained_only_after_a_reboot() {
+fn a_missing_task_can_be_contained_only_after_something_ended_it() {
     use EngineMember::*;
-    for (phase, same_boot, earlier_boot) in [
+    for (phase, unexplained, ended) in [
         (Some("prepared"), Prepared, Prepared),
         (Some("starting"), Unknown, Containable),
         (Some("stopping"), Unknown, Unknown),
         (Some("stopped"), Stopped, Stopped),
         (None, Unknown, Unknown),
     ] {
-        assert_eq!(without_task(phase, false), same_boot);
-        assert_eq!(without_task(phase, true), earlier_boot);
+        assert_eq!(without_task(phase, false), unexplained);
+        assert_eq!(without_task(phase, true), ended);
     }
 }
 

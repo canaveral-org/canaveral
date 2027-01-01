@@ -139,6 +139,10 @@ impl Layout {
     ///
     /// Nothing holds a deadline once the keeper has stopped, so its unit then
     /// ends every container.
+    ///
+    /// The executor has no order after containerd, whose start can take many
+    /// minutes or hang. Virtual machines do not wait for that, and they do not
+    /// need the keeper either.
     fn container_units(self) -> [(Self, String); 3] {
         let queue = format!("{CONTAINERS}/queue");
         [
@@ -167,14 +171,15 @@ impl Layout {
                 format!(
                     "[Unit]\nDescription=Canaveral container runtime\nWants=network-online.target {EXECUTOR_UNIT}\n\
                      After=local-fs.target network-online.target\nStartLimitIntervalSec=0\n\n\
-                     [Service]\nType=notify\nExecStart={} host-runtime run\n\
+                     [Service]\nType=notify\nExecCondition={binary} host-runtime provided\n\
+                     ExecStart={binary} host-runtime run\n\
                      ExecStartPost=/bin/chmod 0600 /run/canaveral-containerd/containerd.sock\n\
                      TimeoutStartSec=20min\nRestart=always\nRestartSec=3s\nUMask=0022\n\
                      Delegate=yes\nKillMode=process\nTasksMax=infinity\nLimitNOFILE=1048576\n\
                      LimitCORE=0\nOOMScoreAdjust=-999\nRuntimeDirectory=canaveral-containerd\n\
                      RuntimeDirectoryMode=0700\nRuntimeDirectoryPreserve=yes\n\n\
                      [Install]\nWantedBy=multi-user.target\n",
-                    self.binary,
+                    binary = self.binary,
                 ),
             ),
             (
@@ -184,9 +189,9 @@ impl Layout {
                     ..self
                 },
                 format!(
-                    "[Unit]\nDescription=Canaveral container executor\n\
-                     Requires={NETWORK_UNIT} {KEEPER_UNIT} {CONTAINERD_UNIT}\n\
-                     After={NETWORK_UNIT} {KEEPER_UNIT} {CONTAINERD_UNIT} {UNIT}\n\
+                    "[Unit]\nDescription=Canaveral workload executor\n\
+                     Requires={NETWORK_UNIT}\nWants={KEEPER_UNIT} {CONTAINERD_UNIT}\n\
+                     After={NETWORK_UNIT} {KEEPER_UNIT} {UNIT}\n\
                      StartLimitIntervalSec=0\n\n\
                      [Service]\nType=exec\nEnvironment=HOME=/root\n\
                      ExecStartPre={binary} host-executor-trust-control --state-dir {state} --queue {queue} \

@@ -38,14 +38,15 @@ pub(crate) enum EngineMember {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn without_task(phase: Option<&str>, earlier_boot: bool) -> EngineMember {
+pub(crate) fn without_task(phase: Option<&str>, ended: bool) -> EngineMember {
     match phase {
         Some("prepared") => EngineMember::Prepared,
         Some("stopped") => EngineMember::Stopped,
-        // The reboot took the task and its cgroup. The member can be stopped,
-        // but nothing shows how it ended. On the same boot a missing task is
-        // unexplained, so it stays held.
-        Some("starting") if earlier_boot => EngineMember::Containable,
+        // A reboot took the task and its cgroup, or the keeper ended the
+        // replica and containerd dropped the dead task when it came back. The
+        // member can be stopped, but nothing shows how it ended. Any other
+        // missing task is unexplained, so it stays held.
+        Some("starting") if ended => EngineMember::Containable,
         _ => EngineMember::Unknown,
     }
 }

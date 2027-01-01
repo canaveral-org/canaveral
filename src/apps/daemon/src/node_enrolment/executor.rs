@@ -67,25 +67,84 @@ fn server(plugin: &PluginName) -> Option<&'static canaveral_plugin::Server> {
     canaveral_plugins::registry().get(plugin.as_str())?.server
 }
 
-/// Every feature this executor carries out: virtual machines where it can run
-/// them, whether the machine has a checked way to the internet now, whether it
-/// can move volumes, and what the executor runs itself.
 #[cfg(any(target_os = "linux", test))]
-fn features(internet: bool, machines: bool, moves: bool) -> BTreeSet<String> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Availability {
+    /// Nobody provided this runtime, which is a normal state.
+    #[default]
+    Absent,
+    Ready,
+    Broken,
+}
+
+/// What this executor can run now, and so what it tells its daemon.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Default)]
+pub(super) struct Offer {
+    containers: Availability,
+    machines: Availability,
+    /// The machine has a checked way to the internet.
+    internet: bool,
+    /// It can move volumes.
+    moves: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Offer {
+    /// Why this host starts no such workload now.
+    fn refusal(&self, machine: bool) -> Option<&'static str> {
+        let runtime = if machine {
+            self.machines
+        } else {
+            self.containers
+        };
+        match (runtime, machine) {
+            (Availability::Ready, _) => None,
+            (Availability::Absent, false) => Some("host_executor_container_runtime_absent"),
+            (Availability::Broken, false) => Some("host_executor_container_runtime_broken"),
+            (Availability::Absent, true) => Some("host_executor_vm_runtime_absent"),
+            (Availability::Broken, true) => Some("host_executor_vm_runtime_broken"),
+        }
+    }
+}
+
+/// Every feature this executor carries out now, and each runtime it lacks.
+#[cfg(any(target_os = "linux", test))]
+fn features(offer: Offer) -> BTreeSet<String> {
     let follows = traces_disks(std::path::Path::new("/sys/block"));
     #[cfg(target_os = "linux")]
     let follows = follows && !canaveral_volume::linux::locked_down();
+    let containers = offer.containers == Availability::Ready;
+    let machines = offer.machines == Availability::Ready;
+    let either = containers || machines;
+    let missing = |runtime, absent, broken| match runtime {
+        Availability::Absent => Some(absent),
+        Availability::Broken => Some(broken),
+        Availability::Ready => None,
+    };
     SERVICE_FEATURES
         .into_iter()
-        .chain([VOLUME_SNAPSHOT_FEATURE])
-        .chain(follows.then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
-        .chain(internet.then_some(INTERNET_READY_FEATURE))
+        // A host with only virtual machines follows a new control node too.
+        .filter(|name| containers || *name == EXECUTOR_CONTROL_CHANGE_FEATURE)
+        .chain(either.then_some(VOLUME_SNAPSHOT_FEATURE))
+        .chain((either && follows).then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
+        .chain((either && offer.moves).then_some(VOLUME_MOVE_FEATURE))
+        .chain((containers && offer.internet).then_some(INTERNET_READY_FEATURE))
         .chain(machines.then_some(LINUX_VM_FEATURE))
-        .chain(moves.then_some(VOLUME_MOVE_FEATURE))
+        .chain(missing(
+            offer.containers,
+            CONTAINER_RUNTIME_ABSENT,
+            CONTAINER_RUNTIME_BROKEN,
+        ))
+        .chain(missing(
+            offer.machines,
+            VM_RUNTIME_ABSENT,
+            VM_RUNTIME_BROKEN,
+        ))
         .chain(
             canaveral_plugins::registry()
                 .iter()
-                .filter(|plugin| plugin.server.is_some())
+                .filter(|plugin| containers && plugin.server.is_some())
                 .map(|plugin| plugin.name),
         )
         .map(String::from)
@@ -106,15 +165,10 @@ fn traces_disks(disks: &std::path::Path) -> bool {
 
 /// Tells the daemon beside this executor which features it has.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(
-    queue: &std::path::Path,
-    internet: bool,
-    machines: bool,
-    moves: bool,
-) -> Result<(), Failure> {
+pub(super) fn publish_features(queue: &std::path::Path, offer: Offer) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &features(internet, machines, moves),
+        &features(offer),
         true,
     )
 }
@@ -399,6 +453,35 @@ impl Queue {
         )
     }
 
+    fn refuse_unstarted(&self, intent: &Intent, condition: &str) -> Result<(), Failure> {
+        let path = self.path(intent.dispatch.work, "execution");
+        // A refusal is terminal only while this intent has never had a cut.
+        // Creating it exclusively also protects a cut that raced the check.
+        let mut cut = recovery::Cut::<()>::new(intent.generation);
+        cut.refusal = Some(condition.to_owned());
+        save(&path, &cut, false)?;
+        self.finish_refusal(intent, &mut cut)
+    }
+
+    /// Goes on with a refusal that stopped halfway. It needs no runtime, as
+    /// nothing was made for this work. Says nothing of any other cut.
+    fn finish_refusal<A: Serialize>(
+        &self,
+        intent: &Intent,
+        cut: &mut recovery::Cut<A>,
+    ) -> Result<(), Failure> {
+        let Some(condition) = cut.refusal.clone().filter(|_| !cut.may_have_started) else {
+            return Ok(());
+        };
+        let made = self.root.join(intent.generation.to_string());
+        if cut.attach_issued || cut.attachment.is_some() || made.symlink_metadata().is_ok() {
+            return Ok(());
+        }
+        self.refuse(intent, &condition)?;
+        cut.done = true;
+        save(&self.path(intent.dispatch.work, "execution"), cut, true)
+    }
+
     /// Every permit with an intent or a cut left here, readable or not.
     /// Nothing runs or cleans up without one. A late observation can leave
     /// another file behind for good.
@@ -455,7 +538,13 @@ impl Queue {
                 Ok(Some(intent))
                     if self.path(intent.dispatch.work, "intent") == path
                         && intent.requires.iter().all(|feature| {
-                            features(true, true, true).contains(feature.as_str())
+                            features(Offer {
+                                containers: Availability::Ready,
+                                machines: Availability::Ready,
+                                internet: true,
+                                moves: true,
+                            })
+                            .contains(feature.as_str())
                         })
                         && self
                             .intent(&intent.dispatch)
@@ -1215,7 +1304,11 @@ pub(super) fn report_foreign_namespace(
     config: &std::path::Path,
     previous: Uuid,
 ) {
-    let command = clear_command(queue, config, previous);
+    // By hand it finds a supplied runtime only when it is told where that is.
+    let source = std::env::var_os("CANAVERAL_RUNTIME_DIRECTORY").map_or_else(String::new, |path| {
+        format!("CANAVERAL_RUNTIME_DIRECTORY='{}' ", path.display())
+    });
+    let command = source + &clear_command(queue, config, previous);
     tracing::error!(
         condition = NAMESPACE_FOREIGN,
         %previous,
@@ -1317,6 +1410,10 @@ pub(super) mod tests {
             LINUX_VM_FEATURE,
             VOLUME_MOVE_FEATURE,
             canaverald::CONTROL_CHANGE_FEATURE,
+            CONTAINER_RUNTIME_ABSENT,
+            CONTAINER_RUNTIME_BROKEN,
+            VM_RUNTIME_ABSENT,
+            VM_RUNTIME_BROKEN,
         ];
         // What the programs report about themselves starts with their role.
         let programs = [NodeSoftware::DAEMON, NodeSoftware::EXECUTOR, "installer"];
@@ -1324,6 +1421,131 @@ pub(super) mod tests {
             assert!(!SERVICE_FEATURES.contains(&plugin.name) && !others.contains(&plugin.name));
             assert!(!programs.iter().any(|role| plugin.name.starts_with(role)));
         }
+    }
+
+    #[test]
+    fn runtime_availability_controls_offers_and_local_admission_independently() {
+        use Availability::{Absent, Broken, Ready};
+        let services: BTreeSet<_> = SERVICE_FEATURES
+            .into_iter()
+            .chain([INTERNET_READY_FEATURE])
+            .chain(
+                canaveral_plugins::registry()
+                    .iter()
+                    .filter(|plugin| plugin.server.is_some())
+                    .map(|plugin| plugin.name),
+            )
+            .collect();
+        let volumes = [VOLUME_MOVE_FEATURE, VOLUME_SNAPSHOT_FEATURE];
+        for containers in [Absent, Ready, Broken] {
+            for machines in [Absent, Ready, Broken] {
+                let offer = Offer {
+                    containers,
+                    machines,
+                    internet: true,
+                    moves: true,
+                };
+                let told = features(offer);
+                let expect = |name: &str, told_so: bool| {
+                    assert_eq!(
+                        told.contains(name),
+                        told_so,
+                        "{containers:?} {machines:?} {name}"
+                    );
+                };
+                for name in &services {
+                    let always = *name == EXECUTOR_CONTROL_CHANGE_FEATURE;
+                    expect(name, always || containers == Ready);
+                }
+                for name in volumes {
+                    expect(name, containers == Ready || machines == Ready);
+                }
+                expect(LINUX_VM_FEATURE, machines == Ready);
+                expect(CONTAINER_RUNTIME_ABSENT, containers == Absent);
+                expect(CONTAINER_RUNTIME_BROKEN, containers == Broken);
+                expect(VM_RUNTIME_ABSENT, machines == Absent);
+                expect(VM_RUNTIME_BROKEN, machines == Broken);
+                let reason = |runtime, name: &str| match runtime {
+                    Ready => None,
+                    Absent => Some(format!("host_executor_{name}_runtime_absent")),
+                    Broken => Some(format!("host_executor_{name}_runtime_broken")),
+                };
+                let refusal = |machine| offer.refusal(machine).map(str::to_owned);
+                assert_eq!(refusal(false), reason(containers, "container"));
+                assert_eq!(refusal(true), reason(machines, "vm"));
+            }
+        }
+    }
+
+    /// A host without the container runtime can never clean up for it, and
+    /// does not have to: nothing was made for work that was only refused.
+    #[test]
+    fn a_refusal_that_stopped_halfway_is_told_without_the_runtime() {
+        let (subject, dispatch) = fixture();
+        let directory = private_scratch();
+        let queue = Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        queue.enqueue(&dispatch).unwrap();
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        let mut cut = recovery::Cut::<()>::new(intent.generation);
+        // One without a refusal can be anything.
+        queue.finish_refusal(&intent, &mut cut).unwrap();
+        assert!(!cut.done);
+        cut.refusal = Some("host_executor_container_runtime_absent".into());
+        for made in [true, false] {
+            cut.attach_issued = made;
+            queue.finish_refusal(&intent, &mut cut).unwrap();
+            assert_eq!(cut.done, !made);
+        }
+        assert_eq!(queue.result(&dispatch, None), refused());
+        let path = queue.path(dispatch.work, "execution");
+        assert!(load::<recovery::Cut<()>>(&path).unwrap().unwrap().done);
+        // The files of a launch are left for the cleanup of its runtime.
+        cut.done = false;
+        std::fs::create_dir(queue.root.join(intent.generation.to_string())).unwrap();
+        queue.finish_refusal(&intent, &mut cut).unwrap();
+        assert!(!cut.done);
+    }
+
+    #[test]
+    fn runtime_loss_cannot_refuse_an_intent_with_a_durable_cut() {
+        let (subject, mut dispatch) = fixture();
+        let directory = private_scratch();
+        let queue = Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        queue.enqueue(&dispatch).unwrap();
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        let path = queue.path(dispatch.work, "execution");
+        let mut cut = recovery::Cut::<()>::new(intent.generation);
+        cut.may_have_started = true;
+        save(&path, &cut, false).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let boot = Uuid::from_u128(33);
+        queue.save_started(&intent, boot, Instant(50)).unwrap();
+
+        assert!(
+            queue
+                .refuse_unstarted(&intent, "host_executor_container_runtime_absent")
+                .is_err()
+        );
+        assert_eq!(std::fs::read(path).unwrap(), before);
+        assert_eq!(
+            queue.result(&dispatch, Some((boot, Instant(49)))),
+            RemoteResult::Started
+        );
+
+        dispatch.work.permit.id += 1;
+        queue.enqueue(&dispatch).unwrap();
+        let fresh = queue.intent(&dispatch).unwrap().unwrap();
+        queue
+            .refuse_unstarted(&fresh, "host_executor_container_runtime_absent")
+            .unwrap();
+        assert_eq!(queue.result(&dispatch, None), refused());
+        let receipt = load::<Receipt>(&queue.path(dispatch.work, "receipt"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            receipt.condition.as_deref(),
+            Some("host_executor_container_runtime_absent")
+        );
     }
 
     #[test]
@@ -2236,7 +2458,15 @@ pub(super) mod tests {
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
         let published = |moves| -> BTreeSet<String> {
-            publish_features(&queue.root, false, false, moves).unwrap();
+            publish_features(
+                &queue.root,
+                Offer {
+                    containers: Availability::Ready,
+                    moves,
+                    ..Offer::default()
+                },
+            )
+            .unwrap();
             let file = queue.root.join(canaverald::EXECUTOR_FEATURES_FILE);
             serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
         };

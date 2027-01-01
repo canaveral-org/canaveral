@@ -106,11 +106,13 @@ pub(super) struct Sweep {
     disk: Option<MemberDisk>,
     next: Option<std::time::Instant>,
     held: Option<(&'static str, ErrorCode)>,
+    /// Opens what ends machines, once a disk needs it.
+    opening: Option<std::thread::JoinHandle<Option<()>>>,
 }
 
 impl Sweep {
     pub(super) fn idle(&self) -> bool {
-        self.job.is_none()
+        self.job.is_none() && self.opening.is_none()
     }
 
     pub(super) fn poll(&mut self, host: &Host, stopping: bool) -> Result<(), Failure> {
@@ -133,12 +135,31 @@ impl Sweep {
                 }
             }
         }
-        if stopping && self.idle() {
+        self.opening.take_if(|opening| opening.is_finished());
+        if !stopping
+            && self.opening.is_none()
+            && host.machine_ends.wanted.swap(false, Ordering::Relaxed)
+        {
+            let host = host.clone();
+            let opening = threads::spawn("host-executor-machine-ends", move || {
+                if let Err(error) = host.machine_ends() {
+                    tracing::debug!(condition = "host_executor_machine_held", %error,
+                        "the disks of virtual machines wait");
+                }
+            });
+            match opening {
+                Ok(opening) => self.opening = Some(opening),
+                // Only those disks wait for it, and the next sweep asks again.
+                Err(error) => tracing::debug!(condition = "host_executor_machine_held", %error,
+                    "the disks of virtual machines wait"),
+            }
+        }
+        if stopping && self.job.is_none() {
             // Ends a snapshot that is being made, and its pause.
             self.disk = None;
         }
         let now = std::time::Instant::now();
-        if stopping || !self.idle() {
+        if stopping || self.job.is_some() {
             return Ok(());
         }
         let due = self.next.is_none_or(|next| now >= next);
@@ -162,7 +183,12 @@ impl Sweep {
                 let mut step = "local_disk";
                 let result = host.io.block_on(disk.worker_step(
                     host.writers.as_deref(),
-                    &host.runtime,
+                    host.containers.get().map(|host| &*host.runtime),
+                    // A host that lost QEMU still answers an attach that
+                    // control asked for before it knew, so that the disk can
+                    // leave again. This holds what every start with a volume
+                    // needs, so it never waits for guests that do not answer.
+                    &|| host.machine_ends.is_open(),
                     async |request| {
                         step = match &request {
                             Request::Floors { .. } => "floors",
@@ -188,6 +214,9 @@ impl Drop for Sweep {
     fn drop(&mut self) {
         if let Some(job) = self.job.take() {
             let _ = job.join();
+        }
+        if let Some(opening) = self.opening.take() {
+            let _ = opening.join();
         }
     }
 }

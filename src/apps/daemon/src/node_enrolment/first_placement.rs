@@ -862,6 +862,7 @@ mod tests {
             },
             restart_due: false,
             drained: false,
+            runtime_missing: false,
             granted_volumes: vec![],
         };
         let bootstrap = || Ok(AuthorityEpoch::BOOTSTRAP);
