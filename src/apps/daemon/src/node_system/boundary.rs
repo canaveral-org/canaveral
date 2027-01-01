@@ -9,12 +9,12 @@
 
 use super::{
     Answer, GO_BACK, GoBack, HARDWARE, Health, HealthState, Hours, Install, LOG, NETWORK, Order,
-    REQUEST_BYTES, RESTART, RESTART_SERVICE, Request, SERVICES, SHUT_DOWN, SOCKET, ServiceOrder,
-    System, Track, UPDATE, UPDATE_SETTINGS, UpdateSettings, Updates,
+    REQUEST_BYTES, RESTART, RESTART_SERVICE, RUNTIMES, Request, SERVICES, SHUT_DOWN, SOCKET,
+    ServiceOrder, System, Track, UPDATE, UPDATE_SETTINGS, UpdateSettings, Updates,
     details::{LogRequest, Service},
     look,
     network::Network,
-    plain,
+    plain, runtimes,
 };
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -64,6 +64,23 @@ const UPDATE_UNIT: &str = "canaveral-os-update-now.service";
 const LOOK_UNIT: &str = "canaveral-os-update.service";
 /// Starts the previous version again, and skips the present one from then on.
 const GO_BACK_UNIT: &str = "canaveral-os-go-back.service";
+/// Fetches what is chosen, and restarts the machine when that changes something.
+const RUNTIMES_UNIT: &str = "canaveral-os-runtimes.service";
+/// Present in a version of the system that has those.
+const RUNTIMES_FILE: &str = "usr/lib/canaveral-os/runtimes";
+/// The accepted choices of this start, one operation on each line, so that a
+/// repeated request does not bring back what somebody replaced since.
+const RUNTIMES_ACCEPTED: &str = "run/canaveral-os/runtimes-accepted";
+/// More than one late request can be about.
+const RUNTIMES_REMEMBERED: usize = 100;
+/// The chosen runtimes, one id on each line.
+const RUNTIMES_CHOICE: &str = "var/lib/canaveral-os/runtimes.conf";
+/// Says that somebody chose, also when it was the same again. The system takes it
+/// away when each of its versions knows.
+const RUNTIMES_AGAIN: &str = "var/lib/canaveral-os/runtimes.again";
+/// What the system says about them, with the description of each one.
+const RUNTIMES_REPORT: &str = "run/canaveral-os/runtimes.json";
+const RUNTIMES_REPORT_BYTES: u64 = 128 * 1024;
 /// Where the part of the system listens that changes the network.
 const NETWORK_SOCKET: &str = "run/canaveral-os/network.sock";
 /// What the updater and the health check of the system write.
@@ -77,6 +94,8 @@ const SETTINGS_LOCK: &str = "run/canaveral-os/update-settings.lock";
 /// Holds the operation that asked for a restart. It goes away with the
 /// restart, because it is in memory.
 const RESTARTS: &str = "run/canaveral-os/restart";
+/// Whoever asks for a restart or a shutdown holds it until that is on its way.
+const RESTART_LOCK: &str = "run/canaveral-os/restart.lock";
 /// A restart that did not happen by then never will, so another may be asked.
 const RESTART_WAIT: Duration = Duration::from_secs(300);
 const FILE_BYTES: u64 = 16 * 1024;
@@ -96,8 +115,15 @@ pub fn serve() -> io::Result<()> {
     let boundary = Boundary {
         root: Path::new("/"),
         start: |unit| {
+            // One that still fetches an earlier choice would not start again. To
+            // stop it halfway does no harm.
+            let verb = if unit == RUNTIMES_UNIT {
+                "restart"
+            } else {
+                "start"
+            };
             Command::new("/usr/bin/systemctl")
-                .args(["start", "--no-block", unit])
+                .args([verb, "--no-block", unit])
                 .env_clear()
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
@@ -160,6 +186,7 @@ where
             Request::Update(order) => self.update(order)?,
             Request::UpdateSettings(settings) => self.update_settings(&settings)?,
             Request::GoBack(order) => self.go_back(&order)?,
+            Request::ChooseRuntimes(choice) => self.choose_runtimes(&choice)?,
             Request::ShutDown(order) => self.stop(order, SHUT_DOWN_UNIT)?,
             Request::RestartService(order) => self.restart_service(&order)?,
             Request::Services {} => {
@@ -235,11 +262,22 @@ where
     }
 
     fn text(&self, name: &str) -> io::Result<String> {
+        self.text_up_to(name, FILE_BYTES)
+    }
+
+    fn text_up_to(&self, name: &str, bytes: u64) -> io::Result<String> {
         let mut text = String::new();
         fs::File::open(self.path(name))?
-            .take(FILE_BYTES)
+            .take(bytes)
             .read_to_string(&mut text)?;
         Ok(text)
+    }
+
+    fn text_if_there(&self, name: &str, bytes: u64) -> io::Result<Option<String>> {
+        match self.text_up_to(name, bytes) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            read => read.map(Some),
+        }
     }
 
     /// A report of another part of the system. `None` when it does not exist.
@@ -306,6 +344,15 @@ where
                 },
             }
         });
+        let runtimes = self.has_runtimes().then(|| {
+            self.runtimes().unwrap_or_else(|error| {
+                let _ = writeln!(
+                    io::stderr(),
+                    "canaverald: cannot read the runtimes: {error}"
+                );
+                Vec::new()
+            })
+        });
         Ok(System {
             name: "Canaveral OS".into(),
             version: plain(version, 64),
@@ -322,9 +369,11 @@ where
                         .iter()
                         .flat_map(|_| [UPDATE, UPDATE_SETTINGS, GO_BACK]),
                 )
+                .chain(runtimes.iter().map(|_| RUNTIMES))
                 .map(Into::into)
                 .collect(),
             updates,
+            runtimes,
         })
     }
 
@@ -335,7 +384,6 @@ where
             found => found?.modified()?.elapsed().unwrap_or_default(),
         };
         if age > RESTART_WAIT {
-            fs::remove_file(self.path(RESTARTS))?;
             return Ok(None);
         }
         self.text(RESTARTS).map(Some)
@@ -403,6 +451,9 @@ where
             return Ok(Answer::Changed);
         }
         let operation = order.operation_id.to_string();
+        // The system asks for a restart by itself with this lock.
+        let lock = fs::File::create(self.path(RESTART_LOCK))?;
+        lock.lock()?;
         if let Some(asked) = self.restart_asked()? {
             return Ok(if asked == operation {
                 Answer::Accepted
@@ -410,11 +461,8 @@ where
                 Answer::Busy
             });
         }
-        // Only one of two requests at the same time creates the file.
-        match fs::File::create_new(self.path(RESTARTS)) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(Answer::Busy),
-            file => file?.write_all(operation.as_bytes())?,
-        }
+        // One that did not happen can still be there.
+        fs::write(self.path(RESTARTS), &operation)?;
         if (self.start)(unit) {
             return Ok(Answer::Accepted);
         }
@@ -503,6 +551,132 @@ where
         // and the updater looks by itself later.
         (self.start)(LOOK_UNIT);
         Ok(Answer::Accepted)
+    }
+
+    /// A system that runs from memory has no runtimes.
+    fn has_runtimes(&self) -> bool {
+        self.path(RUNTIMES_FILE).exists()
+            && !self
+                .text("proc/cmdline")
+                .unwrap_or_default()
+                .split_whitespace()
+                .any(|word| word.starts_with("canaveral.state="))
+    }
+
+    fn runtimes(&self) -> io::Result<Vec<runtimes::Runtime>> {
+        let report = self.text_if_there(RUNTIMES_REPORT, RUNTIMES_REPORT_BYTES)?;
+        let choice = self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)?;
+        let memory = self.text("proc/meminfo").unwrap_or_default();
+        let memory = memory
+            .lines()
+            .find_map(|line| line.strip_prefix("MemTotal:"))
+            .and_then(|rest| rest.trim().strip_suffix(" kB")?.parse::<u64>().ok())
+            .ok_or(io::ErrorKind::InvalidData)?;
+        let space = nix::sys::statvfs::statvfs(&self.path("var"))?;
+        let has = runtimes::Has {
+            // The kernel has this on a machine where it can run guests.
+            virtualization: self.path("sys/class/misc/kvm").exists(),
+            memory: memory / 1024,
+            disk: space.blocks_available() * space.fragment_size() / (1 << 20),
+        };
+        Ok(runtimes::read(
+            report.as_deref().unwrap_or(r#"{"runtimes":[]}"#),
+            choice.as_deref(),
+            has,
+        )?)
+    }
+
+    fn choose_runtimes(&self, new: &runtimes::Choice) -> io::Result<Answer> {
+        if new.boot_id != self.boot_id()? {
+            return Ok(Answer::Changed);
+        }
+        if !self.has_runtimes() {
+            return Ok(Answer::Unsupported);
+        }
+        if !new.valid() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let lock = fs::File::create(self.path(SETTINGS_LOCK))?;
+        lock.lock()?;
+        let accepted = self
+            .text_if_there(RUNTIMES_ACCEPTED, FILE_BYTES)?
+            .unwrap_or_default();
+        let mut accepted: Vec<_> = accepted.lines().map(str::to_owned).collect();
+        let operation = new.operation_id.to_string();
+        if accepted.contains(&operation) {
+            return Ok(Answer::Accepted);
+        }
+        if self.restart_asked()?.is_some() {
+            return Ok(Answer::Busy);
+        }
+        let known = self.runtimes()?;
+        let old = self.text_if_there(RUNTIMES_CHOICE, FILE_BYTES)?;
+        // More than this reads would be lost.
+        if old
+            .as_ref()
+            .is_some_and(|old| old.len() as u64 >= FILE_BYTES)
+        {
+            return Ok(Answer::Refused);
+        }
+        match runtimes::is_chosen(&new.replaces, old.as_deref(), &known) {
+            Some(true) => {}
+            Some(false) => return Ok(Answer::Changed),
+            None => return Ok(Answer::Refused),
+        }
+        for id in &new.runtimes {
+            let Some(runtime) = known.iter().find(|runtime| runtime.id == *id) else {
+                return Ok(Answer::Unsuitable(format!(
+                    "{id}: The version that runs on this machine does not offer it."
+                )));
+            };
+            // One that stays can be what somebody repairs the machine for.
+            if let Some(why) = runtime.unavailable.as_ref().filter(|_| !runtime.chosen) {
+                let title = runtime.title.as_ref().unwrap_or(id);
+                return Ok(Answer::Unsuitable(format!("{title}: {why}")));
+            }
+        }
+        for runtime in &known {
+            // Also one that stops only at the restart that somebody put off.
+            if new.runtimes.contains(&runtime.id) || !(runtime.chosen || runtime.state == "active")
+            {
+                continue;
+            }
+            if let Some(what) = runtimes::populated(self.root, &runtime.id) {
+                let title = runtime.title.as_ref().unwrap_or(&runtime.id);
+                return Ok(Answer::InUse(format!(
+                    "{title}: {what} still runs on this machine. Drain the machine first."
+                )));
+            }
+        }
+        // An empty file is what a power cut leaves. An empty line means none.
+        let text = new.runtimes.join("\n") + "\n";
+        // An accepted choice before this one can still need it.
+        let noted = self.path(RUNTIMES_AGAIN).exists();
+        // In this order, so that the note is never about the old choice.
+        self.replace(RUNTIMES_CHOICE, &text)?;
+        if self.replace(RUNTIMES_AGAIN, "").is_ok() && (self.start)(RUNTIMES_UNIT) {
+            accepted.push(operation);
+            let first = accepted.len().saturating_sub(RUNTIMES_REMEMBERED);
+            self.replace(RUNTIMES_ACCEPTED, &(accepted[first..].join("\n") + "\n"))?;
+            return Ok(Answer::Accepted);
+        }
+        if !noted {
+            self.remove(RUNTIMES_AGAIN)?;
+        }
+        match old {
+            Some(old) => self.replace(RUNTIMES_CHOICE, &old)?,
+            None => self.remove(RUNTIMES_CHOICE)?,
+        }
+        Ok(Answer::Refused)
+    }
+
+    /// Takes a file away, if it is there, also from the disk.
+    fn remove(&self, name: &str) -> io::Result<()> {
+        let path = self.path(name);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => fs::File::open(path.parent().unwrap_or(self.root))?.sync_all(),
+        }
     }
 
     /// Replaces a file in one step, so that a power cut leaves the old or the
@@ -768,6 +942,157 @@ mod tests {
         );
         let left = fs::read_dir(file.parent().unwrap()).unwrap().count();
         assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn a_choice_of_runtimes_replaces_the_last_one_when_the_machine_can_have_it() {
+        let root = machine();
+        let write = |name: &str, text: &str| {
+            let path = root.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let works = RefCell::new(true);
+        let started = RefCell::new(Vec::new());
+        let boundary = Boundary {
+            root: root.path(),
+            read: nothing_read,
+            start: |unit| {
+                started.borrow_mut().push(unit);
+                *works.borrow()
+            },
+        };
+        let chosen = || -> Vec<String> {
+            let known = boundary.status().unwrap().runtimes.unwrap_or_default();
+            let chosen = known.into_iter().filter(|runtime| runtime.chosen);
+            chosen.map(|runtime| runtime.id).collect()
+        };
+        let operation = std::cell::Cell::new(0);
+        let replace = |boot, replaces, ids: &[&str]| {
+            operation.set(operation.get() + 1);
+            boundary.answer(Request::ChooseRuntimes(runtimes::Choice {
+                boot_id: boot,
+                operation_id: Uuid::from_u128(operation.get()),
+                replaces,
+                runtimes: ids.iter().map(|&id| id.into()).collect(),
+            }))
+        };
+        let choose = |boot, ids: &[&str]| replace(boot, chosen(), ids);
+        let file = || fs::read_to_string(root.path().join(RUNTIMES_CHOICE)).ok();
+        assert_eq!(choose(BOOT, &[]).unwrap(), Answer::Unsupported);
+        assert_eq!(boundary.status().unwrap().runtimes, None);
+
+        write(RUNTIMES_FILE, "");
+        write(
+            "proc/meminfo",
+            "MemTotal:        4096000 kB\nMemFree: 1 kB\n",
+        );
+        // Nothing is known before the machine looked at what its release offers.
+        assert_eq!(boundary.status().unwrap().runtimes, Some(Vec::new()));
+        write(
+            RUNTIMES_REPORT,
+            r#"{"schema":1,"runtimes":[
+                {"id":"containers","state":"available","description":{"title":"Containers","needs":{"memoryMiB":512}}},
+                {"id":"vms","state":"available","description":{"title":"Virtual machines","needs":{"virtualization":true}}}]}"#,
+        );
+        let status = boundary.status().unwrap();
+        assert!(status.valid());
+        assert!(status.actions.iter().any(|action| action == RUNTIMES));
+        assert!(choose(BOOT, &["a\nb"]).is_err());
+        assert_eq!(choose(Uuid::from_u128(2), &[]).unwrap(), Answer::Changed);
+        let Answer::Unsuitable(why) = choose(BOOT, &["gpu"]).unwrap() else {
+            panic!("a machine takes what its release does not offer");
+        };
+        assert!(why.starts_with("gpu: "));
+        let Answer::Unsuitable(why) = choose(BOOT, &["containers", "vms"]).unwrap() else {
+            panic!("a machine without virtualization takes virtual machines");
+        };
+        assert!(why.starts_with("Virtual machines: It needs hardware virtualization."));
+        *works.borrow_mut() = false;
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
+        assert_eq!(file(), None);
+        let again = root.path().join(RUNTIMES_AGAIN);
+        assert!(!again.exists());
+        *works.borrow_mut() = true;
+        fs::create_dir_all(root.path().join("sys/class/misc/kvm")).unwrap();
+        started.borrow_mut().clear();
+        assert_eq!(
+            choose(BOOT, &["containers", "vms"]).unwrap(),
+            Answer::Accepted
+        );
+        assert_eq!(file().unwrap(), "containers\nvms\n");
+        assert!(again.exists());
+        *works.borrow_mut() = false;
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
+        assert!(again.exists());
+        *works.borrow_mut() = true;
+        started.borrow_mut().pop();
+        // A note that cannot be written takes the choice back too.
+        fs::remove_file(&again).unwrap();
+        fs::create_dir(&again).unwrap();
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
+        assert_eq!(file().unwrap(), "containers\nvms\n");
+        fs::remove_dir(&again).unwrap();
+        assert_eq!(*started.borrow(), [RUNTIMES_UNIT]);
+        let chosen = boundary.status().unwrap().runtimes.unwrap();
+        assert!(chosen.iter().all(|runtime| runtime.chosen));
+
+        // Somebody who saw another choice does not undo this one.
+        for seen in [&[][..], &["containers"], &["containers", "gpu"]] {
+            let seen = seen.iter().map(|&id| id.into()).collect();
+            assert_eq!(
+                replace(BOOT, seen, &["containers"]).unwrap(),
+                Answer::Changed
+            );
+        }
+        assert_eq!(file().unwrap(), "containers\nvms\n");
+        let long = "containers\nvms\n".to_owned() + &"\n".repeat(FILE_BYTES as usize) + "late\n";
+        write(RUNTIMES_CHOICE, &long);
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Refused);
+        write(RUNTIMES_CHOICE, "containers\nvms\n");
+
+        // One that is chosen can stay while somebody repairs the machine for it.
+        let kvm = root.path().join("sys/class/misc/kvm");
+        fs::remove_dir(&kvm).unwrap();
+        let known = boundary.status().unwrap().runtimes.unwrap();
+        assert!(known[1].chosen && known[1].unavailable.is_some());
+        assert_eq!(
+            choose(BOOT, &["containers", "vms"]).unwrap(),
+            Answer::Accepted
+        );
+        fs::create_dir_all(&kvm).unwrap();
+
+        // What still runs something stays, and the other one can go.
+        let guests = "sys/fs/cgroup/canaveral.slice/canaveral-vm.slice/cgroup.events";
+        write(guests, "populated 1\nfrozen 0\n");
+        let Answer::InUse(why) = choose(BOOT, &["containers"]).unwrap() else {
+            panic!("a virtual machine lost what it runs in");
+        };
+        assert!(why.contains("A virtual machine still runs"), "{why}");
+        assert_eq!(choose(BOOT, &["vms"]).unwrap(), Answer::Accepted);
+        write(guests, "populated 0\nfrozen 0\n");
+        assert_eq!(choose(BOOT, &[]).unwrap(), Answer::Accepted);
+        // An empty file would keep what was chosen.
+        assert_eq!(file().unwrap(), "\n");
+
+        // A late repeat does not bring back what was replaced since.
+        let before = operation.get();
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Accepted);
+        assert_eq!(choose(BOOT, &[]).unwrap(), Answer::Accepted);
+        started.borrow_mut().clear();
+        operation.set(before);
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Accepted);
+        assert_eq!(file().unwrap(), "\n");
+        assert!(started.borrow().is_empty());
+        operation.set(before + 2);
+
+        fs::write(root.path().join(RESTARTS), "").unwrap();
+        assert_eq!(choose(BOOT, &["vms"]).unwrap(), Answer::Busy);
+        // The accepted one still says so while its own restart is near.
+        operation.set(before);
+        assert_eq!(choose(BOOT, &["containers"]).unwrap(), Answer::Accepted);
+        write("proc/cmdline", "ro canaveral.state=disk\n");
+        assert_eq!(boundary.status().unwrap().runtimes, None);
     }
 
     #[test]

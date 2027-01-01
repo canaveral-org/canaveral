@@ -37,7 +37,16 @@ A machine looks for updates itself, once it follows a track. Its choices are in 
 
 ## Optional runtimes
 
-A runtime is an extra part of the system that a machine only gets when somebody chooses it. This is for machines with the system on a disk. `/var/lib/canaveral-os/runtimes.conf` has the ids, one on each line. Write it in one step, so that a power cut leaves the old choice or the new one:
+A runtime is an extra part of the system that a machine only gets when somebody chooses it. This is for machines with the system on a disk. An operator sees and chooses them in the Console, in the technical part of a machine, or with the command line:
+
+```sh
+canaveral node runtimes NODE
+canaveral node choose-runtimes NODE --runtime ID...
+```
+
+A choice replaces the one before, and `--none` takes all of them away. The machine refuses a runtime that it lacks something for and says what. It also keeps one that something still uses, so drain the machine before you take a runtime away, and undrain it after the restart. What runs containers or virtual machines only goes through the cluster, not with `--direct`.
+
+The choice is in `/var/lib/canaveral-os/runtimes.conf`, one id on each line. To change it on the machine itself, write it in one step, so that a power cut leaves the old choice or the new one:
 
 ```sh
 cd /var/lib/canaveral-os
@@ -45,7 +54,7 @@ printf '%s\n' ID... > runtimes.new && sync runtimes.new && mv runtimes.new runti
 systemctl start canaveral-os-runtimes.service
 ```
 
-To choose none, remove the file and start the service. It fetches them and restarts the machine, unless `update.conf` says `restart=no`. Without ids it only shows what the release offers. `/run/canaveral-os/runtimes.json` says what is available, chosen, active or failed, and why.
+This skips the checks above. To choose none, write one empty line. The service fetches them and restarts the machine, unless `update.conf` says `restart=no`. Without ids it only shows what the release offers. The updater does that too when it looks for a release. `/run/canaveral-os/runtimes.json` says what is available, chosen, active or failed, and why.
 
 A release has two files for each runtime and kind of machine: `runtime-ID-ARCH.raw` and its description `runtime-ID-ARCH.json`. The image is a system extension in EROFS for exactly that release. It has files only in `/usr/lib/canaveral-runtimes/ID`, and units with the name `canaveral-runtime-ID`. At each start the machine starts `canaveral-runtime-ID.service` and then runs `check` from that folder, if they are there. The service has to stay up, unless it is a oneshot unit. The system names no runtime, so a new one does not change it. `lab/runtime.sh` makes an example.
 

@@ -153,6 +153,26 @@ pub(super) enum Node {
         #[arg(long)]
         take_older: bool,
     },
+    /// Show what a machine with Canaveral OS can have besides its system, such
+    /// as the runtime for containers, and why it cannot have or use one.
+    Runtimes {
+        node_id: Uuid,
+    },
+    /// Choose the runtimes of a machine with Canaveral OS. This replaces the
+    /// earlier choice, so name those that stay too. The machine fetches them
+    /// and restarts when something changes. Work on it stops; drain it first
+    /// to move that away. A runtime only goes from a drained machine that
+    /// holds no work for it. Undrain it after that restart, not before.
+    ChooseRuntimes {
+        #[command(flatten)]
+        machine: Machine,
+        /// The id of a runtime that `node runtimes` showed. Repeat it for more.
+        #[arg(long, required_unless_present = "none")]
+        runtime: Vec<String>,
+        /// Have no runtime at all.
+        #[arg(long, conflicts_with = "runtime")]
+        none: bool,
+    },
     /// Start the previous version of a machine with Canaveral OS again. It
     /// restarts, and does not install the present version again by itself.
     GoBack {
@@ -435,9 +455,10 @@ async fn once_as<T: 'static>(
     };
     match receipt["outcome"].as_str() {
         Some("accepted") => Ok(receipt),
-        Some("changed" | "unsupported" | "busy" | "refused" | "undelivered") => {
-            Err(Failure::Machine(receipt))
-        }
+        Some(
+            "changed" | "unsupported" | "busy" | "refused" | "unsuitable" | "in_use"
+            | "undelivered",
+        ) => Err(Failure::Machine(receipt)),
         // The machine may do it, or may have done it.
         _ => Err(Failure::Uncertain {
             operation_id: Some(id),
@@ -449,6 +470,26 @@ async fn once_as<T: 'static>(
             to: None,
             led: Default::default(),
         }),
+    }
+}
+
+/// The runtimes of a machine, as its system reported them.
+async fn runtimes(api: &Api, node: Uuid) -> Result<Value, Failure> {
+    let report = api.send(api.client.get_node_system(node)).await?;
+    match &report["system"]["runtimes"] {
+        Value::Array(runtimes) => Ok(json!({
+            "nodeId": node,
+            "state": report["state"],
+            "reportedAt": report["reportedAt"],
+            "bootId": report["system"]["bootId"],
+            "items": runtimes,
+        })),
+        _ if report["system"].is_null() => Err(local(
+            "this machine has not reported its operating system. Only Canaveral OS has runtimes to choose",
+        )),
+        _ => Err(local(
+            "the operating system of this machine has no runtimes to choose. A newer version of Canaveral OS may have them",
+        )),
     }
 }
 
@@ -506,6 +547,8 @@ async fn report(api: &Api, node: Uuid, path: &Path) -> Result<Value, Failure> {
     Ok(json!({ "file": path, "bytes": text.len() }))
 }
 
+const NOT_REPORTED: &str = "this machine has not reported its operating system in the last minute, so nothing was sent. See: canaveral node system";
+
 enum Ask {
     Restart,
     ShutDown,
@@ -513,6 +556,7 @@ enum Ask {
     /// With the rest of the body.
     Settings(Value),
     GoBack(Value),
+    Runtimes(Value),
 }
 
 impl Machine {
@@ -530,9 +574,7 @@ impl Machine {
                     .as_str()
                     .filter(|_| report["state"] == "current")
                     .and_then(|id| id.parse().ok())
-                    .ok_or(local(
-                        "this machine has not reported its operating system in the last minute, so nothing was sent. See: canaveral node system",
-                    ))
+                    .ok_or(local(NOT_REPORTED))
             }
         }
     }
@@ -551,6 +593,7 @@ impl Machine {
             Ask::ShutDown => client.shut_down_node(node, Body::raw(body(json!({})))),
             Ask::Update => client.update_node_system(node, Body::raw(body(json!({})))),
             Ask::Settings(rest) => client.set_node_update_settings(node, Body::raw(body(rest))),
+            Ask::Runtimes(rest) => client.set_node_runtimes(node, Body::raw(body(rest))),
             Ask::GoBack(rest) => client.go_back_node_system(node, Body::raw(body(rest))),
         };
         once(api, call, Start::Machine(boot_id)).await
@@ -662,6 +705,50 @@ pub(super) static NODES: Listing = Listing {
     empty: "No nodes.",
 };
 
+static RUNTIMES: Listing = Listing {
+    columns: &[
+        ("ID", |runtime| Cell::of(&runtime["id"])),
+        ("NAME", |runtime| Cell::of(&runtime["title"])),
+        ("STATE", |runtime| {
+            let state = runtime["state"].as_str();
+            let tone = match state {
+                Some("active") => Tone::Good,
+                Some("failed") => Tone::Bad,
+                Some("chosen") => Tone::Waiting,
+                _ => Tone::Plain,
+            };
+            match &runtime["unavailable"] {
+                Value::Null if state == Some("chosen") => {
+                    Cell::toned("starts with the next restart", tone)
+                }
+                Value::Null if state == Some("available") && runtime["chosen"] == true => {
+                    Cell::new("not downloaded yet")
+                }
+                Value::Null => Cell::toned(render::words(&runtime["state"]), tone),
+                _ => Cell::new("not available"),
+            }
+        }),
+        ("CHOSEN", |runtime| {
+            Cell::new(if runtime["chosen"] == true {
+                "yes"
+            } else {
+                "no"
+            })
+        }),
+        ("WHY", |runtime| {
+            // What the machine lacks can be why the runtime does not work.
+            let both = [&runtime["unavailable"], &runtime["reason"]];
+            let both: Vec<&str> = both.into_iter().filter_map(Value::as_str).collect();
+            if both.is_empty() {
+                Cell::of(&Value::Null)
+            } else {
+                Cell::new(both.join(" "))
+            }
+        }),
+    ],
+    empty: "The machine has found no runtimes that it can have. It looks again when it looks for an update, and for that it has to follow a track. See: canaveral node update-settings",
+};
+
 static JOIN_TOKENS: Listing = Listing {
     columns: &[
         ("NAME", |token| Cell::of(&token["name"])),
@@ -713,6 +800,7 @@ impl Node {
     pub(super) fn listing(&self) -> Option<&'static Listing> {
         match self {
             Self::List { .. } => Some(&NODES),
+            Self::Runtimes { .. } => Some(&RUNTIMES),
             Self::Maintenance | Self::Upgrade(_) => Some(&super::upgrade::MACHINES),
             _ => None,
         }
@@ -722,6 +810,7 @@ impl Node {
     fn machine(&self) -> Option<Uuid> {
         match self {
             Self::System { node_id }
+            | Self::Runtimes { node_id }
             | Self::Services { node_id }
             | Self::RestartService { node_id, .. }
             | Self::Log { node_id, .. }
@@ -733,6 +822,7 @@ impl Node {
             | Self::ShutDown(machine)
             | Self::UpdateSystem(machine)
             | Self::UpdateSettings { machine, .. }
+            | Self::ChooseRuntimes { machine, .. }
             | Self::NetworkSettings { machine, .. }
             | Self::GoBack { machine, .. } => Some(machine.node_id),
             _ => None,
@@ -900,6 +990,46 @@ impl Node {
                     rest["takeOlder"] = json!(true);
                 }
                 return machine.ask(api, Ask::Settings(rest)).await;
+            }
+            Self::Runtimes { node_id } => return runtimes(api, node_id).await,
+            Self::ChooseRuntimes {
+                mut machine,
+                runtime,
+                none: _,
+            } => {
+                // Nothing that somebody else chose meanwhile is lost.
+                let known = runtimes(api, machine.node_id).await?;
+                if known["state"] != "current" {
+                    return Err(local(NOT_REPORTED));
+                }
+                let replaces: Vec<_> = known["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|runtime| runtime["chosen"] == true)
+                    .map(|runtime| &runtime["id"])
+                    .collect();
+                // Without the first answer, a repeat cannot tell a choice that
+                // somebody made since from the one that it was to replace.
+                let same = replaces.len() == runtime.len()
+                    && runtime.iter().all(|id| replaces.iter().any(|it| *it == id));
+                // With the same one the machine knows whether it took that request.
+                if api.operation_id.is_some() && !same {
+                    return Err(local(
+                        "this machine has another choice now than that request asked for, so nothing was sent. Look with canaveral node runtimes, and choose again without --operation-id",
+                    ));
+                }
+                // The choice is for the start that showed what it replaces. A
+                // repeat has to name the start of the first request.
+                if machine.boot_id.is_none() && api.operation_id.is_none() {
+                    machine.boot_id = known["bootId"].as_str().and_then(|id| id.parse().ok());
+                }
+                let rest = json!({ "replaces": replaces, "runtimes": runtime });
+                let mut receipt = machine.ask(api, Ask::Runtimes(rest)).await?;
+                receipt["message"] = json!(
+                    "The machine fetches what it does not have yet. The choice counts from its next start."
+                );
+                return Ok(receipt);
             }
             Self::GoBack { machine, version } => {
                 let rest = json!({ "version": version });
@@ -1202,6 +1332,142 @@ mod tests {
             assert_eq!(failure.exit_code(), 2, "{wrong}");
         }
         assert_eq!(fake.requests().len(), before);
+    }
+
+    #[tokio::test]
+    async fn runtimes_are_shown_with_the_reason_and_chosen_as_a_whole() {
+        #[derive(clap::Parser)]
+        struct Line {
+            #[command(subcommand)]
+            node: Node,
+        }
+        let parse = |line: &str| {
+            <Line as clap::Parser>::try_parse_from(line.split(' ')).map(|line| line.node)
+        };
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let show = || Node::Runtimes { node_id: NODE };
+        let report = |system: Value| {
+            let report = json!({"nodeId": NODE, "now": 1, "state": "current", "system": system});
+            FakeResponse::new(200, report)
+        };
+        fake.reply(
+            "getNodeSystem",
+            report(json!({"bootId": BOOT, "runtimes": [
+                {"id": "containers", "title": "Containers", "state": "failed", "chosen": true, "reason": "Its check failed."},
+                {"id": "vms", "title": "Virtual machines", "state": "available", "chosen": false, "unavailable": "It needs hardware virtualization."},
+            ]})),
+        );
+        let shown = show().run(&api).await.unwrap();
+        let table = show().listing().unwrap();
+        let cells = |item: &Value| -> Vec<String> {
+            table
+                .columns
+                .iter()
+                .map(|(_, cell)| cell(item).text().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            cells(&shown["items"][0]),
+            [
+                "containers",
+                "Containers",
+                "failed",
+                "yes",
+                "Its check failed."
+            ]
+        );
+        assert_eq!(
+            cells(&shown["items"][1]),
+            [
+                "vms",
+                "Virtual machines",
+                "not available",
+                "no",
+                "It needs hardware virtualization."
+            ]
+        );
+        let waits = json!({"state": "chosen", "chosen": true});
+        assert_eq!(cells(&waits)[2], "starts with the next restart");
+        let new = json!({"state": "available", "chosen": true});
+        assert_eq!(cells(&new)[2], "not downloaded yet");
+        let both = json!({"reason": "Its check failed.", "unavailable": "It needs more."});
+        assert_eq!(cells(&both)[4], "It needs more. Its check failed.");
+        // An older system has none, which is not the same as an empty list.
+        fake.reply("getNodeSystem", report(json!({"bootId": BOOT})));
+        assert_eq!(show().run(&api).await.unwrap_err().exit_code(), 2);
+
+        let machine = format!("{NODE} --boot-id {BOOT}");
+        for (options, chosen) in [
+            (
+                "--runtime containers --runtime vms",
+                json!(["containers", "vms"]),
+            ),
+            ("--none", json!([])),
+        ] {
+            let seen = json!([{"id": "vms", "chosen": true}, {"id": "gpu", "chosen": false}]);
+            fake.reply("getNodeSystem", report(json!({"runtimes": seen})));
+            fake.reply("setNodeRuntimes", receipt("accepted"));
+            let node = parse(&format!("node choose-runtimes {options} {machine}"));
+            let said = node.ok().unwrap().run(&api).await.unwrap();
+            assert!(said["message"].as_str().unwrap().contains("next start"));
+            let body = json!({"bootId": BOOT, "replaces": ["vms"], "runtimes": chosen});
+            assert_eq!(fake.requests().pop().unwrap().body, body);
+        }
+        // One report says both what is chosen and which start it is for.
+        fake.reply(
+            "getNodeSystem",
+            report(json!({"bootId": BOOT, "runtimes": []})),
+        );
+        fake.reply("setNodeRuntimes", receipt("accepted"));
+        let node = parse(&format!("node choose-runtimes --none {NODE}"));
+        node.ok().unwrap().run(&api).await.unwrap();
+        let body = json!({"bootId": BOOT, "replaces": [], "runtimes": []});
+        assert_eq!(fake.requests().pop().unwrap().body, body);
+        // What nobody can compare is not sent.
+        let old =
+            json!({"nodeId": NODE, "now": 1, "state": "outdated", "system": {"runtimes": []}});
+        for unknown in [report(json!({"bootId": BOOT})), FakeResponse::new(200, old)] {
+            fake.reply("getNodeSystem", unknown);
+            let node = parse(&format!("node choose-runtimes --none {machine}"));
+            assert!(node.ok().unwrap().run(&api).await.is_err());
+            assert_eq!(fake.requests().pop().unwrap().operation, "getNodeSystem");
+        }
+        // A repeat does not undo what somebody chose since the first request.
+        let mut again = fake_api(&fake, directory.path());
+        again.operation_id = Some(BOOT);
+        for (now, done) in [("vms", true), ("gpu", false)] {
+            let seen = json!([{"id": now, "chosen": true}]);
+            fake.reply("getNodeSystem", report(json!({"runtimes": seen})));
+            let last = if done {
+                fake.reply("setNodeRuntimes", receipt("accepted"));
+                "setNodeRuntimes"
+            } else {
+                "getNodeSystem"
+            };
+            let node = parse(&format!("node choose-runtimes --runtime vms {machine}"));
+            assert_eq!(node.ok().unwrap().run(&again).await.is_ok(), done);
+            assert_eq!(fake.requests().pop().unwrap().operation, last);
+        }
+        // After a restart the machine no longer knows the first request.
+        fake.reply(
+            "getNodeSystem",
+            report(json!({"bootId": BOOT, "runtimes": [{"id": "vms", "chosen": true}]})),
+        );
+        let node = parse(&format!("node choose-runtimes --runtime vms {NODE}"));
+        assert!(node.ok().unwrap().run(&again).await.is_err());
+        assert_eq!(fake.requests().pop().unwrap().operation, "getNodeSystem");
+        for outcome in ["in_use", "unsuitable"] {
+            fake.reply("setNodeRuntimes", receipt(outcome));
+            fake.reply("getNodeSystem", report(json!({"runtimes": []})));
+            let node = parse(&format!("node choose-runtimes --none {machine}"));
+            let failure = node.ok().unwrap().run(&api).await.unwrap_err();
+            assert_eq!(failure.exit_code(), 5);
+        }
+        for wrong in ["", " --none --runtime containers"] {
+            assert!(parse(&format!("node choose-runtimes {machine}{wrong}")).is_err());
+        }
     }
 
     #[tokio::test]

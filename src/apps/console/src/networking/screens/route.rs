@@ -386,7 +386,7 @@ impl RouteScreen {
         let (place, reload) = (self.place(), self.reload());
         let change = Change {
             // The API also accepts a check that finds no proof.
-            outcome: Some(words::checked),
+            outcome: Some(|answer| Ok(words::checked(answer))),
             ..Change::new(
                 words::VERIFY_TITLE,
                 words::VERIFY_INTRO,

@@ -1,18 +1,22 @@
 #!/bin/sh
-# Inspect a checked image without running anything from it.
+# Inspect a checked image without running anything from it. With "later" it is for
+# another start, and an image of the same runtime can be in /usr now.
 set -eu
 id=$1 version=$2 arch=$3 raw=$4
-mountpoint=$5
+mountpoint=$5 when=${6:-now}
 mount -t erofs -o loop,ro,nosuid,nodev,noexec "$raw" "$mountpoint"
 trap 'cd /; umount "$mountpoint"' EXIT
+# Without this the end by a signal leaves it mounted.
+trap 'exit 1' INT TERM
 cd "$mountpoint"
 release=./usr/lib/extension-release.d/extension-release.canaveral-runtime-$id
 [ -f "$release" ] && [ ! -L "$release" ]
 # Do not read the file as shell code.
 [ "$(cat "$release")" = "$(printf 'ID=debian\nSYSEXT_LEVEL=%s\nARCHITECTURE=%s\n' "$version" "$arch")" ]
 find . -exec sh -ec '
-  id=$1 release=$2
-  shift 2
+  id=$1 release=$2 when=$3
+  shift 3
+  free() { [ "$when" = later ] || { [ ! -e "$1" ] && [ ! -L "$1" ]; }; }
   for path do
     [ ! -L "$path" ] && [ ! -u "$path" ] && [ ! -g "$path" ] || exit 1
     case $path in
@@ -21,13 +25,13 @@ find . -exec sh -ec '
       ./usr/lib/canaveral-runtimes|./usr/lib/canaveral-runtimes/"$id")
         [ -n "$(find "$path" -maxdepth 0 -type d -uid 0 -gid 0 -perm 0755 -print)" ] && [ ! -L "${path#.}" ] ;;
       ./usr/lib/canaveral-runtimes/"$id"/*)
-        { [ -d "$path" ] || [ -f "$path" ]; } && [ ! -e "${path#.}" ] && [ ! -L "${path#.}" ] ;;
+        { [ -d "$path" ] || [ -f "$path" ]; } && free "${path#.}" ;;
       "$release"|./usr/lib/systemd/system/canaveral-runtime-"$id".*)
-        [ -f "$path" ] && [ ! -e "${path#.}" ] && [ ! -L "${path#.}" ] ;;
+        [ -f "$path" ] && free "${path#.}" ;;
       *) exit 1 ;;
     esac || exit 1
   done
-' sh "$id" "$release" {} +
+' sh "$id" "$release" "$when" {} +
 # Overlay attributes can hide files even when their names are allowed.
 # GNU tar lists extended attributes and ACLs next to the file permissions.
 LC_ALL=C tar --xattrs --xattrs-include='*' --acls --selinux -cvvf /dev/null . >"$mountpoint.list" 2>"$mountpoint.errors"

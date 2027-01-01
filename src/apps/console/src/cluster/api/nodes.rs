@@ -8,7 +8,7 @@ use canaveral_sdk::{
     compose_join_string, generate_credential,
     types::{
         ControlSetReport, Id, JoinMaterial, JoinToken, Node, NodeDefaults, NodeIdentityPatch,
-        NodePlacementPut, NodeUsage,
+        NodePlacementPut, NodeRuntimeChoice, NodeSystem, NodeUsage,
     },
 };
 use gpui_kit::{App, Entity};
@@ -136,6 +136,27 @@ pub fn set_draining(
         Some(ErrorCode::VersionConflict),
         cx,
     ))
+}
+
+/// Chooses all the runtimes of a machine: `setNodeRuntimes`, for the start
+/// that `live` read, instead of the choice that somebody saw. Then that is read again.
+pub fn choose_runtimes(
+    live: &Entity<Live<NodeSystem>>,
+    id: Id,
+    boot_id: Id,
+    replaces: Vec<String>,
+    runtimes: Vec<String>,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let call = client(cx)?.set_node_runtimes(
+        id,
+        NodeRuntimeChoice {
+            boot_id,
+            replaces,
+            runtimes,
+        },
+    );
+    Ok(send(call, vec![again(live)], false, None, cx))
 }
 
 /// Removes a node: `removeNode`, on the version that `live` read, with

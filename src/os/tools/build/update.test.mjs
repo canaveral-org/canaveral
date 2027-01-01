@@ -109,7 +109,8 @@ function machine(t) {
   const list = (...names) =>
     write('list', names.map((name) => `${'0'.repeat(64)}  ${name}\n`).join(''));
   const update = (...args) => {
-    for (const name of ['installed', 'restarts']) {
+    // The last restart happened, or did not.
+    for (const name of ['installed', 'restarts', 'run/canaveral-os/restart']) {
       rmSync(join(dir, name), { force: true });
     }
     const { status, stderr } = spawnSync('sh', ['update', ...args], {
@@ -695,6 +696,57 @@ test('disk updates stage chosen runtimes before asking sysupdate to install a bo
   assert.equal(result.restarts, false);
 });
 
+test('runtimes that somebody chooses during the download of an update come with it', (t) => {
+  const { dir, write, settings, list, update, read } = machine(t);
+  settings(['track=dev', 'restart=no']);
+  list('canaveral-dev_20261228.1.boot-x86-64.efi', future);
+  const conf = 'var/canaveral-os/runtimes.conf';
+  const ids = 'var/canaveral-os/runtimes/20261228.1/next';
+  write(
+    'os/runtimes',
+    `#!/bin/sh\n[ "$1" = --stage ] || exit 0\ncat ${conf} >> staged\n! grep -q missing ${conf} || { echo "It is missing."; exit 1; }\nmkdir -p ${ids}\n{ [ ! -e other ] || cat other; rm -f other; cat ${conf}; } | head -n 1 > ${ids}/ids\n`,
+    0o755,
+  );
+  const download = (choice) =>
+    write(
+      'systemd-sysupdate',
+      `#!/bin/sh\necho "$*" > installed\necho ${choice} > ${conf}\n: > efi/EFI/Linux/canaveral_20261228.1+3-0.efi\n`,
+      0o755,
+    );
+  write(conf, 'first\n');
+  download('missing');
+  let result = update();
+  assert.match(result.report.message, /is not installed\. It is missing\./, result.says);
+  assert.throws(() => read('efi/EFI/Linux/canaveral_20261228.1+3-0.efi'));
+
+  write(conf, 'first\n');
+  write('staged');
+  download('second');
+  result = update();
+  assert.match(result.report.message, /is installed and starts/, result.says);
+  assert.equal(read('staged'), 'first\nsecond\n');
+
+  // Somebody had another choice just while it was fetched.
+  rmSync(join(dir, 'efi/EFI/Linux/canaveral_20261228.1+3-0.efi'));
+  write(conf, 'first\n');
+  write('staged');
+  write('other', 'second\n');
+  download('first');
+  result = update();
+  assert.match(result.report.message, /is installed and starts/, result.says);
+  assert.equal(read('staged'), 'first\nfirst\n');
+
+  // The same once more is a choice too, for what was set aside.
+  rmSync(join(dir, 'efi/EFI/Linux/canaveral_20261228.1+3-0.efi'));
+  write('staged');
+  const again = 'var/canaveral-os/runtimes.again';
+  write('os/runtimes', `${read('os/runtimes')}rm -f ${again}\n`, 0o755);
+  download(`first > ${again}; echo first`);
+  result = update();
+  assert.match(result.report.message, /is installed and starts/, result.says);
+  assert.equal(read('staged'), 'first\nfirst\n');
+});
+
 test('a machine that had runtimes stages them for an update, also when nothing is chosen any more', (t) => {
   const { settings, write, list, update, read } = machine(t);
   settings(['track=dev', 'restart=no']);
@@ -702,7 +754,8 @@ test('a machine that had runtimes stages them for an update, also when nothing i
   write('os/runtimes', '#!/bin/sh\necho "$*" >> runtime-stage\n', 0o755);
   write('var/canaveral-os/runtimes/20261227.4/file');
   assert.equal(update().installs, '20261228.1');
-  assert.match(read('runtime-stage'), /^--stage 20261228\.1\n/);
+  // It first finds out what the running release offers.
+  assert.match(read('runtime-stage'), /^--offer\n--stage 20261228\.1\n/);
 });
 
 test('a release that waits for the restart is not called missing when it lacks a new choice', (t) => {
@@ -753,4 +806,74 @@ test('an older release that somebody asks for comes without the runtimes that it
   const { installs, report, says } = update();
   assert.equal(installs, '20261226.1', says);
   assert.match(report.message, /is installed and .*has no runtime marker\./);
+});
+
+test('a look for an update also finds out which runtimes the release offers, and waits for none', (t) => {
+  const { settings, write, list, disk, update, read } = machine(t);
+  settings(['track=dev', 'restart=no']);
+  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
+  write('os/runtimes', '#!/bin/sh\necho "$*" >> runtime-stage\nexit 1\n', 0o755);
+  const { report, status } = update();
+  assert.deepEqual([status, report.state], [0, 'idle']);
+  assert.equal(read('runtime-stage'), '--offer\n');
+  // A system that runs from memory has none.
+  write('cmdline', 'canaveral.state=disk\n');
+  disk('20261227.4');
+  list('canaveral-dev_20261227.4.memory-x86-64.efi', future);
+  assert.equal(update().status, 0);
+  assert.equal(read('runtime-stage'), '--offer\n');
+});
+
+test('a release that waits gets the runtimes of today before somebody starts it', (t) => {
+  const { settings, write, list, disk, update, read } = machine(t);
+  settings(['track=dev']);
+  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
+  disk('20261227.4', '20261228.1+3-0');
+  write('var/canaveral-os/runtimes.conf', 'marker\n');
+  write(
+    'os/runtimes',
+    '#!/bin/sh\necho "$*" >> runtime-stage\n[ "$1" != --stage ] || { echo "It has no marker."; exit 1; }\n',
+    0o755,
+  );
+  const { report, restarts, says } = update('--now');
+  assert.match(report.message, /20261228\.1 is installed and starts.* It has no marker\./, says);
+  assert.ok(restarts);
+  assert.equal(read('runtime-stage'), '--offer\n--stage 20261228.1\n');
+});
+
+test('a choice that comes while a waiting release is prepared counts for its start', (t) => {
+  const { settings, write, list, disk, update, read } = machine(t);
+  settings(['track=dev']);
+  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
+  disk('20261227.4', '20261228.1+3-0');
+  const conf = 'var/canaveral-os/runtimes.conf';
+  const ids = 'var/canaveral-os/runtimes/20261228.1/next';
+  write(conf, 'first\n');
+  // The second one comes after the first was fetched.
+  write(
+    'os/runtimes',
+    `#!/bin/sh\n[ "$1" = --stage ] || exit 0\ncat ${conf} >> staged\nmkdir -p ${ids}\ncat ${conf} > ${ids}/ids\necho second > ${conf}\n`,
+    0o755,
+  );
+  const { restarts, says } = update('--now');
+  assert.ok(restarts, says);
+  assert.equal(read('staged'), 'first\nsecond\n');
+});
+
+test('a choice that never stays the same does not restart the machine', (t) => {
+  const { settings, write, list, disk, update } = machine(t);
+  settings(['track=dev']);
+  list('canaveral-dev_20261227.4.boot-x86-64.efi', future);
+  disk('20261227.4', '20261228.1+3-0');
+  const conf = 'var/canaveral-os/runtimes.conf';
+  write(conf, 'first\n');
+  write(
+    'os/runtimes',
+    `#!/bin/sh\n[ "$1" != --stage ] || echo more >> ${conf}-\n[ ! -e ${conf}- ] || sed "s/$/$(wc -l < ${conf}-)/" ${conf}- > ${conf}\n`,
+    0o755,
+  );
+  const { report, restarts, says } = update('--now');
+  assert.equal(restarts, false, says);
+  assert.equal(report.state, 'restart-needed');
+  assert.match(report.message, /kept changing/);
 });

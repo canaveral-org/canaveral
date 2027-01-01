@@ -20,6 +20,7 @@ pub mod details;
 #[cfg(any(target_os = "linux", test))]
 mod look;
 pub mod network;
+pub mod runtimes;
 
 use details::LogRequest;
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,7 @@ pub enum Request {
     Update(Order),
     UpdateSettings(UpdateSettings),
     GoBack(GoBack),
+    ChooseRuntimes(runtimes::Choice),
     ShutDown(Order),
     RestartService(ServiceOrder),
     Services {},
@@ -84,6 +86,7 @@ impl Request {
             Self::Status {} | Self::Restart(_) | Self::Update(_) => None,
             Self::UpdateSettings(_) => Some(UPDATE_SETTINGS),
             Self::GoBack(_) => Some(GO_BACK),
+            Self::ChooseRuntimes(_) => Some(RUNTIMES),
             Self::ShutDown(_) => Some(SHUT_DOWN),
             Self::RestartService(_) => Some(RESTART_SERVICE),
             Self::Services {} => Some(SERVICES),
@@ -98,6 +101,7 @@ pub const RESTART: &str = "restart";
 pub const UPDATE: &str = "update";
 pub const UPDATE_SETTINGS: &str = "update-settings";
 pub const GO_BACK: &str = "go-back";
+pub const RUNTIMES: &str = "runtimes";
 pub const SHUT_DOWN: &str = "shut-down";
 pub const RESTART_SERVICE: &str = "restart-service";
 pub const SERVICES: &str = "services";
@@ -232,6 +236,10 @@ pub enum Answer {
     /// The machine is about to restart, or still tries other settings.
     Busy,
     Refused,
+    /// This machine cannot have what was chosen, with the reason.
+    Unsuitable(String),
+    /// What was no longer chosen still runs something.
+    InUse(String),
     Services(Vec<details::Service>),
     Log(details::Log),
     Hardware(Box<details::Hardware>),
@@ -247,6 +255,9 @@ impl Answer {
             (Self::Log(log), Request::Log(_)) => log.valid(),
             (Self::Hardware(hardware), Request::Hardware {}) => hardware.valid(),
             (Self::Network(network), Request::Network {}) => network.valid(),
+            (Self::Unsuitable(why) | Self::InUse(why), Request::ChooseRuntimes(_)) => {
+                fits(why, 1024)
+            }
             (Self::Unsupported | Self::Refused, _) => true,
             (Self::Accepted | Self::Changed | Self::Busy, request) => !request.looks(),
             _ => false,
@@ -268,6 +279,9 @@ pub struct System {
     pub actions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<Updates>,
+    /// Absent when this version of the system has none to choose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtimes: Option<Vec<runtimes::Runtime>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -318,6 +332,9 @@ impl System {
             && self.actions.len() <= 32
             && self.actions.iter().all(|action| fits(action, 64))
             && sentence(&self.health.message)
+            && self.runtimes.as_ref().is_none_or(|runtimes| {
+                runtimes.len() <= runtimes::MOST && runtimes.iter().all(runtimes::Runtime::valid)
+            })
             && self.updates.as_ref().is_none_or(|updates| {
                 fits(&updates.state, 64)
                     && updates.night_hours.is_none_or(Hours::valid)
@@ -387,6 +404,7 @@ pub(crate) mod tests {
             restarting: false,
             actions: vec![RESTART.into()],
             updates: None,
+            runtimes: None,
         }
     }
 

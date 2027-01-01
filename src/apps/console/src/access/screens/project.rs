@@ -398,8 +398,8 @@ impl ProjectScreen {
                         "key-may-connect",
                     ])
                     .map(|(action, id)| CheckSpec {
-                        id,
-                        label: words::action(action),
+                        id: id.into(),
+                        label: words::action(action).into(),
                         checked: false,
                     })
                     .collect(),

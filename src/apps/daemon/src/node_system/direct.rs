@@ -468,6 +468,28 @@ mod tests {
         let answer = answer.unwrap();
         assert!(answer.contains(r#""outcome":"unsupported""#), "{answer}");
 
+        // Only the cluster knows what still needs the one for containers.
+        for (replaces, outcome) in [
+            (r#"["containers"]"#, "in_use"),
+            (r#"["marker"]"#, "unsupported"),
+        ] {
+            let body = format!(
+                r#"{{"bootId":"{}","replaces":{replaces},"runtimes":[]}}"#,
+                Uuid::from_u128(7)
+            );
+            let choose = format!(
+                "PUT {own}/runtimes HTTP/1.1\r\nHost: machine\r\nConnection: close\r\n\
+                 Operation-Id: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                Uuid::from_u128(9),
+                body.len(),
+            );
+            let answer = ask(address, 2, &choose).await.unwrap();
+            assert!(
+                answer.contains(&format!(r#""outcome":"{outcome}""#)),
+                "{answer}"
+            );
+        }
+
         let other = Uuid::from_u128(1);
         for path in [
             format!("/api/v1/nodes/{other}/system"),

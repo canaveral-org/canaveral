@@ -12,6 +12,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -69,7 +70,12 @@ function machine(t) {
       0o755,
     );
   }
-  write('usr/lib/canaveral-os/runtime-image', '#!/bin/sh\n[ "$(cat "$4")" = "$1 $2 $3" ]\n', 0o755);
+  // One that is in /usr already has the same files as the system.
+  write(
+    'usr/lib/canaveral-os/runtime-image',
+    `#!/bin/sh\n[ "$(cat "$4")" = "$1 $2 $3" ] && { [ "$6" = later ] || [ ! -e "${dir}/merged-$1" ]; }\n`,
+    0o755,
+  );
   write('usr/lib/canaveral-os/tracks/dev/folder', 'dev-1\n');
   write('usr/lib/canaveral-os/update-source', 'http://lab\n');
   write(
@@ -1441,4 +1447,366 @@ test('a choice that changes during the download counts', (t) => {
   box.write('swap', `echo b > ${box.dir}/var/lib/canaveral-os/runtimes.conf\n`);
   box.fetch('1');
   assert.deepEqual(box.boot('1').offered, ['b']);
+});
+
+test('a machine where nothing is chosen learns what it can choose, and fetches none of it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  const offer = () => {
+    rmSync(join(box.dir, 'asked'), { force: true });
+    const { status, stderr } = box.run('1', '--offer');
+    assert.equal(status, 0, stderr);
+    return existsSync(join(box.dir, 'asked')) ? box.read('asked') : '';
+  };
+  // The server lacks a description, so the next look asks for that one again.
+  const lacks = join(box.dir, 'server', box.name('1', 'b', 'json'));
+  rmSync(lacks);
+  offer();
+  assert.deepEqual(box.states(), { a: 'available' });
+  box.publish({ 1: ['a', 'b'] });
+  assert.ok(!offer().includes('.raw'));
+  assert.deepEqual(box.states(), { a: 'available', b: 'available' });
+  assert.equal(offer(), '');
+  assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+  // It still knows after a start, without the server.
+  rmSync(join(box.dir, 'server'), { recursive: true });
+  assert.deepEqual(box.boot('1'), {
+    offered: [],
+    result: 0,
+    states: { a: 'available', b: 'available' },
+  });
+  assert.equal(offer(), '');
+});
+
+test('a machine learns what it can choose once its track has its release', (t) => {
+  const box = machine(t);
+  box.publish({ 2: ['a'] });
+  const offer = () => assert.equal(box.run('1', '--offer').status, 0);
+  offer();
+  assert.deepEqual(box.states(), {});
+  // A start in between does not settle it either.
+  box.boot('1');
+  offer();
+  assert.deepEqual(box.states(), {});
+  box.publish({ 1: ['a'], 2: ['a'] });
+  offer();
+  assert.deepEqual(box.states(), { a: 'available' });
+});
+
+test('a look at what is offered leaves a choice to whoever made it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  const asked = () => existsSync(join(box.dir, 'asked-systemd'));
+  const offer = () => assert.equal(box.run('1', '--offer').status, 0);
+  offer();
+  assert.equal(box.set('1', 'next'), null);
+  assert.ok(!existsSync(join(box.dir, 'asked')) && !asked());
+  // When the fetch failed, for example without a server, it starts again.
+  box.write('state-canaveral-os-runtimes.service', 'ActiveState=failed\n');
+  offer();
+  assert.equal(box.read('asked-systemd'), 'start --no-block canaveral-os-runtimes.service\n');
+  const again = (expected) => {
+    rmSync(join(box.dir, 'asked-systemd'), { force: true });
+    offer();
+    assert.equal(asked(), expected);
+  };
+  box.fetch('1');
+  again(false);
+  // A release that waits for the next start also has to have it.
+  const waits = 'efi/EFI/Linux/canaveral_2+3-0.efi';
+  box.write(waits);
+  again(true);
+  rmSync(join(box.dir, waits));
+  again(false);
+  // So does the description of another one that is on offer.
+  box.publish({ 1: ['a', 'b'] });
+  rmSync(join(box.store, '1'), { recursive: true });
+  rmSync(join(box.dir, 'server', box.name('1', 'b', 'json')));
+  box.fetch('1');
+  assert.deepEqual(box.states(), { a: 'chosen' });
+  again(false);
+  // That starts no fetch, which would also ask for the restart once more.
+  box.publish({ 1: ['a', 'b'] });
+  again(false);
+  assert.deepEqual(box.states(), { a: 'chosen', b: 'available' });
+});
+
+test('a new choice of what was set aside is tried again for a release that waits', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  const has = () => existsSync(join(box.store, '2/next', box.name('2', 'a', 'raw')));
+  const looks = () => {
+    rmSync(join(box.dir, 'asked-systemd'), { force: true });
+    assert.equal(box.run('1', '--offer').status, 0);
+    return existsSync(join(box.dir, 'asked-systemd'));
+  };
+  box.write('state-canaveral-os-runtimes.service', 'ActiveState=failed\n');
+  const image = join(box.dir, 'server', box.name('2', 'a', 'raw'));
+  rmSync(image);
+  assert.equal(box.run('1').status, 1);
+  assert.ok(!existsSync(join(box.store, 'aside')) && !has());
+  // A restart now would start the one that lacks it, so nobody is told otherwise.
+  assert.match(box.states().a, /Runtime a did not arrive.* Release 2 is installed/);
+  // The ids are the same. So only the note says that this one lacks something.
+  assert.ok(looks());
+  // A start without it in between does not take the choice back.
+  box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
+  box.publish({ 1: ['a'], 2: ['a'] });
+  const { status, stderr } = box.run('1');
+  assert.equal(status, 0, stderr);
+  assert.ok(has() && !existsSync(join(box.store, 'aside')));
+  assert.equal(box.states().a, 'chosen');
+  assert.ok(!looks());
+});
+
+test('a release that waits and cannot get one of the new runtimes gets none of them', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b', 'c'], 2: ['a', 'b', 'c'] });
+  box.choose('a');
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  assert.equal(box.run('1').status, 0);
+  box.choose('a', 'b', 'c');
+  rmSync(join(box.dir, 'server', box.name('2', 'c', 'raw')));
+  assert.equal(box.run('1').status, 1);
+  const { a, b, c } = box.states();
+  assert.equal(a, 'chosen');
+  for (const lost of [b, c]) {
+    assert.match(lost, /Runtime c did not arrive.* Release 2 is installed/);
+  }
+});
+
+test('a new runtime that came with one that did not arrive does not start either', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  const image = join(box.dir, 'server', box.name('1', 'b', 'raw'));
+  rmSync(image);
+  assert.equal(box.run('1').status, 1);
+  for (const lost of Object.values(box.states())) {
+    assert.match(lost, /Runtime b did not arrive/);
+  }
+});
+
+test('whoever chooses can take the choice back before an update sees it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  const note = 'var/lib/canaveral-os/runtimes.again';
+  box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
+  box.write(note);
+  // The lock is free once the one who chose is done, which took the note away.
+  box.write('bin/flock', `#!/bin/sh\nrm -f ${box.dir}/${note}\n`, 0o755);
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  assert.ok(existsSync(join(box.store, 'aside')));
+  assert.ok(!existsSync(join(box.store, '1/again')));
+});
+
+test('a choice that somebody takes back after the fetch restarts nothing', (t) => {
+  for (const change of ['echo a > runtimes.conf', ': > runtimes.again']) {
+    const box = machine(t);
+    box.publish({ 1: ['a', 'b'] });
+    box.choose('a', 'b');
+    // The lock that comes after the list is published is the one of the restart.
+    box.write(
+      'bin/flock',
+      `#!/bin/sh
+grep -q '"state":"chosen"' ${box.dir}/run/canaveral-os/runtimes.json 2>/dev/null || exit 0
+cd ${box.dir}/var/lib/canaveral-os && ${change}
+`,
+      0o755,
+    );
+    const { status, stderr } = box.run('1');
+    assert.equal(status, 0, stderr);
+    assert.match(stderr, /the choice changed meanwhile/);
+    assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+  }
+});
+
+test('a shutdown that somebody asked for stays one when a fetch ends', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  const asked = () => existsSync(join(box.dir, 'asked-systemd'));
+  const marker = 'run/canaveral-os/restart';
+  box.write(marker, 'an operation');
+  assert.equal(box.run('1').status, 0);
+  assert.ok(!asked());
+  assert.equal(box.read(marker), 'an operation');
+  // It did not happen.
+  const before = Date.now() / 1000 - 600;
+  utimesSync(join(box.dir, marker), before, before);
+  assert.equal(box.run('1').status, 0);
+  assert.ok(asked());
+  assert.equal(box.read(marker), 'runtimes\n');
+});
+
+test('a staged runtime that was damaged does not start with the next restart', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  assert.equal(box.run('1').status, 0);
+  const list = join(box.dir, 'server/SHA256SUMS');
+  rmSync(list);
+  // Without the server it still has the whole one.
+  assert.equal(box.run('1').status, 0);
+  assert.equal(box.states().a, 'chosen');
+  writeFileSync(join(box.store, '1/next', box.name('1', 'a', 'raw')), 'damaged');
+  assert.equal(box.run('1').status, 1);
+  assert.match(box.states().a, /did not send the signed list/);
+});
+
+test('one damaged runtime takes the others of its set with it, as the next start does', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b', 'c'] });
+  box.choose('c');
+  box.fetch('1');
+  box.boot('1');
+  box.choose('a', 'b', 'c');
+  box.fetch('1');
+  rmSync(join(box.dir, 'server/SHA256SUMS'));
+  writeFileSync(join(box.store, '1/next', box.name('1', 'a', 'raw')), 'damaged');
+  assert.equal(box.run('1').status, 1);
+  const { a, b, c } = box.states();
+  assert.match(a, /did not send the signed list/);
+  assert.match(b, /did not send the signed list/);
+  assert.equal(c, 'active');
+  assert.deepEqual(box.boot('1').offered, ['c']);
+});
+
+test('a runtime that the staged list of ids lost does not start with the next restart', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b', 'd'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  writeFileSync(join(box.store, '1/next/ids'), 'a\n');
+  box.choose('a', 'b', 'd');
+  rmSync(join(box.dir, 'server/SHA256SUMS'));
+  assert.equal(box.run('1').status, 1);
+  const { a, b, d } = box.states();
+  assert.equal(a, 'chosen');
+  assert.match(b, /did not send the signed list/);
+  assert.match(d, /did not send the signed list/);
+  assert.deepEqual(box.boot('1').offered, ['a']);
+});
+
+test('what the last good set of a waiting release leaves out is not promised', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b', 'c'], 2: ['a', 'b', 'c'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  breaks(box, 'b', '1');
+  // It works without b, which stays in the good set as one that did not.
+  box.boot('1');
+  box.boot('1');
+  assert.deepEqual(box.boot('1').offered, ['a']);
+  assert.equal(box.set('1', 'good'), box.set('1', 'next'));
+  box.boot('2');
+  // Someone goes back to 1, and chooses while it waits.
+  rmSync(join(box.dir, 'efi/EFI/Linux/canaveral_1.efi'));
+  box.write('efi/EFI/Linux/canaveral_1+3-0.efi');
+  box.choose('a', 'b', 'c');
+  box.write('var/lib/canaveral-os/runtimes.again');
+  rmSync(join(box.dir, 'server', box.name('1', 'c', 'raw')));
+  assert.equal(box.run('2').status, 1);
+  const { b, c } = box.states();
+  assert.match(c, /Runtime c did not arrive/);
+  assert.match(b, /Runtime c did not arrive/);
+});
+
+test('a runtime for another kind of machine restarts nothing', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  const list = join(box.dir, 'server/SHA256SUMS');
+  const other = 'b 1 arm64\n';
+  const image = join(box.dir, 'server', box.name('1', 'b', 'raw'));
+  const changed = readFileSync(list, 'utf8').replace(sum(readFileSync(image)), sum(other));
+  writeFileSync(image, other);
+  writeFileSync(list, changed);
+  writeFileSync(`${list}.gpg`, [sum(changed), ...good, ''].join('\n'));
+  box.choose('a', 'b');
+  assert.equal(box.run('1').status, 1);
+  for (const lost of Object.values(box.states())) {
+    assert.match(lost, /Runtime b is made for something else/);
+  }
+  assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+});
+
+test('a runtime that works now does not take a new one with it after a failed fetch', (t) => {
+  const box = machine(t);
+  box.write('var/lib/canaveral-os/update.conf', 'track=dev\nrestart=no\n');
+  box.publish({ 1: ['a', 'b', 'c'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  box.write('merged-a');
+  box.choose('a', 'b');
+  assert.equal(box.run('1').status, 0);
+  box.choose('a', 'b', 'c');
+  rmSync(join(box.dir, 'server', box.name('1', 'c', 'raw')));
+  assert.equal(box.run('1').status, 1);
+  const { a, b, c } = box.states();
+  assert.deepEqual([a, b], ['active', 'chosen']);
+  assert.match(c, /Runtime c did not arrive/);
+});
+
+test('a runtime starts with the next restart only once the release of that start has it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  assert.equal(box.run('1', '--offer').status, 0);
+  box.write('efi/EFI/Linux/canaveral_2+3-0.efi');
+  const pull = box.read('usr/lib/systemd/systemd-pull');
+  const during = join(box.dir, 'during');
+  box.write(
+    'usr/lib/systemd/systemd-pull',
+    pull.replace(
+      '\n',
+      `\ncase "$4" in *_2.runtime-a*.raw) cat ${box.dir}/run/canaveral-os/runtimes.json > ${during} || : > ${during} ;; esac\n`,
+    ),
+    0o755,
+  );
+  assert.equal(box.run('1').status, 0);
+  assert.ok(existsSync(during) && !box.read('during').includes('"chosen"'));
+  assert.equal(box.states().a, 'chosen');
+});
+
+test('an update that holds the lock also takes a new choice of what was set aside', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.write('var/lib/canaveral-os/runtimes/aside', 'a\n');
+  const has = (version) =>
+    existsSync(join(box.store, version, 'next', box.name(version, 'a', 'raw')));
+  const stage = () => assert.equal(box.run('1', '--stage', '2').status, 0);
+  stage();
+  assert.ok(!has('2'));
+  box.write('var/lib/canaveral-os/runtimes.again');
+  stage();
+  assert.ok(has('2') && !existsSync(join(box.store, 'aside')));
+  assert.ok(!existsSync(join(box.dir, 'var/lib/canaveral-os/runtimes.again')));
+  // The running one still has to have it, when its own fetch never began.
+  box.write('state-canaveral-os-runtimes.service', 'ActiveState=inactive\n');
+  assert.equal(box.run('1', '--offer').status, 0);
+  assert.ok(existsSync(join(box.dir, 'asked-systemd')));
+  assert.equal(box.run('1').status, 0);
+  assert.ok(has('1'));
+});
+
+test('an update does not wait for the offer of its release when nothing is chosen', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] }, { expires: '2000-01-01' });
+  const { status, stdout, stderr } = box.run('1', '--stage', '2');
+  assert.deepEqual([status, stdout], [0, '']);
+  assert.match(stderr, /no longer valid/);
+  box.choose('a');
+  assert.equal(box.run('1', '--stage', '2').status, 1);
 });

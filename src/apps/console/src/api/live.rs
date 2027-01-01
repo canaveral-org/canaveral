@@ -21,10 +21,11 @@ use canaveral_sdk::{
         ControlSetReport, DatabaseResource, DatabaseStatusPhase, EphemeralPlacement,
         EphemeralPolicy, EphemeralQueue, EphemeralRequest, GrantCandidate, HostnameStatus, Id,
         IngressStatus, Installation, InstallationDiagnostics, JoinMaterial, JoinToken, Node,
-        NodeDefaults, NodeUsage, Organisation, OrganisationListItem, OrganisationMember,
-        PermanentReplicaState, PermanentState, PlacementExplanation, Project, ProjectKey,
-        ProjectMember, ProjectRoleChange, RemotePlacementStep, RouteResource, SecretResource,
-        ServiceMetrics, ServiceResource, SetupAudit, ShownApps, VmResource, VolumeResource,
+        NodeDefaults, NodeSystem, NodeUsage, Organisation, OrganisationListItem,
+        OrganisationMember, PermanentReplicaState, PermanentState, PlacementExplanation, Project,
+        ProjectKey, ProjectMember, ProjectRoleChange, RemotePlacementStep, RouteResource,
+        SecretResource, ServiceMetrics, ServiceResource, SetupAudit, ShownApps, VmResource,
+        VolumeResource,
     },
 };
 use gpui_kit::{
@@ -967,6 +968,18 @@ pub fn node_usage(id: Id, cx: &mut App) -> Entity<Live<NodeUsage>> {
         Live::call(
             move |client| client.get_node_usage(id),
             |value| serde_json::from_value::<NodeUsage>(value).ok(),
+            |_| false,
+            cx,
+        )
+    })
+}
+
+/// What the operating system of a machine says about itself: `getNodeSystem`.
+pub fn node_system(id: Id, cx: &mut App) -> Entity<Live<NodeSystem>> {
+    cx.new(|cx| {
+        Live::call(
+            move |client| client.get_node_system(id),
+            |value| serde_json::from_value::<NodeSystem>(value).ok(),
             |_| false,
             cx,
         )

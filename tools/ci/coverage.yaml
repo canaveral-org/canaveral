@@ -9714,6 +9714,7 @@ coverage:
           - nodes::an_edit_on_an_old_version_says_so_and_reads_again
           - nodes::a_removal_says_why_it_was_refused
           - nodes::a_machine_is_emptied_and_used_again
+          - nodes::an_operator_chooses_the_runtimes_of_a_machine
           - cluster_map::emptying_a_machine_says_what_moves_and_what_stops
           - cluster_map::a_virtual_machine_with_a_disk_is_not_promised_another_machine
           - cluster_map::the_map_says_how_full_each_machine_is_and_what_runs_there
@@ -13971,6 +13972,8 @@ coverage:
       - api:getNodeNetwork
       - api:setNodeNetwork
       - api:keepNodeNetwork
+      - api:setNodeRuntimes
+      - query:NodeWork
       - feature:node-system-boundary
       - cli:node system
       - cli:node restart
@@ -13986,6 +13989,8 @@ coverage:
       - cli:node network-settings
       - cli:node network-keep
       - cli:node report
+      - cli:node runtimes
+      - cli:node choose-runtimes
       - feature:node-direct-access
     checks:
       - job: core/foundation
@@ -14014,6 +14019,9 @@ coverage:
           - canaverald::node_system::boundary::tests::a_log_and_the_hardware_come_from_fixed_programs
           - canaverald::node_system::boundary::tests::a_machine_that_shuts_down_takes_no_restart
           - canaverald::node_system::boundary::tests::network_settings_go_to_the_part_that_tries_them
+          - canaverald::node_system::boundary::tests::a_choice_of_runtimes_replaces_the_last_one_when_the_machine_can_have_it
+          - canaverald::node_system::runtimes::tests::a_choice_is_a_short_list_of_different_ids
+          - canaverald::node_system::runtimes::machine::tests::a_machine_says_what_it_lacks_for_a_runtime
           - canaverald::node_system::network::tests::network_settings_have_one_form
           - canaverald::node_system::network::tests::a_newer_machine_can_say_more_about_its_network
           - canaverald::node_system::details::tests::only_one_service_can_be_named
@@ -14044,6 +14052,10 @@ coverage:
           - canaveral-bin::cli::direct::tests::keys_are_for_one_machine_and_an_unknown_one_lists_the_others
           - canaveral-bin::cli::direct::tests::an_address_gets_the_port_of_the_machine
           - canaveral-bin::cli::cluster::tests::a_machine_that_is_off_was_asked_nothing
+          - canaveral-bin::cli::cluster::tests::runtimes_are_shown_with_the_reason_and_chosen_as_a_whole
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_host_says_what_it_holds_until_that_is_gone
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage

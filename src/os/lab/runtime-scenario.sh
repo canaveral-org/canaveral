@@ -102,7 +102,7 @@ node_install "$node"
 node_start "$node"
 booted 1 0
 follow_by_hand dev
-run "test ! -e $status && test ! -e $store" || die "a machine without runtimes has something of them"
+run "test ! -e $own" || die "a machine without a choice has a runtime"
 run "sha256sum /efi/EFI/Linux/canaveral_1.efi /usr/lib/os-release > $state/before && echo intact > $state/data" || die "cannot write"
 
 step "Nothing is chosen, and the machine shows what it can choose"
@@ -188,11 +188,15 @@ for damage in changed unsigned release track; do
 done
 
 step "Another kind of machine, and a file between those of the system"
-choose marker bad-arch bad-path
+for other in bad-arch bad-path; do
+  write_choice marker "$other"
+  if run "$fetch" 180; then die "the machine takes $other"; fi
+  is "$other" failed
+  expect "the reason is there" "$out" "Runtime $other is made for something else"
+done
+active 1 marker
 restart 1
 active 1 marker
-refused bad-arch "made for something else"
-refused bad-path "outside its own folder"
 run "test ! -e /usr/bin/outside-runtime" || die "a runtime changed the system"
 
 step "A machine that cannot write does not try a new runtime"

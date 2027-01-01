@@ -5,6 +5,9 @@
 #   runtimes                   fetch what is chosen for the running release
 #   runtimes --stage VERSION   the same for a release that an update brings.
 #                              Prints the reason when that is not possible
+#   runtimes --offer           only find out what the running release offers, on a
+#                              machine where nothing is chosen. Starts the fetch
+#                              again when one did not bring what is chosen
 #   runtimes --prune VERSION...   forget what belongs to any other release
 #   runtimes --prepare         offer the checked ones to systemd-sysext
 #   runtimes --health trial|working   try the active ones
@@ -23,6 +26,8 @@
 # /var/lib/canaveral-os/runtimes/aside has the untested ones that did not work.
 # They stay off in every release, until someone chooses again. VERSION/aside has
 # those that are only blamed for what another one did in a release that failed.
+# /var/lib/canaveral-os/runtimes.again is there when somebody chose, until this
+# wrote VERSION/again for each release. That one goes when the release has it all.
 #
 # /run/canaveral-os/runtimes.json says what is offered and what became of it.
 set -eu
@@ -34,6 +39,7 @@ run=/run/canaveral-os
 boot=/efi/EFI/Linux
 store=$state/runtimes
 choice=$state/runtimes.conf
+asked=$state/runtimes.again
 # What this start found out.
 live=$run/runtimes
 # shellcheck source=/dev/null
@@ -162,6 +168,8 @@ listed() { grep -q "^[0-9a-f]\{64\}  $(echo "$1" | sed 's/\./\\./g')\$" "$list";
 checked() {                                                                        # SET FILE
   [ -f "$1/$2" ] && grep -Fqx "$(sha256sum <"$1/$2" | cut -d ' ' -f 1)  $2" "$list"
 }
+# A track can get this release later, and only then its list says what it offers.
+has_release() { grep -q "^[0-9a-f]\{64\}  $(echo "canaveral-${track}_$version" | sed 's/\./\\./g')\." "$list"; }
 offered() { sed -n "s/^[0-9a-f]\{64\}  $(file_of '\([a-z0-9-]*\)' json | sed 's/\./\\./g')\$/\1/p" "$list"; }
 
 fetch() { /usr/lib/systemd/systemd-pull raw --direct --verify=no "$folder/$1" - >"$new/$1"; }
@@ -180,6 +188,7 @@ get() {
 reuse() { # all|needed
   for old in "$at"/set.*; do
     [ "$old" != "$new" ] && signed "$old" || continue
+    [ "$1" = needed ] || has_release || continue
     names=
     for id in $(offered); do
       name=$(file_of "$id" json)
@@ -248,13 +257,20 @@ stage() {
   # What is set aside stays chosen, and an update does not depend on it.
   needed=
   for id in $chosen; do
-    [ "$again" = false ] && is_aside "$id" "$version" && ! proven "$base" "$id" || needed="$needed $id"
+    [ "$again" = false ] && [ ! -e "$at/again" ] && is_aside "$id" "$version" && ! proven "$base" "$id" ||
+      needed="$needed $id"
   done
   followed=$(setting track)
   why="This machine cannot write the runtimes to its disk."
   make_room
   mkdir -p "$at" && new=$(mktemp -d "$at/set.XXXXXXXX") || return 1
   reuse all || download || reuse needed || return 1
+  # The next start would refuse it, and no workload has to stop for that.
+  mkdir -p "$work/image"
+  for id in $needed; do
+    bad=$id why="Runtime $id is made for something else, or has files outside its own folder."
+    "$here/runtime-image" "$id" "$version" "$arch" "$new/$(file_of "$id" raw)" "$work/image" later || return 1
+  done
   bad=
   why="This machine cannot write the runtimes to its disk."
   printf '%s\n' "$chosen" >"$new/ids" || return 1
@@ -279,15 +295,82 @@ stage() {
   fi
   exec 8>&-
   [ "$result" = 0 ] || return "$result"
+  if [ "$again" = true ] || [ -e "$at/again" ]; then
+    rm -f "${store:?}/aside" "${store:?}"/*/aside "${at:?}/again" && sync -f "$store" || say "what was set aside stays aside"
+  fi
   tidy
+}
+# A new choice is for every release, also when a fetch fails or never begins. What
+# is set aside is so for all of them, so they also get it back together.
+renew() {
+  # Whoever chooses holds this lock, and takes the note back when nothing came of it.
+  exec 8>"$run/update-settings.lock"
+  flock 8
+  pass_on || :
+  exec 8>&-
+}
+pass_on() {
+  asks=$again
+  [ ! -e "$asked" ] || asks=true
+  for release in "$running" "$version" $(waiting); do [ ! -e "$store/$release/again" ] || asks=true; done
+  [ "$asks" = true ] || return 0
+  for release in "$running" "$version" $(waiting); do
+    mkdir -p "$store/$release" && true >"$store/$release/again" && sync -f "$store/$release" || return 1
+  done
+  rm -f "$asked"
+}
+# The ids that the next start of release $version offers, as `prepare` chooses: with
+# one damaged file it takes the last set that worked, and only without such a set
+# what is left.
+starting() (
+  # At that start it is the running one.
+  running=$version good=$(named good)
+  for set in "$(named next)" "$good"; do
+    [ -n "$set" ] && signed "$at/$set" && wanted=$(ids "$at/$set/ids") || continue
+    if now=$(choices); then wanted=$(kept "$wanted" "$now"); fi
+    whole=true offers=
+    for id in $wanted; do
+      if sidelined "$id" "$set"; then
+        :
+      elif checked "$at/$set" "$(file_of "$id" raw)"; then
+        offers="$offers $id"
+      else
+        whole=false
+      fi
+    done
+    if [ "$whole" = true ] || [ -z "$good" ] || [ "$set" = "$good" ]; then
+      echo "$offers"; return 0
+    fi
+  done
+)
+# After a failed fetch release $version starts with what it got before, and with
+# nothing of this fetch, also when only one of them did not arrive. One that had
+# its own problem before keeps that, unless this fetch failed because of it.
+missing() { # ID...
+  offers=$(starting)
+  for id; do
+    ! has "$id" "$live/active" || continue
+    case " $offers " in *" $id "*) continue ;; esac
+    case " $bad " in
+      *" $id "*) ;;
+      *) ! grep -q "^$id " "$live/problems" || continue ;;
+    esac
+    problem "$id" "$why"
+  done
 }
 
 # Show the descriptions in SET, when it is signed.
 describe() {
   signed "$1" || return 1
   mkdir -p "$live/descriptions"
+  rm -f "$live/lacking"
+  has_release || echo "release $version" >>"$live/lacking"
   for id in $(offered); do
-    ! checked "$1" "$(file_of "$id" json)" || cat "$1/$(file_of "$id" json)" >"$live/descriptions/$id"
+    if checked "$1" "$(file_of "$id" json)"; then
+      cat "$1/$(file_of "$id" json)" >"$live/descriptions/$id"
+    else
+      echo "$id" >>"$live/lacking"
+    fi
   done
 }
 report() { # the chosen ids
@@ -742,12 +825,13 @@ waiting() {
     [ "${file%%+*}" = "$running" ] || echo "${file%%+*}"
   done
 }
-stage_again() { # until the choice stays the same
-  while :; do
+stage_again() { # until the choice stays the same, or 2 when it never does
+  for _ in 1 2 3 4 5; do
     result=0
     stage || result=$?
     [ "$result" = 2 ] || return "$result"
   done
+  return 2
 }
 fetch_chosen() {
   exec 9>"$run/update.lock"
@@ -761,35 +845,80 @@ fetch_chosen() {
   if [ "$again" = true ] && [ -e "$choice" ] && [ ! -s "$choice" ]; then
     echo >>"$choice" && sync -f "$choice" || :
   fi
+  renew
   if ! stage_again; then
     say "$why"
     [ -z "$new" ] || describe "$new" || :
     # Nothing changed for the others.
     for id in $chosen; do printf '%s\n' "$before" | grep "^$id " >>"$live/problems" || :; done
-    for id in ${bad:-${needed-$chosen}}; do has "$id" "$live/active" || problem "$id" "$why"; done
+    # shellcheck disable=SC2086 # one word for each id
+    missing ${needed-$chosen}
     report "$chosen"
     exit 1
-  fi
-  if [ "$again" = true ]; then
-    rm -f "${store:?}/aside" "${store:?}"/*/aside && sync -f "$store" || say "what was set aside stays aside"
   fi
   for id in $chosen; do
     case " $needed " in *" $id "*) ;; *) printf '%s\n' "$before" | grep "^$id " >>"$live/problems" || : ;; esac
   done
   describe "$at/$(named next)" || :
-  report "$chosen"
   # shellcheck disable=SC2086 # one word for each id
   wanted=$(printf '%s\n' $needed)
   for version in $(waiting); do
     stage_again || {
-      say "$why Release $version is installed and starts at the next restart."; exit 1
+      why="$why Release $version is installed and starts at the next restart."
+      say "$why"
+      # shellcheck disable=SC2086 # one word for each id
+      missing $needed
+      report "$chosen"
+      exit 1
     }
   done
+  # Only now the next start has them, whichever release that is of.
+  report "$chosen"
+  # From here on nobody can choose until the restart is on its way.
+  exec 8>"$run/update-settings.lock"
+  flock 8
+  if [ -e "$asked" ] || ! now=$(choices) || [ "$now" != "$(ids "$store/$running/next/ids")" ]; then
+    say "the choice changed meanwhile, and another fetch follows"; exit 0
+  fi
   if [ "$wanted" = "$(sort -u "$live/active")" ]; then
     say "nothing has to change"; exit 0
   fi
   say "the chosen runtimes start at the next restart"
   "$here/request-restart" runtimes
+}
+# Whether a fetch did not bring what is chosen, for this release or one that
+# waits for the next start.
+behind() {
+  [ ! -e "$asked" ] || return 0
+  for release in "$running" $(waiting); do
+    [ ! -e "$store/$release/again" ] && [ "$chosen" = "$(ids "$store/$release/next/ids")" ] || return 0
+  done
+  return 1
+}
+# Nobody can choose what the machine does not show. The updater holds its lock and
+# runs this each time. The files of a release stay the same, so once is enough.
+show_offer() {
+  chosen=$(choices) || return 0
+  mkdir -p "$live"
+  if behind; then
+    # The server was away when someone chose, or after a power cut.
+    case $(systemctl show -p ActiveState canaveral-os-runtimes.service) in
+      *=inactive | *=failed)
+        true >"$live/by-itself" && systemctl start --no-block canaveral-os-runtimes.service ||
+          rm -f "$live/by-itself"
+        ;;
+    esac
+    return 0
+  fi
+  # A description can still be missing. That needs no restart.
+  [ ! -d "$live/descriptions" ] || [ -e "$live/lacking" ] || return 0
+  for file in problems active; do [ -e "$live/$file" ] || : >"$live/$file"; done
+  stage || {
+    say "$why"
+    return 0
+  }
+  describe "$at/$(named next)" || :
+  report "$chosen"
 }
 
 action=${1:-}
@@ -824,12 +953,20 @@ case $action in
   '') fetch_chosen ;;
   --stage)
     version=$1
-    stage || {
+    renew
+    stage_again || {
+      # A machine without runtimes takes an update also when it cannot learn what
+      # the new release offers.
+      if now=$(choices) && [ -z "$now" ]; then
+        say "$why"
+        exit 0
+      fi
       echo "$why"; exit 1
     }
     ;;
+  --offer) show_offer ;;
   --prepare) [ ! -d "$at" ] || prepare ;;
   *)
-    sed -n '5,10p' "$0" >&2; exit 2
+    sed -n '5,13p' "$0" >&2; exit 2
     ;;
 esac

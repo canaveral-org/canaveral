@@ -46,6 +46,14 @@ pub struct WorkRef {
     pub resources: Resources,
 }
 
+/// What one machine holds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeldWork {
+    /// Whether it takes no new work.
+    pub draining: bool,
+    pub work: Vec<WorkRef>,
+}
+
 /// What a higher priority request has asked this work to do.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

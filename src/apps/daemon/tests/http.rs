@@ -1984,6 +1984,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "bootId": id(1), "track": "stable", "install": "night",
             "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
         })),
+        "setNodeRuntimes" => {
+            Some(json!({"bootId": id(1), "replaces": [], "runtimes": ["containers"]}))
+        }
         "goBackNodeSystem" => Some(json!({"bootId": id(1), "version": "6"})),
         "setNodeNetwork" => Some(json!({
             "bootId": id(1), "settings": {"port": "52:54:00:12:34:56"},
@@ -3340,6 +3343,7 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                         | "restartNode"
                         | "updateNodeSystem"
                         | "setNodeUpdateSettings"
+                        | "setNodeRuntimes"
                         | "goBackNodeSystem"
                         | "shutDownNode"
                         | "listNodeServices"
@@ -3406,6 +3410,7 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                             | "restartNode"
                             | "updateNodeSystem"
                             | "setNodeUpdateSettings"
+                            | "setNodeRuntimes"
                             | "goBackNodeSystem"
                             | "shutDownNode"
                             | "listNodeServices"
@@ -3442,6 +3447,7 @@ async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
                         "setNodeUpdateSettings" => {
                             format!("/nodes/{}/system/update-settings", id(9999))
                         }
+                        "setNodeRuntimes" => format!("/nodes/{}/system/runtimes", id(9999)),
                         "goBackNodeSystem" => format!("/nodes/{}/system/go-back", id(9999)),
                         "shutDownNode" => format!("/nodes/{}/system/shut-down", id(9999)),
                         "listNodeServices" => format!("/nodes/{}/system/services", id(9999)),
@@ -10711,6 +10717,7 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         restarting: false,
         actions: vec!["restart".into(), "update".into()],
         updates: Some(serde_json::from_value(json!({"track": "dev", "state": "idle"})).unwrap()),
+        runtimes: None,
     };
     hub.record(node, system.clone(), time());
     let current = read().await.json();
@@ -10802,6 +10809,72 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         job.answer.send(Answer::Changed).unwrap();
     });
     assert_eq!(reply.json()["outcome"], "changed");
+
+    // A machine keeps a runtime while it still takes work.
+    let mut choosing = system.clone();
+    choosing.actions.push("runtimes".into());
+    choosing.runtimes = Some(
+        serde_json::from_value(json!([
+            {"id": "containers", "title": "Containers", "state": "active", "chosen": true},
+            {"id": "marker", "state": "active", "chosen": true},
+            {"id": "vms", "state": "available", "chosen": false, "unavailable": "It needs more."},
+        ]))
+        .unwrap(),
+    );
+    hub.record(node, choosing, time());
+    let seen = read().await.json();
+    assert_eq!(
+        seen["system"]["runtimes"][2]["unavailable"],
+        "It needs more."
+    );
+    for wrong in [
+        json!({"bootId": id(77)}),
+        json!({"bootId": id(77), "runtimes": ["a"]}),
+        json!({"bootId": id(77), "replaces": [], "runtimes": ["a", "a"]}),
+        json!({"bootId": id(77), "replaces": ["a\nb"], "runtimes": []}),
+    ] {
+        let reply = send(Method::PUT, "runtimes", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
+    }
+    let none = json!({"bootId": id(77), "replaces": ["containers", "marker"], "runtimes": []});
+    let kept = send(Method::PUT, "runtimes", none).await;
+    kept.assert_status(200);
+    assert_eq!(kept.json()["outcome"], "in_use");
+    let message = kept.json()["message"].as_str().unwrap().to_owned();
+    assert!(message.starts_with("Containers: "), "{message}");
+    // The machine can have a newer choice than its last report.
+    let newer = json!({
+        "bootId": id(77), "replaces": ["containers", "marker", "vms"],
+        "runtimes": ["containers", "marker"],
+    });
+    let kept = send(Method::PUT, "runtimes", newer).await.json();
+    assert_eq!(kept["outcome"], "in_use");
+    assert!(kept["message"].as_str().unwrap().starts_with("vms: "));
+    for (answer, outcome, message) in [
+        (Answer::Accepted, "accepted", "The machine does it now."),
+        (
+            Answer::Unsuitable("Too small.".into()),
+            "unsuitable",
+            "Too small.",
+        ),
+        (Answer::InUse("It runs.".into()), "in_use", "It runs."),
+    ] {
+        // No work of the cluster needs the other one, so only the machine says.
+        let keep = json!({"bootId": id(77), "replaces": ["containers", "marker"], "runtimes": ["containers"]});
+        let (reply, ()) = tokio::join!(send(Method::PUT, "runtimes", keep), async {
+            let job = hub.collect(node).await.unwrap();
+            let Request::ChooseRuntimes(choice) = job.request else {
+                panic!("other than runtimes were chosen");
+            };
+            assert_eq!(
+                (choice.boot_id, choice.runtimes),
+                (id(77), vec!["containers".into()])
+            );
+            job.answer.send(answer).unwrap();
+        });
+        assert_eq!(reply.json()["outcome"], outcome);
+        assert_eq!(reply.json()["message"], message);
+    }
 
     // A look at the machine comes from the machine itself, and only the kind
     // that was asked.

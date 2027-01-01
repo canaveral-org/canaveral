@@ -60,6 +60,8 @@ pub mod queue;
 pub mod route;
 #[path = "../networking/screens/routes.rs"]
 pub mod routes;
+#[path = "../cluster/screens/runtimes.rs"]
+pub mod runtimes;
 #[path = "../access/screens/scope.rs"]
 pub mod scope;
 #[path = "../access/screens/secret_dialog.rs"]

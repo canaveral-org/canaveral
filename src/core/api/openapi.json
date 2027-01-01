@@ -8635,6 +8635,112 @@
         ],
         "type": "object"
       },
+      "NodeRuntime": {
+        "additionalProperties": false,
+        "properties": {
+          "chosen": {
+            "description": "Whether somebody chose it, also when it has not started or does not work.",
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/components/schemas/NodeRuntimeId"
+          },
+          "needs": {
+            "$ref": "#/components/schemas/NodeRuntimeNeeds"
+          },
+          "reason": {
+            "description": "Why it does not work.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "state": {
+            "description": "available is on offer, chosen starts at the next restart, active works, and failed does not work. More states can be added.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "title": {
+            "description": "What a person calls it.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "unavailable": {
+            "description": "Why this machine cannot have it, in plain words. Absent when it can.",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "chosen"
+        ],
+        "type": "object"
+      },
+      "NodeRuntimeChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          },
+          "replaces": {
+            "description": "The runtimes that getNodeSystem returned as chosen. When others are chosen by now, the machine does nothing and the outcome is changed.",
+            "items": {
+              "$ref": "#/components/schemas/NodeRuntimeId"
+            },
+            "maxItems": 16,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "runtimes": {
+            "description": "Every runtime that the machine has from now on, so also those that it keeps. An empty list takes them all out.",
+            "items": {
+              "$ref": "#/components/schemas/NodeRuntimeId"
+            },
+            "maxItems": 16,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "bootId",
+          "replaces",
+          "runtimes"
+        ],
+        "type": "object"
+      },
+      "NodeRuntimeId": {
+        "description": "The name of a runtime, for example containers or vms.",
+        "maxLength": 40,
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "type": "string"
+      },
+      "NodeRuntimeNeeds": {
+        "additionalProperties": false,
+        "properties": {
+          "diskMiB": {
+            "description": "Free disk space.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memoryMiB": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "virtualization": {
+            "description": "Needs hardware virtualization.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "virtualization",
+          "memoryMiB",
+          "diskMiB"
+        ],
+        "type": "object"
+      },
       "NodeService": {
         "additionalProperties": false,
         "properties": {
@@ -8788,13 +8894,15 @@
             "type": "string"
           },
           "outcome": {
-            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
+            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted or somebody else chose other runtimes, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. unsuitable means that the machine cannot have a runtime that was asked for. in_use means that a runtime cannot go, because the machine still takes or holds work for it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
             "enum": [
               "accepted",
               "changed",
               "unsupported",
               "busy",
               "refused",
+              "unsuitable",
+              "in_use",
               "undelivered",
               "unknown"
             ]
@@ -8810,7 +8918,7 @@
         "additionalProperties": false,
         "properties": {
           "actions": {
-            "description": "What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, restart-service, services, log or hardware. More can be added.",
+            "description": "What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, runtimes, restart-service, services, log or hardware. More can be added.",
             "items": {
               "maxLength": 64,
               "type": "string"
@@ -8851,6 +8959,14 @@
           "restarting": {
             "description": "True when the machine is about to restart or to shut down.",
             "type": "boolean"
+          },
+          "runtimes": {
+            "description": "What this machine can have besides its system, and what became of it. Absent when this version of the system has no runtimes to choose. Empty until the machine has looked at what its version offers, which needs a track.",
+            "items": {
+              "$ref": "#/components/schemas/NodeRuntime"
+            },
+            "maxItems": 16,
+            "type": "array"
           },
           "updates": {
             "$ref": "#/components/schemas/NodeSystemUpdates",
@@ -21709,6 +21825,90 @@
           }
         ],
         "summary": "Restart one system service of one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/runtimes": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "put": {
+        "description": "Replaces the whole list of runtimes that a machine with Canaveral OS has besides its system, for example the one for containers. The machine fetches them for the version that it runs, checks who signed them and, unless its own settings say that it does not restart by itself, restarts when something changes. The choice counts from the next start. Work on it stops and is not moved away first; drain the machine for that. A runtime can only go from a drained machine that holds no work for it. Undrain it after that restart, because work that comes before finds no runtime.",
+        "operationId": "setNodeRuntimes",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRuntimeChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Choose the optional runtimes of one machine",
         "x-authorization": [
           {
             "action": "manage_cluster",

@@ -2289,6 +2289,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::NodeMaintenance => View::NodeMaintenance(Box::new(
             compose::maintenance_check::read(reader, identity, query.at)?,
         )),
+        QueryKind::NodeWork { node_id } => {
+            View::NodeWork(compose::node_work::read(reader, identity, node_id)?)
+        }
         QueryKind::ProjectWorkQueue(project) => View::WorkQueue(Box::new(
             compose::work_queue::read(reader, identity, Some(project), query.at)?,
         )),

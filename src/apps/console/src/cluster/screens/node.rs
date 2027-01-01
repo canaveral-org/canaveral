@@ -37,6 +37,7 @@ use crate::{
 use super::{
     Navigate,
     change_dialog::{self, Change, ChangeDialog, Content, FieldSpec, Form},
+    runtimes::RuntimesScreen,
     settings::SettingsScreen,
 };
 
@@ -45,6 +46,7 @@ struct Reads {
     node: Entity<Live<Node>>,
     usage: Entity<Live<NodeUsage>>,
     settings: Entity<SettingsScreen>,
+    runtimes: Entity<RuntimesScreen>,
     /// What it used during the last hour.
     hour: Entity<Live<MachineHour>>,
     _observing: [Subscription; 3],
@@ -136,6 +138,7 @@ impl NodeScreen {
             node,
             usage,
             settings: cx.new(|cx| SettingsScreen::new(SettingsPlace::Machine(self.id), cx)),
+            runtimes: cx.new(|cx| RuntimesScreen::new(self.id, cx)),
             hour,
         });
     }
@@ -212,6 +215,11 @@ impl NodeScreen {
     /// What can differ on this machine.
     pub fn settings(&self) -> Option<&Entity<SettingsScreen>> {
         self.reads.as_ref().map(|reads| &reads.settings)
+    }
+
+    /// What it can have besides its system.
+    pub fn runtimes(&self) -> Option<&Entity<RuntimesScreen>> {
+        self.reads.as_ref().map(|reads| &reads.runtimes)
     }
 
     pub fn usage(&self) -> Option<&Entity<Live<NodeUsage>>> {
@@ -676,6 +684,7 @@ impl NodeScreen {
             ],
         );
         let settings = reads.settings.clone();
+        let runtimes = reads.runtimes.clone();
         let fields = node.map(|node| kit::fields("node-fields", words::fields(node), cx));
         let usage = reads.usage.clone();
         let capacity = kit::live(
@@ -691,6 +700,7 @@ impl NodeScreen {
         );
         kit::page("technical-machine")
             .child(actions)
+            .child(runtimes)
             .children(fields)
             .child(kit::section(
                 "capacity",

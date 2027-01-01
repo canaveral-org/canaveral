@@ -7,3 +7,5 @@ RequiresMountsFor=/var /efi
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/canaveral-os/runtimes
+# An image that it inspects goes with it, also when another choice ends it.
+PrivateMounts=yes

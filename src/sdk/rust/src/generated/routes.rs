@@ -688,6 +688,16 @@ pub(crate) const RESTART_NODE_SERVICE: Route = Route {
     body: true,
 };
 
+/// `setNodeRuntimes`: `PUT /nodes/{nodeId}/system/runtimes`
+pub(crate) const SET_NODE_RUNTIMES: Route = Route {
+    operation_id: "setNodeRuntimes",
+    method: "PUT",
+    path: "/nodes/{nodeId}/system/runtimes",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `listNodeServices`: `GET /nodes/{nodeId}/system/services`
 pub(crate) const LIST_NODE_SERVICES: Route = Route {
     operation_id: "listNodeServices",
@@ -2358,6 +2368,7 @@ pub(crate) const ROUTES: &[Route] = &[
     KEEP_NODE_NETWORK,
     RESTART_NODE,
     RESTART_NODE_SERVICE,
+    SET_NODE_RUNTIMES,
     LIST_NODE_SERVICES,
     SHUT_DOWN_NODE,
     UPDATE_NODE_SYSTEM,

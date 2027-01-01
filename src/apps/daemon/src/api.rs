@@ -277,6 +277,7 @@ enum Endpoint {
     RestartNode,
     UpdateNodeSystem,
     NodeUpdateSettings,
+    NodeRuntimes,
     GoBackNodeSystem,
     ShutDownNode,
     NodeServices,
@@ -946,6 +947,7 @@ async fn dispatch<S: Store + 'static>(
         Endpoint::RestartNode
             | Endpoint::UpdateNodeSystem
             | Endpoint::NodeUpdateSettings
+            | Endpoint::NodeRuntimes
             | Endpoint::GoBackNodeSystem
             | Endpoint::ShutDownNode
             | Endpoint::RestartNodeService

@@ -232,6 +232,12 @@ crate::operations::operations! {
     restart_node_service: RESTART_NODE_SERVICE
         (node_id) json [body: crate::types::NodeServiceRequest]
         -> crate::types::NodeSystemReceipt;
+    /// Choose the optional runtimes of one machine.
+    ///
+    /// `setNodeRuntimes`: `PUT /nodes/{nodeId}/system/runtimes`
+    set_node_runtimes: SET_NODE_RUNTIMES
+        (node_id) json [body: crate::types::NodeRuntimeChoice]
+        -> crate::types::NodeSystemReceipt;
     /// Read the system services of one machine.
     ///
     /// `listNodeServices`: `GET /nodes/{nodeId}/system/services`

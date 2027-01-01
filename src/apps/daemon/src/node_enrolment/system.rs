@@ -267,6 +267,7 @@ mod tests {
             restarting: false,
             actions: Vec::new(),
             updates: None,
+            runtimes: None,
         }
     }
 

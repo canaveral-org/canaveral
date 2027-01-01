@@ -143,11 +143,61 @@ restart() {
   exit 0
 }
 
+wanted() { LC_ALL=C sort -u "$state/runtimes.conf" 2>/dev/null | grep . || :; }
+# Whether release $next has what is chosen now. An empty file is what a power cut
+# leaves, and changes nothing. $missed is a choice that it goes without.
+staged() {
+  [ "$form" = boot ] || return 0
+  [ ! -e "$state/runtimes.conf" ] || [ -s "$state/runtimes.conf" ] || return 0
+  # Somebody chose the same again, to have what was set aside.
+  [ ! -e "$state/runtimes.again" ] || return 1
+  choice=$(wanted)
+  [ "$choice" = "$(cat "$state/runtimes/$next/next/ids" 2>/dev/null)" ] || [ ".$choice" = "$missed" ]
+}
+take_back() { # Without its boot file the new release does not start.
+  [ "$here_before" = true ] || rm -f "$boot/canaveral_$next.efi" "$boot/canaveral_$next"+*.efi
+  sync
+}
+fetch_runtimes() {
+  choice=$(wanted) missed=
+  # Without a choice it also succeeds when it finds out nothing.
+  [ -n "$choice" ] || missed=.
+  [ "$form" = boot ] && { [ -s "$state/runtimes.conf" ] || [ -d "$state/runtimes" ]; } || return 0
+  # A release that is installed already starts anyway, with the runtimes that it
+  # has. An older one that somebody asked for does not wait for them either.
+  if ! reason=$("$here/runtimes" --stage "$next") && [ "$installed" != "$next" ] && [ "$older" = false ]; then
+    take_back
+    look_around
+    give_up "Release $next is not installed. $reason This machine keeps running release $running."
+  fi
+  [ -z "$reason" ] || missed=.$choice
+}
+# From here on nobody can change the settings until the restart is on its way.
+hold_choice() {
+  lock_settings
+  # Somebody can choose other runtimes during the download.
+  for _ in 1 2 3 4 5; do
+    if changed || staged; then break; fi
+    exec 8>&-
+    fetch_runtimes
+    lock_settings
+  done
+}
+
 # Let the next start bring release $pending.
 starts_next() {
   set -- "Release $pending is installed and starts at the next restart."
   case $action in
-    --now | --go-back)
+    --now)
+      # Somebody can have chosen others since it came. It starts also without them.
+      next=$pending installed=$pending older=false reason=
+      fetch_runtimes
+      hold_choice
+      if changed; then look_again; fi
+      staged || finish restart-needed "$1 The choice of runtimes kept changing, so this machine did not restart by itself."
+      restart "$1${reason:+ $reason}"
+      ;;
+    --go-back)
       lock_settings
       if changed; then look_again; fi
       restart "$1"
@@ -271,6 +321,8 @@ sed -n "s/^[0-9a-f]\{64\}  canaveral-${track}_\([0-9][0-9.]*\)\.$form-$arch\.efi
 newest=$(tail -n 1 "$work/releases")
 [ -n "$newest" ] || refuse "the update list has no release for the $track track on this kind of machine."
 date +%s >"$run/checked"
+# What someone can choose on this machine. An update does not wait for it.
+[ "$form" != boot ] || "$here/runtimes" --offer || say "cannot find out which runtimes release $running offers"
 if [ "$(setting older)" = yes ] && ! newer "$running" "$newest"; then
   # This track is not behind, so there is nothing older to take.
   lock_settings
@@ -341,26 +393,21 @@ done
 before=$previous previous=
 status downloading "Installing release $next."
 reason=
-if [ "$form" = boot ] && { [ -s "$state/runtimes.conf" ] || [ -d "$state/runtimes" ]; }; then
-  # Before anything makes room, and long before the boot file. A release that is
-  # installed already starts anyway, with the runtimes that it has. An older one
-  # that somebody asked for does not wait for them either.
-  if ! reason=$("$here/runtimes" --stage "$next") && [ "$installed" != "$next" ] && [ "$older" = false ]; then
-    look_around
-    give_up "Release $next is not installed. $reason This machine keeps running release $running."
-  fi
-fi
+# Before anything makes room, and long before the boot file.
+fetch_runtimes
 if ! /usr/lib/systemd/systemd-sysupdate --definitions="$work/definitions" update "$next"; then
   look_around
   give_up "Release $next could not be installed. This machine keeps running release $running and tries again later."
 fi
-# From here on nobody can change the settings until the restart is on its way.
-lock_settings
+hold_choice
 if changed; then
-  # Without its boot file the new release does not start.
-  [ "$here_before" = true ] || rm -f "$boot/canaveral_$next.efi" "$boot/canaveral_$next"+*.efi
-  sync
+  take_back
   look_again
+fi
+if ! staged; then
+  take_back
+  look_around
+  give_up "Release $next is not installed, because the choice of runtimes kept changing. This machine keeps running release $running and tries again later."
 fi
 if [ "$older" = true ]; then
   # In this order, so that a power cut in between gives it no second round of tries.
