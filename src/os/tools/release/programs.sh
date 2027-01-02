@@ -44,7 +44,8 @@ export CARGO_ENCODED_RUSTFLAGS CFLAGS
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 (cd "$core" && "$CARGO_HOME/bin/cargo" rustc --quiet --locked --release --target-dir "$build/core" -p canaverald --bin canaverald -- -C strip=symbols)
 install -m 0755 "$build/core/release/canaverald" "$out/"
-unit=src/apps/daemon/install/fixtures/canaveral-core.service
-install -D -m 0644 "$core/$unit" "$out/core/$unit"
+units=src/apps/daemon/install/fixtures
+mkdir -p "$out/core/$units"
+install -m 0644 "$core/$units"/canaveral-*.service "$out/core/$units/"
 wait "$ours"
 ls -l "$out"

@@ -185,6 +185,69 @@ async fn another_account_is_refused_before_its_call_is_read() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_check_finds_an_executor_that_takes_no_work() {
+    let (subject, _) = fixture();
+    let mut host = Host::new(subject);
+    let ask = |host: &Host, organisation| {
+        super::super::Check {
+            queue: host.queue.root.clone(),
+            config: PathBuf::new(),
+            socket: host.socket.clone(),
+            within: 4,
+        }
+        .ask(organisation)
+    };
+    let organisation = Some(Uuid::from_u128(5));
+    // Until the organisation is known, the executor only waits for it.
+    let door = host.door();
+    let waits = tokio::spawn(async move {
+        socket::waiting(Some(&door), std::future::pending::<()>()).await;
+    });
+    assert_eq!(ask(&host, None).await.unwrap()["ready"], false);
+    waits.abort();
+    let _ = waits.await;
+    assert!(!socket::is_waiting(&host.socket, Duration::from_secs(2)).await);
+    assert!(ask(&host, organisation).await.is_err());
+    // One that hangs takes the connection and answers nothing.
+    let silent = host.bind(false).unwrap();
+    assert!(ask(&host, organisation).await.is_err());
+    drop(silent);
+    // The daemon has another account here, as on a real host.
+    host.serve(own() + 1);
+    // What the executor does while somebody asks: whether it goes through its
+    // queue, and what a look at containerd finds.
+    for (passes, looks, owns, ready) in [
+        (false, None, true, false),
+        (true, None, true, false),
+        (false, Some(true), true, false),
+        (true, Some(false), true, false),
+        (true, Some(true), false, false),
+        (true, Some(true), true, true),
+        // It hung just after all that.
+        (false, None, true, false),
+    ] {
+        host.queue.turns.owns.store(owns, Ordering::SeqCst);
+        let turns = Arc::clone(&host.queue.turns);
+        let works = tokio::spawn(async move {
+            loop {
+                if passes {
+                    turns.passed();
+                }
+                if let Some(works) = looks.filter(|_| turns.asked.swap(false, Ordering::SeqCst)) {
+                    turns.looked(works);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        let found = socket::is_ready(host.socket.clone(), Duration::from_secs(1)).await;
+        assert_eq!(found, ready, "{passes} {looks:?} {owns}");
+        works.abort();
+        let _ = works.await;
+    }
+}
+
 #[tokio::test]
 async fn the_daemon_refuses_a_socket_of_another_account() {
     let (subject, dispatch) = fixture();

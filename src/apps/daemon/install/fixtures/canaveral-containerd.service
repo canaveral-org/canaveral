@@ -1,0 +1,27 @@
+[Unit]
+Description=Canaveral container runtime
+Wants=network-online.target canaveral-executor.service
+After=local-fs.target network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecCondition=/usr/lib/canaveral-core/canaverald host-runtime provided
+ExecStart=/usr/lib/canaveral-core/canaverald host-runtime run
+ExecStartPost=/bin/chmod 0600 /run/canaveral-containerd/containerd.sock
+TimeoutStartSec=20min
+Restart=always
+RestartSec=3s
+UMask=0022
+Delegate=yes
+KillMode=process
+TasksMax=infinity
+LimitNOFILE=1048576
+LimitCORE=0
+OOMScoreAdjust=-999
+RuntimeDirectory=canaveral-containerd
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

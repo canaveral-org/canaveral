@@ -44,7 +44,7 @@ canaveral node runtimes NODE
 canaveral node choose-runtimes NODE --runtime ID...
 ```
 
-A choice replaces the one before, and `--none` takes all of them away. The machine refuses a runtime that it lacks something for and says what. It also keeps one that something still uses, so drain the machine before you take a runtime away, and undrain it after the restart. What runs containers or virtual machines only goes through the cluster, not with `--direct`.
+A choice replaces the one before, and `--none` takes all of them away. The machine refuses a runtime that it lacks something for and says what. It also keeps one that something still uses, so drain the machine before you take a runtime away, and undrain it after the restart. A machine without a role takes no work, so it needs no drain, but give it a role only after that restart. A machine that accepted this takes no new work for that runtime, also before it restarts. What runs containers or virtual machines only goes through the cluster, not with `--direct`.
 
 The choice is in `/var/lib/canaveral-os/runtimes.conf`, one id on each line. To change it on the machine itself, write it in one step, so that a power cut leaves the old choice or the new one:
 
@@ -56,9 +56,11 @@ systemctl start canaveral-os-runtimes.service
 
 This skips the checks above. To choose none, write one empty line. The service fetches them and restarts the machine, unless `update.conf` says `restart=no`. Without ids it only shows what the release offers. The updater does that too when it looks for a release. `/run/canaveral-os/runtimes.json` says what is available, chosen, active or failed, and why.
 
+A release has one runtime now: `containers`, with containerd and runc. It needs 1 GB of memory and 7.5 GB of free disk. The machine also has to be in a cluster before it runs containers. Their images, volumes and records are in `/var/lib/canaveral-containers`, and they stay when the runtime goes. `tools/build/runtime-containers.mjs` makes it from the files that Canaveral pins. The services that use a runtime belong to the system. They only start on a machine that has one and has joined a cluster, whichever came first.
+
 A release has two files for each runtime and kind of machine: `runtime-ID-ARCH.raw` and its description `runtime-ID-ARCH.json`. The image is a system extension in EROFS for exactly that release. It has files only in `/usr/lib/canaveral-runtimes/ID`, and units with the name `canaveral-runtime-ID`. At each start the machine starts `canaveral-runtime-ID.service` and then runs `check` from that folder, if they are there. The service has to stay up, unless it is a oneshot unit. The system names no runtime, so a new one does not change it. `lab/runtime.sh` makes an example.
 
-An update brings the chosen runtimes of its release, or does not happen. When a runtime that worked before does not work on a new release, the machine goes back to the release before. A runtime that never worked on this machine is only set aside, and the others stay. It stays off until somebody runs the command again.
+An update brings the chosen runtimes of its release, or does not happen. When a runtime that worked before does not work on a new release, the machine goes back to the release before. When it fails later, on a release that already worked, it gets no new work, and the machine checks it again every half minute until it works. A runtime that never worked on this machine is only set aside, and the others stay. It stays off until somebody runs the command again.
 
 ## Tracks
 
@@ -93,6 +95,6 @@ The three workflows do nothing until the repository variable `CANAVERAL_OS_PUBLI
 
 ## Checks
 
-Run `./dev check` before pushing. It checks syntax and runs the image and release fixtures without starting a VM. Use Node.js 24 or newer with `rsync`, `jq`, `gpg` and OpenSSL 3 or newer. On Linux, put `cc` and `modinfo` on your path for the module fixture. The hosted `os-ci` check validates syntax. When a change can affect the image, it also builds the image for arm64 and x86-64, checks its size and contents, and runs the A/B trial in QEMU. On x86-64 it also installs a machine from the medium, sets up its connection with only a keyboard, encrypts its data, cuts its power, starts from memory and takes optional runtimes through an update. `lab/operator-scenario.sh` and `lab/product-scenario.sh` also need the programs of Canaveral, so run those in the lab.
+Run `./dev check` before pushing. It checks syntax and runs the image and release fixtures without starting a VM. Use Node.js 24 or newer with `rsync`, `jq`, `gpg` and OpenSSL 3 or newer. On Linux, put `cc` and `modinfo` on your path for the module fixture. The hosted `os-ci` check validates syntax. When a change can affect the image, it also builds the image for arm64 and x86-64, checks its size and contents, and runs the A/B trial in QEMU. On x86-64 it also installs a machine from the medium, sets up its connection with only a keyboard, encrypts its data, cuts its power, starts from memory and takes optional runtimes through an update. `lab/operator-scenario.sh`, `lab/product-scenario.sh` and `lab/containers-scenario.sh` also need the programs of Canaveral, so run those in the lab.
 
 Record the tested commit, commands, results and any missing boot trials in the PR. For image or boot changes, also verify the installed VM on each affected architecture before claiming readiness.

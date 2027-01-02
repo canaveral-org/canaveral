@@ -1,0 +1,21 @@
+[Unit]
+Description=Canaveral mesh and project network
+Wants=network-online.target canaveral-mesh.service canaveral-executor.service
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/canaveral-core/canaverald host-network prepare --state-dir /var/lib/canaveral-core --daemon-account canaveral-core
+ExecReload=/usr/lib/canaveral-core/canaverald host-network prepare --state-dir /var/lib/canaveral-core --daemon-account canaveral-core
+ExecStop=/usr/lib/canaveral-core/canaverald host-network remove --state-dir /var/lib/canaveral-core --daemon-account canaveral-core
+Restart=on-failure
+RestartSec=5s
+UMask=0022
+LimitCORE=0
+RuntimeDirectory=canaveral-network
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target

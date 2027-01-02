@@ -162,7 +162,8 @@ pub(super) enum Node {
     /// earlier choice, so name those that stay too. The machine fetches them
     /// and restarts when something changes. Work on it stops; drain it first
     /// to move that away. A runtime only goes from a drained machine that
-    /// holds no work for it. Undrain it after that restart, not before.
+    /// holds no work for it, or from one without a role. Undrain it or give it
+    /// a role after that restart, not before.
     ChooseRuntimes {
         #[command(flatten)]
         machine: Machine,

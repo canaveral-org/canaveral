@@ -43,6 +43,8 @@ enum Call {
     TunnelV1 {
         update: Option<super::tunnel::Update>,
     },
+    /// Changes nothing, so the executor's own account may ask too.
+    TurnsV1,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -52,6 +54,11 @@ enum Answer {
         result: RemoteResult,
     },
     Acknowledged,
+    Turns {
+        passes: u64,
+        looks: u64,
+        containers: bool,
+    },
     #[cfg(target_os = "linux")]
     Tunnel {
         ready: Option<bool>,
@@ -269,12 +276,16 @@ async fn answer(
     #[cfg(target_os = "linux")] tunnel: Option<super::tunnel::Port>,
 ) -> Result<(), Failure> {
     let caller = connection.peer_cred().map_err(|_| Failure::Network)?.uid();
-    if caller != account {
+    let own = rustix::process::geteuid().as_raw();
+    if caller != account && caller != own {
         return Err(local("host_executor_caller_refused"));
     }
     let call = tokio::time::timeout(FRAME_BOUND, read_frame(&mut connection, FRAME_LIMIT))
         .await
         .map_err(|_| Failure::Network)??;
+    if caller != account && !matches!(call, Call::TurnsV1) {
+        return Err(local("host_executor_caller_refused"));
+    }
     let answer = match call {
         #[cfg(target_os = "linux")]
         Call::TunnelV1 { update } => Answer::Tunnel {
@@ -295,6 +306,16 @@ async fn perform(queue: &Queue, call: Call) -> Answer {
     match call {
         #[cfg(target_os = "linux")]
         Call::TunnelV1 { .. } => Answer::Held,
+        Call::TurnsV1 => {
+            let turns = &queue.turns;
+            turns.asked.store(true, Ordering::SeqCst);
+            Answer::Turns {
+                passes: turns.passes.load(Ordering::SeqCst),
+                looks: turns.looks.load(Ordering::SeqCst),
+                containers: turns.containers.load(Ordering::SeqCst)
+                    && turns.owns.load(Ordering::SeqCst),
+            }
+        }
         Call::StartV1 { dispatch } => {
             let (kept, permit) = (queue.clone(), dispatch.work.permit.id);
             let room = tokio::task::spawn_blocking(move || kept.has_room(permit)).await;
@@ -355,6 +376,77 @@ impl Queue {
         )
         .is_ok_and(|cut| cut.is_some_and(|cut| cut.done && cut.may_have_started))
     }
+}
+
+/// Beside the socket, and new every second while the executor has no organisation
+/// and so no socket.
+#[cfg(target_os = "linux")]
+const WAITS: &str = "waits";
+
+/// Does `work`, and shows meanwhile that this executor waits.
+#[cfg(target_os = "linux")]
+pub(super) async fn waiting<T>(served: Option<&Served>, work: impl Future<Output = T>) -> T {
+    let mut work = std::pin::pin!(work);
+    loop {
+        if let Some(directory) = served.and_then(|served| served.socket.parent()) {
+            let sign = Uuid::new_v4().to_string();
+            // In one step, so that nobody reads half of it.
+            let new = directory.join(".waits");
+            let written = std::fs::write(&new, sign)
+                .and_then(|()| std::fs::rename(&new, directory.join(WAITS)));
+            if let Err(error) = written {
+                tracing::debug!(%error, "executor could not show that it waits");
+            }
+        }
+        if let Ok(done) = tokio::time::timeout(Duration::from_secs(1), &mut work).await {
+            return done;
+        }
+    }
+}
+
+/// Whether the executor of this socket goes on waiting for its organisation.
+#[cfg(target_os = "linux")]
+pub(super) async fn is_waiting(socket: &Path, patience: Duration) -> bool {
+    let sign = || std::fs::read(socket.with_file_name(WAITS)).ok();
+    let first = sign();
+    let changes = async {
+        // An earlier executor can have left one.
+        while sign().is_none_or(|now| first.as_ref() == Some(&now)) {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    tokio::time::timeout(patience, changes).await.is_ok()
+}
+
+#[cfg(target_os = "linux")]
+/// Whether the executor behind this socket goes through its queue and can use
+/// containerd. Only what it gets done from now on counts, so one that hung a
+/// moment ago does not pass.
+pub(super) async fn is_ready(socket: PathBuf, patience: Duration) -> bool {
+    // It runs as the account that asks.
+    let client = Client::new(socket, rustix::process::geteuid().as_raw());
+    let mut first = None;
+    let ready = async {
+        loop {
+            if let Some(Answer::Turns {
+                passes,
+                looks,
+                containers,
+            }) = client.exchange(Call::TurnsV1).await
+            {
+                let (mut old_passes, mut old_looks) = *first.get_or_insert((passes, looks));
+                if passes < old_passes || looks < old_looks {
+                    // Another executor answers now.
+                    (old_passes, old_looks) = *first.insert((passes, looks));
+                }
+                if passes > old_passes && looks > old_looks && containers {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    tokio::time::timeout(patience, ready).await.is_ok()
 }
 
 /// The daemon's side: an executor behind the socket.

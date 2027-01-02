@@ -529,6 +529,15 @@ fn a_host_says_what_it_holds_until_that_is_gone() {
     assert!(!seen.draining);
     let kinds: Vec<_> = seen.work.iter().map(|work| work.kind).collect();
     assert_eq!(kinds, [canaveral_domain_cluster::WorkKind::Vm]);
+    // Without a role it takes no work, and nobody can drain it.
+    let mut roleless = f.tx.clone();
+    let mut node = fixture_node(&roleless, SECOND);
+    node.cluster.roles.host.clear();
+    put_node(&mut roleless, node);
+    let View::NodeWork(seen) = held(&roleless, operator).unwrap() else {
+        panic!("not the work of a machine")
+    };
+    assert!(seen.draining);
     set_draining(&mut f, 60, true);
     let View::NodeWork(seen) = held(&f.tx, operator).unwrap() else {
         panic!("not the work of a machine")

@@ -304,6 +304,40 @@ impl ClearNamespace {
     }
 }
 
+impl Check {
+    pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
+        let settings: Settings =
+            load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
+        self.ask(settings.organisation).await
+    }
+
+    pub(super) async fn ask(self, configured: Option<Uuid>) -> Result<serde_json::Value, Failure> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(self.within);
+        loop {
+            let left = end.saturating_duration_since(tokio::time::Instant::now());
+            // The executor opens its socket only once it knows this.
+            if organisation::known(&self.queue, configured)?.is_some() {
+                return if socket::is_ready(self.socket, left).await {
+                    Ok(serde_json::json!({"ready": true}))
+                } else {
+                    Err(local("host_executor_not_ready"))
+                };
+            }
+            // It can come to know it meanwhile, and waits no longer.
+            if socket::is_waiting(&self.socket, left.min(Duration::from_secs(3))).await {
+                // It can have ended just after it showed that it waits.
+                if organisation::known(&self.queue, configured)?.is_some() {
+                    continue;
+                }
+                return Ok(serde_json::json!({"ready": false, "waitsFor": "organisation"}));
+            }
+            if left.is_zero() {
+                return Err(local("host_executor_not_waiting"));
+            }
+        }
+    }
+}
+
 impl Tool {
     fn container(&self) -> Result<containers::VerifiedTool, Failure> {
         containers::VerifiedTool::new(self.path.clone(), self.sha256.clone())
@@ -841,7 +875,12 @@ impl Worker {
             None => Identity::Shared { state },
         };
         let (subject, _) = identity.member()?.local_identity()?;
-        settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
+        settings.organisation = Some(serving(
+            &self.queue,
+            settings.organisation,
+            &identity,
+            served.as_ref(),
+        )?);
         let queue = Queue::open(self.queue, subject)?;
         let io = Arc::new(threads::io_runtime().map_err(engine_unavailable)?);
         let mut network_floors = network_floors();
@@ -921,6 +960,8 @@ impl Worker {
             offers: Arc::new(Offers {
                 served,
                 queue: queue.root.clone(),
+                turns: Arc::clone(&queue.turns),
+                choice: Choice::read(),
                 told: Mutex::new(Told {
                     offer: Offer {
                         moves: settings.moves_volumes(),
@@ -969,6 +1010,7 @@ fn serving(
     queue: &std::path::Path,
     configured: Option<Uuid>,
     identity: &Identity,
+    served: Option<&Served>,
 ) -> Result<Uuid, Failure> {
     let io = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -981,7 +1023,12 @@ fn serving(
         }
         let member = identity.member()?;
         let (_, key) = member.local_identity()?;
-        let condition = match io.block_on(organisation::ask(queue, &member, &key)) {
+        // Control may not answer, and a check can still see that this goes on.
+        let asked = io.block_on(socket::waiting(
+            served,
+            organisation::ask(queue, &member, &key),
+        ));
+        let condition = match asked {
             Ok(Some(_)) => continue,
             Ok(None) => "host_executor_node_not_dedicated",
             Err(_) => "host_executor_organisation_unanswered",
@@ -992,7 +1039,10 @@ fn serving(
                 "containers wait until control dedicates this node to an organisation"
             );
         }
-        std::thread::sleep(std::time::Duration::from_secs(5));
+        io.block_on(socket::waiting(
+            served,
+            tokio::time::sleep(Duration::from_secs(5)),
+        ));
     }
 }
 
@@ -1161,7 +1211,39 @@ struct Offers {
     /// The socket for a daemon with an account of its own.
     served: Option<Served>,
     queue: PathBuf,
+    /// Where something else provides the runtimes.
+    choice: Option<Choice>,
     told: Mutex<Told>,
+    turns: Arc<Turns>,
+}
+
+/// What the system says about the runtimes that it provides. Both files have one
+/// id on each line.
+struct Choice {
+    /// What somebody chose for this machine.
+    chosen: PathBuf,
+    /// What passed its check. Without the file nothing did.
+    ready: PathBuf,
+}
+
+impl Choice {
+    fn read() -> Option<Self> {
+        let path = |name| std::env::var_os(name).map(PathBuf::from);
+        Some(Self {
+            chosen: path("CANAVERAL_RUNTIME_CHOICE")?,
+            ready: path("CANAVERAL_RUNTIME_READY")?,
+        })
+    }
+
+    /// Whether a runtime may not have new work: it did not pass its check, or it is
+    /// gone after the next start and the work with it. An empty choice is what a power cut leaves, and
+    /// only an empty line means none.
+    fn leaves(&self, machine: bool) -> bool {
+        let id = if machine { "vms" } else { "containers" };
+        let has = |text: &str| text.lines().any(|line| line == id);
+        fs::read_to_string(&self.chosen).is_ok_and(|text| !text.is_empty() && !has(&text))
+            || !fs::read_to_string(&self.ready).is_ok_and(|text| has(&text))
+    }
 }
 
 #[derive(Default)]
@@ -1243,6 +1325,11 @@ impl Offers {
     /// Notes what a look at one runtime found, and whether the file has yet to
     /// say so. That also holds for an earlier look that nobody published.
     fn note(&self, machine: bool, found: Result<bool, Failure>) -> Result<bool, Failure> {
+        if !machine {
+            self.turns.looked(matches!(found, Ok(true)));
+        }
+        let leaves = |choice: &Choice| choice.leaves(machine);
+        let found = found.map(|there| there && !self.choice.as_ref().is_some_and(leaves));
         let mut told = self.told.lock().map_err(engine_unavailable)?;
         // The time limit begins again with each answer.
         if let Some(since) = &mut told.looking[usize::from(machine)] {
@@ -1284,6 +1371,30 @@ impl Offers {
         self.offer()?
             .refusal(machine)
             .map_or(Ok(()), |condition| Err(local(condition)))
+    }
+
+    /// Admits a start. Until the caller drops the result, nobody can take the
+    /// runtime away: whoever does that first sees that nothing runs in it, and
+    /// this start does not show there yet.
+    fn admit_start(&self, machine: bool) -> Result<Option<fs::File>, Failure> {
+        let starts = self
+            .choice
+            .as_ref()
+            .map(|choice| {
+                let starts = fs::File::create(choice.chosen.with_extension("starts"))?;
+                starts.lock_shared()?;
+                // It can have changed since the last look.
+                std::io::Result::Ok((starts, choice.leaves(machine)))
+            })
+            .transpose()
+            .map_err(engine_unavailable)?;
+        // A look that read the choice before can still say that it is ready.
+        if starts.as_ref().is_some_and(|(_, leaves)| *leaves) {
+            let condition = Offer::default().refusal(machine);
+            return Err(local(condition.unwrap_or("host_executor_runtime_leaves")));
+        }
+        self.admit(machine)?;
+        Ok(starts.map(|(starts, _)| starts))
     }
 
     /// Waits for a write that goes on, and lets no other one follow.
@@ -1339,14 +1450,29 @@ struct RuntimeWatch {
 impl RuntimeWatch {
     fn start(
         first: impl FnOnce() + Send + 'static,
+        asked: impl Fn() -> bool + Send + 'static,
         mut look: impl FnMut(Duration) -> Duration + Send + 'static,
     ) -> Result<Self, Failure> {
-        use std::sync::mpsc::{RecvTimeoutError, channel};
+        use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+        // Until the pause is over or somebody asks. False when this has to stop.
+        let waits = move |stopped: &Receiver<()>, pause: Duration| {
+            let begun = std::time::Instant::now();
+            loop {
+                let left = pause.saturating_sub(begun.elapsed());
+                let slice = left.min(Duration::from_millis(250));
+                if stopped.recv_timeout(slice) != Err(RecvTimeoutError::Timeout) {
+                    return false;
+                }
+                if asked() || begun.elapsed() >= pause {
+                    return true;
+                }
+            }
+        };
         let (stop, stopped) = channel();
         let thread = threads::spawn("host-runtime-watch", move || {
             first();
             let mut pause = PROBE_PAUSE;
-            while stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+            while waits(&stopped, pause) {
                 pause = look(pause);
             }
         })
@@ -1431,7 +1557,9 @@ impl Host {
     ) -> Result<RuntimeWatch, Failure> {
         let host = self.clone();
         let longest = Duration::from_secs(if machine { 300 } else { 60 });
-        RuntimeWatch::start(first, move |pause| {
+        let turns = Arc::clone(&self.queue.turns);
+        let asked = move || !machine && turns.asked.load(Ordering::SeqCst);
+        RuntimeWatch::start(first, asked, move |pause| {
             host.offers.looks(machine, Some(std::time::Instant::now()));
             let found = host.look(machine);
             host.offers.looks(machine, None);
@@ -1483,6 +1611,7 @@ impl Host {
 
     /// Whether this host has containers, and an error if they do not work.
     fn probe_containers(&self) -> Result<bool, Failure> {
+        let asked = self.queue.turns.asked.swap(false, Ordering::SeqCst);
         let broken = |error: &dyn std::fmt::Display| Failure::Startup(error.to_string());
         let bundle = self
             .source
@@ -1510,6 +1639,18 @@ impl Host {
                 .list()
                 .map_err(|failure| broken(&format!("the keeper: {failure:?}")))?;
         }
+        // Without the runtime, which each container that runs needs all the time.
+        let wanted = asked.then(|| {
+            host.runtime
+                .try_lock()
+                .ok()
+                .map(|held| held.namespace_ownership())
+        });
+        let owns = wanted.flatten().is_some_and(|wanted| {
+            let accepted = self.io.block_on(host.health.accepts_namespace(wanted));
+            matches!(accepted, Ok(true))
+        });
+        self.queue.turns.owns.store(owns, Ordering::SeqCst);
         Ok(true)
     }
 
@@ -1747,8 +1888,11 @@ impl Host {
                 ingress.poll(self);
             }
             if std::time::Instant::now() >= next_scan {
-                if let Err(error) = self.pass(&mut jobs, stopping, &mut reaper) {
-                    tracing::warn!(condition = "host_executor_queue_scan_failed", %error, "container queue held");
+                match self.pass(&mut jobs, stopping, &mut reaper) {
+                    Ok(()) => self.queue.turns.passed(),
+                    Err(error) => {
+                        tracing::warn!(condition = "host_executor_queue_scan_failed", %error, "container queue held");
+                    }
                 }
                 next_scan = std::time::Instant::now() + Duration::from_millis(250);
             }
@@ -3005,7 +3149,7 @@ impl Host {
         let probes = super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         // Its images can have taken long, and the runtime can be gone since.
         self.look_before_start(driver.machine().is_some())?;
-        self.offers.admit(driver.machine().is_some())?;
+        let starts = self.offers.admit_start(driver.machine().is_some())?;
         let started = cut.issue(
             recovery::Effect::Start,
             |cut| save(cut_file, cut, true),
@@ -3017,6 +3161,8 @@ impl Host {
         if started.report.inventory.state() != VmState::Running {
             return Err(local("host_executor_start_unconfirmed"));
         }
+        // From now on it shows that the runtime is in use.
+        drop(starts);
         launch.reached("task_started");
         cut.start_confirmed = true;
         cut.armed_deadline = started.report.inventory.armed().map(|armed| ArmedDeadline {
@@ -4179,6 +4325,8 @@ mod offer_tests {
         Arc::new(Offers {
             served: None,
             queue,
+            choice: None,
+            turns: Arc::default(),
             told: Mutex::default(),
         })
     }

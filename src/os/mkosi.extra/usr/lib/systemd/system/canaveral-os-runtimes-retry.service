@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the runtimes of this Canaveral OS release again that worked before
+# The health check asks for this. A machine can be too slow for it once, such as
+# after a power cut, and nobody has to restart it for that.
+After=canaveral-health.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/canaveral-os/runtimes --retry
+Restart=on-failure
+RestartSec=30s

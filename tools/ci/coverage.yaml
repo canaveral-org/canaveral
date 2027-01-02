@@ -7730,6 +7730,12 @@ coverage:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
           - canaverald-bin::install_cli::tests::an_upgrade_without_flags_prepares_the_runtime_of_the_node
   - capabilities:
+      - feature:os-services-for-workloads
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::the_services_for_workloads_match_their_fixtures
+  - capabilities:
       - feature:independent-linux-runtimes
       - feature:provided-offline-runtime-files
       - feature:runtime-loss-retains-work-and-fencing
@@ -7742,6 +7748,7 @@ coverage:
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::one_broken_runtime_leaves_the_other_and_is_told_until_it_works
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_runtime_watch_lets_go_of_the_host_when_the_executor_stops
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_host_that_could_not_run_machines_tries_again
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_runtime_that_goes_at_the_next_start_takes_no_new_work
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::container_runtime_loss_prevents_new_placement_but_keeps_accepted_work
@@ -20343,6 +20350,21 @@ coverage:
           - canaverald-bin::node_enrolment::member::host_trust::tests::another_enrolment_needs_the_owner_again
           - canaverald-bin::node_enrolment::member::host_trust::tests::only_the_daemon_accounts_own_private_file_is_read
   - capabilities:
+      - daemon:mesh-worker-check
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::node_enrolment::mesh::check::tests::only_new_answers_of_the_mesh_worker_count
+          - canaverald-bin::node_enrolment::mesh::check::tests::a_worker_is_known_without_a_way_to_control
+  - capabilities:
+      - daemon:host-executor-check
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_check_finds_an_executor_that_takes_no_work
+  - capabilities:
       - daemon:host-executor-clear-namespace
       - feature:host-executor-operator-clears-a-foreign-namespace
       - container-operation:Runtime.clear_foreign_namespace
@@ -20358,6 +20380,13 @@ coverage:
       - job: core/container-native
         tests:
           - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
+      - container-operation:Runtime.namespace_ownership
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::native::a_namespace_needs_the_journal_the_organisation_and_the_noted_owner
+          - canaveral_container::runtime::tests::a_namespace_left_by_another_journal_is_named_and_refuses_create
   - capabilities:
       - feature:host-executor-names-a-foreign-namespace
       - container-operation:Runtime.namespace_claim

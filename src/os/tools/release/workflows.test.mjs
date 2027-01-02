@@ -110,6 +110,16 @@ test('the code of others never runs next to a key', () => {
   }
 });
 
+test('a build makes the runtimes after the key for what starts is gone', () => {
+  const build = jobs(workflows.get('os-dev-build.yaml')).get('build');
+  const [gone, made] = ['rm -f /work/keys/boot.key', 'release/collect.sh'].map((command) =>
+    build.indexOf(command),
+  );
+  assert.ok(gone > 0 && made > gone);
+  const collect = readFileSync(new URL('collect.sh', import.meta.url), 'utf8');
+  assert.match(collect, /runtime-containers\.mjs" "\$version" "\$lab_arch" "\$out"/);
+});
+
 test('the job that opens the stable key builds nothing', () => {
   const body = jobs(workflows.get('os-stable-build.yaml')).get('publish');
   const commands = [...body.matchAll(/^ {8}run: (.*)$/gm)].map((match) => match[1]);

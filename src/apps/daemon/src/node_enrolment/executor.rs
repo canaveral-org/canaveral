@@ -4,6 +4,10 @@ use canaveral_supervisor::{BootClock, Instant};
 #[cfg(any(target_os = "linux", test))]
 use canaverald::control_renewal::{AuthorityEpoch, roster_from_verified_checkpoint};
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::Ordering;
+#[cfg(any(target_os = "linux", test))]
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
 pub(super) use canaveral_domain::HOST_EXECUTION_SLOTS;
 
@@ -33,6 +37,35 @@ pub(super) fn socket_fixture(socket: PathBuf) -> Box<dyn placement::Executor> {
 #[cfg(any(target_os = "linux", test))]
 use std::{collections::BTreeSet, future::Future, pin::Pin};
 
+/// What the threads of this executor got done, for a check of whether it works.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+struct Turns {
+    /// Finished passes over the queue.
+    passes: AtomicU64,
+    /// Finished looks at containerd, and whether the last one could use it. That
+    /// also counts while the system withholds the runtime.
+    looks: AtomicU64,
+    containers: AtomicBool,
+    /// The last look that somebody asked for found a namespace that a start would
+    /// accept, or none yet.
+    owns: AtomicBool,
+    /// Somebody waits for the next look.
+    asked: AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+impl Turns {
+    fn passed(&self) {
+        self.passes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn looked(&self, works: bool) {
+        self.containers.store(works, Ordering::SeqCst);
+        self.looks.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 #[cfg(any(target_os = "linux", test))]
 /// Durable handoff between the enrolment daemon and the separate supervisor.
 /// The daemon can queue committed work and observe results.
@@ -45,6 +78,7 @@ pub(crate) struct Queue {
     live: PathBuf,
     subject: SubjectId,
     clock: Option<Arc<BootClock>>,
+    turns: Arc<Turns>,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -260,6 +294,7 @@ impl Queue {
             live,
             subject,
             clock,
+            turns: Arc::default(),
         })
     }
 
@@ -1104,6 +1139,30 @@ pub(crate) struct Worker {
 impl Worker {
     pub(crate) async fn run(self) -> Result<(), Failure> {
         let _ = (self.socket, self.daemon_account);
+        Err(local("host_executor_requires_linux"))
+    }
+}
+
+/// Fails unless the running executor takes work and can use containerd, or still
+/// waits for control to dedicate this node to an organisation. It changes nothing, and it works
+/// while every runtime is withheld. Run it as the executor's account.
+#[derive(clap::Args)]
+pub(crate) struct Check {
+    #[arg(long, env = "CANAVERAL_HOST_EXECUTOR_QUEUE")]
+    queue: PathBuf,
+    #[arg(long)]
+    config: PathBuf,
+    #[arg(long)]
+    socket: PathBuf,
+    /// Seconds to wait for it. One look at containerd can take several.
+    #[arg(long, default_value_t = 20)]
+    within: u64,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Check {
+    pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
+        let _ = (self.queue, self.config, self.socket, self.within);
         Err(local("host_executor_requires_linux"))
     }
 }

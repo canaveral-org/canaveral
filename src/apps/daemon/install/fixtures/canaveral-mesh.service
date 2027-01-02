@@ -1,0 +1,36 @@
+[Unit]
+Description=Canaveral mesh
+Requires=canaveral-network.service
+After=canaveral-network.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=canaveral-core
+NetworkNamespacePath=/run/netns/canaveral
+ExecStart=/usr/lib/canaveral-core/canaverald mesh-worker --host-socket --socket /run/canaveral-mesh/mesh.sock --bpffs /run/canaveral-network/bpf --adapter-runtime /var/lib/canaveral-core/mesh-adapter --project-guard /run/canaveral-executor/project-guard.json
+ExecStopPost=+/usr/lib/canaveral-core/canaverald host-network close --state-dir /var/lib/canaveral-core --daemon-account canaveral-core
+Restart=always
+RestartSec=2s
+UMask=0077
+RuntimeDirectory=canaveral-mesh
+RuntimeDirectoryMode=0700
+AmbientCapabilities=CAP_NET_ADMIN CAP_BPF
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/canaveral-core /run/canaveral-network/bpf
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=/sys/fs/cgroup
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LimitCORE=0
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

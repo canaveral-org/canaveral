@@ -1,0 +1,51 @@
+#!/bin/sh
+# Starts what runs work, and tells canaverald where it is. Only a machine that
+# has joined a cluster and has an optional runtime gets it. canaverald runs this
+# before each start, also after a join that took a while. With --wait it only
+# waits until all of that has started or cannot.
+set -eu
+set -- "${1:-}" canaveral-network.service canaveral-mesh.service canaveral-keeper.service \
+  canaveral-containerd.service canaveral-executor.service
+action=$1
+shift
+[ "$action" != --wait ] || exec timeout 480 systemctl start "$@"
+settings=/run/canaveral-os/workloads.env
+# Says that the runtimes of this start get their check with what runs work.
+handed=/run/canaveral-os/workloads.handed
+# A join that has not ended also has this file.
+if ! [ -e /usr/lib/canaveral-runtimes ] || ! grep -Eqs '"state": ?"active"' /var/lib/canaveral-core/node-enrolment.json; then
+  rm -f "$settings" "$handed"
+  exit 0
+fi
+mkdir -p "${settings%/*}"
+cat >"$settings.new" <<'SETTINGS'
+CANAVERAL_HOST_EXECUTOR_SOCKET=/run/canaveral-executor/executor.sock
+CANAVERAL_CORE_MESH_SOCKET=/run/canaveral-mesh/mesh.sock
+CANAVERAL_CORE_MESH_ADVERTISE=auto
+SETTINGS
+mv "$settings.new" "$settings"
+# canaverald starts without waiting for these, and can report why no work runs.
+if [ -e "$handed" ]; then
+  systemctl start --no-block "$@" || echo "cannot start the services for workloads" >&2
+  exit 0
+fi
+# The check of a runtime runs a container only with these services. So it has to
+# pass once more when they come later than the check of the machine, and until
+# then no work may start. Before that check this adds nothing. One that starts
+# now has to see the settings. One that began since the first note did not wait for
+# the services, so it has to hear of this too. A try that runs already began without
+# them, so that one ends, and the next one waits for them.
+hand_over() {
+  /usr/lib/canaveral-os/runtimes --recheck &&
+    systemctl start --no-block "$@" &&
+    /usr/lib/canaveral-os/runtimes --recheck &&
+    systemctl restart --no-block canaveral-os-runtimes-retry.service &&
+    true >"$handed"
+}
+for _ in 1 2 3 4 5; do
+  ! hand_over "$@" || exit 0
+  sleep 1
+done
+# Nothing else would ever do it. systemd starts canaverald again, and then this too.
+echo "cannot start what runs work and check the runtimes with it" >&2
+exit 1

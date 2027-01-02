@@ -75,6 +75,8 @@ const RUNTIMES_ACCEPTED: &str = "run/canaveral-os/runtimes-accepted";
 const RUNTIMES_REMEMBERED: usize = 100;
 /// The chosen runtimes, one id on each line.
 const RUNTIMES_CHOICE: &str = "var/lib/canaveral-os/runtimes.conf";
+/// The executor holds it while work starts, until the work shows in its group.
+const RUNTIMES_STARTS: &str = "var/lib/canaveral-os/runtimes.starts";
 /// Says that somebody chose, also when it was the same again. The system takes it
 /// away when each of its versions knows.
 const RUNTIMES_AGAIN: &str = "var/lib/canaveral-os/runtimes.again";
@@ -578,6 +580,9 @@ where
             virtualization: self.path("sys/class/misc/kvm").exists(),
             memory: memory / 1024,
             disk: space.blocks_available() * space.fragment_size() / (1 << 20),
+            images: self
+                .path("var/lib/canaveral-containers/cache.ext4")
+                .exists(),
         };
         Ok(runtimes::read(
             report.as_deref().unwrap_or(r#"{"runtimes":[]}"#),
@@ -635,12 +640,24 @@ where
                 return Ok(Answer::Unsuitable(format!("{title}: {why}")));
             }
         }
-        for runtime in &known {
-            // Also one that stops only at the restart that somebody put off.
-            if new.runtimes.contains(&runtime.id) || !(runtime.chosen || runtime.state == "active")
-            {
-                continue;
+        // Also one that stops only at the restart that somebody put off.
+        let goes = |runtime: &&runtimes::Runtime| {
+            !new.runtimes.contains(&runtime.id) && (runtime.chosen || runtime.state == "active")
+        };
+        // Held until the new choice is written, which the executor reads.
+        let starts = fs::File::create(self.path(RUNTIMES_STARTS))?;
+        if known.iter().any(|runtime| goes(&runtime)) {
+            match starts.try_lock() {
+                Ok(()) => {}
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Ok(Answer::InUse(
+                        "Work starts on this machine right now. Drain the machine first.".into(),
+                    ));
+                }
+                Err(fs::TryLockError::Error(error)) => return Err(error),
             }
+        }
+        for runtime in known.iter().filter(goes) {
             if let Some(what) = runtimes::populated(self.root, &runtime.id) {
                 let title = runtime.title.as_ref().unwrap_or(&runtime.id);
                 return Ok(Answer::InUse(format!(
@@ -1071,6 +1088,16 @@ mod tests {
         assert!(why.contains("A virtual machine still runs"), "{why}");
         assert_eq!(choose(BOOT, &["vms"]).unwrap(), Answer::Accepted);
         write(guests, "populated 0\nfrozen 0\n");
+        // Work that starts does not show there yet. A start does not stop a
+        // choice that takes nothing out.
+        let starts = fs::File::create(root.path().join(RUNTIMES_STARTS)).unwrap();
+        starts.lock_shared().unwrap();
+        let Answer::InUse(why) = choose(BOOT, &[]).unwrap() else {
+            panic!("a start lost its runtime");
+        };
+        assert!(why.contains("Work starts"), "{why}");
+        assert_eq!(choose(BOOT, &["vms"]).unwrap(), Answer::Accepted);
+        drop(starts);
         assert_eq!(choose(BOOT, &[]).unwrap(), Answer::Accepted);
         // An empty file would keep what was chosen.
         assert_eq!(file().unwrap(), "\n");

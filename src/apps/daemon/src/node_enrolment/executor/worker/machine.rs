@@ -518,6 +518,7 @@ mod tests {
         let held = io.clone();
         let watch = RuntimeWatch::start(
             || {},
+            || false,
             move |pause| {
                 let _ = &held;
                 pause
@@ -535,6 +536,8 @@ mod tests {
         let offers = Offers {
             served: None,
             queue: queue.path().to_owned(),
+            choice: None,
+            turns: Arc::default(),
             told: Mutex::default(),
         };
         let told = || {
@@ -562,6 +565,79 @@ mod tests {
         assert!(!told().contains(SERVICE_IMAGE_FEATURE));
         assert!(!told().contains(INTERNET_READY_FEATURE));
         assert!(offers.told.lock().unwrap().machines.is_none());
+    }
+
+    #[test]
+    fn a_runtime_that_goes_at_the_next_start_takes_no_new_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let choice = folder.path().join("runtimes.conf");
+        let ready = folder.path().join("ready");
+        let offers = Offers {
+            served: None,
+            queue: folder.path().to_owned(),
+            choice: Some(Choice {
+                chosen: choice.clone(),
+                ready: ready.clone(),
+            }),
+            turns: Arc::default(),
+            told: Mutex::default(),
+        };
+        let admits = |machine| {
+            offers.note(machine, Ok(true)).unwrap();
+            offers.admit(machine).is_ok()
+        };
+        // The system has not checked them yet.
+        assert!(!admits(false) && !admits(true) && offers.admit_start(false).is_err());
+        fs::write(&ready, "").unwrap();
+        assert!(!admits(false) && !admits(true));
+        fs::write(&ready, "containers\nvms\n").unwrap();
+        // Without the file nobody knows, and a power cut can leave it empty.
+        assert!(admits(false) && admits(true));
+        for (chosen, containers, machines) in [
+            ("", true, true),
+            ("containers\n", true, false),
+            ("containers\nvms\n", true, true),
+            ("vms\n", false, true),
+            ("\n", false, false),
+            // Somebody can choose it again before that start.
+            ("containers\n", true, false),
+        ] {
+            fs::write(&choice, chosen).unwrap();
+            assert_eq!(
+                (admits(false), admits(true)),
+                (containers, machines),
+                "{chosen:?}"
+            );
+        }
+        // One that does not work is still chosen.
+        fs::write(&ready, "vms\n").unwrap();
+        assert!(!admits(false) && offers.admit_start(false).is_err());
+        // Its check asks the executor while it is withheld.
+        assert!(offers.turns.containers.load(Ordering::SeqCst));
+        offers
+            .note(false, Err(Failure::Startup("no journal".into())))
+            .unwrap();
+        assert!(!offers.turns.containers.load(Ordering::SeqCst));
+        fs::write(&ready, "containers\n").unwrap();
+        assert!(admits(false));
+        // A choice between the last look and a start counts too, and nobody can
+        // make one while a start goes on.
+        let starts = fs::File::create(folder.path().join("runtimes.starts")).unwrap();
+        let going = offers.admit_start(false).unwrap();
+        assert!(going.is_some() && starts.try_lock().is_err());
+        drop(going);
+        starts.try_lock().unwrap();
+        starts.unlock().unwrap();
+        fs::write(&choice, "vms\n").unwrap();
+        // Also when a look that read the old choice says last that it is ready.
+        assert!(offers.admit(false).is_ok() && offers.admit_start(false).is_err());
+        assert!(offers.admit(false).is_ok());
+        assert!(starts.try_lock().is_ok());
+        // One that is broken stays broken, so that its reason shows.
+        fs::write(&choice, "\n").unwrap();
+        let broken = || Err(Failure::Startup("QEMU: no KVM".into()));
+        offers.note(true, broken()).unwrap();
+        assert_eq!(offers.offer().unwrap().machines, Availability::Broken);
     }
 
     fn vm(organisation: u128, project: u128, image: Uuid, own_image: OwnImageSpec) -> Intent {

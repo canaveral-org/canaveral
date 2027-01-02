@@ -2342,6 +2342,9 @@ fn a_namespace_left_by_another_journal_is_named_and_refuses_create() {
         driver.namespace_claim().unwrap(),
         NamespaceClaim::OtherJournal(previous.root)
     );
+    let owner = |runtime: &Runtime| runtime.namespace_ownership().owner;
+    assert_eq!(owner(&previous), Some(req(1).execution));
+    assert_eq!(owner(&driver), None);
     assert_eq!(fake.0.lock().unwrap().calls.len(), EFFECTS.len());
 }
 

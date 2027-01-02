@@ -1,0 +1,142 @@
+#!/bin/sh
+# Whether containers can run on this release: every program starts, and on a
+# machine that runs work its services stay up and a small container runs. The
+# system stops this after 35 seconds.
+set -eu
+# In hundredths of a second. The clock can change while this looks.
+up() {
+  read -r now _ </proc/uptime
+  echo "${now%.*}${now#*.}"
+}
+end=$(($(up) + 2500))
+# In the foreground, so that whoever stops this check also stops the command.
+limited() { timeout --foreground -k 1 "$@"; }
+within() { # COMMAND..., in the time that is left
+  left=$((end - $(up)))
+  [ "$left" -gt 0 ] && limited "$((left / 100)).$((left / 10 % 10))$((left % 10))" "$@"
+}
+own=/usr/lib/canaveral-runtimes/containers
+bin=$own/bin
+version=$(within "$bin/containerd" --version)
+echo "$version"
+within "$bin/ctr" --version
+within "$bin/containerd-shim-runc-v2" -v
+within "$bin/runc" --version
+# The programs are the ones that its receipt names, as the services will ask. The
+# executor also wants containerd to answer with the version in it.
+version=${version#* v}
+version=${version%% *}
+grep -Fq "\"version\":\"$version\"" "$own/receipt.json"
+core=/usr/lib/canaveral-core/canaverald
+export CANAVERAL_RUNTIME_DIRECTORY="${own%/*}"
+[ ! -x "$core" ] || within "$core" host-runtime fetch
+# This file is only there when this machine runs work.
+[ -e /run/canaveral-os/workloads.env ] || exit 0
+folder=/run/canaveral-containerd
+socket=$folder/containerd.sock
+ctr() { within "$bin/ctr" --address "$socket" --namespace canaveral-check "$@"; }
+# These have a limit of their own, so they also work when the time is over.
+tidy() { limited 2 "$bin/ctr" --address "$socket" --namespace canaveral-check "$@" >/dev/null 2>&1 || :; }
+# The executor refuses a socket that others can use, and another containerd than the
+# one in the receipt. See "verify_socket" and "check_version" in native.rs.
+fits() {
+  # shellcheck disable=SC3067 # the shell of the system has -O
+  [ -S "$socket" ] && [ ! -L "$socket" ] && [ -O "$socket" ] && [ ! -L "$folder" ] && [ -O "$folder" ] &&
+    [ -n "$(find "$socket" -prune ! -perm /077)" ] && [ -n "$(find "$folder" -prune -perm 0700)" ] &&
+    [ "$(ctr version | sed -n '/^Server:/,$s/^ *Version: *v\{0,1\}//p')" = "$version" ]
+}
+ask() { within "$core" "$@" >/dev/null; } # One question to a service.
+# The cluster gives no work to a machine without it. It answers without the cluster.
+mesh() {
+  ask mesh-worker-check --within 20 --runtime-dir /run/canaveral-core \
+    --state-dir /var/lib/canaveral-core --daemon-account canaveral-core
+}
+# The executor starts nothing without it.
+keeper() {
+  ask host-keeper check
+}
+# It can stay up and take no work, or be unable to use what it keeps about
+# containers. Until the cluster gives the machine to an organisation, it has to
+# wait for that.
+executor() {
+  ask host-executor-check --within 20 \
+    --queue /var/lib/canaveral-containers/queue --config /var/lib/canaveral-containers/executor.json \
+    --socket /run/canaveral-executor/executor.sock
+}
+# Runs a container as the real ones run, from an image with only empty folders.
+# Its programs are those of the system.
+image=canaveral.local/check:1
+stale() { # What a check that was cut off left
+  tidy tasks delete --force check
+  tidy containers delete check
+}
+runs() {
+  stale
+  ctr images import --snapshotter overlayfs "$own/check.tar" >/dev/null &&
+    ctr run --rm --null-io --seccomp --snapshotter overlayfs --runc-binary "$bin/runc" \
+      --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$image" check \
+      /usr/bin/sh -c 'echo works >/written && read -r all </written && [ "$all" = works ]'
+}
+# Fails with the reason in $why, also when one started again since the last look:
+# what the earlier one answered says nothing about the one of now.
+were=
+gap='
+
+'
+steady() {
+  earlier=$were were='' are=''
+  why="the system does not say whether the services are up"
+  # In one question, so that it takes little time, and so that the state and the
+  # start that it gives are about the same one.
+  rest=$(limited 2 systemctl show --property=ActiveState --property=InvocationID canaveral-network.service \
+    canaveral-mesh.service canaveral-keeper.service canaveral-containerd.service canaveral-executor.service)$gap ||
+    return 1
+  for name in network mesh keeper containerd executor; do
+    why="canaveral-$name does not stay up"
+    is="$name ${rest%%"$gap"*} "
+    rest=${rest#*"$gap"}
+    case $is in *ActiveState=active*) ;; *) return 1 ;; esac
+    case ${earlier:-$is} in *"$is"*) ;; *) return 1 ;; esac
+    are=$are$is
+  done
+  were=$are
+}
+ready=0
+last=
+while [ "$(up)" -lt "$end" ]; do
+  # Each starts again by itself when it fails, so look a few times.
+  if ! steady; then
+    ready=0 last=$why
+  elif [ "$ready" -lt 4 ]; then
+    ready=$((ready + 1))
+  elif ! runs; then
+    ready=0 last="containerd cannot run a container"
+    stale
+  else
+    # These answers get most of the time until the system stops this. The last look
+    # at the services needs up to three seconds of it.
+    end=$((end + 600))
+    # The questions do not wait for this.
+    tidy images remove "$image" &
+    # Each of them can have hung or ended while the container ran, and the
+    # executor can have got work that it cannot do.
+    if ! fits; then
+      last="containerd does not answer as the executor wants it"
+    elif ! mesh; then
+      last="canaveral-mesh does not answer"
+    elif ! keeper; then
+      last="canaveral-keeper does not answer"
+    elif ! executor; then
+      last="canaveral-executor cannot run containers"
+    else
+      wait
+      ! steady || exit 0
+      last=$why
+    fi
+    wait
+    ready=0 end=$((end - 600))
+  fi
+  sleep 1
+done
+echo "${last:-it took too long}" >&2
+exit 1

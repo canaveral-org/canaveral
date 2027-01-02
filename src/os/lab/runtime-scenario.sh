@@ -121,6 +121,19 @@ restart 1
 active 1 marker
 [ "$(run "stat -c %a:%U $store $store/1" | sort -u)" = 700:root ] || die "others can read the store"
 
+step "The runtime for containers, as releases have it"
+node "$here/../tools/build/runtime-containers.mjs" 1 "$lab_arch" "$dir/parts" "$work/downloads" || die "cannot make it"
+for part in raw json; do mv "$dir/parts/runtime-containers-$lab_arch.$part" "$folder/canaveral-dev_1.runtime-containers-$lab_arch.$part"; done
+sign dev
+choose marker containers
+is containers chosen
+restart 1
+active 1 marker
+is containers active
+for program in 'containerd --version' 'runc --version'; do
+  expect "$program runs" "$(run "$own/containers/bin/$program")" '^\(containerd\|runc\) '
+done
+
 step "The power fails during a download"
 write_choice marker second-marker
 half_way canaveral-os-runtimes.service "$(file 1 second-marker)"

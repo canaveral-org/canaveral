@@ -1,10 +1,11 @@
 #!/bin/sh
-# Takes the files that machines download from a finished build, and checks who
-# signed what starts. Runs where lab/build.sh ran.
+# Takes the files that machines download from a finished build, makes the
+# runtimes that they can choose, and checks who signed what starts. Runs where
+# lab/build.sh ran.
 # Usage: collect.sh VERSION FOLDER
 set -eu
 [ $# -eq 2 ] || {
-  sed -n '4p' "$0" >&2; exit 2
+  sed -n '5p' "$0" >&2; exit 2
 }
 version=$1 out=$2
 . "$(dirname "$0")/../../lab/lib.sh"
@@ -16,6 +17,7 @@ mkdir -p "$out"
 cp "$release/canaveral_$version.efi" "$out/boot-$lab_arch.efi"
 for part in "root-$lab_arch" "root-$lab_arch-verity"; do cp "$release/canaveral_$version.$part.raw" "$out/$part.raw"; done
 for pack in network storage wifi; do cp "$release/canaveral-${pack}_$version.raw" "$out/$pack-$lab_arch.raw"; done
+node "$(dirname "$0")/../build/runtime-containers.mjs" "$version" "$lab_arch" "$out" "$work/downloads"
 # Only new disks need the boot loader. Updates leave it alone.
 case $lab_arch in arm64) loader=BOOTAA64.EFI ;; *) loader=BOOTX64.EFI ;; esac
 start=$(sfdisk -J "$release/canaveral_$version.raw" | jq '.partitiontable | .sectorsize * (.partitions[] | select(.name == "esp") | .start)')

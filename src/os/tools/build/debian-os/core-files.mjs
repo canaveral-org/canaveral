@@ -258,6 +258,15 @@ const labRules = [
     'Start the serial console',
   ],
 ];
+
+// Only an image that ships canaverald has these.
+const daemonRules = [
+  [
+    program('ip', 'nft', 'conntrack', 'mkfs.ext4', 'mke2fs'),
+    'run',
+    'Networks and disks of the workloads, on a machine with an optional runtime',
+  ],
+];
 const labServices = /\/serial-getty@/;
 
 // Services that would only fail or do nothing without the files left out.
@@ -280,7 +289,13 @@ export const coreFiles = (root, entries, { lab = false } = {}) =>
   select(
     root,
     entries,
-    lab ? [...rules, ...labRules] : rules,
+    [
+      ...rules,
+      ...(lab ? labRules : []),
+      ...(entries.some(({ path }) => path === '/usr/lib/canaveral-core/canaverald')
+        ? daemonRules
+        : []),
+    ],
     (path) =>
       !unusedServices.test(path) && !keyboardRestart.test(path) && (lab || !labServices.test(path)),
   );

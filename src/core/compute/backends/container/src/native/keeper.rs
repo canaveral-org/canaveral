@@ -297,6 +297,42 @@ pub enum Failure {
     Unsupported(Vec<u32>),
 }
 
+/// Whether the keeper at `socket` answers. This opens no session, because that
+/// would take the replicas from the executor that runs.
+pub fn check(socket: PathBuf) -> Result<(), Failure> {
+    let asks = Client {
+        socket,
+        session: Mutex::new(0),
+    };
+    asks.list().map(|_| ())
+}
+
+#[test]
+fn a_check_asks_the_keeper_without_a_session() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("keeper.sock");
+    assert_eq!(check(socket.clone()), Err(Failure::Unreachable));
+    let listener = UnixListener::bind(&socket).unwrap();
+    let keeper = std::thread::spawn(move || {
+        let (connection, _) = listener.accept().unwrap();
+        let mut line = Vec::new();
+        BufReader::new(&connection)
+            .read_until(b'\n', &mut line)
+            .unwrap();
+        let listed = Answer::Listed {
+            boot: uuid::Uuid::nil(),
+            entries: Vec::new(),
+        };
+        send(&connection, &listed).unwrap();
+        // One that still listens and answers nothing.
+        (listener, decode(&line).unwrap())
+    });
+    assert_eq!(check(socket.clone()), Ok(()));
+    let (_silent, asked) = keeper.join().unwrap();
+    assert!(matches!(asked, Call::List));
+    assert_eq!(check(socket), Err(Failure::Unreachable));
+}
+
 /// One executor process, as the keeper knows it.
 pub struct Client {
     socket: PathBuf,

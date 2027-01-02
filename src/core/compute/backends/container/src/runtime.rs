@@ -219,6 +219,19 @@ impl ImagePreparer {
     }
 }
 
+/// Whose namespace a journal can create in.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
+pub struct NamespaceOwnership {
+    pub(crate) root: Uuid,
+    pub(crate) organisation: Id,
+    /// The execution that made it, if the journal noted one.
+    pub(crate) owner: Option<Execution>,
+}
+
 /// The organisation's images that nothing on this machine uses: no container,
 /// no replica in the journal and no copy that is being started. Works on the
 /// engine without holding the runtime.
@@ -774,6 +787,16 @@ impl Runtime {
     pub fn namespace_claim(&mut self) -> Result<NamespaceClaim, Error> {
         self.engine
             .namespace_claim(self.root, self.state.organisation)
+    }
+
+    /// What create wants of an engine namespace that exists. Asks the engine
+    /// nothing, so the caller can let go of this runtime before it does.
+    pub fn namespace_ownership(&self) -> NamespaceOwnership {
+        NamespaceOwnership {
+            root: self.root,
+            organisation: self.state.organisation,
+            owner: self.state.namespace_owner,
+        }
     }
 
     /// Removes, at an operator's request, the organisation namespace that

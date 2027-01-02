@@ -4,7 +4,7 @@
 # Usage: publish-scenario.sh [COMMIT]
 # With CANAVERAL_OS_DAEMON the builds have canaverald, as real ones do. This
 # computer can only build for its own kind of machine, so the files for the
-# other kind are stand-ins.
+# other kind are stand-ins. Those have no runtimes.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
 . "$here/lib.sh"
@@ -18,6 +18,7 @@ for version in $old $new; do
   sh "$here/build.sh" "$version" --product
   sh "$here/../tools/release/collect.sh" "$version" "$work/files-$version"
   for file in "$work/files-$version"/*; do
+    case ${file##*/} in runtime-*) continue ;; esac
     case $lab_arch in arm64) other=x86-64 ;; *) other=arm64 ;; esac
     echo "stand-in $version" >"$(echo "$file" | sed "s/\\(.*\\)$lab_arch/\\1$other/")"
   done

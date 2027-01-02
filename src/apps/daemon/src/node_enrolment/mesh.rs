@@ -15,6 +15,7 @@ use std::{
 };
 use std::{net::IpAddr, path::PathBuf};
 mod address;
+mod check;
 #[cfg(any(test, target_os = "linux"))]
 mod guard;
 mod link;
@@ -22,6 +23,7 @@ mod link;
 pub(super) mod tests;
 mod worker;
 pub(crate) use address::Advertise;
+pub(crate) use check::Check;
 #[cfg(target_os = "linux")]
 pub(super) use guard::ProjectGuard;
 pub(crate) use link::Link;
@@ -1484,6 +1486,24 @@ async fn contact<F, Fut>(
                 );
                 unlocated_logged = true;
             }
+            // The worker can open the mesh without one, so say whether it works.
+            let status = async {
+                if client.is_none() {
+                    client =
+                        Some(worker::Client::open(&config, &identity, &canonical_state).await?);
+                }
+                client
+                    .as_mut()
+                    .expect("mesh worker connected")
+                    .status()
+                    .await
+            }
+            .await;
+            if status.is_err() {
+                client = None;
+            }
+            let status = status.unwrap_or_else(|_| Status::unavailable());
+            write_report(runtime, &canonical_state, status, &mut underlay, None);
             continue;
         };
         let started = tokio::time::Instant::now();
