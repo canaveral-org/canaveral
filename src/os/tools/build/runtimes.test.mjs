@@ -436,10 +436,7 @@ test('a runtime that was set aside stays aside on the next release, until somebo
   box.fetch('1');
   breaks(box, 'b', '1');
   // What uses a runtime without a service of its own learns that it is off.
-  const stopped = () => {
-    const file = join(box.dir, 'run/canaveral-os/runtimes/stopped');
-    return existsSync(file) ? readFileSync(file, 'utf8') : '';
-  };
+  const stopped = () => box.read('run/canaveral-os/runtimes/stopped');
   assert.equal(box.boot('1').result, 10);
   assert.equal(stopped(), 'b\n');
   assert.equal(box.run('1', '--stage', '2').status, 0);
@@ -818,7 +815,7 @@ test('a runtime passes its check once more when that looks at more than before',
   );
   breaks(box, 'b', '1');
   assert.equal(box.run('1', '--retry').status, 1);
-  assert.deepEqual([lines('stopped'), lines('active')], [['c', 'b'], ['a']]);
+  assert.deepEqual([lines('stopped'), lines('active')], [['b', 'c'], ['a']]);
   assert.deepEqual([box.states().a, box.states().b], ['active', 'Its check failed.']);
   rmSync(join(box.dir, 'breaks-b-1'));
   assert.equal(box.run('1', '--retry').status, 0);
@@ -844,18 +841,19 @@ test('a runtime gets no work while the machine is checked', (t) => {
   const check = join(box.dir, 'usr/lib/canaveral-runtimes/b/check');
   const was = readFileSync(check, 'utf8');
   const seen = join(box.dir, 'seen');
-  const look = `cat ${box.dir}/run/canaveral-os/runtimes/stopped >${seen}\n`;
+  const look = `[ -e ${box.dir}/run/canaveral-os/runtimes/stopped ] && echo open >${seen} || echo closed >${seen}\n`;
   const during = (more) => {
     writeFileSync(check, `#!/bin/sh\n${look}${more}`);
     box.health('1');
-    return readFileSync(seen, 'utf8').split('\n').filter(Boolean).toSorted();
+    return readFileSync(seen, 'utf8');
   };
-  assert.deepEqual(during(''), ['a', 'b']);
+  // Without the file all of them are off.
+  assert.equal(during(''), 'closed\n');
   assert.deepEqual(lines('stopped'), []);
   // One that failed stays off while the machine is checked again.
   during('exit 1\n');
   assert.deepEqual([lines('stopped'), lines('retry')], [['b'], ['b']]);
-  assert.deepEqual(during('exit 1\n'), ['a', 'b']);
+  assert.equal(during('exit 1\n'), 'closed\n');
   assert.deepEqual(lines('stopped'), ['b']);
   // What runs work can come while they are tried again, and then that does not count.
   const script = join(box.dir, 'usr/lib/canaveral-os/runtimes');
@@ -903,7 +901,8 @@ test('a check of the machine starts again when what runs work came meanwhile', (
     assert.equal(readFileSync(waited, 'utf8'), '--wait\n');
     const live = join(box.dir, 'run/canaveral-os/runtimes');
     assert.deepEqual(readFileSync(join(live, 'active'), 'utf8').split('\n').filter(Boolean), trial);
-    assert.equal(readFileSync(join(live, 'stopped'), 'utf8'), trial.length > 0 ? '' : 'a\na\n');
+    // A release that goes back never lets work in.
+    assert.equal(existsSync(join(live, 'stopped')), trial.length > 0);
   }
 });
 
@@ -938,6 +937,11 @@ test('a retry that an update holds up says nothing', (t) => {
   assert.equal(box.run('1', '--recheck').status, 0);
   const flock = join(box.dir, 'bin/flock');
   writeFileSync(flock, '#!/bin/sh\n[ "$1" != -n ]\n', { mode: 0o755 });
+  const problems = () => box.read('run/canaveral-os/runtimes/problems');
+  breaks(box, 'a', '1');
+  assert.equal(box.run('1', '--retry').status, 1);
+  assert.equal(problems(), '');
+  rmSync(join(box.dir, 'breaks-a-1'));
   assert.equal(box.run('1', '--retry').status, 1);
   assert.equal(box.read('run/canaveral-os/runtimes/stopped'), 'a\n');
   writeFileSync(flock, '#!/bin/sh\n', { mode: 0o755 });

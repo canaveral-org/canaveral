@@ -8,7 +8,7 @@ set -- "${1:-}" canaveral-network.service canaveral-mesh.service canaveral-keepe
   canaveral-containerd.service canaveral-executor.service
 action=$1
 shift
-[ "$action" != --wait ] || exec systemctl start "$@"
+[ "$action" != --wait ] || exec timeout 480 systemctl start "$@"
 settings=/run/canaveral-os/workloads.env
 # Says that the runtimes of this start get their check with what runs work.
 handed=/run/canaveral-os/workloads.handed

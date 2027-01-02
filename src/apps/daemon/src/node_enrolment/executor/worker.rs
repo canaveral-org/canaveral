@@ -1172,7 +1172,8 @@ struct Offers {
 struct Choice {
     /// What somebody chose for this machine.
     chosen: PathBuf,
-    /// What did not work and is off until the next start.
+    /// What is off, because it did not work or has to pass a check first. Without
+    /// the file all of them are, so that a full disk lets nothing in.
     stopped: PathBuf,
 }
 
@@ -1192,7 +1193,7 @@ impl Choice {
         let id = if machine { "vms" } else { "containers" };
         let has = |text: &str| text.lines().any(|line| line == id);
         fs::read_to_string(&self.chosen).is_ok_and(|text| !text.is_empty() && !has(&text))
-            || fs::read_to_string(&self.stopped).is_ok_and(|text| has(&text))
+            || fs::read_to_string(&self.stopped).map_or(true, |text| has(&text))
     }
 }
 

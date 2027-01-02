@@ -583,6 +583,9 @@ mod tests {
             offers.note(machine, Ok(true)).unwrap();
             offers.admit(machine).is_ok()
         };
+        // The system has not checked them yet.
+        assert!(!admits(false) && !admits(true) && offers.admit_start(false).is_err());
+        fs::write(&stopped, "").unwrap();
         // Without the file nobody knows, and a power cut can leave it empty.
         assert!(admits(false) && admits(true));
         for (chosen, containers, machines) in [
@@ -604,7 +607,7 @@ mod tests {
         // The system stopped one that does not work, and it is still chosen.
         fs::write(&stopped, "containers\n").unwrap();
         assert!(!admits(false) && offers.admit_start(false).is_err());
-        fs::remove_file(&stopped).unwrap();
+        fs::write(&stopped, "vms\n").unwrap();
         assert!(admits(false));
         // A choice between the last look and a start counts too, and nobody can
         // make one while a start goes on.

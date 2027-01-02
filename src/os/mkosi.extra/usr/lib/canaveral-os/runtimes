@@ -606,11 +606,9 @@ broken() { # ID
   failing="$failing $1"
   if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
   # It stays, but it gets no new work until it passes.
-  { echo "$1" >>"$live/stopped" && echo "$1" >>"$live/retry"; } || noted=false
+  echo "$1" >>"$live/retry" || noted=false
 }
 stop() { # ID. Waits a moment, because the end of one can end another one too.
-  # What uses it without a service of its own reads this.
-  echo "$1" >>"$live/stopped" || noted=false
   # A socket, a path or a timer would start the service again.
   for unit in "/usr/lib/systemd/system/canaveral-runtime-$1".*; do
     case $unit in
@@ -668,11 +666,18 @@ passes() { # ID
   why=${why:-It did not work, so it is set aside.}
   return 1
 }
-# Lets what works have new work.
-release() {
-  sort -u "$live/stopped" | while read -r id; do
+# What uses a runtime without a service of its own reads which ones are off. While
+# that file is not there, all of them are.
+release() { # Lets what works have new work.
+  { cat "$live/offered" 2>/dev/null || :; } | while read -r id; do
     case " $working " in *" $id "*) ;; *) echo "$id" ;; esac
   done >"$live/stopped.new" && mv "$live/stopped.new" "$live/stopped"
+}
+close() { # ID... Lets these have no new work, in one step.
+  {
+    if [ -e "$live/stopped" ]; then cat "$live/stopped"; else cat "$live/offered" 2>/dev/null || :; fi
+    for id in "$@"; do echo "$id"; done
+  } | sort -u >"$live/stopped.new" && mv "$live/stopped.new" "$live/stopped"
 }
 # Fails when this release is on trial and has to go. 10 means that a new runtime
 # does not work and is gone after the next start. 11 means that /run has no room
@@ -686,12 +691,12 @@ health() { # trial or working
   # A failure to write after ":" would end the shell.
   true >"$live/problems" || noted=false
   true >"$live/active" || noted=false
-  # None of them gets new work before it passed. What the last look found stays
-  # until then too, and nothing else may try them meanwhile.
+  # None of them gets new work before it passed, also when /run is full. Nothing
+  # else may try them meanwhile.
+  rm -f "$live/stopped"
   [ ! -s "$live/retry" ] || timeout 20 systemctl stop canaveral-os-runtimes-retry.service ||
     say "another check of the runtimes may still run"
   rm -f "$live/retry"
-  { cat "$live/offered" 2>/dev/null || :; } >"$live/stopped.new" && mv "$live/stopped.new" "$live/stopped" || noted=false
   good=$(named good) next=$(named next)
   selected=$(cat "$live/selected" 2>/dev/null) || selected=
   latest=${next:-$good}
@@ -799,7 +804,7 @@ health() { # trial or working
   # A release that goes back keeps them off until the machine restarts.
   if [ "$lost" = false ] || [ "$mode" != trial ]; then release || noted=false; fi
   [ ! -s "$live/retry" ] || systemctl start --no-block canaveral-os-runtimes-retry.service ||
-    say "nothing checks again what does not work"
+    say "what does not work is checked again with the next look for an update"
   if [ "$lost" = true ] && [ "$mode" = trial ]; then
     # The next try of this release goes without the new ones that did not work.
     # Whether it is this release that breaks the other one shows then too. So an
@@ -870,28 +875,30 @@ retry() {
   exec 7>"$live/stopped.lock"
   flock 7
   rm -f "$live/recheck"
-  fixed='' changed=false suspects=$(sort -u "$live/retry")
+  fixed='' failed='' suspects=$(sort -u "$live/retry")
   # One that was cut off can have let one in and still have it here.
-  for id in $suspects; do has "$id" "$live/stopped" || echo "$id" >>"$live/stopped"; done
+  # shellcheck disable=SC2086 # one word for each id
+  close $suspects
   flock -u 7
   for id in $suspects; do
-    # The report says it until the next try works.
+    # The report says it until the next try works. Nobody sees it before it counts.
     if try "$id"; then
       fixed="$fixed $id"
     elif has "$id" "$live/active"; then
-      problem "$id" "$why"
-      changed=true
+      failed="$failed$id $why
+"
     else
       say "$id: $why"
     fi
   done
-  if [ -n "$fixed" ] || [ "$changed" = true ]; then
+  if [ -n "$fixed$failed" ]; then
     exec 9>"$run/update.lock"
     # An update can hold it for long, and then what this found is old.
     flock -n 9 || return 1
     flock 7
     # What they passed is not enough anymore, so they stay off for the next try.
     [ ! -e "$live/recheck" ] || return 1
+    printf '%s' "$failed" >>"$live/problems"
     for id in $suspects; do
       without "$id" active
       case " $fixed " in *" $id "*) ;; *) continue ;; esac
@@ -1060,8 +1067,10 @@ if [ "$action" = --recheck ]; then
   # off looks like that when this is cut off.
   suspects=$(cat "$live/offered" 2>/dev/null) || suspects=
   for id in $suspects; do
-    has "$id" "$live/stopped" || { echo "$id" >>"$live/retry" && echo "$id" >>"$live/stopped"; }
+    has "$id" "$live/stopped" || echo "$id" >>"$live/retry"
   done
+  # shellcheck disable=SC2086 # one word for each id
+  close $suspects
   exit 0
 fi
 if [ "$action" = --retry ]; then
