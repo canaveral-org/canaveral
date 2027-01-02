@@ -24,24 +24,28 @@ CANAVERAL_CORE_MESH_SOCKET=/run/canaveral-mesh/mesh.sock
 CANAVERAL_CORE_MESH_ADVERTISE=auto
 SETTINGS
 mv "$settings.new" "$settings"
-# canaverald can report why no work runs, so it starts without these too.
+# canaverald starts without waiting for these, and can report why no work runs.
+if [ -e "$handed" ]; then
+  systemctl start --no-block "$@" || echo "cannot start the services for workloads" >&2
+  exit 0
+fi
 # The check of a runtime runs a container only with these services. So it has to
 # pass once more when they come later than the check of the machine, and until
 # then no work may start. Before that check this adds nothing. One that starts
-# now has to see the settings.
-[ -e "$handed" ] || /usr/lib/canaveral-os/runtimes --recheck || {
-  echo "cannot keep work away from the runtimes, so nothing that runs it starts" >&2
-  exit 0
-}
-systemctl start --no-block "$@" || {
-  echo "cannot start the services for workloads" >&2
-  exit 0
-}
-# A check that runs already began without them, so that one ends. This one waits
-# for what starts above. A check of the machine that began since the first note
-# did not wait, so it has to hear of this too.
-if ! [ -e "$handed" ]; then
+# now has to see the settings. One that began since the first note did not wait for
+# the services, so it has to hear of this too. A try that runs already began without
+# them, so that one ends, and the next one waits for them.
+hand_over() {
   /usr/lib/canaveral-os/runtimes --recheck &&
-    systemctl restart --no-block canaveral-os-runtimes-retry.service && true >"$handed" ||
-    echo "cannot check the runtimes again" >&2
-fi
+    systemctl start --no-block "$@" &&
+    /usr/lib/canaveral-os/runtimes --recheck &&
+    systemctl restart --no-block canaveral-os-runtimes-retry.service &&
+    true >"$handed"
+}
+for _ in 1 2 3 4 5; do
+  ! hand_over "$@" || exit 0
+  sleep 1
+done
+# Nothing else would ever do it. systemd starts canaverald again, and then this too.
+echo "cannot start what runs work and check the runtimes with it" >&2
+exit 1

@@ -657,6 +657,17 @@ fell() { # check|up
   added=$(still_active $added) fine=$(still_active $fine)
   [ "$fell" = true ]
 }
+# Like try, for the check of the machine. What is set aside stays here until the next
+# start, and only a new choice brings it back.
+passes() { # ID
+  [ -n "$selected" ] && sidelined "$1" "$selected" || {
+    try "$1"
+    return
+  }
+  why=$(printf '%s\n' "$before" | sed -n "s/^$1 //p" | tail -n 1)
+  why=${why:-It did not work, so it is set aside.}
+  return 1
+}
 # Lets what works have new work.
 release() {
   sort -u "$live/stopped" | while read -r id; do
@@ -723,14 +734,14 @@ health() { # trial or working
       # replace is not here. So one that cannot be named is tried too.
       [ "$new_one" = false ] || tries start "$id" || say "cannot note that $id is tried now"
       tried=$((tried + 1))
-      try "$id"
+      passes "$id"
     then
       working="$working $id"
       if [ "$new_one" = true ]; then added="$added $id"; else works_on "$running" "$id" || fine="$fine $id"; fi
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
     else
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
-      if untested "$id"; then
+      if untested "$id" || { [ -n "$selected" ] && sidelined "$id" "$selected"; }; then
         problem "$id" "$why"
         stop "$id"
         gone="$gone $id"
@@ -876,7 +887,8 @@ retry() {
   done
   if [ -n "$fixed" ] || [ "$changed" = true ]; then
     exec 9>"$run/update.lock"
-    flock 9
+    # An update can hold it for long, and then what this found is old.
+    flock -n 9 || return 1
     flock 7
     # What they passed is not enough anymore, so they stay off for the next try.
     [ ! -e "$live/recheck" ] || return 1
@@ -1022,6 +1034,11 @@ esac
 at=$store/$version new='' good='' mode='' again=false noted=true tight=false
 if [ "$action" = --health ]; then
   while :; do
+    # What runs work came, before this look or during it, and can still be starting.
+    if [ -e "$live/recheck" ]; then
+      rm -f "$live/recheck"
+      "$here/workloads" --wait || say "not all that runs work has started"
+    fi
     # After "||" it would go on after a failure.
     set +e
     (
@@ -1032,8 +1049,6 @@ if [ "$action" = --health ]; then
     set -e
     [ "$result" = 12 ] || exit "$result"
     say "the machine joined its cluster meanwhile, so this looks again"
-    rm -f "$live/recheck"
-    "$here/workloads" --wait || say "not all that runs work has started"
   done
 fi
 if [ "$action" = --recheck ]; then

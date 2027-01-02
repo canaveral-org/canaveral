@@ -7,9 +7,6 @@ say() {
   echo "canaveral-health: $*" >&2
   echo "canaveral-health: $*" >/dev/console
 }
-# What runs work was started before this, or says from here on that it came later.
-# The check of the runtimes then starts again.
-rm -f /run/canaveral-os/runtimes/recheck
 # What canaverald shows of this check. An operator may see no console.
 report() {
   mkdir -p /run/canaveral-os

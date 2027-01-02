@@ -205,11 +205,7 @@ esac
     return (state, type = 'simple', condition = 'yes') =>
       `printf '%s\\n' ActiveState=${state} ConditionResult=${condition} Result=${state === 'failed' ? 'exit-code' : 'success'} RemainAfterExit=no Type=${type} > ${dir}/state-${unit}\n`;
   };
-  const health = (version, when = 'working') => {
-    // The script of the health check does this first.
-    rmSync(join(dir, 'run/canaveral-os/runtimes/recheck'), { force: true });
-    return run(version, '--health', when).status;
-  };
+  const health = (version, when = 'working') => run(version, '--health', when).status;
   const boot = (version, when) => ({
     offered: start(version),
     result: health(version, when),
@@ -908,6 +904,61 @@ test('a check of the machine starts again when what runs work came meanwhile', (
     const live = join(box.dir, 'run/canaveral-os/runtimes');
     assert.deepEqual(readFileSync(join(live, 'active'), 'utf8').split('\n').filter(Boolean), trial);
     assert.equal(readFileSync(join(live, 'stopped'), 'utf8'), trial.length > 0 ? '' : 'a\na\n');
+  }
+});
+
+test('a check of the machine waits for what runs work when that came just before', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.start('1');
+  const waited = join(box.dir, 'waited');
+  writeFileSync(
+    join(box.dir, 'usr/lib/canaveral-os/workloads'),
+    `#!/bin/sh\necho "$*" >>${waited}\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(box.dir, 'usr/lib/canaveral-runtimes/a/check'),
+    `#!/bin/sh\n[ -e ${waited} ]\n`,
+  );
+  assert.equal(box.run('1', '--recheck').status, 0);
+  assert.equal(box.health('1'), 0);
+  assert.deepEqual(box.states(), { a: 'active' });
+  assert.equal(readFileSync(waited, 'utf8'), '--wait\n');
+});
+
+test('a retry that an update holds up says nothing', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  assert.equal(box.run('1', '--recheck').status, 0);
+  const flock = join(box.dir, 'bin/flock');
+  writeFileSync(flock, '#!/bin/sh\n[ "$1" != -n ]\n', { mode: 0o755 });
+  assert.equal(box.run('1', '--retry').status, 1);
+  assert.equal(box.read('run/canaveral-os/runtimes/stopped'), 'a\n');
+  writeFileSync(flock, '#!/bin/sh\n', { mode: 0o755 });
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.equal(box.read('run/canaveral-os/runtimes/stopped'), '');
+});
+
+test('a runtime that is set aside stays off while the machine waits for its restart', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  breaks(box, 'b', '1');
+  const first = box.boot('1');
+  assert.equal(first.result, 10);
+  rmSync(join(box.dir, 'breaks-b-1'));
+  for (let look = 0; look < 2; look++) {
+    assert.equal(box.health('1'), 10);
+    assert.deepEqual(box.states(), first.states);
+    assert.equal(box.read('run/canaveral-os/runtimes/stopped'), 'b\n');
+    assert.equal(box.run('1', '--retry').status, 0);
   }
 });
 

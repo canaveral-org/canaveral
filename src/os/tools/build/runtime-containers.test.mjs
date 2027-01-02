@@ -315,13 +315,14 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
   );
   write('bin/systemctl', `#!/bin/sh\necho "$*" >> ${dir}/started\n[ ! -e ${dir}/broken ]\n`, 0o755);
   const member = 'var/lib/canaveral-core/node-enrolment.json';
-  const run = () => {
+  write('bin/sleep', '#!/bin/sh\n', 0o755);
+  const run = (expected = 0) => {
     rmSync(join(dir, 'started'), { force: true });
     const { status, stderr } = spawnSync('sh', [join(dir, 'workloads')], {
       encoding: 'utf8',
       env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` },
     });
-    assert.equal(status, 0, stderr);
+    assert.equal(status, expected, stderr);
     const started = existsSync(join(dir, 'started'));
     assert.equal(existsSync(settings), started || existsSync(join(dir, 'full')));
     return started && readFileSync(join(dir, 'started'), 'utf8');
@@ -333,12 +334,15 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
   assert.equal(run(), false);
   write(member, '{\n  "state": "active"\n}');
   // Nothing runs work while the runtimes cannot be kept from it.
+  // canaverald then starts again, and this with it.
   write('full');
-  assert.equal(run(), false);
+  assert.equal(run(1), false);
   rmSync(join(dir, 'full'));
-  // One that ended before it asked for the check does so at its next start.
+  // One that could not ask for all of it does so again.
   write('broken');
-  assert.doesNotMatch(run(), /retry/);
+  const tries = run(1);
+  assert.doesNotMatch(tries, /retry/);
+  assert.equal(tries.match(/^start /gm).length, 5);
   rmSync(join(dir, 'broken'));
   rmSync(join(dir, 'rechecks'));
   const [started, again] = run().trimEnd().split('\n');
