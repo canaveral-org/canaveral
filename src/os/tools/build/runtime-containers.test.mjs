@@ -336,6 +336,11 @@ esac\n`;
       assert.ok(since() - begun < 30);
     }
   }
+  // The container can also end just before that time, and the image go slowly.
+  const at = (when) => `echo "${when}.52 90.11" > ${dir}/proc/uptime`;
+  const last = `case " $* " in *' run '*) ${at(since() + 26)} ;; *' remove '*) ${at(`$((${now} + 1))`)} ;; esac\n`;
+  write(`${bin}/ctr`, works + last, 0o755);
+  assert.equal(check().status, 0);
   for (const name of programs) {
     write(`${bin}/ctr`, good('ctr'), 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);

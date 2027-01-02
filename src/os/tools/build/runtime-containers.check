@@ -24,8 +24,11 @@ core=/usr/lib/canaveral-core/canaverald
 [ -e /run/canaveral-os/workloads.env ] || exit 0
 folder=/run/canaveral-containerd
 socket=$folder/containerd.sock
+# What is asked after the container ran answers soon, and the system waits a bit
+# longer than this does.
+more=0
 ctr() { # It has the time that is left.
-  left=$((end - $(up)))
+  left=$((end + more - $(up)))
   [ "$left" -gt 0 ] && timeout "$left" "$bin/ctr" --address "$socket" \
     --namespace canaveral-check "$@"
 }
@@ -37,10 +40,8 @@ fits() {
     [ -n "$(find "$socket" -prune ! -perm /077)" ] && [ -n "$(find "$folder" -prune -perm 0700)" ] &&
     [ "$(ctr version | sed -n '/^Server:/,$s/^ *Version: *v\{0,1\}//p')" = "$version" ]
 }
-# One question to a service. They come last and answer soon, and the system waits a
-# bit longer than this does.
-ask() {
-  left=$((end + 2 - $(up)))
+ask() { # One question to a service.
+  left=$((end + more - $(up)))
   [ "$left" -gt 0 ] && timeout "$left" "$core" "$@" >/dev/null
 }
 # The cluster gives no work to a machine without it. It answers without the cluster.
@@ -106,7 +107,9 @@ while [ "$(up)" -lt "$end" ]; do
       ctr containers delete check || :
     } >/dev/null 2>&1
   else
-    timeout 2 "$bin/ctr" --address "$socket" --namespace canaveral-check images remove "$image" >/dev/null || :
+    more=2
+    # The questions do not wait for this.
+    timeout 2 "$bin/ctr" --address "$socket" --namespace canaveral-check images remove "$image" >/dev/null &
     # Each of them can have hung or ended while the container ran, and the
     # executor can have got work that it cannot do.
     if ! fits; then
@@ -117,12 +120,13 @@ while [ "$(up)" -lt "$end" ]; do
       last="canaveral-keeper does not answer"
     elif ! executor; then
       last="canaveral-executor cannot run containers"
-    elif steady; then
-      exit 0
     else
+      wait
+      ! steady || exit 0
       last=$why
     fi
-    ready=0
+    wait
+    ready=0 more=0
   fi
   sleep 1
 done
