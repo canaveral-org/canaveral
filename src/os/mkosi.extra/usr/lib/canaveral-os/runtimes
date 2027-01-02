@@ -851,7 +851,11 @@ without() { # ID FILE
   mv "$live/$2.new" "$live/$2"
 }
 retry() {
+  exec 7>"$live/stopped.lock"
+  flock 7
+  rm -f "$live/recheck"
   fixed='' changed=false suspects=$(sort -u "$live/retry")
+  flock -u 7
   for id in $suspects; do
     # The report says it until the next try works.
     if try "$id"; then
@@ -866,6 +870,9 @@ retry() {
   if [ -n "$fixed" ] || [ "$changed" = true ]; then
     exec 9>"$run/update.lock"
     flock 9
+    flock 7
+    # What they passed is not enough anymore, so they stay off for the next try.
+    [ ! -e "$live/recheck" ] || return 1
     for id in $suspects; do
       without "$id" active
       case " $fixed " in *" $id "*) ;; *) continue ;; esac
@@ -1011,7 +1018,7 @@ fi
 if [ "$action" = --recheck ]; then
   exec 7>"$live/stopped.lock"
   flock 7
-  # A look at the machine that runs now leaves them off for --retry.
+  # A check that runs now leaves them off for the next --retry.
   true >"$live/recheck"
   # What is set aside stays off.
   suspects=$(cat "$live/offered" 2>/dev/null) || suspects=

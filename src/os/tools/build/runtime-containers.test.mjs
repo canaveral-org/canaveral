@@ -310,7 +310,7 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
   const settings = join(dir, 'run/canaveral-os/workloads.env');
   write(
     'usr/lib/canaveral-os/runtimes',
-    `#!/bin/sh\n[ ! -e ${dir}/started ] && [ -e ${settings} ] && echo "$*" >> ${dir}/rechecks\n`,
+    `#!/bin/sh\n[ ! -e ${dir}/started ] && [ -e ${settings} ] && [ ! -e ${dir}/full ] && echo "$*" >> ${dir}/rechecks\n`,
     0o755,
   );
   write('bin/systemctl', `#!/bin/sh\necho "$*" >> ${dir}/started\n[ ! -e ${dir}/broken ]\n`, 0o755);
@@ -323,7 +323,7 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
     });
     assert.equal(status, 0, stderr);
     const started = existsSync(join(dir, 'started'));
-    assert.equal(existsSync(settings), started);
+    assert.equal(existsSync(settings), started || existsSync(join(dir, 'full')));
     return started && readFileSync(join(dir, 'started'), 'utf8');
   };
   mkdirSync(join(dir, 'usr/lib/canaveral-runtimes'), { recursive: true });
@@ -332,12 +332,22 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
   write(member, '{"state": "pending"}');
   assert.equal(run(), false);
   write(member, '{\n  "state": "active"\n}');
-  const started = run();
+  // Nothing runs work while the runtimes cannot be kept from it.
+  write('full');
+  assert.equal(run(), false);
+  rmSync(join(dir, 'full'));
+  // One that ended before it asked for the check does so at its next start.
+  write('broken');
+  assert.doesNotMatch(run(), /retry/);
+  rmSync(join(dir, 'broken'));
+  rmSync(join(dir, 'rechecks'));
+  const [started, again] = run().trimEnd().split('\n');
   assert.match(started, /^start --no-block /);
   assert.deepEqual(
     started.match(/canaveral-\S+\.service/g).toSorted(),
-    [...workers, 'os-runtimes-retry'].map((name) => `canaveral-${name}.service`).toSorted(),
+    workers.map((name) => `canaveral-${name}.service`).toSorted(),
   );
+  assert.equal(again, 'restart --no-block canaveral-os-runtimes-retry.service');
   // The runtimes are off before anything starts, and only when this is new. A
   // check of the machine that starts at that moment has the settings.
   assert.equal(readFileSync(join(dir, 'rechecks'), 'utf8'), '--recheck\n');

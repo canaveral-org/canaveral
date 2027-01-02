@@ -857,6 +857,10 @@ test('a runtime gets no work while the machine is checked', (t) => {
       ['a', 'b'],
     ],
   );
+  // The same while they are tried again.
+  writeFileSync(check, `#!/bin/sh\nsh ${script} --recheck\n`);
+  assert.equal(box.run('1', '--retry').status, 1);
+  assert.deepEqual(lines('stopped').toSorted(), ['a', 'b']);
   writeFileSync(check, was);
   assert.equal(box.run('1', '--retry').status, 0);
   assert.deepEqual([lines('stopped'), lines('retry')], [[], []]);

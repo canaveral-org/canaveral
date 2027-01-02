@@ -4,17 +4,12 @@
 # before each start, also after a join that took a while.
 set -eu
 settings=/run/canaveral-os/workloads.env
+# Says that the runtimes of this start get their check with what runs work.
+handed=/run/canaveral-os/workloads.handed
 # A join that has not ended also has this file.
 if ! [ -e /usr/lib/canaveral-runtimes ] || ! grep -Eqs '"state": ?"active"' /var/lib/canaveral-core/node-enrolment.json; then
-  rm -f "$settings"
+  rm -f "$settings" "$handed"
   exit 0
-fi
-# The check of a runtime runs a container only with these services. So it has to
-# pass once more when they come later than the check of the machine. Before that
-# check this adds nothing. A check that starts now has to see the settings.
-set --
-if ! [ -e "$settings" ]; then
-  set -- canaveral-os-runtimes-retry.service
 fi
 mkdir -p "${settings%/*}"
 cat >"$settings.new" <<'SETTINGS'
@@ -23,8 +18,23 @@ CANAVERAL_CORE_MESH_SOCKET=/run/canaveral-mesh/mesh.sock
 CANAVERAL_CORE_MESH_ADVERTISE=auto
 SETTINGS
 mv "$settings.new" "$settings"
-[ $# -eq 0 ] || /usr/lib/canaveral-os/runtimes --recheck ||
-  echo "cannot ask for another check of the runtimes" >&2
-# canaverald can report why no work runs, so it starts without them too.
-systemctl start --no-block "$@" canaveral-network.service canaveral-mesh.service canaveral-keeper.service \
-  canaveral-containerd.service canaveral-executor.service || echo "cannot start the services for workloads" >&2
+# canaverald can report why no work runs, so it starts without these too.
+# The check of a runtime runs a container only with these services. So it has to
+# pass once more when they come later than the check of the machine, and until
+# then no work may start. Before that check this adds nothing. One that starts
+# now has to see the settings.
+[ -e "$handed" ] || /usr/lib/canaveral-os/runtimes --recheck || {
+  echo "cannot keep work away from the runtimes, so nothing that runs it starts" >&2
+  exit 0
+}
+systemctl start --no-block canaveral-network.service canaveral-mesh.service canaveral-keeper.service \
+  canaveral-containerd.service canaveral-executor.service || {
+    echo "cannot start the services for workloads" >&2
+    exit 0
+  }
+# A check that runs already began without them, so that one ends. This one waits
+# for what starts above.
+if ! [ -e "$handed" ]; then
+  systemctl restart --no-block canaveral-os-runtimes-retry.service && true >"$handed" ||
+    echo "cannot check the runtimes again" >&2
+fi
