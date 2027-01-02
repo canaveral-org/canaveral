@@ -1,8 +1,14 @@
 #!/bin/sh
 # Starts what runs work, and tells canaverald where it is. Only a machine that
 # has joined a cluster and has an optional runtime gets it. canaverald runs this
-# before each start, also after a join that took a while.
+# before each start, also after a join that took a while. With --wait it only
+# waits until all of that has started or cannot.
 set -eu
+set -- "${1:-}" canaveral-network.service canaveral-mesh.service canaveral-keeper.service \
+  canaveral-containerd.service canaveral-executor.service
+action=$1
+shift
+[ "$action" != --wait ] || exec systemctl start "$@"
 settings=/run/canaveral-os/workloads.env
 # Says that the runtimes of this start get their check with what runs work.
 handed=/run/canaveral-os/workloads.handed
@@ -27,11 +33,10 @@ mv "$settings.new" "$settings"
   echo "cannot keep work away from the runtimes, so nothing that runs it starts" >&2
   exit 0
 }
-systemctl start --no-block canaveral-network.service canaveral-mesh.service canaveral-keeper.service \
-  canaveral-containerd.service canaveral-executor.service || {
-    echo "cannot start the services for workloads" >&2
-    exit 0
-  }
+systemctl start --no-block "$@" || {
+  echo "cannot start the services for workloads" >&2
+  exit 0
+}
 # A check that runs already began without them, so that one ends. This one waits
 # for what starts above. A check of the machine that began since the first note
 # did not wait, so it has to hear of this too.

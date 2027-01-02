@@ -43,13 +43,9 @@ steady() {
     systemctl is-active --quiet "canaveral-$name.service" || return 1
   done
 }
-# The machine joined its cluster while this looked. What runs work can need minutes
-# for its first start, and another check follows that, so this one says nothing.
-joined() { [ -e /run/canaveral-os/runtimes/recheck ]; }
 ready=0
 last=
 while [ "$(up)" -lt "$end" ]; do
-  ! joined || exit 0
   # Each starts again by itself when it fails, so look a few times.
   if ! steady; then
     ready=0 last=$why
@@ -70,6 +66,5 @@ while [ "$(up)" -lt "$end" ]; do
   fi
   sleep 1
 done
-! joined || exit 0
 echo "${last:-it took too long}" >&2
 exit 1

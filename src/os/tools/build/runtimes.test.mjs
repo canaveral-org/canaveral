@@ -861,23 +861,68 @@ test('a runtime gets no work while the machine is checked', (t) => {
   assert.deepEqual([lines('stopped'), lines('retry')], [['b'], ['b']]);
   assert.deepEqual(during('exit 1\n'), ['a', 'b']);
   assert.deepEqual(lines('stopped'), ['b']);
-  // What runs work can come during the check, and then that does not count.
+  // What runs work can come while they are tried again, and then that does not count.
   const script = join(box.dir, 'usr/lib/canaveral-os/runtimes');
-  during(`sh ${script} --recheck\n`);
-  assert.deepEqual(
-    [lines('stopped').toSorted(), [...new Set(lines('retry'))].toSorted()],
-    [
-      ['a', 'b'],
-      ['a', 'b'],
-    ],
-  );
-  // The same while they are tried again.
+  writeFileSync(join(box.dir, 'run/canaveral-os/runtimes/retry'), 'a\nb\n');
   writeFileSync(check, `#!/bin/sh\nsh ${script} --recheck\n`);
   assert.equal(box.run('1', '--retry').status, 1);
   assert.deepEqual(lines('stopped').toSorted(), ['a', 'b']);
   writeFileSync(check, was);
   assert.equal(box.run('1', '--retry').status, 0);
   assert.deepEqual([lines('stopped'), lines('retry')], [[], []]);
+  // A retry that was cut off halfway lets nothing in that fails now.
+  writeFileSync(join(box.dir, 'run/canaveral-os/runtimes/retry'), 'b\n');
+  breaks(box, 'b', '1');
+  assert.equal(box.run('1', '--retry').status, 1);
+  assert.deepEqual(lines('stopped'), ['b']);
+});
+
+test('a check of the machine starts again when what runs work came meanwhile', (t) => {
+  for (const [first, then, result, trial] of [
+    // Its services were only starting.
+    ['exit 1', 'exit 0', 0, ['a']],
+    // It passed without them, and does not work with them.
+    ['exit 0', 'exit 1', 1, []],
+  ]) {
+    const box = machine(t);
+    box.publish({ 1: ['a'], 2: ['a'] });
+    box.choose('a');
+    box.fetch('1');
+    assert.equal(box.boot('1').result, 0);
+    assert.equal(box.run('1', '--stage', '2').status, 0);
+    box.start('2');
+    const check = join(box.dir, 'usr/lib/canaveral-runtimes/a/check');
+    const script = join(box.dir, 'usr/lib/canaveral-os/runtimes');
+    const waited = join(box.dir, 'waited');
+    writeFileSync(
+      join(box.dir, 'usr/lib/canaveral-os/workloads'),
+      `#!/bin/sh\necho "$*" >>${waited}\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      check,
+      `#!/bin/sh\n[ ! -e ${waited} ] || ${then}\nsh ${script} --recheck\n${first}\n`,
+    );
+    assert.equal(box.health('2', 'trial'), result);
+    assert.equal(readFileSync(waited, 'utf8'), '--wait\n');
+    const live = join(box.dir, 'run/canaveral-os/runtimes');
+    assert.deepEqual(readFileSync(join(live, 'active'), 'utf8').split('\n').filter(Boolean), trial);
+    assert.equal(readFileSync(join(live, 'stopped'), 'utf8'), trial.length > 0 ? '' : 'a\na\n');
+  }
+});
+
+test('a runtime that does not work also goes at once when nobody wants it', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.boot('1');
+  breaks(box, 'a', '1');
+  box.boot('1');
+  box.choose();
+  box.fetch('1');
+  assert.match(box.read('asked-systemd'), /reboot/);
+  assert.deepEqual(box.boot('1').offered, []);
 });
 
 test('a new runtime that stops one that worked is set aside', (t) => {

@@ -205,18 +205,6 @@ test('the check wants every program, and on a machine that runs work also its se
     assert.equal(status, 1);
     assert.match(stderr, why);
   };
-  // They can only begin to start when the machine joins while this looks.
-  write('run/canaveral-os/runtimes/recheck');
-  assert.equal(check().status, 0);
-  rmSync(join(dir, 'run/canaveral-os/runtimes/recheck'));
-  const sleeps = readFileSync(join(dir, 'bin/sleep'), 'utf8');
-  write(
-    'bin/sleep',
-    `${sleeps}[ ${now} -lt 110 ] || : >${dir}/run/canaveral-os/runtimes/recheck\n`,
-  );
-  assert.equal(check().status, 0);
-  rmSync(join(dir, 'run/canaveral-os/runtimes/recheck'));
-  write('bin/sleep', sleeps);
   for (const name of workers) {
     refuses(new RegExp(`canaveral-${name} does not stay up`));
     write(`up-canaveral-${name}.service`);

@@ -657,20 +657,16 @@ fell() { # check|up
   added=$(still_active $added) fine=$(still_active $fine)
   [ "$fell" = true ]
 }
-# Lets what works have new work, unless --recheck came during this look.
-release() (
-  flock 7
-  if [ -e "$live/recheck" ]; then
-    for id in $working; do echo "$id"; done >>"$live/retry"
-    exit
-  fi
+# Lets what works have new work.
+release() {
   sort -u "$live/stopped" | while read -r id; do
     case " $working " in *" $id "*) ;; *) echo "$id" ;; esac
   done >"$live/stopped.new" && mv "$live/stopped.new" "$live/stopped"
-) 7>"$live/stopped.lock"
+}
 # Fails when this release is on trial and has to go. 10 means that a new runtime
 # does not work and is gone after the next start. 11 means that /run has no room
-# for them or for what this found out, which says nothing about the release.
+# for them or for what this found out, which says nothing about the release. 12
+# means that what runs work came meanwhile, so that this says nothing at all.
 health() { # trial or working
   mode=$1 noted=true
   mkdir -p "$live" || noted=false
@@ -763,6 +759,15 @@ health() { # trial or working
   else
     fine="$fine$added"
   fi
+  # Until this has noted all of it, --recheck waits. After that it is a new try.
+  # A failure of "exec" would end the shell.
+  if [ -e "$live/stopped.lock" ] || true >"$live/stopped.lock"; then
+    exec 7>>"$live/stopped.lock"
+    flock 7
+  else
+    noted=false
+  fi
+  [ ! -e "$live/recheck" ] || return 12
   # shellcheck disable=SC2086 # one word for each id
   if [ -d "$at" ] && { [ -n "$failing" ] || [ -s "$at/failing" ]; }; then
     printf '%s\n' $failing | rewrite "$at/failing" || say "cannot note what does not work:$failing"
@@ -855,6 +860,8 @@ retry() {
   flock 7
   rm -f "$live/recheck"
   fixed='' changed=false suspects=$(sort -u "$live/retry")
+  # One that was cut off can have let one in and still have it here.
+  for id in $suspects; do has "$id" "$live/stopped" || echo "$id" >>"$live/stopped"; done
   flock -u 7
   for id in $suspects; do
     # The report says it until the next try works.
@@ -955,7 +962,9 @@ fetch_chosen() {
   if [ -e "$asked" ] || ! now=$(choices) || [ "$now" != "$(ids "$store/$running/next/ids")" ]; then
     say "the choice changed meanwhile, and another fetch follows"; exit 0
   fi
-  if [ "$wanted" = "$(sort -u "$live/active")" ]; then
+  # One that does not work is here too, until a start without it.
+  extra=$(sort -u "$live/offered" 2>/dev/null | grep -Fvx -- "$wanted") || extra=
+  if [ "$wanted" = "$(sort -u "$live/active")" ] && [ -z "$extra" ]; then
     say "nothing has to change"; exit 0
   fi
   say "the chosen runtimes start at the next restart"
@@ -1012,8 +1021,20 @@ case " $(cat /proc/cmdline) " in
 esac
 at=$store/$version new='' good='' mode='' again=false noted=true tight=false
 if [ "$action" = --health ]; then
-  health "$1"
-  exit 0
+  while :; do
+    # After "||" it would go on after a failure.
+    set +e
+    (
+      set -e
+      health "$1"
+    )
+    result=$?
+    set -e
+    [ "$result" = 12 ] || exit "$result"
+    say "the machine joined its cluster meanwhile, so this looks again"
+    rm -f "$live/recheck"
+    "$here/workloads" --wait || say "not all that runs work has started"
+  done
 fi
 if [ "$action" = --recheck ]; then
   exec 7>"$live/stopped.lock"
