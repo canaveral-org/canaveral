@@ -4,8 +4,10 @@ use canaveral_supervisor::{BootClock, Instant};
 #[cfg(any(target_os = "linux", test))]
 use canaverald::control_renewal::{AuthorityEpoch, roster_from_verified_checkpoint};
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::Ordering;
 #[cfg(any(target_os = "linux", test))]
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
 pub(super) use canaveral_domain::HOST_EXECUTION_SLOTS;
 
