@@ -1486,6 +1486,24 @@ async fn contact<F, Fut>(
                 );
                 unlocated_logged = true;
             }
+            // The worker can open the mesh without one, so say whether it works.
+            let status = async {
+                if client.is_none() {
+                    client =
+                        Some(worker::Client::open(&config, &identity, &canonical_state).await?);
+                }
+                client
+                    .as_mut()
+                    .expect("mesh worker connected")
+                    .status()
+                    .await
+            }
+            .await;
+            if status.is_err() {
+                client = None;
+            }
+            let status = status.unwrap_or_else(|_| Status::unavailable());
+            write_report(runtime, &canonical_state, status, &mut underlay, None);
             continue;
         };
         let started = tokio::time::Instant::now();

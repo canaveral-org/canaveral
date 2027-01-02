@@ -469,6 +469,19 @@ impl Engine for Native {
         })
     }
 
+    fn namespace_usable(
+        &mut self,
+        root: uuid::Uuid,
+        organisation: crate::Id,
+        owner: Option<crate::Execution>,
+    ) -> Result<bool, Error> {
+        let org = crate::spec::organisation_namespace(organisation);
+        let namespace = self.executor.block_on(self.namespace(&org))?;
+        Ok(namespace.is_none_or(|namespace| {
+            owner.is_some_and(|owner| owns_namespace(root, owner, Some(owner), &namespace))
+        }))
+    }
+
     fn remove_namespace(
         &mut self,
         root: uuid::Uuid,

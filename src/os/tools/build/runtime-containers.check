@@ -40,8 +40,8 @@ fits() {
 # The cluster gives no work to a machine without it. It answers without the cluster.
 mesh() {
   left=$((end - $(up)))
-  [ "$left" -gt 0 ] && timeout "$left" "$core" mesh-worker-check --socket /run/canaveral-mesh/mesh.sock \
-    --runtime-dir /run/canaveral-core --state-dir /var/lib/canaveral-core --daemon-account canaveral-core >/dev/null
+  [ "$left" -gt 0 ] && timeout "$left" "$core" mesh-worker-check --runtime-dir /run/canaveral-core \
+    --state-dir /var/lib/canaveral-core --daemon-account canaveral-core >/dev/null
 }
 # The executor starts nothing without it.
 keeper() {

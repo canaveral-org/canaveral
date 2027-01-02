@@ -20355,7 +20355,8 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
-          - canaverald-bin::node_enrolment::mesh::check::tests::a_mesh_worker_that_hangs_does_not_answer
+          - canaverald-bin::node_enrolment::mesh::check::tests::only_new_answers_of_the_mesh_worker_count
+          - canaverald-bin::node_enrolment::mesh::check::tests::a_worker_is_known_without_a_way_to_control
   - capabilities:
       - daemon:host-executor-check
     checks:
@@ -20376,6 +20377,15 @@ coverage:
       - job: core/container
         tests:
           - canaveral_container::runtime::tests::an_operator_clears_only_an_empty_namespace_another_journal_labelled
+      - job: core/container-native
+        tests:
+          - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
+      - container-operation:Runtime.namespace_usable
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::a_namespace_left_by_another_journal_is_named_and_refuses_create
       - job: core/container-native
         tests:
           - containerd_native::pinned_containerd_replica_lifecycle

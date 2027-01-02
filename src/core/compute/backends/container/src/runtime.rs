@@ -313,6 +313,14 @@ pub(crate) trait Engine: Send {
     }
     /// Reads the journal label on the organisation's namespace, with no effect.
     fn namespace_claim(&mut self, root: Uuid, organisation: Id) -> Result<NamespaceClaim, Error>;
+    /// Whether a start of this journal can use the organisation's namespace, or
+    /// makes it, with no effect. `owner` is the one that the journal noted.
+    fn namespace_usable(
+        &mut self,
+        root: Uuid,
+        organisation: Id,
+        owner: Option<Execution>,
+    ) -> Result<bool, Error>;
     /// Removes the organisation namespace labelled by `root` and the images
     /// that root labelled, only when nothing else remains in it. With
     /// `keep_images` an image keeps the namespace too.
@@ -774,6 +782,13 @@ impl Runtime {
     pub fn namespace_claim(&mut self) -> Result<NamespaceClaim, Error> {
         self.engine
             .namespace_claim(self.root, self.state.organisation)
+    }
+
+    /// Whether the organisation's engine namespace is absent or fits this journal
+    /// as create wants it. Reads it anew, with no effect.
+    pub fn namespace_usable(&mut self) -> Result<bool, Error> {
+        let (organisation, owner) = (self.state.organisation, self.state.namespace_owner);
+        self.engine.namespace_usable(self.root, organisation, owner)
     }
 
     /// Removes, at an operator's request, the organisation namespace that

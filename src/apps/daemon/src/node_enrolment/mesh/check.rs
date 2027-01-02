@@ -1,20 +1,14 @@
-//! Whether the mesh worker of this host still answers, without control and
-//! without a part in the mesh.
+//! Whether the mesh worker of this host works, also without control.
 use super::*;
-use tokio::{io::AsyncReadExt, net::UnixStream};
 
+/// Longer than the daemon takes to open the mesh again.
+#[cfg(target_os = "linux")]
 const PATIENCE: Duration = Duration::from_secs(8);
-const PAUSE: Duration = Duration::from_millis(250);
-/// A worker that is free ends such a connection at once.
-const KNOCK: Duration = Duration::from_millis(500);
 
-/// Fails unless the mesh worker answers. It changes nothing, and control can be
-/// unreachable. Run it as root.
+/// Fails unless the mesh worker has the mesh open for the daemon and answers it. It
+/// changes nothing, and control can be unreachable. Run it as root.
 #[derive(clap::Args)]
 pub(crate) struct Check {
-    /// The worker's `--socket`.
-    #[arg(long)]
-    socket: PathBuf,
     /// Where the daemon says what its worker answered last.
     #[arg(long)]
     runtime_dir: PathBuf,
@@ -28,8 +22,7 @@ pub(crate) struct Check {
 #[cfg(not(target_os = "linux"))]
 impl Check {
     pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
-        let _ = (self.socket, self.runtime_dir, self.state_dir);
-        let _ = self.daemon_account;
+        let _ = (self.runtime_dir, self.state_dir, self.daemon_account);
         Err(local(
             "mesh_unavailable: the native mesh worker requires Linux",
         ))
@@ -50,16 +43,13 @@ impl Check {
         }
     }
 
-    /// The worker serves one connection. While the daemon has it, the daemon asks
-    /// twice a second and writes down when. Otherwise the worker is free.
+    /// The daemon asks its worker twice a second and writes down when. It opens the
+    /// mesh without control too, and only a worker that could do that answers.
     async fn answers(&self, daemon: u32, patience: Duration) -> bool {
         let first = self.told(daemon);
         let found = async {
-            loop {
-                if self.told(daemon) > first || self.knock().await {
-                    return;
-                }
-                tokio::time::sleep(PAUSE).await;
+            while self.told(daemon) <= first {
+                tokio::time::sleep(Duration::from_millis(250)).await;
             }
         };
         tokio::time::timeout(patience, found).await.is_ok()
@@ -73,19 +63,6 @@ impl Check {
         report.status.internet_link?;
         report.fresh_until.map(|(_, until)| until)
     }
-
-    /// Whether the worker ends a connection that does not open the mesh: it
-    /// refuses the call, or hangs up on an account that is not the daemon's.
-    async fn knock(&self) -> bool {
-        let Ok(mut stream) = UnixStream::connect(&self.socket).await else {
-            return false;
-        };
-        let ended = async {
-            let _ = write_frame(&mut stream, &serde_json::json!({"type": "status"}), 64).await;
-            let _ = stream.read(&mut [0]).await;
-        };
-        tokio::time::timeout(KNOCK, ended).await.is_ok()
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -93,22 +70,21 @@ mod tests {
     use super::*;
     use tokio::net::UnixListener;
 
-    #[tokio::test]
-    async fn a_mesh_worker_that_hangs_does_not_answer() {
-        let directory = tempfile::tempdir().unwrap();
-        let check = Check {
-            socket: directory.path().join("mesh.sock"),
-            runtime_dir: directory.path().to_owned(),
-            state_dir: directory.path().to_owned(),
+    fn check(directory: &Path) -> Check {
+        Check {
+            runtime_dir: directory.to_owned(),
+            state_dir: directory.to_owned(),
             daemon_account: String::new(),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn only_new_answers_of_the_mesh_worker_count() {
+        let directory = tempfile::tempdir().unwrap();
         let own = rustix::process::geteuid().as_raw();
+        let check = check(directory.path());
         let answers = || check.answers(own, Duration::from_secs(1));
-        assert!(!answers().await, "nothing listens");
-        // The system takes the connection for a worker that hangs.
-        let listener = UnixListener::bind(&check.socket).unwrap();
-        assert!(!answers().await, "the worker hangs");
-        // The daemon has the connection, and writes what the worker answers.
+        assert!(!answers().await, "the daemon said nothing");
         let told = |internet_link| {
             let report = StatusReport {
                 state_directory: directory.path().canonicalize().unwrap(),
@@ -123,7 +99,7 @@ mod tests {
             crate::private_file::write(&directory.path().join(STATUS_FILE), &bytes, true).unwrap();
         };
         told(Some(false));
-        assert!(!answers().await, "it hung just after an answer");
+        assert!(!answers().await, "the worker hung just after an answer");
         for (link, expected) in [(None, false), (Some(false), true)] {
             let writes = async {
                 loop {
@@ -136,16 +112,64 @@ mod tests {
                 () = writes => unreachable!(),
             }
         }
-        // Without control the daemon may have no connection, and the worker is free.
-        std::fs::remove_file(directory.path().join(STATUS_FILE)).unwrap();
-        let serves = async {
-            loop {
-                drop(listener.accept().await.unwrap());
+    }
+
+    /// Before this node finds a way to control, as after a power cut that also
+    /// took the network, the daemon still says whether its worker works.
+    #[tokio::test]
+    async fn a_worker_is_known_without_a_way_to_control() {
+        for works in [true, false] {
+            let directory = tempfile::Builder::new()
+                .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .tempdir()
+                .unwrap();
+            let socket = directory.path().join("mesh.sock");
+            let listener = UnixListener::bind(&socket).unwrap();
+            let worker = async {
+                loop {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    while let Ok(call) =
+                        read_frame::<serde_json::Value>(&mut stream, REPLY_BYTES).await
+                    {
+                        assert!(call["type"] == "open" || call["type"] == "status");
+                        // One that cannot set up its adapter says so, and hangs up.
+                        let answer = if works {
+                            serde_json::json!({"type": "status", "status": Status::unavailable()})
+                        } else {
+                            serde_json::json!({"type": "unavailable"})
+                        };
+                        write_frame(&mut stream, &answer, REPLY_BYTES)
+                            .await
+                            .unwrap();
+                        if !works {
+                            break;
+                        }
+                    }
+                }
+            };
+            let config = Config {
+                advertise: Some(Advertise::Auto),
+                listen_port: 51820,
+                interface: "cnvwg0".into(),
+                socket,
+            };
+            let daemon = drive_pinned(
+                config,
+                directory.path(),
+                directory.path(),
+                crate::node_enrolment::mesh::tests::subject(),
+                AuthorityEpoch::BOOTSTRAP,
+                None,
+                Vec::new,
+                |_| async { unreachable!("it knows no control node") },
+            );
+            let check = check(directory.path());
+            let own = rustix::process::geteuid().as_raw();
+            tokio::select! {
+                answered = check.answers(own, Duration::from_secs(3)) => assert_eq!(answered, works),
+                () = daemon => unreachable!(),
+                () = worker => unreachable!(),
             }
-        };
-        tokio::select! {
-            answered = answers() => assert!(answered, "the worker is free"),
-            () = serves => unreachable!(),
         }
     }
 }
