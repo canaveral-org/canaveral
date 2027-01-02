@@ -43,6 +43,8 @@ enum Call {
     TunnelV1 {
         update: Option<super::tunnel::Update>,
     },
+    /// Only whether the executor takes work, so its own account may ask too.
+    ReadyV1,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -52,6 +54,7 @@ enum Answer {
         result: RemoteResult,
     },
     Acknowledged,
+    Ready,
     #[cfg(target_os = "linux")]
     Tunnel {
         ready: Option<bool>,
@@ -269,12 +272,16 @@ async fn answer(
     #[cfg(target_os = "linux")] tunnel: Option<super::tunnel::Port>,
 ) -> Result<(), Failure> {
     let caller = connection.peer_cred().map_err(|_| Failure::Network)?.uid();
-    if caller != account {
+    let own = rustix::process::geteuid().as_raw();
+    if caller != account && caller != own {
         return Err(local("host_executor_caller_refused"));
     }
     let call = tokio::time::timeout(FRAME_BOUND, read_frame(&mut connection, FRAME_LIMIT))
         .await
         .map_err(|_| Failure::Network)??;
+    if caller != account && !matches!(call, Call::ReadyV1) {
+        return Err(local("host_executor_caller_refused"));
+    }
     let answer = match call {
         #[cfg(target_os = "linux")]
         Call::TunnelV1 { update } => Answer::Tunnel {
@@ -295,6 +302,8 @@ async fn perform(queue: &Queue, call: Call) -> Answer {
     match call {
         #[cfg(target_os = "linux")]
         Call::TunnelV1 { .. } => Answer::Held,
+        Call::ReadyV1 if queue.is_looked_at() => Answer::Ready,
+        Call::ReadyV1 => Answer::Held,
         Call::StartV1 { dispatch } => {
             let (kept, permit) = (queue.clone(), dispatch.work.permit.id);
             let room = tokio::task::spawn_blocking(move || kept.has_room(permit)).await;
@@ -355,6 +364,14 @@ impl Queue {
         )
         .is_ok_and(|cut| cut.is_some_and(|cut| cut.done && cut.may_have_started))
     }
+}
+
+#[cfg(target_os = "linux")]
+/// Whether the executor behind this socket takes work.
+pub(super) async fn is_ready(socket: PathBuf) -> bool {
+    // It runs as the account that asks.
+    let client = Client::new(socket, rustix::process::geteuid().as_raw());
+    client.exchange(Call::ReadyV1).await == Some(Answer::Ready)
 }
 
 /// The daemon's side: an executor behind the socket.

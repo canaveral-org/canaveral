@@ -185,6 +185,38 @@ async fn another_account_is_refused_before_its_call_is_read() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_check_finds_an_executor_that_takes_no_work() {
+    let (subject, _) = fixture();
+    let mut host = Host::new(subject);
+    let ask = |host: &Host, organisation| {
+        super::super::Check {
+            queue: host.queue.root.clone(),
+            config: PathBuf::new(),
+            socket: host.socket.clone(),
+        }
+        .ask(organisation)
+    };
+    let organisation = Some(Uuid::from_u128(5));
+    // Nothing listens: that is fine only until the organisation is known.
+    assert_eq!(ask(&host, None).await.unwrap()["ready"], false);
+    assert!(ask(&host, organisation).await.is_err());
+    // One that hangs takes the connection and answers nothing.
+    let silent = host.bind(false).unwrap();
+    assert!(ask(&host, organisation).await.is_err());
+    drop(silent);
+    // It answers, but does not go through its queue. The daemon has another
+    // account here, as on a real host.
+    host.serve(own() + 1);
+    assert!(ask(&host, organisation).await.is_err());
+    host.queue.note_look();
+    assert_eq!(ask(&host, organisation).await.unwrap()["ready"], true);
+    let long_ago = std::time::Instant::now().checked_sub(LOOK_BOUND);
+    *host.queue.looked.lock().unwrap() = Some(long_ago.unwrap());
+    assert!(ask(&host, organisation).await.is_err());
+}
+
 #[tokio::test]
 async fn the_daemon_refuses_a_socket_of_another_account() {
     let (subject, dispatch) = fixture();

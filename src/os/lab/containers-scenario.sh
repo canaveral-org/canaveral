@@ -240,6 +240,11 @@ services delete "$service" --version "$(services show "$service" | jq -r .versio
   die "cannot delete the service"
 drains drain
 until_true "no container is left" 120 empty
+# An executor that hangs is up for the system, and its socket is there.
+run "systemctl kill --signal=STOP canaveral-executor.service" || die "cannot hold the executor"
+expect "its check notices an executor that hangs" "$(run "$check 2>&1; systemctl is-active canaveral-executor.service" 60)" "canaveral-executor takes no work"
+run "systemctl kill --signal=CONT canaveral-executor.service" || die "cannot let the executor go on"
+run "$check" 60 >/dev/null || die "the check fails on a machine that works"
 # This machine waits for somebody to restart it, and takes work again too early.
 follow dev install=approval restart=no
 offset=$(log_size "$node")

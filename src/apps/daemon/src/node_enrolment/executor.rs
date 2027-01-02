@@ -33,6 +33,11 @@ pub(super) fn socket_fixture(socket: PathBuf) -> Box<dyn placement::Executor> {
 #[cfg(any(target_os = "linux", test))]
 use std::{collections::BTreeSet, future::Future, pin::Pin};
 
+/// The executor goes through its queue four times a second, so one that did not
+/// for this long hangs.
+#[cfg(any(target_os = "linux", test))]
+const LOOK_BOUND: Duration = Duration::from_secs(10);
+
 #[cfg(any(target_os = "linux", test))]
 /// Durable handoff between the enrolment daemon and the separate supervisor.
 /// The daemon can queue committed work and observe results.
@@ -45,6 +50,8 @@ pub(crate) struct Queue {
     live: PathBuf,
     subject: SubjectId,
     clock: Option<Arc<BootClock>>,
+    /// When the executor in this process last went through the queue.
+    looked: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -260,7 +267,26 @@ impl Queue {
             live,
             subject,
             clock,
+            looked: Arc::default(),
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    /// The executor went through its queue, which it does all the time.
+    fn note_look(&self) {
+        let now = std::time::Instant::now();
+        *self
+            .looked
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(now);
+    }
+
+    /// Whether the executor of this process takes work from its queue.
+    fn is_looked_at(&self) -> bool {
+        self.looked
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_some_and(|last| last.elapsed() < LOOK_BOUND)
     }
 
     #[cfg(test)]
@@ -1104,6 +1130,27 @@ pub(crate) struct Worker {
 impl Worker {
     pub(crate) async fn run(self) -> Result<(), Failure> {
         let _ = (self.socket, self.daemon_account);
+        Err(local("host_executor_requires_linux"))
+    }
+}
+
+/// Fails unless the running executor takes work, or still waits for control to
+/// dedicate this node to an organisation. It changes nothing, and it works
+/// while every runtime is withheld. Run it as the executor's account.
+#[derive(clap::Args)]
+pub(crate) struct Check {
+    #[arg(long, env = "CANAVERAL_HOST_EXECUTOR_QUEUE")]
+    queue: PathBuf,
+    #[arg(long)]
+    config: PathBuf,
+    #[arg(long)]
+    socket: PathBuf,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Check {
+    pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
+        let _ = (self.queue, self.config, self.socket);
         Err(local("host_executor_requires_linux"))
     }
 }

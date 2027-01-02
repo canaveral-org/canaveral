@@ -42,6 +42,13 @@ keeper() {
   left=$((end - $(up)))
   [ "$left" -gt 0 ] && timeout "$left" "$core" host-keeper check >/dev/null
 }
+# It can stay up and take no work. Until the cluster gives the machine to an
+# organisation it waits for that, which is fine.
+executor() {
+  left=$((end - $(up)))
+  [ "$left" -gt 0 ] && timeout "$left" "$core" host-executor-check --queue /var/lib/canaveral-containers/queue \
+    --config /var/lib/canaveral-containers/executor.json --socket /run/canaveral-executor/executor.sock >/dev/null
+}
 # Runs a container as the real ones run, from an image with only empty folders.
 # Its programs are those of the system.
 image=canaveral.local/check:1
@@ -51,8 +58,7 @@ runs() {
       --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$image" check \
       /usr/bin/sh -c 'echo works >/written && read -r all </written && [ "$all" = works ]'
 }
-# Fails with the reason in $why. The executor has no socket until the cluster
-# gives the machine to an organisation.
+# Fails with the reason in $why.
 steady() {
   for name in network mesh keeper containerd executor; do
     why="canaveral-$name does not stay up"
@@ -71,6 +77,8 @@ while [ "$(up)" -lt "$end" ]; do
     ready=0 last="containerd does not answer as the executor wants it"
   elif ! keeper; then
     ready=0 last="canaveral-keeper does not answer"
+  elif ! executor; then
+    ready=0 last="canaveral-executor takes no work"
   elif runs; then
     ctr images remove "$image" >/dev/null || :
     # One can end while the container runs.

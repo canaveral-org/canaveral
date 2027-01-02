@@ -304,6 +304,25 @@ impl ClearNamespace {
     }
 }
 
+impl Check {
+    pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
+        let settings: Settings =
+            load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
+        self.ask(settings.organisation).await
+    }
+
+    pub(super) async fn ask(self, configured: Option<Uuid>) -> Result<serde_json::Value, Failure> {
+        // The executor opens its socket only once it knows this.
+        if organisation::known(&self.queue, configured)?.is_none() {
+            return Ok(serde_json::json!({"ready": false, "waitsFor": "organisation"}));
+        }
+        if !socket::is_ready(self.socket).await {
+            return Err(local("host_executor_not_ready"));
+        }
+        Ok(serde_json::json!({"ready": true}))
+    }
+}
+
 impl Tool {
     fn container(&self) -> Result<containers::VerifiedTool, Failure> {
         containers::VerifiedTool::new(self.path.clone(), self.sha256.clone())
@@ -1805,8 +1824,11 @@ impl Host {
                 ingress.poll(self);
             }
             if std::time::Instant::now() >= next_scan {
-                if let Err(error) = self.pass(&mut jobs, stopping, &mut reaper) {
-                    tracing::warn!(condition = "host_executor_queue_scan_failed", %error, "container queue held");
+                match self.pass(&mut jobs, stopping, &mut reaper) {
+                    Ok(()) => self.queue.note_look(),
+                    Err(error) => {
+                        tracing::warn!(condition = "host_executor_queue_scan_failed", %error, "container queue held");
+                    }
                 }
                 next_scan = std::time::Instant::now() + Duration::from_millis(250);
             }

@@ -86,6 +86,8 @@ enum Operation {
     },
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
+    #[command(about = "Fail unless this host's executor takes work, or waits for its organisation")]
+    HostExecutorCheck(crate::node_enrolment::executor::Check),
     #[command(
         about = "Remove the container namespace a previous executor journal left behind, with the executor stopped"
     )]
@@ -284,6 +286,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 json!({"installed": true, "restartRequired": ["canaveral-executor.service", "canaveral-core.service"]}),
             ))
         }
+        Operation::HostExecutorCheck(check) => check.run().await.map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
@@ -368,6 +371,7 @@ mod tests {
             "host-keeper",
             "host-runtime",
             "host-executor",
+            "host-executor-check",
             "host-executor-clear-namespace",
             "host-executor-trust-control",
             "microvm-host",
