@@ -304,6 +304,9 @@ impl ClearNamespace {
     }
 }
 
+/// Longer than a look at containerd that works.
+const READY_PATIENCE: Duration = Duration::from_secs(8);
+
 impl Check {
     pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
         let settings: Settings =
@@ -316,7 +319,7 @@ impl Check {
         if organisation::known(&self.queue, configured)?.is_none() {
             return Ok(serde_json::json!({"ready": false, "waitsFor": "organisation"}));
         }
-        if !socket::is_ready(self.socket).await {
+        if !socket::is_ready(self.socket, READY_PATIENCE).await {
             return Err(local("host_executor_not_ready"));
         }
         Ok(serde_json::json!({"ready": true}))
@@ -940,6 +943,7 @@ impl Worker {
             offers: Arc::new(Offers {
                 served,
                 queue: queue.root.clone(),
+                turns: Arc::clone(&queue.turns),
                 choice: Choice::read(),
                 told: Mutex::new(Told {
                     offer: Offer {
@@ -1184,6 +1188,7 @@ struct Offers {
     /// Where something else provides the runtimes.
     choice: Option<Choice>,
     told: Mutex<Told>,
+    turns: Arc<Turns>,
 }
 
 /// What the system says about the runtimes that it provides. Both files have one
@@ -1294,6 +1299,9 @@ impl Offers {
     /// Notes what a look at one runtime found, and whether the file has yet to
     /// say so. That also holds for an earlier look that nobody published.
     fn note(&self, machine: bool, found: Result<bool, Failure>) -> Result<bool, Failure> {
+        if !machine {
+            self.turns.looked(matches!(found, Ok(true)));
+        }
         let leaves = |choice: &Choice| choice.leaves(machine);
         let found = found.map(|there| there && !self.choice.as_ref().is_some_and(leaves));
         let mut told = self.told.lock().map_err(engine_unavailable)?;
@@ -1416,14 +1424,29 @@ struct RuntimeWatch {
 impl RuntimeWatch {
     fn start(
         first: impl FnOnce() + Send + 'static,
+        asked: impl Fn() -> bool + Send + 'static,
         mut look: impl FnMut(Duration) -> Duration + Send + 'static,
     ) -> Result<Self, Failure> {
-        use std::sync::mpsc::{RecvTimeoutError, channel};
+        use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+        // Until the pause is over or somebody asks. False when this has to stop.
+        let waits = move |stopped: &Receiver<()>, pause: Duration| {
+            let begun = std::time::Instant::now();
+            loop {
+                let left = pause.saturating_sub(begun.elapsed());
+                let slice = left.min(Duration::from_millis(250));
+                if stopped.recv_timeout(slice) != Err(RecvTimeoutError::Timeout) {
+                    return false;
+                }
+                if asked() || begun.elapsed() >= pause {
+                    return true;
+                }
+            }
+        };
         let (stop, stopped) = channel();
         let thread = threads::spawn("host-runtime-watch", move || {
             first();
             let mut pause = PROBE_PAUSE;
-            while stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+            while waits(&stopped, pause) {
                 pause = look(pause);
             }
         })
@@ -1508,7 +1531,9 @@ impl Host {
     ) -> Result<RuntimeWatch, Failure> {
         let host = self.clone();
         let longest = Duration::from_secs(if machine { 300 } else { 60 });
-        RuntimeWatch::start(first, move |pause| {
+        let turns = Arc::clone(&self.queue.turns);
+        let asked = move || !machine && turns.asked.swap(false, Ordering::SeqCst);
+        RuntimeWatch::start(first, asked, move |pause| {
             host.offers.looks(machine, Some(std::time::Instant::now()));
             let found = host.look(machine);
             host.offers.looks(machine, None);
@@ -1825,7 +1850,7 @@ impl Host {
             }
             if std::time::Instant::now() >= next_scan {
                 match self.pass(&mut jobs, stopping, &mut reaper) {
-                    Ok(()) => self.queue.note_look(),
+                    Ok(()) => self.queue.turns.passed(),
                     Err(error) => {
                         tracing::warn!(condition = "host_executor_queue_scan_failed", %error, "container queue held");
                     }
@@ -4262,6 +4287,7 @@ mod offer_tests {
             served: None,
             queue,
             choice: None,
+            turns: Arc::default(),
             told: Mutex::default(),
         })
     }

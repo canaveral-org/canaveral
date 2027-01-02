@@ -4,6 +4,8 @@ use canaveral_supervisor::{BootClock, Instant};
 #[cfg(any(target_os = "linux", test))]
 use canaverald::control_renewal::{AuthorityEpoch, roster_from_verified_checkpoint};
 use std::path::PathBuf;
+#[cfg(any(target_os = "linux", test))]
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(super) use canaveral_domain::HOST_EXECUTION_SLOTS;
 
@@ -33,10 +35,31 @@ pub(super) fn socket_fixture(socket: PathBuf) -> Box<dyn placement::Executor> {
 #[cfg(any(target_os = "linux", test))]
 use std::{collections::BTreeSet, future::Future, pin::Pin};
 
-/// The executor goes through its queue four times a second, so one that did not
-/// for this long hangs.
+/// What the threads of this executor got done, for a check of whether it works.
 #[cfg(any(target_os = "linux", test))]
-const LOOK_BOUND: Duration = Duration::from_secs(10);
+#[derive(Default)]
+struct Turns {
+    /// Finished passes over the queue.
+    passes: AtomicU64,
+    /// Finished looks at containerd, and whether the last one could use it. That
+    /// also counts while the system withholds the runtime.
+    looks: AtomicU64,
+    containers: AtomicBool,
+    /// Somebody waits for the next look.
+    asked: AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+impl Turns {
+    fn passed(&self) {
+        self.passes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn looked(&self, works: bool) {
+        self.containers.store(works, Ordering::SeqCst);
+        self.looks.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 #[cfg(any(target_os = "linux", test))]
 /// Durable handoff between the enrolment daemon and the separate supervisor.
@@ -50,8 +73,7 @@ pub(crate) struct Queue {
     live: PathBuf,
     subject: SubjectId,
     clock: Option<Arc<BootClock>>,
-    /// When the executor in this process last went through the queue.
-    looked: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    turns: Arc<Turns>,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -267,26 +289,8 @@ impl Queue {
             live,
             subject,
             clock,
-            looked: Arc::default(),
+            turns: Arc::default(),
         })
-    }
-
-    #[cfg(target_os = "linux")]
-    /// The executor went through its queue, which it does all the time.
-    fn note_look(&self) {
-        let now = std::time::Instant::now();
-        *self
-            .looked
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Some(now);
-    }
-
-    /// Whether the executor of this process takes work from its queue.
-    fn is_looked_at(&self) -> bool {
-        self.looked
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .is_some_and(|last| last.elapsed() < LOOK_BOUND)
     }
 
     #[cfg(test)]
@@ -1134,8 +1138,8 @@ impl Worker {
     }
 }
 
-/// Fails unless the running executor takes work, or still waits for control to
-/// dedicate this node to an organisation. It changes nothing, and it works
+/// Fails unless the running executor takes work and can use containerd, or still
+/// waits for control to dedicate this node to an organisation. It changes nothing, and it works
 /// while every runtime is withheld. Run it as the executor's account.
 #[derive(clap::Args)]
 pub(crate) struct Check {

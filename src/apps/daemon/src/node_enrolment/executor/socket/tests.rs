@@ -206,15 +206,36 @@ async fn a_check_finds_an_executor_that_takes_no_work() {
     let silent = host.bind(false).unwrap();
     assert!(ask(&host, organisation).await.is_err());
     drop(silent);
-    // It answers, but does not go through its queue. The daemon has another
-    // account here, as on a real host.
+    // The daemon has another account here, as on a real host.
     host.serve(own() + 1);
-    assert!(ask(&host, organisation).await.is_err());
-    host.queue.note_look();
-    assert_eq!(ask(&host, organisation).await.unwrap()["ready"], true);
-    let long_ago = std::time::Instant::now().checked_sub(LOOK_BOUND);
-    *host.queue.looked.lock().unwrap() = Some(long_ago.unwrap());
-    assert!(ask(&host, organisation).await.is_err());
+    // What the executor does while somebody asks: whether it goes through its
+    // queue, and what a look at containerd finds.
+    for (passes, looks, ready) in [
+        (false, None, false),
+        (true, None, false),
+        (false, Some(true), false),
+        (true, Some(false), false),
+        (true, Some(true), true),
+        // It hung just after all that.
+        (false, None, false),
+    ] {
+        let turns = Arc::clone(&host.queue.turns);
+        let works = tokio::spawn(async move {
+            loop {
+                if passes {
+                    turns.passed();
+                }
+                if let Some(works) = looks.filter(|_| turns.asked.swap(false, Ordering::SeqCst)) {
+                    turns.looked(works);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        let found = socket::is_ready(host.socket.clone(), Duration::from_secs(1)).await;
+        assert_eq!(found, ready, "{passes} {looks:?}");
+        works.abort();
+        let _ = works.await;
+    }
 }
 
 #[tokio::test]

@@ -42,7 +42,7 @@ keeper() {
   left=$((end - $(up)))
   [ "$left" -gt 0 ] && timeout "$left" "$core" host-keeper check >/dev/null
 }
-# It can stay up and take no work. Until the cluster gives the machine to an
+# It can stay up and take no work, or not open what it keeps about containers. Until the cluster gives the machine to an
 # organisation it waits for that, which is fine.
 executor() {
   left=$((end - $(up)))
@@ -78,7 +78,7 @@ while [ "$(up)" -lt "$end" ]; do
   elif ! keeper; then
     ready=0 last="canaveral-keeper does not answer"
   elif ! executor; then
-    ready=0 last="canaveral-executor takes no work"
+    ready=0 last="canaveral-executor cannot run containers"
   elif runs; then
     ctr images remove "$image" >/dev/null || :
     # One can end while the container runs.

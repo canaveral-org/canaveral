@@ -518,6 +518,7 @@ mod tests {
         let held = io.clone();
         let watch = RuntimeWatch::start(
             || {},
+            || false,
             move |pause| {
                 let _ = &held;
                 pause
@@ -536,6 +537,7 @@ mod tests {
             served: None,
             queue: queue.path().to_owned(),
             choice: None,
+            turns: Arc::default(),
             told: Mutex::default(),
         };
         let told = || {
@@ -577,6 +579,7 @@ mod tests {
                 chosen: choice.clone(),
                 ready: ready.clone(),
             }),
+            turns: Arc::default(),
             told: Mutex::default(),
         };
         let admits = |machine| {
@@ -609,6 +612,12 @@ mod tests {
         // One that does not work is still chosen.
         fs::write(&ready, "vms\n").unwrap();
         assert!(!admits(false) && offers.admit_start(false).is_err());
+        // Its check asks the executor while it is withheld.
+        assert!(offers.turns.containers.load(Ordering::SeqCst));
+        offers
+            .note(false, Err(Failure::Startup("no journal".into())))
+            .unwrap();
+        assert!(!offers.turns.containers.load(Ordering::SeqCst));
         fs::write(&ready, "containers\n").unwrap();
         assert!(admits(false));
         // A choice between the last look and a start counts too, and nobody can

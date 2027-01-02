@@ -86,7 +86,9 @@ enum Operation {
     },
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
-    #[command(about = "Fail unless this host's executor takes work, or waits for its organisation")]
+    #[command(
+        about = "Fail unless this host's executor can run containers, or waits for its organisation"
+    )]
     HostExecutorCheck(crate::node_enrolment::executor::Check),
     #[command(
         about = "Remove the container namespace a previous executor journal left behind, with the executor stopped"

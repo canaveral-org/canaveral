@@ -252,7 +252,7 @@ test('the check wants every program, and on a machine that runs work also its se
   rmSync(join(dir, 'silent'));
   // So can the executor.
   write('idle');
-  refuses(/canaveral-executor takes no work/);
+  refuses(/canaveral-executor cannot run containers/);
   rmSync(join(dir, 'idle'));
   // The executor lets in no other containerd, and no socket that others can use.
   write('serves', '2.3.2');
