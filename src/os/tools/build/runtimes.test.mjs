@@ -205,7 +205,11 @@ esac
     return (state, type = 'simple', condition = 'yes') =>
       `printf '%s\\n' ActiveState=${state} ConditionResult=${condition} Result=${state === 'failed' ? 'exit-code' : 'success'} RemainAfterExit=no Type=${type} > ${dir}/state-${unit}\n`;
   };
-  const health = (version, when = 'working') => run(version, '--health', when).status;
+  const health = (version, when = 'working') => {
+    // The script of the health check does this first.
+    rmSync(join(dir, 'run/canaveral-os/runtimes/recheck'), { force: true });
+    return run(version, '--health', when).status;
+  };
   const boot = (version, when) => ({
     offered: start(version),
     result: health(version, when),
@@ -805,6 +809,16 @@ test('a runtime passes its check once more when that looks at more than before',
       ['a', 'b', 'c'],
       ['a', 'b'],
     ],
+  );
+  // A recheck that was cut off is complete after the next one.
+  const notes = join(box.dir, 'run/canaveral-os/runtimes');
+  const wrong = readFileSync(join(notes, 'stopped'), 'utf8');
+  writeFileSync(join(notes, 'stopped'), 'c\n');
+  writeFileSync(join(notes, 'retry'), 'a\n');
+  assert.equal(box.run('1', '--recheck').status, 0);
+  assert.deepEqual(
+    [new Set(lines('stopped')), new Set(lines('retry'))],
+    [new Set(wrong.split('\n').filter(Boolean)), new Set(['a', 'b'])],
   );
   breaks(box, 'b', '1');
   assert.equal(box.run('1', '--retry').status, 1);

@@ -33,8 +33,10 @@ systemctl start --no-block canaveral-network.service canaveral-mesh.service cana
     exit 0
   }
 # A check that runs already began without them, so that one ends. This one waits
-# for what starts above.
+# for what starts above. A check of the machine that began since the first note
+# did not wait, so it has to hear of this too.
 if ! [ -e "$handed" ]; then
-  systemctl restart --no-block canaveral-os-runtimes-retry.service && true >"$handed" ||
+  /usr/lib/canaveral-os/runtimes --recheck &&
+    systemctl restart --no-block canaveral-os-runtimes-retry.service && true >"$handed" ||
     echo "cannot check the runtimes again" >&2
 fi
