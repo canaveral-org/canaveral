@@ -280,14 +280,16 @@ test('only canaverald starts the services for workloads', () => {
   assert.match(core, /^ExecStartPre=\+\/usr\/lib\/canaveral-os\/workloads$/m);
   assert.match(core, /^EnvironmentFile=-\/run\/canaveral-os\/workloads\.env$/m);
   // Their first start can take longer than the check has.
-  const health = read(`${system}/system/canaveral-health.service.d/15-workloads.conf`);
-  assert.deepEqual(
-    health
-      .match(/^After=(.*)$/m)[1]
-      .split(' ')
-      .toSorted(),
-    workers.map((name) => `canaveral-${name}.service`).toSorted(),
-  );
+  for (const unit of ['canaveral-health', 'canaveral-os-runtimes-retry']) {
+    const waits = read(`${system}/system/${unit}.service.d/15-workloads.conf`);
+    assert.deepEqual(
+      waits
+        .match(/^After=(.*)$/m)[1]
+        .split(' ')
+        .toSorted(),
+      workers.map((name) => `canaveral-${name}.service`).toSorted(),
+    );
+  }
   // The executor has to know what goes at the next start.
   const settings = read(`${system}/system/canaveral-executor.service.d/20-choice.conf`);
   assert.deepEqual(settings.match(/^Environment=.*$/gm), [
@@ -306,6 +308,11 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
     ),
   );
   const settings = join(dir, 'run/canaveral-os/workloads.env');
+  write(
+    'usr/lib/canaveral-os/runtimes',
+    `#!/bin/sh\n[ ! -e ${dir}/started ] && echo "$*" >> ${dir}/rechecks\n`,
+    0o755,
+  );
   write('bin/systemctl', `#!/bin/sh\necho "$*" >> ${dir}/started\n[ ! -e ${dir}/broken ]\n`, 0o755);
   const member = 'var/lib/canaveral-core/node-enrolment.json';
   const run = () => {
@@ -328,9 +335,13 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
   const started = run();
   assert.match(started, /^start --no-block /);
   assert.deepEqual(
-    started.match(/canaveral-\w+\.service/g).toSorted(),
-    workers.map((name) => `canaveral-${name}.service`).toSorted(),
+    started.match(/canaveral-\S+\.service/g).toSorted(),
+    [...workers, 'os-runtimes-retry'].map((name) => `canaveral-${name}.service`).toSorted(),
   );
+  // The runtimes are off before anything starts, and only when this is new.
+  assert.equal(readFileSync(join(dir, 'rechecks'), 'utf8'), '--recheck\n');
+  assert.doesNotMatch(run(), /retry/);
+  assert.equal(readFileSync(join(dir, 'rechecks'), 'utf8'), '--recheck\n');
   // canaverald starts without them, so that the cluster hears about it.
   write('broken');
   assert.ok(run());

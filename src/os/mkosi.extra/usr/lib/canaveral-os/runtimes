@@ -13,6 +13,8 @@
 #   runtimes --health trial|working   try the active ones
 #   runtimes --retry           try those again that worked before this start and
 #                              failed then. Fails until all of them work
+#   runtimes --recheck         let --retry try all that this start has, because
+#                              something changed that their checks look at
 #
 # /var/lib/canaveral-os/runtimes.conf holds the chosen ids, one on each line. A
 # power cut can leave it empty. So an empty one only counts once somebody ran this.
@@ -826,15 +828,29 @@ health() { # trial or working
   [ "$works:$whole" = true:true ] || say "release $running worked before, so it stays"
 }
 
+without() { # ID FILE
+  grep -Fvx -- "$1" "$live/$2" >"$live/$2.new" || :
+  mv "$live/$2.new" "$live/$2"
+}
 retry() {
-  fixed='' failed=$(sort -u "$live/retry")
-  for id in $failed; do
-    if try "$id"; then fixed="$fixed $id"; else say "$id: $why"; fi
+  fixed='' changed=false suspects=$(sort -u "$live/retry")
+  for id in $suspects; do
+    # The report says it until the next try works.
+    if try "$id"; then
+      fixed="$fixed $id"
+    elif has "$id" "$live/active"; then
+      problem "$id" "$why"
+      changed=true
+    else
+      say "$id: $why"
+    fi
   done
-  if [ -n "$fixed" ]; then
+  if [ -n "$fixed" ] || [ "$changed" = true ]; then
     exec 9>"$run/update.lock"
     flock 9
-    for id in $fixed; do
+    for id in $suspects; do
+      without "$id" active
+      case " $fixed " in *" $id "*) ;; *) continue ;; esac
       echo "$id" >>"$live/active"
       sed "/^$id /d" "$live/problems" >"$live/problems.new"
       mv "$live/problems.new" "$live/problems"
@@ -843,11 +859,9 @@ retry() {
     report "$chosen"
     # What uses them looks here, so this is last.
     for id in $fixed; do
-      for file in stopped retry; do
-        grep -Fvx -- "$id" "$live/$file" >"$live/$file.new" || :
-        mv "$live/$file.new" "$live/$file"
-      done
-      say "$id works again"
+      without "$id" stopped
+      without "$id" retry
+      say "$id works now"
     done
   fi
   [ ! -s "$live/retry" ]
@@ -976,6 +990,14 @@ if [ "$action" = --health ]; then
   health "$1"
   exit 0
 fi
+if [ "$action" = --recheck ]; then
+  # What is set aside stays off.
+  suspects=$(cat "$live/offered" 2>/dev/null) || suspects=
+  for id in $suspects; do
+    has "$id" "$live/stopped" || { echo "$id" >>"$live/stopped" && echo "$id" >>"$live/retry"; }
+  done
+  exit 0
+fi
 if [ "$action" = --retry ]; then
   [ ! -s "$live/retry" ] || retry
   exit
@@ -1007,6 +1029,6 @@ case $action in
   --offer) show_offer ;;
   --prepare) [ ! -d "$at" ] || prepare ;;
   *)
-    sed -n '5,15p' "$0" >&2; exit 2
+    sed -n '5,17p' "$0" >&2; exit 2
     ;;
 esac

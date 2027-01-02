@@ -9,6 +9,14 @@ if ! [ -e /usr/lib/canaveral-runtimes ] || ! grep -Eqs '"state": ?"active"' /var
   rm -f "$settings"
   exit 0
 fi
+# The check of a runtime runs a container only with these services. So it has to
+# pass once more when they come later than the check of the machine. Before that
+# check this adds nothing.
+set --
+if ! [ -e "$settings" ]; then
+  set -- canaveral-os-runtimes-retry.service
+  /usr/lib/canaveral-os/runtimes --recheck || echo "cannot ask for another check of the runtimes" >&2
+fi
 mkdir -p "${settings%/*}"
 cat >"$settings.new" <<'SETTINGS'
 CANAVERAL_HOST_EXECUTOR_SOCKET=/run/canaveral-executor/executor.sock
@@ -17,5 +25,5 @@ CANAVERAL_CORE_MESH_ADVERTISE=auto
 SETTINGS
 mv "$settings.new" "$settings"
 # canaverald can report why no work runs, so it starts without them too.
-systemctl start --no-block canaveral-network.service canaveral-mesh.service canaveral-keeper.service \
+systemctl start --no-block "$@" canaveral-network.service canaveral-mesh.service canaveral-keeper.service \
   canaveral-containerd.service canaveral-executor.service || echo "cannot start the services for workloads" >&2

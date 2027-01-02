@@ -125,6 +125,9 @@ active() { [ "$(cluster_node "$node")" = active ]; }
 until_true "the machine is in the cluster" 180 active
 until_true "what runs work is up" 60 work_is active
 [ "$(starts 1 "$offset")" = 0 ] || die "that took another start"
+# The first check could not run a container yet.
+passed() { run "journalctl -b -o cat -u canaveral-os-runtimes-retry | grep 'containers works now' && ! [ -s /run/canaveral-os/runtimes/stopped ]" >/dev/null; }
+until_true "a container ran before the machine offers any" 90 passed
 id=$(cluster_cli node list | jq -r --arg name "$node" '.items[] | select(.name == $name) | .id')
 until_true "the cluster knows it" 120 offered active true
 # It has no role yet, so it takes no work and nobody has to drain it.
@@ -182,6 +185,8 @@ run "printf '#!/bin/sh\nexit 1\n' > /run/fails && chmod +x /run/fails && mount -
   die "the health check ended badly"
 until_true "a runtime that fails its check is not offered" 60 says Absent
 until_true "the cluster knows it" 120 offered failed true
+until_true "the service answers meanwhile" 60 same
+[ "$said" = "$before" ] || die "the container was replaced"
 run "umount $check" || die "cannot repair the check"
 until_true "it is offered again, without a restart" 120 says Ready
 until_true "the cluster knows that too" 120 offered active true

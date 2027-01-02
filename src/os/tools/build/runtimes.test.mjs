@@ -787,6 +787,39 @@ test('a runtime that worked before gets no work until it passes again, without a
   assert.deepEqual([state('stopped'), state('retry')], ['', '']);
 });
 
+test('a runtime passes its check once more when that looks at more than before', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b', 'c'] });
+  box.choose('a', 'b', 'c');
+  box.fetch('1');
+  // One is set aside, and nothing brings it back in this start.
+  breaks(box, 'c', '1');
+  assert.equal(box.boot('1').result, 10);
+  rmSync(join(box.dir, 'breaks-c-1'));
+  const lines = (name) => box.read(`run/canaveral-os/runtimes/${name}`).split('\n').filter(Boolean);
+  assert.equal(box.run('1', '--recheck').status, 0);
+  assert.deepEqual(
+    [lines('stopped').toSorted(), lines('retry')],
+    [
+      ['a', 'b', 'c'],
+      ['a', 'b'],
+    ],
+  );
+  breaks(box, 'b', '1');
+  assert.equal(box.run('1', '--retry').status, 1);
+  assert.deepEqual([lines('stopped'), lines('active')], [['c', 'b'], ['a']]);
+  assert.deepEqual([box.states().a, box.states().b], ['active', 'Its check failed.']);
+  rmSync(join(box.dir, 'breaks-b-1'));
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.deepEqual([lines('stopped'), lines('active').toSorted()], [['c'], ['a', 'b']]);
+  // Before the check of the machine this asks for nothing that it does not do.
+  box.start('1');
+  assert.equal(box.run('1', '--recheck').status, 0);
+  box.health('1');
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.ok(!existsSync(join(box.dir, 'run/canaveral-os/runtimes/stopped')));
+});
+
 test('a new runtime that stops one that worked is set aside', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'], 2: ['a', 'b'] });
