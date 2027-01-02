@@ -10837,6 +10837,28 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         reply.code(ErrorCode::InvalidRequest);
     }
     let none = json!({"bootId": id(77), "replaces": ["containers", "marker"], "runtimes": []});
+    // One without a role takes no work, so only the machine can refuse.
+    let (reply, ()) = tokio::join!(send(Method::PUT, "runtimes", none.clone()), async {
+        let job = hub.collect(node).await.unwrap();
+        assert!(matches!(job.request, Request::ChooseRuntimes(_)));
+        job.answer.send(Answer::Accepted).unwrap();
+    });
+    assert_eq!(reply.json()["outcome"], "accepted");
+    let member = format!("/nodes/{}", node.node_id);
+    let known = server
+        .send(Method::GET, &member, operator, None, None)
+        .await;
+    let version = known.json()["version"].as_u64().unwrap();
+    server
+        .send(
+            Method::PATCH,
+            &member,
+            operator,
+            Some(json!({"roles": {"control": true, "host": ["container"]}})),
+            Some(version),
+        )
+        .await
+        .assert_status(200);
     let kept = send(Method::PUT, "runtimes", none).await;
     kept.assert_status(200);
     assert_eq!(kept.json()["outcome"], "in_use");
