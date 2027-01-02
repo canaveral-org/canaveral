@@ -1629,6 +1629,12 @@ impl Host {
                 .list()
                 .map_err(|failure| broken(&format!("the keeper: {failure:?}")))?;
         }
+        // A start that goes on has the runtime, and a check asks again.
+        let owns = host.runtime.try_lock().is_ok_and(|mut runtime| {
+            use containers::NamespaceClaim::{Absent, ThisJournal};
+            matches!(runtime.namespace_claim(), Ok(Absent | ThisJournal))
+        });
+        self.queue.turns.owns.store(owns, Ordering::SeqCst);
         Ok(true)
     }
 
@@ -1705,7 +1711,6 @@ impl Host {
         // Every start would be refused, so say it before the first one.
         if let Ok(containers::NamespaceClaim::OtherJournal(previous)) = runtime.namespace_claim() {
             self.report_foreign_namespace(previous);
-            self.queue.turns.foreign.store(true, Ordering::SeqCst);
         }
         Ok(ContainerHost {
             bundle,

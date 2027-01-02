@@ -217,17 +217,17 @@ async fn a_check_finds_an_executor_that_takes_no_work() {
     host.serve(own() + 1);
     // What the executor does while somebody asks: whether it goes through its
     // queue, and what a look at containerd finds.
-    for (passes, looks, foreign, ready) in [
-        (false, None, false, false),
-        (true, None, false, false),
-        (false, Some(true), false, false),
-        (true, Some(false), false, false),
-        (true, Some(true), true, false),
-        (true, Some(true), false, true),
+    for (passes, looks, owns, ready) in [
+        (false, None, true, false),
+        (true, None, true, false),
+        (false, Some(true), true, false),
+        (true, Some(false), true, false),
+        (true, Some(true), false, false),
+        (true, Some(true), true, true),
         // It hung just after all that.
-        (false, None, false, false),
+        (false, None, true, false),
     ] {
-        host.queue.turns.foreign.store(foreign, Ordering::SeqCst);
+        host.queue.turns.owns.store(owns, Ordering::SeqCst);
         let turns = Arc::clone(&host.queue.turns);
         let works = tokio::spawn(async move {
             loop {
@@ -241,7 +241,7 @@ async fn a_check_finds_an_executor_that_takes_no_work() {
             }
         });
         let found = socket::is_ready(host.socket.clone(), Duration::from_secs(1)).await;
-        assert_eq!(found, ready, "{passes} {looks:?} {foreign}");
+        assert_eq!(found, ready, "{passes} {looks:?} {owns}");
         works.abort();
         let _ = works.await;
     }

@@ -37,6 +37,12 @@ fits() {
     [ -n "$(find "$socket" -prune ! -perm /077)" ] && [ -n "$(find "$folder" -prune -perm 0700)" ] &&
     [ "$(ctr version | sed -n '/^Server:/,$s/^ *Version: *v\{0,1\}//p')" = "$version" ]
 }
+# The cluster gives no work to a machine without it. It answers without the cluster.
+mesh() {
+  left=$((end - $(up)))
+  [ "$left" -gt 0 ] && timeout "$left" "$core" mesh-worker-check --socket /run/canaveral-mesh/mesh.sock \
+    --runtime-dir /run/canaveral-core --state-dir /var/lib/canaveral-core --daemon-account canaveral-core >/dev/null
+}
 # The executor starts nothing without it.
 keeper() {
   left=$((end - $(up)))
@@ -76,6 +82,8 @@ while [ "$(up)" -lt "$end" ]; do
     ready=$((ready + 1))
   elif ! fits; then
     ready=0 last="containerd does not answer as the executor wants it"
+  elif ! mesh; then
+    ready=0 last="canaveral-mesh does not answer"
   elif ! keeper; then
     ready=0 last="canaveral-keeper does not answer"
   elif ! executor; then

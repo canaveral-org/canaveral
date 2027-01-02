@@ -15,6 +15,7 @@ use std::{
 };
 use std::{net::IpAddr, path::PathBuf};
 mod address;
+mod check;
 #[cfg(any(test, target_os = "linux"))]
 mod guard;
 mod link;
@@ -22,6 +23,7 @@ mod link;
 pub(super) mod tests;
 mod worker;
 pub(crate) use address::Advertise;
+pub(crate) use check::Check;
 #[cfg(target_os = "linux")]
 pub(super) use guard::ProjectGuard;
 pub(crate) use link::Link;

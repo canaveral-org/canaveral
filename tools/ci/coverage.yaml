@@ -20350,6 +20350,13 @@ coverage:
           - canaverald-bin::node_enrolment::member::host_trust::tests::another_enrolment_needs_the_owner_again
           - canaverald-bin::node_enrolment::member::host_trust::tests::only_the_daemon_accounts_own_private_file_is_read
   - capabilities:
+      - daemon:mesh-worker-check
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::node_enrolment::mesh::check::tests::a_mesh_worker_that_hangs_does_not_answer
+  - capabilities:
       - daemon:host-executor-check
     checks:
       - job: core/foundation

@@ -75,10 +75,10 @@ empty() { # A line that the console lost does not count.
   printf '%s\n' "$held" | grep -q '^looked' && ! printf '%s\n' "$held" | grep -q 'populated 1'
 }
 check=/usr/lib/canaveral-runtimes/containers/check
-hangs() { # An executor that hangs is up for the system.
-  run "systemctl kill --signal=STOP canaveral-executor.service" || die "cannot hold the executor"
-  expect "the check notices an executor that hangs" "$(run "$check 2>&1; systemctl is-active canaveral-executor.service" 60)" "canaveral-executor cannot run containers"
-  run "systemctl kill --signal=CONT canaveral-executor.service" || die "cannot let the executor go on"
+hangs() { # SERVICE WHY, a service that hangs is up for the system.
+  run "systemctl kill --signal=STOP canaveral-$1.service" || die "cannot hold $1"
+  expect "the check notices that $1 hangs" "$(run "$check 2>&1; systemctl is-active canaveral-$1.service" 60)" "canaveral-$1 $2"
+  run "systemctl kill --signal=CONT canaveral-$1.service" || die "cannot let $1 go on"
   run "$check" 60 >/dev/null || die "the check fails on a machine that works"
 }
 workers='network mesh keeper containerd executor'
@@ -137,7 +137,13 @@ passed() { run "journalctl -b -o cat -u canaveral-os-runtimes-retry | grep 'cont
 until_true "a container ran before the machine offers any" 90 passed
 id=$(cluster_cli node list | jq -r --arg name "$node" '.items[] | select(.name == $name) | .id')
 until_true "the cluster knows it" 120 offered active true
-hangs
+hangs executor 'cannot run containers'
+hangs mesh 'does not answer'
+kill -STOP "$(cat "$cluster/pid")"
+sleep 20
+run "$check" 60 >/dev/null || die "the check wants the cluster to answer"
+kill -CONT "$(cat "$cluster/pid")"
+echo "ok: the check passes without the cluster"
 # It has no role yet, so it takes no work and nobody has to drain it.
 take_away 1
 
@@ -247,7 +253,7 @@ services delete "$service" --version "$(services show "$service" | jq -r .versio
   die "cannot delete the service"
 drains drain
 until_true "no container is left" 120 empty
-hangs
+hangs executor 'cannot run containers'
 # This machine waits for somebody to restart it, and takes work again too early.
 follow dev install=approval restart=no
 offset=$(log_size "$node")

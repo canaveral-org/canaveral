@@ -313,7 +313,7 @@ async fn perform(queue: &Queue, call: Call) -> Answer {
                 passes: turns.passes.load(Ordering::SeqCst),
                 looks: turns.looks.load(Ordering::SeqCst),
                 containers: turns.containers.load(Ordering::SeqCst)
-                    && !turns.foreign.load(Ordering::SeqCst),
+                    && turns.owns.load(Ordering::SeqCst),
             }
         }
         Call::StartV1 { dispatch } => {
@@ -390,7 +390,11 @@ pub(super) async fn waiting<T>(served: Option<&Served>, work: impl Future<Output
     loop {
         if let Some(directory) = served.and_then(|served| served.socket.parent()) {
             let sign = Uuid::new_v4().to_string();
-            if let Err(error) = std::fs::write(directory.join(WAITS), sign) {
+            // In one step, so that nobody reads half of it.
+            let new = directory.join(".waits");
+            let written = std::fs::write(&new, sign)
+                .and_then(|()| std::fs::rename(&new, directory.join(WAITS)));
+            if let Err(error) = written {
                 tracing::debug!(%error, "executor could not show that it waits");
             }
         }

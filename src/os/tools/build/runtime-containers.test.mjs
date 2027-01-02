@@ -203,7 +203,7 @@ test('the check wants every program, and on a machine that runs work also its se
   const daemon = 'usr/lib/canaveral-core/canaverald';
   write(
     daemon,
-    `#!/bin/sh\n[ "$*" != "host-keeper check" ] || exec [ ! -e ${dir}/silent ]\n[ "$1" != host-executor-check ] || exec [ ! -e ${dir}/idle ]\n[ "$CANAVERAL_RUNTIME_DIRECTORY $*" = "${dir}/usr/lib/canaveral-runtimes host-runtime fetch" ] && [ ! -e ${dir}/damaged ]\n`,
+    `#!/bin/sh\n[ "$*" != "host-keeper check" ] || exec [ ! -e ${dir}/silent ]\n[ "$1" != mesh-worker-check ] || exec [ ! -e ${dir}/alone ]\n[ "$1" != host-executor-check ] || exec [ ! -e ${dir}/idle ]\n[ "$CANAVERAL_RUNTIME_DIRECTORY $*" = "${dir}/usr/lib/canaveral-runtimes host-runtime fetch" ] && [ ! -e ${dir}/damaged ]\n`,
     0o755,
   );
   assert.equal(check().status, 0);
@@ -250,7 +250,11 @@ test('the check wants every program, and on a machine that runs work also its se
   write('silent');
   refuses(/canaveral-keeper does not answer/);
   rmSync(join(dir, 'silent'));
-  // So can the executor.
+  // So can the mesh.
+  write('alone');
+  refuses(/canaveral-mesh does not answer/);
+  rmSync(join(dir, 'alone'));
+  // And the executor.
   write('idle');
   refuses(/canaveral-executor cannot run containers/);
   rmSync(join(dir, 'idle'));

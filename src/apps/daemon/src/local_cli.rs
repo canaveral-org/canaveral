@@ -64,6 +64,8 @@ enum Operation {
     },
     #[command(about = "Run the native mesh worker inside its provisioned Linux network namespace")]
     MeshWorker(crate::node_enrolment::mesh::Worker),
+    #[command(about = "Fail unless this host's mesh worker answers, also without control")]
+    MeshWorkerCheck(crate::node_enrolment::mesh::Check),
     #[command(
         about = "Create or remove the WireGuard link a host gives its mesh network namespace"
     )]
@@ -288,6 +290,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 json!({"installed": true, "restartRequired": ["canaveral-executor.service", "canaveral-core.service"]}),
             ))
         }
+        Operation::MeshWorkerCheck(check) => check.run().await.map(Some),
         Operation::HostExecutorCheck(check) => check.run().await.map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
@@ -368,6 +371,7 @@ mod tests {
             "control-request",
             "setup-credential",
             "mesh-worker",
+            "mesh-worker-check",
             "mesh-link",
             "host-network",
             "host-keeper",
