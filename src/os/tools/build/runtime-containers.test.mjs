@@ -198,7 +198,19 @@ exec "$@"
   );
   write(
     'bin/systemctl',
-    `#!/bin/sh\nfor unit; do :; done\n[ "$1 $2 $3" = "show --property=ActiveState --property=InvocationID" ] || exit 1\n[ -e "${dir}/up-$unit" ] || { echo ActiveState=activating; exit; }\necho ActiveState=active\necho "InvocationID=$(cat "${dir}/up-$unit")"\n`,
+    `#!/bin/sh
+[ "$1 $2 $3" = "show --property=ActiveState --property=InvocationID" ] || exit 1
+shift 3
+state() {
+  [ -e "${dir}/up-$unit" ] || exec echo ActiveState=activating
+  echo ActiveState=active
+  echo "InvocationID=$(cat "${dir}/up-$unit")"
+}
+for unit; do
+  [ "$unit" = "$1" ] || echo
+  (state)
+done
+`,
     0o755,
   );
   const check = () =>
@@ -253,7 +265,7 @@ exec "$@"
     write(
       'bin/systemctl',
       looks.replace(
-        'echo ActiveState=active\n',
+        '  echo ActiveState=active\n',
         (active) =>
           `[ "$unit" != canaveral-${name}.service ] || [ $((${now} % 4)) != 0 ] || exec echo ActiveState=failed\n${active}`,
       ),
@@ -349,16 +361,34 @@ esac\n`;
   }
   // The container can also end just before that time, and the image go slowly.
   const at = (when) => `echo "${when}.52 90.11" > ${dir}/proc/uptime`;
-  const last = `case " $* " in *' run '*) ${at(since() + 26)} ;; *' remove '*) ${at(`$((${now} + 1))`)} ;; esac\n`;
+  const last = `case " $* " in *' run '*) ${at(since() + 24)} ;; *' remove '*) ${at(`$((${now} + 1))`)} ;; esac\n`;
   write(`${bin}/ctr`, works + last, 0o755);
   assert.equal(check().status, 0);
-  // Parts of a second count: this answers 28.11 seconds after the check began.
+  // Parts of a second count: this answers 26.11 seconds after the check began.
   write('proc/uptime', '100.90 90.11\n');
-  const close = `case " $* " in *' version '*) echo "129.01 90.11" > ${dir}/proc/uptime ;; esac\n`;
+  const close = `case " $* " in *' version '*) echo "127.01 90.11" > ${dir}/proc/uptime ;; esac\n`;
   write(`${bin}/ctr`, works + close, 0o755);
   rmSync(join(dir, 'limits'));
   assert.equal(check().status, 0);
   assert.match(readFileSync(join(dir, 'limits'), 'utf8'), /^4\.89$/m);
+  // The last look at the services fits in too when the system is slow.
+  write(
+    'bin/systemctl',
+    looks.replace('shift 3\n', (all) => `${all}${at(`$((${now} + 1))`)}\n`),
+    0o755,
+  );
+  write('proc/uptime', '100.52 90.11\n');
+  write(
+    `${bin}/ctr`,
+    `${works}case " $* " in *' run '*) ${at(124)} ;; *' version '*) ${at(130)} ;; esac\n`,
+    0o755,
+  );
+  assert.equal(check().status, 0);
+  assert.equal(since(), 131);
+  // One that does not answer is no reason to pass.
+  write('bin/systemctl', '#!/bin/sh\nexit 1\n', 0o755);
+  refuses(/does not say whether the services are up/);
+  write('bin/systemctl', looks, 0o755);
   // One that used up the time leaves nothing either.
   const over = `case " $* " in
   *' containers delete '*) rm -f ${dir}/left ;;

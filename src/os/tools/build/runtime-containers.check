@@ -8,7 +8,7 @@ up() {
   read -r now _ </proc/uptime
   echo "${now%.*}${now#*.}"
 }
-end=$(($(up) + 2700))
+end=$(($(up) + 2500))
 # In the foreground, so that whoever stops this check also stops the command.
 limited() { timeout --foreground -k 1 "$@"; }
 within() { # COMMAND..., in the time that is left
@@ -80,21 +80,24 @@ runs() {
 # Fails with the reason in $why, also when one started again since the last look:
 # what the earlier one answered says nothing about the one of now.
 were=
+gap='
+
+'
 steady() {
-  are=
+  earlier=$were were='' are=''
+  why="the system does not say whether the services are up"
+  # In one question, so that it takes little time, and so that the state and the
+  # start that it gives are about the same one.
+  rest=$(limited 2 systemctl show --property=ActiveState --property=InvocationID canaveral-network.service \
+    canaveral-mesh.service canaveral-keeper.service canaveral-containerd.service canaveral-executor.service)$gap ||
+    return 1
   for name in network mesh keeper containerd executor; do
     why="canaveral-$name does not stay up"
-    # In one question, so that both answers are about the same one.
-    is="$name $(limited 2 systemctl show --property=ActiveState --property=InvocationID "canaveral-$name.service") "
+    is="$name ${rest%%"$gap"*} "
+    rest=${rest#*"$gap"}
+    case $is in *ActiveState=active*) ;; *) return 1 ;; esac
+    case ${earlier:-$is} in *"$is"*) ;; *) return 1 ;; esac
     are=$are$is
-    case $is in *ActiveState=active*) ;; *) were='none of these' ;; esac
-    case ${were:-$is} in
-      *"$is"*) ;;
-      *)
-        were=
-        return 1
-        ;;
-    esac
   done
   were=$are
 }
@@ -110,7 +113,8 @@ while [ "$(up)" -lt "$end" ]; do
     ready=0 last="containerd cannot run a container"
     stale
   else
-    # These answers get most of the time until the system stops this.
+    # These answers get most of the time until the system stops this. The last look
+    # at the services needs up to three seconds of it.
     end=$((end + 600))
     # The questions do not wait for this.
     tidy images remove "$image" &
