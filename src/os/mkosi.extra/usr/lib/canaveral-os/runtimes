@@ -511,6 +511,8 @@ offer() {                                                                # Offer
       echo "$id" >>"$live/refused"
       whole=false
     elif ! ln -s "$raw" "/run/extensions/canaveral-runtime-$id.raw" || ! echo "$id" >>"$live/offered"; then
+      # Nothing would check it.
+      rm -f "/run/extensions/canaveral-runtime-$id.raw"
       problem "$id" "This machine cannot write to /run to start it."
       whole=false
     fi
@@ -605,10 +607,10 @@ broken() { # ID
   ! worked_before "$1" || lost=true
   failing="$failing $1"
   if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
-  # It stays, but it gets no new work until it passes.
-  echo "$1" >>"$live/retry" || noted=false
 }
 stop() { # ID. Waits a moment, because the end of one can end another one too.
+  # Nothing tries it again in this start.
+  has "$1" "$live/aside" || echo "$1" >>"$live/aside" || noted=false
   # A socket, a path or a timer would start the service again.
   for unit in "/usr/lib/systemd/system/canaveral-runtime-$1".*; do
     case $unit in
@@ -655,10 +657,14 @@ fell() { # check|up
   added=$(still_active $added) fine=$(still_active $fine)
   [ "$fell" = true ]
 }
-# Like try, for the check of the machine. What is set aside stays here until the next
-# start, and only a new choice brings it back.
+# Whether ID is set aside. It can still be here until the next start, and only a new
+# choice brings it back.
+off() { # ID
+  has "$1" "$live/aside" || { [ -n "$selected" ] && sidelined "$1" "$selected"; }
+}
+# Like try, for the check of the machine.
 passes() { # ID
-  [ -n "$selected" ] && sidelined "$1" "$selected" || {
+  off "$1" || {
     try "$1"
     return
   }
@@ -666,18 +672,25 @@ passes() { # ID
   why=${why:-It did not work, so it is set aside.}
   return 1
 }
-# What uses a runtime without a service of its own reads which ones are off. While
-# that file is not there, all of them are.
-release() { # Lets what works have new work.
-  { cat "$live/offered" 2>/dev/null || :; } | while read -r id; do
-    case " $working " in *" $id "*) ;; *) echo "$id" ;; esac
-  done >"$live/stopped.new" && mv "$live/stopped.new" "$live/stopped"
+# What uses a runtime without a service of its own reads "ready", which has those
+# that passed their check. Only one look at a time may add to it: whoever removes
+# "trying" makes what --retry finds worthless. All of this also works when /run is
+# full, because a file that is not there lets nothing in.
+lock() {
+  exec 7<"$live"
+  flock 7
 }
-close() { # ID... Lets these have no new work, in one step.
-  {
-    if [ -e "$live/stopped" ]; then cat "$live/stopped"; else cat "$live/offered" 2>/dev/null || :; fi
-    for id in "$@"; do echo "$id"; done
-  } | sort -u >"$live/stopped.new" && mv "$live/stopped.new" "$live/stopped"
+shut() {
+  rm -f "$live/ready" "$live/trying"
+}
+release() { # ID... Lets these have new work, in one step.
+  for id in "$@"; do echo "$id"; done >"$live/ready.new" && mv "$live/ready.new" "$live/ready"
+}
+# What is here, may have work and did not pass yet.
+pending() {
+  [ ! -e "$live/offered" ] || sort -u "$live/offered" | while read -r id; do
+    has "$id" "$live/ready" || off "$id" || echo "$id"
+  done
 }
 # Fails when this release is on trial and has to go. 10 means that a new runtime
 # does not work and is gone after the next start. 11 means that /run has no room
@@ -691,12 +704,16 @@ health() { # trial or working
   # A failure to write after ":" would end the shell.
   true >"$live/problems" || noted=false
   true >"$live/active" || noted=false
-  # None of them gets new work before it passed, also when /run is full. Nothing
-  # else may try them meanwhile.
-  rm -f "$live/stopped"
-  [ ! -s "$live/retry" ] || timeout 20 systemctl stop canaveral-os-runtimes-retry.service ||
+  # None of them gets new work before it passed, and nothing else tries them meanwhile.
+  busy=false
+  if [ -d "$live" ]; then
+    lock
+    [ ! -e "$live/trying" ] || busy=true
+    shut
+    flock -u 7
+  fi
+  [ "$busy" = false ] || timeout 20 systemctl stop canaveral-os-runtimes-retry.service ||
     say "another check of the runtimes may still run"
-  rm -f "$live/retry"
   good=$(named good) next=$(named next)
   selected=$(cat "$live/selected" 2>/dev/null) || selected=
   latest=${next:-$good}
@@ -746,7 +763,7 @@ health() { # trial or working
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
     else
       [ "$new_one" = false ] || tries end "$id" || say "cannot note that $id did not stop the machine"
-      if untested "$id" || { [ -n "$selected" ] && sidelined "$id" "$selected"; }; then
+      if untested "$id" || off "$id"; then
         problem "$id" "$why"
         stop "$id"
         gone="$gone $id"
@@ -776,13 +793,7 @@ health() { # trial or working
     fine="$fine$added"
   fi
   # Until this has noted all of it, --recheck waits. After that it is a new try.
-  # A failure of "exec" would end the shell.
-  if [ -e "$live/stopped.lock" ] || true >"$live/stopped.lock"; then
-    exec 7>>"$live/stopped.lock"
-    flock 7
-  else
-    noted=false
-  fi
+  [ ! -d "$live" ] || lock
   [ ! -e "$live/recheck" ] || return 12
   # shellcheck disable=SC2086 # one word for each id
   if [ -d "$at" ] && { [ -n "$failing" ] || [ -s "$at/failing" ]; }; then
@@ -802,9 +813,12 @@ health() { # trial or working
   }
   report "$chosen" || noted=false
   # A release that goes back keeps them off until the machine restarts.
-  if [ "$lost" = false ] || [ "$mode" != trial ]; then release || noted=false; fi
-  [ ! -s "$live/retry" ] || systemctl start --no-block canaveral-os-runtimes-retry.service ||
-    say "what does not work is checked again with the next look for an update"
+  if [ "$lost" = false ] || [ "$mode" != trial ]; then
+    # shellcheck disable=SC2086 # one word for each id
+    release $working || noted=false
+    [ -z "$(pending)" ] || systemctl start --no-block canaveral-os-runtimes-retry.service ||
+      say "what does not work is checked again with the next look for an update"
+  fi
   if [ "$lost" = true ] && [ "$mode" = trial ]; then
     # The next try of this release goes without the new ones that did not work.
     # Whether it is this release that breaks the other one shows then too. So an
@@ -867,18 +881,12 @@ health() { # trial or working
   [ "$works:$whole" = true:true ] || say "release $running worked before, so it stays"
 }
 
-without() { # ID FILE
-  grep -Fvx -- "$1" "$live/$2" >"$live/$2.new" || :
-  mv "$live/$2.new" "$live/$2"
-}
 retry() {
-  exec 7>"$live/stopped.lock"
-  flock 7
-  rm -f "$live/recheck"
-  fixed='' failed='' suspects=$(sort -u "$live/retry")
-  # One that was cut off can have let one in and still have it here.
-  # shellcheck disable=SC2086 # one word for each id
-  close $suspects
+  good=$(named good) selected=$(cat "$live/selected")
+  lock
+  fixed='' failed='' suspects=$(pending)
+  [ -n "$suspects" ] || return 0
+  true >"$live/trying"
   flock -u 7
   for id in $suspects; do
     # The report says it until the next try works. Nobody sees it before it counts.
@@ -897,25 +905,28 @@ retry() {
     flock -n 9 || return 1
     flock 7
     # What they passed is not enough anymore, so they stay off for the next try.
-    [ ! -e "$live/recheck" ] || return 1
+    [ -e "$live/trying" ] || return 1
     printf '%s' "$failed" >>"$live/problems"
     for id in $suspects; do
-      without "$id" active
-      case " $fixed " in *" $id "*) ;; *) continue ;; esac
-      echo "$id" >>"$live/active"
-      sed "/^$id /d" "$live/problems" >"$live/problems.new"
-      mv "$live/problems.new" "$live/problems"
+      grep -Fvx -- "$id" "$live/active" >"$live/active.new" || :
+      case " $fixed " in
+        *" $id "*)
+          echo "$id" >>"$live/active.new"
+          sed "/^$id /d" "$live/problems" >"$live/problems.new"
+          mv "$live/problems.new" "$live/problems"
+          ;;
+      esac
+      mv "$live/active.new" "$live/active"
     done
     chosen=$(ids "$choice") || chosen=
     report "$chosen"
     # What uses them looks here, so this is last.
-    for id in $fixed; do
-      without "$id" stopped
-      without "$id" retry
-      say "$id works now"
-    done
+    # shellcheck disable=SC2046,SC2086 # one word for each id
+    release $(cat "$live/ready" 2>/dev/null) $fixed
+    for id in $fixed; do say "$id works now"; done
   fi
-  [ ! -s "$live/retry" ]
+  rm -f "$live/trying"
+  [ -z "$(pending)" ]
 }
 
 # The releases that are installed and start at the next restart.
@@ -1059,22 +1070,16 @@ if [ "$action" = --health ]; then
   done
 fi
 if [ "$action" = --recheck ]; then
-  exec 7>"$live/stopped.lock"
-  flock 7
-  # A check that runs now leaves them off for the next --retry.
+  # What they passed is not enough anymore. A check of the machine that runs now
+  # looks for the file, and otherwise --retry does it.
+  [ -d "$live" ] || exit 0
+  lock
+  shut
   true >"$live/recheck"
-  # What is set aside stays off. The try is noted first, because one that is only
-  # off looks like that when this is cut off.
-  suspects=$(cat "$live/offered" 2>/dev/null) || suspects=
-  for id in $suspects; do
-    has "$id" "$live/stopped" || echo "$id" >>"$live/retry"
-  done
-  # shellcheck disable=SC2086 # one word for each id
-  close $suspects
   exit 0
 fi
 if [ "$action" = --retry ]; then
-  [ ! -s "$live/retry" ] || retry
+  [ ! -s "$live/offered" ] || retry
   exit
 fi
 if [ -z "$action" ]; then

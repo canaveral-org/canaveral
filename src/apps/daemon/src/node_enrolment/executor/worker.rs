@@ -1172,9 +1172,8 @@ struct Offers {
 struct Choice {
     /// What somebody chose for this machine.
     chosen: PathBuf,
-    /// What is off, because it did not work or has to pass a check first. Without
-    /// the file all of them are, so that a full disk lets nothing in.
-    stopped: PathBuf,
+    /// What passed its check. Without the file nothing did.
+    ready: PathBuf,
 }
 
 impl Choice {
@@ -1182,18 +1181,18 @@ impl Choice {
         let path = |name| std::env::var_os(name).map(PathBuf::from);
         Some(Self {
             chosen: path("CANAVERAL_RUNTIME_CHOICE")?,
-            stopped: path("CANAVERAL_RUNTIME_STOPPED")?,
+            ready: path("CANAVERAL_RUNTIME_READY")?,
         })
     }
 
-    /// Whether a runtime is there until the next start and then no more, so that
-    /// new work would lose it. An empty choice is what a power cut leaves, and
+    /// Whether a runtime may not have new work: it did not pass its check, or it is
+    /// gone after the next start and the work with it. An empty choice is what a power cut leaves, and
     /// only an empty line means none.
     fn leaves(&self, machine: bool) -> bool {
         let id = if machine { "vms" } else { "containers" };
         let has = |text: &str| text.lines().any(|line| line == id);
         fs::read_to_string(&self.chosen).is_ok_and(|text| !text.is_empty() && !has(&text))
-            || fs::read_to_string(&self.stopped).map_or(true, |text| has(&text))
+            || !fs::read_to_string(&self.ready).is_ok_and(|text| has(&text))
     }
 }
 

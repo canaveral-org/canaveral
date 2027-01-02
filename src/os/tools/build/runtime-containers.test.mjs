@@ -294,7 +294,7 @@ test('only canaverald starts the services for workloads', () => {
   const settings = read(`${system}/system/canaveral-executor.service.d/20-choice.conf`);
   assert.deepEqual(settings.match(/^Environment=.*$/gm), [
     'Environment=CANAVERAL_RUNTIME_CHOICE=/var/lib/canaveral-os/runtimes.conf',
-    'Environment=CANAVERAL_RUNTIME_STOPPED=/run/canaveral-os/runtimes/stopped',
+    'Environment=CANAVERAL_RUNTIME_READY=/run/canaveral-os/runtimes/ready',
   ]);
 });
 

@@ -435,13 +435,13 @@ test('a runtime that was set aside stays aside on the next release, until somebo
   box.choose('a', 'b');
   box.fetch('1');
   breaks(box, 'b', '1');
-  // What uses a runtime without a service of its own learns that it is off.
-  const stopped = () => box.read('run/canaveral-os/runtimes/stopped');
+  // What uses a runtime without a service of its own learns which ones work.
+  const ready = () => box.read('run/canaveral-os/runtimes/ready');
   assert.equal(box.boot('1').result, 10);
-  assert.equal(stopped(), 'b\n');
+  assert.equal(ready(), 'a\n');
   assert.equal(box.run('1', '--stage', '2').status, 0);
   assert.deepEqual(box.boot('2', 'trial').offered, ['a']);
-  assert.equal(stopped(), '');
+  assert.equal(ready(), 'a\n');
   box.fetch('2');
   assert.deepEqual(box.boot('2').offered, ['a', 'b']);
 });
@@ -771,18 +771,18 @@ test('a runtime that worked before gets no work until it passes again, without a
   const { offered, result, states } = box.boot('1');
   assert.deepEqual([offered, result], [['a', 'b'], 0]);
   assert.deepEqual(states, { a: 'active', b: 'Its check failed.' });
-  assert.deepEqual([state('stopped'), state('active'), asks()], ['b', 'a', true]);
+  assert.deepEqual([state('ready'), state('active'), asks()], ['a', 'a', true]);
   // It stays like that while the check fails.
   assert.equal(box.run('1', '--retry').status, 1);
-  assert.deepEqual([state('stopped'), box.states().b], ['b', 'Its check failed.']);
+  assert.deepEqual([state('ready'), box.states().b], ['a', 'Its check failed.']);
   rmSync(join(box.dir, 'breaks-b-1'));
   assert.equal(box.run('1', '--retry').status, 0);
-  assert.deepEqual([state('stopped'), state('active')], ['', 'a\nb']);
+  assert.deepEqual([state('ready'), state('active')], ['a\nb', 'a\nb']);
   assert.deepEqual(box.states(), { a: 'active', b: 'active' });
   // Nothing is left to do then, and another look at the machine finds the same.
   assert.equal(box.run('1', '--retry').status, 0);
   assert.equal(box.health('1'), 0);
-  assert.deepEqual([state('stopped'), state('retry')], ['', '']);
+  assert.equal(state('ready'), 'a\nb');
 });
 
 test('a runtime passes its check once more when that looks at more than before', (t) => {
@@ -795,37 +795,29 @@ test('a runtime passes its check once more when that looks at more than before',
   assert.equal(box.boot('1').result, 10);
   rmSync(join(box.dir, 'breaks-c-1'));
   const lines = (name) => box.read(`run/canaveral-os/runtimes/${name}`).split('\n').filter(Boolean);
+  const open = () => existsSync(join(box.dir, 'run/canaveral-os/runtimes/ready'));
+  assert.ok(open());
   assert.equal(box.run('1', '--recheck').status, 0);
-  assert.deepEqual(
-    [lines('stopped').toSorted(), lines('retry')],
-    [
-      ['a', 'b', 'c'],
-      ['a', 'b'],
-    ],
-  );
-  // A recheck that was cut off is complete after the next one.
-  const notes = join(box.dir, 'run/canaveral-os/runtimes');
-  const wrong = readFileSync(join(notes, 'stopped'), 'utf8');
-  writeFileSync(join(notes, 'stopped'), 'c\n');
-  writeFileSync(join(notes, 'retry'), 'a\n');
-  assert.equal(box.run('1', '--recheck').status, 0);
-  assert.deepEqual(
-    [new Set(lines('stopped')), new Set(lines('retry'))],
-    [new Set(wrong.split('\n').filter(Boolean)), new Set(['a', 'b'])],
-  );
+  assert.ok(!open());
   breaks(box, 'b', '1');
   assert.equal(box.run('1', '--retry').status, 1);
-  assert.deepEqual([lines('stopped'), lines('active')], [['b', 'c'], ['a']]);
+  assert.deepEqual([lines('ready'), lines('active')], [['a'], ['a']]);
   assert.deepEqual([box.states().a, box.states().b], ['active', 'Its check failed.']);
   rmSync(join(box.dir, 'breaks-b-1'));
   assert.equal(box.run('1', '--retry').status, 0);
-  assert.deepEqual([lines('stopped'), lines('active').toSorted()], [['c'], ['a', 'b']]);
+  assert.deepEqual(
+    [lines('ready'), lines('active').toSorted()],
+    [
+      ['a', 'b'],
+      ['a', 'b'],
+    ],
+  );
   // Before the check of the machine this asks for nothing that it does not do.
   box.start('1');
   assert.equal(box.run('1', '--recheck').status, 0);
   box.health('1');
   assert.equal(box.run('1', '--retry').status, 0);
-  assert.deepEqual(lines('stopped'), []);
+  assert.deepEqual(lines('ready'), ['a', 'b']);
 });
 
 test('a runtime gets no work while the machine is checked', (t) => {
@@ -841,7 +833,7 @@ test('a runtime gets no work while the machine is checked', (t) => {
   const check = join(box.dir, 'usr/lib/canaveral-runtimes/b/check');
   const was = readFileSync(check, 'utf8');
   const seen = join(box.dir, 'seen');
-  const look = `[ -e ${box.dir}/run/canaveral-os/runtimes/stopped ] && echo open >${seen} || echo closed >${seen}\n`;
+  const look = `[ -e ${box.dir}/run/canaveral-os/runtimes/ready ] && echo open >${seen} || echo closed >${seen}\n`;
   const during = (more) => {
     writeFileSync(check, `#!/bin/sh\n${look}${more}`);
     box.health('1');
@@ -849,26 +841,30 @@ test('a runtime gets no work while the machine is checked', (t) => {
   };
   // Without the file all of them are off.
   assert.equal(during(''), 'closed\n');
-  assert.deepEqual(lines('stopped'), []);
+  assert.deepEqual(lines('ready'), ['a', 'b']);
   // One that failed stays off while the machine is checked again.
   during('exit 1\n');
-  assert.deepEqual([lines('stopped'), lines('retry')], [['b'], ['b']]);
+  assert.deepEqual(lines('ready'), ['a']);
   assert.equal(during('exit 1\n'), 'closed\n');
-  assert.deepEqual(lines('stopped'), ['b']);
-  // What runs work can come while they are tried again, and then that does not count.
+  assert.deepEqual(lines('ready'), ['a']);
+  // What runs work can come while it is tried again, and then that does not count.
   const script = join(box.dir, 'usr/lib/canaveral-os/runtimes');
-  writeFileSync(join(box.dir, 'run/canaveral-os/runtimes/retry'), 'a\nb\n');
   writeFileSync(check, `#!/bin/sh\nsh ${script} --recheck\n`);
   assert.equal(box.run('1', '--retry').status, 1);
-  assert.deepEqual(lines('stopped').toSorted(), ['a', 'b']);
+  assert.deepEqual(lines('ready'), []);
+  // Nor does a try that another check of the machine overtakes.
+  writeFileSync(check, '#!/bin/sh\n');
+  writeFileSync(
+    join(box.dir, 'usr/lib/canaveral-runtimes/a/check'),
+    `#!/bin/sh\nrm -f ${box.dir}/run/canaveral-os/runtimes/trying\n`,
+  );
+  assert.equal(box.run('1', '--retry').status, 1);
+  assert.deepEqual(lines('ready'), []);
+  // The next one tries all that did not pass, also when nobody could note it.
+  writeFileSync(join(box.dir, 'usr/lib/canaveral-runtimes/a/check'), '#!/bin/sh\n');
   writeFileSync(check, was);
   assert.equal(box.run('1', '--retry').status, 0);
-  assert.deepEqual([lines('stopped'), lines('retry')], [[], []]);
-  // A retry that was cut off halfway lets nothing in that fails now.
-  writeFileSync(join(box.dir, 'run/canaveral-os/runtimes/retry'), 'b\n');
-  breaks(box, 'b', '1');
-  assert.equal(box.run('1', '--retry').status, 1);
-  assert.deepEqual(lines('stopped'), ['b']);
+  assert.deepEqual(lines('ready'), ['a', 'b']);
 });
 
 test('a check of the machine starts again when what runs work came meanwhile', (t) => {
@@ -902,7 +898,7 @@ test('a check of the machine starts again when what runs work came meanwhile', (
     const live = join(box.dir, 'run/canaveral-os/runtimes');
     assert.deepEqual(readFileSync(join(live, 'active'), 'utf8').split('\n').filter(Boolean), trial);
     // A release that goes back never lets work in.
-    assert.equal(existsSync(join(live, 'stopped')), trial.length > 0);
+    assert.equal(existsSync(join(live, 'ready')), trial.length > 0);
   }
 });
 
@@ -943,10 +939,10 @@ test('a retry that an update holds up says nothing', (t) => {
   assert.equal(problems(), '');
   rmSync(join(box.dir, 'breaks-a-1'));
   assert.equal(box.run('1', '--retry').status, 1);
-  assert.equal(box.read('run/canaveral-os/runtimes/stopped'), 'a\n');
+  assert.ok(!existsSync(join(box.dir, 'run/canaveral-os/runtimes/ready')));
   writeFileSync(flock, '#!/bin/sh\n', { mode: 0o755 });
   assert.equal(box.run('1', '--retry').status, 0);
-  assert.equal(box.read('run/canaveral-os/runtimes/stopped'), '');
+  assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
 });
 
 test('a runtime that is set aside stays off while the machine waits for its restart', (t) => {
@@ -961,8 +957,11 @@ test('a runtime that is set aside stays off while the machine waits for its rest
   for (let look = 0; look < 2; look++) {
     assert.equal(box.health('1'), 10);
     assert.deepEqual(box.states(), first.states);
-    assert.equal(box.read('run/canaveral-os/runtimes/stopped'), 'b\n');
+    assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
+    // Also when the machine joins its cluster before that restart.
+    assert.equal(box.run('1', '--recheck').status, 0);
     assert.equal(box.run('1', '--retry').status, 0);
+    assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
   }
 });
 
@@ -1297,7 +1296,12 @@ test(
     const result = box.health('1');
     chmodSync(folder, 0o700);
     assert.equal(result, 11);
-    assert.ok(!existsSync(join(box.dir, 'asked-systemd')));
+    assert.doesNotMatch(box.read('asked-systemd'), /runtimes\.service/);
+    // Nobody could note that it works, so it has no work until the next look.
+    assert.ok(!existsSync(join(folder, 'ready')));
+    assert.match(box.read('asked-systemd'), /start .*runtimes-retry/);
+    assert.equal(box.run('1', '--retry').status, 0);
+    assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
   },
 );
 

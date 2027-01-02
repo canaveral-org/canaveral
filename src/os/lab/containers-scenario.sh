@@ -126,7 +126,7 @@ until_true "the machine is in the cluster" 180 active
 until_true "what runs work is up" 60 work_is active
 [ "$(starts 1 "$offset")" = 0 ] || die "that took another start"
 # The first check could not run a container yet.
-passed() { run "journalctl -b -o cat -u canaveral-os-runtimes-retry | grep 'containers works now' && [ -e /run/canaveral-os/runtimes/stopped ] && ! [ -s /run/canaveral-os/runtimes/stopped ]" >/dev/null; }
+passed() { run "journalctl -b -o cat -u canaveral-os-runtimes-retry | grep 'containers works now' && grep -qx containers /run/canaveral-os/runtimes/ready" >/dev/null; }
 until_true "a container ran before the machine offers any" 90 passed
 id=$(cluster_cli node list | jq -r --arg name "$node" '.items[] | select(.name == $name) | .id')
 until_true "the cluster knows it" 120 offered active true
@@ -195,7 +195,7 @@ run "umount $check; cp $check /run/real; printf '#!/bin/sh\ntouch /run/looks\nsl
 until_true "the check runs again" 60 run "test -e /run/looks"
 sleep 5
 [ "$(changes)" = "$was" ] || die "it is offered before its check has passed"
-run "! [ -e /run/canaveral-os/runtimes/stopped ]" || die "it gets work before its check has passed"
+run "! grep -qsx containers /run/canaveral-os/runtimes/ready" || die "it gets work before its check has passed"
 until_true "it is offered again, without a restart" 120 says Ready
 # The shell of the slow check had that file open.
 run "umount $check" || die "cannot repair the check"

@@ -569,13 +569,13 @@ mod tests {
     fn a_runtime_that_goes_at_the_next_start_takes_no_new_work() {
         let folder = tempfile::tempdir().unwrap();
         let choice = folder.path().join("runtimes.conf");
-        let stopped = folder.path().join("stopped");
+        let ready = folder.path().join("ready");
         let offers = Offers {
             served: None,
             queue: folder.path().to_owned(),
             choice: Some(Choice {
                 chosen: choice.clone(),
-                stopped: stopped.clone(),
+                ready: ready.clone(),
             }),
             told: Mutex::default(),
         };
@@ -585,7 +585,9 @@ mod tests {
         };
         // The system has not checked them yet.
         assert!(!admits(false) && !admits(true) && offers.admit_start(false).is_err());
-        fs::write(&stopped, "").unwrap();
+        fs::write(&ready, "").unwrap();
+        assert!(!admits(false) && !admits(true));
+        fs::write(&ready, "containers\nvms\n").unwrap();
         // Without the file nobody knows, and a power cut can leave it empty.
         assert!(admits(false) && admits(true));
         for (chosen, containers, machines) in [
@@ -604,10 +606,10 @@ mod tests {
                 "{chosen:?}"
             );
         }
-        // The system stopped one that does not work, and it is still chosen.
-        fs::write(&stopped, "containers\n").unwrap();
+        // One that does not work is still chosen.
+        fs::write(&ready, "vms\n").unwrap();
         assert!(!admits(false) && offers.admit_start(false).is_err());
-        fs::write(&stopped, "vms\n").unwrap();
+        fs::write(&ready, "containers\n").unwrap();
         assert!(admits(false));
         // A choice between the last look and a start counts too, and nobody can
         // make one while a start goes on.
