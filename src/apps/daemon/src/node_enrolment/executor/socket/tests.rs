@@ -199,8 +199,15 @@ async fn a_check_finds_an_executor_that_takes_no_work() {
         .ask(organisation)
     };
     let organisation = Some(Uuid::from_u128(5));
-    // Nothing listens: that is fine only until the organisation is known.
+    // Until the organisation is known, the executor only waits for it.
+    let door = host.door();
+    let waits = tokio::spawn(async move {
+        socket::waiting(Some(&door), std::future::pending::<()>()).await;
+    });
     assert_eq!(ask(&host, None).await.unwrap()["ready"], false);
+    waits.abort();
+    let _ = waits.await;
+    assert!(!socket::is_waiting(&host.socket, Duration::from_secs(2)).await);
     assert!(ask(&host, organisation).await.is_err());
     // One that hangs takes the connection and answers nothing.
     let silent = host.bind(false).unwrap();
@@ -210,15 +217,17 @@ async fn a_check_finds_an_executor_that_takes_no_work() {
     host.serve(own() + 1);
     // What the executor does while somebody asks: whether it goes through its
     // queue, and what a look at containerd finds.
-    for (passes, looks, ready) in [
-        (false, None, false),
-        (true, None, false),
-        (false, Some(true), false),
-        (true, Some(false), false),
-        (true, Some(true), true),
+    for (passes, looks, foreign, ready) in [
+        (false, None, false, false),
+        (true, None, false, false),
+        (false, Some(true), false, false),
+        (true, Some(false), false, false),
+        (true, Some(true), true, false),
+        (true, Some(true), false, true),
         // It hung just after all that.
-        (false, None, false),
+        (false, None, false, false),
     ] {
+        host.queue.turns.foreign.store(foreign, Ordering::SeqCst);
         let turns = Arc::clone(&host.queue.turns);
         let works = tokio::spawn(async move {
             loop {
@@ -232,7 +241,7 @@ async fn a_check_finds_an_executor_that_takes_no_work() {
             }
         });
         let found = socket::is_ready(host.socket.clone(), Duration::from_secs(1)).await;
-        assert_eq!(found, ready, "{passes} {looks:?}");
+        assert_eq!(found, ready, "{passes} {looks:?} {foreign}");
         works.abort();
         let _ = works.await;
     }

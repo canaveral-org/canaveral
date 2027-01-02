@@ -74,6 +74,13 @@ empty() { # A line that the console lost does not count.
   held=$(run 'cat /sys/fs/cgroup/canaveral-executor/cgroup.events 2>/dev/null; echo looked') || return 1
   printf '%s\n' "$held" | grep -q '^looked' && ! printf '%s\n' "$held" | grep -q 'populated 1'
 }
+check=/usr/lib/canaveral-runtimes/containers/check
+hangs() { # An executor that hangs is up for the system.
+  run "systemctl kill --signal=STOP canaveral-executor.service" || die "cannot hold the executor"
+  expect "the check notices an executor that hangs" "$(run "$check 2>&1; systemctl is-active canaveral-executor.service" 60)" "canaveral-executor cannot run containers"
+  run "systemctl kill --signal=CONT canaveral-executor.service" || die "cannot let the executor go on"
+  run "$check" 60 >/dev/null || die "the check fails on a machine that works"
+}
 workers='network mesh keeper containerd executor'
 work_is() { # STATE, of everything that runs work
   for unit in $workers; do
@@ -130,6 +137,7 @@ passed() { run "journalctl -b -o cat -u canaveral-os-runtimes-retry | grep 'cont
 until_true "a container ran before the machine offers any" 90 passed
 id=$(cluster_cli node list | jq -r --arg name "$node" '.items[] | select(.name == $name) | .id')
 until_true "the cluster knows it" 120 offered active true
+hangs
 # It has no role yet, so it takes no work and nobody has to drain it.
 take_away 1
 
@@ -180,7 +188,6 @@ until_true "the service still answers" 60 same
 echo "ok: the same container still answers"
 # Its check fails once, as on a machine that is too slow after a power cut.
 says() { run "journalctl -b -o cat -u canaveral-executor | grep 'a runtime of this host changed' | tail -n 1" | grep -q "$1"; }
-check=/usr/lib/canaveral-runtimes/containers/check
 run "printf '#!/bin/sh\nexit 1\n' > /run/fails && chmod +x /run/fails && mount --bind /run/fails $check && systemctl restart canaveral-health.service" 180 ||
   die "the health check ended badly"
 until_true "a runtime that fails its check is not offered" 60 says Absent
@@ -240,11 +247,7 @@ services delete "$service" --version "$(services show "$service" | jq -r .versio
   die "cannot delete the service"
 drains drain
 until_true "no container is left" 120 empty
-# An executor that hangs is up for the system, and its socket is there.
-run "systemctl kill --signal=STOP canaveral-executor.service" || die "cannot hold the executor"
-expect "its check notices an executor that hangs" "$(run "$check 2>&1; systemctl is-active canaveral-executor.service" 60)" "canaveral-executor cannot run containers"
-run "systemctl kill --signal=CONT canaveral-executor.service" || die "cannot let the executor go on"
-run "$check" 60 >/dev/null || die "the check fails on a machine that works"
+hangs
 # This machine waits for somebody to restart it, and takes work again too early.
 follow dev install=approval restart=no
 offset=$(log_size "$node")

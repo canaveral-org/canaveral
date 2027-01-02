@@ -317,6 +317,9 @@ impl Check {
     pub(super) async fn ask(self, configured: Option<Uuid>) -> Result<serde_json::Value, Failure> {
         // The executor opens its socket only once it knows this.
         if organisation::known(&self.queue, configured)?.is_none() {
+            if !socket::is_waiting(&self.socket, READY_PATIENCE).await {
+                return Err(local("host_executor_not_waiting"));
+            }
             return Ok(serde_json::json!({"ready": false, "waitsFor": "organisation"}));
         }
         if !socket::is_ready(self.socket, READY_PATIENCE).await {
@@ -863,7 +866,12 @@ impl Worker {
             None => Identity::Shared { state },
         };
         let (subject, _) = identity.member()?.local_identity()?;
-        settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
+        settings.organisation = Some(serving(
+            &self.queue,
+            settings.organisation,
+            &identity,
+            served.as_ref(),
+        )?);
         let queue = Queue::open(self.queue, subject)?;
         let io = Arc::new(threads::io_runtime().map_err(engine_unavailable)?);
         let mut network_floors = network_floors();
@@ -993,6 +1001,7 @@ fn serving(
     queue: &std::path::Path,
     configured: Option<Uuid>,
     identity: &Identity,
+    served: Option<&Served>,
 ) -> Result<Uuid, Failure> {
     let io = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1005,7 +1014,12 @@ fn serving(
         }
         let member = identity.member()?;
         let (_, key) = member.local_identity()?;
-        let condition = match io.block_on(organisation::ask(queue, &member, &key)) {
+        // Control may not answer, and a check can still see that this goes on.
+        let asked = io.block_on(socket::waiting(
+            served,
+            organisation::ask(queue, &member, &key),
+        ));
+        let condition = match asked {
             Ok(Some(_)) => continue,
             Ok(None) => "host_executor_node_not_dedicated",
             Err(_) => "host_executor_organisation_unanswered",
@@ -1016,7 +1030,10 @@ fn serving(
                 "containers wait until control dedicates this node to an organisation"
             );
         }
-        std::thread::sleep(std::time::Duration::from_secs(5));
+        io.block_on(socket::waiting(
+            served,
+            tokio::time::sleep(Duration::from_secs(5)),
+        ));
     }
 }
 
@@ -1688,6 +1705,7 @@ impl Host {
         // Every start would be refused, so say it before the first one.
         if let Ok(containers::NamespaceClaim::OtherJournal(previous)) = runtime.namespace_claim() {
             self.report_foreign_namespace(previous);
+            self.queue.turns.foreign.store(true, Ordering::SeqCst);
         }
         Ok(ContainerHost {
             bundle,

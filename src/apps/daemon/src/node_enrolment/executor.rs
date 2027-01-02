@@ -45,6 +45,9 @@ struct Turns {
     /// also counts while the system withholds the runtime.
     looks: AtomicU64,
     containers: AtomicBool,
+    /// Another journal owns the namespace, so containerd answers and each start is
+    /// refused. Only an executor that starts again can find that changed.
+    foreign: AtomicBool,
     /// Somebody waits for the next look.
     asked: AtomicBool,
 }

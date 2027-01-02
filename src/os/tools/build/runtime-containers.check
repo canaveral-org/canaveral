@@ -42,8 +42,9 @@ keeper() {
   left=$((end - $(up)))
   [ "$left" -gt 0 ] && timeout "$left" "$core" host-keeper check >/dev/null
 }
-# It can stay up and take no work, or not open what it keeps about containers. Until the cluster gives the machine to an
-# organisation it waits for that, which is fine.
+# It can stay up and take no work, or be unable to use what it keeps about
+# containers. Until the cluster gives the machine to an organisation, it has to
+# wait for that.
 executor() {
   left=$((end - $(up)))
   [ "$left" -gt 0 ] && timeout "$left" "$core" host-executor-check --queue /var/lib/canaveral-containers/queue \

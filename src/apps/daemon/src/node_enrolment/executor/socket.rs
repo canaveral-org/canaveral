@@ -312,7 +312,8 @@ async fn perform(queue: &Queue, call: Call) -> Answer {
             Answer::Turns {
                 passes: turns.passes.load(Ordering::SeqCst),
                 looks: turns.looks.load(Ordering::SeqCst),
-                containers: turns.containers.load(Ordering::SeqCst),
+                containers: turns.containers.load(Ordering::SeqCst)
+                    && !turns.foreign.load(Ordering::SeqCst),
             }
         }
         Call::StartV1 { dispatch } => {
@@ -375,6 +376,42 @@ impl Queue {
         )
         .is_ok_and(|cut| cut.is_some_and(|cut| cut.done && cut.may_have_started))
     }
+}
+
+/// Beside the socket, and new every second while the executor has no organisation
+/// and so no socket.
+#[cfg(target_os = "linux")]
+const WAITS: &str = "waits";
+
+/// Does `work`, and shows meanwhile that this executor waits.
+#[cfg(target_os = "linux")]
+pub(super) async fn waiting<T>(served: Option<&Served>, work: impl Future<Output = T>) -> T {
+    let mut work = std::pin::pin!(work);
+    loop {
+        if let Some(directory) = served.and_then(|served| served.socket.parent()) {
+            let sign = Uuid::new_v4().to_string();
+            if let Err(error) = std::fs::write(directory.join(WAITS), sign) {
+                tracing::debug!(%error, "executor could not show that it waits");
+            }
+        }
+        if let Ok(done) = tokio::time::timeout(Duration::from_secs(1), &mut work).await {
+            return done;
+        }
+    }
+}
+
+/// Whether the executor of this socket goes on waiting for its organisation.
+#[cfg(target_os = "linux")]
+pub(super) async fn is_waiting(socket: &Path, patience: Duration) -> bool {
+    let sign = || std::fs::read(socket.with_file_name(WAITS)).ok();
+    let first = sign();
+    let changes = async {
+        // An earlier executor can have left one.
+        while sign().is_none_or(|now| first.as_ref() == Some(&now)) {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    tokio::time::timeout(patience, changes).await.is_ok()
 }
 
 #[cfg(target_os = "linux")]
