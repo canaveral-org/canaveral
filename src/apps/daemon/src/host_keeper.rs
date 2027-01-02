@@ -8,6 +8,8 @@ use std::path::PathBuf;
 enum Action {
     /// Hold the deadlines until this process is stopped.
     Run,
+    /// Fail unless the keeper answers, as the executor wants before each start.
+    Check,
     /// End every container of this host. Its service does this each time the
     /// keeper has stopped, because nothing holds a deadline then.
     End,
@@ -48,6 +50,11 @@ impl HostKeeper {
         let failed =
             |error: canaveral_container::Error| Failure::Startup(format!("host keeper: {error}"));
         match self.action {
+            Action::Check => {
+                keeper::check(self.socket)
+                    .map_err(|failure| Failure::Startup(format!("host keeper: {failure:?}")))?;
+                Ok(serde_json::json!({"answers": true}))
+            }
             Action::End => {
                 keeper::end_all(&self.cgroup_parent).map_err(failed)?;
                 Ok(serde_json::json!({"ended": true}))

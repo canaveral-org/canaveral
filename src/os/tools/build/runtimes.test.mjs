@@ -954,6 +954,25 @@ test('a retry that an update holds up says nothing', (t) => {
   assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
 });
 
+test('a runtime gets no work before the disk has the note that it works', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.start('1');
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  box.write('sync-fails');
+  box.health('1');
+  assert.equal(box.read('run/canaveral-os/runtimes/ready'), '');
+  assert.match(box.read('asked-systemd'), /start .*runtimes-retry/);
+  rmSync(join(box.dir, 'sync-fails'));
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
+  // So a release that breaks it goes back.
+  breaks(box, 'a', '2');
+  assert.equal(box.boot('2', 'trial').result, 1);
+});
+
 test('a runtime that a retry brought back counts for the next release', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a'], 2: ['a'] });

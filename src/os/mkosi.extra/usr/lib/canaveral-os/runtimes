@@ -459,12 +459,8 @@ add() {                                  # FILE ID...
   } | rewrite "$file"
 }
 # These work here, in the set of this start. A newer release that waits has to
-# work with them too.
+# work with them too. This release notes them last, so that it has all of it then.
 remember() { # ID...
-  {
-    cat "$at/worked" 2>/dev/null || :
-    printf '%s\n' "$@"
-  } | rewrite "$at/worked" || return 1
   for other in "$store"/*/next; do
     [ -s "$other/untested" ] || continue
     release=${other%/next} release=${release##*/}
@@ -473,6 +469,7 @@ remember() { # ID...
       case " $* " in *" $id "*) ;; *) echo "$id" ;; esac
     done | rewrite "$other/untested" || return 1
   done
+  add "$at/worked" "$@"
 }
 # Whether a try of ID began and never ended, so the machine stopped in it.
 stopped_in() { [ "$(sed -n "s/ $1\$//p" "$at/$latest/tried" 2>/dev/null | tail -n 1)" = start ]; }
@@ -622,6 +619,11 @@ stop() { # ID. Waits a moment, because the end of one can end another one too.
 still_active() { # ID...
   for id in "$@"; do
     case " $working " in *" $id "*) printf ' %s' "$id" ;; esac
+  done
+}
+without() { # IDS, leaves these out of what works
+  for id in $working; do
+    case " $1 " in *" $id "*) ;; *) echo "$id" ;; esac
   done
 }
 inactive() { # ID
@@ -817,12 +819,6 @@ health() { # trial or working
   }
   report "$chosen" || noted=false
   # A release that goes back keeps them off until the machine restarts.
-  if [ "$lost" = false ] || [ "$mode" != trial ]; then
-    # shellcheck disable=SC2086 # one word for each id
-    release $working || noted=false
-    [ -z "$(pending)" ] || systemctl start --no-block canaveral-os-runtimes-retry.service ||
-      say "what does not work is checked again with the next look for an update"
-  fi
   if [ "$lost" = true ] && [ "$mode" = trial ]; then
     # The next try of this release goes without the new ones that did not work.
     # Whether it is this release that breaks the other one shows then too. So an
@@ -841,6 +837,7 @@ health() { # trial or working
     return 1
   fi
   gone="$gone$blamed"
+  known=$working
   if [ -n "$selected" ]; then
     # Without them everything works, so the blame was right.
     if [ "$works" = true ] && [ -s "$at/aside" ]; then
@@ -849,8 +846,9 @@ health() { # trial or working
     fi
     # shellcheck disable=SC2086 # one word for each id
     if [ -n "$fine" ] && ! remember $fine; then
-      say "cannot note that these work:$fine"
+      say "cannot note that these work, so they wait:$fine"
       whole=false
+      known=$(without "$fine")
     fi
     # shellcheck disable=SC2086 # one word for each id
     [ -z "$refused" ] || set_aside $refused || say "cannot set these aside:$refused"
@@ -865,7 +863,15 @@ health() { # trial or working
     fi
     [ "$counts" = true ] || rm -f "${at:?}/$selected/starts" "${at:?}/$selected/tried" || :
     tidy || :
+  else
+    known=$(without "$fine")
   fi
+  # Only with that note a newer release that breaks one goes back. --retry makes it
+  # for the others.
+  # shellcheck disable=SC2086 # one word for each id
+  release $known || noted=false
+  [ -z "$(pending)" ] || systemctl start --no-block canaveral-os-runtimes-retry.service ||
+    say "what has no work yet is checked again with the next look for an update"
   # The choice changed while another release ran, or came with the disk.
   if [ "$choices" != "$fetched" ] || { [ -z "$latest" ] && [ -n "$choices" ]; }; then
     # Without this note it would also forget what is set aside.
