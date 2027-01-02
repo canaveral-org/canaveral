@@ -16,7 +16,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -141,49 +140,77 @@ function licensesOf({ name, version, text }, archive) {
   });
 }
 
+/// An archive of folders, whose names end in "/", links and files. The tar of a
+/// Mac cannot make one that is the same each time.
+function archive(entries) {
+  const octal = (number, digits) => `${number.toString(8).padStart(digits, '0')}\0`;
+  const blocks = entries.flatMap(({ name, link = '', content = Buffer.alloc(0) }) => {
+    let [type, mode] = name.endsWith('/') ? ['5', 0o755] : ['0', 0o644];
+    if (link) {
+      [type, mode] = ['2', 0o777];
+    }
+    const header = Buffer.alloc(512);
+    header.write(name);
+    header.write(octal(mode, 7) + octal(0, 7) + octal(0, 7), 100);
+    header.write(octal(content.length, 11) + octal(0, 11), 124);
+    // The checksum counts itself as spaces.
+    header.write(`        ${type}${link}`, 148);
+    header.write('ustar\u000000', 257);
+    header.write(
+      octal(
+        header.reduce((sum, byte) => sum + byte, 0),
+        6,
+      ),
+      148,
+    );
+    return [header, content, Buffer.alloc(-content.length & 511)];
+  });
+  return Buffer.concat([...blocks, Buffer.alloc(1024)]);
+}
+
 /// An image with only empty folders, for the container that the check runs. It is
 /// the same for everyone who makes it.
-export function checkImage(arch, folder, output) {
-  const blobs = join(folder, 'image/blobs/sha256');
-  mkdirSync(blobs, { recursive: true });
-  const fixed =
-    '-c --format=ustar --sort=name --mtime=@0 --mode=u=rwX,go=rX --owner=0 --group=0 --numeric-owner';
-  const pack = (from, to) =>
-    execFileSync('tar', fixed.split(' ').concat('-f', to, '-C', from, '.'));
-  const layer = join(folder, 'layer');
-  for (const name of ['dev', 'proc', 'sys', 'usr']) {
-    mkdirSync(join(layer, name), { recursive: true });
-  }
-  for (const name of ['bin', 'lib', 'lib64']) {
-    symlinkSync(`usr/${name}`, join(layer, name));
-  }
-  pack(layer, join(folder, 'layer.tar'));
+export function checkImage(arch) {
+  const blobs = [];
   const blob = (kind, content) => {
     const digest = sha256(content);
-    writeFileSync(join(blobs, digest), content);
+    blobs.push({ name: `blobs/sha256/${digest}`, content });
     const mediaType = `application/vnd.oci.image.${kind}`;
     return { mediaType, digest: `sha256:${digest}`, size: content.length };
   };
-  const text = (kind, value) => blob(kind, Buffer.from(JSON.stringify(value)));
-  const files = blob('layer.v1.tar', readFileSync(join(folder, 'layer.tar')));
-  const config = text('config.v1+json', {
-    architecture: arch === 'arm64' ? 'arm64' : 'amd64',
-    os: 'linux',
-    config: {},
-    rootfs: { type: 'layers', diff_ids: [files.digest] },
-  });
+  const json = (value) => Buffer.from(JSON.stringify(value));
+  const files = blob(
+    'layer.v1.tar',
+    archive([
+      ...['bin', 'lib', 'lib64'].map((name) => ({ name, link: `usr/${name}` })),
+      ...['dev/', 'proc/', 'sys/', 'usr/'].map((name) => ({ name })),
+    ]),
+  );
+  const config = blob(
+    'config.v1+json',
+    json({
+      architecture: arch === 'arm64' ? 'arm64' : 'amd64',
+      os: 'linux',
+      config: {},
+      rootfs: { type: 'layers', diff_ids: [files.digest] },
+    }),
+  );
   const mediaType = 'application/vnd.oci.image.manifest.v1+json';
-  const manifest = text('manifest.v1+json', {
-    schemaVersion: 2,
-    mediaType,
-    config,
-    layers: [files],
-  });
+  const manifest = blob(
+    'manifest.v1+json',
+    json({ schemaVersion: 2, mediaType, config, layers: [files] }),
+  );
   const annotations = { 'io.containerd.image.name': 'canaveral.local/check:1' };
-  const root = (name, value) => writeFileSync(join(folder, 'image', name), JSON.stringify(value));
-  root('oci-layout', { imageLayoutVersion: '1.0.0' });
-  root('index.json', { schemaVersion: 2, manifests: [{ ...manifest, annotations }] });
-  pack(join(folder, 'image'), output);
+  return archive([
+    { name: 'blobs/' },
+    { name: 'blobs/sha256/' },
+    ...blobs,
+    {
+      name: 'index.json',
+      content: json({ schemaVersion: 2, manifests: [{ ...manifest, annotations }] }),
+    },
+    { name: 'oci-layout', content: json({ imageLayoutVersion: '1.0.0' }) },
+  ]);
 }
 
 async function make(version, arch, folder, downloads) {
@@ -223,7 +250,7 @@ async function make(version, arch, folder, downloads) {
     );
     writeFileSync(join(own, 'check'), readFileSync(here('runtime-containers.check')));
     chmodSync(join(own, 'check'), 0o755);
-    checkImage(arch, join(tree, 'check'), join(own, 'check.tar'));
+    writeFileSync(join(own, 'check.tar'), checkImage(arch));
     const links = sources.map(({ name, version: of, url }) => `  ${name} ${of}: ${url}\n`).join('');
     const all = sources.flatMap((source, index) => licensesOf(source, texts[index]));
     writeFileSync(

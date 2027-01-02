@@ -119,13 +119,15 @@ test('the image for the check is complete and always the same', (t) => {
     ['arm64', 'arm64'],
     ['x86-64', 'amd64'],
   ]) {
-    const [one, two] = ['one', 'two'].map((name) => {
-      const file = join(dir, `${name}-${arch}.tar`);
-      checkImage(arch, join(dir, name, arch), file);
-      return file;
-    });
-    assert.deepEqual(readFileSync(one), readFileSync(two));
-    const get = (path) => spawnSync('tar', ['-xO', '-f', one, `./${path}`]).stdout;
+    const image = checkImage(arch);
+    assert.deepEqual(image, checkImage(arch));
+    const file = join(dir, `${arch}.tar`);
+    writeFileSync(file, image);
+    const get = (path) => {
+      const { stdout, stderr } = spawnSync('tar', ['-xO', '-f', file, path]);
+      assert.equal(stderr.toString(), '');
+      return stdout;
+    };
     const blob = ({ digest, size }) => {
       const content = get(`blobs/${digest.replace(':', '/')}`);
       assert.equal(content.length, size);
@@ -139,9 +141,10 @@ test('the image for the check is complete and always the same', (t) => {
     const about = JSON.parse(blob(config));
     assert.equal(about.architecture, architecture);
     assert.deepEqual(about.rootfs.diff_ids, [layers[0].digest]);
-    const { stdout } = spawnSync('tar', ['-t'], { input: blob(layers[0]), encoding: 'utf8' });
-    assert.match(stdout, /^\.\/usr\/$/m);
-    assert.match(stdout, /^\.\/lib64$/m);
+    const layer = spawnSync('tar', ['-tv'], { input: blob(layers[0]), encoding: 'utf8' });
+    assert.equal(layer.stderr, '');
+    assert.match(layer.stdout, /^drwxr-xr-x .* usr\/$/m);
+    assert.match(layer.stdout, /^lrwxrwxrwx .* lib64 -> usr\/lib64$/m);
   }
 });
 

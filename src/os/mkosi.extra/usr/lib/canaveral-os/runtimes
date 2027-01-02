@@ -924,6 +924,14 @@ retry() {
       esac
       mv "$live/active.new" "$live/active"
     done
+    # As the check of the machine does. A newer release has to work with them too.
+    # shellcheck disable=SC2086 # one word for each id
+    [ -z "$fixed" ] || remember $fixed || say "cannot note that these work:$fixed"
+    for id in $(ids "$at/failing"); do
+      case " $fixed " in *" $id "*) ;; *) echo "$id" ;; esac
+    done >"$live/failing.new"
+    [ ! -s "$at/failing" ] || rewrite "$at/failing" <"$live/failing.new" ||
+      say "cannot note what does not work"
     chosen=$(ids "$choice") || chosen=
     report "$chosen"
     # What uses them looks here, so this is last.

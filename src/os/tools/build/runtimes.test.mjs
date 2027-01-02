@@ -954,6 +954,22 @@ test('a retry that an update holds up says nothing', (t) => {
   assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
 });
 
+test('a runtime that a retry brought back counts for the next release', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a'], 2: ['a'] });
+  box.choose('a');
+  box.fetch('1');
+  box.service('a');
+  box.write('no-reload');
+  assert.equal(box.boot('1').result, 11);
+  rmSync(join(box.dir, 'no-reload'));
+  assert.equal(box.run('1', '--stage', '2').status, 0);
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
+  breaks(box, 'a', '2');
+  assert.equal(box.boot('2', 'trial').result, 1);
+});
+
 test('a runtime that is set aside stays off while the machine waits for its restart', (t) => {
   const box = machine(t);
   box.publish({ 1: ['a', 'b'] });
