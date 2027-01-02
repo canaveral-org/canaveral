@@ -221,6 +221,10 @@ impl ImagePreparer {
 
 /// Whose namespace a journal can create in.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux uses it")
+)]
 pub struct NamespaceOwnership {
     pub(crate) root: Uuid,
     pub(crate) organisation: Id,
