@@ -609,8 +609,6 @@ broken() { # ID
   if has "$1" "$at/failing"; then still="$still $1"; else broke=$1; fi
 }
 stop() { # ID. Waits a moment, because the end of one can end another one too.
-  # Nothing tries it again in this start.
-  has "$1" "$live/aside" || echo "$1" >>"$live/aside" || noted=false
   # A socket, a path or a timer would start the service again.
   for unit in "/usr/lib/systemd/system/canaveral-runtime-$1".*; do
     case $unit in
@@ -660,7 +658,9 @@ fell() { # check|up
 # Whether ID is set aside. It can still be here until the next start, and only a new
 # choice brings it back.
 off() { # ID
-  has "$1" "$live/aside" || { [ -n "$selected" ] && sidelined "$1" "$selected"; }
+  # Nobody could note what this start selected when /run was full.
+  set=${selected:-$latest}
+  has "$1" "$live/aside" || { [ -n "$set" ] && sidelined "$1" "$set"; }
 }
 # Like try, for the check of the machine.
 passes() { # ID
@@ -795,6 +795,10 @@ health() { # trial or working
   # Until this has noted all of it, --recheck waits. After that it is a new try.
   [ ! -d "$live" ] || lock
   [ ! -e "$live/recheck" ] || return 12
+  # Nothing tries these again in this start.
+  for id in $gone $blamed; do
+    has "$id" "$live/aside" || echo "$id" >>"$live/aside" || noted=false
+  done
   # shellcheck disable=SC2086 # one word for each id
   if [ -d "$at" ] && { [ -n "$failing" ] || [ -s "$at/failing" ]; }; then
     printf '%s\n' $failing | rewrite "$at/failing" || say "cannot note what does not work:$failing"
@@ -882,7 +886,9 @@ health() { # trial or working
 }
 
 retry() {
-  good=$(named good) selected=$(cat "$live/selected")
+  good=$(named good) next=$(named next)
+  latest=${next:-$good}
+  selected=$(cat "$live/selected" 2>/dev/null) || selected=
   lock
   fixed='' failed='' suspects=$(pending)
   [ -n "$suspects" ] || return 0

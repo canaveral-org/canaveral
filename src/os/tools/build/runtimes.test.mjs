@@ -779,6 +779,11 @@ test('a runtime that worked before gets no work until it passes again, without a
   assert.equal(box.run('1', '--retry').status, 0);
   assert.deepEqual([state('ready'), state('active')], ['a\nb', 'a\nb']);
   assert.deepEqual(box.states(), { a: 'active', b: 'active' });
+  // Also when /run was too full at the start to note what that selected.
+  rmSync(join(box.dir, 'run/canaveral-os/runtimes/selected'));
+  assert.equal(box.run('1', '--recheck').status, 0);
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.equal(state('ready'), 'a\nb');
   // Nothing is left to do then, and another look at the machine finds the same.
   assert.equal(box.run('1', '--retry').status, 0);
   assert.equal(box.health('1'), 0);
@@ -868,17 +873,21 @@ test('a runtime gets no work while the machine is checked', (t) => {
 });
 
 test('a check of the machine starts again when what runs work came meanwhile', (t) => {
-  for (const [first, then, result, trial] of [
+  for (const [first, then, result, trial, worked] of [
     // Its services were only starting.
-    ['exit 1', 'exit 0', 0, ['a']],
+    ['exit 1', 'exit 0', 0, ['a'], true],
+    ['exit 1', 'exit 0', 0, ['a'], false],
     // It passed without them, and does not work with them.
-    ['exit 0', 'exit 1', 1, []],
+    ['exit 0', 'exit 1', 1, [], true],
+    ['exit 0', 'exit 1', 10, [], false],
   ]) {
     const box = machine(t);
     box.publish({ 1: ['a'], 2: ['a'] });
     box.choose('a');
     box.fetch('1');
-    assert.equal(box.boot('1').result, 0);
+    if (worked) {
+      assert.equal(box.boot('1').result, 0);
+    }
     assert.equal(box.run('1', '--stage', '2').status, 0);
     box.start('2');
     const check = join(box.dir, 'usr/lib/canaveral-runtimes/a/check');
@@ -898,7 +907,7 @@ test('a check of the machine starts again when what runs work came meanwhile', (
     const live = join(box.dir, 'run/canaveral-os/runtimes');
     assert.deepEqual(readFileSync(join(live, 'active'), 'utf8').split('\n').filter(Boolean), trial);
     // A release that goes back never lets work in.
-    assert.equal(existsSync(join(live, 'ready')), trial.length > 0);
+    assert.equal(existsSync(join(live, 'ready')), result !== 1);
   }
 });
 
