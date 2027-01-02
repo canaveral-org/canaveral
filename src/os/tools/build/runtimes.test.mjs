@@ -964,6 +964,11 @@ test('a runtime that a retry brought back counts for the next release', (t) => {
   assert.equal(box.boot('1').result, 11);
   rmSync(join(box.dir, 'no-reload'));
   assert.equal(box.run('1', '--stage', '2').status, 0);
+  // Without that note it waits.
+  box.write('sync-fails');
+  assert.equal(box.run('1', '--retry').status, 1);
+  assert.ok(!existsSync(join(box.dir, 'run/canaveral-os/runtimes/ready')));
+  rmSync(join(box.dir, 'sync-fails'));
   assert.equal(box.run('1', '--retry').status, 0);
   assert.equal(box.read('run/canaveral-os/runtimes/ready'), 'a\n');
   breaks(box, 'a', '2');

@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -141,14 +151,15 @@ test('the image for the check is complete and always the same', (t) => {
     const about = JSON.parse(blob(config));
     assert.equal(about.architecture, architecture);
     assert.deepEqual(about.rootfs.diff_ids, [layers[0].digest]);
-    const layer = spawnSync('tar', ['-tv'], { input: blob(layers[0]), encoding: 'utf8' });
+    writeFileSync(file, blob(layers[0]));
+    const layer = spawnSync('tar', ['-tvf', file], { encoding: 'utf8' });
     assert.equal(layer.stderr, '');
     assert.match(layer.stdout, /^drwxr-xr-x .* usr\/$/m);
     assert.match(layer.stdout, /^lrwxrwxrwx .* lib64 -> usr\/lib64$/m);
   }
 });
 
-test('the check wants every program, and on a machine that runs work also its services', (t) => {
+test('the check wants every program, and on a machine that runs work also its services', async (t) => {
   const { dir, write } = folder(t);
   write(
     'check',
@@ -158,7 +169,10 @@ test('the check wants every program, and on a machine that runs work also its se
     ),
   );
   const bin = 'usr/lib/canaveral-runtimes/containers/bin';
-  const works = `#!/bin/sh\necho "\${0##*/} $*" >> ${dir}/ran\n`;
+  // What the running containerd says, which can be another one than the program.
+  const answers = `case " $* " in *" version "*) printf "Client:\\n  Version:  v2.3.1\\n\\nServer:\\n  Version:  v%s\\n" "$(cat ${dir}/serves)" ;; esac\n`;
+  write('serves', '2.3.1');
+  const works = `#!/bin/sh\necho "\${0##*/} $*" >> ${dir}/ran\n${answers}`;
   const version = '[ "$1" != --version ] || echo "containerd example.com/v2 v2.3.1 abc"\n';
   const good = (name) => works + (name === 'containerd' ? version : '');
   for (const name of programs) {
@@ -208,6 +222,12 @@ test('the check wants every program, and on a machine that runs work also its se
     assert.equal(status, 1);
     assert.match(stderr, why);
   };
+  const socket = join(dir, 'run/canaveral-containerd/containerd.sock');
+  mkdirSync(dirname(socket), { mode: 0o700 });
+  const server = createServer().listen(socket);
+  t.after(() => server.close());
+  await once(server, 'listening');
+  chmodSync(socket, 0o600);
   for (const name of workers) {
     refuses(new RegExp(`canaveral-${name} does not stay up`));
     write(`up-canaveral-${name}.service`);
@@ -225,6 +245,18 @@ test('the check wants every program, and on a machine that runs work also its se
     );
     refuses(new RegExp(`canaveral-${name} does not stay up`));
     write('bin/systemctl', looks);
+  }
+  // The executor lets in no other containerd, and no socket that others can use.
+  write('serves', '2.3.2');
+  refuses(/does not answer as the executor wants/);
+  write('serves', '2.3.1');
+  for (const [path, mode] of [
+    [socket, 0o600],
+    [dirname(socket), 0o700],
+  ]) {
+    chmodSync(path, 0o770);
+    refuses(/does not answer as the executor wants/);
+    chmodSync(path, mode);
   }
   // Everything is up, and still no container starts.
   for (const part of ['images import', 'run']) {
