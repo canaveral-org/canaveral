@@ -310,7 +310,7 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
   const settings = join(dir, 'run/canaveral-os/workloads.env');
   write(
     'usr/lib/canaveral-os/runtimes',
-    `#!/bin/sh\n[ ! -e ${dir}/started ] && echo "$*" >> ${dir}/rechecks\n`,
+    `#!/bin/sh\n[ ! -e ${dir}/started ] && [ -e ${settings} ] && echo "$*" >> ${dir}/rechecks\n`,
     0o755,
   );
   write('bin/systemctl', `#!/bin/sh\necho "$*" >> ${dir}/started\n[ ! -e ${dir}/broken ]\n`, 0o755);
@@ -338,7 +338,8 @@ test('a machine that has joined a cluster and has a runtime starts what runs wor
     started.match(/canaveral-\S+\.service/g).toSorted(),
     [...workers, 'os-runtimes-retry'].map((name) => `canaveral-${name}.service`).toSorted(),
   );
-  // The runtimes are off before anything starts, and only when this is new.
+  // The runtimes are off before anything starts, and only when this is new. A
+  // check of the machine that starts at that moment has the settings.
   assert.equal(readFileSync(join(dir, 'rechecks'), 'utf8'), '--recheck\n');
   assert.doesNotMatch(run(), /retry/);
   assert.equal(readFileSync(join(dir, 'rechecks'), 'utf8'), '--recheck\n');

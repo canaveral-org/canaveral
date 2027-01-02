@@ -657,6 +657,17 @@ fell() { # check|up
   added=$(still_active $added) fine=$(still_active $fine)
   [ "$fell" = true ]
 }
+# Lets what works have new work, unless --recheck came during this look.
+release() (
+  flock 7
+  if [ -e "$live/recheck" ]; then
+    for id in $working; do echo "$id"; done >>"$live/retry"
+    exit
+  fi
+  sort -u "$live/stopped" | while read -r id; do
+    case " $working " in *" $id "*) ;; *) echo "$id" ;; esac
+  done >"$live/stopped.new" && mv "$live/stopped.new" "$live/stopped"
+) 7>"$live/stopped.lock"
 # Fails when this release is on trial and has to go. 10 means that a new runtime
 # does not work and is gone after the next start. 11 means that /run has no room
 # for them or for what this found out, which says nothing about the release.
@@ -668,7 +679,12 @@ health() { # trial or working
   # A failure to write after ":" would end the shell.
   true >"$live/problems" || noted=false
   true >"$live/active" || noted=false
-  rm -f "$live/stopped" "$live/retry"
+  # None of them gets new work before it passed. What the last look found stays
+  # until then too, and nothing else may try them meanwhile.
+  [ ! -s "$live/retry" ] || timeout 20 systemctl stop canaveral-os-runtimes-retry.service ||
+    say "another check of the runtimes may still run"
+  rm -f "$live/retry" "$live/recheck"
+  { cat "$live/offered" 2>/dev/null || :; } >"$live/stopped.new" && mv "$live/stopped.new" "$live/stopped" || noted=false
   good=$(named good) next=$(named next)
   selected=$(cat "$live/selected" 2>/dev/null) || selected=
   latest=${next:-$good}
@@ -764,6 +780,8 @@ health() { # trial or working
     true >"$live/active" || true
   }
   report "$chosen" || noted=false
+  # A release that goes back keeps them off until the machine restarts.
+  if [ "$lost" = false ] || [ "$mode" != trial ]; then release || noted=false; fi
   [ ! -s "$live/retry" ] || systemctl start --no-block canaveral-os-runtimes-retry.service ||
     say "nothing checks again what does not work"
   if [ "$lost" = true ] && [ "$mode" = trial ]; then
@@ -991,6 +1009,10 @@ if [ "$action" = --health ]; then
   exit 0
 fi
 if [ "$action" = --recheck ]; then
+  exec 7>"$live/stopped.lock"
+  flock 7
+  # A look at the machine that runs now leaves them off for --retry.
+  true >"$live/recheck"
   # What is set aside stays off.
   suspects=$(cat "$live/offered" 2>/dev/null) || suspects=
   for id in $suspects; do

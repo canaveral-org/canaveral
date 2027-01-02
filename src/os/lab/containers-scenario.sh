@@ -187,6 +187,15 @@ until_true "a runtime that fails its check is not offered" 60 says Absent
 until_true "the cluster knows it" 120 offered failed true
 until_true "the service answers meanwhile" 60 same
 [ "$said" = "$before" ] || die "the container was replaced"
+# The next look at the machine keeps it off until the check has passed.
+changes() { run "journalctl -b -o cat -u canaveral-executor | grep -c 'a runtime of this host changed'" | tr -d '\r' | tail -n 1; }
+was=$(changes)
+run "umount $check; cp $check /run/real; printf '#!/bin/sh\ntouch /run/looks\nsleep 15\nexec /run/real\n' > /run/fails; chmod +x /run/real; mount --bind /run/fails $check; systemctl restart --no-block canaveral-health.service" ||
+  die "cannot check the machine again"
+until_true "the check runs again" 60 run "test -e /run/looks"
+sleep 8
+[ "$(changes)" = "$was" ] || die "it is offered before its check has passed"
+run "grep -qx containers /run/canaveral-os/runtimes/stopped" || die "it gets work before its check has passed"
 run "umount $check" || die "cannot repair the check"
 until_true "it is offered again, without a restart" 120 says Ready
 until_true "the cluster knows that too" 120 offered active true

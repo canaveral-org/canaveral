@@ -767,7 +767,8 @@ test('a runtime that worked before gets no work until it passes again, without a
     return existsSync(file) ? readFileSync(file, 'utf8').trim() : '';
   };
   const asks = () =>
-    existsSync(join(box.dir, 'asked-systemd')) && /runtimes-retry/.test(box.read('asked-systemd'));
+    existsSync(join(box.dir, 'asked-systemd')) &&
+    /start .*runtimes-retry/.test(box.read('asked-systemd'));
   assert.ok(!asks());
   breaks(box, 'b', '1');
   const { offered, result, states } = box.boot('1');
@@ -817,7 +818,48 @@ test('a runtime passes its check once more when that looks at more than before',
   assert.equal(box.run('1', '--recheck').status, 0);
   box.health('1');
   assert.equal(box.run('1', '--retry').status, 0);
-  assert.ok(!existsSync(join(box.dir, 'run/canaveral-os/runtimes/stopped')));
+  assert.deepEqual(lines('stopped'), []);
+});
+
+test('a runtime gets no work while the machine is checked', (t) => {
+  const box = machine(t);
+  box.publish({ 1: ['a', 'b'] });
+  box.choose('a', 'b');
+  box.fetch('1');
+  const lines = (name) => {
+    const file = join(box.dir, 'run/canaveral-os/runtimes', name);
+    return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+  };
+  box.start('1');
+  const check = join(box.dir, 'usr/lib/canaveral-runtimes/b/check');
+  const was = readFileSync(check, 'utf8');
+  const seen = join(box.dir, 'seen');
+  const look = `cat ${box.dir}/run/canaveral-os/runtimes/stopped >${seen}\n`;
+  const during = (more) => {
+    writeFileSync(check, `#!/bin/sh\n${look}${more}`);
+    box.health('1');
+    return readFileSync(seen, 'utf8').split('\n').filter(Boolean).toSorted();
+  };
+  assert.deepEqual(during(''), ['a', 'b']);
+  assert.deepEqual(lines('stopped'), []);
+  // One that failed stays off while the machine is checked again.
+  during('exit 1\n');
+  assert.deepEqual([lines('stopped'), lines('retry')], [['b'], ['b']]);
+  assert.deepEqual(during('exit 1\n'), ['a', 'b']);
+  assert.deepEqual(lines('stopped'), ['b']);
+  // What runs work can come during the check, and then that does not count.
+  const script = join(box.dir, 'usr/lib/canaveral-os/runtimes');
+  during(`sh ${script} --recheck\n`);
+  assert.deepEqual(
+    [lines('stopped').toSorted(), [...new Set(lines('retry'))].toSorted()],
+    [
+      ['a', 'b'],
+      ['a', 'b'],
+    ],
+  );
+  writeFileSync(check, was);
+  assert.equal(box.run('1', '--retry').status, 0);
+  assert.deepEqual([lines('stopped'), lines('retry')], [[], []]);
 });
 
 test('a new runtime that stops one that worked is set aside', (t) => {
