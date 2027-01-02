@@ -341,6 +341,11 @@ esac\n`;
   const last = `case " $* " in *' run '*) ${at(since() + 26)} ;; *' remove '*) ${at(`$((${now} + 1))`)} ;; esac\n`;
   write(`${bin}/ctr`, works + last, 0o755);
   assert.equal(check().status, 0);
+  // Parts of a second count: this answers 28.11 seconds after the check began.
+  write('proc/uptime', '100.90 90.11\n');
+  const close = `case " $* " in *' run '*) echo "129.01 90.11" > ${dir}/proc/uptime ;; esac\n`;
+  write(`${bin}/ctr`, works + close, 0o755);
+  assert.equal(check().status, 0);
   for (const name of programs) {
     write(`${bin}/ctr`, good('ctr'), 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);

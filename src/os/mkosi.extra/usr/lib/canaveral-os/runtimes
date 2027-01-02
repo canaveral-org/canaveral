@@ -583,7 +583,7 @@ up() { # ID
 check() { # ID. Fails with the reason in $why.
   up "$1" || return 1
   why="Its check failed."
-  [ ! -e "/usr/lib/canaveral-runtimes/$1/check" ] || timeout -k 2 30 "/usr/lib/canaveral-runtimes/$1/check" >&2 || return 1
+  [ ! -e "/usr/lib/canaveral-runtimes/$1/check" ] || timeout -k 2 35 "/usr/lib/canaveral-runtimes/$1/check" >&2 || return 1
   # It can end while its check runs.
   up "$1"
 }
