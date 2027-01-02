@@ -9,9 +9,11 @@ up() {
   echo "${now%.*}${now#*.}"
 }
 end=$(($(up) + 2700))
+# In the foreground, so that whoever stops this check also stops the command.
+limited() { timeout --foreground -k 1 "$@"; }
 within() { # COMMAND..., in the time that is left
   left=$((end - $(up)))
-  [ "$left" -gt 0 ] && timeout "$((left / 100)).$((left / 10 % 10))$((left % 10))" "$@"
+  [ "$left" -gt 0 ] && limited "$((left / 100)).$((left / 10 % 10))$((left % 10))" "$@"
 }
 own=/usr/lib/canaveral-runtimes/containers
 bin=$own/bin
@@ -104,10 +106,10 @@ while [ "$(up)" -lt "$end" ]; do
       ctr containers delete check || :
     } >/dev/null 2>&1
   else
-    # What is asked now answers soon.
-    end=$((end + 200))
+    # These answers get most of the time until the system stops this.
+    end=$((end + 600))
     # The questions do not wait for this.
-    timeout 2 "$bin/ctr" --address "$socket" --namespace canaveral-check images remove "$image" >/dev/null &
+    limited 2 "$bin/ctr" --address "$socket" --namespace canaveral-check images remove "$image" >/dev/null &
     # Each of them can have hung or ended while the container ran, and the
     # executor can have got work that it cannot do.
     if ! fits; then
@@ -124,7 +126,7 @@ while [ "$(up)" -lt "$end" ]; do
       last=$why
     fi
     wait
-    ready=0 end=$((end - 200))
+    ready=0 end=$((end - 600))
   fi
   sleep 1
 done

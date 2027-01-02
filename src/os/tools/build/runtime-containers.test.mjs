@@ -184,7 +184,17 @@ test('the check wants every program, and on a machine that runs work also its se
   const now = `$(cut -d . -f 1 ${dir}/proc/uptime)`;
   write('proc/uptime', '100.52 90.11\n');
   write('bin/sleep', `#!/bin/sh\necho "$((${now} + $1)).52 90.11" > ${dir}/proc/uptime\n`, 0o755);
-  write('bin/timeout', '#!/bin/sh\nshift\nexec "$@"\n', 0o755);
+  write(
+    'bin/timeout',
+    `#!/bin/sh
+[ "$1 $2 $3" = "--foreground -k 1" ] || exit 1
+shift 3
+echo "$1" >> ${dir}/limits
+shift
+exec "$@"
+`,
+    0o755,
+  );
   write(
     'bin/systemctl',
     `#!/bin/sh\nfor unit; do :; done\n[ "$1 $2 $3" = "show --property=ActiveState --property=InvocationID" ] || exit 1\n[ -e "${dir}/up-$unit" ] || { echo ActiveState=activating; exit; }\necho ActiveState=active\necho "InvocationID=$(cat "${dir}/up-$unit")"\n`,
@@ -343,9 +353,11 @@ esac\n`;
   assert.equal(check().status, 0);
   // Parts of a second count: this answers 28.11 seconds after the check began.
   write('proc/uptime', '100.90 90.11\n');
-  const close = `case " $* " in *' run '*) echo "129.01 90.11" > ${dir}/proc/uptime ;; esac\n`;
+  const close = `case " $* " in *' version '*) echo "129.01 90.11" > ${dir}/proc/uptime ;; esac\n`;
   write(`${bin}/ctr`, works + close, 0o755);
+  rmSync(join(dir, 'limits'));
   assert.equal(check().status, 0);
+  assert.match(readFileSync(join(dir, 'limits'), 'utf8'), /^4\.89$/m);
   for (const name of programs) {
     write(`${bin}/ctr`, good('ctr'), 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);
