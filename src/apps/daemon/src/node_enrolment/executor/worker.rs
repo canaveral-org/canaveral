@@ -325,6 +325,10 @@ impl Check {
             }
             // It can come to know it meanwhile, and waits no longer.
             if socket::is_waiting(&self.socket, left.min(Duration::from_secs(3))).await {
+                // It can have ended just after it showed that it waits.
+                if organisation::known(&self.queue, configured)?.is_some() {
+                    continue;
+                }
                 return Ok(serde_json::json!({"ready": false, "waitsFor": "organisation"}));
             }
             if left.is_zero() {

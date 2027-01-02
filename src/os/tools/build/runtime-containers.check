@@ -51,8 +51,8 @@ keeper() {
 # It can stay up and take no work, or be unable to use what it keeps about
 # containers. Until the cluster gives the machine to an organisation, it has to
 # wait for that.
-executor() {
-  left=$((end - $(up)))
+executor() { # [SECONDS] more than the time that is left
+  left=$((end + ${1:-0} - $(up)))
   [ "$left" -gt 0 ] && timeout "$left" "$core" host-executor-check --within "$left" \
     --queue /var/lib/canaveral-containers/queue --config /var/lib/canaveral-containers/executor.json \
     --socket /run/canaveral-executor/executor.sock >/dev/null
@@ -73,13 +73,17 @@ steady() {
   are=
   for name in network mesh keeper containerd executor; do
     why="canaveral-$name does not stay up"
-    is="$name=$(systemctl show --property=InvocationID --value "canaveral-$name.service") "
+    # In one question, so that both answers are about the same one.
+    is="$name $(systemctl show --property=ActiveState --property=InvocationID "canaveral-$name.service") "
     are=$are$is
-    systemctl is-active --quiet "canaveral-$name.service" &&
-      case ${were:-$is} in *"$is"*) ;; *) false ;; esac || {
+    case $is in *ActiveState=active*) ;; *) were='none of these' ;; esac
+    case ${were:-$is} in
+      *"$is"*) ;;
+      *)
         were=
         return 1
-      }
+        ;;
+    esac
   done
   were=$are
 }
@@ -100,10 +104,16 @@ while [ "$(up)" -lt "$end" ]; do
   elif ! executor; then
     ready=0 last="canaveral-executor cannot run containers"
   elif runs; then
-    ctr images remove "$image" >/dev/null || :
-    # One can end while the container runs.
-    ! steady || exit 0
-    ready=0 last=$why
+    # One can end while the container runs, and the executor can get work to do
+    # that it cannot. It answers soon, and the system waits a bit longer than this.
+    ready=0 last="canaveral-executor cannot run containers"
+    if executor 2; then
+      if steady; then
+        ctr images remove "$image" >/dev/null || :
+        exit 0
+      fi
+      last=$why
+    fi
   else
     ready=0 last="containerd cannot run a container"
     # Also what a check that was cut off left.

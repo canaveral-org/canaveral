@@ -187,7 +187,7 @@ test('the check wants every program, and on a machine that runs work also its se
   write('bin/timeout', '#!/bin/sh\nshift\nexec "$@"\n', 0o755);
   write(
     'bin/systemctl',
-    `#!/bin/sh\nfor unit; do :; done\n[ "$1" != show ] || exec cat "${dir}/up-$unit"\n[ -e "${dir}/up-$unit" ] || exit 3\n`,
+    `#!/bin/sh\nfor unit; do :; done\n[ "$1 $2 $3" = "show --property=ActiveState --property=InvocationID" ] || exit 1\n[ -e "${dir}/up-$unit" ] || { echo ActiveState=activating; exit; }\necho ActiveState=active\necho "InvocationID=$(cat "${dir}/up-$unit")"\n`,
     0o755,
   );
   const check = () =>
@@ -241,7 +241,11 @@ test('the check wants every program, and on a machine that runs work also its se
     write(`up-canaveral-${name}.service`);
     write(
       'bin/systemctl',
-      `${looks}[ "$unit" != canaveral-${name}.service ] || [ $((${now} % 4)) != 0 ]\n`,
+      looks.replace(
+        'echo ActiveState=active\n',
+        (active) =>
+          `[ "$unit" != canaveral-${name}.service ] || [ $((${now} % 4)) != 0 ] || exec echo ActiveState=failed\n${active}`,
+      ),
     );
     refuses(new RegExp(`canaveral-${name} does not stay up`));
     write('bin/systemctl', looks);
@@ -289,6 +293,11 @@ test('the check wants every program, and on a machine that runs work also its se
   write(`${bin}/ctr`, works + again(`[ "$(wc -l < ${dir}/runs)" -gt 1 ]`), 0o755);
   assert.equal(check().status, 0);
   assert.equal(readFileSync(join(dir, 'runs'), 'utf8'), '\n\n');
+  // The executor can get an organisation while the container runs, and not be able
+  // to work for it.
+  write(`${bin}/ctr`, `${works}case " $* " in *' run '*) touch ${dir}/idle ;; esac\n`, 0o755);
+  refuses(/canaveral-executor cannot run containers/);
+  rmSync(join(dir, 'idle'));
   // What an earlier check left goes, and the next try works.
   const left = `case " $* " in
   *' containers delete '*) rm -f ${dir}/left ;;
