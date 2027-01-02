@@ -59,7 +59,7 @@ pub use pinned::{
     PinnedRuntime, can_run, fetch_pinned, install_pinned_runtime, installed_pinned_runtime, use_set,
 };
 #[cfg(any(target_os = "linux", test))]
-pub use runtime::{ImagePreparer, Runtime, UnusedImages};
+pub use runtime::{ImagePreparer, NamespaceOwnership, Runtime, UnusedImages};
 pub use spec::*;
 pub use stop_proof::{StopChallenge, SupervisorStopProof};
 pub use usage::{NetworkTotals, interface_totals};

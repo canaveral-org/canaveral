@@ -1,10 +1,6 @@
 //! Whether the mesh worker of this host works, also without control.
 use super::*;
 
-/// Longer than the daemon takes to open the mesh again.
-#[cfg(target_os = "linux")]
-const PATIENCE: Duration = Duration::from_secs(8);
-
 /// Fails unless the mesh worker has the mesh open for the daemon and answers it. It
 /// changes nothing, and control can be unreachable. Run it as root.
 #[derive(clap::Args)]
@@ -17,12 +13,20 @@ pub(crate) struct Check {
     /// The account of the daemon that owns both directories.
     #[arg(long)]
     daemon_account: String,
+    /// Seconds to wait. The daemon can need several to open the mesh again.
+    #[arg(long, default_value_t = 20)]
+    within: u64,
 }
 
 #[cfg(not(target_os = "linux"))]
 impl Check {
     pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
-        let _ = (self.runtime_dir, self.state_dir, self.daemon_account);
+        let _ = (
+            self.runtime_dir,
+            self.state_dir,
+            self.daemon_account,
+            self.within,
+        );
         Err(local(
             "mesh_unavailable: the native mesh worker requires Linux",
         ))
@@ -36,7 +40,10 @@ impl Check {
             .ok()
             .flatten()
             .ok_or_else(|| local("the daemon account does not exist"))?;
-        if self.answers(account.uid.as_raw(), PATIENCE).await {
+        if self
+            .answers(account.uid.as_raw(), Duration::from_secs(self.within))
+            .await
+        {
             Ok(serde_json::json!({"answers": true}))
         } else {
             Err(local("mesh_unavailable: the mesh worker does not answer"))
@@ -75,6 +82,7 @@ mod tests {
             runtime_dir: directory.to_owned(),
             state_dir: directory.to_owned(),
             daemon_account: String::new(),
+            within: 0,
         }
     }
 

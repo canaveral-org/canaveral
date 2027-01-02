@@ -45,7 +45,8 @@ struct Turns {
     /// also counts while the system withholds the runtime.
     looks: AtomicU64,
     containers: AtomicBool,
-    /// The last look found a namespace that a start would accept, or none yet.
+    /// The last look that somebody asked for found a namespace that a start would
+    /// accept, or none yet.
     owns: AtomicBool,
     /// Somebody waits for the next look.
     asked: AtomicBool,
@@ -1151,12 +1152,15 @@ pub(crate) struct Check {
     config: PathBuf,
     #[arg(long)]
     socket: PathBuf,
+    /// Seconds to wait for it. One look at containerd can take several.
+    #[arg(long, default_value_t = 20)]
+    within: u64,
 }
 
 #[cfg(not(target_os = "linux"))]
 impl Check {
     pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
-        let _ = (self.queue, self.config, self.socket);
+        let _ = (self.queue, self.config, self.socket, self.within);
         Err(local("host_executor_requires_linux"))
     }
 }

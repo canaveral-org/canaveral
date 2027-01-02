@@ -187,16 +187,6 @@ impl Engine for Fake {
         })
     }
 
-    fn namespace_usable(
-        &mut self,
-        root: Uuid,
-        _: Id,
-        owner: Option<Execution>,
-    ) -> Result<bool, Error> {
-        let namespace = self.0.lock().unwrap().namespace;
-        Ok(namespace.is_none_or(|label| label == root && owner.is_some()))
-    }
-
     fn remove_namespace(
         &mut self,
         root: Uuid,
@@ -2352,10 +2342,9 @@ fn a_namespace_left_by_another_journal_is_named_and_refuses_create() {
         driver.namespace_claim().unwrap(),
         NamespaceClaim::OtherJournal(previous.root)
     );
-    assert!(previous.namespace_usable().unwrap() && !driver.namespace_usable().unwrap());
-    // Nor is one usable whose owner the journal lost, as after a restore.
-    previous.state.namespace_owner = None;
-    assert!(!previous.namespace_usable().unwrap());
+    let owner = |runtime: &Runtime| runtime.namespace_ownership().owner;
+    assert_eq!(owner(&previous), Some(req(1).execution));
+    assert_eq!(owner(&driver), None);
     assert_eq!(fake.0.lock().unwrap().calls.len(), EFFECTS.len());
 }
 

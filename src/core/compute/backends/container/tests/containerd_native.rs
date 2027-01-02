@@ -862,7 +862,6 @@ mod linux {
             runtime.namespace_claim().unwrap(),
             NamespaceClaim::ThisJournal
         );
-        assert!(runtime.namespace_usable().unwrap());
         drop(runtime);
         let rejoined = root.join("journal-rejoined");
         let _ = std::fs::remove_dir_all(&rejoined);
@@ -872,13 +871,11 @@ mod linux {
         let NamespaceClaim::OtherJournal(previous) = fresh.namespace_claim().unwrap() else {
             panic!("a fresh journal did not read the namespace as another journal's");
         };
-        assert!(!fresh.namespace_usable().unwrap());
         println!("a fresh journal reads the namespace as another journal's");
         // The operator's clear removes the emptied namespace and its images.
         let cleared = fresh.clear_foreign_namespace(previous).unwrap();
         assert!(cleared.is_ok(), "namespace clear refused: {cleared:?}");
         assert_eq!(fresh.namespace_claim().unwrap(), NamespaceClaim::Absent);
-        assert!(fresh.namespace_usable().unwrap());
         assert!(
             ctr(&root, &["namespaces", "list", "--quiet"])
                 .lines()

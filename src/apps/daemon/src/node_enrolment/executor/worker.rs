@@ -304,9 +304,6 @@ impl ClearNamespace {
     }
 }
 
-/// Longer than a look at containerd that works.
-const READY_PATIENCE: Duration = Duration::from_secs(8);
-
 impl Check {
     pub(crate) async fn run(self) -> Result<serde_json::Value, Failure> {
         let settings: Settings =
@@ -315,17 +312,25 @@ impl Check {
     }
 
     pub(super) async fn ask(self, configured: Option<Uuid>) -> Result<serde_json::Value, Failure> {
-        // The executor opens its socket only once it knows this.
-        if organisation::known(&self.queue, configured)?.is_none() {
-            if !socket::is_waiting(&self.socket, READY_PATIENCE).await {
+        let end = tokio::time::Instant::now() + Duration::from_secs(self.within);
+        loop {
+            let left = end.saturating_duration_since(tokio::time::Instant::now());
+            // The executor opens its socket only once it knows this.
+            if organisation::known(&self.queue, configured)?.is_some() {
+                return if socket::is_ready(self.socket, left).await {
+                    Ok(serde_json::json!({"ready": true}))
+                } else {
+                    Err(local("host_executor_not_ready"))
+                };
+            }
+            // It can come to know it meanwhile, and waits no longer.
+            if socket::is_waiting(&self.socket, left.min(Duration::from_secs(3))).await {
+                return Ok(serde_json::json!({"ready": false, "waitsFor": "organisation"}));
+            }
+            if left.is_zero() {
                 return Err(local("host_executor_not_waiting"));
             }
-            return Ok(serde_json::json!({"ready": false, "waitsFor": "organisation"}));
         }
-        if !socket::is_ready(self.socket, READY_PATIENCE).await {
-            return Err(local("host_executor_not_ready"));
-        }
-        Ok(serde_json::json!({"ready": true}))
     }
 }
 
@@ -1549,7 +1554,7 @@ impl Host {
         let host = self.clone();
         let longest = Duration::from_secs(if machine { 300 } else { 60 });
         let turns = Arc::clone(&self.queue.turns);
-        let asked = move || !machine && turns.asked.swap(false, Ordering::SeqCst);
+        let asked = move || !machine && turns.asked.load(Ordering::SeqCst);
         RuntimeWatch::start(first, asked, move |pause| {
             host.offers.looks(machine, Some(std::time::Instant::now()));
             let found = host.look(machine);
@@ -1602,6 +1607,7 @@ impl Host {
 
     /// Whether this host has containers, and an error if they do not work.
     fn probe_containers(&self) -> Result<bool, Failure> {
+        let asked = self.queue.turns.asked.swap(false, Ordering::SeqCst);
         let broken = |error: &dyn std::fmt::Display| Failure::Startup(error.to_string());
         let bundle = self
             .source
@@ -1629,11 +1635,17 @@ impl Host {
                 .list()
                 .map_err(|failure| broken(&format!("the keeper: {failure:?}")))?;
         }
-        // A start that goes on has the runtime, and a check asks again.
-        let owns = host
-            .runtime
-            .try_lock()
-            .is_ok_and(|mut runtime| matches!(runtime.namespace_usable(), Ok(true)));
+        // Without the runtime, which each container that runs needs all the time.
+        let wanted = asked.then(|| {
+            host.runtime
+                .try_lock()
+                .ok()
+                .map(|held| held.namespace_ownership())
+        });
+        let owns = wanted.flatten().is_some_and(|wanted| {
+            let accepted = self.io.block_on(host.health.accepts_namespace(wanted));
+            matches!(accepted, Ok(true))
+        });
         self.queue.turns.owns.store(owns, Ordering::SeqCst);
         Ok(true)
     }

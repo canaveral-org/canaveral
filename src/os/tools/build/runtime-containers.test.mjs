@@ -187,7 +187,7 @@ test('the check wants every program, and on a machine that runs work also its se
   write('bin/timeout', '#!/bin/sh\nshift\nexec "$@"\n', 0o755);
   write(
     'bin/systemctl',
-    `#!/bin/sh\nfor unit; do :; done\n[ -e "${dir}/up-$unit" ] || exit 3\n`,
+    `#!/bin/sh\nfor unit; do :; done\n[ "$1" != show ] || exec cat "${dir}/up-$unit"\n[ -e "${dir}/up-$unit" ] || exit 3\n`,
     0o755,
   );
   const check = () =>
@@ -280,6 +280,15 @@ test('the check wants every program, and on a machine that runs work also its se
   write(`${bin}/ctr`, works + ends, 0o755);
   refuses(/canaveral-executor does not stay up/);
   write('up-canaveral-executor.service');
+  // So does one that the system started again meanwhile: nobody asked that one.
+  const again = (when) =>
+    `case " $* " in *' run '*) echo >> ${dir}/runs; ${when} || echo "$$" > ${dir}/up-canaveral-executor.service ;; esac\n`;
+  write(`${bin}/ctr`, works + again('false'), 0o755);
+  refuses(/canaveral-executor does not stay up/);
+  rmSync(join(dir, 'runs'));
+  write(`${bin}/ctr`, works + again(`[ "$(wc -l < ${dir}/runs)" -gt 1 ]`), 0o755);
+  assert.equal(check().status, 0);
+  assert.equal(readFileSync(join(dir, 'runs'), 'utf8'), '\n\n');
   // What an earlier check left goes, and the next try works.
   const left = `case " $* " in
   *' containers delete '*) rm -f ${dir}/left ;;

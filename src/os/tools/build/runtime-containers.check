@@ -40,7 +40,7 @@ fits() {
 # The cluster gives no work to a machine without it. It answers without the cluster.
 mesh() {
   left=$((end - $(up)))
-  [ "$left" -gt 0 ] && timeout "$left" "$core" mesh-worker-check --runtime-dir /run/canaveral-core \
+  [ "$left" -gt 0 ] && timeout "$left" "$core" mesh-worker-check --within "$left" --runtime-dir /run/canaveral-core \
     --state-dir /var/lib/canaveral-core --daemon-account canaveral-core >/dev/null
 }
 # The executor starts nothing without it.
@@ -53,8 +53,9 @@ keeper() {
 # wait for that.
 executor() {
   left=$((end - $(up)))
-  [ "$left" -gt 0 ] && timeout "$left" "$core" host-executor-check --queue /var/lib/canaveral-containers/queue \
-    --config /var/lib/canaveral-containers/executor.json --socket /run/canaveral-executor/executor.sock >/dev/null
+  [ "$left" -gt 0 ] && timeout "$left" "$core" host-executor-check --within "$left" \
+    --queue /var/lib/canaveral-containers/queue --config /var/lib/canaveral-containers/executor.json \
+    --socket /run/canaveral-executor/executor.sock >/dev/null
 }
 # Runs a container as the real ones run, from an image with only empty folders.
 # Its programs are those of the system.
@@ -65,12 +66,22 @@ runs() {
       --mount type=bind,src=/usr,dst=/usr,options=rbind:ro "$image" check \
       /usr/bin/sh -c 'echo works >/written && read -r all </written && [ "$all" = works ]'
 }
-# Fails with the reason in $why.
+# Fails with the reason in $why, also when one started again since the last look:
+# what the earlier one answered says nothing about the one of now.
+were=
 steady() {
+  are=
   for name in network mesh keeper containerd executor; do
     why="canaveral-$name does not stay up"
-    systemctl is-active --quiet "canaveral-$name.service" || return 1
+    is="$name=$(systemctl show --property=InvocationID --value "canaveral-$name.service") "
+    are=$are$is
+    systemctl is-active --quiet "canaveral-$name.service" &&
+      case ${were:-$is} in *"$is"*) ;; *) false ;; esac || {
+        were=
+        return 1
+      }
   done
+  were=$are
 }
 ready=0
 last=

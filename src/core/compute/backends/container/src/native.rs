@@ -23,8 +23,8 @@ mod wire;
 pub use stop_watchdog::StopWatchdog;
 
 use crate::runtime::{
-    Engine, EngineMember, ExclusionInventory, PrepareImages, Probe, PruneResult, Target,
-    UnusedImages, retain_member_exit, without_task,
+    Engine, EngineMember, ExclusionInventory, NamespaceOwnership, PrepareImages, Probe,
+    PruneResult, Target, UnusedImages, retain_member_exit, without_task,
 };
 use crate::{
     AttachedNetwork, AuthorityFloors, ContainerSpec, Effect, Error, Id, MemberName, PruneFailure,
@@ -273,6 +273,14 @@ impl ContainerdHealth {
         self.shared.check_version().await
     }
 
+    /// Whether create accepts the organisation's namespace as it is now, or makes
+    /// it. Reads it with no effect.
+    pub async fn accepts_namespace(&self, wanted: NamespaceOwnership) -> Result<bool, Error> {
+        let org = crate::spec::organisation_namespace(wanted.organisation);
+        let namespace = self.shared.namespace(&org).await?;
+        Ok(namespace.is_none_or(|namespace| is_own_namespace(wanted, &namespace)))
+    }
+
     /// A start checks these too. Reading them whole at every look costs too
     /// much, so that is only for a file that changed.
     fn check_tools(&self) -> Result<(), Error> {
@@ -467,19 +475,6 @@ impl Engine for Native {
                 None => Unlabelled,
             },
         })
-    }
-
-    fn namespace_usable(
-        &mut self,
-        root: uuid::Uuid,
-        organisation: crate::Id,
-        owner: Option<crate::Execution>,
-    ) -> Result<bool, Error> {
-        let org = crate::spec::organisation_namespace(organisation);
-        let namespace = self.executor.block_on(self.namespace(&org))?;
-        Ok(namespace.is_none_or(|namespace| {
-            owner.is_some_and(|owner| owns_namespace(root, owner, Some(owner), &namespace))
-        }))
     }
 
     fn remove_namespace(
@@ -2040,6 +2035,61 @@ impl Native {
             || self.cgroup_empty(target, id),
         )
         .await
+    }
+}
+
+fn is_own_namespace(wanted: NamespaceOwnership, namespace: &w::Namespace) -> bool {
+    wanted
+        .owner
+        .is_some_and(|owner| owns_namespace(wanted.root, owner, Some(owner), namespace))
+}
+
+#[cfg(test)]
+#[test]
+fn a_namespace_needs_the_journal_the_organisation_and_the_noted_owner() {
+    let id = |value| Id::try_from(uuid::Uuid::from_u128(value)).unwrap();
+    let execution = |permit| crate::Execution {
+        organisation: id(1),
+        workload: id(4),
+        generation: std::num::NonZeroU64::MIN,
+        slot: 0,
+        node_incarnation: std::num::NonZeroU64::MIN,
+        permit: id(permit),
+    };
+    let (root, owner) = (uuid::Uuid::from_u128(7), execution(2));
+    let wanted = |root, owner| NamespaceOwnership {
+        root,
+        organisation: id(1),
+        owner,
+    };
+    let namespace = || w::Namespace {
+        name: owner.namespace(),
+        labels: [
+            (ROOT.into(), root.to_string()),
+            (OWNER.into(), owner.owner()),
+            (
+                "canaveral.organisation".into(),
+                uuid::Uuid::from_u128(1).to_string(),
+            ),
+        ]
+        .into(),
+    };
+    assert!(is_own_namespace(wanted(root, Some(owner)), &namespace()));
+    for other in [
+        wanted(uuid::Uuid::from_u128(8), Some(owner)),
+        wanted(root, Some(execution(3))),
+        // As after a restore of a journal from before the first container.
+        wanted(root, None),
+    ] {
+        assert!(!is_own_namespace(other, &namespace()), "{other:?}");
+    }
+    for label in [ROOT, OWNER, "canaveral.organisation"] {
+        let mut lost = namespace();
+        lost.labels.remove(label);
+        assert!(
+            !is_own_namespace(wanted(root, Some(owner)), &lost),
+            "{label}"
+        );
     }
 }
 

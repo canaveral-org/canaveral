@@ -219,6 +219,15 @@ impl ImagePreparer {
     }
 }
 
+/// Whose namespace a journal can create in.
+#[derive(Clone, Copy, Debug)]
+pub struct NamespaceOwnership {
+    pub(crate) root: Uuid,
+    pub(crate) organisation: Id,
+    /// The execution that made it, if the journal noted one.
+    pub(crate) owner: Option<Execution>,
+}
+
 /// The organisation's images that nothing on this machine uses: no container,
 /// no replica in the journal and no copy that is being started. Works on the
 /// engine without holding the runtime.
@@ -313,14 +322,6 @@ pub(crate) trait Engine: Send {
     }
     /// Reads the journal label on the organisation's namespace, with no effect.
     fn namespace_claim(&mut self, root: Uuid, organisation: Id) -> Result<NamespaceClaim, Error>;
-    /// Whether a start of this journal can use the organisation's namespace, or
-    /// makes it, with no effect. `owner` is the one that the journal noted.
-    fn namespace_usable(
-        &mut self,
-        root: Uuid,
-        organisation: Id,
-        owner: Option<Execution>,
-    ) -> Result<bool, Error>;
     /// Removes the organisation namespace labelled by `root` and the images
     /// that root labelled, only when nothing else remains in it. With
     /// `keep_images` an image keeps the namespace too.
@@ -784,11 +785,14 @@ impl Runtime {
             .namespace_claim(self.root, self.state.organisation)
     }
 
-    /// Whether the organisation's engine namespace is absent or fits this journal
-    /// as create wants it. Reads it anew, with no effect.
-    pub fn namespace_usable(&mut self) -> Result<bool, Error> {
-        let (organisation, owner) = (self.state.organisation, self.state.namespace_owner);
-        self.engine.namespace_usable(self.root, organisation, owner)
+    /// What create wants of an engine namespace that exists. Asks the engine
+    /// nothing, so the caller can let go of this runtime before it does.
+    pub fn namespace_ownership(&self) -> NamespaceOwnership {
+        NamespaceOwnership {
+            root: self.root,
+            organisation: self.state.organisation,
+            owner: self.state.namespace_owner,
+        }
     }
 
     /// Removes, at an operator's request, the organisation namespace that

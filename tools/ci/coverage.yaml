@@ -20381,14 +20381,12 @@ coverage:
         tests:
           - containerd_native::pinned_containerd_replica_lifecycle
   - capabilities:
-      - container-operation:Runtime.namespace_usable
+      - container-operation:Runtime.namespace_ownership
     checks:
       - job: core/container
         tests:
+          - canaveral_container::native::a_namespace_needs_the_journal_the_organisation_and_the_noted_owner
           - canaveral_container::runtime::tests::a_namespace_left_by_another_journal_is_named_and_refuses_create
-      - job: core/container-native
-        tests:
-          - containerd_native::pinned_containerd_replica_lifecycle
   - capabilities:
       - feature:host-executor-names-a-foreign-namespace
       - container-operation:Runtime.namespace_claim

@@ -434,7 +434,11 @@ pub(super) async fn is_ready(socket: PathBuf, patience: Duration) -> bool {
                 containers,
             }) = client.exchange(Call::TurnsV1).await
             {
-                let (old_passes, old_looks) = *first.get_or_insert((passes, looks));
+                let (mut old_passes, mut old_looks) = *first.get_or_insert((passes, looks));
+                if passes < old_passes || looks < old_looks {
+                    // Another executor answers now.
+                    (old_passes, old_looks) = *first.insert((passes, looks));
+                }
                 if passes > old_passes && looks > old_looks && containers {
                     return;
                 }

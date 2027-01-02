@@ -195,6 +195,7 @@ async fn a_check_finds_an_executor_that_takes_no_work() {
             queue: host.queue.root.clone(),
             config: PathBuf::new(),
             socket: host.socket.clone(),
+            within: 4,
         }
         .ask(organisation)
     };
