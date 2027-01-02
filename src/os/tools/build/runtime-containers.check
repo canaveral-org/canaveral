@@ -37,25 +37,28 @@ fits() {
     [ -n "$(find "$socket" -prune ! -perm /077)" ] && [ -n "$(find "$folder" -prune -perm 0700)" ] &&
     [ "$(ctr version | sed -n '/^Server:/,$s/^ *Version: *v\{0,1\}//p')" = "$version" ]
 }
+# One question to a service. They come last and answer soon, and the system waits a
+# bit longer than this does.
+ask() {
+  left=$((end + 2 - $(up)))
+  [ "$left" -gt 0 ] && timeout "$left" "$core" "$@" >/dev/null
+}
 # The cluster gives no work to a machine without it. It answers without the cluster.
 mesh() {
-  left=$((end - $(up)))
-  [ "$left" -gt 0 ] && timeout "$left" "$core" mesh-worker-check --within "$left" --runtime-dir /run/canaveral-core \
-    --state-dir /var/lib/canaveral-core --daemon-account canaveral-core >/dev/null
+  ask mesh-worker-check --within 20 --runtime-dir /run/canaveral-core \
+    --state-dir /var/lib/canaveral-core --daemon-account canaveral-core
 }
 # The executor starts nothing without it.
 keeper() {
-  left=$((end - $(up)))
-  [ "$left" -gt 0 ] && timeout "$left" "$core" host-keeper check >/dev/null
+  ask host-keeper check
 }
 # It can stay up and take no work, or be unable to use what it keeps about
 # containers. Until the cluster gives the machine to an organisation, it has to
 # wait for that.
-executor() { # [SECONDS] more than the time that is left
-  left=$((end + ${1:-0} - $(up)))
-  [ "$left" -gt 0 ] && timeout "$left" "$core" host-executor-check --within "$left" \
+executor() {
+  ask host-executor-check --within 20 \
     --queue /var/lib/canaveral-containers/queue --config /var/lib/canaveral-containers/executor.json \
-    --socket /run/canaveral-executor/executor.sock >/dev/null
+    --socket /run/canaveral-executor/executor.sock
 }
 # Runs a container as the real ones run, from an image with only empty folders.
 # Its programs are those of the system.
@@ -95,32 +98,31 @@ while [ "$(up)" -lt "$end" ]; do
     ready=0 last=$why
   elif [ "$ready" -lt 4 ]; then
     ready=$((ready + 1))
-  elif ! fits; then
-    ready=0 last="containerd does not answer as the executor wants it"
-  elif ! mesh; then
-    ready=0 last="canaveral-mesh does not answer"
-  elif ! keeper; then
-    ready=0 last="canaveral-keeper does not answer"
-  elif ! executor; then
-    ready=0 last="canaveral-executor cannot run containers"
-  elif runs; then
-    # One can end while the container runs, and the executor can get work to do
-    # that it cannot. It answers soon, and the system waits a bit longer than this.
-    ready=0 last="canaveral-executor cannot run containers"
-    if executor 2; then
-      if steady; then
-        ctr images remove "$image" >/dev/null || :
-        exit 0
-      fi
-      last=$why
-    fi
-  else
+  elif ! runs; then
     ready=0 last="containerd cannot run a container"
     # Also what a check that was cut off left.
     {
       ctr tasks delete --force check || :
       ctr containers delete check || :
     } >/dev/null 2>&1
+  else
+    timeout 2 "$bin/ctr" --address "$socket" --namespace canaveral-check images remove "$image" >/dev/null || :
+    # Each of them can have hung or ended while the container ran, and the
+    # executor can have got work that it cannot do.
+    if ! fits; then
+      last="containerd does not answer as the executor wants it"
+    elif ! mesh; then
+      last="canaveral-mesh does not answer"
+    elif ! keeper; then
+      last="canaveral-keeper does not answer"
+    elif ! executor; then
+      last="canaveral-executor cannot run containers"
+    elif steady; then
+      exit 0
+    else
+      last=$why
+    fi
+    ready=0
   fi
   sleep 1
 done

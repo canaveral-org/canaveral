@@ -293,11 +293,25 @@ test('the check wants every program, and on a machine that runs work also its se
   write(`${bin}/ctr`, works + again(`[ "$(wc -l < ${dir}/runs)" -gt 1 ]`), 0o755);
   assert.equal(check().status, 0);
   assert.equal(readFileSync(join(dir, 'runs'), 'utf8'), '\n\n');
-  // The executor can get an organisation while the container runs, and not be able
-  // to work for it.
-  write(`${bin}/ctr`, `${works}case " $* " in *' run '*) touch ${dir}/idle ;; esac\n`, 0o755);
-  refuses(/canaveral-executor cannot run containers/);
-  rmSync(join(dir, 'idle'));
+  // Each can hang while the container runs, and the executor can get work then that
+  // it cannot do.
+  for (const [file, why] of [
+    ['alone', /canaveral-mesh does not answer/],
+    ['silent', /canaveral-keeper does not answer/],
+    ['idle', /canaveral-executor cannot run containers/],
+  ]) {
+    write(`${bin}/ctr`, `${works}case " $* " in *' run '*) touch ${dir}/${file} ;; esac\n`, 0o755);
+    refuses(why);
+    rmSync(join(dir, file));
+  }
+  write(`${bin}/ctr`, `${works}case " $* " in *' run '*) echo > ${dir}/serves ;; esac\n`, 0o755);
+  refuses(/containerd does not answer/);
+  write('serves', '2.3.1');
+  // Or end while the image goes.
+  const late = `case " $* " in *' remove '*) rm -f ${dir}/up-canaveral-executor.service ;; esac\n`;
+  write(`${bin}/ctr`, works + late, 0o755);
+  refuses(/canaveral-executor does not stay up/);
+  write('up-canaveral-executor.service');
   // What an earlier check left goes, and the next try works.
   const left = `case " $* " in
   *' containers delete '*) rm -f ${dir}/left ;;
@@ -306,9 +320,10 @@ esac\n`;
   write(`${bin}/ctr`, works + left, 0o755);
   write('left');
   assert.equal(check().status, 0);
-  // A slow machine works too, and the check says so before its time is over.
+  // A slow machine works too, and the check says so before its time is over. To
+  // remove the image has a limit of its own.
   const waits = (seconds) =>
-    `${works}echo "$((${now} + ${seconds})).52 90.11" > ${dir}/proc/uptime\n`;
+    `${works}case " $* " in *' remove '*) exit 1 ;; esac\necho "$((${now} + ${seconds})).52 90.11" > ${dir}/proc/uptime\n`;
   const since = () => Number.parseInt(readFileSync(join(dir, 'proc/uptime'), 'utf8'), 10);
   for (const [seconds, status] of [
     [6, 0],
