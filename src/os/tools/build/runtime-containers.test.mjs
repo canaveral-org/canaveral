@@ -15,6 +15,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -333,7 +334,7 @@ esac\n`;
   // A slow machine works too, and the check says so before its time is over. To
   // remove the image has a limit of its own.
   const waits = (seconds) =>
-    `${works}case " $* " in *' remove '*) exit 1 ;; esac\necho "$((${now} + ${seconds})).52 90.11" > ${dir}/proc/uptime\n`;
+    `${works}case " $* " in *' remove '* | *' delete '*) exit 0 ;; esac\necho "$((${now} + ${seconds})).52 90.11" > ${dir}/proc/uptime\n`;
   const since = () => Number.parseInt(readFileSync(join(dir, 'proc/uptime'), 'utf8'), 10);
   for (const [seconds, status] of [
     [6, 0],
@@ -358,12 +359,40 @@ esac\n`;
   rmSync(join(dir, 'limits'));
   assert.equal(check().status, 0);
   assert.match(readFileSync(join(dir, 'limits'), 'utf8'), /^4\.89$/m);
+  // One that used up the time leaves nothing either.
+  const over = `case " $* " in
+  *' containers delete '*) rm -f ${dir}/left ;;
+  *' run '*) touch ${dir}/left; echo "$((${now} + 40)).52 90.11" > ${dir}/proc/uptime; exit 1 ;;
+esac\n`;
+  write(`${bin}/ctr`, works + over, 0o755);
+  refuses(/containerd cannot run a container/);
+  assert.ok(!existsSync(join(dir, 'left')));
   for (const name of programs) {
     write(`${bin}/ctr`, good('ctr'), 0o755);
     write(`${bin}/${name}`, '#!/bin/sh\nexit 1\n', 0o755);
     assert.notEqual(check().status, 0, name);
     write(`${bin}/${name}`, good(name), 0o755);
   }
+  // Whoever stops the check also stops what it runs, with the real program.
+  rmSync(join(dir, 'bin/timeout'));
+  const stubborn = `trap '' TERM\necho $$ > ${dir}/pid\nPATH=/usr/bin:/bin\nwhile :; do sleep 0.1; done\n`;
+  write(`${bin}/containerd`, `#!/bin/sh\n${stubborn}`, 0o755);
+  const stopped = spawnSync('timeout', ['-k', '2', '0.5', 'sh', join(dir, 'check')], {
+    env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}` },
+  });
+  assert.notEqual(stopped.status, 0);
+  const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+  const runs = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  for (let wait = 0; runs() && wait < 30; wait += 1) {
+    await delay(100);
+  }
+  assert.ok(!runs());
 });
 
 test('only canaverald starts the services for workloads', () => {
